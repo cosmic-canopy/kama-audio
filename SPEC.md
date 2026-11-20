@@ -879,14 +879,14 @@ index the node does not have.
 
 ### Tested
 
-- **`tests/src/param_tests.kama`, the `param` cases,** 13 of them, each seen red against a stub first but the last,
-  which pins measured bytes:
+- **`tests/src/param_tests.kama`, the `param` cases,** 14 of them, each seen red against a stub first, or, for the
+  unrendered node's, against the mutation it was written for, but the last, which pins measured bytes:
   - gain and offset default to 1 over the finite float32s, and a constant's value is its options' offset at the make;
   - a gain multiplies its input at every frame: 1, then 0.25 from frame 1,000, then a ramp from 0 at 1,024 to 1 at
     1,280;
   - a constant's output is its offset: `setValue(4)` read back at once, then 3 from frame 300;
   - `value()` is the make's 0, then frame 128's 0.125 and frame 384's 0.375 on a ramp, `setValue(0.9)` at once, then
-    frame 640's 0.925;
+    frame 640's 0.925; and after a `setValue` and a later event at the same frame, that event's value once rendered;
   - a time before `currentTime` is clamped to it, and is not late;
   - every `Range` refusal changes nothing: twenty of them across the calls;
   - a full backlog is `TooManyCommands`, after `Range`, for one command or a ramp's two;
@@ -894,7 +894,8 @@ index the node does not have.
   - with both full, `TooManyCommands` answers first;
   - an event leaves once the one after it has begun, on both sides alike, and `setValue` every update never fills two
     events;
-  - a freed node's events come back;
+  - a freed node's events come back, one at frame 0 too;
+  - a node the render does not run passes its events all the same;
   - each call sends its frame, a ramp with nothing before it its anchor first;
   - an event takes 64 bytes, and a node row 1,277 in stereo.
 - **`tests/src/automation_tests.kama`, the `param-automation` cases,** 11 of them, each seen red against a stub first,
@@ -903,12 +904,15 @@ index the node does not have.
   - a linear ramp, exact at every 64th frame, and one across a quantum's edge;
   - an exponential ramp, 1 to 4 (√2, 2, 2√2), and ones from 0 and across 0 holding their start;
   - a ramp with no event before it, from the make's value at frame 0 and from the held value at frame 256;
-  - targets from a set before them, on after the set has left; from the make's value with nothing before; and a jump;
-  - a ramp after a started target, from its value at the call's frame, and one after a target still to start, in its
-    place;
-  - events at one frame keep their order;
-  - cancels: a ramp mid-way, events still to come, an event at its own frame;
-  - holds: a ramp mid-way, a target, a set before it, nothing before it, and the pool's room for the set a hold adds;
+  - targets from a set before them, on after the set has left; a second from the first; from the make's value with
+    nothing before; at 44.1 kHz; and a jump;
+  - a ramp after a started target, from its value at the call's frame; one after a target still to start, in its
+    place, an earlier target approaching until then;
+  - events at one frame keep their order, and an event added before every event held goes first;
+  - cancels: a ramp mid-way, every event left (the value stays where the render took it), events still to come, an
+    event at its own frame;
+  - holds: a ramp mid-way, a target, a set before it with a later call in the room it left, nothing before it, and the
+    pool's room for the set a hold adds, a target at the hold's own frame not cut;
   - an event landing after its frame keeps it, counted late, with a ring of one;
   - the two sides' counts agree after every update through 28 calls of every kind, and nothing is refused;
   - three `setValue`s at one frame with two events declared take one place, and land together.
@@ -1123,3 +1127,43 @@ misses:
   as silence instead of flagged, which only costs.
 
 **33 of 38 caught, none by a hang; the other 5 equivalent.**
+
+### Parameters
+
+Each of 109 mutations runs through the whole gate (`.scratch/aud29/mutate_param.py`), and each file is restored byte
+for byte after each. They cover:
+- the pool's lists and the one rule on both sides (`src/graph/timelines.kama`);
+- the values, the computation, a target's start, the fast path, the end of a quantum and the rule as it drops
+  (`src/graph/automation.kama`);
+- the engine's parameter commands, the render of a gain and a constant, and the end of the quantum for every node
+  (`src/graph/engine.kama`);
+- the program side's calls, its refusals and their order, its copy, the anchor, the hold's room, the update's rule, a
+  freed node's events and `[[current value]]` (`src/graph/graph.kama`);
+- the API's range and calls (`src/param.kama`) and the option's range (`src/context.kama`).
+
+Four cases were written before the pass for misses it would have had, and each was caught by its mutation:
+- every event cut leaving the value where the render had taken it (the held value at a quantum's last frame);
+- two targets in a row, the second from the first after the first's start was kept;
+- a node the render does not run passing its events all the same;
+- a freed node's event at frame 0 coming back.
+
+**The pass caught 93 of 109, 2 by a hang, and kama refused none.** Of its 16 misses:
+- **six showed a case too loose,** each now written, and the rerun catches all six:
+  - an event added before every event held, whose list was lost;
+  - a hold at a target's own frame with the pool full, the target counted as cut;
+  - a hold after a set adding a set, which only a later call using the room it left shows;
+  - a target's time constant in frames at 48 kHz whatever the rate, now held at 44.1 kHz;
+  - `value()` at the set's own frame, where a later event at that frame wins;
+  - an anchor sent for a ramp after a target still to start, which stops an earlier target approaching;
+- **two were redundant,** now gone: a make resetting its slot's snapshot, which the quantum it lands in writes before
+  the program side can read it, and clearing its slot's timeline, which the node freed from it had cleared;
+- **eight are equivalent:**
+  - the pool's own guard against adding with no room, and its free chain's end, which no call reaches, both sides
+    checking room first. The guard is held by review, against a bug of the package's;
+  - two of the fast path's conditions (an event at the next quantum's edge, never steady) and multiplying a silent
+    input, which only cost;
+  - a command naming an index past its node's, and a parameter on the destination, which no call sends;
+  - the program side's reset of a row's `setAt`, held by review: the tests' allocator poisons every byte with 0xFF,
+    which reads as −1, the reset value, so only another allocator could show it.
+
+**99 of 107 caught, 2 by a hang; the other 8 equivalent, two held by review.**

@@ -161,14 +161,15 @@ where a node's samples live (38), the first source (39) and `AudioParam`'s timel
       the audio side's lists, and `audio::graph::Automation` (`src/graph/automation.kama`), the events' values, each
       parameter's state and Web Audio's computation; `OfflineAudioContextOptions.eventCapacity` and
       `AudioError::TooManyEvents`; seven parameter commands; twenty-five parts;
-    - 13 `param` cases (`tests/src/param_tests.kama`) and 11 `param-automation` cases
-      (`tests/src/automation_tests.kama`), each seen red against a stub first, or, for the last two automation cases,
-      against the mutations they were written for, and the bytes case pinning what it measured; the `nodes` cases
+    - 14 `param` cases (`tests/src/param_tests.kama`) and 11 `param-automation` cases
+      (`tests/src/automation_tests.kama`), each seen red against a stub first, or, for the unrendered node's and the
+      last two automation cases, against the mutations they were written for, and the bytes case pinning what it
+      measured; the `nodes` cases
       sharpened to twenty-five parts and `eventCapacity`'s default and range;
     - the same bits on every leg under `reproducible-float`: a probe's ramps, target and hold hash
       `18433848700149987868` natively and on wasm, debug and release (`.scratch/aud29-param/hash/`).
 
-  178 cases, green on every leg: native debug and release, wasm debug and release.
+  179 cases, green on every leg: native debug and release, wasm debug and release.
 - **Settled while building the table, reported to the owner to object to** (each within decisions 34 and 35):
   - the name `SlotTable`, and its calls: `take()`, `countUp(id:)`, `countDown(id:)`, `nextRelease()`, `free(id:)`,
     `countOf(id:)`, `length()`, `capacity()`, `retired()`;
@@ -389,6 +390,13 @@ where a node's samples live (38), the first source (39) and `AudioParam`'s timel
     (256 KiB at the default 4,096), and a node slot's parameters 48 (48 KiB at 1,024 rows);
   - **two more seams, sixteen in all:** `audiotests::eventsHeldIn` and `audioEventsIn`.
 - **Proved by mutation:**
+  - `AudioParam` and its timeline (`.scratch/aud29/mutate_param.py`, through the whole gate): **99 of 107 caught,** 2
+    by a hang, none refused by kama. Four cases were written before the pass for the misses it would have had (the
+    held value once every event is cut, two targets in a row, an unrendered node's events, a freed node's event at
+    frame 0). The first pass caught 93 of 109. Six misses showed a case too loose, each now written and caught on the
+    rerun; two were redundant code in a make's reset, now gone; eight are equivalent (two guards no call reaches, three
+    that only cost, two refusals or parameters no call sends, and the program side's reset of `setAt`, which the tests'
+    poison hides), two of them held by review.
   - a source's stop and its end (`.scratch/aud29/mutate_stop.py`, through the whole gate): **33 of 38 caught,** none
     by a hang, none refused by kama, the other 5 equivalent (refusals of stops no call can send, an unstarted source
     ending, and a stop before its start written as silence). Four cases were written before the pass for the misses it

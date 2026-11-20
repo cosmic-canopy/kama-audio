@@ -97,15 +97,13 @@ type resource Automation {
     // The parameter `index` of the node in `slot`.
     @noheap public const fn int64 parameterOf(int64 slot, int64 index) { return slot * PARAMETERS + index; }
 
-    // A node made in `slot`: each parameter's timeline empty and its value `initial`, until a quantum computes it.
+    // A node made in `slot`: each parameter's value `initial`, until a quantum computes it. Its timeline is empty
+    // already, cleared when the slot's last node was freed, and the quantum the make lands in writes its snapshot before
+    // the program side can read it.
     @noheap public fn void reset(int64 slot, float32 initial) {
         int64 i = 0;
         while (i < PARAMETERS) {
-            int64 p = this.parameterOf(slot: slot, index: i);
-            isize gone = this.lists.clear(parameter: p);
-            this.params[p].held = initial;
-            this.params[p].snapshot = initial;
-            this.params[p].snapshotAt = -1;
+            this.params[this.parameterOf(slot: slot, index: i)].held = initial;
             i = i + 1;
         }
     }

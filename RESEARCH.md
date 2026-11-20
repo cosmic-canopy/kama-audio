@@ -1526,3 +1526,38 @@ Read from source on 2026-11-19: Chromium `ba287713c3fe`, Firefox `6d6f414f5eda`,
 | WebKit | one vector, under a lock | frees | none | erased on the audio thread, one kept | shared, under the lock |
 | web-audio-api-rs | a render-side `Vec` | can grow, drops | none (a 256-message channel) | popped into the last event | none |
 | CLAP, VST3 | per block, the host's | the host's | none in the interface | gone with the block | not applicable |
+
+## 13. Sample memory (AUD-29, the buffer player's question)
+
+Gathered on 2026-11-20 on the Mac for how an `AudioBuffer`'s samples, and a `setValueCurveAtTime` curve's values, count
+against decision 6's declared memory (decision 43), by a research agent reading sources. Wwise's and Unreal's
+documentation refused automated reads, so their rows rest on public SDK-header mirrors and on search snippets, and say so.
+- **Web Audio** (`index.bs`, `main`):
+  - **An `AudioBuffer` belongs to no context:** "An AudioBuffer may be used by one or more AudioContexts, and can be
+    shared between an OfflineAudioContext and an AudioContext". It is `[Exposed=Window]`, so the worklet side never
+    makes one.
+  - **Playing it acquires its content,** which is shared, not copied. A source's `start()` (and setting a buffer that
+    is already playing) detaches the arrays `getChannelData()` returned and keeps the data, and later writes go to a
+    copy the next `getChannelData()` makes ("SHOULD be performed lazily"). So many sources can play one buffer "with no
+    allocations or copying".
+  - **A curve is copied:** "an internal copy of the curve is created".
+- **The engines share a buffer's samples by count, allocated and freed off the audio thread:**
+  - Chromium shares the bytes with its handler but never detaches them, so a write is heard, against the text;
+  - WebKit holds a counted pointer, and forces the last release onto the main thread, since "the final deref may
+    happen on the audio thread";
+  - Gecko follows the text, stealing the arrays' contents into a shared list;
+  - web-audio-api-rs shares an `Arc<Vec<f32>>`, copy-on-write, and frees on a collector thread;
+  - Godot shares by `Ref`, and frees removed playbacks later from a "graveyard".
+
+  None budgets sample memory.
+- **FMOD:** one memory for the whole library, a fixed pool or the program's callbacks (`Memory_Initialize`), each
+  allocation tagged with its type, `FMOD_MEMORY_TYPE_SAMPLEDATA` among them. A full pool fails the load with
+  `FMOD_ERR_MEMORY`. Studio counts sample data apart, as "a shared resource", and offers statistics, not budgets per
+  type.
+- **Wwise** (headers through public mirrors): the program's allocation hooks (`AkMemSettings`), one global
+  `uMemAllocationSizeLimit`, and categories (`AkMemID_Media` among them) counted for statistics. A user's log seen only
+  in a search snippet shows a bank load failing at the limit.
+- **Unreal** (not read directly): a stream cache whose Max Cache Size is a hard cap on compressed audio, chunks evicted
+  or trimmed past it.
+- **So no engine declares sample memory per context.** Where there is a budget, it is the program's one allocator or
+  pool, with sample data counted apart.

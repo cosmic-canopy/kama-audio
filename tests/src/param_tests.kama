@@ -190,7 +190,8 @@ unsafe fn string offsetIsAParameter() {
 }
 
 // value() is [[current value]]: the value at the make until an update has rendered; then the value at the first frame
-// of the last quantum the update rendered; what setValue sets, at once; then the render's again.
+// of the last quantum the update rendered; what setValue sets, at once; then the render's again, even at the set's own
+// frame, where a later event at that frame wins.
 fn string valueFollowsTheRender() {
     Optional<OfflineAudioContext> got = contextWith(length: 1024, perUpdate: 256, events: 16, ring: 32, backlog: 32);
     OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
@@ -220,6 +221,23 @@ fn string valueFollowsTheRender() {
     float64 off = cast<float64>(v4) - 0.925;
     if (off < 0) { off = -off; }
     if (off > 0.000001) { return "after frames 512 to 768, value() answered ${v4} where frame 640's 0.925 was due"; }
+    Optional<OfflineAudioContext> got2 = contextWith(length: 512, perUpdate: 128, events: 16, ring: 32, backlog: 32);
+    OfflineAudioContext second = match (give got2) { case Some(value: x): give x; case None: { return "the second context was refused"; } };
+    Optional<ConstantSourceNode> rc2 = playing(context: second, offset: 1);
+    ConstantSourceNode c2 = match (give rc2) { case Some(value: n): give n; case None: { return "the second constant was refused"; } };
+    AudioParam p2 = c2.offset();
+    Result<RenderRequest, AudioError> started2 = second.startRendering();
+    RenderRequest r2 = match (give started2) { case Ok(value: q): give q; case Err(error: e): { return "the second start was refused"; } };
+    second.update();
+    why = takes(r: p2.setValue(value: 0.9), what: "setValue(0.9) at frame 128");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: p2.setValueAtTime(value: 0.3, startTime: timeOf(frame: 128)), what: "0.3 at frame 128, after it");
+    if (!why.isEmpty()) { return why; }
+    float32 v5 = p2.value();
+    if (v5 != 0.9) { return "value() answered ${v5} after setValue(0.9), before an update"; }
+    second.update();
+    float32 v6 = p2.value();
+    if (v6 != 0.3) { return "after the quantum at frame 128, value() answered ${v6} where the later event's 0.3 was due"; }
     return "";
 }
 
@@ -447,8 +465,8 @@ fn string eventsLeave() {
     return "";
 }
 
-// A freed node's events come back on both sides: a constant never started, its offset holding both events declared, is
-// freed once released, and another's offset then takes two.
+// A freed node's events come back on both sides, one at frame 0 too: a constant never started, its offset holding both
+// events declared, is freed once released, and another's offset then takes two.
 fn string freedGivesBack() {
     Optional<OfflineAudioContext> got = contextWith(length: 1024, perUpdate: 256, events: 2, ring: 32, backlog: 32);
     OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
@@ -458,7 +476,7 @@ fn string freedGivesBack() {
         Optional<ConstantSourceNode> r1 = constantIn(context: context, offset: 1);
         ConstantSourceNode first = match (give r1) { case Some(value: n): give n; case None: { return "the first constant was refused"; } };
         AudioParam op = first.offset();
-        string why = takes(r: op.setValueAtTime(value: 2, startTime: timeOf(frame: 100)), what: "2 at frame 100");
+        string why = takes(r: op.setValueAtTime(value: 2, startTime: 0.0), what: "2 at frame 0");
         if (!why.isEmpty()) { return why; }
         why = takes(r: op.setValueAtTime(value: 3, startTime: timeOf(frame: 300)), what: "3 at frame 300");
         if (!why.isEmpty()) { return why; }
@@ -474,6 +492,27 @@ fn string freedGivesBack() {
     why = takes(r: np.setValueAtTime(value: 2, startTime: timeOf(frame: 500)), what: "2 at frame 500 on the second");
     if (!why.isEmpty()) { return why; }
     return takes(r: np.setValueAtTime(value: 3, startTime: timeOf(frame: 700)), what: "3 at frame 700 on the second");
+}
+
+// A node the render does not run passes its events all the same: a gain with no input, holding both events declared,
+// has room again once the render passes the second's frame, and the two sides agree.
+fn string unrenderedPasses() {
+    Optional<OfflineAudioContext> got = contextWith(length: 1024, perUpdate: 256, events: 2, ring: 32, backlog: 32);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<GainNode> rg = gainIn(context: context);
+    GainNode g = match (give rg) { case Some(value: n): give n; case None: { return "the gain was refused"; } };
+    AudioParam gp = g.gain();
+    string why = takes(r: gp.setValueAtTime(value: 2, startTime: timeOf(frame: 100)), what: "2 at frame 100");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: gp.setValueAtTime(value: 3, startTime: timeOf(frame: 300)), what: "3 at frame 300");
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the start was refused"; } };
+    context.update();
+    context.update();
+    why = counts(context: context, program: 1, audio: 1, moment: "after frames 0 to 512, past the second");
+    if (!why.isEmpty()) { return why; }
+    return takes(r: gp.setValueAtTime(value: 4, startTime: timeOf(frame: 900)), what: "a third event once the first left");
 }
 
 // What each call sends (decision 32): its frame, its value, and for a target its time constant; a ramp with no event
@@ -565,6 +604,7 @@ unsafe fn void paramTests(ref Tally t) {
     t.verdict(name: "param: with the backlog and the pool full, TooManyCommands answers first", why: bothFull());
     t.verdict(name: "param: an event leaves once the one after it has begun, on both sides alike", why: eventsLeave());
     t.verdict(name: "param: a freed node's events come back", why: freedGivesBack());
+    t.verdict(name: "param: a node the render does not run passes its events all the same", why: unrenderedPasses());
     t.verdict(name: "param: each call sends its frame, a ramp with nothing before it its start too", why: sendsItsFrame());
     t.verdict(name: "param: an event takes 64 bytes, and a node row 1,277 in stereo", why: eventBytes());
 }

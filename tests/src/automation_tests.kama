@@ -17,7 +17,7 @@
 
 import { Tally, lateIn, refusedIn, takes, refuses, rendered, holds, timeOf, contextWith, playing, sampleAt, near, finished,
          eventsHeldIn, audioEventsIn, audio::OfflineAudioContext, audio::AudioError, audio::AudioBuffer,
-         audio::RenderRequest, audio::ConstantSourceNode, audio::AudioParam };
+         audio::RenderRequest, audio::ConstantSourceNode, audio::AudioParam, audio::OfflineAudioContextOptions };
 
 export { automationTests };
 
@@ -175,8 +175,9 @@ unsafe fn string rampsFromNow() {
 }
 
 // A target approaches its value from the value before it: from a set of 0.25 at frame 0 towards 1, with a time
-// constant of 240 frames, and on after the set has left the timeline; from the make's 0.5 with no event before it, its
-// start kept while the render goes on; and with a time constant of 0 it jumps.
+// constant of 240 frames, and on after the set has left the timeline; a second target from the first, the first gone;
+// from the make's 0.5 with no event before it, its start kept while the render goes on; its time constant in frames at
+// the context's rate, 44.1 kHz too; and with a time constant of 0 it jumps.
 unsafe fn string targets() {
     {
         Optional<OfflineAudioContext> got = caseContext(length: 1024, perUpdate: 256);
@@ -208,6 +209,33 @@ unsafe fn string targets() {
     {
         Optional<OfflineAudioContext> got = caseContext(length: 1024, perUpdate: 256);
         OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+        Optional<ConstantSourceNode> rc = playing(context: context, offset: 0);
+        ConstantSourceNode c = match (give rc) { case Some(value: n): give n; case None: { return "the constant was refused"; } };
+        AudioParam op = c.offset();
+        string why = takes(r: op.setValueAtTime(value: 0.25, startTime: 0.0), what: "0.25 at frame 0");
+        if (!why.isEmpty()) { return why; }
+        why = takes(r: op.setTargetAtTime(target: 1, startTime: timeOf(frame: 100), timeConstant: 0.005), what: "a target of 1 at frame 100");
+        if (!why.isEmpty()) { return why; }
+        why = takes(r: op.setTargetAtTime(target: 0, startTime: timeOf(frame: 600), timeConstant: 0.005), what: "a target of 0 at frame 600");
+        if (!why.isEmpty()) { return why; }
+        Result<RenderRequest, AudioError> started = context.startRendering();
+        RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the start was refused"; } };
+        context.update();
+        context.update();
+        context.update();
+        context.update();
+        Optional<AudioBuffer> rb = finished(request: r);
+        AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+        why = near(b: b, frame: 600, want: 0.9066141464169077, tolerance: 0.000001);
+        if (!why.isEmpty()) { return "a second target's first frame, from the first: ${why}"; }
+        why = near(b: b, frame: 700, want: 0.5976768812325196, tolerance: 0.000001);
+        if (!why.isEmpty()) { return "a second target, the first gone: ${why}"; }
+        why = near(b: b, frame: 840, want: 0.3335247055419762, tolerance: 0.000001);
+        if (!why.isEmpty()) { return "a second target, one time constant in: ${why}"; }
+    }
+    {
+        Optional<OfflineAudioContext> got = caseContext(length: 1024, perUpdate: 256);
+        OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
         Optional<ConstantSourceNode> rc = playing(context: context, offset: 0.5);
         ConstantSourceNode c = match (give rc) { case Some(value: n): give n; case None: { return "the constant was refused"; } };
         AudioParam op = c.offset();
@@ -226,6 +254,20 @@ unsafe fn string targets() {
         why = near(b: b, frame: 480, want: 1 - 0.5 * E2, tolerance: 0.000001);
         if (!why.isEmpty()) { return "from the make's value, two time constants in: ${why}"; }
     }
+    {
+        OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 1024, sampleRate: 44100);
+        Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+        OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return "the context at 44.1 kHz was refused"; } };
+        Optional<ConstantSourceNode> rc = playing(context: context, offset: 0);
+        ConstantSourceNode c = match (give rc) { case Some(value: n): give n; case None: { return "the constant was refused"; } };
+        AudioParam op = c.offset();
+        string why = takes(r: op.setTargetAtTime(target: 1, startTime: 0.0, timeConstant: 0.005), what: "a target of 1 at frame 0, at 44.1 kHz");
+        if (!why.isEmpty()) { return why; }
+        Optional<AudioBuffer> rb = rendered(context: context);
+        AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+        why = near(b: b, frame: 441, want: 0.8646647167633873, tolerance: 0.000001);
+        if (!why.isEmpty()) { return "at 44.1 kHz, two time constants in (220.5 frames each): ${why}"; }
+    }
     Optional<OfflineAudioContext> got = caseContext(length: 512, perUpdate: 512);
     OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
     Optional<ConstantSourceNode> rc = playing(context: context, offset: 0.5);
@@ -241,7 +283,8 @@ unsafe fn string targets() {
 }
 
 // A ramp after a target that has started starts from the target's value at the current frame; a ramp after one that
-// has not takes its place, from its frame and the value before it.
+// has not takes its place, from its frame and the value before it, sending no start, so a target before them goes on
+// approaching.
 unsafe fn string rampsAfterTargets() {
     {
         Optional<OfflineAudioContext> got = caseContext(length: 1024, perUpdate: 256);
@@ -268,6 +311,29 @@ unsafe fn string rampsAfterTargets() {
         why = holds(b: b, channel: 0, from: 512, to: 1024, want: 0);
         if (!why.isEmpty()) { return "after the ramp: ${why}"; }
     }
+    {
+        Optional<OfflineAudioContext> got = caseContext(length: 1024, perUpdate: 256);
+        OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+        Optional<ConstantSourceNode> rc = playing(context: context, offset: 0);
+        ConstantSourceNode c = match (give rc) { case Some(value: n): give n; case None: { return "the constant was refused"; } };
+        AudioParam op = c.offset();
+        string why = takes(r: op.setTargetAtTime(target: 1, startTime: 0.0, timeConstant: 0.005), what: "a target of 1 at frame 0");
+        if (!why.isEmpty()) { return why; }
+        why = takes(r: op.setTargetAtTime(target: 0.5, startTime: timeOf(frame: 384), timeConstant: 0.005), what: "a target of 0.5 at frame 384");
+        if (!why.isEmpty()) { return why; }
+        Result<RenderRequest, AudioError> started = context.startRendering();
+        RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the start was refused"; } };
+        context.update();
+        why = takes(r: op.linearRampToValueAtTime(value: 2, endTime: timeOf(frame: 768)), what: "a ramp after a target still to start");
+        if (!why.isEmpty()) { return why; }
+        context.update();
+        context.update();
+        context.update();
+        Optional<AudioBuffer> rb = finished(request: r);
+        AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+        why = near(b: b, frame: 300, want: 0.7134952031398099, tolerance: 0.000001);
+        if (!why.isEmpty()) { return "the first target still approaching, before a ramp after the second: ${why}"; }
+    }
     Optional<OfflineAudioContext> got = caseContext(length: 1024, perUpdate: 1024);
     OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
     Optional<ConstantSourceNode> rc = playing(context: context, offset: 0);
@@ -290,8 +356,28 @@ unsafe fn string rampsAfterTargets() {
     return holds(b: b, channel: 0, from: 512, to: 1024, want: 1.5);
 }
 
-// Events at one frame keep the order they were added in, so the later wins, and a ramp after them starts from it.
+// Events at one frame keep the order they were added in, so the later wins, and a ramp after them starts from it; an
+// event added before every event held goes first.
 unsafe fn string ties() {
+    {
+        Optional<OfflineAudioContext> got = caseContext(length: 512, perUpdate: 512);
+        OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+        Optional<ConstantSourceNode> rc = playing(context: context, offset: 7);
+        ConstantSourceNode c = match (give rc) { case Some(value: n): give n; case None: { return "the constant was refused"; } };
+        AudioParam op = c.offset();
+        string why = takes(r: op.setValueAtTime(value: 3, startTime: timeOf(frame: 300)), what: "3 at frame 300");
+        if (!why.isEmpty()) { return why; }
+        why = takes(r: op.setValueAtTime(value: 1, startTime: timeOf(frame: 100)), what: "1 at frame 100, added after");
+        if (!why.isEmpty()) { return why; }
+        Optional<AudioBuffer> rb = rendered(context: context);
+        AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+        why = holds(b: b, channel: 0, from: 0, to: 100, want: 7);
+        if (!why.isEmpty()) { return "before events added out of order: ${why}"; }
+        why = holds(b: b, channel: 0, from: 100, to: 300, want: 1);
+        if (!why.isEmpty()) { return "the event added before the first: ${why}"; }
+        why = holds(b: b, channel: 0, from: 300, to: 512, want: 3);
+        if (!why.isEmpty()) { return "the first event added: ${why}"; }
+    }
     Optional<OfflineAudioContext> got = caseContext(length: 512, perUpdate: 512);
     OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
     Optional<ConstantSourceNode> rc = playing(context: context, offset: 7);
@@ -321,7 +407,8 @@ unsafe fn string ties() {
 }
 
 // cancelScheduledValues cuts every event at or after its frame: a ramp running then, which restores the value before it
-// at once; events still to come; and an event at its own frame.
+// at once; every event left, which leaves the value where the render had taken it; events still to come; and an event
+// at its own frame.
 unsafe fn string cancels() {
     {
         Optional<OfflineAudioContext> got = caseContext(length: 1024, perUpdate: 256);
@@ -351,6 +438,32 @@ unsafe fn string cancels() {
         isize a = audioEventsIn(context: context);
         if (p != 1 || a != 1) { return "after a ramp cancelled the sides counted ${p} and ${a} events where 1 was due"; }
     }
+    {
+        Optional<OfflineAudioContext> got = caseContext(length: 1024, perUpdate: 256);
+        OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+        Optional<ConstantSourceNode> rc = playing(context: context, offset: 7);
+        ConstantSourceNode c = match (give rc) { case Some(value: n): give n; case None: { return "the constant was refused"; } };
+        AudioParam op = c.offset();
+        string why = takes(r: op.setValueAtTime(value: 0, startTime: 0.0), what: "0 at frame 0");
+        if (!why.isEmpty()) { return why; }
+        why = takes(r: op.linearRampToValueAtTime(value: 1, endTime: timeOf(frame: 256)), what: "a ramp to 1 at frame 256");
+        if (!why.isEmpty()) { return why; }
+        Result<RenderRequest, AudioError> started = context.startRendering();
+        RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the start was refused"; } };
+        context.update();
+        why = takes(r: op.cancelScheduledValues(cancelTime: timeOf(frame: 256)), what: "a cancel of every event left, at frame 256");
+        if (!why.isEmpty()) { return why; }
+        context.update();
+        context.update();
+        context.update();
+        isize p = eventsHeldIn(context: context);
+        isize a = audioEventsIn(context: context);
+        if (p != 0 || a != 0) { return "with every event cut the sides counted ${p} and ${a} events"; }
+        Optional<AudioBuffer> rb = finished(request: r);
+        AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+        why = holds(b: b, channel: 0, from: 256, to: 1024, want: 0.99609375);
+        if (!why.isEmpty()) { return "with every event cut, the value where it was: ${why}"; }
+    }
     Optional<OfflineAudioContext> got = caseContext(length: 1024, perUpdate: 1024);
     OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
     Optional<ConstantSourceNode> rc = playing(context: context, offset: 1);
@@ -379,7 +492,8 @@ unsafe fn string cancels() {
 
 // cancelAndHoldAtTime cuts every event after its frame and holds the value there: a ramp running then ends there at the
 // value it had reached; a target stops there; a set before it holds; with nothing before it, the value before every
-// event holds. One that must add an event needs room for it once the events after it are cut.
+// event holds. One that must add an event needs room for it once the events after it are cut, and an event at its own
+// frame is not cut. A hold after a set adds nothing, so a later call can take the room the hold left.
 unsafe fn string holdsAt() {
     {
         Optional<OfflineAudioContext> got = caseContext(length: 1024, perUpdate: 1024);
@@ -425,7 +539,7 @@ unsafe fn string holdsAt() {
         if (!why.isEmpty()) { return "a target held: ${why}"; }
     }
     {
-        Optional<OfflineAudioContext> got = caseContext(length: 1024, perUpdate: 1024);
+        Optional<OfflineAudioContext> got = contextWith(length: 1024, perUpdate: 1024, events: 2, ring: 32, backlog: 32);
         OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
         Optional<ConstantSourceNode> rc = playing(context: context, offset: 1);
         ConstantSourceNode c = match (give rc) { case Some(value: n): give n; case None: { return "the constant was refused"; } };
@@ -436,12 +550,18 @@ unsafe fn string holdsAt() {
         if (!why.isEmpty()) { return why; }
         why = takes(r: op.cancelAndHoldAtTime(cancelTime: timeOf(frame: 200)), what: "a hold at frame 200, after a set");
         if (!why.isEmpty()) { return why; }
+        why = takes(r: op.setValueAtTime(value: 5, startTime: timeOf(frame: 250)), what: "5 at frame 250, in the room the hold left");
+        if (!why.isEmpty()) { return why; }
         Optional<AudioBuffer> rb = rendered(context: context);
         AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+        int64 refused = refusedIn(context: context);
+        if (refused != 0) { return "after a hold after a set, the audio side refused ${refused} commands"; }
         why = holds(b: b, channel: 0, from: 0, to: 100, want: 1);
         if (!why.isEmpty()) { return "before a set held: ${why}"; }
-        why = holds(b: b, channel: 0, from: 100, to: 1024, want: 2);
+        why = holds(b: b, channel: 0, from: 100, to: 250, want: 2);
         if (!why.isEmpty()) { return "a set held: ${why}"; }
+        why = holds(b: b, channel: 0, from: 250, to: 1024, want: 5);
+        if (!why.isEmpty()) { return "a set in the room a hold left: ${why}"; }
     }
     {
         Optional<OfflineAudioContext> got = caseContext(length: 1024, perUpdate: 1024);
@@ -480,7 +600,10 @@ unsafe fn string holdsAt() {
     if (!why.isEmpty()) { return why; }
     isize held = eventsHeldIn(context: context);
     if (held != 2) { return "a refused hold left ${held} events where 2 were due"; }
-    return "";
+    why = refuses(r: op.cancelAndHoldAtTime(cancelTime: timeOf(frame: 300)), want: "TooManyEvents",
+                  what: "a hold at a target's own frame, with none free");
+    if (!why.isEmpty()) { return why; }
+    return refusedIn(context: context) == 0 ? "" : "the audio side refused a command";
 }
 
 // An event whose command lands after its frame keeps it, counted late: with a ring of one, a set at frame 64 lands in

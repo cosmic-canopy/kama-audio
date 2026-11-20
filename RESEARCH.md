@@ -1421,3 +1421,108 @@ apply does not. The difference of their means:
 
 Before `Slots`' indexer skipped its division for an index in range, the first row took 43 µs and 56 µs natively, and
 without the division at all 28 µs and 25 µs: the division was over half of the search.
+
+## 12. Parameters and their timelines (AUD-29, `AudioParam`)
+
+Gathered on 2026-11-19 on the Mac for `AudioParam`'s questions (AGENTS.audio.md decisions 40 to 43), by two research
+agents reading sources at the commits named, with short excerpts kept to what they could cite.
+
+### 12.1 Web Audio's text
+
+Read from the editor's draft, `WebAudio/web-audio-api` `index.bs` at `afa7542ea84e` (2026-11-17), § AudioParam,
+§ Computation of Value and each method:
+- **Types and range.** Values are `float` and times are `double`. A parameter meant to be unbounded has the "simple
+  nominal range" ±3.4028235e38. `GainNode.gain` and `ConstantSourceNode.offset` are both a-rate, default 1, unbounded.
+- **`.value`.** "Getting this attribute returns the contents of the [[current value]] slot." Setting it assigns the slot
+  "and call[s] the setValueAtTime() method with the current AudioContext's currentTime and [[current value]]", throwing
+  whatever `setValueAtTime` would. The render overwrites the slot with "the value of paramIntrinsicValue at the beginning
+  of this render quantum", by a control message.
+- **Insertion.** The timeline is "maintained in ascending order of automation event time". An event added at a time
+  that already has events is "placed in the list after them, but before events whose times are after the event". There
+  is no replacing rule, even for an event of the same type at the same time. Times "are not quantized with respect to
+  the prevailing sample rate". Any time earlier than `currentTime` "is clamped to currentTime".
+- **Refusals.** A negative or non-finite time is a `RangeError`, an exponential ramp to 0 is a `RangeError`, a negative
+  `timeConstant` is a `RangeError`, and a curve of fewer than 2 values is `InvalidStateError`. Any automation call at a
+  time inside a curve's `[T, T+D)` is `NotSupportedError`. WebIDL refuses a non-finite `float`/`double` as a `TypeError`
+  before the method runs.
+- **Values over time.**
+  - A `setValue` holds V from T0 until the next event, or forever.
+  - A linear ramp is `V0 + (V1 − V0)(t − T0)/(T1 − T0)`, where T0 and V0 are the previous event's time and value.
+  - An exponential ramp is `V0 (V1/V0)^((t − T0)/(T1 − T0))`. If V0 is 0, or V0 and V1 have opposite signs, it holds V0
+    until T1.
+  - After either ramp's T1 the value is V1.
+  - A ramp with no event before it "behaves as if setValueAtTime(value, currentTime) were called where value is the
+    current value of the attribute".
+  - A ramp after a `setTarget` starts from the `setTarget`: from its start time and the value before it if it has not
+    started (the ramp "effectively replaces" it), else from "the current context time" and its value then. The spec
+    does not say whether "current" is the call's time or the render's.
+  - A `setTarget` is `V1 + (V0 − V1)·e^(−(t − T0)/τ)`, where V0 is the value at T0. A τ of 0 jumps to V1. It ends at the
+    next event that is not a ramp.
+  - A curve interpolates linearly between its values. After the curve the value stays at the last one, and an implicit
+    `setValueAtTime` is added at T0 + TD. The spec does not give the interpolation's fraction.
+- **Cancelling.** `cancelScheduledValues` cancels every event at or after `cancelTime`. An automation in progress is
+  cancelled too, and the value "restored immediately". `cancelAndHoldAtTime` runs five steps:
+  1. E1 is the latest event at or before t_c.
+  2. E2 is the first event after t_c.
+  3. If E2 is a ramp, it is rewritten to end at t_c with the value it would have had there.
+  4. Else, if E1 is a `setTarget`, a `setValueAtTime` is inserted at t_c with the value the `setTarget` would have
+     there; and if E1 is a curve still running at t_c, the curve is truncated there, its output unchanged before t_c.
+  5. Every event after t_c is removed.
+
+  The spec does not say which event is E1 when several share t1, and step 5's "after" differs from cancelling's
+  "at or after".
+- **Computation.** "the value of a k-rate parameter MUST be sampled at the time of the very first sample-frame, and that
+  value MUST be used for the entire block. a-rate parameters MUST be sampled for each sample-frame of the block." The
+  computed value is the intrinsic value plus the parameter's input, a NaN sum is replaced with `defaultValue`, and it is
+  clamped to the nominal range. "The automation is run as if there were no clamping at all".
+- **Nothing in the text says how an implementation removes past events.** It names no precision for the arithmetic
+  beyond "32-bit floats for internal processing".
+
+### 12.2 How the engines store a timeline
+
+Read from source on 2026-11-19: Chromium `ba287713c3fe`, Firefox `6d6f414f5eda`, WebKit `50215eef42b5`, web-audio-api-rs
+`e64160d332ef`, CLAP `a47f6badb49d`, VST3's `pluginterfaces` `4f547e8e102b` and `public.sdk` `586dc5e6c801`, and FMOD
+2.03's documentation.
+- **Chromium** (`audio_param_handler.{h,cc}`; the old `audio_param_timeline` files are gone):
+  - **Storage and locking.** Events are one growable `Vector<std::unique_ptr<ParamEvent>>`, each event on the heap,
+    with a curve owning its `Vector<float>`. The main thread inserts under a blocking lock. The audio thread takes a
+    try-lock, and fills the default value when it cannot take it.
+  - **Changes on the audio thread.** The audio thread clamps new events to the current time and stable-sorts them,
+    then erases old events at the end of each render, so they are freed there ("Always leave at least one event in
+    the event list!"). The main thread also prunes on insert, for nodes whose render has stopped.
+  - **The playhead and the count.** The playhead is an atomic frame. The main thread sees the count under the lock.
+  - **Rates and the fast path.** a-rate computes one value per frame, and k-rate one value per quantum.
+    `HasSampleAccurateValues()` is false when no event changes the quantum, and `GainHandler` then applies one value.
+    There is no smoothing.
+- **Gecko** (`AudioEventTimeline`, `AudioParam`, `AudioParamTimeline`):
+  - **Two copies.** Each copy is an `nsTArray` of events by value, a curve holding a `new float[]`. The main thread's
+    `AudioParam` keeps one copy: it validates, inserts, sends the event to the graph thread by control message, then
+    cleans up old events against the context's current time. The graph thread inserts into its own copy, which can
+    grow there, and its read starts by cleaning up events older than the read's time, keeping one event prior.
+  - **The count.** Nothing comes back from the graph thread. The main thread's count is its own copy's.
+  - **The fast path.** A single set value takes a fast path.
+- **WebKit** (`AudioParamTimeline`): one `Vector<ParamEvent>` under a lock, the main thread blocking and the audio
+  thread trying. Old events are removed only on the audio thread, leaving at least one. Unlike Chromium, it smooths a
+  value set directly (`SmoothingConstant = 0.05`).
+- **web-audio-api-rs** (`src/param.rs`):
+  - **Crossing.** Events cross by a `crossbeam_channel::bounded(256)`, boxed on the control thread, and the control
+    thread blocks when it is full. Boxes are handed to a collector thread to be freed.
+  - **Storage.** The render side's timeline is a `Vec` made with room for 32, which grows past it on the render thread.
+    It sorts after each insert. Passed events are popped into a `last_event`, which is dropped there.
+  - **The value.** The control side sees only the current value, as an atomic float.
+- **No Web Audio engine caps a timeline, and all four allocate or free events on the audio or graph thread.**
+- **Plugin APIs keep no timeline:**
+  - CLAP hands a plugin a list of the block's events, sorted by sample offset, owned by the host for one `process()`
+    call.
+  - VST3's `IParameterChanges` holds the block's points per changed parameter, as piecewise-linear segments.
+  - Neither interface names a maximum. The VST3 SDK's host helper reserves 5 points and can grow.
+  - FMOD sends parameters as targets with a seek speed through its command buffer, and a full buffer stalls the
+    caller.
+
+| Engine | Where events live | Audio thread allocates or frees | Cap | How past events leave | Control side's count |
+|---|---|---|---|---|---|
+| Chromium | one vector, under a lock | frees, sorts | none | erased after each render, one kept | shared, under the lock |
+| Gecko | two arrays, one per thread | copies, grows | none | each side against its own time, one kept | its own copy's |
+| WebKit | one vector, under a lock | frees | none | erased on the audio thread, one kept | shared, under the lock |
+| web-audio-api-rs | a render-side `Vec` | can grow, drops | none (a 256-message channel) | popped into the last event | none |
+| CLAP, VST3 | per block, the host's | the host's | none in the interface | gone with the block | not applicable |

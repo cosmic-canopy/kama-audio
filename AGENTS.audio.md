@@ -26,7 +26,7 @@ It is the audio half of kyoten's rule that each engine module is built on a gene
 **Seeded on 2026-11-13 with `kama seed` on kama 0.9.938+g94365be5 (kyoten's pin). The design pass is done
 (2026-11-15): areas 1 to 5 are decided (§ Decided, 1 to 30), and so are the first slice's module cut (31) and its
 command protocol's timing (32 and 33), its slots (34 and 35), the program's memory (36), the offline render (37),
-where a node's samples live (38) and the first source (39),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be. This repository's documents, each to one purpose:
+where a node's samples live (38), the first source (39) and `AudioParam`'s timeline (40 to 43),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be. This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
 - [ROADMAP.md](ROADMAP.md) is the order, by example (decision 28), and [ROADMAP_DETAIL.md](ROADMAP_DETAIL.md) its
@@ -402,7 +402,10 @@ where a node's samples live (38) and the first source (39),** on the evidence in
   - on 2026-11-18, the program's memory as callbacks, `AudioMemory` (36), and kyoten's pin at 0.9.978 on both
     machines, for `try new` into a `Shared` (KR-399 to KR-402);
   - on 2026-11-19, the offline render as a request the program polls, advanced by `update()` (37), a node's output
-    samples in a block of its own drawn at the make (38), and `ConstantSourceNode` as the first source (39).
+    samples in a block of its own drawn at the make (38), and `ConstantSourceNode` as the first source (39);
+  - on 2026-11-20, `AudioParam`'s four questions: one pool of events per context (40), `gain` and `offset` a-rate from
+    the start (41), the program side's own copy of each timeline with one rule for dropping events (42), and the curve
+    with the buffer's sample memory (43).
 - **Found on the way: KAUD-7, KAUD-8, KAUD-9 and KAUD-10.**
   - std's collections trap when their allocator has no room (KAUD-7, kama's KR-403, briefed). So every declared
     capacity takes its storage as the ring's does, through `Slots`, since 2026-11-18 in the internal module
@@ -418,10 +421,9 @@ where a node's samples live (38) and the first source (39),** on the evidence in
     storage through `Slots` too.
 - **Next:**
   - **`AudioParam`,** Web Audio's, with its automation timeline (decision 32: each parameter's events kept in its node,
-    a declared capacity, a full timeline an error at the call), first as the gain's `gain` and the constant's `offset`,
-    in place of the offset set at the make. Its questions are the owner's when it comes up: the timeline's declared
-    capacity per parameter, a-rate and k-rate (FEATURES.md puts the second rung with the synth), and how the program
-    side counts the events the playhead has passed (decision 9's snapshots);
+    a full timeline an error at the call), first as the gain's `gain` and the constant's `offset`, in place of the
+    offset set at the make. **Its four questions are decided (40 to 43):** one pool of events per context, a-rate from
+    the start, the program side's own copy of each timeline, and the curve with the buffer's sample memory;
   - **then the buffer player and the first golden** (AUD-29's 2 s buffer looped 8 times through a gain with a ramp).
     The buffer player's stereo buffers bring the cases for the seven mutations of the render that only a node of more
     than one channel besides the destination can reach (SPEC.md § Proved by mutation, the render and the first source),
@@ -1329,6 +1331,8 @@ Those questions stay in kyoten's `audio.md`.
       - Web Audio's model is decision 3's, so MDN documents the lower tier's timing as well as its names.
     - **For replay** (decision 7), a run made in real time also needs the quantum each flush landed in. The way back
       can report it. How is decided when replay is built (the `session` example).
+    - **Amended on 2026-11-20:** decision 40 declares the timelines' capacity per context, in one pool that its
+      parameters share, and decision 42 says how each side drops the events the render has passed.
 33. **Decided on 2026-11-15: a flush lands whole, in one quantum** (AUD-29, the command protocol). The owner took the
     recommendation.
     - **Calls collect in the program side's backlog** (decision 8), in order. The context's `update()` flushes it
@@ -1478,6 +1482,63 @@ Those questions stay in kyoten's `audio.md`.
       end reported on the way back, and a released one kept while it plays.
     - **Why:** the buffer player needs every one of those pieces, and this one needs no answer on how a buffer's samples
       count against the sample memory. It pulls the constant source forward from the synth example to the loop.
+40. **Decided on 2026-11-20: a parameter's automation events live in one pool per context** (AUD-29, `AudioParam`;
+    decisions 5, 6 and 32). Every `AudioParam` call adds an event to its timeline. That includes a `.value` set, since
+    Web Audio makes it `setValueAtTime(value, currentTime)` and never replaces an earlier event. The audio side never
+    allocates, so the events need memory declared at the make. Offered one pool per context, or a fixed count per
+    parameter (decision 32's words), the owner took the recommendation.
+    - **`OfflineAudioContextOptions.eventCapacity`, 4,096 by default,** is four for each of the default 1,024 node rows,
+      as `connectionCapacity` is. It must be at least one, or `NotSupported`. It counts the events every parameter of
+      the context can hold at once, and they are drawn at the make with the rest (decision 6).
+    - **Each parameter's timeline is a list in the pool, sorted by frame.** A tie goes after the events already at its
+      frame, as in Web Audio. Each side holds one pool (decision 42). A parameter with no events costs nothing.
+    - **A full pool is `AudioError::TooManyEvents` at the call,** and nothing changes (decisions 6 and 8).
+    - **Why:**
+      - None of Chromium, Gecko, WebKit and web-audio-api-rs caps a timeline, and all four allocate or free events on
+        the audio thread (RESEARCH.md § 12.2), so there was no layout to copy.
+      - A fixed count per parameter sizes every parameter for the busiest lane: 16 events a parameter at 1,024 rows of
+        one parameter is 512 KiB, and about 3 MiB once a row holds a panner's six, most of it idle. Meanwhile a DAW's
+        lane can hold hundreds of points within its scheduling window.
+      - Connections vary per node in the same way, and they are already one pool per context.
+    - **Amends decision 32,** whose capacity "declared per parameter" becomes declared per context.
+41. **Decided on 2026-11-20: `gain` and `offset` are a-rate from the start** (AUD-29, `AudioParam`; decision 3). Web
+    Audio computes both at every sample frame. Computed once a quantum instead, a fade becomes a staircase of 2.7 ms
+    steps at 48 kHz, an audible zipper that no browser renders. Offered a-rate now, k-rate until the synth, or both
+    rates and `automationRate` now, the owner took the recommendation.
+    - **A parameter is computed for each frame of the quantum** from its timeline, and clamped to its nominal range on
+      the way out. Until a node can drive a parameter (AUD-34's `connect(param)`), nothing is added to it.
+    - **A quantum that the timeline does not change computes one value,** as Chromium's `HasSampleAccurateValues` does,
+      and the node applies it as a constant.
+    - **`automationRate` and k-rate stay with the synth's row,** as FEATURES.md has them.
+    - **Why:** these are Web Audio's defaults for these two parameters (decision 3). The loop's golden is a gain with a
+      ramp, so its hash would otherwise change when a-rate came.
+42. **Decided on 2026-11-20: the program side keeps its own copy of each timeline, and both sides drop events by one
+    rule** (AUD-29, `AudioParam`; decisions 9 and 32). A call is refused when the pool is full, so the program side
+    must know how many events the audio side still holds, and events leave as the render passes them. Offered the
+    program side's own copy, a report on the way back for each event dropped, or a snapshot of each parameter's count,
+    the owner took the recommendation.
+    - **The program side keeps each timeline's frames and kinds** in a pool of its own, of the same capacity, as Gecko
+      keeps a main-thread copy of each timeline beside its graph thread's.
+    - **The one rule: an event is dropped once the event after it has begun,** its frame at or before the next frame to
+      render. The last event that has begun stays, since a ramp starts from it and a `setTarget` decays from it. Every
+      engine keeps it: Chromium's and WebKit's "always leave at least one event", Gecko's "keep one event prior".
+    - **The program side applies the rule with the frames rendered:** an offline render's count now, and later a
+      real-time context's playhead (decision 9). It is never ahead of the audio side, so its count is never below what
+      the audio side holds; an event still in flight is counted by the program side first.
+    - **Nothing is added to the way back.**
+    - **Why:**
+      - Reports would size the way back by events instead of node rows (decision 9), and turn a burst of `.value` sets
+        into a burst of reports.
+      - A count snapshot would need every command to carry a sequence number, to say which events the count includes.
+43. **Decided on 2026-11-20: `setValueCurveAtTime` comes with the buffer's sample memory** (AUD-29, `AudioParam`;
+    decision 6). A curve is an array of the program's values, of any length, which Web Audio copies at the call for
+    the audio side to read. That is sample memory, the question already waiting for `AudioBuffer`. Offered building it
+    with that question or now with a pool of its own, the owner took the recommendation.
+    - **The other six methods and `.value` are built first.** The curve comes with the buffer player, together with its
+      overlap rule (`NotSupportedError`), its implicit event at its end, and its branch of `cancelAndHoldAtTime`.
+    - **The sample-memory question is asked once, for buffers and curves together.**
+    - **Why:** it gives one answer for every program sample the audio side reads, and the loop's golden needs only a
+      ramp.
 
 ## Where the truth is
 

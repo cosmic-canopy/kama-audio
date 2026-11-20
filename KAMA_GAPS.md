@@ -3,7 +3,10 @@
 What this package hits in kama. Each entry is reduced to the smallest program that shows it and **run** on the version
 it names. Never edit `../kama` from here: this file is how kama hears about it, relayed by the owner.
 
-**Current compiler:** kama 0.9.978+g5e542c55, kyoten's pin since 2026-11-18 (bumped on the Windows box, rebuilt on the Mac the same day from a clean clone; 0.9.966 before it, 0.9.960 and 0.9.956 before that; seeded on 0.9.938). KAUD-2, KAUD-7, KAUD-9 and KAUD-10 reproduce on it and on 0.9.981, kama's origin `dev` that day, and two of KAUD-5's three causes stand. KAUD-8 is fixed by KR-399 (0.9.973), KAUD-6 by KR-332 (0.9.965), and KAUD-1, KAUD-3 and KAUD-4 before them (Retired, below).
+**Current compiler:** kama 0.9.978+g5e542c55, kyoten's pin since 2026-11-18 (bumped on the Windows box, rebuilt on the Mac the same day from a clean clone; 0.9.966 before it, 0.9.960 and 0.9.956 before that; seeded on 0.9.938). KAUD-2, KAUD-7, KAUD-9 and KAUD-10 reproduce on it and on 0.9.981, kama's origin `dev` that day, and two of KAUD-5's three causes stand. KAUD-8 is fixed by KR-399 (0.9.973), KAUD-6 by KR-332 (0.9.965), and KAUD-1, KAUD-3 and KAUD-4 before them (Retired, below). **On 2026-11-20 kama's origin `dev` was at 0.9.1000** (`85099809`). Its log says three of these are answered there, none verified here and none on the pin, so each stays open until a bump runs its repro:
+- KAUD-7: KR-403 (0.9.996 to 0.9.999): the array family, the hash family, `SlotMap`, `BitSet` and `FixedArray` answer no room;
+- KAUD-10: `a75783f0` (0.9.993): `try new` evaluates its argument list only once the box is drawn;
+- KAUD-9: filed as KR-420.
 
 Ids are `KAUD-<n>` and are permanent. **Next id: KAUD-12**
 

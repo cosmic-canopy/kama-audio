@@ -152,7 +152,23 @@ where a node's samples live (38), the first source (39) and `AudioParam`'s timel
     - 8 `stop` cases (`tests/src/stop_tests.kama`), each seen red against a stub first, or, for the last two, against
       the mutations they were written for.
 
-  154 cases, green on every leg: native debug and release, wasm debug and release.
+  - on 2026-11-20, **`AudioParam` and its automation timeline** (decisions 3, 32 and 40 to 43; SPEC.md § Parameters):
+    - `audio::AudioParam` (`src/param.kama`), answered by `GainNode.gain()` and `ConstantSourceNode.offset()`: `value()`,
+      `setValue(value:)`, `setValueAtTime`, both ramps, `setTargetAtTime`, `cancelScheduledValues` and
+      `cancelAndHoldAtTime`, a-rate, with a quantum the timeline does not change computing one value. A gain now
+      multiplies its input by its gain at every frame, and a constant's output is its offset's value;
+    - the pool and the one rule: `audio::graph::Timelines` (`src/graph/timelines.kama`), the program side's copy and
+      the audio side's lists, and `audio::graph::Automation` (`src/graph/automation.kama`), the events' values, each
+      parameter's state and Web Audio's computation; `OfflineAudioContextOptions.eventCapacity` and
+      `AudioError::TooManyEvents`; seven parameter commands; twenty-five parts;
+    - 13 `param` cases (`tests/src/param_tests.kama`) and 11 `param-automation` cases
+      (`tests/src/automation_tests.kama`), each seen red against a stub first, or, for the last two automation cases,
+      against the mutations they were written for, and the bytes case pinning what it measured; the `nodes` cases
+      sharpened to twenty-five parts and `eventCapacity`'s default and range;
+    - the same bits on every leg under `reproducible-float`: a probe's ramps, target and hold hash
+      `18433848700149987868` natively and on wasm, debug and release (`.scratch/aud29-param/hash/`).
+
+  178 cases, green on every leg: native debug and release, wasm debug and release.
 - **Settled while building the table, reported to the owner to object to** (each within decisions 34 and 35):
   - the name `SlotTable`, and its calls: `take()`, `countUp(id:)`, `countDown(id:)`, `nextRelease()`, `free(id:)`,
     `countOf(id:)`, `length()`, `capacity()`, `retired()`;
@@ -334,6 +350,44 @@ where a node's samples live (38), the first source (39) and `AudioParam`'s timel
   - **`numberOfInputs()` and `numberOfOutputs()` are members of `AudioNode`,** Web Audio's, and a connect to a node
     with no input is `IndexSize`, after `InvalidAccess`, as Web Audio's connect checks them. The first mutation pass
     found it: a connect to a constant was taken, and one not playing passed its input on.
+- **Settled while building `AudioParam`, reported to the owner to object to** (each within decisions 3, 32 and 40 to
+  43, on Web Audio's text at `afa7542e`):
+  - **a node answers its parameter as a handle,** `gain()` and `offset()`, each a fresh `AudioParam` holding a counted
+    copy of the node's row, one accessor as MDN's `gain.gain`, where decision 3's `x()`/`xMut()` pair would have split
+    reading `value()` from the calls. Both shapes compiled on the pin (`.scratch/aud29-param/`); a kept parameter keeps
+    its node's row, so its timeline is never another node's;
+  - **every call answers `Result<Unit, AudioError>`,** as `connect` does, where Web Audio returns the parameter for
+    chaining; `setValue(value:)` is the `value` setter;
+  - **a refused `setValue` changes nothing,** `[[current value]]` included, where Web Audio assigns the slot before the
+    `setValueAtTime` it calls throws;
+  - **event times are frames** by decision 3's rule, where Web Audio's text says times "are not quantized", so a ramp
+    runs between two frames;
+  - **a command landing after its frame keeps it,** counted late: the render is from then on what it would have been
+    had it landed in time, and a replay is the same run. Chromium moves a late event to its landing time, which can
+    reorder it after an event that began meanwhile;
+  - **a ramp's implicit start is a command of its own,** an anchor sent first at the call's frame, which takes a place
+    in the pool, as Chromium inserts a `setValueAtTime`. Web Audio's "current context time" for a ramp after a started
+    target is that frame;
+  - **a hold that adds a set needs room for it once the events it cuts are counted out;**
+  - **both sides apply the one rule to a parameter whenever they change it,** the program side at the call and the
+    audio side as the command lands, not only as time passes. Found while building: otherwise calls that each pass the
+    one before (three `setValue`s at one frame, two events declared) land together in one quantum and overflow the
+    audio side's pool. So decision 42's "never below" is, exactly: at every command the audio side holds no more events
+    than the program side counted when it made the call; a cancel on its way makes the program side count fewer until
+    it lands, before any call that uses its room;
+  - **`TooManyEvents` is a new `AudioError`,** and `Range` takes a value, a target or a time constant not finite,
+    Web Audio's IDL `TypeError` folded in as for times;
+  - **the clamp to `[minValue, maxValue]` and the NaN rule wait** for the first parameter with a narrower range or an
+    input: with `gain` and `offset` unbounded and inputless, nothing can reach them, so code for them now could not be
+    tested;
+  - **a command grows from 24 bytes to 40,** a target's value and time constant beside its frame: 16 KiB more for the
+    default ring and 64 KiB for the backlog;
+  - **`PARAMETERS` is one a slot,** a gain's and a constant's; the buffer player's two widen it;
+  - **the getter reads the engine's value at the last quantum's first frame directly,** which a real-time context's
+    snapshot (decision 9) replaces;
+  - **its cost, measured:** an event takes 64 bytes, a point of 24 on each side and its values' 16 on the audio side
+    (256 KiB at the default 4,096), and a node slot's parameters 48 (48 KiB at 1,024 rows);
+  - **two more seams, sixteen in all:** `audiotests::eventsHeldIn` and `audioEventsIn`.
 - **Proved by mutation:**
   - a source's stop and its end (`.scratch/aud29/mutate_stop.py`, through the whole gate): **33 of 38 caught,** none
     by a hang, none refused by kama, the other 5 equivalent (refusals of stops no call can send, an unstarted source
@@ -420,27 +474,24 @@ where a node's samples live (38), the first source (39) and `AudioParam`'s timel
   - std's `FixedArray` traps when its allocator has no room, as KAUD-7's collections do, so the slot array takes its
     storage through `Slots` too.
 - **Next:**
-  - **`AudioParam`,** Web Audio's, with its automation timeline (decision 32: each parameter's events kept in its node,
-    a full timeline an error at the call), first as the gain's `gain` and the constant's `offset`, in place of the
-    offset set at the make. **Its four questions are decided (40 to 43):** one pool of events per context, a-rate from
-    the start, the program side's own copy of each timeline, and the curve with the buffer's sample memory;
-  - **then the buffer player and the first golden** (AUD-29's 2 s buffer looped 8 times through a gain with a ramp).
+  - **the buffer player and the first golden** (AUD-29's 2 s buffer looped 8 times through a gain with a ramp).
     The buffer player's stereo buffers bring the cases for the seven mutations of the render that only a node of more
     than one channel besides the destination can reach (SPEC.md § Proved by mutation, the render and the first source),
     and the speakers' down-mixes with decision 38's down-mix at the capacity. **The `AudioBuffer`'s sample memory is the
-    owner's question,** asked when a buffer is made to be played: how its samples count against decision 6's sample
-    memory;
+    owner's question,** asked when a buffer is made to be played, once for buffers and `setValueCurveAtTime`'s curves
+    (decision 43): how their samples count against decision 6's sample memory. The curve, its overlap rule and its branch
+    of `cancelAndHoldAtTime` are built with the answer; the buffer player's `playbackRate` and `detune` widen
+    `PARAMETERS` to two;
   - **the rest of AUD-1's commands, each with its call:** `disconnect()` and its forms, each needing a name of its own
     since kama has no overloading, which brings the cases for a muted node unmuted and a slot reused after a node of
     more channels; a parameter's events with `AudioParam`;
   - then the context's options and memory (AUD-4) and `update()` (AUD-5).
-- **Read first:** § Decided (4, 6, 9 and 32 to 39 above all), SPEC.md § Contexts and nodes, § The commands, § The
-  audio side and the way back, § Connections, § The offline render, § The destination and the render's order and § The
-  render and the first source, ROADMAP_DETAIL.md § AUD-29, RESEARCH.md § 11 (the engines' render memory and the
-  layouts timed), and the probes it starts from (`aud-probe-cmd` for the commands and the way back, `aud-probe-routes`
-  for slots and a block split at a frame, `aud29-order` and `aud29-blocks` for the render's costs). For `AudioParam`,
-  Web Audio's automation algorithm (its § AudioParam, the timeline's events and how each computes its value) is the
-  text to read before the questions are asked.
+- **Read first:** § Decided (4, 6, 9 and 32 to 43 above all), SPEC.md § Contexts and nodes, § The commands, § The
+  audio side and the way back, § Connections, § The offline render, § The destination and the render's order, § The
+  render and the first source and § Parameters, ROADMAP_DETAIL.md § AUD-29, RESEARCH.md § 11 (the engines' render
+  memory and the layouts timed) and § 12 (Web Audio's parameters and the engines' timelines), and the probes it starts
+  from (`aud-probe-cmd` for the commands and the way back, `aud-probe-routes` for slots and a block split at a frame,
+  `aud29-order` and `aud29-blocks` for the render's costs, `aud29-param` for the parameters' shape and bits).
 - **Each slice checks the owner's games for code it can take** (2026-11-18, after the owner asked why audio came so
   fast in them). `../friendly-fire-department/audio/` and `../the-mallow-man/audio/` each answer one game: a fixed set
   of commands, a ring that drops when full, and the web leg rendered on the page's thread. But parts of them fit rungs
@@ -1524,7 +1575,10 @@ Those questions stay in kyoten's `audio.md`.
       engine keeps it: Chromium's and WebKit's "always leave at least one event", Gecko's "keep one event prior".
     - **The program side applies the rule with the frames rendered:** an offline render's count now, and later a
       real-time context's playhead (decision 9). It is never ahead of the audio side, so its count is never below what
-      the audio side holds; an event still in flight is counted by the program side first.
+      the audio side holds; an event still in flight is counted by the program side first. **Sharpened while building**
+      (2026-11-20, reported): both sides also apply the rule to a parameter whenever they change it, at the call and as
+      the command lands, so at every command the audio side holds no more events than the program side counted when it
+      made the call; a cancel on its way makes the program side count fewer only until it lands.
     - **Nothing is added to the way back.**
     - **Why:**
       - Reports would size the way back by events instead of node rows (decision 9), and turn a burst of `.value` sets

@@ -1,0 +1,97 @@
+// audio::AudioParam, Web Audio's `AudioParam` (decisions 3, 32 and 40 to 43): a node's parameter, its value at every
+// frame computed from its automation timeline.
+//
+// - **A node answers its parameters,** as Web Audio's attributes are its parameters: `GainNode.gain()`,
+//   `ConstantSourceNode.offset()`. The handle holds its node's row, counted as a copy of the node is (decision 34), so a
+//   parameter kept outlives a node dropped, and its timeline is never another node's.
+// - **Every call adds to or cuts its timeline,** which lives in its node on each side (decision 32), in the one pool of
+//   events its context declares, `eventCapacity` (decision 40). A full pool is `TooManyEvents` at the call.
+// - **Times are Web Audio's,** float64 seconds on the context's clock, each made a frame by decision 3's one rule, and a
+//   time before the context's `currentTime` is clamped to it, as Web Audio's text says. The frame travels in its command.
+// - **The value at each frame is Web Audio's computation** (its § Computation of Value): a `setValueAtTime` holds its
+//   value from its frame; a ramp runs from the event before it to its own frame, linearly or exponentially (an
+//   exponential ramp from 0, or across 0, holds its start); a `setTargetAtTime` approaches its target from its frame
+//   with its time constant; after the last event its value holds. Both of the first parameters are a-rate, computed at
+//   every frame (decision 41). The value a node uses is clamped to `[minValue(), maxValue()]`, and a NaN is
+//   `defaultValue()`; the timeline itself is never clamped.
+// - **`value()` is Web Audio's `[[current value]]`:** what `setValue(value:)` set, until an update has rendered a quantum
+//   since, and then the value at that quantum's first frame.
+// - **What it refuses, changing nothing,** in Web Audio's order: a time negative, not finite or past 2^51 frames, a value
+//   not finite, an exponential ramp to 0 and a time constant below 0 are `Range` (Web Audio's `RangeError`, and its
+//   IDL's `TypeError` for a value not finite); a full backlog is `TooManyCommands`; a full pool is `TooManyEvents`.
+// - **`setValueCurveAtTime` comes with the buffer player** (decision 43), and `automationRate` with the synth
+//   (decision 41).
+
+import { audio::graph::NodeHold, AudioError };
+
+export { AudioParam };
+
+// The largest finite float32: the nominal range of an unbounded parameter, as Web Audio's most-positive-single-float.
+comptime float32 MOST_POSITIVE = 3.4028234663852886e38;
+
+type resource AudioParam implements Copyable<This>(bare: give) {
+    NodeHold hold;
+    int32 index = 0;
+    float32 fallback = 1;
+
+    // The node's parameter `index`, holding its row; the package's nodes make theirs.
+    public ctor of(NodeHold hold, int32 index, float32 defaultValue) {
+        this.hold = give hold;
+        this.index = index;
+        this.fallback = defaultValue;
+    }
+
+    public ctor copy(ref AudioParam source) {
+        this.hold = copy source.hold;
+        this.index = source.index;
+        this.fallback = source.fallback;
+    }
+
+    // Web Audio's `defaultValue`, `minValue` and `maxValue`: an unbounded parameter's range is the finite float32s.
+    public const fn float32 defaultValue() { return this.fallback; }
+
+    public const fn float32 minValue() { return -MOST_POSITIVE; }
+
+    public const fn float32 maxValue() { return MOST_POSITIVE; }
+
+    // Web Audio's `value` getter, `[[current value]]`.
+    public const fn float32 value() { return this.hold.paramValue(index: this.index); }
+
+    // Web Audio's `value` setter: `setValueAtTime(value, currentTime)`, and `[[current value]]` set at once when taken.
+    public fn Result<Unit, AudioError> setValue(float32 value) { return this.hold.setParamValue(index: this.index, value: value); }
+
+    // Web Audio's `setValueAtTime(value, startTime)`: the value from `startTime`'s frame.
+    public fn Result<Unit, AudioError> setValueAtTime(float32 value, float64 startTime) {
+        return this.hold.setValueAtTime(index: this.index, value: value, startTime: startTime);
+    }
+
+    // Web Audio's `linearRampToValueAtTime(value, endTime)`: a straight line from the event before it to `value` at
+    // `endTime`'s frame. With no event before it, it starts from the current value at `currentTime`.
+    public fn Result<Unit, AudioError> linearRampToValueAtTime(float32 value, float64 endTime) {
+        return this.hold.rampTo(index: this.index, value: value, endTime: endTime, exponential: false);
+    }
+
+    // Web Audio's `exponentialRampToValueAtTime(value, endTime)`: an exponential curve from the event before it to
+    // `value` at `endTime`'s frame; `value` 0 is `Range`, and a start of 0, or of the other sign, holds until the end.
+    public fn Result<Unit, AudioError> exponentialRampToValueAtTime(float32 value, float64 endTime) {
+        return this.hold.rampTo(index: this.index, value: value, endTime: endTime, exponential: true);
+    }
+
+    // Web Audio's `setTargetAtTime(target, startTime, timeConstant)`: from `startTime`'s frame the value approaches
+    // `target`, by e^(−t/timeConstant); a time constant of 0 jumps to it, and one below 0 is `Range`.
+    public fn Result<Unit, AudioError> setTargetAtTime(float32 target, float64 startTime, float32 timeConstant) {
+        return this.hold.targetAt(index: this.index, target: target, startTime: startTime, timeConstant: timeConstant);
+    }
+
+    // Web Audio's `cancelScheduledValues(cancelTime)`: every event at or after `cancelTime`'s frame is cut, a ramp
+    // running then included, and the value is what the events left compute.
+    public fn Result<Unit, AudioError> cancelScheduledValues(float64 cancelTime) {
+        return this.hold.cancelFrom(index: this.index, cancelTime: cancelTime);
+    }
+
+    // Web Audio's `cancelAndHoldAtTime(cancelTime)`: every event after `cancelTime`'s frame is cut, and the value there
+    // held: a ramp running then ends there at the value it had reached, and a `setTargetAtTime` stops there.
+    public fn Result<Unit, AudioError> cancelAndHoldAtTime(float64 cancelTime) {
+        return this.hold.cancelAndHold(index: this.index, cancelTime: cancelTime);
+    }
+}

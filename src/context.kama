@@ -22,7 +22,7 @@ export { BaseAudioContext, OfflineAudioContext, OfflineAudioContextOptions, Audi
 // Why a context or a node was not made.
 type enum AudioError implements Error {
     NotSupported, OutOfMemory, TooManyNodes, TooManyCommands, TooManyConnections, InvalidAccess, InvalidState, IndexSize,
-    TooManySuspends, Range;
+    TooManySuspends, Range, TooManyEvents;
 
     public const fn string message() {
         return match (this) {
@@ -35,7 +35,8 @@ type enum AudioError implements Error {
             case InvalidState: "the render is not in a state for the call, as Web Audio's InvalidStateError: started already, not started, or a suspend's frame at or before the current time, at or past the end, or taken";
             case IndexSize: "an index is out of bounds, as Web Audio's IndexSizeError: a channel a buffer does not have, a frame below 0, or the input of a node that has none";
             case TooManySuspends: "every suspend the context declared is scheduled; one is free again once the render reaches it";
-            case Range: "a value is outside its range, as Web Audio's RangeError: a time negative, not finite, or past 2^51 frames";
+            case Range: "a value is outside its range, as Web Audio's RangeError: a time negative, not finite, or past 2^51 frames, a parameter's value not finite, an exponential ramp to 0, or a time constant below 0";
+            case TooManyEvents: "every automation event the context declared is held; an event leaves once the render has passed it and the one after it has begun";
         };
     }
 }
@@ -63,6 +64,7 @@ type value OfflineAudioContextOptions {
     public int64 framesPerUpdate = 8192;     // the frames an update renders at least, in whole quanta (decision 37)
     public isize suspendCapacity = 64;       // the suspends a render can have scheduled at once (decisions 6 and 37)
     public int32 channelCapacity = 2;        // the most channels a node carries, or numberOfChannels when more (decision 38)
+    public isize eventCapacity = 4096;       // the automation events every parameter holds at once, four for each node row (decision 40)
     public AudioMemory memory = AudioMemory.global();
 
     public ctor make(int64 length, float32 sampleRate) {
@@ -83,8 +85,8 @@ type resource OfflineAudioContext implements BaseAudioContext {
     int64 frames = 1;
 
     // The package's one test seam into a context: the tests program reads its rows and its due releases, flushes it,
-    // reads its ring as the audio side would, renders a quantum on its audio side, reads the way back, and reads the
-    // render's order.
+    // reads its ring as the audio side would, renders a quantum on its audio side, reads the way back, reads the
+    // render's order, and counts the automation events each side holds.
     friend audiotests::rowsHeldIn[rowsHeld];
     friend audiotests::releaseDueIn[releaseDue];
     friend audiotests::flushIn[flush];
@@ -99,6 +101,8 @@ type resource OfflineAudioContext implements BaseAudioContext {
     friend audiotests::orderAtIn[orderAt];
     friend audiotests::mutedIn[muted];
     friend audiotests::lateIn[late];
+    friend audiotests::eventsHeldIn[eventsHeld];
+    friend audiotests::audioEventsIn[audioEvents];
 
     private ctor adopt(Shared<ContextState, AudioMemory> state, int32 channels, int64 frames) {
         this.state = give state;
@@ -113,7 +117,7 @@ type resource OfflineAudioContext implements BaseAudioContext {
             || options.sampleRate < LOWEST_RATE || options.sampleRate > HIGHEST_RATE || options.nodeCapacity < 1
             || options.ringCapacity < 1 || options.backlogCapacity < 1 || options.connectionCapacity < 1
             || options.framesPerUpdate < 1 || options.suspendCapacity < 1 || options.channelCapacity < 1
-            || options.channelCapacity > MOST_CHANNELS) {
+            || options.channelCapacity > MOST_CHANNELS || options.eventCapacity < 1) {
             return Result::Err(error: AudioError::NotSupported);
         }
         Result<Shared<ContextState, AudioMemory>, AudioError> state =
@@ -121,7 +125,7 @@ type resource OfflineAudioContext implements BaseAudioContext {
                       backlogCapacity: options.backlogCapacity, connectionCapacity: options.connectionCapacity,
                       channels: options.numberOfChannels, channelCapacity: options.channelCapacity, length: options.length,
                       framesPerUpdate: options.framesPerUpdate, suspendCapacity: options.suspendCapacity,
-                      sampleRate: options.sampleRate);
+                      eventCapacity: options.eventCapacity, sampleRate: options.sampleRate);
         return match (give state) {
             case Ok(value: s): Result::Ok(value: OfflineAudioContext.adopt(state: give s, channels: options.numberOfChannels,
                                                                             frames: options.length));
@@ -214,8 +218,13 @@ type resource OfflineAudioContext implements BaseAudioContext {
     // Whether `node` is muted, in a cycle.
     private const fn bool muted(int64 node) { return this.state.muted(id: node); }
 
-    // The starts the audio side applied late.
+    // The starts, stops and automation events the audio side applied late.
     private const fn int64 late() { return this.state.late(); }
+
+    // The automation events the program side counts, and those the audio side holds (decision 42).
+    private const fn isize eventsHeld() { return this.state.eventsHeld(); }
+
+    private const fn isize audioEvents() { return this.state.audioEvents(); }
 
     // A connection no call would send, added to the backlog: from `from`'s output to `to`'s input, any ids at all.
     private fn bool forgeConnect(int64 from, int64 to) { return this.state.send(command: Command::Connect(from: from, to: to)); }

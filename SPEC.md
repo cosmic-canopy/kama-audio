@@ -274,23 +274,28 @@ it. Its members:
   - `suspendCapacity`, the suspends its render can have scheduled at once, 64 by default (decisions 6 and 37);
   - `channelCapacity`, the most channels a node carries, 2 by default; the context uses its `numberOfChannels` when
     that is more (decision 38);
+  - `eventCapacity`, the automation events every parameter of the context holds at once, 4,096 by default, four for
+    each node row (decision 40);
   - `memory`, `AudioMemory.global()` by default.
-- **What a make takes:** eighteen parts, drawn from `options.memory` once each and in this order: the slot table, the
-  command ring, the backlog, the way back, the program side's connections (the connections and a list head for each
-  slot, two allocations), the audio side (its array of nodes, its connections, two allocations, the marks of the
-  lifetime walk and the order's search, the render's order, the slots' states, and their blocks, a quantum for each of
-  the channels a node carries, decision 38), the render's output (its samples and the box that counts them), its
-  suspends, the rows' source states, a byte each, then the state. The way back and the source states have
-  `nodeCapacity` places; the array, the list heads, the marks, the order, the states and the blocks have one more, the
-  destination's slot. The blocks are the render's sample memory: 1 MiB at 1,024 rows in stereo, 16 MiB at 32 channels.
-  The
+- **What a make takes:** twenty-five parts, drawn from `options.memory` once each and in this order: the slot table,
+  the command ring, the backlog, the way back, the program side's connections (the connections and a list head for
+  each slot, two allocations), the audio side (its array of nodes, its connections, two allocations, the marks of the
+  lifetime walk and the order's search, the render's order, the slots' states, their blocks, a quantum for each of the
+  channels a node carries, decision 38, and its parameters: their timelines, the events and a list head for each
+  parameter, two allocations, the events' values and the parameters' states), the render's output (its samples and
+  the box that counts them), its suspends, the rows' source states, a byte each, the program side's copy of the
+  timelines (two allocations) and the parameters' current values, then the state. The way back and the source states
+  have `nodeCapacity` places; the array, the list heads, the marks, the order, the states, the blocks and the
+  parameters' parts have one more, the destination's slot. The blocks are the render's sample memory: 1 MiB at 1,024
+  rows in stereo, 16 MiB at 32 channels. An event takes 64 bytes across both sides, a point of 24 on each and its values'
+  16 on the audio side (256 KiB at the default 4,096), and the parameters 48 bytes a slot (48 KiB at 1,024 rows). The
   state is one `Shared`, made by `try new(allocator:)`, that holds the rest. All go back with the last hold, but the
   output's, which an `AudioBuffer` may still hold.
 - **What a make answers instead** (`audio::AudioError`), with nothing left allocated:
   - `NotSupported` for an option outside Web Audio's ranges, as Web Audio's `NotSupportedError`: 1 to 32 channels, a
     length of at least one frame, a sample rate from 3,000 to 768,000 Hz. A node, ring, backlog or connection capacity
-    below one is the same, and so is a `framesPerUpdate` or a `suspendCapacity` below one, and a `channelCapacity`
-    outside 1 to 32;
+    below one is the same, and so is a `framesPerUpdate`, a `suspendCapacity` or an `eventCapacity` below one, and a
+    `channelCapacity` outside 1 to 32;
   - `OutOfMemory` when the memory has no room for a part. Every part taken before it goes back. A capacity whose
     bytes no `usize` can hold, and an output whose samples no `isize` can count, are `OutOfMemory` too, before the
     allocator is asked: never a size that overflowed. So is a `nodeCapacity` of 2^32 or more, which would leave the
@@ -298,7 +303,7 @@ it. Its members:
 - **What it answers:** `sampleRate()`, `length()` and `numberOfChannels()`, as it was made, and `destination()`.
 - **Its render:** `startRendering()`, `update()`, `suspend(suspendTime:)`, `resume()` and `currentTime()` (§ The offline
   render).
-- **The test seam:** fourteen `friend` grants to the tests program:
+- **The test seam:** sixteen `friend` grants to the tests program:
   - `audiotests::rowsHeldIn` reads its rows held;
   - `audiotests::releaseDueIn` takes its next release due straight from the table;
   - `audiotests::flushIn` flushes it;
@@ -312,8 +317,10 @@ it. Its members:
     not show a render's overrun or a read of the wrong channel or frame;
   - `audiotests::orderAtIn` reads the node at a position in its render's order, and `audiotests::mutedIn` whether a
     node is muted;
-  - `audiotests::lateIn` reads how many starts its audio side applied late, until playback statistics make the count
-    public.
+  - `audiotests::lateIn` reads how many starts, stops and parameters' commands its audio side applied late, until
+    playback statistics make the count public;
+  - `audiotests::eventsHeldIn` reads the automation events its program side counts, and `audiotests::audioEventsIn`
+    those its audio side holds (decision 42).
 
 ### `audio::GainNode`
 
@@ -350,11 +357,12 @@ it. Its members:
 
 - **A command is flat and typed:** `audio::graph::Command`, a kama enum whose variants carry only numbers. So it
   crosses a ring, or a transferred buffer, as its bytes, and the audio side applies each kind by name. It names its
-  node by the row's id, never by a pointer (decision 34). Two kinds are built so far, each sent by a call that is:
-  - `Made(node, kind)`, sent by a node's make. `NodeKind` names what to make, `Gain` so far;
+  node by the row's id, never by a pointer (decision 34). The first two kinds:
+  - `Made(node, kind)`, sent by a node's make. `NodeKind` names what to make;
   - `Release(node)`, sent for a node whose last handle was dropped (decision 35).
 
-  Each later kind arrives with the call that sends it. `describe()` gives a command as text, `made gain 0:1` for a gain
+  Each later kind arrived with the call that sends it: § Connections, § The render and the first source and
+  § Parameters. `describe()` gives a command as text, `made gain 0:1` for a gain
   made at slot 0, generation 1. Tests read it that way, since they cannot import the internal module.
 - **What a flush sends,** all published with one store (decision 33):
   - first, the backlog's commands, in the order the calls were made, as many as the ring has room for;
@@ -686,7 +694,7 @@ Audio's `AudioDestinationNode`, its `destination` attribute, and its rendering a
   make, where `capacity` is `channelCapacity`, or the context's channels when more; and a state: the channels its
   block holds this quantum, the channels its input is fixed to, whether it is silent, and whether it is muted.
 - **Each quantum, every node in the order starts silent;** then each in turn renders into its block (a source), or
-  leaves its input there (a gain, which passes it until parameters bring its `gain`, and the destination), and adds
+  leaves its input there (a gain, which multiplies it by its `gain` at each frame, and the destination), and adds
   its output into the block of every node it feeds that is not muted. So when a node's turn comes, its block holds the
   sum of its inputs, and the destination's is the quantum's output.
 - **A silent node writes nothing and adds nothing,** Chromium's silent flag, so silence costs a flag. A muted node, out
@@ -703,9 +711,10 @@ Audio's `AudioDestinationNode`, its `destination` attribute, and its rendering a
 
 - **Web Audio's `ConstantSourceNode`,** made like every node (decisions 4, 34 and 35):
   `ConstantSourceNode.make(context:, options:)`, with `ConstantSourceOptions.make()`, whose `offset` is 1 by default.
-  The offset travels in the make's command (`NodeKind::Constant(offset)`); the `AudioParam` that makes it a parameter
-  comes with parameters. It connects as every node does.
-- **Its output is one channel of the offset, from its start's frame;** before it, and never started, silence.
+  The offset travels in the make's command (`NodeKind::Constant(offset)`) as its `offset()` parameter's value at the
+  make (§ Parameters). It connects as every node does.
+- **Its output is one channel of its offset's value at each frame, from its start's frame;** before it, and never
+  started, silence.
 - **`start(startTime:)` is Web Audio's `start(when)`:** kama reserves `when` (KAMA_GAPS.md KAUD-11), so the time takes
   the name Web Audio gives its other times. It is seconds on the context's clock, made a frame once by decision 3's rule
   (`frameAt`) and sent in a `Start` command (decision 32), and the source keeps it: its output begins at that frame,
@@ -769,6 +778,142 @@ Audio's `AudioDestinationNode`, its `destination` attribute, and its rendering a
   turn, a budget that steps by 4 bytes, the rows' source states being a byte a row. A `render` case covers the bytes:
   two channels take 4,000 more than one, the output's, and three 6,560 more than two, a quantum more for each of 5
   slots. A `destination` case declares 4 node rows, where 32 channels at the default 1,024 would draw 16 MiB.
+
+## Parameters
+
+**A node's parameters are Web Audio's `AudioParam`, computed at every frame from an automation timeline** (decisions 3,
+32 and 40 to 43; Web Audio's § AudioParam and § Computation of Value, read from its editor's draft at `afa7542e`,
+RESEARCH.md § 12).
+
+### `audio::AudioParam`
+
+- **A node answers its parameters:** `GainNode.gain()` and `ConstantSourceNode.offset()`, each a fresh `AudioParam`
+  holding a counted copy of its node's row (decision 34), so a parameter kept outlives a node dropped and its timeline
+  is never another node's. It is `Copyable`, as a node is. Both parameters are a-rate (decision 41), their
+  `defaultValue()` 1, their `minValue()` and `maxValue()` the finite float32s, ±3.4028235e38.
+- **`value()` is Web Audio's `[[current value]]`:** a gain's 1 or a constant's options' `offset` at the make; what
+  `setValue(value:)` set, at once; and, once an update has rendered a quantum since, the value the audio side computed
+  at that quantum's first frame, read from the engine.
+- **Its calls, each answering `Result<Unit, AudioError>`,** under Web Audio's names (MDN documents them):
+  - `setValue(value:)`, Web Audio's `value` setter: `setValueAtTime(value, currentTime)`, and `[[current value]]` set
+    once it is taken;
+  - `setValueAtTime(value:, startTime:)`;
+  - `linearRampToValueAtTime(value:, endTime:)` and `exponentialRampToValueAtTime(value:, endTime:)`;
+  - `setTargetAtTime(target:, startTime:, timeConstant:)`, the time constant in seconds;
+  - `cancelScheduledValues(cancelTime:)` and `cancelAndHoldAtTime(cancelTime:)`.
+
+  `setValueCurveAtTime` comes with the buffer player and its sample memory (decision 43), and `automationRate` with the
+  synth (decision 41).
+- **A time is Web Audio's float64 seconds,** made a frame by decision 3's rule (`frameAt`), and a time before
+  `currentTime` is clamped to the current frame, as Web Audio's text says. The frame travels in the call's command.
+- **Its refusals change nothing,** in Web Audio's order:
+  - `Range`, Web Audio's `RangeError`, and its IDL's `TypeError` folded in: a time negative, not finite or past 2^51
+    frames; a value or a target not finite; an exponential ramp to 0; a time constant below 0 or not finite;
+  - `TooManyCommands` with the backlog full: a ramp that must send its start first needs room for two commands;
+  - `TooManyEvents` with the context's pool of events full (decision 40): such a ramp needs room for two events, and a
+    hold that adds a set needs room for it once the events it cuts are counted out.
+
+### The timeline and its value
+
+- **A parameter's events are kept sorted by frame,** and an event added at a frame that holds events goes after them,
+  so the later wins: Web Audio has no rule that replaces an earlier event.
+- **The value at a frame comes from the events around it:** the last at or before it, and the first after it.
+  - Inside a ramp, the frame runs from the event before the ramp, its frame and value, to the ramp's own:
+    `V0 + (V1 − V0)(f − T0)/(T1 − T0)` for a linear ramp, `V0 (V1/V0)^((f − T0)/(T1 − T0))` for an exponential one,
+    which holds V0 when V0 is 0 or of the other sign.
+  - Otherwise the last event says: a set's value, or a ramp's end, holds; a target approaches its value,
+    `V1 + (V0 − V1) e^(−(f − T0)/(τ × rate))`, from V0, the value before it, and jumps with a τ of 0.
+  - Before every event, the parameter's held value: its value at the make, then the value the last quantum computed,
+    so cutting every event leaves the value where it was.
+- **A ramp with no event before it,** or after a target that has started, starts from the value at the current frame:
+  the call sends an anchor first, a set of the value the audio side's timeline has at that frame (Web Audio's implicit
+  `setValueAtTime`). **A ramp after a target that has not started takes its place,** running from the target's frame
+  and the value before it, as Web Audio's text says.
+- **A target's start is the value before it,** computed from the event before it while that event is in the timeline,
+  and kept in the target once it leaves; with no event ever before it, the held value at the first frame it is
+  computed for.
+- **`cancelScheduledValues` cuts every event at or after its frame,** a ramp running then included, and the events left
+  compute the value. **`cancelAndHoldAtTime`** follows Web Audio's steps without the curve's: with E1 the last event at
+  or before its frame and E2 the first after it, a ramp E2 is cut to end there at the value it has there; otherwise a
+  target E1 stops there, a set added at its value; then every event after the frame is cut.
+- **Computed in float64 from int64 frames,** with std's `exp` and `pow`, and given to the node as float32. Under the
+  program's `reproducible-float`, the same bits on every leg: a constant's offset through a set, an exponential ramp, a
+  target, a hold and a linear ramp, under a gain's exponential ramp, 8,192 frames at 44.1 kHz, hashes the same natively
+  and on wasm, debug and release (`.scratch/aud29-param/hash/`, `18433848700149987868`). Both parameters are unbounded
+  and have no input yet, so nothing can leave their range or be NaN: the clamp to `[minValue, maxValue]` and the NaN
+  rule come with the first parameter that has a narrower range or an input.
+- **a-rate** (decision 41): a gain multiplies every channel of its input by its value at each frame, and a constant's
+  output is its value at each frame it plays. A quantum the timeline does not change, with no event beginning inside
+  it, no ramp running through it and no target approaching, computes one value, as Chromium's
+  `HasSampleAccurateValues` does.
+- **A command that lands after its frame keeps it,** counted late (decision 32): its event is in effect at once, and
+  from the quantum it lands in the render is what it would have been had it landed in time. Chromium moves a late
+  event to its landing time instead, which can reorder it after an event that began meanwhile.
+
+### The pool and the one rule
+
+- **One pool of events per context** (decision 40), `eventCapacity`, drawn at the make on each side: the program side's
+  copy of every timeline, each event's frame and kind (`audio::graph::Timelines`), and the audio side's, the same lists
+  with each event's values beside them (`audio::graph::Automation`). A parameter with no events costs nothing.
+- **The one rule** (decision 42): **an event leaves once the event after it has begun,** its frame at or before the
+  next frame to render. The last event that has begun stays, since a ramp starts from it and a target decays from it.
+- **Each side applies it to a parameter whenever it changes it,** the program side at the call by its current frame,
+  the audio side when the command lands by its clock, never behind; and to every parameter as time passes, the program
+  side after each update by the frames rendered, and the audio side at the end of each quantum, a node muted or silent
+  included. So at every command the audio side holds no more events than the program side counted when it made the
+  call: calls that each pass the one before take one place, even landing in one quantum. A cancel the program side has
+  applied is still on its way until it lands, and lands before any call that uses the room it made.
+- **A freed node's events leave on both sides,** the audio side's when it frees the node, the program side's when the
+  way back reports it, before the row can be taken again.
+- **Its cost:** an event takes 64 bytes, a point of 24 on each side and its values' 16 on the audio side; each node
+  slot's parameters 48, a list head and a state of 16 bytes on each side.
+
+### The commands
+
+`Command`'s parameter kinds name their node and the parameter's index, and carry the event's frame: `SetValue`,
+`LinearRamp` and `ExponentialRamp` their value, `SetTarget` its value and time constant, `Anchor` (a set of the value
+the timeline has at its frame), `Cancel` and `Hold`. As text: `set 0:1 param 0 to 0.5 at 900`, `linear … to 1 at 512`,
+`exponential …`, `target … to 2 at 800 over 0.5`, `anchor … at 0`, `cancel … from 850`, `hold … at 700`. A command is
+40 bytes, where it was 24. The audio side refuses, and counts, a parameter's command for a node it does not hold or an
+index the node does not have.
+
+### Tested
+
+- **`tests/src/param_tests.kama`, the `param` cases,** 13 of them, each seen red against a stub first but the last,
+  which pins measured bytes:
+  - gain and offset default to 1 over the finite float32s, and a constant's value is its options' offset at the make;
+  - a gain multiplies its input at every frame: 1, then 0.25 from frame 1,000, then a ramp from 0 at 1,024 to 1 at
+    1,280;
+  - a constant's output is its offset: `setValue(4)` read back at once, then 3 from frame 300;
+  - `value()` is the make's 0, then frame 128's 0.125 and frame 384's 0.375 on a ramp, `setValue(0.9)` at once, then
+    frame 640's 0.925;
+  - a time before `currentTime` is clamped to it, and is not late;
+  - every `Range` refusal changes nothing: twenty of them across the calls;
+  - a full backlog is `TooManyCommands`, after `Range`, for one command or a ramp's two;
+  - a full pool is `TooManyEvents`, after `Range`, for one event or a ramp's two;
+  - with both full, `TooManyCommands` answers first;
+  - an event leaves once the one after it has begun, on both sides alike, and `setValue` every update never fills two
+    events;
+  - a freed node's events come back;
+  - each call sends its frame, a ramp with nothing before it its anchor first;
+  - an event takes 64 bytes, and a node row 1,277 in stereo.
+- **`tests/src/automation_tests.kama`, the `param-automation` cases,** 11 of them, each seen red against a stub first,
+  or, for the last two, against the mutations they were written for (the program side never dropping after an update;
+  the audio side not applying the rule as a command lands):
+  - a linear ramp, exact at every 64th frame, and one across a quantum's edge;
+  - an exponential ramp, 1 to 4 (√2, 2, 2√2), and ones from 0 and across 0 holding their start;
+  - a ramp with no event before it, from the make's value at frame 0 and from the held value at frame 256;
+  - targets from a set before them, on after the set has left; from the make's value with nothing before; and a jump;
+  - a ramp after a started target, from its value at the call's frame, and one after a target still to start, in its
+    place;
+  - events at one frame keep their order;
+  - cancels: a ramp mid-way, events still to come, an event at its own frame;
+  - holds: a ramp mid-way, a target, a set before it, nothing before it, and the pool's room for the set a hold adds;
+  - an event landing after its frame keeps it, counted late, with a ring of one;
+  - the two sides' counts agree after every update through 28 calls of every kind, and nothing is refused;
+  - three `setValue`s at one frame with two events declared take one place, and land together.
+
+  The `nodes` cases cover the twenty-five parts and `eventCapacity`'s range.
 
 ## Proved by mutation
 

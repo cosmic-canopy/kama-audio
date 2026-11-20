@@ -5,6 +5,13 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- `audio::AudioParam`, Web Audio's, as `GainNode.gain()` and `ConstantSourceNode.offset()`: `value()`,
+  `setValue(value:)`, `setValueAtTime`, `linearRampToValueAtTime`, `exponentialRampToValueAtTime`, `setTargetAtTime`,
+  `cancelScheduledValues` and `cancelAndHoldAtTime`, computed at every frame (a-rate). A gain multiplies its input by its
+  gain, and a constant's output is its offset's value. The events live in one pool per context,
+  `OfflineAudioContextOptions.eventCapacity` (4,096 by default), and an event leaves once the event after it has begun;
+  a full pool is the new `AudioError::TooManyEvents`. A context draws twenty-five parts (2026-11-20).
+
 - `ConstantSourceNode.stop(stopTime:)`, Web Audio's `stop(when)`, and `ended()`, Web Audio's `ended` event polled: a
   source renders up to its stop's frame, reports its end on the way back, and, released, is freed once it ends. The way
   back holds two reports a row (2026-11-19).

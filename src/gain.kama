@@ -5,7 +5,7 @@
 // flush sends. The audio side keeps the node while it can still sound, then frees the row.
 
 import { audio::graph::NodeHold, audio::graph::NodeKind, audio::graph::NodeLink, audio::graph::ContextKey, AudioNode,
-         BaseAudioContext, AudioError };
+         BaseAudioContext, AudioError, AudioParam };
 
 export { GainNode };
 
@@ -25,6 +25,13 @@ type resource GainNode implements AudioNode, Copyable<This>(bare: give) {
     }
 
     public ctor copy(ref GainNode source) { this.hold = copy source.hold; }
+
+    // Web Audio's `gain`: an a-rate parameter, 1 by default, unbounded (decision 41). The input is multiplied by it at
+    // every frame.
+    public const fn AudioParam gain() {
+        NodeHold h = copy this.hold;
+        return AudioParam.of(hold: give h, index: 0, defaultValue: 1);
+    }
 
     // Connects this node's output to `destination`'s input (`AudioNode`'s contract).
     public fn Result<Unit, AudioError> connect(AudioNode destination) { return this.hold.connect(destination: destination); }

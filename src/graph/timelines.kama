@@ -1,0 +1,201 @@
+// audio::graph::Timelines, every parameter's automation events in one pool per context (decision 40), and the one rule
+// by which they leave (decision 42). Each side holds one: the program side's counts the events at the call, and the
+// audio side's is the same lists, beside which the engine keeps each event's values (`automation.kama`).
+//
+// - **Its capacity is declared** (decision 6): `eventCapacity` events, and a list head for each parameter, `PARAMETERS`
+//   for each of the context's node slots, each part taken once from the program's memory and never grown.
+// - **A parameter's timeline is a list sorted by frame,** and an event added at a frame that already holds events goes
+//   after them, as Web Audio's: "placed in the list after them, but before events whose times are after the event".
+// - **Both sides change it by the same calls, in the same order, with the same frames,** since a call's frame travels
+//   in its command and a command that lands late keeps it. So they hold the same events, but for those the one rule has
+//   dropped: **an event leaves once the event after it has begun,** its frame at or before the next frame to render. The
+//   last event that has begun stays, since a ramp starts from it and a target decays from it. The audio side drops at
+//   the end of each quantum, and the program side after an update has rendered, by the frames rendered, which are never
+//   ahead of the audio side's: so the program side never holds fewer.
+// - **A parameter's events leave with its node,** before its slot can be taken again, as its connections do.
+// - **A caller names a parameter it holds,** as the program side's handle and the engine's checked command do.
+
+import { audio::AudioMemory, audio::rt::CapacityError, audio::store::Slots };
+
+export { Timelines, NO_EVENT, PARAMETERS, SET_VALUE, LINEAR_RAMP, EXPONENTIAL_RAMP, SET_TARGET, isRamp };
+
+// The end of a list, and an empty parameter's head.
+comptime int64 NO_EVENT = -1;
+
+// The most parameters a node has: a gain's `gain` and a constant's `offset`, one each. The buffer player's two widen it.
+comptime int64 PARAMETERS = 1;
+
+// An event's kind: Web Audio's `setValueAtTime` (and what a ramp's start and a hold add), its two ramps, and
+// `setTargetAtTime`.
+comptime uint8 SET_VALUE = 0;
+comptime uint8 LINEAR_RAMP = 1;
+comptime uint8 EXPONENTIAL_RAMP = 2;
+comptime uint8 SET_TARGET = 3;
+
+// Whether `kind` is a ramp: its segment runs from the event before it up to its own frame.
+fn bool isRamp(uint8 kind) { return kind == LINEAR_RAMP || kind == EXPONENTIAL_RAMP; }
+
+// One event, in its parameter's list: its frame and kind, and the event after it.
+type value Point {
+    public int64 frame = 0;
+    public int64 next = -1;
+    public uint8 kind = 0;
+}
+
+type resource Timelines {
+    Slots<Point, AudioMemory> points;
+    Slots<int64, AudioMemory> heads;   // by parameter: its first event, or NO_EVENT
+    int64 freeHead = -1;
+    int64 used = 0;
+
+    private ctor adopt(Slots<Point, AudioMemory> points, Slots<int64, AudioMemory> heads) {
+        this.points = give points;
+        this.heads = give heads;
+        int64 n = this.points.count();
+        int64 i = 0;
+        while (i < n) {
+            this.points[i].frame = 0;
+            this.points[i].kind = SET_VALUE;
+            this.points[i].next = i + 1 < n ? i + 1 : NO_EVENT;
+            i = i + 1;
+        }
+        int64 parameters = this.heads.count();
+        i = 0;
+        while (i < parameters) {
+            this.heads[i] = NO_EVENT;
+            i = i + 1;
+        }
+        this.freeHead = 0;
+        this.used = 0;
+    }
+
+    // `events` events for `parameters` parameters, drawn from `memory`: the events, then the list heads. `OutOfMemory`
+    // when either has no room, and the first goes back.
+    public ctor Result<Timelines, CapacityError> withCapacity(AudioMemory memory, isize parameters, isize events) {
+        Result<Slots<Point, AudioMemory>, CapacityError> p = Slots::<Point, AudioMemory>.take(allocator: memory, capacity: events);
+        Slots<Point, AudioMemory> points = match (give p) {
+            case Ok(value: s): give s;
+            case Err(error: err): { return Result::Err(error: err); }
+        };
+        Result<Slots<int64, AudioMemory>, CapacityError> h = Slots::<int64, AudioMemory>.take(allocator: memory, capacity: parameters);
+        Slots<int64, AudioMemory> heads = match (give h) {
+            case Ok(value: s): give s;
+            case Err(error: err): { return Result::Err(error: err); }
+        };
+        return Result::Ok(value: Timelines.adopt(points: give points, heads: give heads));
+    }
+
+    // A walk over a timeline: its first event, or NO_EVENT; the event after `at`; and `at`'s frame and kind.
+    public const fn int64 first(int64 parameter) { return this.heads[parameter]; }
+
+    public const fn int64 nextOf(int64 at) { return this.points[at].next; }
+
+    public const fn int64 frameOf(int64 at) { return this.points[at].frame; }
+
+    public const fn uint8 kindOf(int64 at) { return this.points[at].kind; }
+
+    // The last event of `parameter` at or before `frame`, or NO_EVENT.
+    public const fn int64 lastAtOrBefore(int64 parameter, int64 frame) {
+        int64 prev = NO_EVENT;
+        int64 e = this.heads[parameter];
+        while (e != NO_EVENT && this.points[e].frame <= frame) {
+            prev = e;
+            e = this.points[e].next;
+        }
+        return prev;
+    }
+
+    // How many events every parameter holds, how many the pool has, and how many more it can take.
+    public const fn isize length() { return cast<isize>(this.used); }
+
+    public const fn isize capacity() { return cast<isize>(this.points.count()); }
+
+    public const fn isize room() { return cast<isize>(this.points.count() - this.used); }
+
+    // How many events `parameter` holds after `frame`.
+    public const fn isize countAfter(int64 parameter, int64 frame) {
+        isize n = 0;
+        int64 e = this.heads[parameter];
+        while (e != NO_EVENT) {
+            if (this.points[e].frame > frame) { n = n + 1; }
+            e = this.points[e].next;
+        }
+        return n;
+    }
+
+    // Adds an event of `kind` at `frame` to `parameter`'s timeline, after every event at or before its frame: its
+    // index, or NO_EVENT with every event held, and then nothing changes.
+    public fn int64 add(int64 parameter, int64 frame, uint8 kind) {
+        if (this.freeHead == NO_EVENT) { return NO_EVENT; }
+        int64 e = this.freeHead;
+        this.freeHead = this.points[e].next;
+        this.points[e].frame = frame;
+        this.points[e].kind = kind;
+        int64 prev = this.lastAtOrBefore(parameter: parameter, frame: frame);
+        if (prev == NO_EVENT) {
+            this.points[e].next = this.heads[parameter];
+            this.heads[parameter] = e;
+        } else {
+            this.points[e].next = this.points[prev].next;
+            this.points[prev].next = e;
+        }
+        this.used = this.used + 1;
+        return e;
+    }
+
+    // Moves event `at` to `frame`: cancelAndHold's ramp, cut to end at the hold. The caller keeps the order, since every
+    // event after the hold goes.
+    public fn void moveTo(int64 at, int64 frame) { this.points[at].frame = frame; }
+
+    // Takes out `parameter`'s events at or after `frame` (Web Audio's cancelScheduledValues), answering how many.
+    public fn isize removeFrom(int64 parameter, int64 frame) { return this.cut(parameter: parameter, keep: frame - 1); }
+
+    // Takes out `parameter`'s events after `frame` (cancelAndHoldAtTime's last step), answering how many.
+    public fn isize removeAfter(int64 parameter, int64 frame) { return this.cut(parameter: parameter, keep: frame); }
+
+    // Takes out every event of `parameter`, its node freed, answering how many.
+    public fn isize clear(int64 parameter) { return this.cut(parameter: parameter, keep: -1); }
+
+    // Takes out `parameter`'s first event (the rule's one step). False when it holds none.
+    public fn bool removeFirst(int64 parameter) {
+        int64 e = this.heads[parameter];
+        if (e == NO_EVENT) { return false; }
+        this.heads[parameter] = this.points[e].next;
+        this.points[e].next = this.freeHead;
+        this.freeHead = e;
+        this.used = this.used - 1;
+        return true;
+    }
+
+    // The one rule (decision 42), as the program side applies it: `parameter`'s first event leaves while the event after
+    // it has begun by `next`, the next frame to render. Answers how many left.
+    public fn isize dropPassed(int64 parameter, int64 next) {
+        isize dropped = 0;
+        while (true) {
+            int64 e = this.heads[parameter];
+            if (e == NO_EVENT) { break; }
+            int64 after = this.points[e].next;
+            if (after == NO_EVENT || this.points[after].frame > next) { break; }
+            bool removed = this.removeFirst(parameter: parameter);
+            dropped = dropped + 1;
+        }
+        return dropped;
+    }
+
+    // Takes out `parameter`'s events whose frame is after `keep`, every one when `keep` is below every frame.
+    fn isize cut(int64 parameter, int64 keep) {
+        int64 prev = this.lastAtOrBefore(parameter: parameter, frame: keep);
+        int64 e = prev == NO_EVENT ? this.heads[parameter] : this.points[prev].next;
+        if (prev == NO_EVENT) { this.heads[parameter] = NO_EVENT; } else { this.points[prev].next = NO_EVENT; }
+        isize removed = 0;
+        while (e != NO_EVENT) {
+            int64 after = this.points[e].next;
+            this.points[e].next = this.freeHead;
+            this.freeHead = e;
+            this.used = this.used - 1;
+            removed = removed + 1;
+            e = after;
+        }
+        return removed;
+    }
+}

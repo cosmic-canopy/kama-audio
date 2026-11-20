@@ -19,7 +19,7 @@
 // - **A started source can sound until it ends** (decision 4): released, it is kept while it plays, then freed.
 
 import { audio::graph::NodeHold, audio::graph::NodeKind, audio::graph::NodeLink, audio::graph::ContextKey, AudioNode,
-         BaseAudioContext, AudioError };
+         BaseAudioContext, AudioError, AudioParam };
 
 export { ConstantSourceNode, ConstantSourceOptions };
 
@@ -46,6 +46,13 @@ type resource ConstantSourceNode implements AudioNode, Copyable<This>(bare: give
     }
 
     public ctor copy(ref ConstantSourceNode source) { this.hold = copy source.hold; }
+
+    // Web Audio's `offset`: an a-rate parameter, 1 by default, unbounded (decision 41), its value at the make the
+    // options' `offset`. The source's output is its value at every frame it plays.
+    public const fn AudioParam offset() {
+        NodeHold h = copy this.hold;
+        return AudioParam.of(hold: give h, index: 0, defaultValue: 1);
+    }
 
     // Starts the source at `startTime`, in seconds on the context's clock (Web Audio's `start(when)`). `InvalidState` when it
     // has started already, `Range` for a time negative, not finite or past 2^51 frames, `TooManyCommands` with the

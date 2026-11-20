@@ -46,6 +46,13 @@
 //   effect at the quantum it lands in, counted late. In the quantum that renders up to its stop, a source ends: it
 //   reports `Event::Ended` on the way back, Web Audio's `ended`, and, released, it can no longer sound, so the walk is
 //   due.
+// - **A node's parameters are computed at every frame** (decisions 32 and 40 to 42, `automation.kama`): a gain
+//   multiplies its input by its gain's value at each frame, and a constant's output is its offset's value. A parameter's
+//   command adds to or cuts its timeline in the quantum it lands in, its frame as the call sent it, so a command landing
+//   after its frame takes effect at once, counted late, and from then on the render is what it would have been had it
+//   landed in time. At the end of every quantum, each parameter of every node held keeps its value then, and its
+//   timeline drops the events the rule has passed, a node muted or silent too, so the audio side never holds more
+//   events than the program side counts.
 // - **The way back always has room for a report:** its capacity is twice the node capacity, and a node reports its end
 //   at most once and its freeing at most once before the program side reads the reports, since only that read lets its
 //   slot be taken again. So a report is never refused, and a row never leaks.
@@ -54,7 +61,8 @@
 // is handed the two rings it reads and writes, and owns only its nodes, its connections and its marks.
 
 import { audio::AudioMemory, audio::AudioError, audio::rt::Ring, audio::rt::SlotArray, audio::rt::CapacityError,
-         audio::rt::slotOf, audio::store::Slots, Command, NodeKind, Connections, NO_CONNECTION };
+         audio::rt::slotOf, audio::store::Slots, Command, NodeKind, Connections, NO_CONNECTION, Automation, Cursor,
+         SET_VALUE, LINEAR_RAMP, EXPONENTIAL_RAMP, SET_TARGET };
 
 export { Engine, Event, EngineNode, Output, Mark, engineFrom, QUANTUM };
 
@@ -118,10 +126,11 @@ type value Mark {
 // The audio side drawn from `memory`, each part only once the one before it fit: its array of `slots` nodes, its
 // connections (`connectionCapacity`, and a list head for each slot), the marks of the walk and the search, one a slot,
 // the render's order, one a slot, the slots' states, then their blocks, a quantum for each of `capacity` channels a
-// slot (decision 38). `OutOfMemory` when a part has no room, and every part taken before it goes back. The destination,
+// slot (decision 38), then its parameters: their timelines of `events` events, the events' values, and each parameter's
+// state (decision 40). `OutOfMemory` when a part has no room, and every part taken before it goes back. The destination,
 // `destination`, is held from the start, its input fixed to the context's `channels`.
 fn Result<Engine, AudioError> engineFrom(AudioMemory memory, isize slots, isize connectionCapacity, int32 channels,
-                                         int32 capacity, int64 destination) {
+                                         int32 capacity, int64 destination, isize events, float32 sampleRate) {
     Result<SlotArray<EngineNode, AudioMemory>, CapacityError> array =
         SlotArray::<EngineNode, AudioMemory>.withCapacityAndAllocator(allocator: memory, capacity: slots);
     SlotArray<EngineNode, AudioMemory> nodes = match (give array) {
@@ -156,9 +165,15 @@ fn Result<Engine, AudioError> engineFrom(AudioMemory memory, isize slots, isize 
         case Ok(value: b): give b;
         case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
     };
+    Result<Automation, CapacityError> drawn = Automation.withCapacity(memory: memory, slots: slots, events: events,
+                                                                      sampleRate: sampleRate);
+    Automation automation = match (give drawn) {
+        case Ok(value: a): give a;
+        case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
+    };
     return Result::Ok(value: Engine.make(nodes: give nodes, edges: give edges, marks: give marks, order: give order,
-                                         outputs: give outputs, blocks: give blocks, channels: channels,
-                                         capacity: capacity, destination: destination));
+                                         outputs: give outputs, blocks: give blocks, automation: give automation,
+                                         channels: channels, capacity: capacity, destination: destination));
 }
 
 type resource Engine {
@@ -168,6 +183,7 @@ type resource Engine {
     Slots<int64, AudioMemory> order;     // the render's order: [0, ordered) the ids of the nodes it runs, in turn
     Slots<Output, AudioMemory> outputs;  // by slot: its block's state this quantum, and whether it is muted
     Slots<float32, AudioMemory> blocks;  // by slot: `capacity` channels of QUANTUM frames, each after the one before it
+    Automation automation;               // every node's parameters
     int32 channelCount = 1;              // the context's channels, the destination's input
     int32 capacity = 1;                  // the most channels a node carries (decision 38)
     int64 destinationSlot = 0;
@@ -180,13 +196,15 @@ type resource Engine {
 
     public ctor make(SlotArray<EngineNode, AudioMemory> nodes, Connections edges, Slots<Mark, AudioMemory> marks,
                      Slots<int64, AudioMemory> order, Slots<Output, AudioMemory> outputs,
-                     Slots<float32, AudioMemory> blocks, int32 channels, int32 capacity, int64 destination) {
+                     Slots<float32, AudioMemory> blocks, Automation automation, int32 channels, int32 capacity,
+                     int64 destination) {
         this.nodes = give nodes;
         this.edges = give edges;
         this.marks = give marks;
         this.order = give order;
         this.outputs = give outputs;
         this.blocks = give blocks;
+        this.automation = give automation;
         this.channelCount = channels;
         this.capacity = capacity;
         this.destinationSlot = slotOf(id: destination);
@@ -208,8 +226,8 @@ type resource Engine {
 
     // One render quantum: every command published before it applied in order; then, if one was a release or a released
     // source ended, the walk; then, if the graph changed, the order's search; then the render, the order run over the
-    // blocks; then the reports they made published on the way back with one store. Answers how many commands it
-    // applied.
+    // blocks; then the end of the quantum for every parameter; then the reports they made published on the way back with
+    // one store. Answers how many commands it applied.
     @noheap public fn isize renderQuantum(ref Ring<Command, AudioMemory> commands, ref Ring<Event, AudioMemory> events) {
         isize applied = 0;
         bool more = true;
@@ -232,6 +250,7 @@ type resource Engine {
             this.changed = false;
         }
         this.render(events: events);
+        this.automate();
         events.publish();
         this.clock = this.clock + QUANTUM;
         return applied;
@@ -268,7 +287,7 @@ type resource Engine {
                 case Some(value: n): {
                     match (n.kind) {
                         case Constant(offset: o): {
-                            this.renderConstant(slot: slot, offset: o, start: n.start, stop: n.stop);
+                            this.renderConstant(slot: slot, start: n.start, stop: n.stop);
                             if (n.start >= 0 && !n.ended && n.stop >= 0 && n.stop <= this.clock + QUANTUM) {
                                 EngineNode now = n;
                                 now.ended = true;
@@ -277,7 +296,9 @@ type resource Engine {
                                 this.released = true;   // ended, a released source can sound no more: the walk is due
                             }
                         }
-                        case Gain: { }
+                        case Gain: {
+                            if (!this.outputs[slot].silent) { this.applyGain(slot: slot); }
+                        }
                         case Destination: { }
                     };
                 }
@@ -288,21 +309,80 @@ type resource Engine {
         }
     }
 
-    // A constant source: one channel of `offset` from its start's frame up to its stop's; silence around them in the
-    // quantum, and nothing at all in a quantum it does not play in.
-    @noheap fn void renderConstant(int64 slot, float32 offset, int64 start, int64 stop) {
+    // A constant source: one channel of its offset's value from its start's frame up to its stop's; silence around them
+    // in the quantum, and nothing at all in a quantum it does not play in.
+    @noheap fn void renderConstant(int64 slot, int64 start, int64 stop) {
         if (start < 0 || start >= this.clock + QUANTUM) { return; }
         int64 from = start > this.clock ? start - this.clock : 0;
         int64 to = stop >= 0 && stop < this.clock + QUANTUM ? stop - this.clock : QUANTUM;
         if (to <= from) { return; }
         int64 first = this.sampleAt(slot: slot, channel: 0);
+        int64 p = this.automation.parameterOf(slot: slot, index: 0);
+        Cursor c = this.automation.cursorAt(parameter: p, frame: this.clock);
+        bool steady = this.automation.steady(c: c, frame: this.clock, frames: QUANTUM);
+        float32 offset = cast<float32>(this.automation.valueOf(c: c, parameter: p, frame: this.clock));
         int64 i = 0;
         while (i < QUANTUM) {
-            this.blocks[first + i] = i < from || i >= to ? 0 : offset;
+            if (i < from || i >= to) {
+                this.blocks[first + i] = 0;
+            } else {
+                if (!steady) {
+                    int64 frame = this.clock + i;
+                    this.automation.advance(c: c, parameter: p, frame: frame);
+                    offset = cast<float32>(this.automation.valueOf(c: c, parameter: p, frame: frame));
+                }
+                this.blocks[first + i] = offset;
+            }
             i = i + 1;
         }
         this.outputs[slot].channels = 1;
         this.outputs[slot].silent = false;
+    }
+
+    // A gain: every channel of its block, its input, multiplied by its gain's value at each frame.
+    @noheap fn void applyGain(int64 slot) {
+        int64 p = this.automation.parameterOf(slot: slot, index: 0);
+        int64 channels = cast<int64>(this.outputs[slot].channels);
+        int64 first = this.sampleAt(slot: slot, channel: 0);
+        Cursor c = this.automation.cursorAt(parameter: p, frame: this.clock);
+        bool steady = this.automation.steady(c: c, frame: this.clock, frames: QUANTUM);
+        float32 g = cast<float32>(this.automation.valueOf(c: c, parameter: p, frame: this.clock));
+        int64 i = 0;
+        while (i < QUANTUM) {
+            if (!steady) {
+                int64 frame = this.clock + i;
+                this.automation.advance(c: c, parameter: p, frame: frame);
+                g = cast<float32>(this.automation.valueOf(c: c, parameter: p, frame: frame));
+            }
+            int64 channel = 0;
+            while (channel < channels) {
+                int64 at = first + channel * QUANTUM + i;
+                this.blocks[at] = this.blocks[at] * g;
+                channel = channel + 1;
+            }
+            i = i + 1;
+        }
+    }
+
+    // The end of the quantum for each parameter of every node held, rendered or not (decision 42): its value kept, and
+    // the events the rule has passed dropped.
+    @noheap fn void automate() {
+        int64 slots = this.marks.count();
+        int64 slot = 0;
+        while (slot < slots) {
+            int64 id = this.nodes.idAt(slot: slot);
+            if (id != 0) {
+                Optional<EngineNode> held = this.nodes.at(id: id);
+                int64 count = match (held) { case Some(value: n): n.kind.parameters(); case None: 0; };
+                int64 index = 0;
+                while (index < count) {
+                    this.automation.endQuantum(parameter: this.automation.parameterOf(slot: slot, index: index),
+                                               clock: this.clock, frames: QUANTUM);
+                    index = index + 1;
+                }
+            }
+            slot = slot + 1;
+        }
     }
 
     // Adds `slot`'s output into the input of every node it feeds that is not muted.
@@ -386,6 +466,7 @@ type resource Engine {
         match (command) {
             case Made(node: id, kind: k): {
                 if (this.nodes.put(id: id, value: EngineNode.make(kind: k))) {
+                    this.automation.reset(slot: slotOf(id: id), initial: k.initial());
                     this.changed = true;
                 } else {
                     this.refusedCount = this.refusedCount + 1;
@@ -456,7 +537,70 @@ type resource Engine {
                     case None: { this.refusedCount = this.refusedCount + 1; }
                 };
             }
+            case SetValue(node: id, frame: f, value: v, param: i): {
+                int64 p = this.parameterFor(id: id, index: i, frame: f);
+                if (p >= 0 && !this.automation.add(parameter: p, frame: f, kind: SET_VALUE, value: v, constant: 0)) {
+                    this.refusedCount = this.refusedCount + 1;
+                }
+                this.settle(parameter: p);
+            }
+            case LinearRamp(node: id, frame: f, value: v, param: i): {
+                int64 p = this.parameterFor(id: id, index: i, frame: f);
+                if (p >= 0 && !this.automation.add(parameter: p, frame: f, kind: LINEAR_RAMP, value: v, constant: 0)) {
+                    this.refusedCount = this.refusedCount + 1;
+                }
+                this.settle(parameter: p);
+            }
+            case ExponentialRamp(node: id, frame: f, value: v, param: i): {
+                int64 p = this.parameterFor(id: id, index: i, frame: f);
+                if (p >= 0 && !this.automation.add(parameter: p, frame: f, kind: EXPONENTIAL_RAMP, value: v, constant: 0)) {
+                    this.refusedCount = this.refusedCount + 1;
+                }
+                this.settle(parameter: p);
+            }
+            case SetTarget(node: id, frame: f, value: v, constant: c, param: i): {
+                int64 p = this.parameterFor(id: id, index: i, frame: f);
+                if (p >= 0 && !this.automation.add(parameter: p, frame: f, kind: SET_TARGET, value: v, constant: c)) {
+                    this.refusedCount = this.refusedCount + 1;
+                }
+                this.settle(parameter: p);
+            }
+            case Anchor(node: id, frame: f, param: i): {
+                int64 p = this.parameterFor(id: id, index: i, frame: f);
+                if (p >= 0 && !this.automation.anchor(parameter: p, frame: f)) { this.refusedCount = this.refusedCount + 1; }
+                this.settle(parameter: p);
+            }
+            case Cancel(node: id, frame: f, param: i): {
+                int64 p = this.parameterFor(id: id, index: i, frame: f);
+                if (p >= 0) { this.automation.cancelFrom(parameter: p, frame: f); }
+                this.settle(parameter: p);
+            }
+            case Hold(node: id, frame: f, param: i): {
+                int64 p = this.parameterFor(id: id, index: i, frame: f);
+                if (p >= 0 && !this.automation.hold(parameter: p, frame: f)) { this.refusedCount = this.refusedCount + 1; }
+                this.settle(parameter: p);
+            }
         };
+    }
+
+    // The parameter a command names, its node held and its index one the node has: counted late when `frame` is already
+    // rendered. Otherwise the command is refused, counted, and this answers -1.
+    @noheap fn int64 parameterFor(int64 id, uint8 index, int64 frame) {
+        Optional<EngineNode> held = this.nodes.at(id: id);
+        int64 count = match (held) { case Some(value: n): n.kind.parameters(); case None: 0; };
+        if (cast<int64>(index) >= count) {
+            this.refusedCount = this.refusedCount + 1;
+            return -1;
+        }
+        if (frame < this.clock) { this.lateCount = this.lateCount + 1; }
+        return this.automation.parameterOf(slot: slotOf(id: id), index: cast<int64>(index));
+    }
+
+    // After a parameter's command: the rule by this quantum's first frame (decision 42), as the program side applied it
+    // at the call by a frame never ahead of this one, so the audio side never holds more events than the program side
+    // counted, even when commands that waited in the backlog land together.
+    @noheap fn void settle(int64 parameter) {
+        if (parameter >= 0) { this.automation.dropBegun(parameter: parameter, next: this.clock); }
     }
 
     // The lifetime walk: marks every node a node that can sound reaches along its outputs, then frees every node it did
@@ -498,6 +642,7 @@ type resource Engine {
             int64 id = this.nodes.idAt(slot: slot);
             if (id != 0 && !this.marks[slot].reached) {
                 isize gone = this.edges.removeFrom(from: id);
+                this.automation.clear(slot: slot);
                 bool removed = this.nodes.remove(id: id);
                 bool reported = events.stage(item: Event::Freed(node: id));   // always room: see the file's head
                 this.changed = true;
@@ -614,8 +759,24 @@ type resource Engine {
         };
     }
 
-    // How many starts and stops it applied late, their frame already rendered when their command landed (decision 32).
+    // How many starts, stops and parameters' commands it applied late, their frame already rendered when their command
+    // landed (decision 32).
     public const fn int64 late() { return this.lateCount; }
+
+    // How many automation events it holds (decision 42).
+    public const fn isize events() { return this.automation.length(); }
+
+    // The `[[current value]]` of the parameter `index` of the node `id` names, and the first frame of the quantum it
+    // was computed for: -1 before any, or when it does not hold the node.
+    public const fn float32 snapshotOf(int64 id, int32 index) {
+        return this.automation.snapshot(parameter: this.automation.parameterOf(slot: slotOf(id: id), index: cast<int64>(index)));
+    }
+
+    public const fn int64 snapshotAtOf(int64 id, int32 index) {
+        Optional<EngineNode> held = this.nodes.at(id: id);
+        if (!held.isSome()) { return -1; }
+        return this.automation.snapshotAt(parameter: this.automation.parameterOf(slot: slotOf(id: id), index: cast<int64>(index)));
+    }
 
     // Whether the node `id` names can sound of itself: while the program holds it, or, released, while it is a source
     // that has started and not ended. A tail still ringing joins it when it comes.

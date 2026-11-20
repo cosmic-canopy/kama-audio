@@ -1,0 +1,286 @@
+// audio::graph::Automation, the audio side's parameters (decisions 32 and 40 to 42): every parameter's timeline, the
+// values each event carries, each parameter's state, and Web Audio's computation of a parameter's value at a frame
+// (its § Computation of Value). The engine holds one; every part is drawn with the context, on the program's side.
+//
+// - **A parameter is named by its node's slot and its index,** `slot × PARAMETERS + index`, so its state and its
+//   timeline are reset when a node is made in the slot and cleared when it is freed.
+// - **The value at a frame comes from the events around it** (Web Audio's § AudioParam):
+//   - the last event at or before the frame, `prev`, and the first after it, `next`;
+//   - when `next` is a ramp, the frame is inside it: from `prev`'s frame and value to its own, linearly, or by a constant
+//     ratio (an exponential ramp from 0, or across 0, holds its start until its end). After a target, a ramp starts from
+//     the target's frame and the value before it: it takes the target's place;
+//   - otherwise `prev` says: a set's value or a ramp's end holds, and a target approaches its value from the value
+//     before it, `target + (start − target) · e^(−(frame − its frame) / (timeConstant × rate))`, or jumps with no time
+//     constant;
+//   - with no event at or before the frame, the parameter's held value: its value at the make, then the value the last
+//     quantum computed, so cutting every event leaves the value where it was.
+// - **A target's start is the value before it,** computed from the event before it while that event is in the timeline,
+//   and kept in the target once it is not: when the rule drops the event before it (decision 42), or, with none ever,
+//   at the first frame it is computed for, from the held value then.
+// - **Values are computed in float64 from int64 frames,** with std's `exp` and `pow` (musl's under the program's
+//   `reproducible-float`, decision 14), and given to the node as float32. Both parameters so far are unbounded and have
+//   no input, so nothing can leave their range or be NaN; the clamp to `[minValue, maxValue]` and the NaN rule come with
+//   the first parameter with a narrower range or an input.
+// - **A quantum the timeline does not change computes one value** (decision 41), as Chromium's `HasSampleAccurateValues`.
+
+import { audio::AudioMemory, audio::rt::CapacityError, audio::store::Slots, std::math::exp, std::math::pow, Timelines,
+         NO_EVENT, PARAMETERS, SET_VALUE, LINEAR_RAMP, EXPONENTIAL_RAMP, SET_TARGET, isRamp };
+
+export { Automation, Cursor };
+
+// What an event carries beyond its frame and kind: a set's or a ramp's value, a target's value and time constant (in
+// seconds), and a target's start once kept.
+type value Shape {
+    public float32 value = 0;
+    public float32 constant = 0;
+    public float32 start = 0;
+    public bool known = false;
+}
+
+// A parameter's state: its held value, and the value at the first frame of the last quantum rendered and that frame,
+// which the program side reads as `[[current value]]`.
+type value Param {
+    public float32 held = 0;
+    public float32 snapshot = 0;
+    public int64 snapshotAt = -1;
+}
+
+// Where a walk over a timeline is: the last event at or before a frame, its start (a target's), and the first after it.
+type value Cursor {
+    public int64 prev = -1;
+    public float64 prevStart = 0;
+    public int64 next = -1;
+
+    // A walk starting before `first`, a timeline's first event.
+    public ctor make(int64 first) {
+        this.prev = NO_EVENT;
+        this.prevStart = 0;
+        this.next = first;
+    }
+}
+
+type resource Automation {
+    Timelines lists;
+    Slots<Shape, AudioMemory> shapes;   // by event, beside the lists' own
+    Slots<Param, AudioMemory> params;   // by parameter
+    float64 rate = 48000;
+
+    private ctor adopt(Timelines lists, Slots<Shape, AudioMemory> shapes, Slots<Param, AudioMemory> params, float32 rate) {
+        this.lists = give lists;
+        this.shapes = give shapes;
+        this.params = give params;
+        this.rate = cast<float64>(rate);
+    }
+
+    // The parameters of `slots` node slots and `events` events, drawn from `memory`: the timelines (two parts), the
+    // events' values, then the parameters' states. `OutOfMemory` when a part has no room, and those before it go back.
+    public ctor Result<Automation, CapacityError> withCapacity(AudioMemory memory, isize slots, isize events, float32 sampleRate) {
+        isize parameters = slots * cast<isize>(PARAMETERS);
+        Result<Timelines, CapacityError> t = Timelines.withCapacity(memory: memory, parameters: parameters, events: events);
+        Timelines lists = match (give t) {
+            case Ok(value: l): give l;
+            case Err(error: err): { return Result::Err(error: err); }
+        };
+        Result<Slots<Shape, AudioMemory>, CapacityError> s = Slots::<Shape, AudioMemory>.take(allocator: memory, capacity: events);
+        Slots<Shape, AudioMemory> shapes = match (give s) {
+            case Ok(value: x): give x;
+            case Err(error: err): { return Result::Err(error: err); }
+        };
+        Result<Slots<Param, AudioMemory>, CapacityError> p = Slots::<Param, AudioMemory>.take(allocator: memory, capacity: parameters);
+        Slots<Param, AudioMemory> params = match (give p) {
+            case Ok(value: x): give x;
+            case Err(error: err): { return Result::Err(error: err); }
+        };
+        return Result::Ok(value: Automation.adopt(lists: give lists, shapes: give shapes, params: give params, rate: sampleRate));
+    }
+
+    // The parameter `index` of the node in `slot`.
+    @noheap public const fn int64 parameterOf(int64 slot, int64 index) { return slot * PARAMETERS + index; }
+
+    // A node made in `slot`: each parameter's timeline empty and its value `initial`, until a quantum computes it.
+    @noheap public fn void reset(int64 slot, float32 initial) {
+        int64 i = 0;
+        while (i < PARAMETERS) {
+            int64 p = this.parameterOf(slot: slot, index: i);
+            isize gone = this.lists.clear(parameter: p);
+            this.params[p].held = initial;
+            this.params[p].snapshot = initial;
+            this.params[p].snapshotAt = -1;
+            i = i + 1;
+        }
+    }
+
+    // A node freed from `slot`: each parameter's events back in the pool.
+    @noheap public fn void clear(int64 slot) {
+        int64 i = 0;
+        while (i < PARAMETERS) {
+            isize gone = this.lists.clear(parameter: this.parameterOf(slot: slot, index: i));
+            i = i + 1;
+        }
+    }
+
+    // The events every parameter holds.
+    public const fn isize length() { return this.lists.length(); }
+
+    // `[[current value]]` as the audio side last computed it, and the first frame of the quantum it was computed for
+    // (-1 before any).
+    public const fn float32 snapshot(int64 parameter) { return this.params[parameter].snapshot; }
+
+    public const fn int64 snapshotAt(int64 parameter) { return this.params[parameter].snapshotAt; }
+
+    // ---- the calls, as each command applies them ----------------------------------------------------------------------
+
+    // A set, a ramp or a target of `kind` at `frame`: `value`, and a target's `constant`. False with no room.
+    @noheap public fn bool add(int64 parameter, int64 frame, uint8 kind, float32 value, float32 constant) {
+        int64 e = this.lists.add(parameter: parameter, frame: frame, kind: kind);
+        if (e == NO_EVENT) { return false; }
+        this.shapes[e].value = value;
+        this.shapes[e].constant = constant;
+        this.shapes[e].start = 0;
+        this.shapes[e].known = false;
+        return true;
+    }
+
+    // A set at `frame` of the value the timeline has there: a ramp's start, Web Audio's implicit setValueAtTime.
+    @noheap public fn bool anchor(int64 parameter, int64 frame) {
+        float64 v = this.valueAt(parameter: parameter, frame: frame);
+        return this.add(parameter: parameter, frame: frame, kind: SET_VALUE, value: cast<float32>(v), constant: 0);
+    }
+
+    // Web Audio's cancelScheduledValues: every event at or after `frame` cut.
+    @noheap public fn void cancelFrom(int64 parameter, int64 frame) { isize gone = this.lists.removeFrom(parameter: parameter, frame: frame); }
+
+    // Web Audio's cancelAndHoldAtTime: with E1 the last event at or before `frame` and E2 the first after it, a ramp E2
+    // ends at `frame` at the value it has there; otherwise a target E1 stops there, a set added at its value; then every
+    // event after `frame` is cut. False when the set had no room.
+    @noheap public fn bool hold(int64 parameter, int64 frame) {
+        int64 e1 = this.lists.lastAtOrBefore(parameter: parameter, frame: frame);
+        int64 e2 = e1 == NO_EVENT ? this.lists.first(parameter: parameter) : this.lists.nextOf(at: e1);
+        float64 v = this.valueAt(parameter: parameter, frame: frame);
+        if (e2 != NO_EVENT && isRamp(kind: this.lists.kindOf(at: e2))) {
+            this.lists.moveTo(at: e2, frame: frame);
+            this.shapes[e2].value = cast<float32>(v);
+            isize gone = this.lists.removeAfter(parameter: parameter, frame: frame);
+            return true;
+        }
+        isize gone = this.lists.removeAfter(parameter: parameter, frame: frame);
+        if (e1 != NO_EVENT && this.lists.kindOf(at: e1) == SET_TARGET) {
+            return this.add(parameter: parameter, frame: frame, kind: SET_VALUE, value: cast<float32>(v), constant: 0);
+        }
+        return true;
+    }
+
+    // ---- the value at a frame -----------------------------------------------------------------------------------------
+
+    // A walk over `parameter`'s timeline, at `frame`.
+    @noheap public fn Cursor cursorAt(int64 parameter, int64 frame) {
+        Cursor c = Cursor.make(first: this.lists.first(parameter: parameter));
+        this.advance(c: c, parameter: parameter, frame: frame);
+        return c;
+    }
+
+    // Moves `c` on to `frame`, past every event at or before it, a target's start found as it is passed.
+    @noheap public fn void advance(ref Cursor c, int64 parameter, int64 frame) {
+        while (c.next != NO_EVENT && this.lists.frameOf(at: c.next) <= frame) {
+            int64 e = c.next;
+            float64 start = 0;
+            if (this.lists.kindOf(at: e) == SET_TARGET) { start = this.startOf(at: e, prev: c.prev, prevStart: c.prevStart, parameter: parameter); }
+            c.prev = e;
+            c.prevStart = start;
+            c.next = this.lists.nextOf(at: e);
+        }
+    }
+
+    // The value at `frame`, `c` having been moved on to it.
+    @noheap public const fn float64 valueOf(const ref Cursor c, int64 parameter, int64 frame) {
+        int64 e = c.next;
+        if (e != NO_EVENT && isRamp(kind: this.lists.kindOf(at: e))) {
+            if (c.prev == NO_EVENT) { return cast<float64>(this.params[parameter].held); }
+            float64 t0 = cast<float64>(this.lists.frameOf(at: c.prev));
+            float64 v0 = this.lists.kindOf(at: c.prev) == SET_TARGET ? c.prevStart : cast<float64>(this.shapes[c.prev].value);
+            float64 t1 = cast<float64>(this.lists.frameOf(at: e));
+            float64 v1 = cast<float64>(this.shapes[e].value);
+            float64 x = (cast<float64>(frame) - t0) / (t1 - t0);
+            if (this.lists.kindOf(at: e) == LINEAR_RAMP) { return v0 + (v1 - v0) * x; }
+            if (v0 == 0 || (v0 < 0) != (v1 < 0)) { return v0; }
+            return v0 * pow(x: v1 / v0, y: x);
+        }
+        if (c.prev == NO_EVENT) { return cast<float64>(this.params[parameter].held); }
+        return this.endOf(at: c.prev, start: c.prevStart, frame: frame);
+    }
+
+    // The value at `frame` alone.
+    @noheap public fn float64 valueAt(int64 parameter, int64 frame) {
+        Cursor c = this.cursorAt(parameter: parameter, frame: frame);
+        return this.valueOf(c: c, parameter: parameter, frame: frame);
+    }
+
+    // Whether the value holds through the QUANTUM frames from `frame`, `c` moved on to it: no event begins inside them,
+    // no ramp runs through them, and no target is approaching.
+    @noheap public const fn bool steady(const ref Cursor c, int64 frame, int64 frames) {
+        if (c.next != NO_EVENT) {
+            if (this.lists.frameOf(at: c.next) < frame + frames) { return false; }
+            if (isRamp(kind: this.lists.kindOf(at: c.next))) { return false; }
+        }
+        return c.prev == NO_EVENT || this.lists.kindOf(at: c.prev) != SET_TARGET || this.shapes[c.prev].constant == 0;
+    }
+
+    // The end of a quantum of `frames` frames from `clock`: the value at its first frame kept as `[[current value]]`,
+    // the value at its last held; then the rule by the next frame to render.
+    @noheap public fn void endQuantum(int64 parameter, int64 clock, int64 frames) {
+        float64 first = this.valueAt(parameter: parameter, frame: clock);
+        float64 last = this.valueAt(parameter: parameter, frame: clock + frames - 1);
+        this.params[parameter].snapshot = cast<float32>(first);
+        this.params[parameter].snapshotAt = clock;
+        this.params[parameter].held = cast<float32>(last);
+        this.dropBegun(parameter: parameter, next: clock + frames);
+    }
+
+    // The rule (decision 42) by `next`, the next frame to render: each first event leaves while the event after it has
+    // begun, a target's start kept in it as the event before it leaves. The engine applies it at the end of each quantum,
+    // and to a parameter a command has just changed, by the quantum's first frame, as the program side does at the call.
+    @noheap public fn void dropBegun(int64 parameter, int64 next) {
+        while (true) {
+            int64 h = this.lists.first(parameter: parameter);
+            if (h == NO_EVENT) { break; }
+            int64 after = this.lists.nextOf(at: h);
+            if (after == NO_EVENT || this.lists.frameOf(at: after) > next) { break; }
+            if (this.lists.kindOf(at: after) == SET_TARGET && !this.shapes[after].known) {
+                float64 hStart = this.lists.kindOf(at: h) == SET_TARGET ? this.headStart(at: h, parameter: parameter) : 0;
+                this.shapes[after].start = cast<float32>(this.endOf(at: h, start: hStart, frame: this.lists.frameOf(at: after)));
+                this.shapes[after].known = true;
+            }
+            bool removed = this.lists.removeFirst(parameter: parameter);
+        }
+    }
+
+    // ---- inside -------------------------------------------------------------------------------------------------------
+
+    // The value event `at` gives at `frame`, at or after its own: a set's value, a ramp's end, or a target's approach from
+    // `start`.
+    @noheap const fn float64 endOf(int64 at, float64 start, int64 frame) {
+        float64 v = cast<float64>(this.shapes[at].value);
+        if (this.lists.kindOf(at: at) != SET_TARGET || this.shapes[at].constant == 0) { return v; }
+        float64 elapsed = cast<float64>(frame - this.lists.frameOf(at: at));
+        float64 tau = cast<float64>(this.shapes[at].constant) * this.rate;
+        return v + (start - v) * exp(x: -elapsed / tau);
+    }
+
+    // Target `at`'s start: kept, or the value the event before it gives at its frame; with no event before it, the held
+    // value, then kept, since the held value moves on.
+    @noheap fn float64 startOf(int64 at, int64 prev, float64 prevStart, int64 parameter) {
+        if (this.shapes[at].known) { return cast<float64>(this.shapes[at].start); }
+        if (prev == NO_EVENT) {
+            this.shapes[at].start = this.params[parameter].held;
+            this.shapes[at].known = true;
+            return cast<float64>(this.params[parameter].held);
+        }
+        return this.endOf(at: prev, start: prevStart, frame: this.lists.frameOf(at: at));
+    }
+
+    // A first event's start, when it is a target: kept, or the held value, which nothing has moved on since it began.
+    @noheap const fn float64 headStart(int64 at, int64 parameter) {
+        if (this.shapes[at].known) { return cast<float64>(this.shapes[at].start); }
+        return cast<float64>(this.params[parameter].held);
+    }
+}

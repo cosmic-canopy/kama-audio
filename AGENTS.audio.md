@@ -26,7 +26,8 @@ It is the audio half of kyoten's rule that each engine module is built on a gene
 **Seeded on 2026-11-13 with `kama seed` on kama 0.9.938+g94365be5 (kyoten's pin). The design pass is done
 (2026-11-15): areas 1 to 5 are decided (§ Decided, 1 to 30), and so are the first slice's module cut (31) and its
 command protocol's timing (32 and 33), its slots (34 and 35), the program's memory (36), the offline render (37),
-where a node's samples live (38), the first source (39) and `AudioParam`'s timeline (40 to 43),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be. This repository's documents, each to one purpose:
+where a node's samples live (38), the first source (39), `AudioParam`'s timeline (40 to 43) and a buffer's samples
+(44 and 45),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be. This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
 - [ROADMAP.md](ROADMAP.md) is the order, by example (decision 28), and [ROADMAP_DETAIL.md](ROADMAP_DETAIL.md) its
@@ -467,7 +468,9 @@ where a node's samples live (38), the first source (39) and `AudioParam`'s timel
     samples in a block of its own drawn at the make (38), and `ConstantSourceNode` as the first source (39);
   - on 2026-11-20, `AudioParam`'s four questions: one pool of events per context (40), `gain` and `offset` a-rate from
     the start (41), the program side's own copy of each timeline with one rule for dropping events (42), and the curve
-    with the buffer's sample memory (43).
+    with the buffer's sample memory (43);
+  - on 2026-11-21, the buffer player's two, asked at the end of `AudioParam`'s session: a buffer's samples from the
+    program's memory at its make, belonging to no context (44), and a write into a playing buffer going to a copy (45).
 - **Found on the way: KAUD-7, KAUD-8, KAUD-9 and KAUD-10.**
   - std's collections trap when their allocator has no room (KAUD-7, kama's KR-403, briefed). So every declared
     capacity takes its storage as the ring's does, through `Slots`, since 2026-11-18 in the internal module
@@ -482,19 +485,20 @@ where a node's samples live (38), the first source (39) and `AudioParam`'s timel
   - std's `FixedArray` traps when its allocator has no room, as KAUD-7's collections do, so the slot array takes its
     storage through `Slots` too.
 - **Next:**
-  - **the buffer player and the first golden** (AUD-29's 2 s buffer looped 8 times through a gain with a ramp).
+  - **the buffer player and the first golden** (AUD-29's 2 s buffer looped 8 times through a gain with a ramp), its
+    two questions decided (44 and 45): `AudioBuffer.make(options:)` drawing its samples through its own `AudioMemory`,
+    a context's declared count of buffers its audio side holds, a source's command naming its buffer by id, the audio
+    side's hold handed back on the way back, a write into a playing buffer going to a copy, and the curve's values
+    copied at the call.
     The buffer player's stereo buffers bring the cases for the seven mutations of the render that only a node of more
     than one channel besides the destination can reach (SPEC.md § Proved by mutation, the render and the first source),
-    and the speakers' down-mixes with decision 38's down-mix at the capacity. **The `AudioBuffer`'s sample memory is the
-    owner's question,** asked when a buffer is made to be played, once for buffers and `setValueCurveAtTime`'s curves
-    (decision 43): how their samples count against decision 6's sample memory. The curve, its overlap rule and its branch
-    of `cancelAndHoldAtTime` are built with the answer; the buffer player's `playbackRate` and `detune` widen
-    `PARAMETERS` to two;
+    and the speakers' down-mixes with decision 38's down-mix at the capacity. The curve, its overlap rule and its branch
+    of `cancelAndHoldAtTime` come with it; the buffer player's `playbackRate` and `detune` widen `PARAMETERS` to two;
   - **the rest of AUD-1's commands, each with its call:** `disconnect()` and its forms, each needing a name of its own
     since kama has no overloading, which brings the cases for a muted node unmuted and a slot reused after a node of
     more channels; a parameter's events with `AudioParam`;
   - then the context's options and memory (AUD-4) and `update()` (AUD-5).
-- **Read first:** § Decided (4, 6, 9 and 32 to 43 above all), SPEC.md § Contexts and nodes, § The commands, § The
+- **Read first:** § Decided (4, 6, 9 and 32 to 45 above all), SPEC.md § Contexts and nodes, § The commands, § The
   audio side and the way back, § Connections, § The offline render, § The destination and the render's order, § The
   render and the first source and § Parameters, ROADMAP_DETAIL.md § AUD-29, RESEARCH.md § 11 (the engines' render
   memory and the layouts timed) and § 12 (Web Audio's parameters and the engines' timelines), and the probes it starts
@@ -844,6 +848,8 @@ Those questions stay in kyoten's `audio.md`.
    - **Why:** kyoten's vision asks for "a footprint you can calculate" and budgets per element. Dependency injection
      (kyoten's rule) is how a library takes what it depends on.
    - **Amended on 2026-11-18:** decision 36 says how the allocator is handed over: as callbacks, `AudioMemory`.
+   - **Amended on 2026-11-21:** decision 44 makes a buffer's samples the allocator's, drawn at the buffer's make, so a
+     context declares the buffers its audio side holds, not their bytes.
 7. **Decided on 2026-11-13: stamped commands on one ordered ring per context, by two routes** (area 2, the real-time
    model). The owner took the recommendation.
    - **The commands.** Each call becomes a flat, typed command stamped with the int64 frame it applies at. One ring per
@@ -1601,6 +1607,39 @@ Those questions stay in kyoten's `audio.md`.
     - **The sample-memory question is asked once, for buffers and curves together.**
     - **Why:** it gives one answer for every program sample the audio side reads, and the loop's golden needs only a
       ramp.
+44. **Decided on 2026-11-21: a buffer's samples come from the program's memory at its make, and belong to no context**
+    (AUD-29, the buffer player; decisions 4 to 6, 36 and 43). The buffer player reads a buffer's samples while it plays,
+    so they must sit in memory nothing frees until the audio side is done. Decision 6 named sample memory as a context's
+    declared capacity, but Web Audio's `AudioBuffer` belongs to no context, plays in several at once, and is shared,
+    not copied, when played. Offered the program's memory with no context, a sample pool per context, or the program's
+    memory tied to one context, the owner took the recommendation.
+    - **`AudioBuffer.make(options:)`, Web Audio's constructor,** draws its samples through the `AudioMemory` its options
+      carry (decision 36), the global heap by default. At the allocator's limit it is `OutOfMemory`, and nothing is made.
+    - **It belongs to no context:** it plays in any context, and in several sources at once, as Web Audio's does.
+    - **A source shares it, with no copy** (Web Audio's "acquire the content"). The command that hands it to the audio
+      side names it by id, and a context declares how many buffers its audio side can hold at once (decision 6). The
+      audio side's hold comes back on the way back (decision 9) once its source no longer needs it, and the program side
+      frees the samples when the last hold goes, never the audio thread (decision 5).
+    - **A curve's values are copied at the call** into a block drawn from its context's memory, given back when its
+      event leaves.
+    - **Why** (RESEARCH.md § 13):
+      - no engine surveyed declares sample memory per context; FMOD and Wwise draw sample data from the program's one
+        allocator, counted apart for their statistics, and a load fails at its limit;
+      - Web Audio shares a buffer between contexts, an offline bounce and the live context among them;
+      - a pool per context needs a sub-allocator the package must build and prove, and can refuse a buffer for
+        fragmentation with bytes free.
+    - **Amends decision 6,** whose "sample memory" becomes the buffers a context's audio side holds at once, their bytes
+      the allocator's, which a program sizes as kyoten's Budget record does.
+45. **Decided on 2026-11-21: a write into a buffer a source plays goes to a copy** (AUD-29, the buffer player; Web
+    Audio's "acquire the content"). The audio thread reads a buffer's samples in place, so a write in place would race
+    it. Offered a copy, a refusal while it plays, or a write in place, the owner took the recommendation.
+    - **The playing source keeps the samples it took; the write goes to a copy,** drawn from the buffer's allocator at
+      the write, and the buffer's later starts take the copy. With no room the write is `OutOfMemory`, and nothing
+      changes.
+    - **A buffer no source holds is written in place,** with no copy.
+    - **Why:** it is Web Audio's text, later writes never reaching the playing node, and web-audio-api-rs's
+      copy-on-write. Chromium lets a write be heard, against the text, which here would be a data race; a refusal would
+      break code written for Web Audio that refills a buffer.
 
 ## Where the truth is
 

@@ -62,7 +62,7 @@ round a loop near its end, not exact to the sample. Web Audio's `AudioBufferSour
   - `AudioParam`'s: where its events live, its rate, how the program side counts the events held, and when the curve
     comes: decided, 40 to 43;
   - how an `AudioBuffer`'s samples, and a `setValueCurveAtTime` curve's values, count against decision 6's sample memory,
-    asked once for both when a buffer is made to be played (43);
+    and what a write into a playing buffer does: decided, 44 and 45;
   - whether cosmic-forge's page is isolated, which decides the route it tests first;
   - the loop seam's test: its fixture, and how a seam is compared.
 - **Done:**

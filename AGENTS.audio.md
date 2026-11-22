@@ -496,7 +496,7 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
     of `cancelAndHoldAtTime` come with it; the buffer player's `playbackRate` and `detune` widen `PARAMETERS` to two;
   - **the rest of AUD-1's commands, each with its call:** `disconnect()` and its forms, each needing a name of its own
     since kama has no overloading, which brings the cases for a muted node unmuted and a slot reused after a node of
-    more channels; a parameter's events with `AudioParam`;
+    more channels;
   - then the context's options and memory (AUD-4) and `update()` (AUD-5).
 - **Read first:** § Decided (4, 6, 9 and 32 to 45 above all), SPEC.md § Contexts and nodes, § The commands, § The
   audio side and the way back, § Connections, § The offline render, § The destination and the render's order, § The
@@ -535,6 +535,13 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
   - On 0.9.978, KAUD-2, KAUD-7 and KAUD-9 reproduce, and two of KAUD-5's three causes stand: one build makes one
     artifact, and KR-327's shared-memory flag is still open. KAUD-7's ask is kama's KR-403, briefed and not built.
     kama's origin `dev` was at 0.9.981 on 2026-11-18, with nothing more for this package.
+  - **kama's origin `dev` was at 0.9.1026 (`b2f627b0`) on 2026-11-22.** Built on the Mac from a clean clone into
+    kyoten's `.scratch/kama-pin-0.9.1026`, not the pin, it fixes KAUD-7, KAUD-9, KAUD-10 and KAUD-11, each repro run
+    on both (KAMA_GAPS.md). This package's gate is green on it with no change: 179 cases on every leg.
+    - The Windows box proposed bumping kyoten's pin past 0.9.1018 (kyoten's `docs/FIRST-SLICE.md` § Where it
+      stands, item 1). That bump also ports kyoten's 48 `.keys()` calls for KR-424.
+    - On that bump this package renames `start(startTime:)` and `stop(stopTime:)` to Web Audio's `when:`, as
+      decision 3 wrote them, and the four gaps retire.
   - The pin moves at the owner's word.
 - **What area 4 taught, which the build rows need:**
   - **A wasm release is `-O3` since KR-332** (KAMA_GAPS.md KAUD-6, measured on the pin, 2026-11-17, under node):

@@ -1561,3 +1561,82 @@ documentation refused automated reads, so their rows rest on public SDK-header m
   or trimmed past it.
 - **So no engine declares sample memory per context.** Where there is a budget, it is the program's one allocator or
   pool, with sample data counted apart.
+
+## 14. Reading a buffer between its frames (AUD-29, the buffer player's reader)
+
+Gathered on 2026-11-22 on the Mac for how `AudioBufferSourceNode` reads its buffer where its playhead falls between two
+frames, by a research agent reading sources at the commits named; the spec's two passages and Chromium's and Gecko's
+choices were checked against the downloaded files. FMOD's, Wwise's and Unreal's pages refused or rendered nothing for
+automated reads, so their rows rest on what could be read, and say so.
+
+### 14.1 Web Audio's text
+
+Read from `WebAudio/web-audio-api` `index.bs` at `afa7542ea84e` (2026-11-17), § AudioBufferSourceNode and its
+"Playback of AudioBuffer Contents":
+- **The reader is the browser's choice, but an exact frame is exact.** `playbackSignal(position)`: "If |position|
+  corresponds to the location of an exact sample frame in the buffer, this function returns that frame. Otherwise, its
+  return value is determined by a UA-supplied algorithm that interpolates sample frames in the neighborhood of
+  |position|." Resampling "may be performed arbitrarily by the UA ... to increase the efficiency or quality", and the
+  figures draw linear interpolation, "although a UA could employ other interpolation techniques."
+- **The playhead lands between frames** for a start time between frames ("the exact value of when is always used
+  without rounding"), an offset or loop point that is not a whole frame, a `playbackRate` or `detune` that moves it off
+  one, and a buffer whose rate is not the context's: the pseudocode advances the buffer's time in seconds,
+  `bufferTime += dt * computedPlaybackRate`, `dt` the context's frame.
+- **`computedPlaybackRate = playbackRate * pow(2, detune / 1200)`,** both parameters k-rate and fixed ("MUST be
+  "k-rate"", `InvalidStateError` otherwise), read once a quantum. A negative rate plays backwards, "looping ... from
+  loopEnd to loopStart".
+- **Across the loop's end** the normative comment says interpolation uses "the sequence of subsequent frames beginning
+  at |loopStart|", but only "if ... there is no subsequent sample frame in buffer". The non-normative Looping section
+  asks more: the loop "is interpolated to splice the beginning and end of the loop together just as if the looped
+  audio occurred in sequential, non-looped regions".
+- **The ranges:** a negative `when`, `offset` or `duration` is a `RangeError`; a `loopEnd` of 0 or below, or past the
+  buffer's end, loops at the end; a `loopStart` below 0 is 0; and a `loopStart` at or after `loopEnd` loops the whole
+  buffer. `duration` is "seconds of total buffer content to be output, including any whole or partial loop iterations".
+- **Where the text disagrees with itself,** each read from the pseudocode against its prose:
+  - the pseudocode's first frame reads exactly `offset`, ignoring the start's fraction the prose keeps;
+  - a forward start past `loopEnd` plays the buffer's tail without looping by the pseudocode, and "will begin at
+    loopEnd" by the prose; every implementation below wraps to `loopStart`;
+  - for a negative rate the prose's offset test is "greater than" and the pseudocode's `<`;
+  - `bufferTimeElapsed` takes no absolute value, so a negative rate never reaches its `duration`; Chromium, WebKit and
+    web-audio-api-rs take one;
+  - the pseudocode ends only at the stop time, the prose also when the whole buffer has played.
+
+### 14.2 The browsers' readers, and web-audio-api-rs's
+
+| | Between frames | Skips it when | A start between frames | The loop's seam |
+|---|---|---|---|---|
+| Chromium (`0cb32569a13c`, `audio_buffer_source_handler.cc`) | **linear** ("Linear interpolation.") | the rate is 1 and the read index, loop length and loop end are whole frames | its frame rounded up, the read index advanced by the fraction times the rate, so the first frame interpolates | splices at `loopEnd`: the second sample taken from the wrapped position |
+| WebKit (`85c1e055a6a9`, `AudioBufferSourceNode.cpp`) | **linear** | the rate is ±1 and every position is a whole frame | as Chromium | forward, wraps only at the buffer's end, so with `loopEnd` inside the buffer it reads the frame after `loopEnd` |
+| Gecko (`2c860cff1d25`, `AudioBufferSourceNode.cpp`) | **an 8-tap Kaiser-windowed sinc**, Speex at `SPEEX_RESAMPLER_QUALITY_MIN` | the output rate (the context's over the rate, truncated to a whole Hz) is the buffer's | nearest frame without the resampler, the resampler's sub-sample skip with it | loop points rounded to whole frames, the filter running on across the jump |
+| web-audio-api-rs (`e64160d332ef`, `audio_buffer_source.rs`) | **linear** ("favoring performance vs quality") | a start on a quantum, offset 0, rate 1, the buffer at the context's rate, the default loop | the offset advanced by the fraction times the rate | as WebKit, only at the buffer's end |
+
+Beside the table:
+- **Gecko departs most:** a negative rate plays forwards at the buffer's own rate, the effective rate is quantized to a
+  whole Hz, and offsets and loop points are whole frames.
+- **Chromium rounds the offset to a whole frame at rate 1,** keeping sub-sample offsets only at other rates; WebKit
+  keeps them to 1/1,024 of a frame.
+- **Chromium and WebKit clamp the rate to ±1,024** and output silence when one quantum's step passes the loop's length;
+  past a buffer that does not loop, they and web-audio-api-rs extrapolate linearly from the last two frames, which the
+  text does not ask.
+
+### 14.3 The game engines' default
+
+- **FMOD:** linear. Its 1.10.20 header, vendored in the `fmod1-sys` crate: `FMOD_DSP_RESAMPLER_DEFAULT`, "Currently equal
+  to FMOD_DSP_RESAMPLER_LINEAR", with cubic ("better quality") and a 5-point spline ("best quality") chosen
+  program-wide in `FMOD_ADVANCEDSETTINGS.resamplerMethod`. The 2.x bindings (`fmod-oxide`) say the same; FMOD's own
+  2.03 page rendered nothing.
+- **Godot 4** (`67421f36e506`, `scene/resources/audio/audio_stream.cpp`): cubic Hermite with Catmull-Rom tangents,
+  "standard cubic interpolation (great quality/performance ratio)", over a 16-bit fixed-point phase, one step for the
+  buffer's rate and the pitch. On the web its default plays through `AudioBufferSourceNode`, so the browser's reader.
+- **Unreal** (the Audio Mixer overview, UE 5.9): one sample-rate conversion per source, taking the pitch into account;
+  the algorithm is not named. **Wwise** refused automated reads; **Unity** documents none.
+
+### 14.4 What this package already has
+
+- **Decision 24's ladder** reads at any fractional position with a ratio per frame: linear, cubic (Catmull-Rom), and
+  band-limited at 8, 16 and 32 zero crossings, each the same on every leg (§ 9.4, P7's `app/`, unoptimized). Linear
+  costs 0.04 ms of a core per second of audio natively and 0.06 in wasm; band-limited at 32 crossings 6.0 and 5.2, and
+  reaches 108 dB where linear reaches 6 dB near the top of the band.
+- **At an exact frame,** linear, cubic and band-limited reading at or below one input frame per output frame each
+  return that frame, as the text asks. **Band-limited reading faster** stretches its kernel so its cutoff follows the
+  pitch, and then no longer returns an exact frame at an exact position.

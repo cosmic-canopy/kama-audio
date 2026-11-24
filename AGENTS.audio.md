@@ -26,8 +26,8 @@ It is the audio half of kyoten's rule that each engine module is built on a gene
 **Seeded on 2026-11-13 with `kama seed` on kama 0.9.938+g94365be5 (kyoten's pin). The design pass is done
 (2026-11-15): areas 1 to 5 are decided (§ Decided, 1 to 30), and so are the first slice's module cut (31) and its
 command protocol's timing (32 and 33), its slots (34 and 35), the program's memory (36), the offline render (37),
-where a node's samples live (38), the first source (39), `AudioParam`'s timeline (40 to 43) and a buffer's samples
-(44 and 45),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be. This repository's documents, each to one purpose:
+where a node's samples live (38), the first source (39), `AudioParam`'s timeline (40 to 43), a buffer's samples
+(44 and 45), and the buffer player's reader and the loop seam's test (46 and 47),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be. This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
 - [ROADMAP.md](ROADMAP.md) is the order, by example (decision 28), and [ROADMAP_DETAIL.md](ROADMAP_DETAIL.md) its
@@ -470,7 +470,10 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
     the start (41), the program side's own copy of each timeline with one rule for dropping events (42), and the curve
     with the buffer's sample memory (43);
   - on 2026-11-21, the buffer player's two, asked at the end of `AudioParam`'s session: a buffer's samples from the
-    program's memory at its make, belonging to no context (44), and a write into a playing buffer going to a copy (45).
+    program's memory at its make, belonging to no context (44), and a write into a playing buffer going to a copy (45);
+  - on 2026-11-24, the buffer player's last two, asked while readying its session on RESEARCH.md § 14: the node reads
+    between frames linearly, the ladder's other rungs with AUD-30's voices (46), and the loop seam's test is seeded
+    noise compared exactly (47).
 - **Found on the way: KAUD-7, KAUD-8, KAUD-9 and KAUD-10.**
   - std's collections trap when their allocator has no room (KAUD-7, kama's KR-403, briefed). So every declared
     capacity takes its storage as the ring's does, through `Slots`, since 2026-11-18 in the internal module
@@ -485,25 +488,53 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
   - std's `FixedArray` traps when its allocator has no room, as KAUD-7's collections do, so the slot array takes its
     storage through `Slots` too.
 - **Next:**
-  - **the buffer player and the first golden** (AUD-29's 2 s buffer looped 8 times through a gain with a ramp), its
-    two questions decided (44 and 45): `AudioBuffer.make(options:)` drawing its samples through its own `AudioMemory`,
-    a context's declared count of buffers its audio side holds, a source's command naming its buffer by id, the audio
-    side's hold handed back on the way back, a write into a playing buffer going to a copy, and the curve's values
-    copied at the call.
-    The buffer player's stereo buffers bring the cases for the seven mutations of the render that only a node of more
-    than one channel besides the destination can reach (SPEC.md § Proved by mutation, the render and the first source),
-    and the speakers' down-mixes with decision 38's down-mix at the capacity. The curve, its overlap rule and its branch
-    of `cancelAndHoldAtTime` come with it; the buffer player's `playbackRate` and `detune` widen `PARAMETERS` to two;
+  - **the buffer player and the first golden** (AUD-29's 2 s buffer looped 8 times through a gain with a ramp). Its
+    four questions are decided (44 to 47), so the session starts building. Its order:
+    0. **The start:**
+       - pull kyoten, fast-forward `../kama-window`, and run both gates on the pin;
+       - if the Windows box has bumped the pin, rebuild it here from a clean clone, then rename `start(startTime:)` and
+         `stop(stopTime:)` to `when:` as a commit of its own (KAUD-11, above).
+    1. **`AudioBuffer.make(options:)`** (44): its samples drawn through the `AudioMemory` its options carry,
+       `copyToChannel`, and a writable read of a channel that copies a buffer a source holds (45).
+    2. **`AudioBufferSourceNode`:**
+       - `start` with its offset and duration, `stop`, `loop`, `loopStart` and `loopEnd`;
+       - `playbackRate` and `detune`, k-rate and fixed, widening `PARAMETERS` to two;
+       - a context's declared count of buffers its audio side holds;
+       - a source's command naming its buffer by id, and the audio side's hold handed back on the way back.
+
+       It reads linearly with a sub-frame playhead (46), and a quantum on whole frames skips the interpolation. The seam
+       is spliced at `loopEnd`, as Web Audio's Looping section and Chromium do. Where Web Audio's pseudocode and prose
+       disagree (RESEARCH.md § 14.1), the prose and the four implementations are followed, each reported.
+    3. **Stereo buffers:**
+       - the cases for the seven mutations of the render that only a node of more than one channel besides the
+         destination can reach (SPEC.md § Proved by mutation, the render and the first source);
+       - the speakers' down-mixes, with decision 38's down-mix at the capacity.
+    4. **The golden harness, on `@kama/graphics`' pattern** (decision 27), each part settled and reported:
+       - a golden is the render's hash, kept in `tests/goldens/`;
+       - the tests never write one: a render that differs, or has none, fails and prints one line;
+       - `tools/update-goldens.sh`, run on purpose, writes those lines and refuses when the legs disagree;
+       - the gate holds every leg to its count of goldens declared and matched.
+    5. **The first golden** (47):
+       - seeded noise made by the tests;
+       - each output frame compared bit for bit with the buffer frame it should play times the gain, read from a second
+         render over a buffer of ones;
+       - its hash on every leg, checked once against a float64 reference within a stated dB.
+    6. **`setValueCurveAtTime`:** its values copied at the call (44), its overlap rule, and its branch of
+       `cancelAndHoldAtTime`.
+    7. **Proved by mutation**, through the whole gate.
   - **the rest of AUD-1's commands, each with its call:** `disconnect()` and its forms, each needing a name of its own
     since kama has no overloading, which brings the cases for a muted node unmuted and a slot reused after a node of
     more channels;
   - then the context's options and memory (AUD-4) and `update()` (AUD-5).
-- **Read first:** § Decided (4, 6, 9 and 32 to 45 above all), SPEC.md § Contexts and nodes, § The commands, § The
+- **Read first:** § Decided (4, 6, 9 and 32 to 47 above all), SPEC.md § Contexts and nodes, § The commands, § The
   audio side and the way back, § Connections, § The offline render, § The destination and the render's order, § The
   render and the first source and § Parameters, ROADMAP_DETAIL.md § AUD-29, RESEARCH.md § 11 (the engines' render
-  memory and the layouts timed) and § 12 (Web Audio's parameters and the engines' timelines), and the probes it starts
+  memory and the layouts timed), § 12 (Web Audio's parameters and the engines' timelines), § 13 (sample memory) and
+  § 14 (reading a buffer between its frames), `@kama/graphics`' golden harness (its `tests/src/golden.kama` and
+  `tools/update-goldens.sh`), and the probes it starts
   from (`aud-probe-cmd` for the commands and the way back, `aud-probe-routes` for slots and a block split at a frame,
-  `aud29-order` and `aud29-blocks` for the render's costs, `aud29-param` for the parameters' shape and bits).
+  `aud29-order` and `aud29-blocks` for the render's costs, `aud29-param` for the parameters' shape and bits,
+  `aud-probe-resample` for the ladder's linear rung).
 - **Each slice checks the owner's games for code it can take** (2026-11-18, after the owner asked why audio came so
   fast in them). `../friendly-fire-department/audio/` and `../the-mallow-man/audio/` each answer one game: a fixed set
   of commands, a ring that drops when full, and the web leg rendered on the page's thread. But parts of them fit rungs
@@ -1647,6 +1678,40 @@ Those questions stay in kyoten's `audio.md`.
     - **Why:** it is Web Audio's text, later writes never reaching the playing node, and web-audio-api-rs's
       copy-on-write. Chromium lets a write be heard, against the text, which here would be a data race; a refusal would
       break code written for Web Audio that refills a buffer.
+46. **Decided on 2026-11-24: `AudioBufferSourceNode` reads between frames linearly; the ladder's other rungs come with
+    AUD-30's voices** (AUD-29, the buffer player; decision 24). A buffer player's playhead lands between two frames for
+    a sub-sample start, a fractional offset or loop point, a `playbackRate` or `detune` other than 1, or a buffer at
+    another rate than the context's, and Web Audio leaves the value there to the implementation. Offered linear now
+    with the ladder later, the whole ladder now with linear the default, or the whole ladder now with band-limited the
+    default, the owner took the recommendation.
+    - **The node reads through the ladder's linear rung,** decision 24's first, kept: a whole frame is returned exactly,
+      as Web Audio's text asks, and a quantum whose every position is a whole frame skips the interpolation, as
+      Chromium's does.
+    - **Cubic and band-limited come with AUD-30's voices,** as AUD-23 schedules, and with them a choice of rung per
+      source, named in the package's own words beside Web Audio's attributes. A program that pitches a sound until then
+      hears linear's aliasing.
+    - **Why** (RESEARCH.md § 14):
+      - it is the reader of Chromium, WebKit and web-audio-api-rs, and FMOD's default, so a Web Audio program sounds here
+        as it does in the browser most players use;
+      - it costs 0.04 ms of a core a second per voice, where band-limited at 32 crossings costs 6 ms unoptimized, and
+        reading faster than one input frame per output frame band-limited no longer returns an exact frame at an exact
+        position;
+      - the loop's example plays at rate 1 on whole frames, where every rung gives the same samples, so the slice
+        needs only the reader a sub-sample start needs.
+47. **Decided on 2026-11-24: the loop seam's test is seeded noise, compared exactly** (AUD-29, the first golden;
+    decisions 14 and 27). A seam bug sounds almost right: the frame at `loopEnd` played once too often, a frame skipped,
+    the wrap a frame late, or a reader taking the frame after `loopEnd` where `loopStart`'s comes next. Offered seeded
+    noise compared exactly, cosmic-forge's real loop, or a sine judged by its step, the owner took the recommendation.
+    - **The fixture is made by the tests program,** each frame from a seeded integer generator, so every frame differs
+      from its neighbours and the same bits come out on every leg.
+    - **Each output frame equals, bit for bit, the buffer frame it should play times the gain at that frame,** the gain
+      read from a second render of the same graph over a buffer of ones, so the comparison needs no copy of the
+      parameter's formula in the tests.
+    - **The golden is the render's hash, the same on every leg** (decision 27), and when it is made or changed the render
+      is checked against a float64 reference within a stated dB.
+    - **Why:** noise makes every seam bug change a frame, where a sine's step misses a repeated frame where the sine is
+      slow and a musical loop hides it in a tiny step; and a fixture the tests make needs no decoder and no licence.
+      cosmic-forge's own loops are its own test, once WAV decoding lands.
 
 ## Where the truth is
 

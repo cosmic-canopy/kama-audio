@@ -189,7 +189,7 @@ that kind needs.
 | Opus in Ogg | — | — | planned | sfx | decode-opus | — |
 | Opus in WebM | — | — | planned | asked | decode-webm | — |
 | AAC in MP4 | — | the platform's decoder, fed by the package's MP4 reader (`os`) | planned | asked | decode-aac | — |
-| Resampling a voice | `playbackRate`'s resampler | linear · cubic · band-limited at 8, 16 and 32 zero crossings | planned | sfx | resample-voice | — |
+| Resampling a voice | `playbackRate`'s resampler | linear · cubic · band-limited at 8, 16 and 32 zero crossings | planned | loop | resample-voice | — |
 | Converting a whole buffer | `decodeAudioData`'s conversion | the vendored converter's best · a kama rung at 140 dB or better | planned | sfx | resample-buffer | — |
 | Encoding Opus | — | — | planned | voice | encode-opus | — |
 | Writing WAV | — | — | planned | session | encode-wav | — |

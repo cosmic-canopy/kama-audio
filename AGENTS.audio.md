@@ -491,9 +491,10 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
   - **the buffer player and the first golden** (AUD-29's 2 s buffer looped 8 times through a gain with a ramp). Its
     four questions are decided (44 to 47), so the session starts building. Its order:
     0. **The start:**
-       - pull kyoten, fast-forward `../kama-window`, and run both gates on the pin;
-       - if the Windows box has bumped the pin, rebuild it here from a clean clone, then rename `start(startTime:)` and
-         `stop(stopTime:)` to `when:` as a commit of its own (KAUD-11, above).
+       - pull kyoten, fast-forward `../kama-window`, and run both gates on the pin (0.9.1027, rebuilt here when the
+         readying found it bumped);
+       - rename `start(startTime:)` and `stop(stopTime:)` to Web Audio's `when:` (KAUD-11 retired), test-first, as a
+         commit of its own, with SPEC.md and kyoten's `audio.md` line of 2026-11-19 following.
     1. **`AudioBuffer.make(options:)`** (44): its samples drawn through the `AudioMemory` its options carry,
        `copyToChannel`, and a writable read of a channel that copies a buffer a source holds (45).
     2. **`AudioBufferSourceNode`:**
@@ -547,13 +548,16 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
 
   The synth's oscillators (`synth.kama`) need band-limiting first, since Web Audio's must not alias. Taken code is held
   to this package's rules like any other: test-first, proved by mutation.
-- **The pin is 0.9.978 (`5e542c55`) on both machines.**
-  - The Windows box bumped kyoten's `.kama-version` to it on 2026-11-18. The Mac rebuilt it from a clean clone the same
-    day, at the owner's word ("Match Windows: 0.9.978"), after first building 0.9.981, origin's head: 0.9.978 already
-    holds KR-399 to KR-402, which the context's state needs.
-  - kyoten's `tools/test.sh` and this package's are green on it on the Mac. The 0.9.966 pin is kept in kyoten's
-    `.scratch/kama-pin-0.9.966`, 0.9.981 in `.scratch/kama-pin-0.9.981`, and P5 to P9's 0.9.945 in
-    `.scratch/kama-pin-0.9.945`.
+- **The pin is 0.9.1027 (`25d97c29`) on both machines.**
+  - The Windows box bumped kyoten's `.kama-version` through 0.9.1018 and 0.9.1026 to it on 2026-11-22, at the owner's
+    word. The Mac rebuilt it from a clean clone on 2026-11-24, keeping 0.9.978 (`5e542c55`, the pin from 2026-11-18)
+    in kyoten's `.scratch/kama-pin-0.9.978`, 0.9.1026 in `.scratch/kama-pin-0.9.1026`, 0.9.966 and 0.9.981 beside
+    them, and P5 to P9's 0.9.945 in `.scratch/kama-pin-0.9.945`.
+  - This package's gate is green on it with no change, 179 cases on every leg, as it was on 0.9.1026. kyoten's
+    `tools/test.sh` is green on it on the Mac (2026-11-24, 10 min 24 s): the engine's 603 cases natively and on wasm,
+    each debug and release, the frame guard, the tool's 250, `kyoten check`, fps native and on wasm, and vr checked.
+    Its native legs need Homebrew's `CPATH` and `LIBRARY_PATH`, where the engine's tests compile `@kama/window`'s C;
+    `.scratch/env.sh` now sets both.
   - **`try new` covers a `Shared`'s whole box since 0.9.973 (KR-399), and leaks nothing it was given since 0.9.971
     (KR-402).** So KAUD-8 is retired, and the context's state is one `Shared` made by `try new(allocator:)`
     (`.scratch/aud2-trynew/`: `None` at every budget below 224 bytes, 0 bytes left out each time).
@@ -563,16 +567,12 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
   - **KAUD-6 is fixed by KR-332 (0.9.965) and retired.** A wasm `--release` is `-O3`, a size-first program sets
     `release.optimize: "size"` and names the code it wants fast under `release.speed`, and an `-O` in a manifest's
     flags is refused by name.
-  - On 0.9.978, KAUD-2, KAUD-7 and KAUD-9 reproduce, and two of KAUD-5's three causes stand: one build makes one
-    artifact, and KR-327's shared-memory flag is still open. KAUD-7's ask is kama's KR-403, briefed and not built.
-    kama's origin `dev` was at 0.9.981 on 2026-11-18, with nothing more for this package.
-  - **kama's origin `dev` was at 0.9.1026 (`b2f627b0`) on 2026-11-22.** Built on the Mac from a clean clone into
-    kyoten's `.scratch/kama-pin-0.9.1026`, not the pin, it fixes KAUD-7, KAUD-9, KAUD-10 and KAUD-11, each repro run
-    on both (KAMA_GAPS.md). This package's gate is green on it with no change: 179 cases on every leg.
-    - The Windows box proposed bumping kyoten's pin past 0.9.1018 (kyoten's `docs/FIRST-SLICE.md` § Where it
-      stands, item 1). That bump also ports kyoten's 48 `.keys()` calls for KR-424.
-    - On that bump this package renames `start(startTime:)` and `stop(stopTime:)` to Web Audio's `when:`, as
-      decision 3 wrote them, and the four gaps retire.
+  - **On 0.9.1027, KAUD-7, KAUD-9, KAUD-10 and KAUD-11 are fixed and retired,** each repro run (KAMA_GAPS.md):
+    std's collections answer no room (`tryReserve`, `tryWithAllocator`), a generic function's instance is an `fnptr`,
+    `try new` drops a temporary built in its arguments, and `when` names a parameter. KAUD-2 reproduces, and two of
+    KAUD-5's three causes stand: one build makes one artifact, and KR-327's shared-memory flag is still open.
+  - **So `start(startTime:)` and `stop(stopTime:)` take Web Audio's `when:`,** as decision 3 wrote them, at the buffer
+    player's session's start (Next, step 0).
   - The pin moves at the owner's word.
 - **What area 4 taught, which the build rows need:**
   - **A wasm release is `-O3` since KR-332** (KAMA_GAPS.md KAUD-6, measured on the pin, 2026-11-17, under node):

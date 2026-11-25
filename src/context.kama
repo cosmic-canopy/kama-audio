@@ -23,7 +23,7 @@ export { BaseAudioContext, OfflineAudioContext, OfflineAudioContextOptions, Audi
 // Why a context or a node was not made.
 type enum AudioError implements Error {
     NotSupported, OutOfMemory, TooManyNodes, TooManyCommands, TooManyConnections, InvalidAccess, InvalidState, IndexSize,
-    TooManySuspends, Range, TooManyEvents;
+    TooManySuspends, Range, TooManyEvents, TooManyBuffers;
 
     public const fn string message() {
         return match (this) {
@@ -38,6 +38,7 @@ type enum AudioError implements Error {
             case TooManySuspends: "every suspend the context declared is scheduled; one is free again once the render reaches it";
             case Range: "a value is outside its range, as Web Audio's RangeError: a time negative, not finite, or past 2^51 frames, a parameter's value not finite, an exponential ramp to 0, or a time constant below 0";
             case TooManyEvents: "every automation event the context declared is held; an event leaves once the render has passed it and the one after it has begun";
+            case TooManyBuffers: "every buffer the context declared is held for its sources; a buffer comes back once the last source playing it has ended";
         };
     }
 }
@@ -66,6 +67,7 @@ type value OfflineAudioContextOptions {
     public isize suspendCapacity = 64;       // the suspends a render can have scheduled at once (decisions 6 and 37)
     public int32 channelCapacity = 2;        // the most channels a node carries, or numberOfChannels when more (decision 38)
     public isize eventCapacity = 4096;       // the automation events every parameter holds at once, four for each node row (decision 40)
+    public isize bufferCapacity = 1024;      // the buffers its sources play at once, held for its audio side (decision 44)
     public AudioMemory memory = AudioMemory.global();
 
     public ctor make(int64 length, float32 sampleRate) {
@@ -98,6 +100,8 @@ type resource OfflineAudioContext implements BaseAudioContext {
     friend audiotests::lateIn[late];
     friend audiotests::eventsHeldIn[eventsHeld];
     friend audiotests::audioEventsIn[audioEvents];
+    friend audiotests::buffersHeldIn[buffersHeld];
+    friend audiotests::audioBuffersIn[audioBuffers];
 
     private ctor adopt(Shared<ContextState, AudioMemory> state, int32 channels, int64 frames) {
         this.state = give state;
@@ -112,7 +116,7 @@ type resource OfflineAudioContext implements BaseAudioContext {
         if (!shapeSupported(channels: options.numberOfChannels, frames: options.length, sampleRate: options.sampleRate)
             || options.nodeCapacity < 1 || options.ringCapacity < 1 || options.backlogCapacity < 1
             || options.connectionCapacity < 1 || options.framesPerUpdate < 1 || options.suspendCapacity < 1 || options.channelCapacity < 1
-            || options.channelCapacity > MOST_CHANNELS || options.eventCapacity < 1) {
+            || options.channelCapacity > MOST_CHANNELS || options.eventCapacity < 1 || options.bufferCapacity < 1) {
             return Result::Err(error: AudioError::NotSupported);
         }
         Result<Shared<ContextState, AudioMemory>, AudioError> state =
@@ -120,7 +124,8 @@ type resource OfflineAudioContext implements BaseAudioContext {
                       backlogCapacity: options.backlogCapacity, connectionCapacity: options.connectionCapacity,
                       channels: options.numberOfChannels, channelCapacity: options.channelCapacity, length: options.length,
                       framesPerUpdate: options.framesPerUpdate, suspendCapacity: options.suspendCapacity,
-                      eventCapacity: options.eventCapacity, sampleRate: options.sampleRate);
+                      eventCapacity: options.eventCapacity, bufferCapacity: options.bufferCapacity,
+                      sampleRate: options.sampleRate);
         return match (give state) {
             case Ok(value: s): Result::Ok(value: OfflineAudioContext.adopt(state: give s, channels: options.numberOfChannels,
                                                                             frames: options.length));
@@ -220,6 +225,11 @@ type resource OfflineAudioContext implements BaseAudioContext {
     private const fn isize eventsHeld() { return this.state.eventsHeld(); }
 
     private const fn isize audioEvents() { return this.state.audioEvents(); }
+
+    // The buffers the program side holds for the audio side, and those the audio side holds (decision 44).
+    private const fn isize buffersHeld() { return this.state.buffersHeld(); }
+
+    private const fn isize audioBuffers() { return this.state.audioBuffers(); }
 
     // A connection no call would send, added to the backlog: from `from`'s output to `to`'s input, any ids at all.
     private fn bool forgeConnect(int64 from, int64 to) { return this.state.send(command: Command::Connect(from: from, to: to)); }

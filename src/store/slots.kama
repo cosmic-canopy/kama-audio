@@ -48,6 +48,9 @@ type resource Slots<T: value, A: Allocator> {
 
     public const fn int64 count() { return this.cap; }
 
+    // Where the first element is: what the audio side reads a buffer's samples through (decision 44).
+    public unsafe const fn UnsafeConstPtr<T> first() { return this.data; }
+
     unsafe ~Slots() {
         if (this.data != null) {
             this.alloc.deallocate(pointer: cast<UnsafePtr>(this.data), bytes: cast<usize>(this.cap) * sizeof(T),

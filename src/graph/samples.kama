@@ -37,6 +37,9 @@ type resource Samples {
 
     public const fn float32 sampleRate() { return this.rate; }
 
+    // Where the first channel's first frame is: what the audio side reads, channel after channel (decision 44).
+    public unsafe const fn UnsafeConstPtr<float32> first() { return this.data.first(); }
+
     // The sample of `channel` at `frame`. The caller keeps both in range.
     public const fn float32 at(int32 channel, int64 frame) { return this.data[cast<int64>(channel) * this.frameCount + frame]; }
 

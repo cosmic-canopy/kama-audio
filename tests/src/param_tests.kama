@@ -576,10 +576,11 @@ unsafe fn int64 bytesOf(isize events, isize nodes) {
 }
 
 // What the parameters cost, for a program's budget (decision 40): an event takes 64 bytes, a point of 24 on each side
-// and its values' 16 on the audio side; and a node row 1,381 bytes in stereo on a 64-bit target, its two parameters'
-// 96 among them (each a list head and a state of 16 bytes on each side), and its buffer's 56: an
-// `Optional<AudioBuffer>`, seven pointers wide (the `Shared`'s pointer and its count's, its allocator's user pointer
-// and three functions, and the optional's tag, padded), so 28 bytes and a row of 1,353 on wasm32.
+// and its values' 16 on the audio side; and a node row 1,429 bytes in stereo on a 64-bit target, its two parameters'
+// 96 among them (each a list head and a state of 16 bytes on each side), its buffer's 56: an `Optional<AudioBuffer>`,
+// seven pointers wide (the `Shared`'s pointer and its count's, its allocator's user pointer and three functions, and
+// the optional's tag, padded), so 28 bytes and a row of 1,401 on wasm32; and its playback's 48, the id of the buffer
+// its source plays and the audio side's player.
 unsafe fn string eventBytes() {
     int64 eight = bytesOf(events: 8, nodes: 4);
     int64 nine = bytesOf(events: 9, nodes: 4);
@@ -589,7 +590,7 @@ unsafe fn string eventBytes() {
     if (perEvent != 64) { return "an event took ${perEvent} bytes where 64 were due"; }
     int64 perRow = five - eight;
     int64 pointer = cast<int64>(sizeof(UnsafePtr<uint8>));
-    int64 due = 1325 + 7 * pointer;
+    int64 due = 1373 + 7 * pointer;
     return perRow == due ? "" : "a node row took ${perRow} bytes where ${due} were due, with pointers of ${pointer}";
 }
 
@@ -610,5 +611,5 @@ unsafe fn void paramTests(ref Tally t) {
     t.verdict(name: "param: a freed node's events come back", why: freedGivesBack());
     t.verdict(name: "param: a node the render does not run passes its events all the same", why: unrenderedPasses());
     t.verdict(name: "param: each call sends its frame, a ramp with nothing before it its start too", why: sendsItsFrame());
-    t.verdict(name: "param: an event takes 64 bytes, and a node row 1,381 in stereo (1,353 on wasm32)", why: eventBytes());
+    t.verdict(name: "param: an event takes 64 bytes, and a node row 1,429 in stereo (1,401 on wasm32)", why: eventBytes());
 }

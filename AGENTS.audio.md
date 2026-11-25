@@ -189,8 +189,17 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
     - 5 `buffer source` cases (`tests/src/buffer_source_tests.kama`), each seen red against a stub first, the
       defaults' against options stubbed wrong; the `nodes` cases re-counted to twenty-six parts, and the bytes case to
       1,381 a row on a 64-bit target and 1,353 on wasm32, its breakdown measured on each.
+  - on 2026-11-24, **the buffer source plays** (decisions 3, 4, 5, 9, 32 and 44; SPEC.md § The buffer player):
+    - `start(when:, offset:, duration:)`, `stop(when:)` and `ended()`; the render reads its buffer one frame a frame
+      from its offset, for its duration or to its end, and it ends there;
+    - the context's buffers (decision 44): `OfflineAudioContextOptions.bufferCapacity`, a table counted by the sources
+      playing each buffer, its samples held until the last is done, `AudioError::TooManyBuffers`; on the audio side a
+      view of each and each slot's playback; four commands, `Install`, `Forget`, `Cue` and `Attach`; thirty-one parts;
+    - 10 `buffer source` cases more, each seen red against a stub first but the last two, which mutations proved; the
+      `nodes` cases re-counted to thirty-one parts, their options declaring four buffers; the bytes case to 1,429 a
+      row, 1,401 on wasm32.
 
-  192 cases, green on every leg: native debug and release, wasm debug and release.
+  203 cases, green on every leg: native debug and release, wasm debug and release.
 - **Settled while building the program's buffers, reported to the owner to object to** (each within decision 44, on
   Web Audio's text):
   - **`AudioBufferOptions.make(length:, sampleRate:)`,** Web Audio's two required members, its `numberOfChannels` a
@@ -218,6 +227,30 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
   - **`playbackRate` and `detune` are unbounded,** Web Audio's nominal range for this node's two (an oscillator's
     `detune` is the one bounded), and k-rate is the render's to honour, not the handle's: `automationRate` comes with
     the synth (decision 41).
+- **Settled while building the buffer source's playing, reported to the owner to object to** (each within decisions
+  3, 4, 5, 9 and 44, on Web Audio's text, and where it leaves the choice, Chromium's, the browser most players use):
+  - **`start(when:, offset:, duration:)`, the offset always given and the duration an `Optional<float64>`,** none to
+    the buffer's end, since kama has no default arguments: MDN's three-argument call, written out;
+  - **an offset and a duration become the buffer's frames by decision 3's idea:** one a frame made lands on that frame
+    exactly (0.1 s at 48 kHz is frame 4,800, though `0.1 × 48000` is not), else the time times the rate;
+  - **a source that is not looping ends when its buffer has played,** Web Audio's prose, where its pseudocode waits
+    for the stop (RESEARCH.md § 14.1, disagreement 5), in the quantum that plays the last frame;
+  - **with no buffer it plays silence, and a buffer set after the start plays from its offset** from the quantum it
+    lands in, Chromium's reading: its read index stays put while it has no buffer;
+  - **decision 44's table is the package's `SlotTable`,** each buffer counted by the sources playing it, a second
+    source of a buffer sending nothing more; **nothing is added to the way back:** a source's end or freeing, read
+    already, counts its buffer down, and at the last the context lets the samples go, its `Forget` sent at the next
+    flush, its id free once staged since every later install lands behind it;
+  - **a start needs room for all its commands, two or three, before it sends any,** and `TooManyBuffers` comes after
+    `TooManyCommands`, both after Web Audio's own refusals;
+  - **`bufferCapacity` is 1,024 by default,** one for each default node row, since a source plays one buffer at a time:
+    128 bytes each on a 64-bit target, 104 on wasm32, 128 KiB at the default;
+  - **the install carries the samples' address,** which an audio side in the program's memory reads in place; on the
+    page route the worklet's instance holds its own copy of each buffer, once, which is AUD-7's to build;
+  - **until stereo buffers, a buffer of more channels than a node carries plays its first ones,** the speakers'
+    down-mix at the capacity being step 3's; and the render reads one frame a frame until the rates (step 2's third
+    part);
+  - **a command's text is `unsafe` to read,** since an install's address is a raw pointer.
 - **Settled while building the table, reported to the owner to object to** (each within decisions 34 and 35):
   - the name `SlotTable`, and its calls: `take()`, `countUp(id:)`, `countDown(id:)`, `nextRelease()`, `free(id:)`,
     `countOf(id:)`, `length()`, `capacity()`, `retired()`;

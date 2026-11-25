@@ -62,9 +62,9 @@
 
 import { audio::AudioMemory, audio::AudioError, audio::rt::Ring, audio::rt::SlotArray, audio::rt::CapacityError,
          audio::rt::slotOf, audio::store::Slots, Command, NodeKind, Connections, NO_CONNECTION, Automation, Cursor,
-         SET_VALUE, LINEAR_RAMP, EXPONENTIAL_RAMP, SET_TARGET };
+         SET_VALUE, LINEAR_RAMP, EXPONENTIAL_RAMP, SET_TARGET, std::math::floor };
 
-export { Engine, Event, EngineNode, Output, Mark, engineFrom, QUANTUM };
+export { Engine, Event, EngineNode, Output, Mark, BufferView, Player, engineFrom, positionAt, QUANTUM };
 
 // The frames of one render quantum: Web Audio's 128, until the engine's declared block (decision 15, AUD-9) makes it the
 // program's setting.
@@ -92,6 +92,51 @@ type value EngineNode {
         this.stop = -1;
         this.ended = false;
     }
+}
+
+// A buffer the audio side holds (decision 44), at its id: where its samples are, channel after channel, how many frames
+// each channel has, how many channels, and its rate. The program side keeps the samples until the last source playing
+// them is done, so the audio side reads them in place and never frees them.
+type value BufferView {
+    public UnsafeConstPtr<float32> data = null;
+    public int64 frames = 0;
+    public int32 channels = 0;
+    public float32 rate = 0;
+
+    public unsafe ctor make(UnsafeConstPtr<float32> data, int64 frames, int32 channels, float32 rate) {
+        this.data = data;
+        this.frames = frames;
+        this.channels = channels;
+        this.rate = rate;
+    }
+}
+
+// A buffer source's playback, at its slot: the buffer it plays (0 for none yet), its start's offset and duration in
+// seconds (a duration below 0 for none), and, once its buffer is known, its playhead and the frames of its duration left,
+// in the buffer's frames.
+type value Player {
+    public int64 buffer = 0;
+    public float64 offset = 0;
+    public float64 duration = -1;
+    public float64 position = 0;
+    public float64 remaining = -1;
+
+    public ctor make() {
+        this.buffer = 0;
+        this.offset = 0;
+        this.duration = -1;
+        this.position = 0;
+        this.remaining = -1;
+    }
+}
+
+// A time in seconds as a position in frames at `rate`: the frame a time made from a frame names exactly, as decision 3's
+// rule lands a time made from a frame on its frame, and otherwise the time times the rate.
+@noheap fn float64 positionAt(float64 time, float32 rate) {
+    float64 r = cast<float64>(rate);
+    float64 p = time * r;
+    float64 whole = floor(x: p + 0.5);
+    return whole / r == time ? whole : p;
 }
 
 // A slot's block this quantum, and the node's place in the render: the channels its block holds, the channels its input
@@ -130,7 +175,8 @@ type value Mark {
 // state (decision 40). `OutOfMemory` when a part has no room, and every part taken before it goes back. The destination,
 // `destination`, is held from the start, its input fixed to the context's `channels`.
 fn Result<Engine, AudioError> engineFrom(AudioMemory memory, isize slots, isize connectionCapacity, int32 channels,
-                                         int32 capacity, int64 destination, isize events, float32 sampleRate) {
+                                         int32 capacity, int64 destination, isize events, isize buffers,
+                                         float32 sampleRate) {
     Result<SlotArray<EngineNode, AudioMemory>, CapacityError> array =
         SlotArray::<EngineNode, AudioMemory>.withCapacityAndAllocator(allocator: memory, capacity: slots);
     SlotArray<EngineNode, AudioMemory> nodes = match (give array) {
@@ -171,9 +217,22 @@ fn Result<Engine, AudioError> engineFrom(AudioMemory memory, isize slots, isize 
         case Ok(value: a): give a;
         case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
     };
+    // The buffers it holds, by id (decision 44), and each slot's playback.
+    Result<SlotArray<BufferView, AudioMemory>, CapacityError> viewed =
+        SlotArray::<BufferView, AudioMemory>.withCapacityAndAllocator(allocator: memory, capacity: buffers);
+    SlotArray<BufferView, AudioMemory> views = match (give viewed) {
+        case Ok(value: v): give v;
+        case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
+    };
+    Result<Slots<Player, AudioMemory>, CapacityError> played = Slots::<Player, AudioMemory>.take(allocator: memory, capacity: slots);
+    Slots<Player, AudioMemory> players = match (give played) {
+        case Ok(value: p): give p;
+        case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
+    };
     return Result::Ok(value: Engine.make(nodes: give nodes, edges: give edges, marks: give marks, order: give order,
                                          outputs: give outputs, blocks: give blocks, automation: give automation,
-                                         channels: channels, capacity: capacity, destination: destination));
+                                         views: give views, players: give players, channels: channels,
+                                         capacity: capacity, destination: destination));
 }
 
 type resource Engine {
@@ -184,6 +243,8 @@ type resource Engine {
     Slots<Output, AudioMemory> outputs;  // by slot: its block's state this quantum, and whether it is muted
     Slots<float32, AudioMemory> blocks;  // by slot: `capacity` channels of QUANTUM frames, each after the one before it
     Automation automation;               // every node's parameters
+    SlotArray<BufferView, AudioMemory> views;   // the buffers it holds, by id (decision 44)
+    Slots<Player, AudioMemory> players;  // by slot: a buffer source's playback
     int32 channelCount = 1;              // the context's channels, the destination's input
     int32 capacity = 1;                  // the most channels a node carries (decision 38)
     int64 destinationSlot = 0;
@@ -196,8 +257,9 @@ type resource Engine {
 
     public ctor make(SlotArray<EngineNode, AudioMemory> nodes, Connections edges, Slots<Mark, AudioMemory> marks,
                      Slots<int64, AudioMemory> order, Slots<Output, AudioMemory> outputs,
-                     Slots<float32, AudioMemory> blocks, Automation automation, int32 channels, int32 capacity,
-                     int64 destination) {
+                     Slots<float32, AudioMemory> blocks, Automation automation,
+                     SlotArray<BufferView, AudioMemory> views, Slots<Player, AudioMemory> players, int32 channels,
+                     int32 capacity, int64 destination) {
         this.nodes = give nodes;
         this.edges = give edges;
         this.marks = give marks;
@@ -205,6 +267,8 @@ type resource Engine {
         this.outputs = give outputs;
         this.blocks = give blocks;
         this.automation = give automation;
+        this.views = give views;
+        this.players = give players;
         this.channelCount = channels;
         this.capacity = capacity;
         this.destinationSlot = slotOf(id: destination);
@@ -299,7 +363,16 @@ type resource Engine {
                         case Gain: {
                             if (!this.outputs[slot].silent) { this.applyGain(slot: slot); }
                         }
-                        case BufferSource(playbackRate: r, detune: d): { }
+                        case BufferSource(playbackRate: r, detune: d): {
+                            bool done = this.renderBuffer(slot: slot, start: n.start, stop: n.stop);
+                            if (n.start >= 0 && !n.ended && (done || (n.stop >= 0 && n.stop <= this.clock + QUANTUM))) {
+                                EngineNode now = n;
+                                now.ended = true;
+                                bool set = this.nodes.set(id: id, value: now);
+                                bool reported = events.stage(item: Event::Ended(node: id));   // always room: see the file's head
+                                this.released = true;   // ended, a released source can sound no more: the walk is due
+                            }
+                        }
                         case Destination: { }
                     };
                 }
@@ -338,6 +411,73 @@ type resource Engine {
         }
         this.outputs[slot].channels = 1;
         this.outputs[slot].silent = false;
+    }
+
+    // A buffer source: from its start's frame up to its stop's, its buffer's frames from its playhead, one a frame
+    // (the rate of 1; reading between frames, decision 46, comes with the rates), each channel the buffer has up to the
+    // most a node carries; silence before its start, and with no buffer yet, which leaves its playhead where it is, as
+    // Chromium's does. Answers whether it has played what it will: its buffer's end, or its duration, reached in this
+    // quantum (Web Audio's prose: a source that is not looping ends when its buffer has played).
+    @noheap fn bool renderBuffer(int64 slot, int64 start, int64 stop) {
+        if (start < 0 || start >= this.clock + QUANTUM) { return false; }
+        Player p = this.players[slot];
+        if (p.buffer == 0) { return false; }
+        Optional<BufferView> held = this.views.at(id: p.buffer);
+        BufferView v = match (held) { case Some(value: x): x; case None: { return false; } };
+        int64 from = start > this.clock ? start - this.clock : 0;
+        int64 to = stop >= 0 && stop < this.clock + QUANTUM ? stop - this.clock : QUANTUM;
+        int32 channels = v.channels < this.capacity ? v.channels : this.capacity;
+        int64 ch = 0;
+        while (ch < cast<int64>(channels)) {
+            int64 at = this.sampleAt(slot: slot, channel: ch);
+            int64 i = 0;
+            while (i < QUANTUM) { this.blocks[at + i] = 0; i = i + 1; }
+            ch = ch + 1;
+        }
+        bool done = false;
+        int64 i = from;
+        while (i < to && !done) {
+            int64 k = cast<int64>(p.position);
+            if (k >= v.frames || (p.duration >= 0 && p.remaining <= 0)) {
+                done = true;
+            } else {
+                ch = 0;
+                while (ch < cast<int64>(channels)) {
+                    this.blocks[this.sampleAt(slot: slot, channel: ch) + i] = this.sampleOf(v: v, channel: ch, frame: k);
+                    ch = ch + 1;
+                }
+                p.position = p.position + 1;
+                if (p.duration >= 0) { p.remaining = p.remaining - 1; }
+                done = cast<int64>(p.position) >= v.frames || (p.duration >= 0 && p.remaining <= 0);
+                i = i + 1;
+            }
+        }
+        this.players[slot] = p;
+        this.outputs[slot].channels = channels;
+        this.outputs[slot].silent = false;
+        return done;
+    }
+
+    // The sample of a buffer's `channel` at `frame`, read in place: the program side keeps it until the audio side is
+    // done (decision 44), and the caller keeps both in range.
+    @noheap unsafe const fn float32 sampleOf(BufferView v, int64 channel, int64 frame) {
+        return v.data[cast<isize>(channel * v.frames + frame)];
+    }
+
+    // A buffer source's playback placed in its buffer, now that it is known: its playhead at its offset, and its duration
+    // in the buffer's frames.
+    @noheap fn void place(int64 slot, int64 buffer) {
+        Optional<BufferView> held = this.views.at(id: buffer);
+        match (held) {
+            case Some(value: v): {
+                Player p = this.players[slot];
+                p.buffer = buffer;
+                p.position = positionAt(time: p.offset, rate: v.rate);
+                p.remaining = p.duration >= 0 ? positionAt(time: p.duration, rate: v.rate) : -1;
+                this.players[slot] = p;
+            }
+            case None: { }
+        };
     }
 
     // A gain: every channel of its block, its input, multiplied by its gain's value at each frame.
@@ -463,11 +603,12 @@ type resource Engine {
         }
     }
 
-    @noheap fn void apply(Command command) {
+    @noheap unsafe fn void apply(Command command) {
         match (command) {
             case Made(node: id, kind: k): {
                 if (this.nodes.put(id: id, value: EngineNode.make(kind: k))) {
                     this.automation.reset(slot: slotOf(id: id), kind: k);
+                    this.players[slotOf(id: id)] = Player.make();
                     this.changed = true;
                 } else {
                     this.refusedCount = this.refusedCount + 1;
@@ -521,6 +662,53 @@ type resource Engine {
                     }
                     case None: { this.refusedCount = this.refusedCount + 1; }
                 };
+            }
+            case Install(buffer: b, samples: p, frames: f, channels: c, rate: r): {
+                if (!this.views.put(id: b, value: BufferView.make(data: p, frames: f, channels: c, rate: r))) {
+                    this.refusedCount = this.refusedCount + 1;
+                }
+            }
+            case Forget(buffer: b): {
+                if (!this.views.remove(id: b)) { this.refusedCount = this.refusedCount + 1; }
+            }
+            case Cue(node: id, buffer: b, offset: o, duration: d): {
+                Optional<EngineNode> held = this.nodes.at(id: id);
+                bool cued = match (held) {
+                    case Some(value: n): match (n.kind) {
+                        case BufferSource(playbackRate: r, detune: t): n.start < 0;
+                        case Gain: false;
+                        case Destination: false;
+                        case Constant(offset: c): false;
+                    };
+                    case None: false;
+                };
+                if (!cued || (b != 0 && !this.views.at(id: b).isSome())) {
+                    this.refusedCount = this.refusedCount + 1;
+                } else {
+                    int64 slot = slotOf(id: id);
+                    Player p = Player.make();
+                    p.offset = o;
+                    p.duration = d;
+                    this.players[slot] = p;
+                    if (b != 0) { this.place(slot: slot, buffer: b); }
+                }
+            }
+            case Attach(node: id, buffer: b): {
+                Optional<EngineNode> held = this.nodes.at(id: id);
+                bool waiting = match (held) {
+                    case Some(value: n): match (n.kind) {
+                        case BufferSource(playbackRate: r, detune: t): this.players[slotOf(id: id)].buffer == 0;
+                        case Gain: false;
+                        case Destination: false;
+                        case Constant(offset: c): false;
+                    };
+                    case None: false;
+                };
+                if (!waiting || !this.views.at(id: b).isSome()) {
+                    this.refusedCount = this.refusedCount + 1;
+                } else {
+                    this.place(slot: slotOf(id: id), buffer: b);
+                }
             }
             case Release(node: id): {
                 Optional<EngineNode> held = this.nodes.at(id: id);
@@ -794,4 +982,7 @@ type resource Engine {
 
     // How many commands it has refused.
     public const fn int64 refused() { return this.refusedCount; }
+
+    // How many buffers it holds (decision 44).
+    public const fn isize buffers() { return this.views.length(); }
 }

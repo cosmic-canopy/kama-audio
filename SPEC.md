@@ -276,17 +276,21 @@ it. Its members:
     that is more (decision 38);
   - `eventCapacity`, the automation events every parameter of the context holds at once, 4,096 by default, four for
     each node row (decision 40);
+  - `bufferCapacity`, 1,024 by default, the buffers its sources play at once, held for its audio side (decision 44):
+    128 bytes each on a 64-bit target, 104 on wasm32;
   - `memory`, `AudioMemory.global()` by default.
-- **What a make takes:** twenty-six parts, drawn from `options.memory` once each and in this order: the slot table,
+- **What a make takes:** thirty-one parts, drawn from `options.memory` once each and in this order: the slot table,
   the command ring, the backlog, the way back, the program side's connections (the connections and a list head for
   each slot, two allocations), the audio side (its array of nodes, its connections, two allocations, the marks of the
   lifetime walk and the order's search, the render's order, the slots' states, their blocks, a quantum for each of the
   channels a node carries, decision 38, and its parameters: their timelines, the events and a list head for each
-  parameter, two allocations, the events' values and the parameters' states), the render's output (its samples and
+  parameter, two allocations, the events' values and the parameters' states, then the buffers it holds and each
+  slot's playback), the render's output (its samples and
   the box that counts them), its suspends, the rows' source states, a byte each, the rows' buffers, a buffer source's
-  each (an `Optional<AudioBuffer>`, seven pointers wide: 56 bytes on a 64-bit target, 28 on wasm32), the program
-  side's copy of the timelines (two allocations) and the parameters' current values, then the state. The way back, the
-  source states and the buffers have `nodeCapacity` places; the array, the list heads, the marks, the order, the states, the blocks and the
+  each (an `Optional<AudioBuffer>`, seven pointers wide: 56 bytes on a 64-bit target, 28 on wasm32), the buffer each
+  row's source plays, the buffers' table and their samples' holds (decision 44), the program side's copy of the
+  timelines (two allocations) and the parameters' current values, then the state. The way back, the source states, the
+  rows' buffers and the buffer each plays have `nodeCapacity` places, and the buffers' parts `bufferCapacity`; the array, the list heads, the marks, the order, the states, the blocks and the
   parameters' parts have one more, the destination's slot. The blocks are the render's sample memory: 1 MiB at 1,024
   rows in stereo, 16 MiB at 32 channels. An event takes 64 bytes across both sides, a point of 24 on each and its values'
   16 on the audio side (256 KiB at the default 4,096), and the parameters 96 bytes a slot, two of 48 (96 KiB at 1,024
@@ -943,7 +947,7 @@ index the node does not have.
   - the two sides' counts agree after every update through 28 calls of every kind, and nothing is refused;
   - three `setValue`s at one frame with two events declared take one place, and land together.
 
-  The `nodes` cases cover the twenty-five parts (twenty-six since the buffer player's rows' buffers) and
+  The `nodes` cases cover the twenty-five parts (thirty-one since the buffer player's buffers) and
   `eventCapacity`'s range.
 
 ## The buffer player
@@ -969,8 +973,42 @@ Web Audio's § AudioBufferSourceNode).
   frees the node (the way back's `Freed`) or the row is taken again. A buffer set to none, Web Audio's `null`, is not
   offered.
 - **A source has no input and one output;** it connects as every node does.
-- **Tested** (`tests/src/buffer_source_tests.kama`, the `buffer source` cases, 5 of them, each seen red against a
-  stub first, the defaults' against options stubbed wrong):
+- **`start(when:, offset:, duration:)` is Web Audio's `start(when, offset, duration)`:** `when` in seconds on the
+  context's clock, made a frame by decision 3's rule; `offset` seconds into the buffer; `duration` seconds of it, or
+  none, `Optional<float64>`, to its end. Its buffer, if set, is held for the audio side (below), then a `Cue` command
+  carries the buffer's id, the offset and the duration (−1 for none), and a `Start` its frame. Its refusals, in Web
+  Audio's order, change nothing: a second start `InvalidState`; a `when` negative, not finite or past 2^51 frames, or
+  an `offset` or `duration` negative or not finite, `Range`; a backlog without room for its commands (two, three when
+  its buffer is new to the context) `TooManyCommands`; and a context holding every buffer it declared
+  `TooManyBuffers`.
+- **It plays its buffer from its start's frame, frame for frame,** each channel it has up to the most a node carries
+  (the speakers' down-mix at the capacity comes with stereo buffers), `offset` into it, for `duration` of it or to its
+  end, then it ends: Web Audio's prose, where its pseudocode ends a source only at its stop (RESEARCH.md § 14.1,
+  disagreement 5). An offset and a duration become the buffer's frames as decision 3 makes a time a frame: one a frame
+  made (`k / rate`) lands on that frame exactly, so 0.1 s at 48 kHz is frame 4,800 though `0.1 × 48000` is not.
+  Reading between frames, `playbackRate` and `detune` come with the rates (decision 46), and the render reads one
+  frame a frame until then.
+- **`stop(when:)` and `ended()` are a constant source's.** It ends in the quantum that plays its buffer's last frame,
+  its duration's last, or its stop: a buffer of one quantum from frame 0 ends in that quantum.
+- **With no buffer it plays silence, and a buffer set after its start plays from its offset** from the quantum its
+  command lands in, as Chromium's does, which leaves its read index where it is while it has no buffer (Web Audio's
+  text leaves it to the implementation). The set sends the buffer's install, if new, and an `Attach`.
+- **The context holds a buffer once for all the sources that play it** (decision 44): a table of `bufferCapacity`
+  ids, each counted by its sources, with its samples held. The first source's start sends an `Install`, the samples'
+  address, frames, channels and rate, which the audio side reads in place; another source of the same buffer counts
+  it up and sends nothing more. A source's end or freeing, read on the way back, counts it down, and at the last the
+  context lets the samples go; the next flush sends `Forget`, after which its id is free, since every later install
+  lands behind it. Nothing is added to the way back. So the samples live until the last source playing them is done,
+  though the program has dropped every handle, and the audio thread never frees them (decision 5). On the page route
+  the worklet's instance will hold its own copy of each, once (AUD-7).
+- **The commands it adds,** each at most 40 bytes: `Install(buffer, samples, frames, channels, rate)`, as text
+  `install buffer 0:1 of 1 by 300 frames at 48000 Hz`; `Forget(buffer)`; `Cue(node, buffer, offset, duration)`,
+  `cue 0:1 on buffer 0:1 from 0.125 for 0.5`; and `Attach(node, buffer)`, `attach buffer 0:1 to 2:1`. The audio side
+  refuses and counts an install at a held id, a forget of none, a cue to a node that is not a buffer source or has
+  started, or naming a buffer it does not hold, and an attach to a source that has one.
+- **Tested** (`tests/src/buffer_source_tests.kama`, the `buffer source` cases, 15 of them, each seen red against a
+  stub first, the defaults' against options stubbed wrong, but the last two, which mutations proved: a wrong frame
+  count in the install and a cue without its duration, each caught):
   - the options take Web Audio's defaults;
   - a make sends `made buffer source 0:1 at rate 2 detune -300`, its parameters start at 2 and −300, their defaults
     are 1 and 0, and it has no input and one output;
@@ -978,7 +1016,20 @@ Web Audio's § AudioBufferSourceNode).
   - `buffer()` answers none, then the first set through any copy of the node; a second set, through a copy, is
     `InvalidState`, and the buffer is still the first;
   - a buffer set on a source dropped before it started is let go once an update reads the node's freeing, its blocks
-    back at its own last drop.
+    back at its own last drop;
+  - a ramp's frames play from frame 100 to 399 and then silence, the source ended; from an offset of 50 frames; from
+    0.1 s, frame 4,800; for a duration of 100 frames from an offset of 10; up to a stop at frame 150; and a buffer of
+    128 frames ends in the quantum it fills;
+  - its refusals in order: −1 s, NaN, an offset of −1 s or infinity, a duration of −1 s or NaN `Range`; a backlog
+    with room for two of three commands `TooManyCommands`, holding no buffer; a second start `InvalidState`, also at
+    −1 s; a second buffer in a context of one `TooManyBuffers`, while a third source of the held one is taken;
+  - with no buffer it plays silence, and a buffer set after the start plays from its offset of 10 frames at frame 256;
+  - two sources of one buffer, released while they play, hold one buffer on each side and its samples though every
+    handle is dropped; once both have ended, both sides let it go and the samples are freed;
+  - a start sends `install`, `cue` and `start`, a second source of the buffer no install, and a set after a start
+    `attach`;
+  - the options declare 1,024 buffers, none is `NotSupported`, and each takes 128 bytes on a 64-bit target, 104 on
+    wasm32.
 
 ## Proved by mutation
 

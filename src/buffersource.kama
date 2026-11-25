@@ -70,6 +70,23 @@ type resource AudioBufferSourceNode implements AudioNode, Copyable<This>(bare: g
     // Web Audio's `buffer` setter: once. `InvalidState` when a buffer is set already, and then nothing changes.
     public fn Result<Unit, AudioError> setBuffer(AudioBuffer buffer) { return this.hold.setBuffer(buffer: give buffer); }
 
+    // Starts the source at `when`, in seconds on the context's clock, `offset` seconds into its buffer, for `duration`
+    // seconds of it or, with none, to its end (Web Audio's `start(when, offset, duration)`). `InvalidState` when it has
+    // started already; `Range` for a time negative, not finite or past 2^51 frames, or an offset or duration negative or
+    // not finite; `TooManyCommands` without room for its commands; `TooManyBuffers` when the context holds every buffer
+    // it declared for its audio side; and a refusal changes nothing.
+    public fn Result<Unit, AudioError> start(float64 when, float64 offset, Optional<float64> duration) {
+        return this.hold.startBuffer(when: when, offset: offset, duration: duration);
+    }
+
+    // Stops the source at `when`, in seconds on the context's clock (Web Audio's `stop(when)`), as a constant source's
+    // stop: `InvalidState` before its start, `Range` for a bad time, `TooManyCommands` with the backlog full.
+    public fn Result<Unit, AudioError> stop(float64 when) { return this.hold.stop(when: when); }
+
+    // Whether the source has ended (Web Audio's `ended` event, polled): its buffer played, its duration spent or its stop
+    // reached, read on the way back by an `update()`.
+    public const fn bool ended() { return this.hold.ended(); }
+
     // Connects this node's output to `destination`'s input (`AudioNode`'s contract).
     public fn Result<Unit, AudioError> connect(AudioNode destination) { return this.hold.connect(destination: destination); }
 

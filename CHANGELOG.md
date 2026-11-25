@@ -5,6 +5,11 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- `AudioBufferSourceNode.start(when:, offset:, duration:)`, `stop(when:)` and `ended()`: a buffer source plays its
+  buffer from its start, frame for frame, and ends at its end, its duration or its stop. A context holds each buffer
+  its sources play once, `OfflineAudioContextOptions.bufferCapacity` (1,024 by default), its samples until the last
+  source playing them is done; a full table is the new `AudioError::TooManyBuffers`. A context draws thirty-one parts
+  (2026-11-24).
 - `audio::AudioBufferSourceNode`, Web Audio's, with `AudioBufferSourceOptions` (no buffer, which a value cannot hold):
   its make, its `playbackRate` and `detune` parameters, and its `buffer`, set once with `setBuffer(buffer:)`. A node
   slot has two parameters, and a context draws twenty-six parts, the rows' buffers among them (2026-11-24).

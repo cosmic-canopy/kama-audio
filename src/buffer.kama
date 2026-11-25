@@ -77,6 +77,10 @@ type resource AudioBuffer implements Copyable<This>(bare: give) {
 
     public ctor copy(ref AudioBuffer source) { this.samples = copy source.samples; }
 
+    // The samples, shared: what a context holds for its audio side while a source plays them (decision 44). Their type
+    // is in `audio::graph`, so only the package reads them.
+    public fn Shared<Samples, AudioMemory> shared() { return copy this.samples; }
+
     // The sample rate, in Hz.
     public const fn float32 sampleRate() { return this.samples.sampleRate(); }
 

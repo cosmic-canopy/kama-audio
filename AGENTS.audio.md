@@ -215,8 +215,11 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
     extrapolation, the start's fraction in its command, negative rates, and a duration at the rate. 13 `buffer source`
     cases, each seen red first against the reader of one whole frame a frame, the hash pinned at its measure; a row to
     1,485 bytes.
+  - on 2026-11-25, **the buffer player proved by mutation** (SPEC.md § Proved by mutation, the buffer player): 111 of
+    117 caught through the whole gate, from a worktree; thirteen cases sharpened or written for its misses, two
+    redundant parts gone, four mutations equivalent, two waiting for stereo buffers.
 
-  229 cases, green on every leg: native debug and release, wasm debug and release.
+  238 cases, green on every leg: native debug and release, wasm debug and release.
 - **Settled while building the program's buffers, reported to the owner to object to** (each within decision 44, on
   Web Audio's text):
   - **`AudioBufferOptions.make(length:, sampleRate:)`,** Web Audio's two required members, its `numberOfChannels` a
@@ -627,41 +630,35 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
     storage through `Slots` too.
 - **Next:**
   - **the buffer player and the first golden** (AUD-29's 2 s buffer looped 8 times through a gain with a ramp). Its
-    four questions are decided (44 to 47), so the session starts building. Its order:
-    0. **The start:**
-       - pull kyoten, fast-forward `../kama-window`, and run both gates on the pin (0.9.1027, rebuilt here when the
-         readying found it bumped);
-       - rename `start(startTime:)` and `stop(stopTime:)` to Web Audio's `when:` (KAUD-11 retired), test-first, as a
-         commit of its own, with SPEC.md and kyoten's `audio.md` line of 2026-11-19 following (done, 2026-11-24).
-    1. **`AudioBuffer.make(options:)`** (44): its samples drawn through the `AudioMemory` its options carry, and
-       `copyToChannel` (built, 2026-11-24); Web Audio's `getChannelData` for writing is the guarded window (48), built
-       with the source, whose start it refuses while open, and the copy a held buffer's write takes (45).
-    2. **`AudioBufferSourceNode`:**
-       - `start` with its offset and duration, `stop`, `loop`, `loopStart` and `loopEnd`;
-       - `playbackRate` and `detune`, k-rate and fixed, widening `PARAMETERS` to two;
-       - a context's declared count of buffers its audio side holds;
-       - a source's command naming its buffer by id, and the audio side's hold handed back on the way back.
-
-       It reads linearly with a sub-frame playhead (46), and a quantum on whole frames skips the interpolation. The seam
-       is spliced at `loopEnd`, as Web Audio's Looping section and Chromium do. Where Web Audio's pseudocode and prose
-       disagree (RESEARCH.md § 14.1), the prose and the four implementations are followed, each reported.
-    3. **Stereo buffers:**
+    questions are decided (44 to 48). Built on 2026-11-24 and 25: the start (the rename to `when:`), the buffer's make,
+    its writes and window (step 1), and the buffer source, its table, loop and reader (step 2), proved by mutation
+    (SPEC.md § Proved by mutation, the buffer player). What is left, in order:
+    0. **The start:** pull kyoten, fast-forward `../kama-window`, and run both gates on the pin; read kama's log since
+       it (0.9.1028 and 0.9.1029 were read on 2026-11-24 and need no bump).
+    1. **Step 2's open ends,** each test-first: a backward loop's case (the wrap from `loopStart` to `loopEnd` and a
+       playhead past `loopEnd` entering at it, built and held by no case); Chromium's silence when one quantum's step
+       passes the loop's length; and a negative `loopStart`, read first in Chromium's source (settled as Web Audio's
+       pseudocode reads, the whole buffer, and reported).
+    2. **Stereo buffers:**
        - the cases for the seven mutations of the render that only a node of more than one channel besides the
-         destination can reach (SPEC.md § Proved by mutation, the render and the first source);
-       - the speakers' down-mixes, with decision 38's down-mix at the capacity.
-    4. **The golden harness, on `@kama/graphics`' pattern** (decision 27), each part settled and reported:
-       - a golden is the render's hash, kept in `tests/goldens/`;
-       - the tests never write one: a render that differs, or has none, fails and prints one line;
-       - `tools/update-goldens.sh`, run on purpose, writes those lines and refuses when the legs disagree;
-       - the gate holds every leg to its count of goldens declared and matched.
-    5. **The first golden** (47):
-       - seeded noise made by the tests;
-       - each output frame compared bit for bit with the buffer frame it should play times the gain, read from a second
-         render over a buffer of ones;
-       - its hash on every leg, checked once against a float64 reference within a stated dB.
-    6. **`setValueCurveAtTime`:** its values copied at the call (44), its overlap rule, and its branch of
+         destination can reach (SPEC.md § Proved by mutation, the render and the first source), and the buffer
+         player's two (a channel read as channel 0, channels read apart by one);
+       - the speakers' down-mixes, with decision 38's down-mix at the capacity, which a buffer of more channels than a
+         node carries needs, where it plays its first ones today.
+    3. **The golden harness, on `@kama/graphics`' pattern** (decision 27), each part settled and reported:
+       - a golden is the render's hash, kept in `tests/goldens/<test>.hash`, read through `std::asset`
+         (`"assets": "goldens"` in `tests/kama.json`, the folder left out of the publish); first a probe that the wasm
+         legs read it under node, which kyoten's gate does only when node runs from the build's folder;
+       - the tests never write one: a render that differs, or has none, fails and prints `golden-hash <test> <hash>`;
+       - `tools/update-goldens.sh` runs all four legs, writes those lines, and refuses when the legs disagree;
+       - the gate tees each leg and holds it to its count of goldens declared and matched, the files on disk.
+    4. **The first golden** (47): seeded noise made by the tests; each output frame compared bit for bit with the buffer
+       frame it should play times the gain, read from a second render over a buffer of ones; its hash on every leg,
+       checked once against a float64 reference within a stated dB.
+    5. **`setValueCurveAtTime`:** its values copied at the call (44), its overlap rule, and its branch of
        `cancelAndHoldAtTime`.
-    7. **Proved by mutation**, through the whole gate.
+    6. **Proved by mutation**, through the whole gate, from a worktree (`.scratch/aud29/mutate_player.py`'s pattern):
+       a pass takes about 30 s a mutation on a quiet machine, so a batch of 100 is close to an hour.
   - **the rest of AUD-1's commands, each with its call:** `disconnect()` and its forms, each needing a name of its own
     since kama has no overloading, which brings the cases for a muted node unmuted and a slot reused after a node of
     more channels;

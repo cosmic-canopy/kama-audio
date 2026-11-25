@@ -1344,3 +1344,35 @@ Four cases were written before the pass for misses it would have had, and each w
     which reads as −1, the reset value, so only another allocator could show it.
 
 **99 of 107 caught, 2 by a hang; the other 8 equivalent, two held by review.**
+
+### The buffer player
+
+`.scratch/aud29/mutate_player.py`, from a quiet worktree, through the whole gate (2026-11-25): 117 mutations of the
+buffer's make, its writes and its window (`src/buffer.kama`, `src/graph/samples.kama`), the context's shape check and
+buffer capacity (`src/context.kama`), the buffer source (`src/buffersource.kama`), its start, the context's buffer
+table and holds, its loop attributes and the commands on the program side (`src/graph/graph.kama`), and the audio
+side's buffers, playback, render, step, loop and reader (`src/graph/engine.kama`).
+- **An abandoned first run, on the commit before the reader, found two cases too loose,** each sharpened and its
+  mutation then caught: a context of no buffers is `NotSupported` by name, which the table's own refusal had passed
+  as `OutOfMemory`; and a copy into a channel with a frame to spare leaves it, where a count one past the source read
+  past it.
+- **The pass caught 98 of 117, none by a hang, 2 refused by kama** and rewritten to compile. Of the 19 misses, eleven
+  showed a case too loose, each now written:
+  - a write of nothing into a held buffer with no room is taken, and a write once no source holds the buffer is in
+    place;
+  - two sources of one buffer, the second outliving the first's freeing, hold it once throughout;
+  - a NaN loop point at the make is `Range`;
+  - a duration and a start made from frame 51, whose time multiplies back past it at 48 kHz, play 51 frames and start
+    at 51;
+  - a `loopStart` past the buffer's end loops it whole, and a step of 1.5 over the loop's end wraps by the remainder;
+  - a source that fills one quantum ends in that quantum's update;
+  - a whole frame beside infinity reads exactly;
+  - `detune` automated while playing takes effect.
+- **Two were redundant, now gone:** a make resetting its slot's player, which every cue resets, and the loop points'
+  order, which the guard after it covers by looping the whole buffer.
+- **Four are equivalent:** the let-go at a node's freeing (a source that took a buffer always ends, and is let go, before
+  it is freed), the early return before a source's start (cost only: the frames before it are silent either way), and
+  the seam's `>` and the loop's end test (the entry check before each read makes both the same).
+- **Two wait for stereo buffers:** a channel read as channel 0, and channels read apart by one.
+
+**The rerun of the twenty caught all but those six: 111 of 117 caught, the other 6 equivalent or waiting for stereo.**

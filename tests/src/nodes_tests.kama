@@ -366,6 +366,14 @@ unsafe fn string ranges() {
     o.sampleRate = 768001;
     why = answers(o: o, c: c, want: "NotSupported", what: "768,001 Hz");
     if (!why.isEmpty()) { return why; }
+    // Web Audio's sampleRate is a restricted float, so its IDL refuses NaN and infinity as a TypeError: folded here.
+    float64 zero = 0.0;
+    o.sampleRate = cast<float32>(zero / zero);
+    why = answers(o: o, c: c, want: "NotSupported", what: "a rate of NaN");
+    if (!why.isEmpty()) { return why; }
+    o.sampleRate = cast<float32>(1.0 / zero);
+    why = answers(o: o, c: c, want: "NotSupported", what: "an infinite rate");
+    if (!why.isEmpty()) { return why; }
     o = optionsIn(memory: m, nodes: 0);
     why = answers(o: o, c: c, want: "NotSupported", what: "no nodes");
     if (!why.isEmpty()) { return why; }

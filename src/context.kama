@@ -15,7 +15,8 @@
 //   Audio's `InvalidAccessError`.
 
 import { audio::graph::ContextState, audio::graph::ContextKey, audio::graph::Command, audio::graph::NodeKind,
-         audio::graph::stateFrom, AudioMemory, RenderRequest, AudioDestinationNode, std::memory::Shared };
+         audio::graph::stateFrom, audio::graph::shapeSupported, audio::graph::MOST_CHANNELS, AudioMemory, RenderRequest,
+         AudioDestinationNode, std::memory::Shared };
 
 export { BaseAudioContext, OfflineAudioContext, OfflineAudioContextOptions, AudioError };
 
@@ -73,12 +74,6 @@ type value OfflineAudioContextOptions {
     }
 }
 
-// Web Audio's ranges: implementations support at least 32 channels and sample rates from 3,000 to 768,000 Hz. Each
-// declared capacity is at least one.
-comptime int32 MOST_CHANNELS = 32;
-comptime float32 LOWEST_RATE = 3000;
-comptime float32 HIGHEST_RATE = 768000;
-
 type resource OfflineAudioContext implements BaseAudioContext {
     Shared<ContextState, AudioMemory> state;
     int32 channels = 1;
@@ -113,10 +108,10 @@ type resource OfflineAudioContext implements BaseAudioContext {
     // A context rendering `options.length` frames of `options.numberOfChannels` channels at `options.sampleRate`, its
     // state drawn from `options.memory`.
     public ctor Result<OfflineAudioContext, AudioError> make(OfflineAudioContextOptions options) {
-        if (options.numberOfChannels < 1 || options.numberOfChannels > MOST_CHANNELS || options.length < 1
-            || options.sampleRate < LOWEST_RATE || options.sampleRate > HIGHEST_RATE || options.nodeCapacity < 1
-            || options.ringCapacity < 1 || options.backlogCapacity < 1 || options.connectionCapacity < 1
-            || options.framesPerUpdate < 1 || options.suspendCapacity < 1 || options.channelCapacity < 1
+        // Web Audio's ranges for its shape (`shapeSupported`), and each declared capacity at least one.
+        if (!shapeSupported(channels: options.numberOfChannels, frames: options.length, sampleRate: options.sampleRate)
+            || options.nodeCapacity < 1 || options.ringCapacity < 1 || options.backlogCapacity < 1
+            || options.connectionCapacity < 1 || options.framesPerUpdate < 1 || options.suspendCapacity < 1 || options.channelCapacity < 1
             || options.channelCapacity > MOST_CHANNELS || options.eventCapacity < 1) {
             return Result::Err(error: AudioError::NotSupported);
         }

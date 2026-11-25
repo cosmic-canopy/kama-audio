@@ -4,7 +4,19 @@
 
 import { audio::AudioMemory, audio::AudioError, audio::rt::CapacityError, audio::store::Slots, std::memory::Shared };
 
-export { Samples, samplesFrom };
+export { Samples, samplesFrom, shapeSupported, MOST_CHANNELS };
+
+// Web Audio's ranges for a buffer's shape and a context's: implementations support at least 32 channels and sample rates
+// from 3,000 to 768,000 Hz, and a length is at least one frame. A rate that is NaN is outside them, as Web Audio's IDL
+// refuses it (`sampleRate` is a restricted `float`, so NaN and infinity are its `TypeError`).
+comptime int32 MOST_CHANNELS = 32;
+comptime float32 LOWEST_RATE = 3000;
+comptime float32 HIGHEST_RATE = 768000;
+
+fn bool shapeSupported(int32 channels, int64 frames, float32 sampleRate) {
+    return channels >= 1 && channels <= MOST_CHANNELS && frames >= 1 && sampleRate >= LOWEST_RATE
+        && sampleRate <= HIGHEST_RATE;
+}
 
 type resource Samples {
     Slots<float32, AudioMemory> data;

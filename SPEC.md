@@ -293,9 +293,10 @@ it. Its members:
   output's, which an `AudioBuffer` may still hold.
 - **What a make answers instead** (`audio::AudioError`), with nothing left allocated:
   - `NotSupported` for an option outside Web Audio's ranges, as Web Audio's `NotSupportedError`: 1 to 32 channels, a
-    length of at least one frame, a sample rate from 3,000 to 768,000 Hz. A node, ring, backlog or connection capacity
-    below one is the same, and so is a `framesPerUpdate`, a `suspendCapacity` or an `eventCapacity` below one, and a
-    `channelCapacity` outside 1 to 32;
+    length of at least one frame, a sample rate from 3,000 to 768,000 Hz, NaN and infinity among those outside it
+    (Web Audio's IDL refuses both as a `TypeError`, `sampleRate` being a restricted `float`). A node, ring, backlog or
+    connection capacity below one is the same, and so is a `framesPerUpdate`, a `suspendCapacity` or an
+    `eventCapacity` below one, and a `channelCapacity` outside 1 to 32;
   - `OutOfMemory` when the memory has no room for a part. Every part taken before it goes back. A capacity whose
     bytes no `usize` can hold, and an output whose samples no `isize` can count, are `OutOfMemory` too, before the
     allocator is asked: never a size that overflowed. So is a `nodeCapacity` of 2^32 or more, which would leave the

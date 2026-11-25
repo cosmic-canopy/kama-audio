@@ -27,7 +27,7 @@ It is the audio half of kyoten's rule that each engine module is built on a gene
 (2026-11-15): areas 1 to 5 are decided (§ Decided, 1 to 30), and so are the first slice's module cut (31) and its
 command protocol's timing (32 and 33), its slots (34 and 35), the program's memory (36), the offline render (37),
 where a node's samples live (38), the first source (39), `AudioParam`'s timeline (40 to 43), a buffer's samples
-(44 and 45), and the buffer player's reader and the loop seam's test (46 and 47),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be. This repository's documents, each to one purpose:
+(44 and 45), the buffer player's reader and the loop seam's test (46 and 47), and how a buffer is written (48),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be. This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
 - [ROADMAP.md](ROADMAP.md) is the order, by example (decision 28), and [ROADMAP_DETAIL.md](ROADMAP_DETAIL.md) its
@@ -496,7 +496,8 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
     program's memory at its make, belonging to no context (44), and a write into a playing buffer going to a copy (45);
   - on 2026-11-24, the buffer player's last two, asked while readying its session on RESEARCH.md § 14: the node reads
     between frames linearly, the ladder's other rungs with AUD-30's voices (46), and the loop seam's test is seeded
-    noise compared exactly (47).
+    noise compared exactly (47); and, found building the buffer's make, how a program writes a buffer's samples:
+    Web Audio's calls and a guarded window (48).
 - **Found on the way: KAUD-7, KAUD-8, KAUD-9 and KAUD-10.**
   - std's collections trap when their allocator has no room (KAUD-7, kama's KR-403, briefed). So every declared
     capacity takes its storage as the ring's does, through `Slots`, since 2026-11-18 in the internal module
@@ -519,8 +520,9 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
          readying found it bumped);
        - rename `start(startTime:)` and `stop(stopTime:)` to Web Audio's `when:` (KAUD-11 retired), test-first, as a
          commit of its own, with SPEC.md and kyoten's `audio.md` line of 2026-11-19 following (done, 2026-11-24).
-    1. **`AudioBuffer.make(options:)`** (44): its samples drawn through the `AudioMemory` its options carry,
-       `copyToChannel`, and a writable read of a channel that copies a buffer a source holds (45).
+    1. **`AudioBuffer.make(options:)`** (44): its samples drawn through the `AudioMemory` its options carry, and
+       `copyToChannel` (built, 2026-11-24); Web Audio's `getChannelData` for writing is the guarded window (48), built
+       with the source, whose start it refuses while open, and the copy a held buffer's write takes (45).
     2. **`AudioBufferSourceNode`:**
        - `start` with its offset and duration, `stop`, `loop`, `loopStart` and `loopEnd`;
        - `playbackRate` and `detune`, k-rate and fixed, widening `PARAMETERS` to two;
@@ -551,7 +553,7 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
     since kama has no overloading, which brings the cases for a muted node unmuted and a slot reused after a node of
     more channels;
   - then the context's options and memory (AUD-4) and `update()` (AUD-5).
-- **Read first:** § Decided (4, 6, 9 and 32 to 47 above all), SPEC.md § Contexts and nodes, § The commands, § The
+- **Read first:** § Decided (4, 6, 9 and 32 to 48 above all), SPEC.md § Contexts and nodes, § The commands, § The
   audio side and the way back, § Connections, § The offline render, § The destination and the render's order, § The
   render and the first source and § Parameters, ROADMAP_DETAIL.md § AUD-29, RESEARCH.md § 11 (the engines' render
   memory and the layouts timed), § 12 (Web Audio's parameters and the engines' timelines), § 13 (sample memory) and
@@ -1736,6 +1738,29 @@ Those questions stay in kyoten's `audio.md`.
     - **Why:** noise makes every seam bug change a frame, where a sine's step misses a repeated frame where the sine is
       slow and a musical loop hides it in a tiny step; and a fixture the tests make needs no decoder and no licence.
       cosmic-forge's own loops are its own test, once WAV decoding lands.
+48. **Decided on 2026-11-24: a program writes a buffer's samples through Web Audio's calls and a guarded window**
+    (AUD-29, the buffer player; decisions 4, 5 and 45). Web Audio's `getChannelData()` hands out a live array, and once
+    a source plays the buffer the browser detaches it, so a later write cannot reach what the audio thread reads. kama
+    cannot detach a view: a plain writable window stays writable until its block ends, and a probe on the pin showed a
+    source taking the buffer inside one and reading what the program wrote after (`.scratch/aud29-window/viewprobe/`),
+    which in the package is a data race on the audio thread. Asked first as calls only or an unguarded window, the
+    owner asked whether that was a kama gap; it is not, since kama's guard closes a window it can see
+    (`guardprobe/`), and offered the calls with a guarded window or the calls only, the owner took the recommendation.
+    - **`copyToChannel` and `copyFromChannel`, Web Audio's,** each one call, so each write can copy first when a source
+      holds the samples (decision 45).
+    - **Web Audio's `getChannelData` for writing is a guarded window:** `borrow b.channelsMut() as w { borrow
+      w.viewMut() as v { … } }`, a `View<float32>` over every channel, one after another, a channel a `.slice` of it,
+      written with no copy. Its mint returns a guard, a `type view` whose destructor runs once at the window's close
+      on every path out (kama's KR-124, as std's `LockGuard`).
+      - **Opening it copies the samples first if a source holds them** (decision 45), so the window never writes what
+        the audio side reads.
+      - **While it is open, starting a source on that buffer, or setting it as a source's buffer, through any copy of
+        its handle, is `InvalidState`;** after it closes, both are taken. Web Audio would take the buffer and drop the
+        window's later writes unseen, so the refusal is the departure, and it makes that mistake visible.
+      - Two nested windows, since kama mints a view with no argument, and only from the type it views.
+    - **Why:** every write is either one call or inside a window the buffer can see open and closed, so no write can
+      race the audio thread, and a program that fills samples one at a time writes them in place with no copy, as Web
+      Audio's `getChannelData()` lets it.
 
 ## Where the truth is
 

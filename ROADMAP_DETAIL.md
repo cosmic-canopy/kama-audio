@@ -7,7 +7,7 @@ Each row's reasoning: what drives it, what it builds, what it needs, what is ope
   [FEATURES.md](FEATURES.md), and how it was decided is the git log.
 - `tools/check-roadmap.sh` holds every section to a row.
 
-**Every row keeps the decided design** (AGENTS.audio.md § Decided, 1 to 47): one engine in kama on both legs, the two
+**Every row keeps the decided design** (AGENTS.audio.md § Decided, 1 to 48): one engine in kama on both legs, the two
 tiers, Web Audio's names, the real-time model, the two legs, the ladders, the module cut, the commands' timing, the
 slots, the program's memory as callbacks, the offline render as a request the program polls, a block for each node's
 samples, `AudioParam`'s pool of events, a buffer's samples from the program's memory, and its linear reader.

@@ -102,7 +102,7 @@ type value Current {
 type enum Command {
     Made(int64 node, NodeKind kind),
     Connect(int64 from, int64 to),
-    Start(int64 node, int64 frame),
+    Start(int64 node, int64 frame, float64 lead),
     Stop(int64 node, int64 frame),
     Release(int64 node),
     SetValue(int64 node, int64 frame, float32 value, uint8 param),
@@ -140,10 +140,11 @@ type enum Command {
                 int64 toGeneration = generationOf(id: t);
                 return "connect ${fromSlot}:${fromGeneration} to ${toSlot}:${toGeneration}";
             }
-            case Start(node: n, frame: f): {
+            case Start(node: n, frame: f, lead: l): {
                 int64 slot = slotOf(id: n);
                 int64 generation = generationOf(id: n);
-                return "start ${slot}:${generation} at ${f}";
+                if (l == 0) { return "start ${slot}:${generation} at ${f}"; }
+                return "start ${slot}:${generation} at ${f}, ${l} of a frame after its time";
             }
             case Stop(node: n, frame: f): {
                 int64 slot = slotOf(id: n);
@@ -491,7 +492,7 @@ type resource ContextState {
             case None: { return Result::Err(error: AudioError::Range); }
         };
         if (!this.canSend()) { return Result::Err(error: AudioError::TooManyCommands); }
-        bool sent = this.send(command: Command::Start(node: node, frame: frame));
+        bool sent = this.send(command: Command::Start(node: node, frame: frame, lead: 0));
         this.sources[slot] = this.sources[slot] | STARTED;
         return Result::Ok(value: Unit::Unit);
     }
@@ -594,7 +595,10 @@ type resource ContextState {
         bool cued = this.send(command: Command::Cue(node: node, buffer: id, offset: offset, duration: seconds));
         Looping l = this.loops[slot];
         if (l.loop) { bool looped = this.send(command: Command::Loop(node: node, loop: true, start: l.start, end: l.end)); }
-        bool sent = this.send(command: Command::Start(node: node, frame: frame));
+        // The start's fraction (decision 3): how far its frame is after its time, which the reader keeps. A time made
+        // from a frame has none.
+        float64 lead = cast<float64>(frame) / cast<float64>(this.rate) == when ? 0 : cast<float64>(frame) - when * cast<float64>(this.rate);
+        bool sent = this.send(command: Command::Start(node: node, frame: frame, lead: lead));
         this.sources[slot] = this.sources[slot] | STARTED;
         return Result::Ok(value: Unit::Unit);
     }

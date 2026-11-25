@@ -941,7 +941,7 @@ index the node does not have.
   - a freed node's events come back, one at frame 0 too;
   - a node the render does not run passes its events all the same;
   - each call sends its frame, a ramp with nothing before it its anchor first;
-  - an event takes 64 bytes, and a node row 1,477 in stereo on a 64-bit target and 1,449 on wasm32 (1,277 on every
+  - an event takes 64 bytes, and a node row 1,485 in stereo on a 64-bit target and 1,457 on wasm32 (1,277 on every
     leg until the buffer player's second parameter, the rows' buffers, playback and loops, the buffer the first part a
     row whose size follows the pointer's).
 - **`tests/src/automation_tests.kama`, the `param-automation` cases,** 11 of them, each seen red against a stub first,
@@ -992,7 +992,7 @@ Web Audio's § AudioBufferSourceNode).
 - **`start(when:, offset:, duration:)` is Web Audio's `start(when, offset, duration)`:** `when` in seconds on the
   context's clock, made a frame by decision 3's rule; `offset` seconds into the buffer; `duration` seconds of it, or
   none, `Optional<float64>`, to its end. Its buffer, if set, is held for the audio side (below), then a `Cue` command
-  carries the buffer's id, the offset and the duration (−1 for none), and a `Start` its frame. Its refusals, in Web
+  carries the buffer's id, the offset and the duration (−1 for none), and a `Start` its frame and its fraction. Its refusals, in Web
   Audio's order, change nothing: a second start `InvalidState`; a `when` negative, not finite or past 2^51 frames, or
   an `offset` or `duration` negative or not finite, `Range`; a backlog without room for its commands (two, three when
   its buffer is new to the context) `TooManyCommands`; and a context holding every buffer it declared
@@ -1002,8 +1002,18 @@ Web Audio's § AudioBufferSourceNode).
   end, then it ends: Web Audio's prose, where its pseudocode ends a source only at its stop (RESEARCH.md § 14.1,
   disagreement 5). An offset and a duration become the buffer's frames as decision 3 makes a time a frame: one a frame
   made (`k / rate`) lands on that frame exactly, so 0.1 s at 48 kHz is frame 4,800 though `0.1 × 48000` is not.
-  Reading between frames, `playbackRate` and `detune` come with the rates (decision 46), and the render reads one
-  frame a frame until then.
+- **Its playhead moves a step a frame** (decision 46): `playbackRate` times 2 to the `detune` over 1,200, each read
+  once a quantum at its first frame (Web Audio's k-rate), times the buffer's rate over the context's; clamped to 1,024
+  either way, as Chromium's and WebKit's are, and 0 when it is not a number, which holds the frame as a rate of 0 does.
+  A negative step plays backwards, and a source not looping ends at its buffer's start. A duration counts what it
+  plays at its rate, `|step|` a frame (RESEARCH.md § 14.1, disagreement 4).
+- **It reads between frames linearly** (decision 46): a whole frame exactly, as Web Audio's text asks; otherwise the
+  frame below and the one after it, `loopStart`'s after the loop's last (the seam spliced at `loopEnd`), and past a
+  buffer's last frame not looping, the line through its last two (Chromium's, WebKit's and web-audio-api-rs's). A start
+  between frames keeps its fraction (disagreement 1): the program side sends how far the start's frame is after its
+  time, 0 for a time made from a frame, and the playhead moves by it times the step on the first frame, as Chromium and
+  WebKit advance the read index; a late start has none. An offset or a loop point between frames is kept, where
+  Chromium rounds the offset to a frame at a rate of 1. The same bits on every leg under `reproducible-float`.
 - **`loop`, `loopStart` and `loopEnd` are Web Audio's attributes,** in seconds: `loop()`, `loopStart()` and
   `loopEnd()`, the options' at the make, then each setter's, `setLoop(loop:)`, `setLoopStart(loopStart:)` and
   `setLoopEnd(loopEnd:)`, kept by the row so every copy of the node sees them. A loop point not finite is `Range`, at a
@@ -1036,7 +1046,7 @@ Web Audio's § AudioBufferSourceNode).
   `cue 0:1 on buffer 0:1 from 0.125 for 0.5`; and `Attach(node, buffer)`, `attach buffer 0:1 to 2:1`. The audio side
   refuses and counts an install at a held id, a forget of none, a cue to a node that is not a buffer source or has
   started, or naming a buffer it does not hold, and an attach to a source that has one.
-- **Tested** (`tests/src/buffer_source_tests.kama`, the `buffer source` cases, 28 of them, each seen red against a
+- **Tested** (`tests/src/buffer_source_tests.kama`, the `buffer source` cases, 41 of them, each seen red against a
   stub first, the defaults' against options stubbed wrong, but the last two, which mutations proved: a wrong frame
   count in the install and a cue without its duration, each caught):
   - the options take Web Audio's defaults;
@@ -1076,7 +1086,15 @@ Web Audio's § AudioBufferSourceNode).
     in the wrong order, and a `loopEnd` past the buffer, loop it whole; a duration of 100 frames plays 1 to 50, 21 to
     50 and 21 to 40, then it ends;
   - while it plays, a `loopEnd` moved to 60 takes effect from the next quantum, and the loop turned off plays on from
-    47 to the buffer's end, 100, and ends.
+    47 to the buffer's end, 100, and ends;
+  - a rate of 2, and a detune of 1,200 cents, read every other frame and end at the buffer's end; a rate of 0.5, and a
+    24 kHz buffer at 48 kHz, read 1, 1.5, 2 … 300 and then 300.5, extrapolated; a start at frame 100.5 plays 1.5 at
+    frame 101; an offset of 10.25 frames reads 11.25; a rate of −1 from frame 50 plays 51 down to 1 and ends; a duration
+    of 100 frames at a rate of 2 plays 50; at half speed over the loop 20 to 50, the frame between the loop's last and
+    its start is 35.5; a rate of 2 set at frame 64 takes effect at frame 128; a rate of 2,000 reads every 1,024th frame;
+    a rate of 0 detuned to infinity holds its frame and never ends;
+  - a 24 kHz ramp at a rate of 0.75 detuned by 37 cents hashes `18259665384203582654` natively and on wasm, debug and
+    release.
 
 ## Proved by mutation
 

@@ -210,8 +210,13 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
     and their setters, the rows' loop attributes (the thirty-third part), a `Loop` command, Web Audio's actual loop
     points, the seam spliced at `loopEnd`, and a playhead past `loopEnd` entering at `loopStart`. 8 `buffer source`
     cases, each seen red against a stub first; the `nodes` cases re-counted to thirty-three parts, a row to 1,477 bytes.
+  - on 2026-11-25, **reading between frames** (decision 46; SPEC.md § The buffer player): the step from `playbackRate`
+    and `detune` read once a quantum and the two rates, clamped, the linear reader with the splice and the
+    extrapolation, the start's fraction in its command, negative rates, and a duration at the rate. 13 `buffer source`
+    cases, each seen red first against the reader of one whole frame a frame, the hash pinned at its measure; a row to
+    1,485 bytes.
 
-  216 cases, green on every leg: native debug and release, wasm debug and release.
+  229 cases, green on every leg: native debug and release, wasm debug and release.
 - **Settled while building the program's buffers, reported to the owner to object to** (each within decision 44, on
   Web Audio's text):
   - **`AudioBufferOptions.make(length:, sampleRate:)`,** Web Audio's two required members, its `numberOfChannels` a
@@ -287,6 +292,21 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
     seam spliced there, `loopStart`'s frame is the one after it;
   - **a negative `loopStart` loops the whole buffer,** Web Audio's pseudocode's condition, where its prose says looping
     begins at 0: no case holds it yet, and Chromium's source is the one to read before one does.
+- **Settled while building the reader, reported to the owner to object to** (within decision 46, on Web Audio's text,
+  then the four implementations, then Chromium's):
+  - **the start's fraction is kept** (disagreement 1): the `Start` command carries it, a `float64`, 0 for a time made
+    from a frame; the playhead moves by it times the step on the first frame; a late start drops it;
+  - **an offset and a loop point between frames are kept,** the prose's "without rounding", where Chromium rounds the
+    offset to a frame at a rate of 1;
+  - **the step is clamped to 1,024 either way,** Chromium's and WebKit's, and **a step that is not a number is 0,** so
+    the source holds its frame as a rate of 0 does;
+  - **a whole frame is read exactly, frame by frame,** where Chromium skips the interpolation for a whole quantum: the
+    samples are the same, and the quantum's skip is a cost to measure with the slice's budget;
+  - **past a buffer's last frame, not looping, the reader extrapolates** from its last two, as three of the four do;
+  - **a duration counts `|step|` a frame** (disagreement 4), and **a negative step plays backwards,** ending at the
+    buffer's start; going backwards a loop wraps from `loopStart` to `loopEnd`, and a playhead past `loopEnd` enters at
+    it (the prose's "greater than", disagreement 3). **No case holds a backward loop yet**, nor is Chromium's silence
+    when one quantum's step passes the loop's length built: both wait for their cases.
 - **Settled while building the table, reported to the owner to object to** (each within decisions 34 and 35):
   - the name `SlotTable`, and its calls: `take()`, `countUp(id:)`, `countDown(id:)`, `nextRelease()`, `free(id:)`,
     `countOf(id:)`, `length()`, `capacity()`, `retired()`;

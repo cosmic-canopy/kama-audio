@@ -910,6 +910,167 @@ unsafe fn string loopChanges() {
     return s.ended() ? "" : "the source had not ended after its loop went off and its buffer played";
 }
 
+// "" when frames [from, to) of channel 0 of `b` step from `first` by `by` a frame, or what they held instead.
+unsafe fn string steps(ref AudioBuffer b, int64 from, int64 to, float32 first, float32 by) {
+    int64 f = from;
+    while (f < to) {
+        InlineArray<float32>#(1) one = [-7.0; (1)];
+        borrow one.viewMut() as v {
+            Result<Unit, AudioError> r = b.copyFromChannel(destination: v, channelNumber: 0, bufferOffset: f);
+        }
+        float32 x = one[0];
+        float32 want = first + by * cast<float32>(f - from);
+        if (x != want) { return "frame ${f} held ${x} where ${want} was due"; }
+        f = f + 1;
+    }
+    return "";
+}
+
+// A source of a ramp of `frames` frames at `rate` Hz, with `options`, started at `when` frames, `offset` frames in, for
+// `duration` frames or none (-1), rendered alone over `length` frames at 48 kHz: its output and whether it ended.
+unsafe fn string pitched(int64 frames, float32 rate, int64 length, AudioBufferSourceOptions options, float64 when,
+                         float64 offset, float64 duration, OutputCheck check) {
+    Optional<OfflineAudioContext> got = contextFor(length: length, perUpdate: length, buffers: 4, backlog: 32);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    AudioBufferOptions bo = AudioBufferOptions.make(length: frames, sampleRate: rate);
+    Result<AudioBuffer, AudioError> m = AudioBuffer.make(options: bo);
+    AudioBuffer b = match (give m) { case Ok(value: x): give x; case Err(error: e): { return "the buffer was refused"; } };
+    DynamicArray<float32> values = DynamicArray::<float32>.withCapacity(capacity: cast<isize>(frames));
+    int64 k = 0;
+    while (k < frames) { values.add(item: cast<float32>(k + 1)); k = k + 1; }
+    borrow values.view() as v { Result<Unit, AudioError> r = b.copyToChannel(source: v, channelNumber: 0, bufferOffset: 0); }
+    Optional<AudioBufferSourceNode> made = bufferSourceIn(context: context, options: options);
+    AudioBufferSourceNode s = match (give made) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+    AudioDestinationNode d = context.destination();
+    string why = takes(r: s.setBuffer(buffer: give b), what: "the set");
+    if (why.isEmpty()) { why = takes(r: s.connect(destination: d), what: "the connect"); }
+    Optional<float64> lasting = duration < 0 ? Optional::None : Optional::Some(value: duration / cast<float64>(rate));
+    if (why.isEmpty()) {
+        why = takes(r: s.start(when: when / 48000.0, offset: offset / cast<float64>(rate), duration: lasting), what: "the start");
+    }
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render did not start"; } };
+    context.update();
+    Optional<AudioBuffer> out = readyOf(r: r);
+    AudioBuffer o = match (give out) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    bool ended = s.ended();
+    return check(o: o, ended: ended);
+}
+
+fn AudioBufferSourceOptions rated(float32 playbackRate, float32 detune) {
+    AudioBufferSourceOptions o = AudioBufferSourceOptions.make();
+    o.playbackRate = playbackRate;
+    o.detune = detune;
+    return o;
+}
+
+unsafe fn string everyOther(ref AudioBuffer o, bool ended) {
+    string why = steps(b: o, from: 0, to: 150, first: 1, by: 2);
+    if (why.isEmpty()) { why = silent(b: o, from: 150, to: 400); }
+    if (!why.isEmpty()) { return why; }
+    return ended ? "" : "the source had not ended once its buffer had played";
+}
+
+unsafe fn string halves(ref AudioBuffer o, bool ended) {
+    // Each frame read twice, the second between it and the next; past the last frame, 300, extrapolated: 300.5.
+    string why = steps(b: o, from: 0, to: 600, first: 1, by: 0.5);
+    if (why.isEmpty()) { why = silent(b: o, from: 600, to: 700); }
+    if (!why.isEmpty()) { return why; }
+    return ended ? "" : "the source had not ended once its buffer had played";
+}
+
+unsafe fn string startBetween(ref AudioBuffer o, bool ended) {
+    string why = silent(b: o, from: 0, to: 101);
+    if (why.isEmpty()) { why = steps(b: o, from: 101, to: 400, first: 1.5, by: 1); }
+    return why;
+}
+
+unsafe fn string offsetBetween(ref AudioBuffer o, bool ended) { return steps(b: o, from: 0, to: 200, first: 11.25, by: 1); }
+
+unsafe fn string backwards(ref AudioBuffer o, bool ended) {
+    string why = steps(b: o, from: 0, to: 51, first: 51, by: -1);
+    if (why.isEmpty()) { why = silent(b: o, from: 51, to: 300); }
+    if (!why.isEmpty()) { return why; }
+    return ended ? "" : "a source playing backwards had not ended at its buffer's start";
+}
+
+unsafe fn string forHalfItsDuration(ref AudioBuffer o, bool ended) {
+    string why = steps(b: o, from: 0, to: 50, first: 1, by: 2);
+    if (why.isEmpty()) { why = silent(b: o, from: 50, to: 400); }
+    if (!why.isEmpty()) { return why; }
+    return ended ? "" : "the source had not ended after its duration";
+}
+
+unsafe fn string seamBetween(ref AudioBuffer o, bool ended) {
+    // At half speed over the loop 20..50: 1, 1.5, ... 50, then between frame 49 (50) and loopStart's (21): 35.5, then 21.
+    string why = steps(b: o, from: 0, to: 99, first: 1, by: 0.5);
+    InlineArray<float32>#(1) one = [0.0; (1)];
+    borrow one.viewMut() as v { Result<Unit, AudioError> r = o.copyFromChannel(destination: v, channelNumber: 0, bufferOffset: 99); }
+    float32 seam = one[0];
+    if (why.isEmpty() && seam != 35.5) { why = "the frame between the loop's last and its start held ${seam} where 35.5 was due"; }
+    // Then 21, 21.5, ... 50 again, and the seam again at frame 159: the loop's 30 frames take 60 at half speed.
+    if (why.isEmpty()) { why = steps(b: o, from: 100, to: 159, first: 21, by: 0.5); }
+    if (why.isEmpty()) { why = steps(b: o, from: 159, to: 160, first: 35.5, by: 0); }
+    return why;
+}
+
+// The rate is read once a quantum, at its first frame (k-rate): a rate of 2 set at frame 64 plays from frame 128.
+unsafe fn string kRate() {
+    Optional<OfflineAudioContext> got = contextFor(length: 512, perUpdate: 512, buffers: 4, backlog: 32);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<AudioBuffer> ramp = rampOf(frames: 600, c: null);
+    AudioBuffer b = match (give ramp) { case Some(value: x): give x; case None: { return "the buffer was refused"; } };
+    Optional<AudioBufferSourceNode> made = playerOf(context: context, buffer: give b);
+    AudioBufferSourceNode s = match (give made) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+    AudioParam rate = s.playbackRate();
+    Optional<float64> none = Optional::None;
+    string why = takes(r: rate.setValueAtTime(value: 2, startTime: 64.0 / 48000.0), what: "the rate's set");
+    if (why.isEmpty()) { why = takes(r: s.start(when: 0, offset: 0, duration: none), what: "the start"); }
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render did not start"; } };
+    context.update();
+    Optional<AudioBuffer> out = readyOf(r: r);
+    AudioBuffer o = match (give out) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = steps(b: o, from: 0, to: 128, first: 1, by: 1);
+    if (why.isEmpty()) { why = steps(b: o, from: 128, to: 364, first: 129, by: 2); }
+    return why;
+}
+
+// The same bits on every leg (decision 14): a rate of 0.75 detuned by 37 cents over a 24 kHz ramp, read between frames,
+// hashed (FNV-1a over each sample's bits), the hash the same natively and on wasm, debug and release.
+unsafe fn string sameBits(ref AudioBuffer o, bool ended) {
+    uint64 h = 14695981039346656037ui64;
+    int64 f = 0;
+    while (f < 1000) {
+        InlineArray<float32>#(1) one = [0.0; (1)];
+        borrow one.viewMut() as v { Result<Unit, AudioError> r = o.copyFromChannel(destination: v, channelNumber: 0, bufferOffset: f); }
+        float32 x = one[0];
+        uint32 bits = bitcast<uint32>(x);
+        int32 byte = 0;
+        while (byte < 4) {
+            h = h ^ cast<uint64>((bits >> cast<uint32>(byte * 8)) & 255);
+            h = h * 1099511628211ui64;
+            byte = byte + 1;
+        }
+        f = f + 1;
+    }
+    return h == 18259665384203582654ui64 ? "" : "the render hashed ${h} where 18259665384203582654 was due";
+}
+
+unsafe fn string clamped(ref AudioBuffer o, bool ended) {
+    string why = steps(b: o, from: 0, to: 5, first: 1, by: 1024);
+    if (why.isEmpty()) { why = silent(b: o, from: 5, to: 100); }
+    return why;
+}
+
+unsafe fn string heldStill(ref AudioBuffer o, bool ended) {
+    string why = steps(b: o, from: 0, to: 300, first: 1, by: 0);
+    if (!why.isEmpty()) { return why; }
+    return ended ? "a source at a rate of 0 ended" : "";
+}
+
 unsafe fn void bufferSourceTests(ref Tally t) {
     t.verdict(name: "buffer source: the options take Web Audio's defaults", why: defaults());
     t.verdict(name: "buffer source: a make sends its parameters' values, and the source has no input and one output",
@@ -975,6 +1136,45 @@ unsafe fn void bufferSourceTests(ref Tally t) {
               why: looping(frames: 100, length: 1000, options: loopFrom(start: 20, end: 50), offset: 0, duration: 100,
                            check: loopForDuration));
     t.verdict(name: "buffer source: a loop's points and the loop itself change while it plays", why: loopChanges());
+    t.verdict(name: "buffer source: a playbackRate of 2 reads every other frame, and it ends at its buffer's end",
+              why: pitched(frames: 300, rate: 48000, length: 400, options: rated(playbackRate: 2, detune: 0), when: 0, offset: 0,
+                           duration: -1, check: everyOther));
+    t.verdict(name: "buffer source: a detune of 1,200 cents doubles the rate",
+              why: pitched(frames: 300, rate: 48000, length: 400, options: rated(playbackRate: 1, detune: 1200), when: 0,
+                           offset: 0, duration: -1, check: everyOther));
+    t.verdict(name: "buffer source: a rate of 0.5 reads between frames linearly, and past the last frame extrapolates",
+              why: pitched(frames: 300, rate: 48000, length: 700, options: rated(playbackRate: 0.5, detune: 0), when: 0,
+                           offset: 0, duration: -1, check: halves));
+    t.verdict(name: "buffer source: a buffer at half the context's rate is read between its frames",
+              why: pitched(frames: 300, rate: 24000, length: 700, options: rated(playbackRate: 1, detune: 0), when: 0, offset: 0,
+                           duration: -1, check: halves));
+    t.verdict(name: "buffer source: a start between frames keeps its fraction",
+              why: pitched(frames: 600, rate: 48000, length: 400, options: rated(playbackRate: 1, detune: 0), when: 100.5,
+                           offset: 0, duration: -1, check: startBetween));
+    t.verdict(name: "buffer source: an offset between frames reads between them",
+              why: pitched(frames: 600, rate: 48000, length: 200, options: rated(playbackRate: 1, detune: 0), when: 0,
+                           offset: 10.25, duration: -1, check: offsetBetween));
+    t.verdict(name: "buffer source: a negative rate plays backwards from its offset, and ends at its buffer's start",
+              why: pitched(frames: 300, rate: 48000, length: 300, options: rated(playbackRate: -1, detune: 0), when: 0,
+                           offset: 50, duration: -1, check: backwards));
+    t.verdict(name: "buffer source: a duration counts the buffer it plays at its rate",
+              why: pitched(frames: 300, rate: 48000, length: 400, options: rated(playbackRate: 2, detune: 0), when: 0, offset: 0,
+                           duration: 100, check: forHalfItsDuration));
+    AudioBufferSourceOptions slowLoop = loopFrom(start: 20, end: 50);
+    slowLoop.playbackRate = 0.5;
+    t.verdict(name: "buffer source: between the loop's last frame and its start, the reader reads loopStart's",
+              why: pitched(frames: 100, rate: 48000, length: 200, options: slowLoop, when: 0, offset: 0, duration: -1,
+                           check: seamBetween));
+    t.verdict(name: "buffer source: the rate is read once a quantum, at its first frame", why: kRate());
+    t.verdict(name: "buffer source: a rate past 1,024 is clamped to it, as Chromium's and WebKit's are",
+              why: pitched(frames: 5000, rate: 48000, length: 100, options: rated(playbackRate: 2000, detune: 0), when: 0,
+                           offset: 0, duration: -1, check: clamped));
+    t.verdict(name: "buffer source: a rate that is not a number holds its frame, as a rate of 0 does",
+              why: pitched(frames: 300, rate: 48000, length: 300, options: rated(playbackRate: 0, detune: 2000000), when: 0,
+                           offset: 0, duration: -1, check: heldStill));
+    t.verdict(name: "buffer source: reading between frames makes the same bits on every leg",
+              why: pitched(frames: 2000, rate: 24000, length: 1000, options: rated(playbackRate: 0.75, detune: 37), when: 0,
+                           offset: 0, duration: -1, check: sameBits));
     t.verdict(name: "buffer source: a context declares 1,024 buffers by default, and each takes 128 bytes (104 on wasm32)",
               why: bufferCapacity());
 }

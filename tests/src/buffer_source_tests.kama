@@ -448,7 +448,7 @@ unsafe fn string holdsUntilDone() {
         AudioBufferSourceNode s1 = match (give m1) { case Some(value: n): give n; case None: { return "a source was refused"; } };
         AudioBufferSourceNode s2 = match (give m2) { case Some(value: n): give n; case None: { return "a source was refused"; } };
         string why = takes(r: s1.start(when: 0, offset: 0, duration: none), what: "the first start");
-        if (why.isEmpty()) { why = takes(r: s2.start(when: 0.002, offset: 0, duration: none), what: "the second start"); }
+        if (why.isEmpty()) { why = takes(r: s2.start(when: 0.01, offset: 0, duration: none), what: "the second start"); }
         if (!why.isEmpty()) { return why; }
     }
     int64 out = cells[0];
@@ -462,12 +462,19 @@ unsafe fn string holdsUntilDone() {
     int64 still = cells[0];
     if (program != 1 || audio != 1) { return "two sources of one buffer held ${program} and ${audio} buffers where 1 and 1 were due"; }
     if (still != 3) { return "while playing, ${still} of the buffer's blocks were out where its 3 were due"; }
-    // The first ends in quantum 1 (frame 200), the second in quantum 2 (frame 296); the update of quantum 2 reads both.
+    // The first ends in quantum 1 (frame 200) and is freed in quantum 2; the second, from frame 480, ends in quantum 5
+    // (frame 680). The buffer is held once for it all the while.
     context.update();
     isize midway = buffersHeldIn(context: context);
     if (midway != 1) { return "with one source ended, ${midway} buffers were held where 1 was due"; }
+    context.update();
+    context.update();
+    isize freedOne = buffersHeldIn(context: context);
+    if (freedOne != 1) { return "with one source freed and the other playing, ${freedOne} buffers were held where 1 was due"; }
     // The update that reads the second end lets the buffer go; the next one's flush forgets it, its render frees the
     // second node, and the read of that frees its row's buffer attribute, the samples' last hold.
+    context.update();
+    context.update();
     context.update();
     context.update();
     isize gone = buffersHeldIn(context: context);
@@ -641,7 +648,13 @@ unsafe fn string writeGoesToACopy() {
     }
     if (!why.isEmpty()) { return why; }
     int64 left = cells[0];
-    return left == before ? "" : "once the playing source was done, ${left} blocks were out where the buffer's ${before} were due";
+    if (left != before) { return "once the playing source was done, ${left} blocks were out where the buffer's ${before} were due"; }
+    // No source holds the buffer now, so a write is in place again, drawing nothing.
+    int64 drawnAfter = cells[2];
+    why = takes(r: writeInto(b: b, at: 300, value: 7), what: "a write once no source held the buffer");
+    int64 drewAfter = cells[2] - drawnAfter;
+    if (why.isEmpty() && drewAfter != 0) { why = "a write once no source held the buffer drew ${drewAfter} blocks"; }
+    return why;
 }
 
 // A write into a held buffer with no room for the copy is OutOfMemory, and nothing changes; with room it is taken.
@@ -666,6 +679,9 @@ unsafe fn string writeWithoutRoom() {
     if (!why.isEmpty()) { return why; }
     cells[3] = cells[1];
     why = refuses(r: writeInto(b: b, at: 100, value: 1000), want: "OutOfMemory", what: "a write with no room for the copy");
+    if (!why.isEmpty()) { return why; }
+    // A write of nothing, at the end, needs no copy: taken with no room.
+    why = takes(r: writeInto(b: b, at: 600, value: 1000), what: "a write of nothing into a held buffer with no room");
     if (!why.isEmpty()) { return why; }
     why = counts(b: b, from: 96, to: 110, first: 97);
     if (!why.isEmpty()) { return "a refused write changed the buffer: ${why}"; }
@@ -866,6 +882,11 @@ fn string loopAttributes() {
     if (why.isEmpty()) { why = refuses(r: other.setLoopStart(loopStart: zero / zero), want: "Range", what: "a loopStart of NaN"); }
     if (why.isEmpty()) { why = refuses(r: other.setLoopEnd(loopEnd: 1.0 / zero), want: "Range", what: "an infinite loopEnd"); }
     if (!why.isEmpty()) { return why; }
+    AudioBufferSourceOptions bad = AudioBufferSourceOptions.make();
+    bad.loopStart = zero / zero;
+    Result<AudioBufferSourceNode, AudioError> refusedMake = AudioBufferSourceNode.make(context: context, options: bad);
+    string madeAs = match (refusedMake) { case Ok(value: n): "made"; case Err(error: e): named(e: e); };
+    if (madeAs != "Range") { return "a make with a loopStart of NaN answered ${madeAs} where Range was due"; }
     bool after = s.loop();
     float64 start = s.loopStart();
     float64 end = s.loopEnd();
@@ -1087,6 +1108,96 @@ unsafe fn string clampedBackwards(ref AudioBuffer o, bool ended) {
     return why;
 }
 
+unsafe fn string fiftyOne(ref AudioBuffer o, bool ended) {
+    string why = counts(b: o, from: 0, to: 51, first: 1);
+    if (why.isEmpty()) { why = silent(b: o, from: 51, to: 200); }
+    return why;
+}
+
+unsafe fn string fromFrame51(ref AudioBuffer o, bool ended) {
+    string why = silent(b: o, from: 0, to: 51);
+    if (why.isEmpty()) { why = counts(b: o, from: 51, to: 200, first: 1); }
+    return why;
+}
+
+unsafe fn string loopStartPastTheEnd(ref AudioBuffer o, bool ended) { return loops(b: o, from: 0, to: 1000, at: 1, first: 1, last: 100); }
+
+unsafe fn string overTheSeam(ref AudioBuffer o, bool ended) {
+    // At 1.5 a frame over the loop 20..50: 1, 2.5 … 49 to frame 32, 35.5 between frame 49 and loopStart's at 49.5, then
+    // 51 wraps to 21 by the remainder, 22 at frame 34, and on up to the seam again at frame 53.
+    string why = steps(b: o, from: 0, to: 33, first: 1, by: 1.5);
+    if (why.isEmpty()) { why = steps(b: o, from: 33, to: 34, first: 35.5, by: 0); }
+    if (why.isEmpty()) { why = steps(b: o, from: 34, to: 53, first: 22, by: 1.5); }
+    if (why.isEmpty()) { why = steps(b: o, from: 53, to: 54, first: 35.5, by: 0); }
+    return why;
+}
+
+// A source that fills one quantum ends in it: the update that renders it reads its end.
+unsafe fn string endsInItsQuantum() {
+    Optional<OfflineAudioContext> got = contextFor(length: 512, perUpdate: 128, buffers: 4, backlog: 32);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<AudioBuffer> ramp = rampOf(frames: 128, c: null);
+    AudioBuffer b = match (give ramp) { case Some(value: x): give x; case None: { return "the buffer was refused"; } };
+    Optional<AudioBufferSourceNode> made = playerOf(context: context, buffer: give b);
+    AudioBufferSourceNode s = match (give made) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+    Optional<float64> none = Optional::None;
+    string why = takes(r: s.start(when: 0, offset: 0, duration: none), what: "the start");
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    bool going = match (started) { case Ok(value: q): true; case Err(error: e): false; };
+    if (!going) { return "the render did not start"; }
+    context.update();
+    return s.ended() ? "" : "a source that filled the first quantum had not ended when it was rendered";
+}
+
+// A whole frame is read exactly, even beside a frame that is not finite: here 1, beside infinity.
+unsafe fn string wholeBesideInfinity() {
+    Optional<OfflineAudioContext> got = contextFor(length: 128, perUpdate: 128, buffers: 4, backlog: 32);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<AudioBuffer> made = bufferOf(channels: 1, length: 4, rate: 48000);
+    AudioBuffer b = match (give made) { case Some(value: x): give x; case None: { return "the buffer was refused"; } };
+    float64 zero = 0.0;
+    InlineArray<float32>#(4) values = [1.0, cast<float32>(1.0 / zero), 3.0, 4.0];
+    borrow values.view() as v { Result<Unit, AudioError> r = b.copyToChannel(source: v, channelNumber: 0, bufferOffset: 0); }
+    Optional<AudioBufferSourceNode> player = playerOf(context: context, buffer: give b);
+    AudioBufferSourceNode s = match (give player) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+    Optional<float64> none = Optional::None;
+    string why = takes(r: s.start(when: 0, offset: 0, duration: none), what: "the start");
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render did not start"; } };
+    context.update();
+    Optional<AudioBuffer> out = readyOf(r: r);
+    AudioBuffer o = match (give out) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    InlineArray<float32>#(1) one = [0.0; (1)];
+    borrow one.viewMut() as v { Result<Unit, AudioError> rr = o.copyFromChannel(destination: v, channelNumber: 0, bufferOffset: 0); }
+    float32 first = one[0];
+    return first == 1 ? "" : "the whole frame beside infinity read ${first} where 1 was due";
+}
+
+// detune is a parameter like any: automated while it plays, it takes effect from the quantum it is set for.
+unsafe fn string detuneAutomated() {
+    Optional<OfflineAudioContext> got = contextFor(length: 512, perUpdate: 512, buffers: 4, backlog: 32);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<AudioBuffer> ramp = rampOf(frames: 600, c: null);
+    AudioBuffer b = match (give ramp) { case Some(value: x): give x; case None: { return "the buffer was refused"; } };
+    Optional<AudioBufferSourceNode> made = playerOf(context: context, buffer: give b);
+    AudioBufferSourceNode s = match (give made) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+    AudioParam detune = s.detune();
+    Optional<float64> none = Optional::None;
+    string why = takes(r: detune.setValueAtTime(value: 1200, startTime: 128.0 / 48000.0), what: "the detune's set");
+    if (why.isEmpty()) { why = takes(r: s.start(when: 0, offset: 0, duration: none), what: "the start"); }
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render did not start"; } };
+    context.update();
+    Optional<AudioBuffer> out = readyOf(r: r);
+    AudioBuffer o = match (give out) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = steps(b: o, from: 0, to: 128, first: 1, by: 1);
+    if (why.isEmpty()) { why = steps(b: o, from: 128, to: 364, first: 129, by: 2); }
+    return why;
+}
+
 unsafe fn void bufferSourceTests(ref Tally t) {
     t.verdict(name: "buffer source: the options take Web Audio's defaults", why: defaults());
     t.verdict(name: "buffer source: a make sends its parameters' values, and the source has no input and one output",
@@ -1191,6 +1302,24 @@ unsafe fn void bufferSourceTests(ref Tally t) {
     t.verdict(name: "buffer source: a rate past -1,024 is clamped to it",
               why: pitched(frames: 5000, rate: 48000, length: 100, options: rated(playbackRate: -2000, detune: 0), when: 0,
                            offset: 4999, duration: -1, check: clampedBackwards));
+    t.verdict(name: "buffer source: a duration made from frame 51, whose time multiplies back past it, plays 51 frames",
+              why: pitched(frames: 300, rate: 48000, length: 200, options: rated(playbackRate: 1, detune: 0), when: 0, offset: 0,
+                           duration: 51, check: fiftyOne));
+    t.verdict(name: "buffer source: a start made from frame 51 plays from it, its time multiplying back past it",
+              why: pitched(frames: 300, rate: 48000, length: 200, options: rated(playbackRate: 1, detune: 0), when: 51,
+                           offset: 0, duration: -1, check: fromFrame51));
+    t.verdict(name: "buffer source: a loopStart past the buffer's end loops it whole",
+              why: looping(frames: 100, length: 1000, options: loopFrom(start: 150, end: 200), offset: 0, duration: -1,
+                           check: loopStartPastTheEnd));
+    AudioBufferSourceOptions fastLoop = loopFrom(start: 20, end: 50);
+    fastLoop.playbackRate = 1.5;
+    t.verdict(name: "buffer source: a step over the loop's end wraps by the remainder",
+              why: pitched(frames: 100, rate: 48000, length: 200, options: fastLoop, when: 0, offset: 0, duration: -1,
+                           check: overTheSeam));
+    t.verdict(name: "buffer source: a source that fills one quantum ends in it, read by that quantum's update",
+              why: endsInItsQuantum());
+    t.verdict(name: "buffer source: a whole frame is read exactly beside a frame that is not finite", why: wholeBesideInfinity());
+    t.verdict(name: "buffer source: a detune automated while it plays takes effect from its quantum", why: detuneAutomated());
     t.verdict(name: "buffer source: a rate that is not a number holds its frame, as a rate of 0 does",
               why: pitched(frames: 300, rate: 48000, length: 300, options: rated(playbackRate: 0, detune: 2000000), when: 0,
                            offset: 0, duration: -1, check: heldStill));

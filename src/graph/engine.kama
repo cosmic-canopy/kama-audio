@@ -457,10 +457,11 @@ type resource Engine {
         if (p.loop) {
             float64 s = positionAt(time: p.loopStart, rate: v.rate);
             float64 e = positionAt(time: p.loopEnd, rate: v.rate);
-            if (s >= 0 && e > 0 && s < e) {
+            if (s >= 0 && e > 0) {
                 loopStart = s;
                 loopEnd = e < frames ? e : frames;
             }
+            // A loopStart at or after loopEnd, or past the buffer's end, loops it whole.
             if (loopStart >= loopEnd) {
                 loopStart = 0;
                 loopEnd = frames;
@@ -694,7 +695,6 @@ type resource Engine {
             case Made(node: id, kind: k): {
                 if (this.nodes.put(id: id, value: EngineNode.make(kind: k))) {
                     this.automation.reset(slot: slotOf(id: id), kind: k);
-                    this.players[slotOf(id: id)] = Player.make();
                     this.changed = true;
                 } else {
                     this.refusedCount = this.refusedCount + 1;

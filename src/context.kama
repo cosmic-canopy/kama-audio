@@ -28,7 +28,7 @@ type enum AudioError implements Error {
     public const fn string message() {
         return match (this) {
             case NotSupported: "an option is outside what Web Audio allows: 1 to 32 channels, a length of at least one frame, a sample rate from 3,000 to 768,000 Hz, 1 to 32 channels a node, and at least one of each declared capacity";
-            case OutOfMemory: "the program's memory had no room for the context's declared capacities";
+            case OutOfMemory: "the program's memory had no room: for a context's declared capacities, or a buffer's samples";
             case TooManyNodes: "every node row the context declared is held; a dropped node's row comes back once the audio side frees it";
             case TooManyCommands: "the context's backlog is full: every command it declared is waiting for the next flush";
             case TooManyConnections: "every connection the context declared is held; a freed node's connections come back once the way back is read";

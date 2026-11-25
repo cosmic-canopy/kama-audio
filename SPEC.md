@@ -571,10 +571,18 @@ deleted once nothing references it and then disconnects its outputs).
 - **A counted resource** (decision 4), `Copyable` with a bare hand-off that moves. `copy b` shares its samples,
   channel-planar `float32` drawn from the program's memory, and they go back at its last drop. It outlives the context
   that made it.
-- **So far a render makes one,** its output. A buffer the program makes to be played, and how its samples count
-  against decision 6's sample memory, come with the source that plays it.
+- **A program makes one with `AudioBuffer.make(options:)`, Web Audio's constructor** (decision 44), from
+  `AudioBufferOptions.make(length:, sampleRate:)`, whose `numberOfChannels` is Web Audio's 1 and whose `memory` is the
+  global heap by default. Its samples, and the block that counts them, are drawn from that memory, never a context's,
+  so it belongs to no context; every sample is 0, as Web Audio's are. Its shape takes the context's ranges
+  (`shapeSupported`): outside them it is `NotSupported`, drawing nothing; with no room for the samples or their block
+  it is `OutOfMemory`, the samples given back if only the block had no room, and so is a length whose samples no
+  `isize` can count, before the memory is asked. An offline render makes one too, its output.
 - **What it answers:** `sampleRate()`, in Hz; `length()`, the frames each channel holds; `duration()`, in seconds, a
   `float64`; and `numberOfChannels()`.
+- **`copyToChannel(source:, channelNumber:, bufferOffset:)`** is Web Audio's: it copies as many frames of `source`, a
+  `ConstView<float32>`, as fit from `bufferOffset`, and leaves the rest of the channel, and every other, untouched;
+  an offset at or past the end copies nothing. Its refusals are `copyFromChannel`'s, `IndexSize`, writing nothing.
 - **`copyFromChannel(destination:, channelNumber:, bufferOffset:)`** is Web Audio's: it copies as many frames as fit
   from `bufferOffset` into `destination`, a `View<float32>`, and leaves the rest of it untouched. An offset at or past
   the end copies nothing. A channel the buffer does not have is `IndexSize`, Web Audio's `IndexSizeError`, and so is an
@@ -605,6 +613,20 @@ deleted once nothing references it and then disconnects its outputs).
 
   The `nodes` cases cover the fifteen parts (sixteen since the render's order), a `framesPerUpdate` or `suspendCapacity` below one, and an output of 32
   channels of 2^62 frames, `OutOfMemory`. A `command-ring` case covers a capacity whose bytes no `usize` can hold.
+- **The program's buffers, tested** (`tests/src/buffer_tests.kama`, the `buffer` cases, 8 of them, each seen red
+  against a stub first, the two copies' against the make built and the copy stubbed):
+  - the options take Web Audio's one channel, and a make with them is made, from the global heap;
+  - a make holds its channels, length and rate, its duration their quotient, and every sample is 0, the tests'
+    allocator poisoning every block;
+  - Web Audio's ranges, each refusal `NotSupported` and drawing nothing, each bound made: 0 and 33 channels, a length
+    of 0 and −1, 2,999 and 768,001 Hz, NaN and both infinities;
+  - the samples and their block are two blocks of the options' memory, a second channel 1,200 bytes more at 300
+    frames; a copy shares them past the original's drop, and they go back at the last;
+  - at every budget below the make's need it is `OutOfMemory` with nothing left out, and at the need it is made;
+  - 32 channels of 2^62 frames are `OutOfMemory` before the memory is asked;
+  - `copyToChannel` copies what fits into channel 1's last three frames and channel 0's first eight, each other frame
+    and channel still 0, and nothing at or past the end;
+  - its refusals, channel 2 of 2, channel −1 and frame −1, are `IndexSize`, the buffer still silent.
 - **Suspending, tested** (`tests/src/suspend_tests.kama`, the `suspend` cases, 12 of them, each seen red against a
   stub first, or, for the two at each quantum's first frame after its start, against the rule they were written for):
   - the options declare 64 suspends by default;

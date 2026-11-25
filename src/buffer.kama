@@ -3,24 +3,77 @@
 // - **A counted resource** (decision 4), `Copyable` with a bare hand-off that moves: `copy b` shares the samples, and
 //   they go back to the memory they were drawn from at the last drop. It outlives the context that made it, as Web
 //   Audio's does.
-// - **So far an offline render makes one,** its output, drawn at the context's make (decision 37). A buffer the program
-//   makes to be played, and how its samples count against decision 6's sample memory, come with the source that plays
-//   it.
+// - **A program makes one with `make(options:)`, Web Audio's constructor** (decision 44): its samples drawn from the
+//   options' memory, the global heap by default, never a context's, so it belongs to no context, and each sample 0.
+//   An offline render makes one too, its output, drawn at the context's make (decision 37).
+// - **`copyToChannel(source:, channelNumber:, bufferOffset:)` is Web Audio's,** under `copyFromChannel`'s rules.
 // - **`copyFromChannel(destination:, channelNumber:, bufferOffset:)` is Web Audio's:** it copies as many frames as fit
 //   from `bufferOffset` into `destination`, and leaves the rest of `destination` untouched. A channel the buffer does
 //   not have is `IndexSize`, Web Audio's `IndexSizeError`, and so is an offset below 0, which Web Audio's unsigned
 //   argument cannot be; an offset at or past the end copies nothing. kama has no default arguments, so the offset is
 //   always named.
 
-import { audio::graph::Samples, AudioError, AudioMemory, std::memory::Shared, std::collections::View };
+import { audio::graph::Samples, audio::graph::samplesFrom, audio::graph::shapeSupported, AudioError, AudioMemory,
+         std::memory::Shared, std::collections::View, std::collections::ConstView };
 
-export { AudioBuffer };
+export { AudioBuffer, AudioBufferOptions };
+
+// Web Audio's `AudioBufferOptions`, with the program's memory its samples are drawn from (decision 44).
+type value AudioBufferOptions {
+    public int32 numberOfChannels = 1;
+    public int64 length = 1;                 // in sample frames
+    public float32 sampleRate = 44100;       // in Hz
+    public AudioMemory memory = AudioMemory.global();
+
+    public ctor make(int64 length, float32 sampleRate) {
+        this.length = length;
+        this.sampleRate = sampleRate;
+    }
+}
 
 type resource AudioBuffer implements Copyable<This>(bare: give) {
     Shared<Samples, AudioMemory> samples;
 
     // A buffer over `samples`. Its type is in `audio::graph`, so only the package makes one.
     public ctor of(Shared<Samples, AudioMemory> samples) { this.samples = give samples; }
+
+    // A buffer of `options.numberOfChannels` channels of `options.length` frames at `options.sampleRate`, Web Audio's
+    // constructor: its samples drawn from `options.memory` (decision 44), never a context's, and each 0.
+    // `NotSupported` outside Web Audio's ranges, `OutOfMemory` with no room for the samples or the block that counts
+    // them, and then nothing is left drawn.
+    public ctor Result<AudioBuffer, AudioError> make(AudioBufferOptions options) {
+        if (!shapeSupported(channels: options.numberOfChannels, frames: options.length, sampleRate: options.sampleRate)) {
+            return Result::Err(error: AudioError::NotSupported);
+        }
+        Result<Shared<Samples, AudioMemory>, AudioError> drawn =
+            samplesFrom(memory: options.memory, channels: options.numberOfChannels, frames: options.length,
+                        sampleRate: options.sampleRate);
+        Shared<Samples, AudioMemory> samples = match (give drawn) {
+            case Ok(value: s): give s;
+            case Err(error: e): { return Result::Err(error: e); }
+        };
+        samples.clear();
+        return Result::Ok(value: AudioBuffer.of(samples: give samples));
+    }
+
+    // Copies `source` into channel `channelNumber` from `bufferOffset`, as many frames as fit, Web Audio's
+    // `copyToChannel`: the rest of the channel, and every other, is untouched, and an offset at or past the end copies
+    // nothing. `IndexSize` for a channel the buffer does not have or an offset below 0, writing nothing.
+    public unsafe fn Result<Unit, AudioError> copyToChannel(ConstView<float32> source, int32 channelNumber,
+                                                             int64 bufferOffset) {
+        if (channelNumber < 0 || channelNumber >= this.samples.channels() || bufferOffset < 0) {
+            return Result::Err(error: AudioError::IndexSize);
+        }
+        int64 count = this.samples.frames() - bufferOffset;
+        int64 given = cast<int64>(source.length());
+        if (count > given) { count = given; }
+        int64 i = 0;
+        while (i < count) {
+            this.samples.write(channel: channelNumber, frame: bufferOffset + i, value: source[cast<isize>(i)]);
+            i = i + 1;
+        }
+        return Result::Ok(value: Unit::Unit);
+    }
 
     public ctor copy(ref AudioBuffer source) { this.samples = copy source.samples; }
 

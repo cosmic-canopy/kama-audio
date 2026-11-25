@@ -44,6 +44,17 @@ type resource Samples {
     public fn void write(int32 channel, int64 frame, float32 value) {
         this.data[cast<int64>(channel) * this.frameCount + frame] = value;
     }
+
+    // Writes 0 to every sample: a buffer the program makes starts silent, as Web Audio's does, and `Slots` builds
+    // nothing.
+    public fn void clear() {
+        int64 i = 0;
+        int64 count = this.data.count();
+        while (i < count) {
+            this.data[i] = 0;
+            i = i + 1;
+        }
+    }
 }
 
 // `channels` channels of `frames` frames at `sampleRate`, drawn from `memory`: the samples, then the block that counts

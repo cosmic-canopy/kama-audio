@@ -5,6 +5,10 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- `AudioBuffer.make(options:)`, Web Audio's constructor, with `AudioBufferOptions` (`numberOfChannels`, 1 by default,
+  `length`, `sampleRate` and `memory`, the global heap by default): a buffer the program makes, its samples drawn from
+  its options' memory and belonging to no context (decision 44), each 0. And `copyToChannel`, Web Audio's
+  (2026-11-24).
 - Fixed: an `OfflineAudioContext` with a NaN sample rate was made, the range check's two comparisons each false for
   NaN. It is `NotSupported` now, as is an infinite rate, both Web Audio's IDL `TypeError` (2026-11-24).
 - `ConstantSourceNode.start(when:)` and `stop(when:)`, Web Audio's names, where they were `start(startTime:)` and

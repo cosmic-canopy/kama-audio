@@ -170,7 +170,31 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
     - the same bits on every leg under `reproducible-float`: a probe's ramps, target and hold hash
       `18433848700149987868` natively and on wasm, debug and release (`.scratch/aud29-param/hash/`).
 
-  179 cases, green on every leg: native debug and release, wasm debug and release.
+  - on 2026-11-24, **the program's buffers** (decision 44; SPEC.md § `audio::AudioBuffer`), the buffer player's first
+    step, after `start(when:)` and `stop(when:)` took Web Audio's name (KAUD-11 retired):
+    - `AudioBuffer.make(options:)` and `AudioBufferOptions` (`src/buffer.kama`): the samples drawn from the options'
+      memory, never a context's, each 0 (`Samples.clear()`); and `copyToChannel(source:, channelNumber:,
+      bufferOffset:)`;
+    - Web Audio's shape ranges in one place, `audio::graph::shapeSupported` beside `Samples`, for the context and the
+      buffer. Found reading it: a context with a NaN rate was made, both comparisons false for NaN. Fixed first,
+      test-first, its own commit;
+    - 8 `buffer` cases (`tests/src/buffer_tests.kama`), each seen red against a stub first, the two copies' against
+      the make built and the copy stubbed; the `nodes` ranges case sharpened with NaN and infinite rates.
+
+  187 cases, green on every leg: native debug and release, wasm debug and release.
+- **Settled while building the program's buffers, reported to the owner to object to** (each within decision 44, on
+  Web Audio's text):
+  - **`AudioBufferOptions.make(length:, sampleRate:)`,** Web Audio's two required members, its `numberOfChannels` a
+    field, 1 by default, and the package's `memory` beside them, the global heap by default, as
+    `OfflineAudioContextOptions` holds its own;
+  - **a buffer's shape takes the context's ranges,** as Web Audio's constructor and `OfflineAudioContext`'s state the
+    same ones, checked by one function; **a NaN or infinite rate is `NotSupported`,** where Web Audio's IDL throws a
+    `TypeError`, as the package folds a NaN time into `Range`;
+  - **a make with no room for the block that counts the samples gives the samples back,** so a refusal leaves nothing
+    out, though it drew; only a refusal of the shape, or of a length no `isize` can count, draws nothing at all;
+  - **`copyToChannel`'s source is a `ConstView<float32>`,** read-only, as the call only reads it, and the call is
+    `unsafe`, as `copyFromChannel` is, since a view is indexed through an `unsafe` operator;
+  - **`OutOfMemory`'s message names a buffer's samples** beside a context's capacities.
 - **Settled while building the table, reported to the owner to object to** (each within decisions 34 and 35):
   - the name `SlotTable`, and its calls: `take()`, `countUp(id:)`, `countDown(id:)`, `nextRelease()`, `free(id:)`,
     `countOf(id:)`, `length()`, `capacity()`, `retired()`;

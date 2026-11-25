@@ -5,6 +5,9 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- `audio::AudioBufferSourceNode`, Web Audio's, with `AudioBufferSourceOptions` (no buffer, which a value cannot hold):
+  its make, its `playbackRate` and `detune` parameters, and its `buffer`, set once with `setBuffer(buffer:)`. A node
+  slot has two parameters, and a context draws twenty-six parts, the rows' buffers among them (2026-11-24).
 - `AudioBuffer.make(options:)`, Web Audio's constructor, with `AudioBufferOptions` (`numberOfChannels`, 1 by default,
   `length`, `sampleRate` and `memory`, the global heap by default): a buffer the program makes, its samples drawn from
   its options' memory and belonging to no context (decision 44), each 0. And `copyToChannel`, Web Audio's

@@ -24,7 +24,7 @@
 // - **A quantum the timeline does not change computes one value** (decision 41), as Chromium's `HasSampleAccurateValues`.
 
 import { audio::AudioMemory, audio::rt::CapacityError, audio::store::Slots, std::math::exp, std::math::pow, Timelines,
-         NO_EVENT, PARAMETERS, SET_VALUE, LINEAR_RAMP, EXPONENTIAL_RAMP, SET_TARGET, isRamp };
+         NO_EVENT, PARAMETERS, SET_VALUE, LINEAR_RAMP, EXPONENTIAL_RAMP, SET_TARGET, isRamp, NodeKind };
 
 export { Automation, Cursor };
 
@@ -97,13 +97,13 @@ type resource Automation {
     // The parameter `index` of the node in `slot`.
     @noheap public const fn int64 parameterOf(int64 slot, int64 index) { return slot * PARAMETERS + index; }
 
-    // A node made in `slot`: each parameter's value `initial`, until a quantum computes it. Its timeline is empty
+    // A node of `kind` made in `slot`: each parameter's value its kind's at the make, until a quantum computes it. Its timeline is empty
     // already, cleared when the slot's last node was freed, and the quantum the make lands in writes its snapshot before
     // the program side can read it.
-    @noheap public fn void reset(int64 slot, float32 initial) {
+    @noheap public fn void reset(int64 slot, NodeKind kind) {
         int64 i = 0;
         while (i < PARAMETERS) {
-            this.params[this.parameterOf(slot: slot, index: i)].held = initial;
+            this.params[this.parameterOf(slot: slot, index: i)].held = kind.initial(index: i);
             i = i + 1;
         }
     }

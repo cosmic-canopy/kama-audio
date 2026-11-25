@@ -19,7 +19,8 @@
 //   whether the pool has room, and drops by the one rule what the frames rendered have passed, at the call and after
 //   each update, never ahead of the audio side, so it never counts fewer events than the audio side holds.
 
-import { audio::AudioMemory, audio::AudioError, audio::BaseAudioContext, audio::AudioNode, audio::rt::SlotTable,
+import { audio::AudioMemory, audio::AudioError, audio::BaseAudioContext, audio::AudioNode, audio::AudioBuffer,
+         audio::rt::SlotTable, std::collections::FixedArray, std::memory::AllocError,
          audio::rt::Ring, audio::rt::Backlog, audio::rt::CapacityError, audio::rt::slotOf, audio::rt::generationOf,
          audio::store::Slots, std::memory::Shared, Engine, Event, Connections, engineFrom, Samples, samplesFrom,
          QUANTUM, frameAt, Timelines, NO_EVENT, PARAMETERS, SET_VALUE, LINEAR_RAMP, EXPONENTIAL_RAMP, SET_TARGET,
@@ -27,36 +28,58 @@ import { audio::AudioMemory, audio::AudioError, audio::BaseAudioContext, audio::
 
 export { ContextState, NodeHold, ContextKey, NodeLink, Command, NodeKind, Current, stateFrom };
 
-// The kind of node a `Made` command makes, with what its make sets: a constant source's offset (decision 39).
+// The kind of node a `Made` command makes, with what its make sets: a constant source's offset (decision 39), and a
+// buffer source's `playbackRate` and `detune`.
 type enum NodeKind {
-    Gain, Destination, Constant(float32 offset);
+    Gain, Destination, Constant(float32 offset), BufferSource(float32 playbackRate, float32 detune);
 
     public const fn string name() {
-        return match (this) { case Gain: "gain"; case Destination: "destination"; case Constant(offset: o): "constant"; };
+        return match (this) {
+            case Gain: "gain";
+            case Destination: "destination";
+            case Constant(offset: o): "constant";
+            case BufferSource(playbackRate: r, detune: d): "buffer source";
+        };
     }
 
     // Whether the node is a source a start schedules.
     public const fn bool isSource() {
-        return match (this) { case Gain: false; case Destination: false; case Constant(offset: o): true; };
+        return match (this) {
+            case Gain: false;
+            case Destination: false;
+            case Constant(offset: o): true;
+            case BufferSource(playbackRate: r, detune: d): true;
+        };
     }
 
-    // How many parameters the node has (a gain's `gain`, a constant's `offset`), and their value at its make: a gain's
-    // 1, a constant's options' offset.
+    // How many parameters the node has (a gain's `gain`, a constant's `offset`, a buffer source's `playbackRate` and
+    // `detune`), and parameter `index`'s value at its make: a gain's 1, and the options' values for the sources.
     public const fn int64 parameters() {
-        return match (this) { case Gain: 1; case Destination: 0; case Constant(offset: o): 1; };
+        return match (this) {
+            case Gain: 1;
+            case Destination: 0;
+            case Constant(offset: o): 1;
+            case BufferSource(playbackRate: r, detune: d): 2;
+        };
     }
 
-    public const fn float32 initial() {
-        return match (this) { case Gain: 1; case Destination: 0; case Constant(offset: o): o; };
+    public const fn float32 initial(int64 index) {
+        return match (this) {
+            case Gain: 1;
+            case Destination: 0;
+            case Constant(offset: o): o;
+            case BufferSource(playbackRate: r, detune: d): index == 0 ? r : d;
+        };
     }
 }
 
 // An id's generation 1 (decision 34): the high 32 bits of an id, over its slot's low 32.
 comptime int64 FIRST_GENERATION_ID = 4294967296;
 
-// A row's source state: its start sent, and its end read on the way back.
+// A row's source state: its start sent, its end read on the way back, and its buffer set (Web Audio's `[[buffer set]]`).
 comptime uint8 STARTED = 1;
 comptime uint8 ENDED = 2;
+comptime uint8 BUFFER_SET = 4;
 
 // The largest finite float32: a parameter's value, target or time constant past it, or NaN, is Web Audio's RangeError
 // (its IDL's TypeError for a value not finite).
@@ -98,7 +121,12 @@ type enum Command {
                 string what = k.name();
                 int64 slot = slotOf(id: n);
                 int64 generation = generationOf(id: n);
-                return "made ${what} ${slot}:${generation}";
+                return match (k) {
+                    case BufferSource(playbackRate: r, detune: d): "made ${what} ${slot}:${generation} at rate ${r} detune ${d}";
+                    case Gain: "made ${what} ${slot}:${generation}";
+                    case Destination: "made ${what} ${slot}:${generation}";
+                    case Constant(offset: o): "made ${what} ${slot}:${generation}";
+                };
             }
             case Connect(from: f, to: t): {
                 int64 fromSlot = slotOf(id: f);
@@ -171,6 +199,7 @@ type resource ContextState {
     Shared<Samples, AudioMemory> rendering;   // an offline render's output, its length the context's
     Slots<int64, AudioMemory> suspends;       // the frames a render will stop at, ascending, in [0, suspendCount)
     Slots<uint8, AudioMemory> sources;        // by row: STARTED once a source's start is sent, ENDED once its end is read
+    FixedArray<Optional<AudioBuffer>, AudioMemory> buffers;   // by row: a buffer source's buffer, once set
     Timelines timelines;                      // the program side's copy of every parameter's timeline (decision 42)
     Slots<Current, AudioMemory> currents;     // by parameter: its `[[current value]]` as `setValue` set it
     float32 rate = 0;
@@ -184,7 +213,8 @@ type resource ContextState {
     public ctor make(SlotTable<AudioMemory> nodes, Ring<Command, AudioMemory> commands,
                      Backlog<Command, AudioMemory> waiting, Ring<Event, AudioMemory> events, Connections links,
                      Engine engine, Shared<Samples, AudioMemory> output, Slots<int64, AudioMemory> suspends,
-                     Slots<uint8, AudioMemory> sources, Timelines timelines, Slots<Current, AudioMemory> currents,
+                     Slots<uint8, AudioMemory> sources, FixedArray<Optional<AudioBuffer>, AudioMemory> buffers,
+                     Timelines timelines, Slots<Current, AudioMemory> currents,
                      int64 destination, int64 framesPerUpdate, float32 sampleRate) {
         this.nodes = give nodes;
         this.commands = give commands;
@@ -195,6 +225,7 @@ type resource ContextState {
         this.rendering = give output;
         this.suspends = give suspends;
         this.sources = give sources;
+        this.buffers = give buffers;
         this.timelines = give timelines;
         this.currents = give currents;
         this.destinationId = destination;
@@ -356,7 +387,11 @@ type resource ContextState {
     public fn Optional<int64> takeRow() {
         Optional<int64> taken = this.nodes.take();
         match (taken) {
-            case Some(value: id): { this.sources[slotOf(id: id)] = 0; }
+            case Some(value: id): {
+                this.sources[slotOf(id: id)] = 0;
+                Optional<AudioBuffer> none = Optional::None;
+                this.buffers[slotOf(id: id)] = give none;
+            }
             case None: { }
         };
         return taken;
@@ -398,6 +433,23 @@ type resource ContextState {
 
     // Whether the source in row `node` has ended: its end read on the way back.
     public const fn bool sourceEnded(int64 node) { return (this.sources[slotOf(id: node)] & ENDED) != 0; }
+
+    // The buffer source in row `node`'s buffer, once set (Web Audio's `buffer`), shared with the caller.
+    public fn Optional<AudioBuffer> bufferOf(int64 node) {
+        Optional<AudioBuffer> held = copy this.buffers[slotOf(id: node)];
+        return held;
+    }
+
+    // Sets the buffer source in row `node`'s buffer (Web Audio's `buffer` setter): once, as its `[[buffer set]]`, so a
+    // second set is `InvalidState`, and a refusal changes nothing.
+    public fn Result<Unit, AudioError> setBufferOf(int64 node, AudioBuffer buffer) {
+        int64 slot = slotOf(id: node);
+        if ((this.sources[slot] & BUFFER_SET) != 0) { return Result::Err(error: AudioError::InvalidState); }
+        Optional<AudioBuffer> set = Optional::Some(value: give buffer);
+        this.buffers[slot] = give set;
+        this.sources[slot] = this.sources[slot] | BUFFER_SET;
+        return Result::Ok(value: Unit::Unit);
+    }
 
     // How many starts the audio side applied late.
     public const fn int64 late() { return this.engine.late(); }
@@ -469,6 +521,8 @@ type resource ContextState {
                     match (e) {
                         case Freed(node: id): {
                             isize gone = this.links.removeFrom(from: id);
+                            Optional<AudioBuffer> none = Optional::None;
+                            this.buffers[slotOf(id: id)] = give none;
                             int64 i = 0;
                             while (i < PARAMETERS) {
                                 isize cut = this.timelines.clear(parameter: slotOf(id: id) * PARAMETERS + i);
@@ -501,12 +555,12 @@ type resource ContextState {
 
     // ---- parameters (decisions 32 and 40 to 42) -----------------------------------------------------------------------
 
-    // A node made in row `node`: each parameter's `[[current value]]` its value at the make.
-    public fn void resetParameters(int64 node, float32 initial) {
+    // A node of `kind` made in row `node`: each parameter's `[[current value]]` its value at the make.
+    public fn void resetParameters(int64 node, NodeKind kind) {
         int64 i = 0;
         while (i < PARAMETERS) {
             int64 p = slotOf(id: node) * PARAMETERS + i;
-            this.currents[p].value = initial;
+            this.currents[p].value = kind.initial(index: i);
             this.currents[p].setAt = -1;
             i = i + 1;
         }
@@ -716,6 +770,14 @@ fn Result<Shared<ContextState, AudioMemory>, AudioError> stateFrom(AudioMemory m
         case Ok(value: k): give k;
         case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
     };
+    // A buffer source's buffer, by row: std's FixedArray answers no room since KAUD-7's fix, so a part that holds a
+    // resource takes it, each element none.
+    Result<FixedArray<Optional<AudioBuffer>, AudioMemory>, AllocError> rowed =
+        FixedArray::<Optional<AudioBuffer>, AudioMemory>.tryWithAllocator(allocator: memory, size: nodeCapacity);
+    FixedArray<Optional<AudioBuffer>, AudioMemory> buffers = match (give rowed) {
+        case Ok(value: b): give b;
+        case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
+    };
     // The program side's copy of the parameters' timelines, and their `[[current value]]`s, PARAMETERS a slot.
     isize parameters = slots * cast<isize>(PARAMETERS);
     Result<Timelines, CapacityError> copied = Timelines.withCapacity(memory: memory, parameters: parameters, events: eventCapacity);
@@ -732,7 +794,8 @@ fn Result<Shared<ContextState, AudioMemory>, AudioError> stateFrom(AudioMemory m
         try new(allocator: memory) ContextState.make(nodes: give nodes, commands: give commands, waiting: give waiting,
                                                      events: give events, links: give links, engine: give engine,
                                                      output: give output, suspends: give suspends,
-                                                     sources: give sources, timelines: give timelines,
+                                                     sources: give sources, buffers: give buffers,
+                                                     timelines: give timelines,
                                                      currents: give currents, destination: destination,
                                                      framesPerUpdate: framesPerUpdate,
                                                      sampleRate: sampleRate);
@@ -781,7 +844,7 @@ type resource NodeHold implements Copyable<This>(bare: give) {
         int64 id = match (taken) { case Some(value: v): v; case None: 0; };
         if (id == 0) { return Result::Err(error: AudioError::TooManyNodes); }   // no live id is 0 (decision 34)
         bool sent = state.send(command: Command::Made(node: id, kind: kind));
-        state.resetParameters(node: id, initial: kind.initial());
+        state.resetParameters(node: id, kind: kind);
         return Result::Ok(value: NodeHold.adopt(state: give state, row: id));
     }
 
@@ -801,6 +864,13 @@ type resource NodeHold implements Copyable<This>(bare: give) {
     public fn Result<Unit, AudioError> stop(float64 when) { return this.state.stopSource(node: this.row, when: when); }
 
     public const fn bool ended() { return this.state.sourceEnded(node: this.row); }
+
+    // The buffer source's buffer, and its one set (`ContextState.bufferOf`, `setBufferOf`).
+    public fn Optional<AudioBuffer> buffer() { return this.state.bufferOf(node: this.row); }
+
+    public fn Result<Unit, AudioError> setBuffer(AudioBuffer buffer) {
+        return this.state.setBufferOf(node: this.row, buffer: give buffer);
+    }
 
     // Starts this source at `when` (`ContextState.startSource`).
     public fn Result<Unit, AudioError> start(float64 when) { return this.state.startSource(node: this.row, when: when); }

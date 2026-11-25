@@ -277,18 +277,20 @@ it. Its members:
   - `eventCapacity`, the automation events every parameter of the context holds at once, 4,096 by default, four for
     each node row (decision 40);
   - `memory`, `AudioMemory.global()` by default.
-- **What a make takes:** twenty-five parts, drawn from `options.memory` once each and in this order: the slot table,
+- **What a make takes:** twenty-six parts, drawn from `options.memory` once each and in this order: the slot table,
   the command ring, the backlog, the way back, the program side's connections (the connections and a list head for
   each slot, two allocations), the audio side (its array of nodes, its connections, two allocations, the marks of the
   lifetime walk and the order's search, the render's order, the slots' states, their blocks, a quantum for each of the
   channels a node carries, decision 38, and its parameters: their timelines, the events and a list head for each
   parameter, two allocations, the events' values and the parameters' states), the render's output (its samples and
-  the box that counts them), its suspends, the rows' source states, a byte each, the program side's copy of the
-  timelines (two allocations) and the parameters' current values, then the state. The way back and the source states
-  have `nodeCapacity` places; the array, the list heads, the marks, the order, the states, the blocks and the
+  the box that counts them), its suspends, the rows' source states, a byte each, the rows' buffers, a buffer source's
+  each (an `Optional<AudioBuffer>`, seven pointers wide: 56 bytes on a 64-bit target, 28 on wasm32), the program
+  side's copy of the timelines (two allocations) and the parameters' current values, then the state. The way back, the
+  source states and the buffers have `nodeCapacity` places; the array, the list heads, the marks, the order, the states, the blocks and the
   parameters' parts have one more, the destination's slot. The blocks are the render's sample memory: 1 MiB at 1,024
   rows in stereo, 16 MiB at 32 channels. An event takes 64 bytes across both sides, a point of 24 on each and its values'
-  16 on the audio side (256 KiB at the default 4,096), and the parameters 48 bytes a slot (48 KiB at 1,024 rows). The
+  16 on the audio side (256 KiB at the default 4,096), and the parameters 96 bytes a slot, two of 48 (96 KiB at 1,024
+  rows). The
   state is one `Shared`, made by `try new(allocator:)`, that holds the rest. All go back with the last hold, but the
   output's, which an `AudioBuffer` may still hold.
 - **What a make answers instead** (`audio::AudioError`), with nothing left allocated:
@@ -919,7 +921,9 @@ index the node does not have.
   - a freed node's events come back, one at frame 0 too;
   - a node the render does not run passes its events all the same;
   - each call sends its frame, a ramp with nothing before it its anchor first;
-  - an event takes 64 bytes, and a node row 1,277 in stereo.
+  - an event takes 64 bytes, and a node row 1,381 in stereo on a 64-bit target and 1,353 on wasm32 (1,277 on every
+    leg until the buffer player's second parameter and the rows' buffers, the first part a row whose size follows the
+    pointer's).
 - **`tests/src/automation_tests.kama`, the `param-automation` cases,** 11 of them, each seen red against a stub first,
   or, for the last two, against the mutations they were written for (the program side never dropping after an update;
   the audio side not applying the rule as a command lands):
@@ -939,7 +943,42 @@ index the node does not have.
   - the two sides' counts agree after every update through 28 calls of every kind, and nothing is refused;
   - three `setValue`s at one frame with two events declared take one place, and land together.
 
-  The `nodes` cases cover the twenty-five parts and `eventCapacity`'s range.
+  The `nodes` cases cover the twenty-five parts (twenty-six since the buffer player's rows' buffers) and
+  `eventCapacity`'s range.
+
+## The buffer player
+
+**Web Audio's `AudioBufferSourceNode`, a source that plays an `AudioBuffer`** (decisions 3, 4, 32, 41, 44, 46 and 48;
+Web Audio's § AudioBufferSourceNode).
+
+### `audio::AudioBufferSourceNode`
+
+- **Made like every node** with `AudioBufferSourceNode.make(context:, options:)`, a counted resource with a bare
+  hand-off that moves. `AudioBufferSourceOptions.make()` takes Web Audio's defaults: `loop` false, `loopStart` and
+  `loopEnd` 0 (seconds, `float64`), `playbackRate` 1 and `detune` 0 (cents, `float32`). The options are a value, which
+  cannot hold a counted resource, so they carry no buffer: `setBuffer(buffer:)` sets it.
+- **Its make sends its kind with its two parameters' values,** `NodeKind::BufferSource(playbackRate, detune)`, as text
+  `made buffer source 0:1 at rate 2 detune -300`. A kind's parameters each take their make's value: a gain's 1, a
+  constant's offset, and a buffer source's `playbackRate` then `detune`.
+- **`playbackRate()` and `detune()` are its `AudioParam`s,** indexes 0 and 1 of its slot's two, `defaultValue()` 1 and
+  0, unbounded as Web Audio's are, each its own: a value set on one is neither the other's nor another node's. Web
+  Audio makes both k-rate and fixed; the render reads them once a quantum, with the render of its buffer.
+- **`buffer()` and `setBuffer(buffer:)` are Web Audio's `buffer` attribute:** none until set, then the buffer set,
+  shared. It is set once, as Web Audio's `[[buffer set]]`: a second set is `InvalidState`, changing nothing. The row
+  holds it on the program side, so every copy of the node sees the one buffer, and lets it go when the audio side
+  frees the node (the way back's `Freed`) or the row is taken again. A buffer set to none, Web Audio's `null`, is not
+  offered.
+- **A source has no input and one output;** it connects as every node does.
+- **Tested** (`tests/src/buffer_source_tests.kama`, the `buffer source` cases, 5 of them, each seen red against a
+  stub first, the defaults' against options stubbed wrong):
+  - the options take Web Audio's defaults;
+  - a make sends `made buffer source 0:1 at rate 2 detune -300`, its parameters start at 2 and −300, their defaults
+    are 1 and 0, and it has no input and one output;
+  - a value set on one source's `playbackRate` and `detune` is neither the other's nor another source's;
+  - `buffer()` answers none, then the first set through any copy of the node; a second set, through a copy, is
+    `InvalidState`, and the buffer is still the first;
+  - a buffer set on a source dropped before it started is let go once an update reads the node's freeing, its blocks
+    back at its own last drop.
 
 ## Proved by mutation
 

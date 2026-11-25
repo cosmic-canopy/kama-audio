@@ -1,0 +1,181 @@
+// buffer source: Web Audio's `AudioBufferSourceNode` (AUD-29, the buffer player; AGENTS.audio.md decisions 3, 4, 32,
+// 41, 44 and 46).
+// - `AudioBufferSourceOptions` take Web Audio's defaults: no loop, loop points of 0, a `playbackRate` of 1 and a
+//   `detune` of 0. The options are a value, so they carry no buffer: a buffer is set with `setBuffer(buffer:)`.
+// - A make takes a row and sends its make with its two parameters' values (`playbackRate`, then `detune`), each an
+//   `AudioParam` whose `[[current value]]` starts there. A source has no input and one output.
+// - Its buffer is set once, as Web Audio's `[[buffer set]]`: a second set is `InvalidState`, changing nothing. Every copy
+//   of the node sees the one buffer, and the row lets it go when the audio side frees it.
+
+import { Tally, named, letGo, countedIn, flushSends, expectSent, takes, refuses, audio::OfflineAudioContext,
+         audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer, audio::AudioBufferOptions,
+         audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, audio::AudioParam, audio::RenderRequest };
+
+export { bufferSourceTests, bufferSourceIn, bufferOf };
+
+// ---- helpers ----------------------------------------------------------------------------------------------------------
+
+// A context of one channel and `length` frames at 48 kHz, of 8 rows, that renders its whole length in one update.
+fn Optional<OfflineAudioContext> playerContext(int64 length) {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: length, sampleRate: 48000);
+    o.framesPerUpdate = length;
+    o.nodeCapacity = 8;
+    o.ringCapacity = 32;
+    o.backlogCapacity = 32;
+    o.connectionCapacity = 16;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    return match (give made) {
+        case Ok(value: c): Optional::Some(value: give c);
+        case Err(error: e): Optional::None;
+    };
+}
+
+// A buffer source in `context` made with `options`, or `None` when the make was refused.
+fn Optional<AudioBufferSourceNode> bufferSourceIn(ref OfflineAudioContext context, AudioBufferSourceOptions options) {
+    Result<AudioBufferSourceNode, AudioError> made = AudioBufferSourceNode.make(context: context, options: options);
+    return match (give made) {
+        case Ok(value: n): Optional::Some(value: give n);
+        case Err(error: e): Optional::None;
+    };
+}
+
+// `channels` channels of `length` frames at `rate` from the global heap, or `None` when the make was refused.
+fn Optional<AudioBuffer> bufferOf(int32 channels, int64 length, float32 rate) {
+    AudioBufferOptions o = AudioBufferOptions.make(length: length, sampleRate: rate);
+    o.numberOfChannels = channels;
+    Result<AudioBuffer, AudioError> made = AudioBuffer.make(options: o);
+    return match (give made) {
+        case Ok(value: b): Optional::Some(value: give b);
+        case Err(error: e): Optional::None;
+    };
+}
+
+// ---- cases ------------------------------------------------------------------------------------------------------------
+
+// Web Audio's defaults: no loop, loop points of 0, a playbackRate of 1 and a detune of 0.
+fn string defaults() {
+    AudioBufferSourceOptions o = AudioBufferSourceOptions.make();
+    bool loop = o.loop;
+    float64 loopStart = o.loopStart;
+    float64 loopEnd = o.loopEnd;
+    float32 rate = o.playbackRate;
+    float32 detune = o.detune;
+    if (loop) { return "the options looped by default"; }
+    if (loopStart != 0 || loopEnd != 0) { return "the loop points were ${loopStart} and ${loopEnd} where 0 and 0 were due"; }
+    if (rate != 1) { return "the playbackRate was ${rate} where 1 was due"; }
+    return detune == 0 ? "" : "the detune was ${detune} where 0 was due";
+}
+
+// A make sends its command with its two parameters' values, each an AudioParam whose value starts there and whose
+// default is Web Audio's; a source has no input and one output.
+fn string makes() {
+    Optional<OfflineAudioContext> got = playerContext(length: 256);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    AudioBufferSourceOptions o = AudioBufferSourceOptions.make();
+    o.playbackRate = 2;
+    o.detune = -300;
+    Optional<AudioBufferSourceNode> made = bufferSourceIn(context: context, options: o);
+    AudioBufferSourceNode s = match (give made) { case Some(value: n): give n; case None: { return "the make was refused"; } };
+    string why = flushSends(context: context, want: 1);
+    if (!why.isEmpty()) { return why; }
+    why = expectSent(context: context, want: "made buffer source 0:1 at rate 2 detune -300");
+    if (!why.isEmpty()) { return why; }
+    AudioParam rate = s.playbackRate();
+    AudioParam detune = s.detune();
+    float32 rv = rate.value();
+    float32 dv = detune.value();
+    float32 rd = rate.defaultValue();
+    float32 dd = detune.defaultValue();
+    if (rv != 2 || dv != -300) { return "the parameters started at ${rv} and ${dv} where 2 and -300 were due"; }
+    if (rd != 1 || dd != 0) { return "the parameters' defaults were ${rd} and ${dd} where Web Audio's 1 and 0 were due"; }
+    int32 inputs = s.numberOfInputs();
+    int32 outputs = s.numberOfOutputs();
+    return inputs == 0 && outputs == 1 ? "" : "the source had ${inputs} inputs and ${outputs} outputs where 0 and 1 were due";
+}
+
+// The two parameters are the node's own and each other's: a value set on one is not the other's, and a parameter of
+// one node is not another's.
+fn string parametersApart() {
+    Optional<OfflineAudioContext> got = playerContext(length: 256);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<AudioBufferSourceNode> m1 = bufferSourceIn(context: context, options: AudioBufferSourceOptions.make());
+    Optional<AudioBufferSourceNode> m2 = bufferSourceIn(context: context, options: AudioBufferSourceOptions.make());
+    AudioBufferSourceNode a = match (give m1) { case Some(value: n): give n; case None: { return "the first make was refused"; } };
+    AudioBufferSourceNode b = match (give m2) { case Some(value: n): give n; case None: { return "the second make was refused"; } };
+    AudioParam aRate = a.playbackRate();
+    AudioParam aDetune = a.detune();
+    AudioParam bRate = b.playbackRate();
+    string why = takes(r: aRate.setValue(value: 0.5), what: "a's playbackRate set");
+    if (why.isEmpty()) { why = takes(r: aDetune.setValue(value: 1200), what: "a's detune set"); }
+    if (!why.isEmpty()) { return why; }
+    float32 ar = aRate.value();
+    float32 ad = aDetune.value();
+    float32 br = bRate.value();
+    if (ar != 0.5 || ad != 1200) { return "a's parameters held ${ar} and ${ad} where 0.5 and 1200 were due"; }
+    return br == 1 ? "" : "b's playbackRate held ${br} after a's was set";
+}
+
+// A buffer is set once: buffer() answers none before, the buffer after, on every copy of the node; a second set is
+// InvalidState and changes nothing.
+fn string setOnce() {
+    Optional<OfflineAudioContext> got = playerContext(length: 256);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<AudioBufferSourceNode> made = bufferSourceIn(context: context, options: AudioBufferSourceOptions.make());
+    AudioBufferSourceNode s = match (give made) { case Some(value: n): give n; case None: { return "the make was refused"; } };
+    Optional<AudioBuffer> none = s.buffer();
+    if (none.isSome()) { return "a new source answered a buffer"; }
+    Optional<AudioBuffer> g1 = bufferOf(channels: 1, length: 300, rate: 48000);
+    Optional<AudioBuffer> g2 = bufferOf(channels: 2, length: 10, rate: 48000);
+    AudioBuffer first = match (give g1) { case Some(value: x): give x; case None: { return "the first buffer was refused"; } };
+    AudioBuffer second = match (give g2) { case Some(value: x): give x; case None: { return "the second buffer was refused"; } };
+    AudioBufferSourceNode other = copy s;
+    string why = takes(r: s.setBuffer(buffer: copy first), what: "the first set");
+    if (!why.isEmpty()) { return why; }
+    why = refuses(r: other.setBuffer(buffer: copy second), want: "InvalidState", what: "a second set, through a copy");
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> seen = other.buffer();
+    AudioBuffer held = match (give seen) { case Some(value: x): give x; case None: { return "a copy of the node answered no buffer"; } };
+    int64 frames = held.length();
+    int32 channels = held.numberOfChannels();
+    return frames == 300 && channels == 1 ? "" : "the node held ${channels} channels of ${frames} frames where the first set's 1 of 300 was due";
+}
+
+// The row lets its buffer go once the audio side frees it: a buffer set on a node dropped before it started is held
+// by nobody once an update has read the node's freeing, so its samples are freed at its own last drop.
+unsafe fn string letsGo() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    UnsafePtr<int64> c = addr(of: cells[0]);
+    Optional<OfflineAudioContext> got = playerContext(length: 256);
+    OfflineAudioContext context = match (give got) { case Some(value: x): give x; case None: { return "the context was refused"; } };
+    AudioBufferOptions bo = AudioBufferOptions.make(length: 300, sampleRate: 48000);
+    bo.memory = countedIn(cells: c);
+    Result<AudioBuffer, AudioError> m = AudioBuffer.make(options: bo);
+    AudioBuffer b = match (give m) { case Ok(value: x): give x; case Err(error: e): { return "the buffer was refused"; } };
+    {
+        Optional<AudioBufferSourceNode> made = bufferSourceIn(context: context, options: AudioBufferSourceOptions.make());
+        AudioBufferSourceNode s = match (give made) { case Some(value: n): give n; case None: { return "the make was refused"; } };
+        string why = takes(r: s.setBuffer(buffer: copy b), what: "the set");
+        if (!why.isEmpty()) { return why; }
+    }
+    // The render applies the make and the release in its first quantum, and the update reads the node's freeing.
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    bool going = match (started) { case Ok(value: q): true; case Err(error: e): false; };
+    if (!going) { return "the render did not start"; }
+    context.update();
+    letGoOf(buffer: give b);
+    int64 left = cells[0];
+    return left == 0 ? "" : "with the node freed and the buffer dropped, ${left} of its blocks were still out";
+}
+
+// The end of a buffer: it is moved in, and dropped when this returns.
+fn void letGoOf(AudioBuffer buffer) { }
+
+unsafe fn void bufferSourceTests(ref Tally t) {
+    t.verdict(name: "buffer source: the options take Web Audio's defaults", why: defaults());
+    t.verdict(name: "buffer source: a make sends its parameters' values, and the source has no input and one output",
+              why: makes());
+    t.verdict(name: "buffer source: its two parameters are its own and apart", why: parametersApart());
+    t.verdict(name: "buffer source: its buffer is set once, on every copy, a second set InvalidState", why: setOnce());
+    t.verdict(name: "buffer source: the row lets its buffer go once the audio side frees it", why: letsGo());
+}

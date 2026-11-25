@@ -299,6 +299,7 @@ type resource Engine {
                         case Gain: {
                             if (!this.outputs[slot].silent) { this.applyGain(slot: slot); }
                         }
+                        case BufferSource(playbackRate: r, detune: d): { }
                         case Destination: { }
                     };
                 }
@@ -466,7 +467,7 @@ type resource Engine {
         match (command) {
             case Made(node: id, kind: k): {
                 if (this.nodes.put(id: id, value: EngineNode.make(kind: k))) {
-                    this.automation.reset(slot: slotOf(id: id), initial: k.initial());
+                    this.automation.reset(slot: slotOf(id: id), kind: k);
                     this.changed = true;
                 } else {
                     this.refusedCount = this.refusedCount + 1;

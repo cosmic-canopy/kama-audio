@@ -180,8 +180,17 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
       test-first, its own commit;
     - 8 `buffer` cases (`tests/src/buffer_tests.kama`), each seen red against a stub first, the two copies' against
       the make built and the copy stubbed; the `nodes` ranges case sharpened with NaN and infinite rates.
+  - on 2026-11-24, **the buffer source's make, its parameters and its buffer** (decisions 4, 41 and 44; SPEC.md § The
+    buffer player):
+    - `audio::AudioBufferSourceNode` and `AudioBufferSourceOptions` (`src/buffersource.kama`), `NodeKind::BufferSource`
+      carrying its two parameters' values, `playbackRate()` and `detune()`, and `buffer()` and `setBuffer(buffer:)`;
+    - `PARAMETERS` two a slot, a kind's initial value per index; the rows' buffers, the twenty-sixth part, a
+      `FixedArray<Optional<AudioBuffer>>` drawn with `tryWithAllocator` since KAUD-7's fix;
+    - 5 `buffer source` cases (`tests/src/buffer_source_tests.kama`), each seen red against a stub first, the
+      defaults' against options stubbed wrong; the `nodes` cases re-counted to twenty-six parts, and the bytes case to
+      1,381 a row on a 64-bit target and 1,353 on wasm32, its breakdown measured on each.
 
-  187 cases, green on every leg: native debug and release, wasm debug and release.
+  192 cases, green on every leg: native debug and release, wasm debug and release.
 - **Settled while building the program's buffers, reported to the owner to object to** (each within decision 44, on
   Web Audio's text):
   - **`AudioBufferOptions.make(length:, sampleRate:)`,** Web Audio's two required members, its `numberOfChannels` a
@@ -195,6 +204,20 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
   - **`copyToChannel`'s source is a `ConstView<float32>`,** read-only, as the call only reads it, and the call is
     `unsafe`, as `copyFromChannel` is, since a view is indexed through an `unsafe` operator;
   - **`OutOfMemory`'s message names a buffer's samples** beside a context's capacities.
+- **Settled while building the buffer source's make, reported to the owner to object to** (each within decisions 4,
+  41 and 44, on Web Audio's text):
+  - **`AudioBufferSourceOptions` carry no buffer:** a value cannot hold a counted resource, so the buffer is set with
+    `setBuffer(buffer:)`, Web Audio's attribute, and the options hold the rest, Web Audio's defaults;
+  - **the buffer is set once, and a set to none is not offered:** Web Audio's `[[buffer set]]` refuses a second
+    buffer, and its `null` set is the one way it has to clear one, which a program here never needs;
+  - **the row holds the buffer on the program side,** a `FixedArray<Optional<AudioBuffer>>` beside the source states,
+    so every copy of the node sees one attribute; it goes at the node's freeing or when the row is taken again. It is
+    seven pointers a row, 56 bytes on a 64-bit target and 28 on wasm32, the `Shared`'s allocator four of them;
+  - **the make's text names its parameters' values,** `made buffer source 0:1 at rate 2 detune -300`, so a case sees
+    they travel in the make, as a constant's offset does;
+  - **`playbackRate` and `detune` are unbounded,** Web Audio's nominal range for this node's two (an oscillator's
+    `detune` is the one bounded), and k-rate is the render's to honour, not the handle's: `automationRate` comes with
+    the synth (decision 41).
 - **Settled while building the table, reported to the owner to object to** (each within decisions 34 and 35):
   - the name `SlotTable`, and its calls: `take()`, `countUp(id:)`, `countDown(id:)`, `nextRelease()`, `free(id:)`,
     `countOf(id:)`, `length()`, `capacity()`, `retired()`;
@@ -407,7 +430,8 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
     tested;
   - **a command grows from 24 bytes to 40,** a target's value and time constant beside its frame: 16 KiB more for the
     default ring and 64 KiB for the backlog;
-  - **`PARAMETERS` is one a slot,** a gain's and a constant's; the buffer player's two widen it;
+  - **`PARAMETERS` is one a slot,** a gain's and a constant's; the buffer player's two widen it (two since
+    2026-11-24);
   - **the getter reads the engine's value at the last quantum's first frame directly,** which a real-time context's
     snapshot (decision 9) replaces;
   - **its cost, measured:** an event takes 64 bytes, a point of 24 on each side and its values' 16 on the audio side

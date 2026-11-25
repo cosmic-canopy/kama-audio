@@ -22,8 +22,9 @@ export { Timelines, NO_EVENT, PARAMETERS, SET_VALUE, LINEAR_RAMP, EXPONENTIAL_RA
 // The end of a list, and an empty parameter's head.
 comptime int64 NO_EVENT = -1;
 
-// The most parameters a node has: a gain's `gain` and a constant's `offset`, one each. The buffer player's two widen it.
-comptime int64 PARAMETERS = 1;
+// The most parameters a node has: a buffer source's `playbackRate` and `detune`. A gain's `gain` and a constant's
+// `offset` take the first of a slot's two.
+comptime int64 PARAMETERS = 2;
 
 // An event's kind: Web Audio's `setValueAtTime` (and what a ramp's start and a hold add), its two ramps, and
 // `setTargetAtTime`.

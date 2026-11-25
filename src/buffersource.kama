@@ -1,0 +1,82 @@
+// audio::AudioBufferSourceNode, Web Audio's `AudioBufferSourceNode` (decisions 3, 4, 32, 41, 44 and 46): a source that
+// plays an `AudioBuffer`.
+//
+// - **Made like every node** (decisions 4, 34 and 35): `AudioBufferSourceNode.make(context:, options:)` takes a row and
+//   sends its make with its two parameters' values from `AudioBufferSourceOptions`, Web Audio's defaults but its
+//   buffer: the options are a value, which cannot hold a buffer, a counted resource.
+// - **Its buffer is Web Audio's `buffer` attribute,** set once with `setBuffer(buffer:)` as its `[[buffer set]]` asks: a
+//   second set is `InvalidState`. The row holds it on the program side, so every copy of the node sees the one buffer,
+//   and lets it go when the audio side frees the node. The audio side takes its samples at the start (decision 44).
+// - **`playbackRate` and `detune` are its parameters,** Web Audio's, 1 and 0 by default, unbounded. Web Audio makes
+//   both k-rate and fixed: the render reads them once a quantum.
+// - **A source has no input and one output.**
+
+import { audio::graph::NodeHold, audio::graph::NodeKind, audio::graph::NodeLink, audio::graph::ContextKey, AudioNode,
+         BaseAudioContext, AudioError, AudioParam, AudioBuffer };
+
+export { AudioBufferSourceNode, AudioBufferSourceOptions };
+
+// Web Audio's `AudioBufferSourceOptions`, but its buffer, which a value cannot hold: `setBuffer(buffer:)` sets it.
+type value AudioBufferSourceOptions {
+    public bool loop = false;
+    public float64 loopStart = 0;     // in seconds
+    public float64 loopEnd = 0;       // in seconds
+    public float32 playbackRate = 1;
+    public float32 detune = 0;        // in cents
+
+    public ctor make() {
+        this.loop = false;
+        this.loopStart = 0;
+        this.loopEnd = 0;
+        this.playbackRate = 1;
+        this.detune = 0;
+    }
+}
+
+type resource AudioBufferSourceNode implements AudioNode, Copyable<This>(bare: give) {
+    NodeHold hold;
+
+    private ctor adopt(NodeHold hold) { this.hold = give hold; }
+
+    // A buffer source in `context`, its make sent with its parameters' values. `TooManyCommands` when the context's
+    // backlog is full, or `TooManyNodes` when every node row it declared is held, and then nothing changes.
+    public ctor Result<AudioBufferSourceNode, AudioError> make(BaseAudioContext context, AudioBufferSourceOptions options) {
+        Result<NodeHold, AudioError> taken =
+            NodeHold.take(context: context,
+                          kind: NodeKind::BufferSource(playbackRate: options.playbackRate, detune: options.detune));
+        return match (give taken) {
+            case Ok(value: h): Result::Ok(value: AudioBufferSourceNode.adopt(hold: give h));
+            case Err(error: e): Result::Err(error: e);
+        };
+    }
+
+    public ctor copy(ref AudioBufferSourceNode source) { this.hold = copy source.hold; }
+
+    // Web Audio's `playbackRate`: 1 by default, unbounded, k-rate.
+    public const fn AudioParam playbackRate() {
+        NodeHold h = copy this.hold;
+        return AudioParam.of(hold: give h, index: 0, defaultValue: 1);
+    }
+
+    // Web Audio's `detune`, in cents: 0 by default, unbounded, k-rate.
+    public const fn AudioParam detune() {
+        NodeHold h = copy this.hold;
+        return AudioParam.of(hold: give h, index: 1, defaultValue: 0);
+    }
+
+    // Web Audio's `buffer`: none until it is set, then the buffer set, shared.
+    public fn Optional<AudioBuffer> buffer() { return this.hold.buffer(); }
+
+    // Web Audio's `buffer` setter: once. `InvalidState` when a buffer is set already, and then nothing changes.
+    public fn Result<Unit, AudioError> setBuffer(AudioBuffer buffer) { return this.hold.setBuffer(buffer: give buffer); }
+
+    // Connects this node's output to `destination`'s input (`AudioNode`'s contract).
+    public fn Result<Unit, AudioError> connect(AudioNode destination) { return this.hold.connect(destination: destination); }
+
+    // Web Audio's `numberOfInputs` and `numberOfOutputs`: a source has no input, and one output.
+    public const fn int32 numberOfInputs() { return 0; }
+
+    public const fn int32 numberOfOutputs() { return 1; }
+
+    public unsafe const fn NodeLink linkFor(ContextKey key) { return this.hold.link(); }
+}

@@ -10,8 +10,8 @@
 // - **Ready-made for kama's two allocators:** `global()` is the global heap, and `inArena(arena:)` is an std `Arena`,
 //   which must outlive every context made from it, as it outlives the containers drawn from it.
 // - **A program with an allocator of its own** hands its pointer and three free functions to `make`, as it would in C.
-//   Once kama binds a generic function's instance to an `fnptr` (KAMA_GAPS.md KAUD-9), the package can write those for
-//   any allocator.
+//   kama binds a generic function's instance to an `fnptr` since 0.9.1005 (KAMA_GAPS.md KAUD-9, retired), so the
+//   package can write those for any allocator, `AudioMemory.of(allocator:)`, when a program asks for it (decision 36).
 
 import { std::collections::Arena };
 

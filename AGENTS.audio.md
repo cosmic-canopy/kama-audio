@@ -479,8 +479,9 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
     `audio::store` (`src/store/slots.kama`), so `audio::graph`'s parts take theirs the same way.
   - `try new(allocator:)` into a `Shared` trapped when the object fit and its control block did not (KAUD-8). Fixed in
     0.9.973 and retired.
-  - A generic function's instance cannot be bound to an `fnptr` (KAUD-9), so the package cannot write the callbacks
-    for any allocator, and a program with its own writes three free functions.
+  - A generic function's instance could not be bound to an `fnptr` (KAUD-9), so the package could not write the
+    callbacks for any allocator, and a program with its own writes three free functions. Fixed in 0.9.1005 and
+    retired: `AudioMemory.of(allocator:)` comes when a program asks for it (decision 36's later).
   - `try new(allocator:)` whose box has no room leaks a temporary built in its argument list (KAUD-10), though KR-402
     drops a local given to it. The nodes' no-room case caught the engine's array left out at a budget of 640 bytes,
     so the engine is bound to a local before the state's `try new`.

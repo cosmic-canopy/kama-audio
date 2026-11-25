@@ -127,7 +127,7 @@ unsafe fn string renders() {
     AudioDestinationNode d = context.destination();
     string why = takes(r: c.connect(destination: d), what: "the connect");
     if (!why.isEmpty()) { return why; }
-    why = takes(r: c.start(startTime: 0), what: "the start");
+    why = takes(r: c.start(when: 0), what: "the start");
     if (!why.isEmpty()) { return why; }
     Optional<AudioBuffer> rb = rendered(context: context);
     AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
@@ -159,13 +159,13 @@ unsafe fn string sums() {
     if (!why.isEmpty()) { return why; }
     why = takes(r: g.connect(destination: d), what: "the gain to the destination");
     if (!why.isEmpty()) { return why; }
-    why = takes(r: c1.start(startTime: 0), what: "1's start");
+    why = takes(r: c1.start(when: 0), what: "1's start");
     if (!why.isEmpty()) { return why; }
-    why = takes(r: c2.start(startTime: 0), what: "2's start");
+    why = takes(r: c2.start(when: 0), what: "2's start");
     if (!why.isEmpty()) { return why; }
-    why = takes(r: c3.start(startTime: 0), what: "3's start");
+    why = takes(r: c3.start(when: 0), what: "3's start");
     if (!why.isEmpty()) { return why; }
-    why = takes(r: c4.start(startTime: 0), what: "4's start");
+    why = takes(r: c4.start(when: 0), what: "4's start");
     if (!why.isEmpty()) { return why; }
     Optional<AudioBuffer> rb = rendered(context: context);
     AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
@@ -186,7 +186,7 @@ unsafe fn string upMixed() {
         AudioDestinationNode d = context.destination();
         string why = takes(r: c.connect(destination: d), what: "the connect");
         if (!why.isEmpty()) { return why; }
-        why = takes(r: c.start(startTime: 0), what: "the start");
+        why = takes(r: c.start(when: 0), what: "the start");
         if (!why.isEmpty()) { return why; }
         Optional<AudioBuffer> rb = rendered(context: context);
         AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render of ${channels} was not ready"; } };
@@ -221,11 +221,11 @@ unsafe fn string startsAtItsFrame() {
     if (!why.isEmpty()) { return why; }
     why = takes(r: c3.connect(destination: d), what: "3 to the destination");
     if (!why.isEmpty()) { return why; }
-    why = takes(r: c1.start(startTime: 1000.0 / 48000.0), what: "1's start at frame 1,000");
+    why = takes(r: c1.start(when: 1000.0 / 48000.0), what: "1's start at frame 1,000");
     if (!why.isEmpty()) { return why; }
-    why = takes(r: c2.start(startTime: 256.0 / 48000.0), what: "2's start at frame 256");
+    why = takes(r: c2.start(when: 256.0 / 48000.0), what: "2's start at frame 256");
     if (!why.isEmpty()) { return why; }
-    why = takes(r: c3.start(startTime: 300.4 / 48000.0), what: "3's start at 300.4 frames' time");
+    why = takes(r: c3.start(when: 300.4 / 48000.0), what: "3's start at 300.4 frames' time");
     if (!why.isEmpty()) { return why; }
     Optional<AudioBuffer> rb = rendered(context: context);
     AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
@@ -264,9 +264,9 @@ unsafe fn string silent() {
     if (!why.isEmpty()) { return why; }
     why = takes(r: a.connect(destination: d), what: "a to the destination");
     if (!why.isEmpty()) { return why; }
-    why = takes(r: c2.start(startTime: 0), what: "the unconnected constant's start");
+    why = takes(r: c2.start(when: 0), what: "the unconnected constant's start");
     if (!why.isEmpty()) { return why; }
-    why = takes(r: c3.start(startTime: 0), what: "the third constant's start");
+    why = takes(r: c3.start(when: 0), what: "the third constant's start");
     if (!why.isEmpty()) { return why; }
     Optional<AudioBuffer> rbuf = rendered(context: context);
     AudioBuffer buf = match (give rbuf) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
@@ -292,23 +292,23 @@ unsafe fn string startRefusals() {
     string why = takes(r: c1.connect(destination: d), what: "the connect");
     if (!why.isEmpty()) { return why; }
     // The backlog holds the two makes and the connect: a start has no room.
-    why = refuses(r: c2.start(startTime: 0), want: "TooManyCommands", what: "a start with the backlog full");
+    why = refuses(r: c2.start(when: 0), want: "TooManyCommands", what: "a start with the backlog full");
     if (!why.isEmpty()) { return why; }
     context.update();
-    why = refuses(r: c1.start(startTime: -1), want: "Range", what: "a start at -1 s");
+    why = refuses(r: c1.start(when: -1), want: "Range", what: "a start at -1 s");
     if (!why.isEmpty()) { return why; }
     float64 zero = 0;
-    why = refuses(r: c1.start(startTime: zero / zero), want: "Range", what: "a start at NaN");
+    why = refuses(r: c1.start(when: zero / zero), want: "Range", what: "a start at NaN");
     if (!why.isEmpty()) { return why; }
-    why = refuses(r: c1.start(startTime: 1.0 / zero), want: "Range", what: "a start at infinity");
+    why = refuses(r: c1.start(when: 1.0 / zero), want: "Range", what: "a start at infinity");
     if (!why.isEmpty()) { return why; }
-    why = takes(r: c1.start(startTime: 0), what: "the first start");
+    why = takes(r: c1.start(when: 0), what: "the first start");
     if (!why.isEmpty()) { return why; }
-    why = refuses(r: c1.start(startTime: 0), want: "InvalidState", what: "a second start");
+    why = refuses(r: c1.start(when: 0), want: "InvalidState", what: "a second start");
     if (!why.isEmpty()) { return why; }
-    why = refuses(r: c1.start(startTime: -1), want: "InvalidState", what: "a second start at -1 s");
+    why = refuses(r: c1.start(when: -1), want: "InvalidState", what: "a second start at -1 s");
     if (!why.isEmpty()) { return why; }
-    why = takes(r: c2.start(startTime: 0), what: "the start refused for the backlog, once it has room");
+    why = takes(r: c2.start(when: 0), what: "the start refused for the backlog, once it has room");
     if (!why.isEmpty()) { return why; }
     Optional<AudioBuffer> rb = rendered(context: context);
     AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
@@ -336,9 +336,9 @@ unsafe fn string lateStart() {
     Result<RenderRequest, AudioError> started = context.startRendering();
     RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the start was refused"; } };
     context.update();
-    why = takes(r: c1.start(startTime: 48.0 / 48000.0), what: "1's start at frame 48, already rendered");
+    why = takes(r: c1.start(when: 48.0 / 48000.0), what: "1's start at frame 48, already rendered");
     if (!why.isEmpty()) { return why; }
-    why = takes(r: c2.start(startTime: 600.0 / 48000.0), what: "2's start at frame 600");
+    why = takes(r: c2.start(when: 600.0 / 48000.0), what: "2's start at frame 600");
     if (!why.isEmpty()) { return why; }
     context.update();
     context.update();
@@ -377,7 +377,7 @@ unsafe fn string startedKept() {
         if (!why.isEmpty()) { return why; }
         why = takes(r: c2.connect(destination: d), what: "2's connect");
         if (!why.isEmpty()) { return why; }
-        why = takes(r: c1.start(startTime: 0), what: "1's start");
+        why = takes(r: c1.start(when: 0), what: "1's start");
         if (!why.isEmpty()) { return why; }
         context.update();
     }
@@ -443,7 +443,7 @@ unsafe fn string feedsTwo() {
     if (!why.isEmpty()) { return why; }
     why = takes(r: g.connect(destination: d), what: "the gain to the destination");
     if (!why.isEmpty()) { return why; }
-    why = takes(r: c.start(startTime: 0), what: "the start");
+    why = takes(r: c.start(when: 0), what: "the start");
     if (!why.isEmpty()) { return why; }
     Optional<AudioBuffer> rb = rendered(context: context);
     AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
@@ -463,7 +463,7 @@ unsafe fn string mutedMidRender() {
     ConstantSourceNode c = match (give rc) { case Some(value: n): give n; case None: { return "the constant was refused"; } };
     string why = takes(r: c.connect(destination: d), what: "the constant to the destination");
     if (!why.isEmpty()) { return why; }
-    why = takes(r: c.start(startTime: 0), what: "the start");
+    why = takes(r: c.start(when: 0), what: "the start");
     if (!why.isEmpty()) { return why; }
     Result<RenderRequest, AudioError> started = context.startRendering();
     RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the start was refused"; } };
@@ -494,9 +494,9 @@ fn string sendsItsFrame() {
     OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
     Optional<ConstantSourceNode> rc = constantIn(context: context, offset: 1);
     ConstantSourceNode c = match (give rc) { case Some(value: n): give n; case None: { return "the constant was refused"; } };
-    string why = takes(r: c.start(startTime: 1000.0 / 48000.0), what: "the start at frame 1,000");
+    string why = takes(r: c.start(when: 1000.0 / 48000.0), what: "the start at frame 1,000");
     if (!why.isEmpty()) { return why; }
-    why = takes(r: c.stop(stopTime: 1500.0 / 48000.0), what: "the stop at frame 1,500");
+    why = takes(r: c.stop(when: 1500.0 / 48000.0), what: "the stop at frame 1,500");
     if (!why.isEmpty()) { return why; }
     why = flushSends(context: context, want: 3);
     if (!why.isEmpty()) { return why; }

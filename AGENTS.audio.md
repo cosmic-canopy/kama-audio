@@ -137,7 +137,7 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
     - the engine's render: every node's block summed into the nodes it feeds, the destination's into the output, one
       channel up-mixed by the speaker rules, a silent flag per slot; `OfflineAudioContextOptions.channelCapacity`;
       eighteen parts;
-    - `audio::ConstantSourceNode` and `ConstantSourceOptions` (`src/constant.kama`), `start(startTime:)`, a `Start`
+    - `audio::ConstantSourceNode` and `ConstantSourceOptions` (`src/constant.kama`), `start(when:)`, a `Start`
       command carrying its frame, late starts counted, and a started source kept while it can sound;
       `AudioError::Range`;
     - 13 `constant` cases (`tests/src/constant_tests.kama`), each seen red against a stub first, or, for the last three,
@@ -147,7 +147,7 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
 
   - on 2026-11-19, **a source's stop and its end** (decisions 4, 9, 32 and 39; SPEC.md § The render and the first
     source):
-    - `ConstantSourceNode.stop(stopTime:)` and `ended()`; a `Stop` command carrying its frame; `Event::Ended` on the
+    - `ConstantSourceNode.stop(when:)` and `ended()`; a `Stop` command carrying its frame; `Event::Ended` on the
       way back, kept in the row's source state; a released source freed once it ends; the way back at two reports a
       row;
     - 8 `stop` cases (`tests/src/stop_tests.kama`), each seen red against a stub first, or, for the last two, against
@@ -322,10 +322,9 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
     nodes the audio side holds, the destination not among them.
 - **Settled while building the render and the first source, reported to the owner to object to** (each within
   decisions 3, 4, 32, 38 and 39, on Web Audio's text):
-  - **`start(startTime:)`, where decision 3 wrote `start(when:)`:** kama reserves `when`, as it does `out` and `in`
-    (KAMA_GAPS.md KAUD-11, with its ask), so the time takes the name Web Audio gives its other times
-    (`setValueAtTime(value, startTime)`, `suspend(suspendTime)`); `stop` will take `stopTime:`. MDN's page still
-    describes it, under another label;
+  - **`start(when:)`, as decision 3 wrote it,** since 2026-11-24. From 2026-11-19 it was `start(startTime:)`, and
+    `stop` `stop(stopTime:)`, the name Web Audio gives its other times, since kama reserved `when` (KAMA_GAPS.md
+    KAUD-11); 0.9.1015 lets `when` name a parameter (KR-430), and both took Web Audio's name on the pin, 0.9.1027;
   - **a time Web Audio refuses is the new `AudioError::Range`,** for its `RangeError`, negative; NaN and infinity,
     which Web Audio's IDL refuses as a `TypeError`, are folded into it, as is a time past 2^51 frames;
   - **the option is `channelCapacity`, 2 by default, 1 to 32 or `NotSupported`,** and a context uses its
@@ -342,7 +341,7 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
     statistics make it public;
   - **the program side keeps a byte a row for its source's state,** the eighteenth part, so a second start is refused at
     the call; it is cleared when the row is taken;
-  - **`stop(stopTime:)`, by the same rule as the start,** and **Web Audio's `ended` event is polled:** `ended()` on the
+  - **`stop(when:)`, as the start,** and **Web Audio's `ended` event is polled:** `ended()` on the
     source, true once an `update()` has read the end on the way back, as what kama cannot await is polled (decision
     37's reasoning). A stop after the end changes nothing, as in Web Audio;
   - **a source ends in the quantum that renders up to its stop,** reported then, and its freeing, if released, comes in
@@ -494,7 +493,7 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
        - pull kyoten, fast-forward `../kama-window`, and run both gates on the pin (0.9.1027, rebuilt here when the
          readying found it bumped);
        - rename `start(startTime:)` and `stop(stopTime:)` to Web Audio's `when:` (KAUD-11 retired), test-first, as a
-         commit of its own, with SPEC.md and kyoten's `audio.md` line of 2026-11-19 following.
+         commit of its own, with SPEC.md and kyoten's `audio.md` line of 2026-11-19 following (done, 2026-11-24).
     1. **`AudioBuffer.make(options:)`** (44): its samples drawn through the `AudioMemory` its options carry,
        `copyToChannel`, and a writable read of a channel that copies a buffer a source holds (45).
     2. **`AudioBufferSourceNode`:**
@@ -571,8 +570,8 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
     std's collections answer no room (`tryReserve`, `tryWithAllocator`), a generic function's instance is an `fnptr`,
     `try new` drops a temporary built in its arguments, and `when` names a parameter. KAUD-2 reproduces, and two of
     KAUD-5's three causes stand: one build makes one artifact, and KR-327's shared-memory flag is still open.
-  - **So `start(startTime:)` and `stop(stopTime:)` take Web Audio's `when:`,** as decision 3 wrote them, at the buffer
-    player's session's start (Next, step 0).
+  - **So `start` and `stop` take Web Audio's `when:`** since 2026-11-24, as decision 3 wrote them, and both manifests
+    need 0.9.1015.
   - The pin moves at the owner's word.
 - **What area 4 taught, which the build rows need:**
   - **A wasm release is `-O3` since KR-332** (KAMA_GAPS.md KAUD-6, measured on the pin, 2026-11-17, under node):

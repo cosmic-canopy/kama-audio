@@ -6,7 +6,7 @@
   "repository": "https://github.com/cosmic-canopy/kama-audio",
   "keywords": ["audio", "sound", "web-audio", "mixing", "dsp"],
   "kind": "library",
-  "kama": ">=0.9.938",
+  "kama": ">=0.9.1015",
   "publish": {
     "exclude": [
       ".claude/", "AGENTS.md", "AGENTS.package.md", "AGENTS.audio.md", "CLAUDE.md", "KAMA_GAPS.md", "RESEARCH.md", "tools/"

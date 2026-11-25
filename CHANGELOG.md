@@ -5,6 +5,10 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- `ConstantSourceNode.start(when:)` and `stop(when:)`, Web Audio's names, where they were `start(startTime:)` and
+  `stop(stopTime:)` while kama reserved `when` (KAMA_GAPS.md KAUD-11, fixed in kama 0.9.1015). The package and its
+  tests need kama 0.9.1015 (2026-11-24).
+
 - `audio::AudioParam`, Web Audio's, as `GainNode.gain()` and `ConstantSourceNode.offset()`: `value()`,
   `setValue(value:)`, `setValueAtTime`, `linearRampToValueAtTime`, `exponentialRampToValueAtTime`, `setTargetAtTime`,
   `cancelScheduledValues` and `cancelAndHoldAtTime`, computed at every frame (a-rate). A gain multiplies its input by its

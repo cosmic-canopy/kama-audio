@@ -362,14 +362,14 @@ type resource ContextState {
         return taken;
     }
 
-    // Starts the source in row `node` at `startTime`, in seconds (Web Audio's `start(when)`): the time's frame by decision
+    // Starts the source in row `node` at `when`, in seconds (Web Audio's `start(when)`): the time's frame by decision
     // 3's rule, sent in its command (decision 32). `InvalidState` when it has started already, `Range` for a time
     // negative, not finite or past 2^51 frames, `TooManyCommands` with the backlog full, in Web Audio's order, and a
     // refusal changes nothing.
-    public fn Result<Unit, AudioError> startSource(int64 node, float64 startTime) {
+    public fn Result<Unit, AudioError> startSource(int64 node, float64 when) {
         int64 slot = slotOf(id: node);
         if ((this.sources[slot] & STARTED) != 0) { return Result::Err(error: AudioError::InvalidState); }
-        Optional<int64> at = frameAt(time: startTime, sampleRate: this.rate);
+        Optional<int64> at = frameAt(time: when, sampleRate: this.rate);
         int64 frame = match (at) {
             case Some(value: f): f;
             case None: { return Result::Err(error: AudioError::Range); }
@@ -380,13 +380,13 @@ type resource ContextState {
         return Result::Ok(value: Unit::Unit);
     }
 
-    // Stops the source in row `node` at `stopTime`, in seconds (Web Audio's `stop(when)`): the time's frame by decision
+    // Stops the source in row `node` at `when`, in seconds (Web Audio's `stop(when)`): the time's frame by decision
     // 3's rule, sent in its command (decision 32); a later stop replaces an earlier one while the source plays.
     // `InvalidState` before its start, `Range` for a time negative, not finite or past 2^51 frames, `TooManyCommands`
     // with the backlog full, in Web Audio's order, and a refusal changes nothing.
-    public fn Result<Unit, AudioError> stopSource(int64 node, float64 stopTime) {
+    public fn Result<Unit, AudioError> stopSource(int64 node, float64 when) {
         if ((this.sources[slotOf(id: node)] & STARTED) == 0) { return Result::Err(error: AudioError::InvalidState); }
-        Optional<int64> at = frameAt(time: stopTime, sampleRate: this.rate);
+        Optional<int64> at = frameAt(time: when, sampleRate: this.rate);
         int64 frame = match (at) {
             case Some(value: f): f;
             case None: { return Result::Err(error: AudioError::Range); }
@@ -797,13 +797,13 @@ type resource NodeHold implements Copyable<This>(bare: give) {
     // The node's context and id, as `AudioNode.linkFor` answers them.
     public unsafe const fn NodeLink link() { return NodeLink.make(state: this.state.where(), id: this.row); }
 
-    // Stops this source at `stopTime` (`ContextState.stopSource`), and whether it has ended.
-    public fn Result<Unit, AudioError> stop(float64 stopTime) { return this.state.stopSource(node: this.row, stopTime: stopTime); }
+    // Stops this source at `when` (`ContextState.stopSource`), and whether it has ended.
+    public fn Result<Unit, AudioError> stop(float64 when) { return this.state.stopSource(node: this.row, when: when); }
 
     public const fn bool ended() { return this.state.sourceEnded(node: this.row); }
 
-    // Starts this source at `startTime` (`ContextState.startSource`).
-    public fn Result<Unit, AudioError> start(float64 startTime) { return this.state.startSource(node: this.row, startTime: startTime); }
+    // Starts this source at `when` (`ContextState.startSource`).
+    public fn Result<Unit, AudioError> start(float64 when) { return this.state.startSource(node: this.row, when: when); }
 
     // Connects this node's output to `destination`'s input (`AudioNode.connect`, `ContextState.connectFrom`).
     public unsafe fn Result<Unit, AudioError> connect(AudioNode destination) {

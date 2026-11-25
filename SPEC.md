@@ -715,8 +715,7 @@ Audio's `AudioDestinationNode`, its `destination` attribute, and its rendering a
   make (§ Parameters). It connects as every node does.
 - **Its output is one channel of its offset's value at each frame, from its start's frame;** before it, and never
   started, silence.
-- **`start(startTime:)` is Web Audio's `start(when)`:** kama reserves `when` (KAMA_GAPS.md KAUD-11), so the time takes
-  the name Web Audio gives its other times. It is seconds on the context's clock, made a frame once by decision 3's rule
+- **`start(when:)` is Web Audio's `start(when)`:** seconds on the context's clock, made a frame once by decision 3's rule
   (`frameAt`) and sent in a `Start` command (decision 32), and the source keeps it: its output begins at that frame,
   inside a quantum or at its edge, and a time between two frames' times lands on the later. A start already past when
   its command lands begins at once, at the quantum it lands in, and the audio side counts it late (decision 32).
@@ -724,11 +723,11 @@ Audio's `AudioDestinationNode`, its `destination` attribute, and its rendering a
   infinite or past 2^51 frames is the new `AudioError::Range`, Web Audio's `RangeError`; a full backlog is
   `TooManyCommands`. The program side keeps whether a row's source has started, a byte a row, cleared when the row is
   taken.
-- **`stop(stopTime:)` is Web Audio's `stop(when)`,** under the same name rule: a `Stop` command carries its frame, and
-  the source renders from its start's frame up to its stop's. A stop at or before the start renders nothing, and a
-  later stop replaces an earlier one while the source plays. Its refusals, in Web Audio's order, change nothing: before
-  a start, `InvalidState`; a bad time, `Range`; a full backlog, `TooManyCommands`. A stop already past when it lands
-  stops the source at the quantum it lands in, counted late.
+- **`stop(when:)` is Web Audio's `stop(when)`:** a `Stop` command carries its frame, and the source renders from its
+  start's frame up to its stop's. A stop at or before the start renders nothing, and a later stop replaces an earlier
+  one while the source plays. Its refusals, in Web Audio's order, change nothing: before a start, `InvalidState`; a
+  bad time, `Range`; a full backlog, `TooManyCommands`. A stop already past when it lands stops the source at the
+  quantum it lands in, counted late.
 - **Its end is Web Audio's `ended` event, polled:** in the quantum that renders up to its stop, the source reports
   `Event::Ended` on the way back (decision 9), and `ended()` answers true once an `update()` has read it, kept in its
   row's source state. A source with no stop never ends.

@@ -52,7 +52,7 @@ fn Optional<ConstantSourceNode> playing(ref OfflineAudioContext context, float32
     AudioDestinationNode d = context.destination();
     Result<Unit, AudioError> linked = c.connect(destination: d);
     bool connected = match (linked) { case Ok(value: u): true; case Err(error: e): false; };
-    Result<Unit, AudioError> begun = c.start(startTime: 0.0);
+    Result<Unit, AudioError> begun = c.start(when: 0.0);
     bool started = match (begun) { case Ok(value: u): true; case Err(error: e): false; };
     if (!connected || !started) { return Optional::None; }
     return Optional::Some(value: give c);
@@ -140,7 +140,7 @@ unsafe fn string gainMultiplies() {
     if (!why.isEmpty()) { return why; }
     why = takes(r: g.connect(destination: d), what: "the gain's connect");
     if (!why.isEmpty()) { return why; }
-    why = takes(r: c.start(startTime: 0.0), what: "the start");
+    why = takes(r: c.start(when: 0.0), what: "the start");
     if (!why.isEmpty()) { return why; }
     AudioParam gp = g.gain();
     why = takes(r: gp.setValueAtTime(value: 0.25, startTime: timeOf(frame: 1000)), what: "0.25 at frame 1,000");
@@ -411,7 +411,7 @@ fn string bothFull() {
     AudioParam op = c.offset();
     string why = takes(r: op.setValueAtTime(value: 2, startTime: timeOf(frame: 100)), what: "2 at frame 100");
     if (!why.isEmpty()) { return why; }
-    why = takes(r: c.start(startTime: 0.0), what: "the start");
+    why = takes(r: c.start(when: 0.0), what: "the start");
     if (!why.isEmpty()) { return why; }
     return refuses(r: op.setValueAtTime(value: 3, startTime: timeOf(frame: 200)), want: "TooManyCommands",
                    what: "a set with the backlog and the pool full");

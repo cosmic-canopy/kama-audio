@@ -1,8 +1,7 @@
 // stop: a source's stop and its end (AUD-29; AGENTS.audio.md decisions 3, 4, 9, 32 and 39; Web Audio's
 // `AudioScheduledSourceNode.stop(when)` and its `ended` event).
-// - `stop(stopTime:)` is Web Audio's `stop(when)`, under the name of its other times (KAMA_GAPS.md KAUD-11). The source
-//   renders from its start's frame up to its stop's; a stop at or before the start renders nothing. A later stop
-//   replaces an earlier one while the source plays.
+// - `stop(when:)` is Web Audio's `stop(when)`. The source renders from its start's frame up to its stop's; a stop at or
+//   before the start renders nothing. A later stop replaces an earlier one while the source plays.
 // - Its refusals change nothing: before a start, `InvalidState`; a time negative, not finite or past 2^51 frames,
 //   `Range`; a full backlog, `TooManyCommands`.
 // - A stop already past when its command lands stops at the quantum it lands in, counted late.
@@ -36,19 +35,19 @@ unsafe fn string stopsAtItsFrame() {
     if (!why.isEmpty()) { return why; }
     why = takes(r: c3.connect(destination: d), what: "3 to the destination");
     if (!why.isEmpty()) { return why; }
-    why = takes(r: c1.start(startTime: 100.0 / 48000.0), what: "1's start at frame 100");
+    why = takes(r: c1.start(when: 100.0 / 48000.0), what: "1's start at frame 100");
     if (!why.isEmpty()) { return why; }
-    why = takes(r: c1.stop(stopTime: 1000.0 / 48000.0), what: "1's stop at frame 1,000");
+    why = takes(r: c1.stop(when: 1000.0 / 48000.0), what: "1's stop at frame 1,000");
     if (!why.isEmpty()) { return why; }
-    why = takes(r: c2.start(startTime: 600.0 / 48000.0), what: "2's start at frame 600");
+    why = takes(r: c2.start(when: 600.0 / 48000.0), what: "2's start at frame 600");
     if (!why.isEmpty()) { return why; }
-    why = takes(r: c2.stop(stopTime: 600.0 / 48000.0), what: "2's stop at its start");
+    why = takes(r: c2.stop(when: 600.0 / 48000.0), what: "2's stop at its start");
     if (!why.isEmpty()) { return why; }
-    why = takes(r: c3.start(startTime: 0), what: "3's start");
+    why = takes(r: c3.start(when: 0), what: "3's start");
     if (!why.isEmpty()) { return why; }
-    why = takes(r: c3.stop(stopTime: 500.0 / 48000.0), what: "3's first stop, at frame 500");
+    why = takes(r: c3.stop(when: 500.0 / 48000.0), what: "3's first stop, at frame 500");
     if (!why.isEmpty()) { return why; }
-    why = takes(r: c3.stop(stopTime: 800.0 / 48000.0), what: "3's second stop, at frame 800");
+    why = takes(r: c3.stop(when: 800.0 / 48000.0), what: "3's second stop, at frame 800");
     if (!why.isEmpty()) { return why; }
     Optional<AudioBuffer> rb = rendered(context: context);
     AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
@@ -74,23 +73,23 @@ unsafe fn string stopRefusals() {
     Optional<ConstantSourceNode> r1 = constantIn(context: context, offset: 1);
     ConstantSourceNode c1 = match (give r1) { case Some(value: n): give n; case None: { return "the constant was refused"; } };
     AudioDestinationNode d = context.destination();
-    string why = refuses(r: c1.stop(stopTime: 0), want: "InvalidState", what: "a stop before the start");
+    string why = refuses(r: c1.stop(when: 0), want: "InvalidState", what: "a stop before the start");
     if (!why.isEmpty()) { return why; }
-    why = refuses(r: c1.stop(stopTime: -1), want: "InvalidState", what: "a stop at -1 s before the start");
+    why = refuses(r: c1.stop(when: -1), want: "InvalidState", what: "a stop at -1 s before the start");
     if (!why.isEmpty()) { return why; }
     why = takes(r: c1.connect(destination: d), what: "the connect");
     if (!why.isEmpty()) { return why; }
-    why = takes(r: c1.start(startTime: 0), what: "the start");
+    why = takes(r: c1.start(when: 0), what: "the start");
     if (!why.isEmpty()) { return why; }
-    why = refuses(r: c1.stop(stopTime: 0), want: "TooManyCommands", what: "a stop with the backlog full");
+    why = refuses(r: c1.stop(when: 0), want: "TooManyCommands", what: "a stop with the backlog full");
     if (!why.isEmpty()) { return why; }
     context.update();
-    why = refuses(r: c1.stop(stopTime: -1), want: "Range", what: "a stop at -1 s");
+    why = refuses(r: c1.stop(when: -1), want: "Range", what: "a stop at -1 s");
     if (!why.isEmpty()) { return why; }
     float64 zero = 0;
-    why = refuses(r: c1.stop(stopTime: zero / zero), want: "Range", what: "a stop at NaN");
+    why = refuses(r: c1.stop(when: zero / zero), want: "Range", what: "a stop at NaN");
     if (!why.isEmpty()) { return why; }
-    why = refuses(r: c1.stop(stopTime: 1.0 / zero), want: "Range", what: "a stop at infinity");
+    why = refuses(r: c1.stop(when: 1.0 / zero), want: "Range", what: "a stop at infinity");
     if (!why.isEmpty()) { return why; }
     Optional<AudioBuffer> rb = rendered(context: context);
     AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
@@ -109,12 +108,12 @@ unsafe fn string lateStop() {
     AudioDestinationNode d = context.destination();
     string why = takes(r: c1.connect(destination: d), what: "the connect");
     if (!why.isEmpty()) { return why; }
-    why = takes(r: c1.start(startTime: 0), what: "the start");
+    why = takes(r: c1.start(when: 0), what: "the start");
     if (!why.isEmpty()) { return why; }
     Result<RenderRequest, AudioError> started = context.startRendering();
     RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the start was refused"; } };
     context.update();
-    why = takes(r: c1.stop(stopTime: 100.0 / 48000.0), what: "a stop at frame 100, already rendered");
+    why = takes(r: c1.stop(when: 100.0 / 48000.0), what: "a stop at frame 100, already rendered");
     if (!why.isEmpty()) { return why; }
     context.update();
     int64 late = lateIn(context: context);
@@ -143,17 +142,17 @@ unsafe fn string endedOnceRead() {
     ConstantSourceNode c1 = match (give r1) { case Some(value: n): give n; case None: { return "the first constant was refused"; } };
     Optional<ConstantSourceNode> r2 = constantIn(context: context, offset: 1);
     ConstantSourceNode c2 = match (give r2) { case Some(value: n): give n; case None: { return "the second constant was refused"; } };
-    string why = takes(r: c1.start(startTime: 0), what: "1's start");
+    string why = takes(r: c1.start(when: 0), what: "1's start");
     if (!why.isEmpty()) { return why; }
-    why = takes(r: c1.stop(stopTime: 300.0 / 48000.0), what: "1's stop at frame 300");
+    why = takes(r: c1.stop(when: 300.0 / 48000.0), what: "1's stop at frame 300");
     if (!why.isEmpty()) { return why; }
-    why = takes(r: c2.start(startTime: 0), what: "2's start");
+    why = takes(r: c2.start(when: 0), what: "2's start");
     if (!why.isEmpty()) { return why; }
     Optional<ConstantSourceNode> r3 = constantIn(context: context, offset: 1);
     ConstantSourceNode c3 = match (give r3) { case Some(value: n): give n; case None: { return "the third constant was refused"; } };
-    why = takes(r: c3.start(startTime: 0), what: "3's start");
+    why = takes(r: c3.start(when: 0), what: "3's start");
     if (!why.isEmpty()) { return why; }
-    why = takes(r: c3.stop(stopTime: 512.0 / 48000.0), what: "3's stop at frame 512, a quantum's edge");
+    why = takes(r: c3.stop(when: 512.0 / 48000.0), what: "3's stop at frame 512, a quantum's edge");
     if (!why.isEmpty()) { return why; }
     if (c1.ended()) { return "a source had ended before the render"; }
     Result<RenderRequest, AudioError> started = context.startRendering();
@@ -177,18 +176,18 @@ unsafe fn string keptUntilItEnds() {
     OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return "the context was refused"; } };
     Optional<ConstantSourceNode> r2 = constantIn(context: context, offset: 1);
     ConstantSourceNode held = match (give r2) { case Some(value: n): give n; case None: { return "the held constant was refused"; } };
-    string why = takes(r: held.start(startTime: 0), what: "the held one's start");
+    string why = takes(r: held.start(when: 0), what: "the held one's start");
     if (!why.isEmpty()) { return why; }
-    why = takes(r: held.stop(stopTime: 200.0 / 48000.0), what: "the held one's stop");
+    why = takes(r: held.stop(when: 200.0 / 48000.0), what: "the held one's stop");
     if (!why.isEmpty()) { return why; }
     Result<RenderRequest, AudioError> started = context.startRendering();
     RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the start was refused"; } };
     {
         Optional<ConstantSourceNode> r1 = constantIn(context: context, offset: 1);
         ConstantSourceNode c1 = match (give r1) { case Some(value: n): give n; case None: { return "the constant was refused"; } };
-        why = takes(r: c1.start(startTime: 0), what: "the start");
+        why = takes(r: c1.start(when: 0), what: "the start");
         if (!why.isEmpty()) { return why; }
-        why = takes(r: c1.stop(stopTime: 500.0 / 48000.0), what: "the stop at frame 500");
+        why = takes(r: c1.stop(when: 500.0 / 48000.0), what: "the stop at frame 500");
         if (!why.isEmpty()) { return why; }
     }
     context.update();
@@ -217,10 +216,10 @@ unsafe fn string twoReportsARow() {
         while (k < 4) {
             Optional<ConstantSourceNode> rc = constantIn(context: context, offset: 1);
             ConstantSourceNode c = match (give rc) { case Some(value: n): give n; case None: { return "constant ${k} was refused"; } };
-            string why = takes(r: c.start(startTime: 0), what: "a start");
+            string why = takes(r: c.start(when: 0), what: "a start");
             if (!why.isEmpty()) { return why; }
             float64 at = cast<float64>(256 * (k + 1)) / 48000.0;
-            why = takes(r: c.stop(stopTime: at), what: "a stop");
+            why = takes(r: c.stop(when: at), what: "a stop");
             if (!why.isEmpty()) { return why; }
             k = k + 1;
         }
@@ -248,15 +247,15 @@ unsafe fn string stopAfterEnd() {
     ConstantSourceNode c1 = match (give r1) { case Some(value: n): give n; case None: { return "the constant was refused"; } };
     string why = takes(r: c1.connect(destination: d), what: "the connect");
     if (!why.isEmpty()) { return why; }
-    why = takes(r: c1.start(startTime: 0), what: "the start");
+    why = takes(r: c1.start(when: 0), what: "the start");
     if (!why.isEmpty()) { return why; }
-    why = takes(r: c1.stop(stopTime: 200.0 / 48000.0), what: "the stop at frame 200");
+    why = takes(r: c1.stop(when: 200.0 / 48000.0), what: "the stop at frame 200");
     if (!why.isEmpty()) { return why; }
     Result<RenderRequest, AudioError> started = context.startRendering();
     RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the start was refused"; } };
     context.update();
     if (!c1.ended()) { return "the source had not ended by frame 256"; }
-    why = takes(r: c1.stop(stopTime: 600.0 / 48000.0), what: "a stop after the end");
+    why = takes(r: c1.stop(when: 600.0 / 48000.0), what: "a stop after the end");
     if (!why.isEmpty()) { return why; }
     context.update();
     context.update();
@@ -283,16 +282,16 @@ unsafe fn string endReportedOnce() {
     OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return "the context was refused"; } };
     Optional<ConstantSourceNode> r1 = constantIn(context: context, offset: 1);
     ConstantSourceNode held = match (give r1) { case Some(value: n): give n; case None: { return "the held constant was refused"; } };
-    string why = takes(r: held.start(startTime: 0), what: "the held one's start");
+    string why = takes(r: held.start(when: 0), what: "the held one's start");
     if (!why.isEmpty()) { return why; }
-    why = takes(r: held.stop(stopTime: 64.0 / 48000.0), what: "the held one's stop at frame 64");
+    why = takes(r: held.stop(when: 64.0 / 48000.0), what: "the held one's stop at frame 64");
     if (!why.isEmpty()) { return why; }
     {
         Optional<ConstantSourceNode> r2 = constantIn(context: context, offset: 1);
         ConstantSourceNode c2 = match (give r2) { case Some(value: n): give n; case None: { return "the released constant was refused"; } };
-        why = takes(r: c2.start(startTime: 0), what: "the released one's start");
+        why = takes(r: c2.start(when: 0), what: "the released one's start");
         if (!why.isEmpty()) { return why; }
-        why = takes(r: c2.stop(stopTime: 2000.0 / 48000.0), what: "the released one's stop at frame 2,000");
+        why = takes(r: c2.stop(when: 2000.0 / 48000.0), what: "the released one's stop at frame 2,000");
         if (!why.isEmpty()) { return why; }
     }
     Result<RenderRequest, AudioError> started = context.startRendering();

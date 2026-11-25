@@ -246,6 +246,11 @@ unsafe fn string copiesWhatFits() {
             why = match (head) { case Ok(value: u): ""; case Err(error: e): "a copy into channel 0's first 8 frames was refused"; };
         }
         if (why.isEmpty()) {
+            // Nine frames of room for eight: the ninth, frame 299, is left as it was.
+            Result<Unit, AudioError> roomy = b.copyToChannel(source: v, channelNumber: 0, bufferOffset: 291);
+            why = match (roomy) { case Ok(value: u): ""; case Err(error: e): "a copy with a frame to spare was refused"; };
+        }
+        if (why.isEmpty()) {
             Result<Unit, AudioError> end = b.copyToChannel(source: v, channelNumber: 0, bufferOffset: 300);
             why = match (end) { case Ok(value: u): ""; case Err(error: e): "a copy at the end was refused"; };
         }
@@ -271,11 +276,14 @@ unsafe fn string copiesWhatFits() {
         f = f + 1;
     }
     float32 after = sampleOf(b: b, channel: 0, frame: 8);
+    float32 spared = sampleOf(b: b, channel: 0, frame: 298);
+    if (spared != 8) { return "a copy with a frame to spare wrote ${spared} at frame 298 where its last, 8, was due"; }
     float32 last = sampleOf(b: b, channel: 0, frame: 299);
     if (after != 0) { return "channel 0's frame 8, after the copy, held ${after}"; }
-    if (last != 0) { return "channel 0's frame 299 held ${last} after copies at and past the end"; }
-    float32 left = sampleOf(b: b, channel: 0, frame: 297);
-    return left == 0 ? "" : "channel 0's frame 297 held ${left} after a copy into channel 1";
+    if (last != 0) { return "channel 0's frame 299 held ${last} after a copy that left it, and copies at and past the end"; }
+    // Channel 0's frame 299, which the copy with a frame to spare left, is where a copy into channel 1's last frames
+    // would have written into channel 0: still 0 above.
+    return "";
 }
 
 // A channel the buffer does not have, or an offset below 0, is IndexSize, and writes nothing.

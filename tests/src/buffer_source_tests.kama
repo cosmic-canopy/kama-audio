@@ -506,10 +506,13 @@ unsafe fn string bufferCapacity() {
     OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 128, sampleRate: 48000);
     isize declared = o.bufferCapacity;
     if (declared != 1024) { return "the options declared ${declared} buffers where 1,024 were due"; }
-    int64 none = bytesFor(buffers: 0);
+    OfflineAudioContextOptions o0 = OfflineAudioContextOptions.make(length: 128, sampleRate: 48000);
+    o0.bufferCapacity = 0;
+    Result<OfflineAudioContext, AudioError> refused = OfflineAudioContext.make(options: o0);
+    string answered = match (refused) { case Ok(value: c): "made"; case Err(error: e): named(e: e); };
+    if (answered != "NotSupported") { return "a context of no buffers answered ${answered} where NotSupported was due"; }
     int64 four = bytesFor(buffers: 4);
     int64 five = bytesFor(buffers: 5);
-    if (none != -1) { return "a context of no buffers was made"; }
     if (four < 0 || five < 0) { return "a context of 4 or 5 buffers was refused"; }
     int64 each = five - four;
     int64 pointer = cast<int64>(sizeof(UnsafePtr<uint8>));
@@ -1071,6 +1074,19 @@ unsafe fn string heldStill(ref AudioBuffer o, bool ended) {
     return ended ? "a source at a rate of 0 ended" : "";
 }
 
+unsafe fn string backwardsForItsDuration(ref AudioBuffer o, bool ended) {
+    string why = steps(b: o, from: 0, to: 20, first: 51, by: -1);
+    if (why.isEmpty()) { why = silent(b: o, from: 20, to: 300); }
+    if (!why.isEmpty()) { return why; }
+    return ended ? "" : "a source playing backwards had not ended after its duration";
+}
+
+unsafe fn string clampedBackwards(ref AudioBuffer o, bool ended) {
+    string why = steps(b: o, from: 0, to: 5, first: 5000, by: -1024);
+    if (why.isEmpty()) { why = silent(b: o, from: 5, to: 100); }
+    return why;
+}
+
 unsafe fn void bufferSourceTests(ref Tally t) {
     t.verdict(name: "buffer source: the options take Web Audio's defaults", why: defaults());
     t.verdict(name: "buffer source: a make sends its parameters' values, and the source has no input and one output",
@@ -1169,6 +1185,12 @@ unsafe fn void bufferSourceTests(ref Tally t) {
     t.verdict(name: "buffer source: a rate past 1,024 is clamped to it, as Chromium's and WebKit's are",
               why: pitched(frames: 5000, rate: 48000, length: 100, options: rated(playbackRate: 2000, detune: 0), when: 0,
                            offset: 0, duration: -1, check: clamped));
+    t.verdict(name: "buffer source: going backwards, a duration counts what it plays too",
+              why: pitched(frames: 300, rate: 48000, length: 300, options: rated(playbackRate: -1, detune: 0), when: 0,
+                           offset: 50, duration: 20, check: backwardsForItsDuration));
+    t.verdict(name: "buffer source: a rate past -1,024 is clamped to it",
+              why: pitched(frames: 5000, rate: 48000, length: 100, options: rated(playbackRate: -2000, detune: 0), when: 0,
+                           offset: 4999, duration: -1, check: clampedBackwards));
     t.verdict(name: "buffer source: a rate that is not a number holds its frame, as a rate of 0 does",
               why: pitched(frames: 300, rate: 48000, length: 300, options: rated(playbackRate: 0, detune: 2000000), when: 0,
                            offset: 0, duration: -1, check: heldStill));

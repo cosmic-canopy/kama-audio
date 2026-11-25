@@ -206,8 +206,12 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
   - on 2026-11-24, **the guarded write window** (decision 48; SPEC.md § `audio::AudioBuffer`): `channelsMut()`, the
     package's `@viewable` contract `SamplesWritable` and its guard `ChannelsMut`, `opened()`, `writing()`, and a start or
     a set refused while a window is open. 3 `buffer source` cases, each seen red against a stub first.
+  - on 2026-11-24, **the loop** (decision 47's seams; SPEC.md § The buffer player): `loop`, `loopStart` and `loopEnd`
+    and their setters, the rows' loop attributes (the thirty-third part), a `Loop` command, Web Audio's actual loop
+    points, the seam spliced at `loopEnd`, and a playhead past `loopEnd` entering at `loopStart`. 8 `buffer source`
+    cases, each seen red against a stub first; the `nodes` cases re-counted to thirty-three parts, a row to 1,477 bytes.
 
-  208 cases, green on every leg: native debug and release, wasm debug and release.
+  216 cases, green on every leg: native debug and release, wasm debug and release.
 - **Settled while building the program's buffers, reported to the owner to object to** (each within decision 44, on
   Web Audio's text):
   - **`AudioBufferOptions.make(length:, sampleRate:)`,** Web Audio's two required members, its `numberOfChannels` a
@@ -272,6 +276,17 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
     before `Range`;
   - **a window counts itself on the buffer's box,** so a window through one handle refuses a start through every other,
     and two windows at once are counted apart.
+- **Settled while building the loop, reported to the owner to object to** (on Web Audio's text, its prose where its
+  pseudocode differs, and Chromium's where it leaves the choice):
+  - **the loop attributes are setters,** `setLoop(loop:)`, `setLoopStart(loopStart:)` and `setLoopEnd(loopEnd:)`,
+    each answering `Range` for a time not finite and `TooManyCommands` with no room while it plays; the make refuses a
+    point not finite before it takes a row;
+  - **a start sends a `Loop` only when it loops,** so a start that does not costs nothing more;
+  - **a playhead at or past `loopEnd` enters the loop at `loopStart` exactly,** a start past it and a `loopEnd` moved
+    before it alike, as Chromium's read index does, where Web Audio's prose says playback begins at `loopEnd`: with the
+    seam spliced there, `loopStart`'s frame is the one after it;
+  - **a negative `loopStart` loops the whole buffer,** Web Audio's pseudocode's condition, where its prose says looping
+    begins at 0: no case holds it yet, and Chromium's source is the one to read before one does.
 - **Settled while building the table, reported to the owner to object to** (each within decisions 34 and 35):
   - the name `SlotTable`, and its calls: `take()`, `countUp(id:)`, `countDown(id:)`, `nextRelease()`, `free(id:)`,
     `countOf(id:)`, `length()`, `capacity()`, `retired()`;

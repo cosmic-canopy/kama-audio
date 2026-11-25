@@ -5,6 +5,9 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- `AudioBufferSourceNode`'s loop: `loop()`, `loopStart()`, `loopEnd()` and their setters, Web Audio's attributes,
+  the seam spliced at `loopEnd`, Web Audio's actual loop points, and a start past `loopEnd` entering at `loopStart`. A
+  context draws thirty-three parts (2026-11-24).
 - `AudioBuffer.channelsMut()`, Web Audio's `getChannelData` for writing as a guarded window (decision 48):
   `borrow b.channelsMut() as w { borrow w.viewMut() as v { … } }` writes every channel in place, copying first when a
   playing source holds the samples; while it is open, a start or a set of the buffer is `InvalidState`. And

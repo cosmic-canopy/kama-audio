@@ -113,13 +113,16 @@ type value BufferView {
 
 // A buffer source's playback, at its slot: the buffer it plays (0 for none yet), its start's offset and duration in
 // seconds (a duration below 0 for none), and, once its buffer is known, its playhead and the frames of its duration left,
-// in the buffer's frames.
+// in the buffer's frames; and its loop, Web Audio's attributes in seconds.
 type value Player {
     public int64 buffer = 0;
     public float64 offset = 0;
     public float64 duration = -1;
     public float64 position = 0;
     public float64 remaining = -1;
+    public bool loop = false;
+    public float64 loopStart = 0;
+    public float64 loopEnd = 0;
 
     public ctor make() {
         this.buffer = 0;
@@ -127,6 +130,9 @@ type value Player {
         this.duration = -1;
         this.position = 0;
         this.remaining = -1;
+        this.loop = false;
+        this.loopStart = 0;
+        this.loopEnd = 0;
     }
 }
 
@@ -434,11 +440,31 @@ type resource Engine {
             while (i < QUANTUM) { this.blocks[at + i] = 0; i = i + 1; }
             ch = ch + 1;
         }
+        // The loop's frames (Web Audio's actualLoopStart and actualLoopEnd): its points when they make a loop, the
+        // end at most the buffer's, and otherwise the whole buffer; a start past the buffer's end loops it whole.
+        float64 frames = cast<float64>(v.frames);
+        float64 loopStart = 0;
+        float64 loopEnd = frames;
+        if (p.loop) {
+            float64 s = positionAt(time: p.loopStart, rate: v.rate);
+            float64 e = positionAt(time: p.loopEnd, rate: v.rate);
+            if (s >= 0 && e > 0 && s < e) {
+                loopStart = s;
+                loopEnd = e < frames ? e : frames;
+            }
+            if (loopStart >= loopEnd) {
+                loopStart = 0;
+                loopEnd = frames;
+            }
+        }
         bool done = false;
         int64 i = from;
         while (i < to && !done) {
+            // A playhead at or past the loop's end enters it at its start: a start past loopEnd, or a loopEnd moved
+            // before it, as Chromium's read index does.
+            if (p.loop && p.position >= loopEnd) { p.position = loopStart; }
             int64 k = cast<int64>(p.position);
-            if (k >= v.frames || (p.duration >= 0 && p.remaining <= 0)) {
+            if ((!p.loop && k >= v.frames) || (p.duration >= 0 && p.remaining <= 0)) {
                 done = true;
             } else {
                 ch = 0;
@@ -448,7 +474,9 @@ type resource Engine {
                 }
                 p.position = p.position + 1;
                 if (p.duration >= 0) { p.remaining = p.remaining - 1; }
-                done = cast<int64>(p.position) >= v.frames || (p.duration >= 0 && p.remaining <= 0);
+                // The seam is spliced at loopEnd: the frame after the loop's last is its start's.
+                if (p.loop && p.position >= loopEnd) { p.position = loopStart + (p.position - loopEnd); }
+                done = (!p.loop && cast<int64>(p.position) >= v.frames) || (p.duration >= 0 && p.remaining <= 0);
                 i = i + 1;
             }
         }
@@ -691,6 +719,28 @@ type resource Engine {
                     p.duration = d;
                     this.players[slot] = p;
                     if (b != 0) { this.place(slot: slot, buffer: b); }
+                }
+            }
+            case Loop(node: id, loop: l, start: s, end: e): {
+                Optional<EngineNode> held = this.nodes.at(id: id);
+                bool player = match (held) {
+                    case Some(value: n): match (n.kind) {
+                        case BufferSource(playbackRate: r, detune: t): true;
+                        case Gain: false;
+                        case Destination: false;
+                        case Constant(offset: c): false;
+                    };
+                    case None: false;
+                };
+                if (!player) {
+                    this.refusedCount = this.refusedCount + 1;
+                } else {
+                    int64 slot = slotOf(id: id);
+                    Player p = this.players[slot];
+                    p.loop = l;
+                    p.loopStart = s;
+                    p.loopEnd = e;
+                    this.players[slot] = p;
                 }
             }
             case Attach(node: id, buffer: b): {

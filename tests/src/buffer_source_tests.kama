@@ -770,6 +770,146 @@ unsafe fn string windowCopies() {
     return x == 9 ? "" : "the buffer read ${x} after the window wrote 9";
 }
 
+// "" when frames [from, to) of channel 0 of `b` loop from `first` up to `last` and round again, starting at `at`.
+unsafe fn string loops(ref AudioBuffer b, int64 from, int64 to, float32 at, float32 first, float32 last) {
+    int64 f = from;
+    float32 want = at;
+    while (f < to) {
+        InlineArray<float32>#(1) one = [-7.0; (1)];
+        borrow one.viewMut() as v {
+            Result<Unit, AudioError> r = b.copyFromChannel(destination: v, channelNumber: 0, bufferOffset: f);
+        }
+        float32 x = one[0];
+        if (x != want) { return "frame ${f} held ${x} where ${want} was due"; }
+        want = want == last ? first : want + 1;
+        f = f + 1;
+    }
+    return "";
+}
+
+// A source of a ramp of `frames` frames, looping as `options` say, started `offset` frames in, for `duration` frames
+// or none (-1), rendered alone over `length` frames: its output and whether it ended, read by `check`.
+unsafe fn string looping(int64 frames, int64 length, AudioBufferSourceOptions options, float64 offset, float64 duration,
+                         OutputCheck check) {
+    Optional<OfflineAudioContext> got = contextFor(length: length, perUpdate: length, buffers: 4, backlog: 32);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<AudioBuffer> ramp = rampOf(frames: frames, c: null);
+    AudioBuffer b = match (give ramp) { case Some(value: x): give x; case None: { return "the buffer was refused"; } };
+    Optional<AudioBufferSourceNode> made = bufferSourceIn(context: context, options: options);
+    AudioBufferSourceNode s = match (give made) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+    AudioDestinationNode d = context.destination();
+    string why = takes(r: s.setBuffer(buffer: give b), what: "the set");
+    if (why.isEmpty()) { why = takes(r: s.connect(destination: d), what: "the connect"); }
+    Optional<float64> lasting = duration < 0 ? Optional::None : Optional::Some(value: duration / 48000.0);
+    if (why.isEmpty()) { why = takes(r: s.start(when: 0, offset: offset / 48000.0, duration: lasting), what: "the start"); }
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render did not start"; } };
+    context.update();
+    Optional<AudioBuffer> out = readyOf(r: r);
+    AudioBuffer o = match (give out) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    bool ended = s.ended();
+    return check(o: o, ended: ended);
+}
+
+// Loop options of `start` and `end` frames at 48 kHz.
+fn AudioBufferSourceOptions loopFrom(int64 start, int64 end) {
+    AudioBufferSourceOptions o = AudioBufferSourceOptions.make();
+    o.loop = true;
+    o.loopStart = cast<float64>(start) / 48000.0;
+    o.loopEnd = cast<float64>(end) / 48000.0;
+    return o;
+}
+
+unsafe fn string wholeLoop(ref AudioBuffer o, bool ended) {
+    string why = loops(b: o, from: 0, to: 1000, at: 1, first: 1, last: 100);
+    if (!why.isEmpty()) { return why; }
+    return ended ? "a looping source ended with no stop" : "";
+}
+
+unsafe fn string pointsLoop(ref AudioBuffer o, bool ended) {
+    string why = counts(b: o, from: 0, to: 50, first: 1);
+    if (why.isEmpty()) { why = loops(b: o, from: 50, to: 1000, at: 21, first: 21, last: 50); }
+    if (!why.isEmpty()) { return why; }
+    return ended ? "a looping source ended with no stop" : "";
+}
+
+unsafe fn string enteredLoop(ref AudioBuffer o, bool ended) { return loops(b: o, from: 0, to: 1000, at: 21, first: 21, last: 50); }
+
+unsafe fn string loopForDuration(ref AudioBuffer o, bool ended) {
+    string why = counts(b: o, from: 0, to: 50, first: 1);
+    if (why.isEmpty()) { why = loops(b: o, from: 50, to: 100, at: 21, first: 21, last: 50); }
+    if (why.isEmpty()) { why = silent(b: o, from: 100, to: 1000); }
+    if (!why.isEmpty()) { return why; }
+    return ended ? "" : "a looping source had not ended after its duration";
+}
+
+// The loop attributes: the options' values at the make, each setter's after, Web Audio's names; a time not finite is
+// Range, changing nothing.
+fn string loopAttributes() {
+    Optional<OfflineAudioContext> got = contextFor(length: 256, perUpdate: 256, buffers: 4, backlog: 32);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<AudioBufferSourceNode> made = bufferSourceIn(context: context, options: loopFrom(start: 24, end: 48));
+    AudioBufferSourceNode s = match (give made) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+    bool loop = s.loop();
+    float64 ls = s.loopStart();
+    float64 le = s.loopEnd();
+    if (!loop || ls != 24.0 / 48000.0 || le != 48.0 / 48000.0) { return "the source's loop attributes were not its options'"; }
+    AudioBufferSourceNode other = copy s;
+    string why = takes(r: other.setLoop(loop: false), what: "setLoop");
+    if (why.isEmpty()) { why = takes(r: other.setLoopStart(loopStart: 0.25), what: "setLoopStart"); }
+    if (why.isEmpty()) { why = takes(r: other.setLoopEnd(loopEnd: 0.5), what: "setLoopEnd"); }
+    float64 zero = 0.0;
+    if (why.isEmpty()) { why = refuses(r: other.setLoopStart(loopStart: zero / zero), want: "Range", what: "a loopStart of NaN"); }
+    if (why.isEmpty()) { why = refuses(r: other.setLoopEnd(loopEnd: 1.0 / zero), want: "Range", what: "an infinite loopEnd"); }
+    if (!why.isEmpty()) { return why; }
+    bool after = s.loop();
+    float64 start = s.loopStart();
+    float64 end = s.loopEnd();
+    return !after && start == 0.25 && end == 0.5 ? "" : "the setters through a copy did not change the node's attributes";
+}
+
+// Turning the loop off while it plays plays on to the buffer's end, then it ends; a loop's points moved while it plays
+// take effect from the quantum they land in.
+unsafe fn string loopChanges() {
+    Optional<OfflineAudioContext> got = contextFor(length: 768, perUpdate: 128, buffers: 4, backlog: 32);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<AudioBuffer> ramp = rampOf(frames: 100, c: null);
+    AudioBuffer b = match (give ramp) { case Some(value: x): give x; case None: { return "the buffer was refused"; } };
+    Optional<AudioBufferSourceNode> made = bufferSourceIn(context: context, options: loopFrom(start: 20, end: 50));
+    AudioBufferSourceNode s = match (give made) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+    AudioDestinationNode d = context.destination();
+    Optional<float64> none = Optional::None;
+    string why = takes(r: s.setBuffer(buffer: give b), what: "the set");
+    if (why.isEmpty()) { why = takes(r: s.connect(destination: d), what: "the connect"); }
+    if (why.isEmpty()) { why = takes(r: s.start(when: 0, offset: 0, duration: none), what: "the start"); }
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render did not start"; } };
+    context.update();
+    // Quantum 0 played 1..50, then 21..50 twice, then 21..38 (frames 110..127); the loop's end moves to frame 60.
+    why = takes(r: s.setLoopEnd(loopEnd: 60.0 / 48000.0), what: "the loopEnd moved while playing");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    // Quantum 1 plays 39..60, then the new loop of 40 frames, 21..60, then 21..46; the loop goes off before quantum 2.
+    why = takes(r: s.setLoop(loop: false), what: "the loop turned off while playing");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    context.update();
+    context.update();
+    context.update();
+    Optional<AudioBuffer> out = readyOf(r: r);
+    AudioBuffer o = match (give out) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = counts(b: o, from: 0, to: 50, first: 1);
+    if (why.isEmpty()) { why = loops(b: o, from: 50, to: 128, at: 21, first: 21, last: 50); }
+    if (why.isEmpty()) { why = loops(b: o, from: 128, to: 256, at: 39, first: 21, last: 60); }
+    // Quantum 2 plays on from where quantum 1 left it, 47, to the buffer's end, 100, then silence.
+    if (why.isEmpty()) { why = counts(b: o, from: 256, to: 310, first: 47); }
+    if (why.isEmpty()) { why = silent(b: o, from: 310, to: 768); }
+    if (!why.isEmpty()) { return why; }
+    return s.ended() ? "" : "the source had not ended after its loop went off and its buffer played";
+}
+
 unsafe fn void bufferSourceTests(ref Tally t) {
     t.verdict(name: "buffer source: the options take Web Audio's defaults", why: defaults());
     t.verdict(name: "buffer source: a make sends its parameters' values, and the source has no input and one output",
@@ -813,6 +953,28 @@ unsafe fn void bufferSourceTests(ref Tally t) {
               why: windowRefuses());
     t.verdict(name: "buffer source: a write window on a playing buffer writes a copy, and with no room opens empty",
               why: windowCopies());
+    t.verdict(name: "buffer source: its loop attributes are its options', set through any copy, a time not finite Range",
+              why: loopAttributes());
+    AudioBufferSourceOptions whole = AudioBufferSourceOptions.make();
+    whole.loop = true;
+    t.verdict(name: "buffer source: looping with no points plays its whole buffer round and round, and never ends",
+              why: looping(frames: 100, length: 1000, options: whole, offset: 0, duration: -1, check: wholeLoop));
+    t.verdict(name: "buffer source: a loop's seam is spliced at loopEnd: the frame after its last is loopStart's",
+              why: looping(frames: 100, length: 1000, options: loopFrom(start: 20, end: 50), offset: 0, duration: -1,
+                           check: pointsLoop));
+    t.verdict(name: "buffer source: a start past loopEnd enters the loop at loopStart",
+              why: looping(frames: 100, length: 1000, options: loopFrom(start: 20, end: 50), offset: 70, duration: -1,
+                           check: enteredLoop));
+    t.verdict(name: "buffer source: loopStart at or after loopEnd, or a loopEnd past the buffer, loops the whole buffer",
+              why: looping(frames: 100, length: 1000, options: loopFrom(start: 50, end: 20), offset: 0, duration: -1,
+                           check: wholeLoop));
+    t.verdict(name: "buffer source: a loopEnd past the buffer's end loops to the buffer's end",
+              why: looping(frames: 100, length: 1000, options: loopFrom(start: 0, end: 500), offset: 0, duration: -1,
+                           check: wholeLoop));
+    t.verdict(name: "buffer source: a duration counts what its loop plays, then it ends",
+              why: looping(frames: 100, length: 1000, options: loopFrom(start: 20, end: 50), offset: 0, duration: 100,
+                           check: loopForDuration));
+    t.verdict(name: "buffer source: a loop's points and the loop itself change while it plays", why: loopChanges());
     t.verdict(name: "buffer source: a context declares 1,024 buffers by default, and each takes 128 bytes (104 on wasm32)",
               why: bufferCapacity());
 }

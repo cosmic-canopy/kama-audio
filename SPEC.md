@@ -279,7 +279,7 @@ it. Its members:
   - `bufferCapacity`, 1,024 by default, the buffers its sources play at once, held for its audio side (decision 44):
     128 bytes each on a 64-bit target, 104 on wasm32;
   - `memory`, `AudioMemory.global()` by default.
-- **What a make takes:** thirty-two parts, drawn from `options.memory` once each and in this order: the slot table,
+- **What a make takes:** thirty-three parts, drawn from `options.memory` once each and in this order: the slot table,
   the command ring, the backlog, the way back, the program side's connections (the connections and a list head for
   each slot, two allocations), the audio side (its array of nodes, its connections, two allocations, the marks of the
   lifetime walk and the order's search, the render's order, the slots' states, their blocks, a quantum for each of the
@@ -288,7 +288,8 @@ it. Its members:
   slot's playback), the render's output (its samples,
   the box that counts them), its suspends, the rows' source states, a byte each, the rows' buffers, a buffer source's
   each (an `Optional<AudioBuffer>`, seven pointers wide: 56 bytes on a 64-bit target, 28 on wasm32), the buffer each
-  row's source plays, the buffers' table and their samples' holds (decision 44), the program side's copy of the
+  row's source plays, the rows' loop attributes, the buffers' table and their samples' holds (decision 44), the
+  program side's copy of the
   timelines (two allocations) and the parameters' current values, then the state. The way back, the source states, the
   rows' buffers and the buffer each plays have `nodeCapacity` places, and the buffers' parts `bufferCapacity`; the array, the list heads, the marks, the order, the states, the blocks and the
   parameters' parts have one more, the destination's slot. The blocks are the render's sample memory: 1 MiB at 1,024
@@ -940,9 +941,9 @@ index the node does not have.
   - a freed node's events come back, one at frame 0 too;
   - a node the render does not run passes its events all the same;
   - each call sends its frame, a ramp with nothing before it its anchor first;
-  - an event takes 64 bytes, and a node row 1,381 in stereo on a 64-bit target and 1,353 on wasm32 (1,277 on every
-    leg until the buffer player's second parameter and the rows' buffers, the first part a row whose size follows the
-    pointer's).
+  - an event takes 64 bytes, and a node row 1,477 in stereo on a 64-bit target and 1,449 on wasm32 (1,277 on every
+    leg until the buffer player's second parameter, the rows' buffers, playback and loops, the buffer the first part a
+    row whose size follows the pointer's).
 - **`tests/src/automation_tests.kama`, the `param-automation` cases,** 11 of them, each seen red against a stub first,
   or, for the last two, against the mutations they were written for (the program side never dropping after an update;
   the audio side not applying the rule as a command lands):
@@ -962,7 +963,7 @@ index the node does not have.
   - the two sides' counts agree after every update through 28 calls of every kind, and nothing is refused;
   - three `setValue`s at one frame with two events declared take one place, and land together.
 
-  The `nodes` cases cover the twenty-five parts (thirty-two since the buffer player's buffers) and
+  The `nodes` cases cover the twenty-five parts (thirty-three since the buffer player's buffers and loops) and
   `eventCapacity`'s range.
 
 ## The buffer player
@@ -1003,6 +1004,20 @@ Web Audio's § AudioBufferSourceNode).
   made (`k / rate`) lands on that frame exactly, so 0.1 s at 48 kHz is frame 4,800 though `0.1 × 48000` is not.
   Reading between frames, `playbackRate` and `detune` come with the rates (decision 46), and the render reads one
   frame a frame until then.
+- **`loop`, `loopStart` and `loopEnd` are Web Audio's attributes,** in seconds: `loop()`, `loopStart()` and
+  `loopEnd()`, the options' at the make, then each setter's, `setLoop(loop:)`, `setLoopStart(loopStart:)` and
+  `setLoopEnd(loopEnd:)`, kept by the row so every copy of the node sees them. A loop point not finite is `Range`, at a
+  setter and at the make, Web Audio's IDL `TypeError`. A start sends a `Loop(node, loop, start, end)` command after its
+  cue when it loops, and a setter while it plays sends one, which takes effect from the quantum it lands in; with no
+  room for it, `TooManyCommands`.
+- **The loop's frames are Web Audio's `actualLoopStart` and `actualLoopEnd`:** its points, as the buffer's frames by
+  the offset's rule, when `loopStart` is at least 0, `loopEnd` above 0 and `loopStart` below it, the end at most the
+  buffer's; otherwise, and when its start is past the buffer's end, the whole buffer. **Its seam is spliced at
+  `loopEnd`:** the frame after the loop's last is `loopStart`'s, never the frame after `loopEnd` (Chromium's and the
+  Looping section's reading, RESEARCH.md § 14.1). **A playhead at or past `loopEnd` enters the loop at its start,** a
+  start past `loopEnd` (disagreement 2) and a `loopEnd` moved before the playhead alike, as Chromium's read index does.
+  A looping source plays until its stop or its duration, which counts what the loop plays; turned off while it plays,
+  it plays on to its buffer's end and ends.
 - **`stop(when:)` and `ended()` are a constant source's.** It ends in the quantum that plays its buffer's last frame,
   its duration's last, or its stop: a buffer of one quantum from frame 0 ends in that quantum.
 - **With no buffer it plays silence, and a buffer set after its start plays from its offset** from the quantum its
@@ -1021,7 +1036,7 @@ Web Audio's § AudioBufferSourceNode).
   `cue 0:1 on buffer 0:1 from 0.125 for 0.5`; and `Attach(node, buffer)`, `attach buffer 0:1 to 2:1`. The audio side
   refuses and counts an install at a held id, a forget of none, a cue to a node that is not a buffer source or has
   started, or naming a buffer it does not hold, and an attach to a source that has one.
-- **Tested** (`tests/src/buffer_source_tests.kama`, the `buffer source` cases, 15 of them, each seen red against a
+- **Tested** (`tests/src/buffer_source_tests.kama`, the `buffer source` cases, 28 of them, each seen red against a
   stub first, the defaults' against options stubbed wrong, but the last two, which mutations proved: a wrong frame
   count in the install and a cue without its duration, each caught):
   - the options take Web Audio's defaults;
@@ -1053,7 +1068,15 @@ Web Audio's § AudioBufferSourceNode).
   - inside a window a start of a source on the buffer, and a set of it through another handle, are `InvalidState`,
     holding no buffer, and both are taken once it closes;
   - a window on a playing buffer with no room for the copy answers `OutOfMemory` over 0 samples; with room it writes a
-    copy, the source playing the ramp it took and the buffer reading the window's 9s.
+    copy, the source playing the ramp it took and the buffer reading the window's 9s;
+  - the loop attributes are the options' at the make, set through a copy, a NaN `loopStart` and an infinite `loopEnd`
+    `Range`;
+  - a whole loop of a 100-frame ramp plays 1 to 100 round and round over 1,000 frames and never ends; with points 20
+    and 50 it plays 1 to 50, then 21 to 50 round, every seam frame for frame; a start at frame 70 enters at 21; points
+    in the wrong order, and a `loopEnd` past the buffer, loop it whole; a duration of 100 frames plays 1 to 50, 21 to
+    50 and 21 to 40, then it ends;
+  - while it plays, a `loopEnd` moved to 60 takes effect from the next quantum, and the loop turned off plays on from
+    47 to the buffer's end, 100, and ends.
 
 ## Proved by mutation
 

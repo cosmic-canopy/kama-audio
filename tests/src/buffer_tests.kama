@@ -159,8 +159,9 @@ unsafe fn string ranges() {
     return why;
 }
 
-// The samples and the block that counts them are drawn from the options' memory: two blocks, each channel its length's
-// float32s. A copy shares them and keeps them out past the original's drop, and they go back at the last drop.
+// The samples, the block that counts them and the box its handles share are drawn from the options' memory: three
+// blocks, each channel its length's float32s. A copy shares them and keeps them out past the original's drop, and they
+// go back at the last drop.
 unsafe fn string memory() {
     InlineArray<int64>#(4) one = [0; (4)];
     InlineArray<int64>#(4) two = [0; (4)];
@@ -174,17 +175,17 @@ unsafe fn string memory() {
         AudioBuffer b1 = match (give m1) { case Ok(value: x): give x; case Err(error: e): { return "1 channel was not made"; } };
         AudioBuffer b2 = match (give m2) { case Ok(value: x): give x; case Err(error: e): { return "2 channels were not made"; } };
         int64 blocks = two[0];
-        if (blocks != 2) { return "the buffer drew ${blocks} blocks where its samples and their count, 2, were due"; }
+        if (blocks != 3) { return "the buffer drew ${blocks} blocks where its samples, their count and its handles' box, 3, were due"; }
         int64 bytes1 = one[1];
         int64 bytes2 = two[1];
         int64 more = bytes2 - bytes1;
         if (more != 1200) { return "a second channel took ${more} bytes more where its 300 float32s, 1,200, were due"; }
         AudioBuffer other = copy b2;
         int64 copied = two[0];
-        if (copied != 2) { return "a copy drew ${copied} blocks where it shares the buffer's 2"; }
+        if (copied != 3) { return "a copy drew ${copied} blocks where it shares the buffer's 3"; }
         dropped(buffer: give b2);
         int64 kept = two[0];
-        if (kept != 2) { return "with a copy held, the original's drop left ${kept} blocks where the 2 were due"; }
+        if (kept != 3) { return "with a copy held, the original's drop left ${kept} blocks where the 3 were due"; }
         string why = allZero(b: other, moment: "after the original's drop");
         if (!why.isEmpty()) { return why; }
     }

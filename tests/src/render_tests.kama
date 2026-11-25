@@ -339,8 +339,9 @@ unsafe fn string copyRules(ref OfflineAudioContext context) {
     return kept == 7 ? "" : "a refused copy wrote ${kept}";
 }
 
-// The buffer outlives its context and its request: after both are dropped, its two blocks, its samples and the box
-// that counts it, are all that is still out, it reads as before, and they go back at its last drop.
+// The buffer outlives its context and its request: after both are dropped, its three blocks, its samples, the box that
+// counts them and the box its handles share, are all that is still out, it reads as before, and they go back at its
+// last drop.
 unsafe fn void outlives(ref Tally t) {
     InlineArray<int64>#(4) cells = [0; (4)];
     cells[3] = -1;
@@ -478,15 +479,15 @@ unsafe fn void bytesPerChannel(ref Tally t) {
 // The end of a buffer: it is moved in, and dropped when this returns.
 fn void letGoOf(AudioBuffer buffer) { }
 
-// "" when, with its context and request dropped, `b`'s two blocks are all that is out of the tests' allocator, a copy
+// "" when, with its context and request dropped, `b`'s three blocks are all that is out of the tests' allocator, a copy
 // keeps them out after `b` is dropped, and the copy reads silence.
 unsafe fn string readsAlone(AudioBuffer b, UnsafePtr<int64> c) {
     int64 alone = c[0];
     AudioBuffer other = copy b;
     letGoOf(buffer: give b);
     int64 still = c[0];
-    if (alone != 2) { return "with the context and request dropped, ${alone} blocks were out where the buffer's 2 were due"; }
-    if (still != 2) { return "a copy's drop gave back the buffer's blocks"; }
+    if (alone != 3) { return "with the context and request dropped, ${alone} blocks were out where the buffer's 3 were due"; }
+    if (still != 3) { return "a copy's drop gave back the buffer's blocks"; }
     return allSilent(b: other);
 }
 

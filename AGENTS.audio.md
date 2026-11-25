@@ -198,8 +198,13 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
     - 10 `buffer source` cases more, each seen red against a stub first but the last two, which mutations proved; the
       `nodes` cases re-counted to thirty-one parts, their options declaring four buffers; the bytes case to 1,429 a
       row, 1,401 on wasm32.
+  - on 2026-11-24, **a write into a playing buffer goes to a copy** (decision 45; SPEC.md § `audio::AudioBuffer`):
+    `Samples` is now the box a buffer's handles share over its block, `SampleData`, which counts the contexts holding
+    it; `copyToChannel` copies first when it is held, `OutOfMemory` with no room. 2 `buffer source` cases, each seen
+    red first against the write in place; the cases counting a buffer's blocks re-counted to three, and a context's
+    parts to thirty-two.
 
-  203 cases, green on every leg: native debug and release, wasm debug and release.
+  205 cases, green on every leg: native debug and release, wasm debug and release.
 - **Settled while building the program's buffers, reported to the owner to object to** (each within decision 44, on
   Web Audio's text):
   - **`AudioBufferOptions.make(length:, sampleRate:)`,** Web Audio's two required members, its `numberOfChannels` a
@@ -251,6 +256,12 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
     down-mix at the capacity being step 3's; and the render reads one frame a frame until the rates (step 2's third
     part);
   - **a command's text is `unsafe` to read,** since an install's address is a raw pointer.
+- **Settled while building the copy on a write, reported to the owner to object to** (within decision 45):
+  - **a buffer's handles share a box over the block they see now,** so a write that goes to a copy turns every handle,
+    as every reference to one Web Audio buffer sees one buffer; it costs a buffer a third block;
+  - **"held" is a context holding the block for a source,** counted on the block, from the first start that takes it to
+    the moment the context lets it go after its last source; a write before any start, or after, is in place;
+  - **the render's own output is written in place,** since no source can hold it before the render hands it over.
 - **Settled while building the table, reported to the owner to object to** (each within decisions 34 and 35):
   - the name `SlotTable`, and its calls: `take()`, `countUp(id:)`, `countDown(id:)`, `nextRelease()`, `free(id:)`,
     `countOf(id:)`, `length()`, `capacity()`, `retired()`;

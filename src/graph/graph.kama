@@ -22,8 +22,8 @@
 import { audio::AudioMemory, audio::AudioError, audio::BaseAudioContext, audio::AudioNode, audio::AudioBuffer,
          audio::rt::SlotTable, std::collections::FixedArray, std::memory::AllocError,
          audio::rt::Ring, audio::rt::Backlog, audio::rt::CapacityError, audio::rt::slotOf, audio::rt::generationOf,
-         audio::store::Slots, std::memory::Shared, Engine, Event, Connections, engineFrom, Samples, samplesFrom,
-         QUANTUM, frameAt, Timelines, NO_EVENT, PARAMETERS, SET_VALUE, LINEAR_RAMP, EXPONENTIAL_RAMP, SET_TARGET,
+         audio::store::Slots, std::memory::Shared, Engine, Event, Connections, engineFrom, Samples, SampleData,
+         samplesFrom, QUANTUM, frameAt, Timelines, NO_EVENT, PARAMETERS, SET_VALUE, LINEAR_RAMP, EXPONENTIAL_RAMP, SET_TARGET,
          isRamp };
 
 export { ContextState, NodeHold, ContextKey, NodeLink, Command, NodeKind, Current, HeldBuffer, stateFrom };
@@ -217,20 +217,24 @@ fn string parameterNamed(int64 node, uint8 param) {
     return "${slot}:${generation} param ${param}";
 }
 
-// A buffer a context holds for its audio side (decision 44): its id in the context's table, and its samples, kept until
-// the last source playing them is done.
+// A buffer a context holds for its audio side (decision 44): its id in the context's table, and its block of samples,
+// kept until the last source playing them is done, and counted as held while it is, so a write goes to a copy
+// (decision 45).
 type resource HeldBuffer {
     int64 bufferId = 0;
-    Shared<Samples, AudioMemory> samples;
+    Shared<SampleData, AudioMemory> samples;
 
-    public ctor make(int64 id, Shared<Samples, AudioMemory> samples) {
+    public ctor make(int64 id, Shared<SampleData, AudioMemory> samples) {
         this.bufferId = id;
         this.samples = give samples;
+        this.samples.hold();
     }
 
     public const fn int64 id() { return this.bufferId; }
 
     public unsafe const fn UnsafeConstPtr<float32> first() { return this.samples.first(); }
+
+    ~HeldBuffer() { this.samples.letGo(); }
 }
 
 type resource ContextState {
@@ -502,7 +506,7 @@ type resource ContextState {
         int64 slot = slotOf(id: node);
         if ((this.sources[slot] & BUFFER_SET) != 0) { return Result::Err(error: AudioError::InvalidState); }
         if ((this.sources[slot] & STARTED) != 0 && (this.sources[slot] & ENDED) == 0) {
-            Shared<Samples, AudioMemory> samples = buffer.shared();
+            Shared<SampleData, AudioMemory> samples = buffer.block();
             bool holding = this.holding(first: samples.first());
             if (!this.canSendAll(count: holding ? 1 : 2)) { return Result::Err(error: AudioError::TooManyCommands); }
             if (!holding && this.bufferIds.length() >= this.bufferIds.capacity()) {
@@ -542,7 +546,7 @@ type resource ContextState {
         int64 id = 0;
         match (give set) {
             case Some(value: b): {
-                Shared<Samples, AudioMemory> samples = b.shared();
+                Shared<SampleData, AudioMemory> samples = b.block();
                 bool holding = this.holding(first: samples.first());
                 if (!this.canSendAll(count: holding ? 2 : 3)) { return Result::Err(error: AudioError::TooManyCommands); }
                 if (!holding && this.bufferIds.length() >= this.bufferIds.capacity()) {
@@ -578,7 +582,7 @@ type resource ContextState {
 
     // Holds `samples` for the audio side, one count more for one more source playing them: the id they are held at
     // already, or a new one, its samples sent with an `Install`. The caller has checked the room for both.
-    unsafe fn int64 acquire(Shared<Samples, AudioMemory> samples) {
+    unsafe fn int64 acquire(Shared<SampleData, AudioMemory> samples) {
         UnsafeConstPtr<float32> first = samples.first();
         isize k = 0;
         isize count = this.held.length();

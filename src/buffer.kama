@@ -13,7 +13,8 @@
 //   argument cannot be; an offset at or past the end copies nothing. kama has no default arguments, so the offset is
 //   always named.
 
-import { audio::graph::Samples, audio::graph::samplesFrom, audio::graph::shapeSupported, AudioError, AudioMemory,
+import { audio::graph::Samples, audio::graph::SampleData, audio::graph::samplesFrom, audio::graph::shapeSupported,
+         AudioError, AudioMemory,
          std::memory::Shared, std::collections::View, std::collections::ConstView };
 
 export { AudioBuffer, AudioBufferOptions };
@@ -67,6 +68,8 @@ type resource AudioBuffer implements Copyable<This>(bare: give) {
         int64 count = this.samples.frames() - bufferOffset;
         int64 given = cast<int64>(source.length());
         if (count > given) { count = given; }
+        // A write into samples a context holds for a playing source goes to a copy (decision 45).
+        if (count > 0 && !this.samples.ownWrite()) { return Result::Err(error: AudioError::OutOfMemory); }
         int64 i = 0;
         while (i < count) {
             this.samples.write(channel: channelNumber, frame: bufferOffset + i, value: source[cast<isize>(i)]);
@@ -77,9 +80,9 @@ type resource AudioBuffer implements Copyable<This>(bare: give) {
 
     public ctor copy(ref AudioBuffer source) { this.samples = copy source.samples; }
 
-    // The samples, shared: what a context holds for its audio side while a source plays them (decision 44). Their type
-    // is in `audio::graph`, so only the package reads them.
-    public fn Shared<Samples, AudioMemory> shared() { return copy this.samples; }
+    // The block of samples its handles see now, shared: what a context holds for its audio side while a source plays
+    // it (decision 44). Its type is in `audio::graph`, so only the package reads it.
+    public fn Shared<SampleData, AudioMemory> block() { return this.samples.block(); }
 
     // The sample rate, in Hz.
     public const fn float32 sampleRate() { return this.samples.sampleRate(); }

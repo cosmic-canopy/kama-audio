@@ -452,7 +452,8 @@ unsafe fn string holdsUntilDone() {
         if (!why.isEmpty()) { return why; }
     }
     int64 out = cells[0];
-    if (out != 2) { return "with every handle dropped, ${out} of the buffer's blocks were out where its 2 were due"; }
+    // The rows' buffer attributes hold the buffer, all three of its blocks, until the audio side frees the nodes.
+    if (out != 3) { return "with every handle dropped, ${out} of the buffer's blocks were out where its 3 were due"; }
     Result<RenderRequest, AudioError> started = context.startRendering();
     RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render did not start"; } };
     context.update();
@@ -460,7 +461,7 @@ unsafe fn string holdsUntilDone() {
     isize audio = audioBuffersIn(context: context);
     int64 still = cells[0];
     if (program != 1 || audio != 1) { return "two sources of one buffer held ${program} and ${audio} buffers where 1 and 1 were due"; }
-    if (still != 2) { return "while playing, ${still} of the buffer's blocks were out where its 2 were due"; }
+    if (still != 3) { return "while playing, ${still} of the buffer's blocks were out where its 3 were due"; }
     // The first ends in quantum 1 (frame 200), the second in quantum 2 (frame 296); the update of quantum 2 reads both.
     context.update();
     isize midway = buffersHeldIn(context: context);
@@ -555,6 +556,120 @@ unsafe fn string startSends() {
     return why;
 }
 
+// A context of one channel playing `b` from frame 0, rendered whole, and the source's output: or `None` when a step
+// was refused. Each case below renders one source to read what it plays.
+unsafe fn Optional<AudioBuffer> playedAlone(AudioBuffer b, int64 length) {
+    Optional<OfflineAudioContext> got = contextFor(length: length, perUpdate: length, buffers: 4, backlog: 32);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return Optional::None; } };
+    Optional<AudioBufferSourceNode> made = playerOf(context: context, buffer: give b);
+    AudioBufferSourceNode s = match (give made) { case Some(value: n): give n; case None: { return Optional::None; } };
+    Optional<float64> none = Optional::None;
+    Result<Unit, AudioError> begun = s.start(when: 0, offset: 0, duration: none);
+    bool going = match (begun) { case Ok(value: u): true; case Err(error: e): false; };
+    if (!going) { return Optional::None; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return Optional::None; } };
+    context.update();
+    return readyOf(r: r);
+}
+
+// Eight frames of `value` into channel 0 of `b` from `at`: the call's answer.
+unsafe fn Result<Unit, AudioError> writeInto(ref AudioBuffer b, int64 at, float32 value) {
+    InlineArray<float32>#(8) eight = [value; (8)];
+    Result<Unit, AudioError> r = Result::Ok(value: Unit::Unit);
+    borrow eight.view() as v { r = b.copyToChannel(source: v, channelNumber: 0, bufferOffset: at); }
+    return r;
+}
+
+// A write into a buffer a playing source holds goes to a copy (decision 45): the source plays the samples it took, a
+// source started after the write plays the copy, every handle of the buffer reads the copy, and once the playing source
+// is done its samples are freed, the copy kept.
+unsafe fn string writeGoesToACopy() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    UnsafePtr<int64> c = addr(of: cells[0]);
+    Optional<OfflineAudioContext> got = contextFor(length: 768, perUpdate: 128, buffers: 4, backlog: 32);
+    OfflineAudioContext context = match (give got) { case Some(value: x): give x; case None: { return "the context was refused"; } };
+    Optional<AudioBuffer> ramp = rampOf(frames: 600, c: c);
+    AudioBuffer b = match (give ramp) { case Some(value: x): give x; case None: { return "the buffer was refused"; } };
+    AudioBuffer other = copy b;
+    Optional<AudioBufferSourceNode> made = playerOf(context: context, buffer: copy b);
+    AudioBufferSourceNode s = match (give made) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+    Optional<float64> none = Optional::None;
+    string why = takes(r: s.start(when: 0, offset: 0, duration: none), what: "the start");
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render did not start"; } };
+    context.update();
+    int64 before = cells[0];
+    int64 drawn = cells[2];
+    why = takes(r: writeInto(b: b, at: 200, value: 1000), what: "a write into the playing buffer");
+    if (!why.isEmpty()) { return why; }
+    int64 after = cells[0];
+    int64 drew = cells[2] - drawn;
+    if (drew != 2 || after != before + 2) { return "the write drew ${drew} blocks, leaving ${after} out, where a copy's 2 were due"; }
+    why = counts(b: other, from: 196, to: 200, first: 197);
+    if (!why.isEmpty()) { return "a copy of the handle, before the write: ${why}"; }
+    float32 copied = 0;
+    {
+        InlineArray<float32>#(1) one = [0.0; (1)];
+        borrow one.viewMut() as v { Result<Unit, AudioError> rr = other.copyFromChannel(destination: v, channelNumber: 0, bufferOffset: 203); }
+        copied = one[0];
+    }
+    if (copied != 1000) { return "a copy of the handle read ${copied} at frame 203 where the write's 1000 was due"; }
+    context.update();
+    context.update();
+    context.update();
+    context.update();
+    context.update();
+    Optional<AudioBuffer> out = readyOf(r: r);
+    AudioBuffer o = match (give out) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = counts(b: o, from: 0, to: 600, first: 1);
+    if (!why.isEmpty()) { return "the playing source did not play what it took: ${why}"; }
+    Optional<AudioBuffer> later = playedAlone(b: copy b, length: 640);
+    AudioBuffer l = match (give later) { case Some(value: x): give x; case None: { return "a later source's render was refused"; } };
+    why = counts(b: l, from: 192, to: 200, first: 193);
+    if (why.isEmpty()) {
+        float32 x = 0;
+        InlineArray<float32>#(1) one = [0.0; (1)];
+        borrow one.viewMut() as v { Result<Unit, AudioError> rr = l.copyFromChannel(destination: v, channelNumber: 0, bufferOffset: 204); }
+        x = one[0];
+        if (x != 1000) { why = "a source started after the write played ${x} at frame 204 where the write's 1000 was due"; }
+    }
+    if (!why.isEmpty()) { return why; }
+    int64 left = cells[0];
+    return left == before ? "" : "once the playing source was done, ${left} blocks were out where the buffer's ${before} were due";
+}
+
+// A write into a held buffer with no room for the copy is OutOfMemory, and nothing changes; with room it is taken.
+// A buffer no source holds is written in place, drawing nothing.
+unsafe fn string writeWithoutRoom() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    UnsafePtr<int64> c = addr(of: cells[0]);
+    Optional<OfflineAudioContext> got = contextFor(length: 768, perUpdate: 128, buffers: 4, backlog: 32);
+    OfflineAudioContext context = match (give got) { case Some(value: x): give x; case None: { return "the context was refused"; } };
+    Optional<AudioBuffer> ramp = rampOf(frames: 600, c: c);
+    AudioBuffer b = match (give ramp) { case Some(value: x): give x; case None: { return "the buffer was refused"; } };
+    int64 drawn = cells[2];
+    string why = takes(r: writeInto(b: b, at: 0, value: 1), what: "a write into a buffer no source holds");
+    int64 inPlace = cells[2] - drawn;
+    if (why.isEmpty() && inPlace != 0) { why = "a write into a buffer no source holds drew ${inPlace} blocks"; }
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBufferSourceNode> made = playerOf(context: context, buffer: copy b);
+    AudioBufferSourceNode s = match (give made) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+    Optional<float64> none = Optional::None;
+    why = takes(r: s.start(when: 0, offset: 0, duration: none), what: "the start");
+    if (!why.isEmpty()) { return why; }
+    cells[3] = cells[1];
+    why = refuses(r: writeInto(b: b, at: 100, value: 1000), want: "OutOfMemory", what: "a write with no room for the copy");
+    if (!why.isEmpty()) { return why; }
+    why = counts(b: b, from: 96, to: 110, first: 97);
+    if (!why.isEmpty()) { return "a refused write changed the buffer: ${why}"; }
+    cells[3] = -1;
+    return takes(r: writeInto(b: b, at: 100, value: 1000), what: "the write once there was room");
+}
+
 unsafe fn void bufferSourceTests(ref Tally t) {
     t.verdict(name: "buffer source: the options take Web Audio's defaults", why: defaults());
     t.verdict(name: "buffer source: a make sends its parameters' values, and the source has no input and one output",
@@ -589,6 +704,10 @@ unsafe fn void bufferSourceTests(ref Tally t) {
               why: holdsUntilDone());
     t.verdict(name: "buffer source: a start sends its buffer's install once, its cue and its start; a set after it an attach",
               why: startSends());
+    t.verdict(name: "buffer source: a write into a buffer it plays goes to a copy, every handle seeing the copy",
+              why: writeGoesToACopy());
+    t.verdict(name: "buffer source: a write into a held buffer with no room for the copy is OutOfMemory, changing nothing",
+              why: writeWithoutRoom());
     t.verdict(name: "buffer source: a context declares 1,024 buffers by default, and each takes 128 bytes (104 on wasm32)",
               why: bufferCapacity());
 }

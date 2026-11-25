@@ -279,13 +279,13 @@ it. Its members:
   - `bufferCapacity`, 1,024 by default, the buffers its sources play at once, held for its audio side (decision 44):
     128 bytes each on a 64-bit target, 104 on wasm32;
   - `memory`, `AudioMemory.global()` by default.
-- **What a make takes:** thirty-one parts, drawn from `options.memory` once each and in this order: the slot table,
+- **What a make takes:** thirty-two parts, drawn from `options.memory` once each and in this order: the slot table,
   the command ring, the backlog, the way back, the program side's connections (the connections and a list head for
   each slot, two allocations), the audio side (its array of nodes, its connections, two allocations, the marks of the
   lifetime walk and the order's search, the render's order, the slots' states, their blocks, a quantum for each of the
   channels a node carries, decision 38, and its parameters: their timelines, the events and a list head for each
   parameter, two allocations, the events' values and the parameters' states, then the buffers it holds and each
-  slot's playback), the render's output (its samples and
+  slot's playback), the render's output (its samples,
   the box that counts them), its suspends, the rows' source states, a byte each, the rows' buffers, a buffer source's
   each (an `Optional<AudioBuffer>`, seven pointers wide: 56 bytes on a 64-bit target, 28 on wasm32), the buffer each
   row's source plays, the buffers' table and their samples' holds (decision 44), the program side's copy of the
@@ -579,8 +579,8 @@ deleted once nothing references it and then disconnects its outputs).
   that made it.
 - **A program makes one with `AudioBuffer.make(options:)`, Web Audio's constructor** (decision 44), from
   `AudioBufferOptions.make(length:, sampleRate:)`, whose `numberOfChannels` is Web Audio's 1 and whose `memory` is the
-  global heap by default. Its samples, and the block that counts them, are drawn from that memory, never a context's,
-  so it belongs to no context; every sample is 0, as Web Audio's are. Its shape takes the context's ranges
+  global heap by default. Its samples, the block that counts them and the box its handles share are drawn from that
+  memory, never a context's, so it belongs to no context; every sample is 0, as Web Audio's are. Its shape takes the context's ranges
   (`shapeSupported`): outside them it is `NotSupported`, drawing nothing; with no room for the samples or their block
   it is `OutOfMemory`, the samples given back if only the block had no room, and so is a length whose samples no
   `isize` can count, before the memory is asked. An offline render makes one too, its output.
@@ -589,6 +589,11 @@ deleted once nothing references it and then disconnects its outputs).
 - **`copyToChannel(source:, channelNumber:, bufferOffset:)`** is Web Audio's: it copies as many frames of `source`, a
   `ConstView<float32>`, as fit from `bufferOffset`, and leaves the rest of the channel, and every other, untouched;
   an offset at or past the end copies nothing. Its refusals are `copyFromChannel`'s, `IndexSize`, writing nothing.
+- **A write into samples a context holds for a playing source goes to a copy** (decision 45): a new block drawn from
+  the buffer's memory, its samples copied, and every handle of the buffer turned to it, while the source plays the
+  block it took and lets it go when it is done. Later starts take the copy. With no room for the copy the write is
+  `OutOfMemory`, and nothing changes. A buffer no source holds is written in place, drawing nothing. So a buffer's
+  handles share a box, `Samples`, over the block they see now, `SampleData`, which the contexts holding it count.
 - **`copyFromChannel(destination:, channelNumber:, bufferOffset:)`** is Web Audio's: it copies as many frames as fit
   from `bufferOffset` into `destination`, a `View<float32>`, and leaves the rest of it untouched. An offset at or past
   the end copies nothing. A channel the buffer does not have is `IndexSize`, Web Audio's `IndexSizeError`, and so is an
@@ -947,7 +952,7 @@ index the node does not have.
   - the two sides' counts agree after every update through 28 calls of every kind, and nothing is refused;
   - three `setValue`s at one frame with two events declared take one place, and land together.
 
-  The `nodes` cases cover the twenty-five parts (thirty-one since the buffer player's buffers) and
+  The `nodes` cases cover the twenty-five parts (thirty-two since the buffer player's buffers) and
   `eventCapacity`'s range.
 
 ## The buffer player

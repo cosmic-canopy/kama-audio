@@ -1,10 +1,16 @@
-// audio::graph::Samples, the samples an `AudioBuffer` holds (decisions 4 and 6): channel-planar float32, each channel's
-// frames after the one before it, drawn once from the program's memory and never grown. An `AudioBuffer` is a counted
-// handle on one, so the samples live until its last copy is dropped.
+// audio::graph::Samples and audio::graph::SampleData, the samples an `AudioBuffer` holds (decisions 4, 6, 44 and 45).
+//
+// - **`SampleData` is a block of samples:** channel-planar float32, each channel's frames after the one before it, drawn
+//   once from the program's memory and never grown. It is counted, so a context that holds it for its sources keeps it
+//   (decision 44), and it counts the contexts that do.
+// - **`Samples` is what an `AudioBuffer`'s handles share:** the block they see now. A write into a block a context holds
+//   for a playing source goes to a copy (decision 45): a new block drawn from the buffer's memory, the samples copied,
+//   and the handles turned to it, while the source keeps the block it took. A block no context holds is written in
+//   place. So every handle of a buffer sees one write, as every reference to one Web Audio buffer does.
 
 import { audio::AudioMemory, audio::AudioError, audio::rt::CapacityError, audio::store::Slots, std::memory::Shared };
 
-export { Samples, samplesFrom, shapeSupported, MOST_CHANNELS };
+export { Samples, SampleData, samplesFrom, shapeSupported, MOST_CHANNELS };
 
 // Web Audio's ranges for a buffer's shape and a context's: implementations support at least 32 channels and sample rates
 // from 3,000 to 768,000 Hz, and a length is at least one frame. A rate that is NaN is outside them, as Web Audio's IDL
@@ -18,17 +24,19 @@ fn bool shapeSupported(int32 channels, int64 frames, float32 sampleRate) {
         && sampleRate <= HIGHEST_RATE;
 }
 
-type resource Samples {
+type resource SampleData {
     Slots<float32, AudioMemory> data;
     int32 channelCount = 0;
     int64 frameCount = 0;
     float32 rate = 0;
+    int64 holds = 0;   // the contexts holding it for their sources (decision 44)
 
     public ctor make(Slots<float32, AudioMemory> data, int32 channels, int64 frames, float32 sampleRate) {
         this.data = give data;
         this.channelCount = channels;
         this.frameCount = frames;
         this.rate = sampleRate;
+        this.holds = 0;
     }
 
     public const fn int32 channels() { return this.channelCount; }
@@ -40,12 +48,21 @@ type resource Samples {
     // Where the first channel's first frame is: what the audio side reads, channel after channel (decision 44).
     public unsafe const fn UnsafeConstPtr<float32> first() { return this.data.first(); }
 
-    // The sample of `channel` at `frame`. The caller keeps both in range.
+    // The sample of `channel` at `frame`, and its write. The caller keeps both in range.
     public const fn float32 at(int32 channel, int64 frame) { return this.data[cast<int64>(channel) * this.frameCount + frame]; }
 
-    // Writes the sample of `channel` at `frame`. The caller keeps both in range.
     public fn void write(int32 channel, int64 frame, float32 value) {
         this.data[cast<int64>(channel) * this.frameCount + frame] = value;
+    }
+
+    // Every sample `from` has, copied in: a copy for a write (decision 45). The two have one shape.
+    public fn void copyFrom(const ref SampleData from) {
+        int64 i = 0;
+        int64 count = this.data.count();
+        while (i < count) {
+            this.data[i] = from.data[i];
+            i = i + 1;
+        }
     }
 
     // Writes 0 to every sample: a buffer the program makes starts silent, as Web Audio's does, and `Slots` builds
@@ -58,13 +75,68 @@ type resource Samples {
             i = i + 1;
         }
     }
+
+    // A context holds it for its sources, and lets it go; and whether any does.
+    public fn void hold() { this.holds = this.holds + 1; }
+
+    public fn void letGo() { this.holds = this.holds - 1; }
+
+    public const fn bool held() { return this.holds > 0; }
 }
 
-// `channels` channels of `frames` frames at `sampleRate`, drawn from `memory`: the samples, then the block that counts
-// them. `OutOfMemory` when either has no room, or when the samples' count is past what an isize holds, never a count
-// that overflowed; the samples go back if the block has no room.
-fn Result<Shared<Samples, AudioMemory>, AudioError> samplesFrom(AudioMemory memory, int32 channels, int64 frames,
-                                                                float32 sampleRate) {
+type resource Samples {
+    Shared<SampleData, AudioMemory> current;
+    AudioMemory memory;
+
+    public ctor make(Shared<SampleData, AudioMemory> block, AudioMemory memory) {
+        this.current = give block;
+        this.memory = memory;
+    }
+
+    public const fn int32 channels() { return this.current.channels(); }
+
+    public const fn int64 frames() { return this.current.frames(); }
+
+    public const fn float32 sampleRate() { return this.current.sampleRate(); }
+
+    public unsafe const fn UnsafeConstPtr<float32> first() { return this.current.first(); }
+
+    public const fn float32 at(int32 channel, int64 frame) { return this.current.at(channel: channel, frame: frame); }
+
+    // Writes the sample of `channel` at `frame` into the block the handles see, in place: the render's own output, and a
+    // write `ownWrite` has made safe. The caller keeps both in range.
+    public fn void write(int32 channel, int64 frame, float32 value) {
+        this.current.write(channel: channel, frame: frame, value: value);
+    }
+
+    public fn void clear() { this.current.clear(); }
+
+    // The block the handles see, shared: what a context holds for its sources (decision 44).
+    public fn Shared<SampleData, AudioMemory> block() { return copy this.current; }
+
+    // Makes the block the handles see one a write may change (decision 45): when a context holds it for a playing
+    // source, a copy, drawn from the buffer's memory, the samples copied, the handles turned to it. False with no room
+    // for the copy, and then nothing changes.
+    public fn bool ownWrite() {
+        if (!this.current.held()) { return true; }
+        Result<Shared<SampleData, AudioMemory>, AudioError> drawn =
+            blockFrom(memory: this.memory, channels: this.current.channels(), frames: this.current.frames(),
+                      sampleRate: this.current.sampleRate());
+        Shared<SampleData, AudioMemory> copied = match (give drawn) {
+            case Ok(value: b): give b;
+            case Err(error: e): { return false; }
+        };
+        copied.copyFrom(from: this.current.deref());
+        this.current = give copied;
+        return true;
+    }
+}
+
+// A block of `channels` channels of `frames` frames at `sampleRate`, drawn from `memory`: the samples, then the box that
+// counts them. `OutOfMemory` when either has no room, or when the samples' count is past what an isize holds, never a
+// count that overflowed; the samples go back if the box has no room.
+fn Result<Shared<SampleData, AudioMemory>, AudioError> blockFrom(AudioMemory memory, int32 channels, int64 frames,
+                                                                 float32 sampleRate) {
     if (frames > 9223372036854775807 / cast<int64>(channels)) { return Result::Err(error: AudioError::OutOfMemory); }
     Optional<isize> count = try cast<isize>(cast<int64>(channels) * frames);
     isize total = match (count) {
@@ -76,8 +148,25 @@ fn Result<Shared<Samples, AudioMemory>, AudioError> samplesFrom(AudioMemory memo
         case Ok(value: d): give d;
         case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
     };
-    Optional<Shared<Samples, AudioMemory>> made =
-        try new(allocator: memory) Samples.make(data: give data, channels: channels, frames: frames, sampleRate: sampleRate);
+    Optional<Shared<SampleData, AudioMemory>> made =
+        try new(allocator: memory) SampleData.make(data: give data, channels: channels, frames: frames, sampleRate: sampleRate);
+    return match (give made) {
+        case Some(value: s): Result::Ok(value: give s);
+        case None: Result::Err(error: AudioError::OutOfMemory);
+    };
+}
+
+// A buffer's samples of `channels` channels of `frames` frames at `sampleRate`, drawn from `memory`: the block, then the
+// box its handles share. `OutOfMemory` when any has no room, and every part taken before goes back.
+fn Result<Shared<Samples, AudioMemory>, AudioError> samplesFrom(AudioMemory memory, int32 channels, int64 frames,
+                                                                float32 sampleRate) {
+    Result<Shared<SampleData, AudioMemory>, AudioError> drawn =
+        blockFrom(memory: memory, channels: channels, frames: frames, sampleRate: sampleRate);
+    Shared<SampleData, AudioMemory> block = match (give drawn) {
+        case Ok(value: b): give b;
+        case Err(error: e): { return Result::Err(error: e); }
+    };
+    Optional<Shared<Samples, AudioMemory>> made = try new(allocator: memory) Samples.make(block: give block, memory: memory);
     return match (give made) {
         case Some(value: s): Result::Ok(value: give s);
         case None: Result::Err(error: AudioError::OutOfMemory);

@@ -5,6 +5,9 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- A write into an `AudioBuffer` a source is playing goes to a copy (decision 45): the source plays what it took, later
+  starts and every handle of the buffer the write; with no room for the copy, `copyToChannel` is `OutOfMemory`. A
+  buffer draws three blocks, and a context thirty-two parts (2026-11-24).
 - `AudioBufferSourceNode.start(when:, offset:, duration:)`, `stop(when:)` and `ended()`: a buffer source plays its
   buffer from its start, frame for frame, and ends at its end, its duration or its stop. A context holds each buffer
   its sources play once, `OfflineAudioContextOptions.bufferCapacity` (1,024 by default), its samples until the last

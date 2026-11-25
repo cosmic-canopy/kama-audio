@@ -203,8 +203,11 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
     it; `copyToChannel` copies first when it is held, `OutOfMemory` with no room. 2 `buffer source` cases, each seen
     red first against the write in place; the cases counting a buffer's blocks re-counted to three, and a context's
     parts to thirty-two.
+  - on 2026-11-24, **the guarded write window** (decision 48; SPEC.md § `audio::AudioBuffer`): `channelsMut()`, the
+    package's `@viewable` contract `SamplesWritable` and its guard `ChannelsMut`, `opened()`, `writing()`, and a start or
+    a set refused while a window is open. 3 `buffer source` cases, each seen red against a stub first.
 
-  205 cases, green on every leg: native debug and release, wasm debug and release.
+  208 cases, green on every leg: native debug and release, wasm debug and release.
 - **Settled while building the program's buffers, reported to the owner to object to** (each within decision 44, on
   Web Audio's text):
   - **`AudioBufferOptions.make(length:, sampleRate:)`,** Web Audio's two required members, its `numberOfChannels` a
@@ -262,6 +265,13 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
   - **"held" is a context holding the block for a source,** counted on the block, from the first start that takes it to
     the moment the context lets it go after its last source; a write before any start, or after, is in place;
   - **the render's own output is written in place,** since no source can hold it before the render hands it over.
+- **Settled while building the guarded window, reported to the owner to object to** (within decision 48):
+  - **with no room for the copy, the window opens over no samples, and its guard's `opened()` answers `OutOfMemory`:**
+    a mint cannot answer a `Result`, so the window cannot refuse, and writing nothing is how it changes nothing;
+  - **the window's refusal of a start comes first among a start's own,** beside a second start's `InvalidState` and
+    before `Range`;
+  - **a window counts itself on the buffer's box,** so a window through one handle refuses a start through every other,
+    and two windows at once are counted apart.
 - **Settled while building the table, reported to the owner to object to** (each within decisions 34 and 35):
   - the name `SlotTable`, and its calls: `take()`, `countUp(id:)`, `countDown(id:)`, `nextRelease()`, `free(id:)`,
     `countOf(id:)`, `length()`, `capacity()`, `retired()`;

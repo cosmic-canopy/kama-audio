@@ -20,7 +20,7 @@
 import { Tally, named, letGo, countedIn, flushSends, expectSent, sentIn, takes, refuses, audio::OfflineAudioContext,
          audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer, audio::AudioBufferOptions,
          audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, audio::AudioParam, audio::RenderRequest,
-         audio::RenderStatus, audio::AudioDestinationNode, std::collections::DynamicArray };
+         audio::RenderStatus, audio::AudioDestinationNode, std::collections::DynamicArray, std::collections::View };
 
 export { bufferSourceTests, bufferSourceIn, bufferOf, buffersHeldIn, audioBuffersIn };
 
@@ -670,6 +670,106 @@ unsafe fn string writeWithoutRoom() {
     return takes(r: writeInto(b: b, at: 100, value: 1000), what: "the write once there was room");
 }
 
+// A write window (decision 48) writes every channel in place, one after another, a channel a slice of the view.
+unsafe fn string windowWrites() {
+    Optional<AudioBuffer> got = bufferOf(channels: 2, length: 100, rate: 48000);
+    AudioBuffer b = match (give got) { case Some(value: x): give x; case None: { return "the buffer was refused"; } };
+    isize seen = 0;
+    string why = "";
+    borrow b.channelsMut() as w {
+        Result<Unit, AudioError> opened = w.opened();
+        why = match (opened) { case Ok(value: u): ""; case Err(error: e): "the window did not open"; };
+        borrow w.viewMut() as v {
+            seen = v.length();
+            if (seen == 200) {
+                v[3] = 7;
+                View<float32> right = v.slice(from: 100, count: 100);
+                right[0] = 5;
+            }
+        }
+    }
+    if (!why.isEmpty()) { return why; }
+    if (seen != 200) { return "the window viewed ${seen} samples where 2 channels of 100, 200, were due"; }
+    InlineArray<float32>#(1) one = [0.0; (1)];
+    borrow one.viewMut() as v { Result<Unit, AudioError> r = b.copyFromChannel(destination: v, channelNumber: 0, bufferOffset: 3); }
+    float32 left = one[0];
+    borrow one.viewMut() as v { Result<Unit, AudioError> r = b.copyFromChannel(destination: v, channelNumber: 1, bufferOffset: 0); }
+    float32 right = one[0];
+    return left == 7 && right == 5 ? "" : "the window's writes read back ${left} and ${right} where 7 and 5 were due";
+}
+
+// While a buffer's write window is open, a start of a source on it, or a set of it, through any handle, is
+// InvalidState, changing nothing; once the window closes, both are taken.
+unsafe fn string windowRefuses() {
+    Optional<OfflineAudioContext> got = contextFor(length: 768, perUpdate: 768, buffers: 4, backlog: 32);
+    OfflineAudioContext context = match (give got) { case Some(value: x): give x; case None: { return "the context was refused"; } };
+    Optional<AudioBuffer> ramp = rampOf(frames: 300, c: null);
+    AudioBuffer b = match (give ramp) { case Some(value: x): give x; case None: { return "the buffer was refused"; } };
+    Optional<AudioBufferSourceNode> made = playerOf(context: context, buffer: copy b);
+    AudioBufferSourceNode s = match (give made) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+    Optional<AudioBufferSourceNode> spare = bufferSourceIn(context: context, options: AudioBufferSourceOptions.make());
+    AudioBufferSourceNode u = match (give spare) { case Some(value: n): give n; case None: { return "a source was refused"; } };
+    AudioBuffer other = copy b;
+    Optional<float64> none = Optional::None;
+    string why = "";
+    borrow b.channelsMut() as w {
+        why = refuses(r: s.start(when: 0, offset: 0, duration: none), want: "InvalidState", what: "a start inside the window");
+        if (why.isEmpty()) { why = refuses(r: u.setBuffer(buffer: copy other), want: "InvalidState", what: "a set inside the window"); }
+    }
+    if (!why.isEmpty()) { return why; }
+    isize held = buffersHeldIn(context: context);
+    if (held != 0) { return "the refused calls left ${held} buffers held"; }
+    why = takes(r: s.start(when: 0, offset: 0, duration: none), what: "the start once the window closed");
+    if (why.isEmpty()) { why = takes(r: u.setBuffer(buffer: copy other), what: "the set once the window closed"); }
+    return why;
+}
+
+// A write window opened on a buffer a playing source holds writes a copy (decisions 45 and 48): the source plays what
+// it took. With no room for the copy, the window opens over no samples and answers OutOfMemory.
+unsafe fn string windowCopies() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    UnsafePtr<int64> c = addr(of: cells[0]);
+    Optional<OfflineAudioContext> got = contextFor(length: 768, perUpdate: 768, buffers: 4, backlog: 32);
+    OfflineAudioContext context = match (give got) { case Some(value: x): give x; case None: { return "the context was refused"; } };
+    Optional<AudioBuffer> ramp = rampOf(frames: 300, c: c);
+    AudioBuffer b = match (give ramp) { case Some(value: x): give x; case None: { return "the buffer was refused"; } };
+    Optional<AudioBufferSourceNode> made = playerOf(context: context, buffer: copy b);
+    AudioBufferSourceNode s = match (give made) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+    Optional<float64> none = Optional::None;
+    string why = takes(r: s.start(when: 0, offset: 0, duration: none), what: "the start");
+    if (!why.isEmpty()) { return why; }
+    cells[3] = cells[1];
+    isize empty = -1;
+    string answered = "";
+    borrow b.channelsMut() as w {
+        Result<Unit, AudioError> opened = w.opened();
+        answered = match (opened) { case Ok(value: u): "Ok"; case Err(error: e): named(e: e); };
+        borrow w.viewMut() as v { empty = v.length(); }
+    }
+    if (answered != "OutOfMemory" || empty != 0) {
+        return "with no room for the copy the window answered ${answered} over ${empty} samples where OutOfMemory over 0 were due";
+    }
+    cells[3] = -1;
+    borrow b.channelsMut() as w {
+        borrow w.viewMut() as v {
+            isize i = 0;
+            while (i < v.length()) { v[i] = 9; i = i + 1; }
+        }
+    }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render did not start"; } };
+    context.update();
+    Optional<AudioBuffer> out = readyOf(r: r);
+    AudioBuffer o = match (give out) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = counts(b: o, from: 0, to: 300, first: 1);
+    if (!why.isEmpty()) { return "the playing source did not play what it took: ${why}"; }
+    InlineArray<float32>#(1) one = [0.0; (1)];
+    borrow one.viewMut() as v { Result<Unit, AudioError> rr = b.copyFromChannel(destination: v, channelNumber: 0, bufferOffset: 150); }
+    float32 x = one[0];
+    return x == 9 ? "" : "the buffer read ${x} after the window wrote 9";
+}
+
 unsafe fn void bufferSourceTests(ref Tally t) {
     t.verdict(name: "buffer source: the options take Web Audio's defaults", why: defaults());
     t.verdict(name: "buffer source: a make sends its parameters' values, and the source has no input and one output",
@@ -708,6 +808,11 @@ unsafe fn void bufferSourceTests(ref Tally t) {
               why: writeGoesToACopy());
     t.verdict(name: "buffer source: a write into a held buffer with no room for the copy is OutOfMemory, changing nothing",
               why: writeWithoutRoom());
+    t.verdict(name: "buffer source: a write window writes every channel in place, a channel a slice", why: windowWrites());
+    t.verdict(name: "buffer source: while a write window is open a start or a set of its buffer is InvalidState",
+              why: windowRefuses());
+    t.verdict(name: "buffer source: a write window on a playing buffer writes a copy, and with no room opens empty",
+              why: windowCopies());
     t.verdict(name: "buffer source: a context declares 1,024 buffers by default, and each takes 128 bytes (104 on wasm32)",
               why: bufferCapacity());
 }

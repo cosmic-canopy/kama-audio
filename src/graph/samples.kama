@@ -45,8 +45,11 @@ type resource SampleData {
 
     public const fn float32 sampleRate() { return this.rate; }
 
-    // Where the first channel's first frame is: what the audio side reads, channel after channel (decision 44).
+    // Where the first channel's first frame is: what the audio side reads, channel after channel (decision 44), and what
+    // a write window writes (decision 48).
     public unsafe const fn UnsafeConstPtr<float32> first() { return this.data.first(); }
+
+    public unsafe fn UnsafePtr<float32> firstMut() { return this.data.firstMut(); }
 
     // The sample of `channel` at `frame`, and its write. The caller keeps both in range.
     public const fn float32 at(int32 channel, int64 frame) { return this.data[cast<int64>(channel) * this.frameCount + frame]; }
@@ -87,11 +90,20 @@ type resource SampleData {
 type resource Samples {
     Shared<SampleData, AudioMemory> current;
     AudioMemory memory;
+    int32 windows = 0;   // write windows open on it (decision 48)
 
     public ctor make(Shared<SampleData, AudioMemory> block, AudioMemory memory) {
         this.current = give block;
         this.memory = memory;
+        this.windows = 0;
     }
+
+    // A write window opened and closed on it (decision 48), and whether one is open.
+    public fn void openWindow() { this.windows = this.windows + 1; }
+
+    public fn void closeWindow() { this.windows = this.windows - 1; }
+
+    public const fn bool writing() { return this.windows > 0; }
 
     public const fn int32 channels() { return this.current.channels(); }
 
@@ -100,6 +112,8 @@ type resource Samples {
     public const fn float32 sampleRate() { return this.current.sampleRate(); }
 
     public unsafe const fn UnsafeConstPtr<float32> first() { return this.current.first(); }
+
+    public unsafe fn UnsafePtr<float32> firstMut() { return this.current.firstMut(); }
 
     public const fn float32 at(int32 channel, int64 frame) { return this.current.at(channel: channel, frame: frame); }
 

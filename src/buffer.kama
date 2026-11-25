@@ -17,7 +17,42 @@ import { audio::graph::Samples, audio::graph::SampleData, audio::graph::samplesF
          AudioError, AudioMemory,
          std::memory::Shared, std::collections::View, std::collections::ConstView };
 
-export { AudioBuffer, AudioBufferOptions };
+export { AudioBuffer, AudioBufferOptions, ChannelsMut, SamplesWritable };
+
+// The mint of a buffer's write window (decision 48): `borrow b.channelsMut() as w { … }`.
+@viewable type contract SamplesWritable<G> for resource { fn G channelsMut(); }
+
+// A buffer's write window (decision 48), Web Audio's `getChannelData` for writing: it lives only as what a `borrow`
+// holds, and its destructor closes it once, on every path out of the window (kama's KR-124).
+// - **Opening it makes the samples the buffer's own:** a copy when a context holds them for a playing source
+//   (decision 45). With no room for the copy it opens over no samples, and `opened()` answers `OutOfMemory`.
+// - **While it is open the buffer counts it,** so a start of a source on the buffer, or a set of it as a source's buffer,
+//   through any handle, is `InvalidState`: nothing can take the samples while they are being written.
+// - **`viewMut()` is every channel's frames, one channel after another,** a channel a `.slice` of it, written in place.
+type view ChannelsMut implements ViewableMut<View<float32>> {
+    UnsafePtr<Samples> cell;
+    bool open = false;
+
+    unsafe ctor over(UnsafePtr<Samples> at) {
+        this.cell = at;
+        this.open = at[0].ownWrite();
+        if (this.open) { at[0].openWindow(); }
+    }
+
+    // Whether the window holds the samples to write: `OutOfMemory` when it had no room to copy them.
+    public const fn Result<Unit, AudioError> opened() {
+        if (this.open) { return Result::Ok(value: Unit::Unit); }
+        return Result::Err(error: AudioError::OutOfMemory);
+    }
+
+    // Every channel's frames, one channel after another; none when it did not open.
+    public unsafe fn View<float32> viewMut() {
+        isize count = this.open ? cast<isize>(cast<int64>(this.cell[0].channels()) * this.cell[0].frames()) : 0;
+        return View::<float32>.over(at: this.cell[0].firstMut(), count: count);
+    }
+
+    unsafe ~ChannelsMut() { if (this.open) { this.cell[0].closeWindow(); } }
+}
 
 // Web Audio's `AudioBufferOptions`, with the program's memory its samples are drawn from (decision 44).
 type value AudioBufferOptions {
@@ -32,7 +67,7 @@ type value AudioBufferOptions {
     }
 }
 
-type resource AudioBuffer implements Copyable<This>(bare: give) {
+type resource AudioBuffer implements Copyable<This>(bare: give), SamplesWritable<ChannelsMut> {
     Shared<Samples, AudioMemory> samples;
 
     // A buffer over `samples`. Its type is in `audio::graph`, so only the package makes one.
@@ -83,6 +118,12 @@ type resource AudioBuffer implements Copyable<This>(bare: give) {
     // The block of samples its handles see now, shared: what a context holds for its audio side while a source plays
     // it (decision 44). Its type is in `audio::graph`, so only the package reads it.
     public fn Shared<SampleData, AudioMemory> block() { return this.samples.block(); }
+
+    // Opens the buffer's write window (decision 48): `borrow b.channelsMut() as w { borrow w.viewMut() as v { … } }`.
+    public unsafe fn ChannelsMut channelsMut() { return ChannelsMut.over(at: addr(of: this.samples.derefMut())); }
+
+    // Whether a write window on the buffer is open, through any handle: a start or a set of it then is `InvalidState`.
+    public const fn bool writing() { return this.samples.writing(); }
 
     // The sample rate, in Hz.
     public const fn float32 sampleRate() { return this.samples.sampleRate(); }

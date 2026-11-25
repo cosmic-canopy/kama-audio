@@ -594,6 +594,16 @@ deleted once nothing references it and then disconnects its outputs).
   block it took and lets it go when it is done. Later starts take the copy. With no room for the copy the write is
   `OutOfMemory`, and nothing changes. A buffer no source holds is written in place, drawing nothing. So a buffer's
   handles share a box, `Samples`, over the block they see now, `SampleData`, which the contexts holding it count.
+- **Web Audio's `getChannelData` for writing is a guarded window** (decision 48): `borrow b.channelsMut() as w {
+  borrow w.viewMut() as v { … } }`, `v` a `View<float32>` of every channel's frames, one channel after another, a
+  channel a `.slice` of it, written in place with no copy. Its mint, through the package's `@viewable` contract
+  `SamplesWritable`, returns a guard, `ChannelsMut`, a `type view` whose destructor closes it once on every path out
+  (kama's KR-124). Opening it makes the samples the buffer's own, a copy when a context holds them for a playing source
+  (decision 45); with no room for the copy it opens over no samples and its `opened()` answers `OutOfMemory`. While it
+  is open, `writing()` is true through every handle, and a source's start on the buffer, or a set of it as a source's
+  buffer, is `InvalidState`, changing nothing; after it closes both are taken. Web Audio would take the buffer and drop
+  the window's later writes unseen. Two nested windows, since kama mints a view with no argument, and only from the
+  type it views.
 - **`copyFromChannel(destination:, channelNumber:, bufferOffset:)`** is Web Audio's: it copies as many frames as fit
   from `bufferOffset` into `destination`, a `View<float32>`, and leaves the rest of it untouched. An offset at or past
   the end copies nothing. A channel the buffer does not have is `IndexSize`, Web Audio's `IndexSizeError`, and so is an
@@ -1034,7 +1044,16 @@ Web Audio's § AudioBufferSourceNode).
   - a start sends `install`, `cue` and `start`, a second source of the buffer no install, and a set after a start
     `attach`;
   - the options declare 1,024 buffers, none is `NotSupported`, and each takes 128 bytes on a 64-bit target, 104 on
-    wasm32.
+    wasm32;
+  - a write into a buffer a source plays goes to a copy: the source plays the ramp it took, every handle reads the
+    write, a later source plays it, and the old block is freed once the source is done; with no room for the copy the
+    write is `OutOfMemory`, the buffer unchanged, and taken with room; before any start a write draws nothing;
+  - a write window views both channels of a 2 × 100 buffer, 200 samples, and its writes at frame 3 and at channel 1's
+    slice read back;
+  - inside a window a start of a source on the buffer, and a set of it through another handle, are `InvalidState`,
+    holding no buffer, and both are taken once it closes;
+  - a window on a playing buffer with no room for the copy answers `OutOfMemory` over 0 samples; with room it writes a
+    copy, the source playing the ramp it took and the buffer reading the window's 9s.
 
 ## Proved by mutation
 

@@ -51,6 +51,9 @@ type resource Slots<T: value, A: Allocator> {
     // Where the first element is: what the audio side reads a buffer's samples through (decision 44).
     public unsafe const fn UnsafeConstPtr<T> first() { return this.data; }
 
+    // The same, writable: what a buffer's write window views (decision 48).
+    public unsafe fn UnsafePtr<T> firstMut() { return this.data; }
+
     unsafe ~Slots() {
         if (this.data != null) {
             this.alloc.deallocate(pointer: cast<UnsafePtr>(this.data), bytes: cast<usize>(this.cap) * sizeof(T),

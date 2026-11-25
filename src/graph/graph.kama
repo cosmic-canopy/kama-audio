@@ -504,7 +504,7 @@ type resource ContextState {
     // `TooManyCommands`, and with every declared buffer held `TooManyBuffers`.
     public unsafe fn Result<Unit, AudioError> setBufferOf(int64 node, AudioBuffer buffer) {
         int64 slot = slotOf(id: node);
-        if ((this.sources[slot] & BUFFER_SET) != 0) { return Result::Err(error: AudioError::InvalidState); }
+        if ((this.sources[slot] & BUFFER_SET) != 0 || buffer.writing()) { return Result::Err(error: AudioError::InvalidState); }
         if ((this.sources[slot] & STARTED) != 0 && (this.sources[slot] & ENDED) == 0) {
             Shared<SampleData, AudioMemory> samples = buffer.block();
             bool holding = this.holding(first: samples.first());
@@ -531,6 +531,12 @@ type resource ContextState {
                                                         Optional<float64> duration) {
         int64 slot = slotOf(id: node);
         if ((this.sources[slot] & STARTED) != 0) { return Result::Err(error: AudioError::InvalidState); }
+        // A buffer being written in a window cannot be taken (decision 48).
+        bool writing = match (this.buffers[slot]) {
+            case Some(value: b): b.writing();
+            case None: false;
+        };
+        if (writing) { return Result::Err(error: AudioError::InvalidState); }
         Optional<int64> at = frameAt(time: when, sampleRate: this.rate);
         int64 frame = match (at) {
             case Some(value: f): f;

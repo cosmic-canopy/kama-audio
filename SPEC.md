@@ -968,7 +968,7 @@ index the node does not have.
 
 ## The buffer player
 
-**Web Audio's `AudioBufferSourceNode`, a source that plays an `AudioBuffer`** (decisions 3, 4, 32, 41, 44, 46 and 48;
+**Web Audio's `AudioBufferSourceNode`, a source that plays an `AudioBuffer`** (decisions 3, 4, 32, 41, 44, 46, 48 and 49;
 Web Audio's § AudioBufferSourceNode).
 
 ### `audio::AudioBufferSourceNode`
@@ -1020,9 +1020,11 @@ Web Audio's § AudioBufferSourceNode).
   setter and at the make, Web Audio's IDL `TypeError`. A start sends a `Loop(node, loop, start, end)` command after its
   cue when it loops, and a setter while it plays sends one, which takes effect from the quantum it lands in; with no
   room for it, `TooManyCommands`.
-- **The loop's frames are Web Audio's `actualLoopStart` and `actualLoopEnd`:** its points, as the buffer's frames by
-  the offset's rule, when `loopStart` is at least 0, `loopEnd` above 0 and `loopStart` below it, the end at most the
-  buffer's; otherwise, and when its start is past the buffer's end, the whole buffer. **Its seam is spliced at
+- **The loop's frames are Web Audio's `actualLoopStart` and `actualLoopEnd`,** its points as the buffer's frames by
+  the offset's rule, each as its own definition reads it (decision 49), where the playback pseudocode's condition
+  would loop the whole buffer: a `loopStart` below 0 is 0, and a `loopEnd` of 0 or below, or past the buffer's end, is
+  the buffer's end. What is left loops when it is a range; a `loopStart` at or after `loopEnd`, or past the buffer's
+  end, loops the whole buffer. **Its seam is spliced at
   `loopEnd`:** the frame after the loop's last is `loopStart`'s, never the frame after `loopEnd` (Chromium's and the
   Looping section's reading, RESEARCH.md § 14.1). **A playhead at or past `loopEnd` enters the loop at its start,** a
   start past `loopEnd` (disagreement 2) and a `loopEnd` moved before the playhead alike, as Chromium's read index does.
@@ -1046,7 +1048,7 @@ Web Audio's § AudioBufferSourceNode).
   `cue 0:1 on buffer 0:1 from 0.125 for 0.5`; and `Attach(node, buffer)`, `attach buffer 0:1 to 2:1`. The audio side
   refuses and counts an install at a held id, a forget of none, a cue to a node that is not a buffer source or has
   started, or naming a buffer it does not hold, and an attach to a source that has one.
-- **Tested** (`tests/src/buffer_source_tests.kama`, the `buffer source` cases, 52 of them: the first 41 each seen red
+- **Tested** (`tests/src/buffer_source_tests.kama`, the `buffer source` cases, 55 of them: the first 41 each seen red
   against a stub first, the defaults' against options stubbed wrong, but the last two, which mutations proved: a wrong
   frame count in the install and a cue without its duration, each caught; then the cases the mutation pass wrote,
   § Proved by mutation, the buffer player; then the loop's edges, each seen red first or proved by mutation):
@@ -1098,7 +1100,9 @@ Web Audio's § AudioBufferSourceNode).
     release;
   - going backwards over the loop 20 to 50 from frame 40, it plays 41 down to 21, then 50 down to 21 round again, and
     never ends: green on its first run, as the wrap was built, and proved by three mutations of the wrap (to
-    `loopStart`, a frame early, and none), each caught.
+    `loopStart`, a frame early, and none), each caught;
+  - over the points −10 and 50 frames it plays 1 to 50 round and round; with `loopStart` 20 and `loopEnd` 0, or −10,
+    it plays 1 to 100, then 21 to 100 round (decision 49), each seen red first, looping the whole buffer.
 
 ## Proved by mutation
 

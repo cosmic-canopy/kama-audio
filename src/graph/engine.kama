@@ -449,18 +449,17 @@ type resource Engine {
             ch = ch + 1;
         }
         float64 step = this.stepOf(slot: slot, bufferRate: v.rate);
-        // The loop's frames (Web Audio's actualLoopStart and actualLoopEnd): its points when they make a loop, the
-        // end at most the buffer's, and otherwise the whole buffer; a start past the buffer's end loops it whole.
+        // The loop's frames (Web Audio's actualLoopStart and actualLoopEnd), each point as its own definition reads it
+        // (decision 49): a loopStart below 0 is 0, and a loopEnd of 0 or below, or past the buffer's end, is the
+        // buffer's end; what is left loops when it is a range, and otherwise the whole buffer.
         float64 frames = cast<float64>(v.frames);
         float64 loopStart = 0;
         float64 loopEnd = frames;
         if (p.loop) {
             float64 s = positionAt(time: p.loopStart, rate: v.rate);
             float64 e = positionAt(time: p.loopEnd, rate: v.rate);
-            if (s >= 0 && e > 0) {
-                loopStart = s;
-                loopEnd = e < frames ? e : frames;
-            }
+            loopStart = s > 0 ? s : 0;
+            loopEnd = e > 0 && e < frames ? e : frames;
             // A loopStart at or after loopEnd, or past the buffer's end, loops it whole.
             if (loopStart >= loopEnd) {
                 loopStart = 0;

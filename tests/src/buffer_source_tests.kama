@@ -1165,6 +1165,21 @@ unsafe fn string backwardLoop(ref AudioBuffer o, bool ended) {
     return ended ? "a source looping backwards ended with no stop" : "";
 }
 
+unsafe fn string loopFromZero(ref AudioBuffer o, bool ended) {
+    // A loopStart below 0 is 0 (decision 49): over the loop -10..50, 1 to 50 round and round.
+    string why = loops(b: o, from: 0, to: 1000, at: 1, first: 1, last: 50);
+    if (!why.isEmpty()) { return why; }
+    return ended ? "a looping source ended with no stop" : "";
+}
+
+unsafe fn string loopToTheEnd(ref AudioBuffer o, bool ended) {
+    // A loopEnd of 0 or below is the buffer's end (decision 49): from loopStart 20, 1 to 100, then 21 to 100 round.
+    string why = counts(b: o, from: 0, to: 100, first: 1);
+    if (why.isEmpty()) { why = loops(b: o, from: 100, to: 1000, at: 21, first: 21, last: 100); }
+    if (!why.isEmpty()) { return why; }
+    return ended ? "a looping source ended with no stop" : "";
+}
+
 // A source that fills one quantum ends in it: the update that renders it reads its end.
 unsafe fn string endsInItsQuantum() {
     Optional<OfflineAudioContext> got = contextFor(length: 512, perUpdate: 128, buffers: 4, backlog: 32);
@@ -1352,6 +1367,15 @@ unsafe fn void bufferSourceTests(ref Tally t) {
     t.verdict(name: "buffer source: going backwards, a loop wraps from loopStart round to loopEnd, and never ends",
               why: pitched(frames: 100, rate: 48000, length: 1000, options: loopRated(start: 20, end: 50, playbackRate: -1),
                            when: 0, offset: 40, duration: -1, check: backwardLoop));
+    t.verdict(name: "buffer source: a loopStart below 0 loops from 0",
+              why: looping(frames: 100, length: 1000, options: loopFrom(start: -10, end: 50), offset: 0, duration: -1,
+                           check: loopFromZero));
+    t.verdict(name: "buffer source: a loopEnd of 0, with loopStart set, loops to the buffer's end",
+              why: looping(frames: 100, length: 1000, options: loopFrom(start: 20, end: 0), offset: 0, duration: -1,
+                           check: loopToTheEnd));
+    t.verdict(name: "buffer source: a loopEnd below 0 loops to the buffer's end",
+              why: looping(frames: 100, length: 1000, options: loopFrom(start: 20, end: -10), offset: 0, duration: -1,
+                           check: loopToTheEnd));
     t.verdict(name: "buffer source: a source that fills one quantum ends in it, read by that quantum's update",
               why: endsInItsQuantum());
     t.verdict(name: "buffer source: a whole frame is read exactly beside a frame that is not finite", why: wholeBesideInfinity());

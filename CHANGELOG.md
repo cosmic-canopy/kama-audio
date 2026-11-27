@@ -5,6 +5,9 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- `AudioBufferSourceNode`'s loop points are read as Web Audio defines each one (decision 49): a `loopStart` below 0
+  loops from 0, and a `loopEnd` of 0 or below loops to the buffer's end, where both looped the whole buffer
+  (2026-11-27).
 - `AudioBufferSourceNode` reads between frames linearly (decision 46): `playbackRate` and `detune`, k-rate, a buffer
   at another rate than the context's, a start or an offset between frames, a negative rate, and the clamp at 1,024. A
   `Start` command carries its fraction (2026-11-25).

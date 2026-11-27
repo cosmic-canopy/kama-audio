@@ -293,8 +293,9 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
   - **a playhead at or past `loopEnd` enters the loop at `loopStart` exactly,** a start past it and a `loopEnd` moved
     before it alike, as Chromium's read index does, where Web Audio's prose says playback begins at `loopEnd`: with the
     seam spliced there, `loopStart`'s frame is the one after it;
-  - **a negative `loopStart` loops the whole buffer,** Web Audio's pseudocode's condition, where its prose says looping
-    begins at 0: no case holds it yet, and Chromium's source is the one to read before one does.
+  - **a negative `loopStart` loops from 0, and a `loopEnd` of 0 or below to the buffer's end,** each loop point as its
+    own definition reads it: decision 49, the owner's on 2026-11-27, once Chromium's source was read. The pseudocode's
+    condition, which loops the whole buffer for both, was taken here until then.
 - **Settled while building the reader, reported to the owner to object to** (within decision 46, on Web Audio's text,
   then the four implementations, then Chromium's):
   - **the start's fraction is kept** (disagreement 1): the `Start` command carries it, a `float64`, 0 for a time made

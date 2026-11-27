@@ -613,7 +613,10 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
   - on 2026-11-24, the buffer player's last two, asked while readying its session on RESEARCH.md § 14: the node reads
     between frames linearly, the ladder's other rungs with AUD-30's voices (46), and the loop seam's test is seeded
     noise compared exactly (47); and, found building the buffer's make, how a program writes a buffer's samples:
-    Web Audio's calls and a guarded window (48).
+    Web Audio's calls and a guarded window (48);
+  - on 2026-11-27, the buffer player's loop edges, asked once Chromium's, WebKit's and Firefox's sources were read for
+    step 2's open ends: each loop point read as its own definition reads it (49), and a step longer than the loop
+    wrapping by whole loops (50).
 - **Found on the way: KAUD-7, KAUD-8, KAUD-9 and KAUD-10.**
   - std's collections trap when their allocator has no room (KAUD-7, kama's KR-403, briefed). So every declared
     capacity takes its storage as the ring's does, through `Slots`, since 2026-11-18 in the internal module
@@ -634,8 +637,11 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
     its writes and window (step 1), and the buffer source, its table, loop and reader (step 2), proved by mutation
     (SPEC.md § Proved by mutation, the buffer player). What is left, in order:
     0. **The start:** pull kyoten, fast-forward `../kama-window`, and run both gates on the pin; read kama's log since
-       it (0.9.1028 to 0.9.1030 were read on 2026-11-26, kama's origin at `70d4f3ca`, and need no bump: a dependency's
-       syntax error said once, a package's C including its own `<name>.kama.h`, and iOS apps).
+       it (0.9.1028 to 0.9.1033 were read by 2026-11-27, kama's origin at `e96bccd3`, and need no bump for audio: a
+       dependency's syntax error said once, a package's C including its own `<name>.kama.h`, iOS apps, an unreached
+       dependency adding nothing to the C command line, `query --search --deps`, and KR-449 and KR-450, which fix
+       kyoten's KY-69 and KY-70, for the Windows box to retire when the pin moves). Both gates were green on the pin on
+       2026-11-27: this package's 238 cases on every leg in 27 s, and kyoten's in 8 min 19 s.
     1. **Step 2's open ends,** each test-first: a backward loop's case (the wrap from `loopStart` to `loopEnd` and a
        playhead past `loopEnd` entering at it, built and held by no case); Chromium's silence when one quantum's step
        passes the loop's length; and a negative `loopStart`, read first in Chromium's source (settled as Web Audio's
@@ -691,7 +697,7 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
     in kyoten's `.scratch/kama-pin-0.9.978`, 0.9.1026 in `.scratch/kama-pin-0.9.1026`, 0.9.966 and 0.9.981 beside
     them, and P5 to P9's 0.9.945 in `.scratch/kama-pin-0.9.945`.
   - This package's gate is green on it with no change, 179 cases on every leg, as it was on 0.9.1026. kyoten's
-    `tools/test.sh` is green on it on the Mac, last on 2026-11-26 over the Windows box's input work (12 min 31 s): the
+    `tools/test.sh` is green on it on the Mac, last on 2026-11-27 over the Windows box's input work (8 min 19 s): the
     engine's 961 cases natively and on wasm, each debug and release, the frame guard, the tool's 287, `kyoten check`,
     fps native and on wasm, and vr checked.
     Its native legs need Homebrew's `CPATH` and `LIBRARY_PATH`, where the engine's tests compile `@kama/window`'s C;
@@ -1873,6 +1879,38 @@ Those questions stay in kyoten's `audio.md`.
     - **Why:** every write is either one call or inside a window the buffer can see open and closed, so no write can
       race the audio thread, and a program that fills samples one at a time writes them in place with no copy, as Web
       Audio's `getChannelData()` lets it.
+49. **Decided on 2026-11-27: each loop point is read as its own definition reads it** (AUD-29, the buffer player;
+    RESEARCH.md § 14.1 and § 14.2). Web Audio defines `loopStart` below 0 as 0 and `loopEnd` of 0 or below as the
+    buffer's end, but its normative playback pseudocode takes the loop points only when `loopStart >= 0 && loopEnd > 0`,
+    and loops the whole buffer otherwise. So `loop = true` with `loopStart = 1 s` and `loopEnd` left at its default 0
+    repeats 0 to 3 s of a 3 s buffer by the pseudocode, and 1 s to 3 s by the definitions. The build had taken the
+    pseudocode's condition, pending Chromium's source. Asked first about a negative `loopStart` (Chromium and WebKit
+    clamp it to 0, Firefox takes the whole buffer), the owner took the definitions; asked then about `loopEnd` of 0 with
+    `loopStart` set (Chromium takes the buffer's end, WebKit and Firefox the whole buffer), the owner took the
+    definitions again.
+    - **A `loopStart` below 0 loops from 0,** and **a `loopEnd` of 0 or below, or past the buffer's end, loops to the
+      buffer's end.** A negative `loopEnd` is the buffer's end too, by its definition, where Chromium clamps it to 0
+      and loops the whole buffer.
+    - **What is left loops when it is a range, and otherwise the whole buffer:** a `loopStart` at or after `loopEnd`,
+      or past the buffer's end, loops it whole, as every reading has it.
+    - **Why:** it is the package's rule for the text, the prose where the pseudocode differs; each definition says what
+      its attribute means outright, where the pseudocode's condition only guards a range; and it keeps what a program
+      that sets one loop point asks for.
+50. **Decided on 2026-11-27: a step longer than the loop wraps by whole loops** (AUD-29, the buffer player;
+    RESEARCH.md § 14.1 and § 14.2). A short loop pitched far up (a 30-frame single cycle at a `playbackRate` of 100)
+    jumps past the whole loop in one frame. The build took one loop length off and then entered at `loopStart` going
+    forwards, which neither reference does, and going backwards could leave the playhead below 0 and read before the
+    buffer's first sample. Offered Web Audio's whole-loop wrap, Chromium's and WebKit's silence, or their silence only
+    while looping, the owner took the recommendation.
+    - **The playhead wraps as the playback pseudocode's `while` loops do,** computed with `std::math::fmod`: forwards
+      to `loopStart` plus the overshoot past it modulo the loop's length, backwards to `loopEnd` less the overshoot
+      below `loopStart` modulo the length, and to `loopStart` itself when the overshoot is a whole number of loops.
+    - **It keeps playing, aliased,** where Chromium and WebKit go silent for every quantum whose step passes the loop's
+      length. A source that does not loop plays its frame and ends, as built.
+    - **Why:** it is the normative text, and decision 1's choice of the spec over "the browser" again: the package's
+      engine renders on both legs, so a browser's guard is not a parity it owes. It has no threshold where a pitch bend
+      cuts out, and the browsers' rule, applied to a source that does not loop, holds a voice that never ends while its
+      rate stays that high.
 
 ## Where the truth is
 

@@ -1592,13 +1592,38 @@ Read from `WebAudio/web-audio-api` `index.bs` at `afa7542ea84e` (2026-11-17), §
 - **The ranges:** a negative `when`, `offset` or `duration` is a `RangeError`; a `loopEnd` of 0 or below, or past the
   buffer's end, loops at the end; a `loopStart` below 0 is 0; and a `loopStart` at or after `loopEnd` loops the whole
   buffer. `duration` is "seconds of total buffer content to be output, including any whole or partial loop iterations".
+  `start()`'s `offset` "is silently clamped to [0, duration], when startTime is reached".
+- **Which passage rules** (read again on 2026-11-27, `index.bs` unchanged since `afa7542ea84e`): "Playback of
+  AudioBuffer Contents" is "This normative section", its pseudocode with it, and the Looping section is "non-normative.
+  Please see the playback algorithm for normative requirements". The attributes' definitions and `start()`'s text are
+  normative too, so where they and the pseudocode differ, the text disagrees with itself.
+- **The pseudocode at the loop's edges:**
+  - **its loop points** are taken only when `loopStart >= 0 && loopEnd > 0 && loopStart < loopEnd`, else the whole
+    buffer, so a negative `loopStart`, or a `loopEnd` of 0 with `loopStart` set, loops the whole buffer;
+  - **its first frame** moves a forward start at or past `actualLoopEnd` to it, and a backward start below
+    `actualLoopStart` up to it (`if (!started)`);
+  - **the loop is entered** going forwards once the playhead reaches `loopStart`, and, for a start past `loopEnd`, once
+    it is below `loopEnd`. So a backward start past `loopEnd` plays the tail down into the loop;
+  - **once entered, it wraps by whole loops:** `while (bufferTime >= actualLoopEnd) bufferTime -= actualLoopEnd -
+    actualLoopStart`, and `while (bufferTime < actualLoopStart)` adds it, so a step longer than the loop wraps as many
+    times as it takes. An overshoot of a whole number of loops going backwards lands on `actualLoopStart`;
+  - **a frame outside the buffer is silent,** `bufferTime >= 0 && bufferTime < buffer.duration` or else 0, while its
+    time still advances and counts toward `bufferTimeElapsed`.
 - **Where the text disagrees with itself,** each read from the pseudocode against its prose:
   - the pseudocode's first frame reads exactly `offset`, ignoring the start's fraction the prose keeps;
   - a forward start past `loopEnd` plays the buffer's tail without looping by the pseudocode, and "will begin at
     loopEnd" by the prose; every implementation below wraps to `loopStart`;
-  - for a negative rate the prose's offset test is "greater than" and the pseudocode's `<`;
+  - for a negative rate, `start()`'s prose reads "If offset is greater than loopStart, playbackRate is negative, and
+    loop is true, playback will begin at loopStart", which taken as written moves every backward start inside the loop
+    to `loopStart`. The pseudocode's test is `offset < actualLoopStart`, so the prose's "greater than" reads as a typo
+    for "less than". Nothing in the text moves a backward start past `loopEnd`. (The build read this, until
+    2026-11-27, as a backward playhead past `loopEnd` entering at `loopEnd`, which no passage says.);
+  - a negative `loopStart` is 0 by its definition and loops the whole buffer by the pseudocode's condition; a `loopEnd`
+    of 0 or below is the buffer's end by its definition and, with `loopStart` set, the whole buffer by the condition;
   - `bufferTimeElapsed` takes no absolute value, so a negative rate never reaches its `duration`; Chromium, WebKit and
     web-audio-api-rs take one;
+  - the pseudocode counts a silent frame past the buffer toward `duration`, where the prose's `duration` is "buffer
+    content to be output";
   - the pseudocode ends only at the stop time, the prose also when the whole buffer has played.
 
 ### 14.2 The browsers' readers, and web-audio-api-rs's
@@ -1618,6 +1643,22 @@ Beside the table:
 - **Chromium and WebKit clamp the rate to ±1,024** and output silence when one quantum's step passes the loop's length;
   past a buffer that does not loop, they and web-audio-api-rs extrapolate linearly from the last two frames, which the
   text does not ask.
+
+**The loop's edges, read on 2026-11-27** for the buffer player's open ends, in Chromium at `0c5fb7141025` (main; the
+file's last change, 2026-10-12, and the same 37,370-byte file as `0cb32569a13c`'s by size), WebKit at `5f4d858d049a`
+(main, 2026-11-20) and Firefox at `6e8266789b98` (`mozilla-firefox/firefox` main, 2026-11-11):
+
+| | A negative `loopStart` | `loopEnd` of 0, `loopStart` set | A backward playhead past `loopEnd` | A backward playhead below `loopStart` | A step longer than the loop |
+|---|---|---|---|---|---|
+| Chromium (`UpdateEffectiveLoopPoints`, `RenderFromBuffer`) | 0: `std::clamp(loop_start_, 0.0, buffer_duration)` | the buffer's end (`loop_end_ == 0.0 ? buffer_duration`); a negative `loopEnd` clamps to 0, so the whole buffer | plays the tail down ("negative playback rates can start in the tail past the loop end"); its reader splices only where `read_index < virtual_end_frame` | clamped to `loopStart` at each quantum's top ("Reverse Loop Clamping") | silence: `if (std::abs(computed_playback_rate) > virtual_delta_frames) return false`, and `Process()` zeroes the whole bus, holding the playhead and never ending; looping or not, the length being the whole buffer's when not |
+| WebKit (`renderFromBuffer`) | 0: `std::clamp(m_loopStart, 0.0, bufferDuration)` | the whole buffer: `m_loopEnd <= 0 ? 0`, then `loopStart < loopEnd` fails | "left alone so playback descends into the loop" | clamped to `loopStart` | silence, as Chromium's (`std::abs(pitchRate) > virtualDeltaFrames`) |
+| Firefox (`AudioBufferSourceNode.cpp`) | the whole buffer: the pseudocode's condition, `mLoopStart >= 0.0 && mLoopEnd > 0.0 && mLoopStart < mLoopEnd` | the whole buffer, the same condition | (not read; § 14.2's row: a negative rate plays forwards) | (not read) | (not read) |
+
+Each wrap within the loop is Chromium's `std::fmod` of the overshoot, `virtual_start_frame + virtual_delta_frames -
+std::fmod(overflow, virtual_delta_frames)` going backwards, which an overshoot of whole loops lands on `loopEnd`, where
+the pseudocode lands on `loopStart`. It is reached only under its silence check, so it never wraps more than once.
+Chromium's backward catch-up at a quantum's top writes silence while its read index is at or past the buffer's length,
+and counts none of it toward a duration.
 
 ### 14.3 The game engines' default
 

@@ -745,19 +745,38 @@ Audio's `AudioDestinationNode`, its `destination` attribute, and its rendering a
 - **A silent node writes nothing and adds nothing,** Chromium's silent flag, so silence costs a flag. A muted node, out
   of the order, renders nothing and is fed nothing.
 - **Channels, Web Audio's way:** a node's input carries the most channels of its inputs (Web Audio's `max`), the
-  destination's the context's (`explicit`), at most `capacity`. One channel reaches more by the speaker rules: stereo
-  and quad take it left and right, 5.1 in its centre, and any other count in its first (Web Audio's discrete). Equal
-  counts add channel by channel. A sum that must carry more channels than it held is first mixed up to them, the same
-  as mixing each input before summing, since every rule is linear. The buffer player is the first source of more
-  channels than one; the speakers' down-mixes, and the capacity's down-mix with its count, are not built yet, so a sum
-  of more channels than its destination takes keeps its first ones (Web Audio's discrete), and a buffer of more
-  channels than a node carries plays its first.
-- **Tested with more than one channel** (`tests/src/mix_tests.kama`, the `mix` cases, 3 of them, each written for the
-  render's mutations that waited for a node of more than one channel besides the destination, § Proved by mutation):
+  destination's the context's (`explicit`), at most `capacity`. **An input reaches them by Web Audio's speaker rules**
+  (its § Up Mixing and § Down Mixing Speaker Layouts) between mono, stereo, quad (L, R, SL, SR) and 5.1 (L, R, C,
+  LFE, SL, SR), each output channel the sum, in the input's channel order, of each input channel times its weight:
+  - equal counts channel by channel;
+  - up: one channel left and right in stereo and quad, and in 5.1's centre; stereo and quad keeping their fronts, the
+    rest silence, and quad's surrounds on 5.1's;
+  - down: stereo to mono half of each; quad to mono a quarter of each; 5.1 to mono sqrt(0.5) of L and R, all of C and
+    half of SL and SR; quad to stereo half of each side's front and surround; 5.1 to stereo each side plus sqrt(0.5)
+    of C and of its surround; 5.1 to quad each front plus sqrt(0.5) of C, the surrounds as they are. 5.1's LFE goes
+    into no down-mix;
+  - any other count discretely, as Web Audio falls back: the first channels in order, the rest silence or dropped.
+
+  sqrt(0.5) is its `float32`, and every leg sums in the same order, so the same bits. A sum that must carry more
+  channels than it held is first mixed up to them in place, the same as mixing each input up before summing, since
+  every rule is linear; a channel nothing goes to is written as silence. The capacity's down-mix with its count is not
+  built yet: a buffer of more channels than a node carries plays its first ones.
+- **Tested with more than one channel** (`tests/src/mix_tests.kama`, the `mix` cases, 16 of them: the first 3 written
+  for the render's mutations that waited for a node of more than one channel besides the destination, § Proved by
+  mutation, the rest for the speaker rules, each seen red first but the two discrete ones, which a mutation proved):
   a stereo buffer of 1 to 100 and 1,000 to 1,099 through a gain plays each channel apart; a mono constant of 0.5, then
   that buffer, into one gain sum to 1.5 to 100.5 and 1,000.5 to 1,099.5, the constant's one channel mixed up first;
   and in a context of one row, a constant of 0.25 made in the slot a stereo source played in and left plays 0.25 on
-  both channels, though the slot's right channel still holds the source's.
+  both channels, though the slot's right channel still holds the source's;
+  - a buffer of 2, 4 or 6 channels, each channel 16 apart, into a destination of fewer: stereo, quad and 5.1 to mono,
+    quad and 5.1 to stereo, 5.1 to quad, each output frame the rule's own sum bit for bit (the build kept the first
+    channels); quad into 5.1, its surrounds on 5.1's and C and LFE silent (the build put them on C and LFE); three
+    channels into two and two into three, discretely;
+  - a quad sum mixed up to 5.1 when a 5.1 node joins it, and a stereo sum mixed up to quad, its surrounds the quad's
+    alone: the build's in-place mix-up kept quad's surrounds on C and LFE, and wrote a stereo sum's surrounds as 0
+    times what the block held, NaN where it was never written;
+  - a gain whose surrounds held infinity a quantum before, a stereo sum then mixed up to quad over them: silence plus
+    the quad's, never 0 times infinity; and with the stereo's right channel infinite too, the same.
 
 ### `audio::ConstantSourceNode`
 
@@ -1391,6 +1410,15 @@ Four cases were written before the pass for misses it would have had, and each w
     which reads as −1, the reset value, so only another allocator could show it.
 
 **99 of 107 caught, 2 by a hang; the other 8 equivalent, two held by review.**
+
+### The speaker rules
+
+Run by hand on the native debug build (2026-11-27), the engine restored byte for byte after each: nine mutations of
+`weight` and `mixUp`, each caught: LFE in a down-mix, 5.1 to mono's centre, quad to 5.1 left discrete, 5.1 to quad's
+surrounds, 5.1 to stereo's surround, quad to stereo's surround, the discrete fallback, the in-place mix-up's old
+discrete rule, and a channel nothing goes to written as 0 times the sum's own channel (caught once the stereo's right
+channel was infinity; with every channel finite it was not, so that case was written for it). The whole old `mixUp`
+fails three cases. **9 of 9 caught.**
 
 ### The buffer player
 

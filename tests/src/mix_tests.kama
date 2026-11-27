@@ -5,6 +5,9 @@
 // - A sum that takes more channels than it held is mixed up to them first: a mono constant, then a stereo buffer, into
 //   one gain sum to the constant on both channels plus each of the buffer's.
 // - A slot's channel count is its node's own: a constant made in the slot a stereo source left carries one channel.
+// - Web Audio's speaker rules, up and down, between mono, stereo, quad and 5.1, each output channel the sum in the
+//   input's channel order of each channel times its weight; any other count discretely. A sum mixed up in place writes
+//   silence where nothing goes, whatever its block held.
 
 import { Tally, contextOf, constantIn, takes, bufferSourceIn, bufferOf, readyOf, stepsOn, audio::OfflineAudioContext,
          audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer, audio::AudioBufferSourceNode,
@@ -165,9 +168,290 @@ unsafe fn string constantInAStereoSlot() {
     return why;
 }
 
+// ---- Web Audio's speaker rules ----------------------------------------------------------------------------------------
+
+// The sample a test buffer holds at `channel` and `frame` past `above`: 16 a channel apart, so every channel's differ,
+// and each a whole number, so the rules' halves and quarters are exact.
+fn float32 valueAt(int32 channel, int64 frame, float32 above) {
+    return above + cast<float32>((channel + 1) * 16) + cast<float32>(frame);
+}
+
+// A buffer of `channels` channels of 8 frames at 48 kHz holding `valueAt`'s values past `above`, or `None`.
+unsafe fn Optional<AudioBuffer> valuesOf(int32 channels, float32 above) {
+    Optional<AudioBuffer> made = bufferOf(channels: channels, length: 8, rate: 48000);
+    AudioBuffer b = match (give made) { case Some(value: x): give x; case None: { return Optional::None; } };
+    int32 c = 0;
+    while (c < channels) {
+        InlineArray<float32>#(8) values = [0.0; (8)];
+        isize k = 0;
+        while (k < 8) { values[k] = valueAt(channel: c, frame: cast<int64>(k), above: above); k = k + 1; }
+        bool copied = false;
+        borrow values.view() as v {
+            Result<Unit, AudioError> r = b.copyToChannel(source: v, channelNumber: c, bufferOffset: 0);
+            copied = match (r) { case Ok(value: u): true; case Err(error: e): false; };
+        }
+        if (!copied) { return Optional::None; }
+        c = c + 1;
+    }
+    return Optional::Some(value: give b);
+}
+
+// A context of `outputs` channels and 128 frames at 48 kHz whose nodes carry `capacity` channels, or `None`.
+fn Optional<OfflineAudioContext> mixContext(int32 outputs, int32 capacity) {
+    OfflineAudioContextOptions co = OfflineAudioContextOptions.make(length: 128, sampleRate: 48000);
+    co.numberOfChannels = outputs;
+    co.channelCapacity = capacity;
+    co.framesPerUpdate = 128;
+    co.nodeCapacity = 4;
+    co.ringCapacity = 32;
+    co.backlogCapacity = 32;
+    co.connectionCapacity = 16;
+    co.bufferCapacity = 4;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: co);
+    return match (give made) {
+        case Ok(value: c): Optional::Some(value: give c);
+        case Err(error: e): Optional::None;
+    };
+}
+
+// What a rule gives at output `target` and `frame` from the test buffer's values.
+fnptr float32 Expected(int32 target, int64 frame);
+
+// "" when each of `outputs` channels of `o` holds `expect`'s value for its first 8 frames and silence after.
+unsafe fn string holdsMix(ref AudioBuffer o, int32 outputs, Expected expect) {
+    int32 t = 0;
+    while (t < outputs) {
+        int64 f = 0;
+        while (f < 128) {
+            InlineArray<float32>#(1) one = [-7.0; (1)];
+            borrow one.viewMut() as v {
+                Result<Unit, AudioError> r = o.copyFromChannel(destination: v, channelNumber: t, bufferOffset: f);
+            }
+            float32 x = one[0];
+            float32 want = f < 8 ? expect(target: t, frame: f) : 0;
+            if (x != want) { return "channel ${t}'s frame ${f} held ${x} where ${want} was due"; }
+            f = f + 1;
+        }
+        t = t + 1;
+    }
+    return "";
+}
+
+// A buffer of `channels` channels played from frame 0 into the destination of a context of `outputs` channels whose
+// nodes carry `capacity`: "" when the output is `expect`'s.
+unsafe fn string mixedTo(int32 channels, int32 outputs, int32 capacity, Expected expect) {
+    Optional<OfflineAudioContext> got = mixContext(outputs: outputs, capacity: capacity);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<AudioBuffer> made = valuesOf(channels: channels, above: 0);
+    AudioBuffer b = match (give made) { case Some(value: x): give x; case None: { return "the buffer was refused"; } };
+    Optional<AudioBufferSourceNode> player = bufferSourceIn(context: context, options: AudioBufferSourceOptions.make());
+    AudioBufferSourceNode s = match (give player) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+    AudioDestinationNode d = context.destination();
+    Optional<float64> none = Optional::None;
+    string why = takes(r: s.setBuffer(buffer: give b), what: "the set");
+    if (why.isEmpty()) { why = takes(r: s.connect(destination: d), what: "the connect"); }
+    if (why.isEmpty()) { why = takes(r: s.start(when: 0, offset: 0, duration: none), what: "the start"); }
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render did not start"; } };
+    context.update();
+    Optional<AudioBuffer> out = readyOf(r: r);
+    AudioBuffer o = match (give out) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    return holdsMix(o: o, outputs: outputs, expect: expect);
+}
+
+// Each rule as Web Audio writes it (its § Down Mixing Speaker Layouts and § Up Mixing Speaker Layouts), summed over the
+// input channels in their order: L, R, C, LFE, SL, SR for 5.1, and L, R, SL, SR for quad. sqrt(0.5) is its float32.
+fn float32 v(int32 channel, int64 frame) { return valueAt(channel: channel, frame: frame, above: 0); }
+
+fn float32 stereoToMono(int32 target, int64 frame) { return 0.5 * v(channel: 0, frame: frame) + 0.5 * v(channel: 1, frame: frame); }
+
+fn float32 quadToMono(int32 target, int64 frame) {
+    return 0.25 * v(channel: 0, frame: frame) + 0.25 * v(channel: 1, frame: frame) + 0.25 * v(channel: 2, frame: frame)
+        + 0.25 * v(channel: 3, frame: frame);
+}
+
+fn float32 fiveOneToMono(int32 target, int64 frame) {
+    float32 r = 0.70710678;
+    return r * v(channel: 0, frame: frame) + r * v(channel: 1, frame: frame) + v(channel: 2, frame: frame)
+        + 0.5 * v(channel: 4, frame: frame) + 0.5 * v(channel: 5, frame: frame);
+}
+
+fn float32 quadToStereo(int32 target, int64 frame) {
+    return 0.5 * v(channel: target, frame: frame) + 0.5 * v(channel: target + 2, frame: frame);
+}
+
+fn float32 fiveOneToStereo(int32 target, int64 frame) {
+    float32 r = 0.70710678;
+    return v(channel: target, frame: frame) + r * v(channel: 2, frame: frame) + r * v(channel: 4 + target, frame: frame);
+}
+
+fn float32 fiveOneToQuad(int32 target, int64 frame) {
+    float32 r = 0.70710678;
+    if (target < 2) { return v(channel: target, frame: frame) + r * v(channel: 2, frame: frame); }
+    return v(channel: target + 2, frame: frame);
+}
+
+fn float32 quadToFiveOne(int32 target, int64 frame) {
+    if (target < 2) { return v(channel: target, frame: frame); }
+    if (target < 4) { return 0; }
+    return v(channel: target - 2, frame: frame);
+}
+
+// Discrete, for a count no speaker layout has: the first channels in order, the rest silence or dropped.
+fn float32 discrete(int32 target, int64 frame) { return target < 2 ? v(channel: target, frame: frame) : 0; }
+
+// A buffer of `lower` channels, then one of `upper`, into one gain of a context of `upper` channels: the gain's sum of
+// `lower` channels is mixed up to `upper` first by the speaker rule, then the second adds to each channel its own. The
+// smaller source is made after the larger, so it renders first.
+unsafe fn string mixedUpBy(int32 lower, int32 upper, Expected expect) {
+    Optional<OfflineAudioContext> got = mixContext(outputs: upper, capacity: upper);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<AudioBuffer> upperMade = valuesOf(channels: upper, above: 1000);
+    AudioBuffer upperBuffer = match (give upperMade) { case Some(value: x): give x; case None: { return "the larger buffer was refused"; } };
+    Optional<AudioBuffer> lowerMade = valuesOf(channels: lower, above: 0);
+    AudioBuffer lowerBuffer = match (give lowerMade) { case Some(value: x): give x; case None: { return "the smaller buffer was refused"; } };
+    Optional<AudioBufferSourceNode> upperPlayer = bufferSourceIn(context: context, options: AudioBufferSourceOptions.make());
+    AudioBufferSourceNode larger = match (give upperPlayer) { case Some(value: n): give n; case None: { return "the larger source was refused"; } };
+    Optional<AudioBufferSourceNode> lowerPlayer = bufferSourceIn(context: context, options: AudioBufferSourceOptions.make());
+    AudioBufferSourceNode smaller = match (give lowerPlayer) { case Some(value: n): give n; case None: { return "the smaller source was refused"; } };
+    Result<GainNode, AudioError> rg = GainNode.make(context: context);
+    GainNode g = match (give rg) { case Ok(value: n): give n; case Err(error: e): { return "the gain was refused"; } };
+    AudioDestinationNode d = context.destination();
+    Optional<float64> none = Optional::None;
+    Result<Unit, AudioError> upperSet = larger.setBuffer(buffer: give upperBuffer);
+    Result<Unit, AudioError> lowerSet = smaller.setBuffer(buffer: give lowerBuffer);
+    string why = takes(r: upperSet, what: "the larger set");
+    if (why.isEmpty()) { why = takes(r: lowerSet, what: "the smaller set"); }
+    if (why.isEmpty()) { why = takes(r: smaller.connect(destination: g), what: "the smaller's connect"); }
+    if (why.isEmpty()) { why = takes(r: larger.connect(destination: g), what: "the larger's connect"); }
+    if (why.isEmpty()) { why = takes(r: g.connect(destination: d), what: "the gain's connect"); }
+    if (why.isEmpty()) { why = takes(r: smaller.start(when: 0, offset: 0, duration: none), what: "the smaller's start"); }
+    if (why.isEmpty()) { why = takes(r: larger.start(when: 0, offset: 0, duration: none), what: "the larger's start"); }
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render did not start"; } };
+    context.update();
+    Optional<AudioBuffer> out = readyOf(r: r);
+    AudioBuffer o = match (give out) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    return holdsMix(o: o, outputs: upper, expect: expect);
+}
+
+// Quad under 5.1: quad's fronts, then its surrounds on 5.1's, C and LFE the 5.1 buffer's alone.
+fn float32 quadUnderFiveOne(int32 target, int64 frame) {
+    float32 six = valueAt(channel: target, frame: frame, above: 1000);
+    if (target < 2) { return v(channel: target, frame: frame) + six; }
+    if (target < 4) { return six; }
+    return v(channel: target - 2, frame: frame) + six;
+}
+
+// Stereo under quad: stereo's fronts, the surrounds the quad buffer's alone.
+fn float32 stereoUnderQuad(int32 target, int64 frame) {
+    float32 four = valueAt(channel: target, frame: frame, above: 1000);
+    return target < 2 ? v(channel: target, frame: frame) + four : four;
+}
+
+// The gain's surrounds are stale between quanta: in quantum 0 a quad source with infinity on SL feeds it alone; in
+// quantum 1 a stereo source, then a second quad, feed it, so its stereo sum is mixed up to quad over the block where
+// the infinity was. A channel nothing goes to is silence, so SL is the second quad's own, never 0 times infinity. With
+// `infiniteRight` the stereo buffer's right channel is infinity too, which a surround read from it would carry.
+unsafe fn string staleSurroundsSilent(bool infiniteRight) {
+    OfflineAudioContextOptions co = OfflineAudioContextOptions.make(length: 256, sampleRate: 48000);
+    co.numberOfChannels = 4;
+    co.framesPerUpdate = 256;
+    co.nodeCapacity = 4;
+    co.ringCapacity = 32;
+    co.backlogCapacity = 32;
+    co.connectionCapacity = 16;
+    co.bufferCapacity = 4;
+    Result<OfflineAudioContext, AudioError> got = OfflineAudioContext.make(options: co);
+    OfflineAudioContext context = match (give got) { case Ok(value: c): give c; case Err(error: e): { return "the context was refused"; } };
+    Optional<AudioBuffer> firstMade = bufferOf(channels: 4, length: 128, rate: 48000);
+    AudioBuffer firstBuffer = match (give firstMade) { case Some(value: x): give x; case None: { return "the first quad buffer was refused"; } };
+    float64 zero = 0.0;
+    InlineArray<float32>#(128) infinite = [cast<float32>(1.0 / zero); (128)];
+    borrow infinite.view() as v { Result<Unit, AudioError> r = firstBuffer.copyToChannel(source: v, channelNumber: 2, bufferOffset: 0); }
+    Optional<AudioBuffer> secondMade = valuesOf(channels: 4, above: 1000);
+    AudioBuffer secondBuffer = match (give secondMade) { case Some(value: x): give x; case None: { return "the second quad buffer was refused"; } };
+    Optional<AudioBuffer> stereoMade = valuesOf(channels: 2, above: 0);
+    AudioBuffer stereoBuffer = match (give stereoMade) { case Some(value: x): give x; case None: { return "the stereo buffer was refused"; } };
+    if (infiniteRight) {
+        InlineArray<float32>#(8) right = [cast<float32>(1.0 / zero); (8)];
+        borrow right.view() as v { Result<Unit, AudioError> r = stereoBuffer.copyToChannel(source: v, channelNumber: 1, bufferOffset: 0); }
+    }
+    Optional<AudioBufferSourceNode> p1 = bufferSourceIn(context: context, options: AudioBufferSourceOptions.make());
+    AudioBufferSourceNode first = match (give p1) { case Some(value: n): give n; case None: { return "the first quad source was refused"; } };
+    Optional<AudioBufferSourceNode> p2 = bufferSourceIn(context: context, options: AudioBufferSourceOptions.make());
+    AudioBufferSourceNode second = match (give p2) { case Some(value: n): give n; case None: { return "the second quad source was refused"; } };
+    Optional<AudioBufferSourceNode> p3 = bufferSourceIn(context: context, options: AudioBufferSourceOptions.make());
+    AudioBufferSourceNode stereo = match (give p3) { case Some(value: n): give n; case None: { return "the stereo source was refused"; } };
+    Result<GainNode, AudioError> rg = GainNode.make(context: context);
+    GainNode g = match (give rg) { case Ok(value: n): give n; case Err(error: e): { return "the gain was refused"; } };
+    AudioDestinationNode d = context.destination();
+    Optional<float64> none = Optional::None;
+    float64 next = 128.0 / 48000.0;
+    Result<Unit, AudioError> s1 = first.setBuffer(buffer: give firstBuffer);
+    Result<Unit, AudioError> s2 = second.setBuffer(buffer: give secondBuffer);
+    Result<Unit, AudioError> s3 = stereo.setBuffer(buffer: give stereoBuffer);
+    string why = takes(r: s1, what: "the first quad's set");
+    if (why.isEmpty()) { why = takes(r: s2, what: "the second quad's set"); }
+    if (why.isEmpty()) { why = takes(r: s3, what: "the stereo's set"); }
+    if (why.isEmpty()) { why = takes(r: first.connect(destination: g), what: "the first quad's connect"); }
+    if (why.isEmpty()) { why = takes(r: second.connect(destination: g), what: "the second quad's connect"); }
+    if (why.isEmpty()) { why = takes(r: stereo.connect(destination: g), what: "the stereo's connect"); }
+    if (why.isEmpty()) { why = takes(r: g.connect(destination: d), what: "the gain's connect"); }
+    if (why.isEmpty()) { why = takes(r: first.start(when: 0, offset: 0, duration: none), what: "the first quad's start"); }
+    if (why.isEmpty()) { why = takes(r: second.start(when: next, offset: 0, duration: none), what: "the second quad's start"); }
+    if (why.isEmpty()) { why = takes(r: stereo.start(when: next, offset: 0, duration: none), what: "the stereo's start"); }
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render did not start"; } };
+    context.update();
+    Optional<AudioBuffer> out = readyOf(r: r);
+    AudioBuffer o = match (give out) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    int32 t = 0;
+    while (t < 4) {
+        int64 f = 128;
+        while (f < 256) {
+            InlineArray<float32>#(1) one = [-7.0; (1)];
+            borrow one.viewMut() as v { Result<Unit, AudioError> rr = o.copyFromChannel(destination: v, channelNumber: t, bufferOffset: f); }
+            float32 x = one[0];
+            float32 want = f < 136 ? stereoUnderQuad(target: t, frame: f - 128) : 0;
+            if (infiniteRight && t == 1 && f < 136) { want = cast<float32>(1.0 / zero); }
+            if (x != want) { return "channel ${t}'s frame ${f} held ${x} where ${want} was due"; }
+            f = f + 1;
+        }
+        t = t + 1;
+    }
+    return "";
+}
+
 unsafe fn void mixTests(ref Tally t) {
     t.verdict(name: "mix: a stereo buffer's channels stay apart through a gain, which carries both", why: throughAGain());
     t.verdict(name: "mix: a sum of one channel is mixed up when a node of two joins it", why: sumMixedUp());
     t.verdict(name: "mix: a constant in the slot a stereo source left carries its own one channel",
               why: constantInAStereoSlot());
+    t.verdict(name: "mix: stereo to mono is half of each", why: mixedTo(channels: 2, outputs: 1, capacity: 2, expect: stereoToMono));
+    t.verdict(name: "mix: quad to mono is a quarter of each", why: mixedTo(channels: 4, outputs: 1, capacity: 4, expect: quadToMono));
+    t.verdict(name: "mix: 5.1 to mono is sqrt(0.5) of L and R, all of C, half of SL and SR, none of LFE",
+              why: mixedTo(channels: 6, outputs: 1, capacity: 6, expect: fiveOneToMono));
+    t.verdict(name: "mix: quad to stereo is half of each side's front and surround",
+              why: mixedTo(channels: 4, outputs: 2, capacity: 4, expect: quadToStereo));
+    t.verdict(name: "mix: 5.1 to stereo is each side plus sqrt(0.5) of C and its surround",
+              why: mixedTo(channels: 6, outputs: 2, capacity: 6, expect: fiveOneToStereo));
+    t.verdict(name: "mix: 5.1 to quad is each front plus sqrt(0.5) of C, and the surrounds as they are",
+              why: mixedTo(channels: 6, outputs: 4, capacity: 6, expect: fiveOneToQuad));
+    t.verdict(name: "mix: quad to 5.1 keeps the fronts, its surrounds on 5.1's, C and LFE silent",
+              why: mixedTo(channels: 4, outputs: 6, capacity: 6, expect: quadToFiveOne));
+    t.verdict(name: "mix: a count no speaker layout has mixes discretely, three to two and two to three",
+              why: mixedTo(channels: 3, outputs: 2, capacity: 3, expect: discrete));
+    t.verdict(name: "mix: and two to three, the third silent", why: mixedTo(channels: 2, outputs: 3, capacity: 3, expect: discrete));
+    t.verdict(name: "mix: a quad sum is mixed up to 5.1 by the speaker rule when a 5.1 node joins it",
+              why: mixedUpBy(lower: 4, upper: 6, expect: quadUnderFiveOne));
+    t.verdict(name: "mix: a stereo sum mixed up to quad holds silence on the surrounds, then the quad's",
+              why: mixedUpBy(lower: 2, upper: 4, expect: stereoUnderQuad));
+    t.verdict(name: "mix: a sum mixed up writes silence where nothing goes, never a multiple of what its block held",
+              why: staleSurroundsSilent(infiniteRight: false));
+    t.verdict(name: "mix: and never a multiple of the sum's own channel, which may hold infinity",
+              why: staleSurroundsSilent(infiniteRight: true));
 }

@@ -494,7 +494,8 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
     it renders, so a node's block is its input and then its output, and no node keeps a second block for its sum;
   - **only the up-mixes a node can reach are built:** one channel by the speaker rules, equal counts, and discrete
     otherwise. The speakers' down-mixes, and decision 38's down-mix at the capacity with its count, come with the
-    buffer player, the first source of more channels, since no node can pass the capacity before it;
+    buffer player, the first source of more channels, since no node can pass the capacity before it. The speakers'
+    rules, up and down, are built since 2026-11-27 (SPEC.md § The render);
   - **`ConstantSourceOptions.make()`, its `offset` a field, 1 by default,** sent in the make's own command as
     `NodeKind::Constant(offset)`, so a make and its offset land together; the `AudioParam` comes with parameters;
   - **a constant starts on a frame:** decision 3's sub-frame fraction is a buffer source's, and comes with it;
@@ -670,8 +671,10 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
        - the cases for the seven mutations of the render that only a node of more than one channel besides the
          destination can reach, and the buffer player's two: **done on 2026-11-27,** eight caught by the `mix` cases
          and a stereo buffer's, the capacity's bound equivalent (SPEC.md § Proved by mutation);
-       - the speakers' down-mixes, with decision 38's down-mix at the capacity, which a buffer of more channels than a
-         node carries needs, where it plays its first ones today.
+       - the speakers' rules, up and down: **done on 2026-11-27,** and the in-place mix-up's defect with them (a
+         surround nothing goes to was 0 times its stale block, NaN where it was never written or infinite);
+       - decision 38's down-mix at the capacity, with its count, which a buffer of more channels than a node carries
+         needs, where it plays its first ones today.
     3. **The golden harness, on `@kama/graphics`' pattern** (decision 27), each part settled and reported:
        - a golden is the render's hash, kept in `tests/goldens/<test>.hash`, read through `std::asset`
          (`"assets": "goldens"` in `tests/kama.json`, the folder left out of the publish); first a probe that the wasm

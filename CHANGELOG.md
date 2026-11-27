@@ -5,6 +5,10 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- The render mixes channels by Web Audio's speaker rules, up and down, between mono, stereo, quad and 5.1, where it
+  kept a larger input's first channels, and put quad's surrounds on 5.1's C and LFE. A sum mixed up in place writes
+  silence where nothing goes, where it wrote 0 times its block's stale samples, NaN where they were never written or
+  infinite (2026-11-27).
 - `AudioBufferSourceNode` going backwards: a playhead below `loopStart` enters at it, one past `loopEnd` plays its tail
   down into the loop where it jumped to `loopEnd`, and a start at or past the buffer's end, its offset clamped to it,
   plays a silent frame and then the buffer down, where it ended at once (2026-11-27).

@@ -642,15 +642,36 @@ type resource Engine {
         }
     }
 
-    // How much of input channel `channel` of `inputs` goes to output channel `target` of `outputs`: one channel by the
-    // speaker rules (stereo and quad left and right, 5.1 its centre, any other count its first), equal counts channel
-    // by channel, and any other mix discretely, the first channels, the rest silence.
+    // How much of input channel `channel` of `inputs` goes to output channel `target` of `outputs`, by Web Audio's
+    // speaker rules (its § Up Mixing and § Down Mixing Speaker Layouts) between mono, stereo, quad (L, R, SL, SR) and 5.1
+    // (L, R, C, LFE, SL, SR). Equal counts go channel by channel. Up: one channel goes left and right in stereo and
+    // quad, and to 5.1's centre; stereo and quad keep their fronts, and quad's surrounds go to 5.1's. Down: stereo to
+    // mono is half of each, quad to mono a quarter; 5.1 to mono is sqrt(0.5) of the fronts, its centre and half its
+    // surrounds; quad to stereo is half of each side's two; 5.1 to stereo is each side with sqrt(0.5) of the centre and
+    // of its surround; and 5.1 to quad is each front with sqrt(0.5) of the centre, the surrounds as they are. 5.1's LFE
+    // goes into no down-mix. Any other count mixes discretely, as Web Audio falls back: the first channels in order,
+    // the rest silence or dropped.
     @noheap const fn float32 weight(int32 inputs, int32 outputs, int32 channel, int32 target) {
+        float32 root = 0.70710678;   // sqrt(0.5)
+        if (inputs == outputs) { return channel == target ? 1 : 0; }
         if (inputs == 1) {
-            if (outputs == 1 || outputs == 2) { return 1; }
+            if (outputs == 2) { return 1; }
             if (outputs == 4) { return target < 2 ? 1 : 0; }
             if (outputs == 6) { return target == 2 ? 1 : 0; }
             return target == 0 ? 1 : 0;
+        }
+        if (inputs == 2 && outputs == 1) { return 0.5; }
+        if (inputs == 4) {
+            if (outputs == 1) { return 0.25; }
+            if (outputs == 2) { return channel == target || channel == target + 2 ? 0.5 : 0; }
+            if (outputs == 6) { return (channel < 2 ? channel : channel + 2) == target ? 1 : 0; }
+        }
+        if (inputs == 6 && (outputs == 1 || outputs == 2 || outputs == 4)) {
+            if (channel == 3) { return 0; }
+            if (outputs == 1) { return channel < 2 ? root : (channel == 2 ? 1 : 0.5); }
+            if (channel == 2) { return target < 2 ? root : 0; }
+            if (outputs == 2) { return channel == target ? 1 : (channel == target + 4 ? root : 0); }
+            return channel < 2 ? (channel == target ? 1 : 0) : (channel == target + 2 ? 1 : 0);
         }
         return channel == target ? 1 : 0;
     }
@@ -695,16 +716,28 @@ type resource Engine {
         this.outputs[to].silent = false;
     }
 
-    // Mixes `slot`'s sum, `from` channels, up to `count` in place, by the rules `weight` gives: the highest channel
-    // first, so each is read before it is written.
+    // Mixes `slot`'s sum, `from` channels, up to `count` in place, by the rules `weight` gives. Every up-mix takes each
+    // output channel from at most one input channel, at or below it, so the highest is written first and each is read
+    // before it is written; a channel nothing goes to is silence, never a multiple of what its block held before.
     @noheap fn void mixUp(int64 slot, int32 from, int32 count) {
         int32 target = count - 1;
         while (target >= 0) {
             int64 into = this.sampleAt(slot: slot, channel: cast<int64>(target));
-            float32 w = from == 1 ? this.weight(inputs: 1, outputs: count, channel: 0, target: target) : (target < from ? 1 : 0);
-            int64 read = this.sampleAt(slot: slot, channel: from == 1 ? 0 : cast<int64>(target));
+            float32 w = 0;
+            int32 source = 0;
+            int32 channel = 0;
+            while (channel < from && w == 0) {
+                w = this.weight(inputs: from, outputs: count, channel: channel, target: target);
+                source = channel;
+                channel = channel + 1;
+            }
+            int64 read = this.sampleAt(slot: slot, channel: cast<int64>(source));
             int64 i = 0;
-            while (i < QUANTUM) { this.blocks[into + i] = w * this.blocks[read + i]; i = i + 1; }
+            if (w == 0) {
+                while (i < QUANTUM) { this.blocks[into + i] = 0; i = i + 1; }
+            } else {
+                while (i < QUANTUM) { this.blocks[into + i] = w * this.blocks[read + i]; i = i + 1; }
+            }
             target = target - 1;
         }
     }

@@ -676,16 +676,17 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
   - **the buffer player and the first golden** (AUD-29's 2 s buffer looped 8 times through a gain with a ramp). Its
     questions are decided (44 to 50). Built on 2026-11-24 and 25: the start (the rename to `when:`), the buffer's make,
     its writes and window (step 1), and the buffer source, its table, loop and reader (step 2), proved by mutation
-    (SPEC.md § Proved by mutation, the buffer player); on 2026-11-27, step 2's open ends (the loop's edges). What is
-    left, in order:
+    (SPEC.md § Proved by mutation, the buffer player); on 2026-11-27, step 2's open ends (the loop's edges) and stereo
+    buffers (the speaker rules and the capacity's down-mix). **Next is the golden harness, step 3.** What is left, in
+    order:
     0. **The start:** pull kyoten, fast-forward `../kama-window`, and run both gates on the pin; read kama's log since
        it (0.9.1028 to 0.9.1033 were read by 2026-11-27, kama's origin at `e96bccd3`, and need no bump for audio: a
        dependency's syntax error said once, a package's C including its own `<name>.kama.h`, iOS apps, an unreached
        dependency adding nothing to the C command line, `query --search --deps`, and KR-449 and KR-450, which fix
        kyoten's KY-69 and KY-70, for the Windows box to retire when the pin moves). Both gates were green on the pin on
-       2026-11-27: this package's 238 cases on every leg in 27 s, and kyoten's in 8 min 19 s.
+       2026-11-27: this package's 238 cases on every leg in 27 s, and kyoten's in 8 min 19 s; 273 by the session's end.
     1. **Step 2's open ends: built on 2026-11-27** (decisions 49 and 50, and the backward edges settled).
-    2. **Stereo buffers:**
+    2. **Stereo buffers: built on 2026-11-27:**
        - the cases for the seven mutations of the render that only a node of more than one channel besides the
          destination can reach, and the buffer player's two: **done on 2026-11-27,** eight caught by the `mix` cases
          and a stereo buffer's, the capacity's bound equivalent (SPEC.md § Proved by mutation);

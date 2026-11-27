@@ -218,8 +218,17 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
   - on 2026-11-25, **the buffer player proved by mutation** (SPEC.md § Proved by mutation, the buffer player): 111 of
     117 caught through the whole gate, from a worktree; thirteen cases sharpened or written for its misses, two
     redundant parts gone, four mutations equivalent, two waiting for stereo buffers.
+  - on 2026-11-27, **the loop's edges** (decisions 49 and 50; SPEC.md § The buffer player), step 2's open ends, on
+    Chromium's, WebKit's and Firefox's sources read first (RESEARCH.md § 14):
+    - each loop point read as its own definition reads it (49), and a step longer than the loop wrapping by whole
+      loops (50), which also ends a read before the buffer's first sample going backwards;
+    - going backwards, a playhead below `loopStart` entering at it, one past `loopEnd` playing its tail down into the
+      loop, and a start at or past the buffer's end, its offset clamped, playing a silent frame and then the buffer
+      down (settled, below);
+    - 15 `buffer source` cases, each seen red first or proved by mutation: the backward wrap's, held by no case until
+      then, and a stereo buffer's, which also catches the buffer player's two mutations that waited for stereo.
 
-  238 cases, green on every leg: native debug and release, wasm debug and release.
+  253 cases, green on every leg: native debug and release, wasm debug and release.
 - **Settled while building the program's buffers, reported to the owner to object to** (each within decision 44, on
   Web Audio's text):
   - **`AudioBufferOptions.make(length:, sampleRate:)`,** Web Audio's two required members, its `numberOfChannels` a
@@ -646,19 +655,17 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
     storage through `Slots` too.
 - **Next:**
   - **the buffer player and the first golden** (AUD-29's 2 s buffer looped 8 times through a gain with a ramp). Its
-    questions are decided (44 to 48). Built on 2026-11-24 and 25: the start (the rename to `when:`), the buffer's make,
+    questions are decided (44 to 50). Built on 2026-11-24 and 25: the start (the rename to `when:`), the buffer's make,
     its writes and window (step 1), and the buffer source, its table, loop and reader (step 2), proved by mutation
-    (SPEC.md § Proved by mutation, the buffer player). What is left, in order:
+    (SPEC.md § Proved by mutation, the buffer player); on 2026-11-27, step 2's open ends (the loop's edges). What is
+    left, in order:
     0. **The start:** pull kyoten, fast-forward `../kama-window`, and run both gates on the pin; read kama's log since
        it (0.9.1028 to 0.9.1033 were read by 2026-11-27, kama's origin at `e96bccd3`, and need no bump for audio: a
        dependency's syntax error said once, a package's C including its own `<name>.kama.h`, iOS apps, an unreached
        dependency adding nothing to the C command line, `query --search --deps`, and KR-449 and KR-450, which fix
        kyoten's KY-69 and KY-70, for the Windows box to retire when the pin moves). Both gates were green on the pin on
        2026-11-27: this package's 238 cases on every leg in 27 s, and kyoten's in 8 min 19 s.
-    1. **Step 2's open ends,** each test-first: a backward loop's case (the wrap from `loopStart` to `loopEnd` and a
-       playhead past `loopEnd` entering at it, built and held by no case); Chromium's silence when one quantum's step
-       passes the loop's length; and a negative `loopStart`, read first in Chromium's source (settled as Web Audio's
-       pseudocode reads, the whole buffer, and reported).
+    1. **Step 2's open ends: built on 2026-11-27** (decisions 49 and 50, and the backward edges settled).
     2. **Stereo buffers:**
        - the cases for the seven mutations of the render that only a node of more than one channel besides the
          destination can reach (SPEC.md § Proved by mutation, the render and the first source); the buffer player's
@@ -684,7 +691,7 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
     since kama has no overloading, which brings the cases for a muted node unmuted and a slot reused after a node of
     more channels;
   - then the context's options and memory (AUD-4) and `update()` (AUD-5).
-- **Read first:** § Decided (4, 6, 9 and 32 to 48 above all), SPEC.md § Contexts and nodes, § The commands, § The
+- **Read first:** § Decided (4, 6, 9 and 32 to 50 above all), SPEC.md § Contexts and nodes, § The commands, § The
   audio side and the way back, § Connections, § The offline render, § The destination and the render's order, § The
   render and the first source and § Parameters, ROADMAP_DETAIL.md § AUD-29, RESEARCH.md § 11 (the engines' render
   memory and the layouts timed), § 12 (Web Audio's parameters and the engines' timelines), § 13 (sample memory) and

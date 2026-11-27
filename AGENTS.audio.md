@@ -308,9 +308,21 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
     samples are the same, and the quantum's skip is a cost to measure with the slice's budget;
   - **past a buffer's last frame, not looping, the reader extrapolates** from its last two, as three of the four do;
   - **a duration counts `|step|` a frame** (disagreement 4), and **a negative step plays backwards,** ending at the
-    buffer's start; going backwards a loop wraps from `loopStart` to `loopEnd`, and a playhead past `loopEnd` enters at
-    it (the prose's "greater than", disagreement 3). **A case holds the backward wrap since 2026-11-27,** proved by
-    three mutations of it, each caught; the rest of a backward loop's edges wait for their cases.
+    buffer's start; going backwards a loop wraps from `loopStart` to `loopEnd`, held by a case since 2026-11-27.
+- **Settled on 2026-11-27, where Web Audio's pseudocode, Chromium and WebKit agree, reported to the owner to object
+  to** (RESEARCH.md § 14.1 and § 14.2; each case seen red first):
+  - **going backwards, a playhead below `loopStart` enters at it,** a start below it (the pseudocode's first frame) and
+    a `loopStart` moved above the playhead alike (Chromium's and WebKit's clamp; the pseudocode would wrap a moved one
+    into the loop), as a forward playhead past `loopEnd` enters at `loopStart`. The build played the frame below and
+    then jumped by the overshoot;
+  - **going backwards, a playhead past `loopEnd` plays its tail down into the loop,** the reader splicing at `loopEnd`
+    only from a frame inside the loop. The build made it jump to `loopEnd`, on a misreading of `start()`'s prose, whose
+    backward clause names `loopStart` (disagreement 3, corrected);
+  - **an offset past the buffer's end is clamped to it,** `start()`'s "silently clamped to [0, duration]", and going
+    backwards the frame at the buffer's end is a silent one, then the buffer down. The build ended such a source at
+    once, so `start(offset: buffer.duration)` at a rate of −1, the usual way to reverse a sound, played nothing;
+  - **that silent frame counts nothing toward a duration:** the prose's "buffer content to be output" and Chromium's,
+    where the pseudocode's `bufferTimeElapsed` counts it.
 - **Settled while building the table, reported to the owner to object to** (each within decisions 34 and 35):
   - the name `SlotTable`, and its calls: `take()`, `countUp(id:)`, `countDown(id:)`, `nextRelease()`, `free(id:)`,
     `countOf(id:)`, `length()`, `capacity()`, `retired()`;
@@ -649,8 +661,9 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
        pseudocode reads, the whole buffer, and reported).
     2. **Stereo buffers:**
        - the cases for the seven mutations of the render that only a node of more than one channel besides the
-         destination can reach (SPEC.md § Proved by mutation, the render and the first source), and the buffer
-         player's two (a channel read as channel 0, channels read apart by one);
+         destination can reach (SPEC.md § Proved by mutation, the render and the first source); the buffer player's
+         two (a channel read as channel 0, channels read apart by one) are caught since 2026-11-27 by a stereo
+         buffer's case;
        - the speakers' down-mixes, with decision 38's down-mix at the capacity, which a buffer of more channels than a
          node carries needs, where it plays its first ones today.
     3. **The golden harness, on `@kama/graphics`' pattern** (decision 27), each part settled and reported:

@@ -5,6 +5,9 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- `AudioBufferSourceNode` going backwards: a playhead below `loopStart` enters at it, one past `loopEnd` plays its tail
+  down into the loop where it jumped to `loopEnd`, and a start at or past the buffer's end, its offset clamped to it,
+  plays a silent frame and then the buffer down, where it ended at once (2026-11-27).
 - `AudioBufferSourceNode`'s step longer than its loop wraps by whole loops (decision 50), where one loop was taken off
   and, going backwards, the playhead could read before the buffer's first sample (2026-11-27).
 - `AudioBufferSourceNode`'s loop points are read as Web Audio defines each one (decision 49): a `loopStart` below 0

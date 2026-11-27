@@ -1006,7 +1006,11 @@ Web Audio's § AudioBufferSourceNode).
   once a quantum at its first frame (Web Audio's k-rate), times the buffer's rate over the context's; clamped to 1,024
   either way, as Chromium's and WebKit's are, and 0 when it is not a number, which holds the frame as a rate of 0 does.
   A negative step plays backwards, and a source not looping ends at its buffer's start. A duration counts what it
-  plays at its rate, `|step|` a frame (RESEARCH.md § 14.1, disagreement 4).
+  plays at its rate, `|step|` a frame (RESEARCH.md § 14.1, disagreement 4). **An offset past the buffer's end is
+  clamped to it,** as Web Audio's `start()` clamps it, and going backwards a playhead at the buffer's end is past its
+  last frame: a silent frame, as the playback pseudocode and Chromium's catch-up have it, which counts nothing toward a
+  duration (the prose's "buffer content to be output", and Chromium's, where the pseudocode counts it), then the buffer
+  down.
 - **It reads between frames linearly** (decision 46): a whole frame exactly, as Web Audio's text asks; otherwise the
   frame below and the one after it, `loopStart`'s after the loop's last (the seam spliced at `loopEnd`), and past a
   buffer's last frame not looping, the line through its last two (Chromium's, WebKit's and web-audio-api-rs's). A start
@@ -1030,7 +1034,11 @@ Web Audio's § AudioBufferSourceNode).
   `std::math::fmod`: forwards to `loopStart` plus the overshoot modulo the loop's length, backwards to `loopEnd` less
   it, and onto `loopStart` itself for whole loops, where Chromium and WebKit play silence for any quantum whose step
   passes the loop's length. **A playhead at or past `loopEnd` enters the loop at its start,** a start past `loopEnd`
-  (disagreement 2) and a `loopEnd` moved before the playhead alike, as Chromium's read index does.
+  (disagreement 2) and a `loopEnd` moved before the playhead alike, as Chromium's read index does. **Going backwards,
+  a playhead below `loopStart` enters at it,** a start below it (the pseudocode's first frame) and a `loopStart` moved
+  above the playhead alike, as Chromium's and WebKit's clamp does; **one past `loopEnd` plays its tail down into the
+  loop,** as all three do, the reader splicing at `loopEnd` only from a frame inside the loop, as Chromium's does
+  (RESEARCH.md § 14.1, disagreement 3).
   A looping source plays until its stop or its duration, which counts what the loop plays; turned off while it plays,
   it plays on to its buffer's end and ends.
 - **`stop(when:)` and `ended()` are a constant source's.** It ends in the quantum that plays its buffer's last frame,
@@ -1051,7 +1059,7 @@ Web Audio's § AudioBufferSourceNode).
   `cue 0:1 on buffer 0:1 from 0.125 for 0.5`; and `Attach(node, buffer)`, `attach buffer 0:1 to 2:1`. The audio side
   refuses and counts an install at a held id, a forget of none, a cue to a node that is not a buffer source or has
   started, or naming a buffer it does not hold, and an attach to a source that has one.
-- **Tested** (`tests/src/buffer_source_tests.kama`, the `buffer source` cases, 57 of them: the first 41 each seen red
+- **Tested** (`tests/src/buffer_source_tests.kama`, the `buffer source` cases, 66 of them: the first 41 each seen red
   against a stub first, the defaults' against options stubbed wrong, but the last two, which mutations proved: a wrong
   frame count in the install and a cue without its duration, each caught; then the cases the mutation pass wrote,
   § Proved by mutation, the buffer player; then the loop's edges, each seen red first or proved by mutation):
@@ -1109,7 +1117,19 @@ Web Audio's § AudioBufferSourceNode).
   - at a rate of 100 over the loop 20 to 50 from frame 30 it plays 31, 41, 21 round, and at −100, 31, 21, 41, the
     first wrap three whole loops landing on `loopStart` (decision 50): each seen red first, forwards reading 21, and
     backwards 0 from before the buffer's first sample; and three mutations of the wrap (one loop taken off either way,
-    and an exact multiple landing on `loopEnd`, as Chromium's arithmetic does), each caught.
+    and an exact multiple landing on `loopEnd`, as Chromium's arithmetic does), each caught;
+  - going backwards over the loop 20 to 50: from frame 10 it begins at 21, then 50 down round; from frame 70 it plays
+    71 down to 51, then 50 down round; at −0.5 from frame 70 the tail reads 71, 70.5 … 51, then the seam 35.5; and over
+    the loop 10 to 90 from frame 89, a `loopStart` moved to 60 while it plays at 41 takes it to 61, then 90 down round
+    the loop 60 to 90. Each seen red first: the build played 11, jumped to `loopEnd`'s 51, and read on below the new
+    loop;
+  - going backwards from a 100-frame buffer's end, and from an offset of 150 frames, clamped to it, frame 0 is silent,
+    then 100 down to 1, and it ends; with a duration of 10 frames, 100 down to 91; looping over 20 to 50 from 150, a
+    silent frame, 100 down to 51, then 50 down round; each seen red first, the build ending at once;
+  - backwards from a stereo buffer's end in a stereo context, each channel's frame 0 is silent, then each plays its own,
+    100 down to 1 and 1,099 down to 1,000, and it ends: green on its first run, and proved by the mutation that reads
+    the silent frame (channel 0 read 1,000, channel 1's first frame), and by the buffer player's two that waited for
+    stereo buffers (§ Proved by mutation), each caught.
 
 ## Proved by mutation
 
@@ -1388,6 +1408,16 @@ side's buffers, playback, render, step, loop and reader (`src/graph/engine.kama`
 - **Four are equivalent:** the let-go at a node's freeing (a source that took a buffer always ends, and is let go, before
   it is freed), the early return before a source's start (cost only: the frames before it are silent either way), and
   the seam's `>` and the loop's end test (the entry check before each read makes both the same).
-- **Two wait for stereo buffers:** a channel read as channel 0, and channels read apart by one.
+- **Two waited for stereo buffers:** a channel read as channel 0, and channels read apart by one. Both are caught since
+  2026-11-27 by the stereo buffer's case (§ The buffer player, Tested).
 
 **The rerun of the twenty caught all but those six: 111 of 117 caught, the other 6 equivalent or waiting for stereo.**
+**With the stereo buffer's case, 113 of 117 are caught, the other 4 equivalent.**
+
+The loop's edges (2026-11-27), each mutation run by hand on the native debug build, the engine restored byte for byte
+after each: the backward wrap's three (to `loopStart`, a frame early, none), decision 50's three (one loop taken off
+either way, an exact multiple landing on `loopEnd`), and eight of the backward edges' parts: the clamp below
+`loopStart`, the end test taking the step's direction, the silent frame past the buffer, its read, its duration, the
+reader's splice from inside the loop, and `place`'s clamp, each caught. **The eighth, the end test after a step taking
+the step's direction, is equivalent:** `place`'s clamp keeps a backward step from ever ending at or past the buffer's
+end, so either test answers the same. **13 of 14 caught, the other equivalent.**

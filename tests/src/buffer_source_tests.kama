@@ -1213,6 +1213,159 @@ unsafe fn string wrapsBackwards(ref AudioBuffer o, bool ended) {
     return ended ? "a looping source ended with no stop" : "";
 }
 
+unsafe fn string backwardsFromBelow(ref AudioBuffer o, bool ended) {
+    // Backwards from frame 10, below the loop 20..50: it begins at loopStart, 21, as Web Audio's pseudocode, Chromium and
+    // WebKit do, then from the loop's last, 50, down round.
+    string why = steps(b: o, from: 0, to: 1, first: 21, by: 0);
+    if (why.isEmpty()) { why = loopsDown(b: o, from: 1, to: 1000, at: 50, first: 50, last: 21); }
+    if (!why.isEmpty()) { return why; }
+    return ended ? "a source looping backwards ended with no stop" : "";
+}
+
+unsafe fn string backwardsFromPast(ref AudioBuffer o, bool ended) {
+    // Backwards from frame 70, past the loop 20..50: it plays the tail down, 71 to 51, then into the loop, 50 down round.
+    string why = steps(b: o, from: 0, to: 21, first: 71, by: -1);
+    if (why.isEmpty()) { why = loopsDown(b: o, from: 21, to: 1000, at: 50, first: 50, last: 21); }
+    if (!why.isEmpty()) { return why; }
+    return ended ? "a source looping backwards ended with no stop" : "";
+}
+
+unsafe fn string tailBetween(ref AudioBuffer o, bool ended) {
+    // At -0.5 a frame from frame 70, past the loop 20..50: the tail reads between its own frames, 71, 70.5 … 51, never
+    // spliced to loopStart, as Chromium's reader is not; then the seam between the loop's last (50) and loopStart's (21)
+    // is 35.5, and the loop reads down to 21 and the seam again.
+    string why = steps(b: o, from: 0, to: 41, first: 71, by: -0.5);
+    if (why.isEmpty()) { why = steps(b: o, from: 41, to: 42, first: 35.5, by: 0); }
+    if (why.isEmpty()) { why = steps(b: o, from: 42, to: 101, first: 50, by: -0.5); }
+    if (why.isEmpty()) { why = steps(b: o, from: 101, to: 102, first: 35.5, by: 0); }
+    return why;
+}
+
+unsafe fn string backwardsFromTheEnd(ref AudioBuffer o, bool ended) {
+    // Backwards from the buffer's end, an offset clamped to it: the frame at its end is past its last, so silent, then
+    // 100 down to 1, and it ends.
+    string why = silent(b: o, from: 0, to: 1);
+    if (why.isEmpty()) { why = steps(b: o, from: 1, to: 101, first: 100, by: -1); }
+    if (why.isEmpty()) { why = silent(b: o, from: 101, to: 300); }
+    if (!why.isEmpty()) { return why; }
+    return ended ? "" : "a source playing backwards from its buffer's end had not ended at its start";
+}
+
+unsafe fn string backwardsFromTheEndForTen(ref AudioBuffer o, bool ended) {
+    // A duration counts the buffer it plays, so not the silent frame past its last: 100 down to 91, then it ends.
+    string why = silent(b: o, from: 0, to: 1);
+    if (why.isEmpty()) { why = steps(b: o, from: 1, to: 11, first: 100, by: -1); }
+    if (why.isEmpty()) { why = silent(b: o, from: 11, to: 300); }
+    if (!why.isEmpty()) { return why; }
+    return ended ? "" : "a source playing backwards from its buffer's end had not ended after its duration";
+}
+
+unsafe fn string loopFromTheEnd(ref AudioBuffer o, bool ended) {
+    // Looping backwards from past the buffer's end: the offset clamped to it, a silent frame, the tail 100 down to 51,
+    // then the loop 20..50, 50 down round.
+    string why = silent(b: o, from: 0, to: 1);
+    if (why.isEmpty()) { why = steps(b: o, from: 1, to: 51, first: 100, by: -1); }
+    if (why.isEmpty()) { why = loopsDown(b: o, from: 51, to: 1000, at: 50, first: 50, last: 21); }
+    if (!why.isEmpty()) { return why; }
+    return ended ? "a source looping backwards ended with no stop" : "";
+}
+
+// "" when frames [from, to) of `channel` of `b` step from `first` by `by` a frame, or what they held instead.
+unsafe fn string stepsOn(ref AudioBuffer b, int32 channel, int64 from, int64 to, float32 first, float32 by) {
+    int64 f = from;
+    while (f < to) {
+        InlineArray<float32>#(1) one = [-7.0; (1)];
+        borrow one.viewMut() as v {
+            Result<Unit, AudioError> r = b.copyFromChannel(destination: v, channelNumber: channel, bufferOffset: f);
+        }
+        float32 x = one[0];
+        float32 want = first + by * cast<float32>(f - from);
+        if (x != want) { return "channel ${channel}'s frame ${f} held ${x} where ${want} was due"; }
+        f = f + 1;
+    }
+    return "";
+}
+
+// Backwards from a stereo buffer's end, in a stereo context: each channel's frame past its last is silent, where
+// reading it would take the next channel's first frame, and each channel plays its own, 100 down to 1 and 1,099 down
+// to 1,000.
+unsafe fn string stereoFromTheEnd() {
+    OfflineAudioContextOptions co = OfflineAudioContextOptions.make(length: 300, sampleRate: 48000);
+    co.numberOfChannels = 2;
+    co.framesPerUpdate = 300;
+    co.nodeCapacity = 8;
+    co.ringCapacity = 32;
+    co.backlogCapacity = 32;
+    co.connectionCapacity = 16;
+    co.bufferCapacity = 4;
+    Result<OfflineAudioContext, AudioError> got = OfflineAudioContext.make(options: co);
+    OfflineAudioContext context = match (give got) { case Ok(value: c): give c; case Err(error: e): { return "the context was refused"; } };
+    Optional<AudioBuffer> made = bufferOf(channels: 2, length: 100, rate: 48000);
+    AudioBuffer b = match (give made) { case Some(value: x): give x; case None: { return "the buffer was refused"; } };
+    InlineArray<float32>#(100) left = [0.0; (100)];
+    InlineArray<float32>#(100) right = [0.0; (100)];
+    isize k = 0;
+    while (k < 100) {
+        left[k] = cast<float32>(k + 1);
+        right[k] = cast<float32>(k + 1000);
+        k = k + 1;
+    }
+    borrow left.view() as v { Result<Unit, AudioError> r = b.copyToChannel(source: v, channelNumber: 0, bufferOffset: 0); }
+    borrow right.view() as v { Result<Unit, AudioError> r = b.copyToChannel(source: v, channelNumber: 1, bufferOffset: 0); }
+    Optional<AudioBufferSourceNode> player = bufferSourceIn(context: context, options: rated(playbackRate: -1, detune: 0));
+    AudioBufferSourceNode s = match (give player) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+    AudioDestinationNode d = context.destination();
+    Optional<float64> none = Optional::None;
+    string why = takes(r: s.setBuffer(buffer: give b), what: "the set");
+    if (why.isEmpty()) { why = takes(r: s.connect(destination: d), what: "the connect"); }
+    if (why.isEmpty()) { why = takes(r: s.start(when: 0, offset: 100.0 / 48000.0, duration: none), what: "the start"); }
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render did not start"; } };
+    context.update();
+    Optional<AudioBuffer> out = readyOf(r: r);
+    AudioBuffer o = match (give out) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = stepsOn(b: o, channel: 0, from: 0, to: 1, first: 0, by: 0);
+    if (why.isEmpty()) { why = stepsOn(b: o, channel: 1, from: 0, to: 1, first: 0, by: 0); }
+    if (why.isEmpty()) { why = stepsOn(b: o, channel: 0, from: 1, to: 101, first: 100, by: -1); }
+    if (why.isEmpty()) { why = stepsOn(b: o, channel: 1, from: 1, to: 101, first: 1099, by: -1); }
+    if (why.isEmpty()) { why = stepsOn(b: o, channel: 0, from: 101, to: 300, first: 0, by: 0); }
+    if (why.isEmpty()) { why = stepsOn(b: o, channel: 1, from: 101, to: 300, first: 0, by: 0); }
+    if (!why.isEmpty()) { return why; }
+    return s.ended() ? "" : "a stereo source playing backwards from its buffer's end had not ended at its start";
+}
+
+// Going backwards, a loopStart moved above the playhead takes it to loopStart from the quantum it lands in, as
+// Chromium's and WebKit's clamp does, the same as a backward start below the loop.
+unsafe fn string loopStartMovedAbove() {
+    Optional<OfflineAudioContext> got = contextFor(length: 256, perUpdate: 128, buffers: 4, backlog: 32);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<AudioBuffer> ramp = rampOf(frames: 100, c: null);
+    AudioBuffer b = match (give ramp) { case Some(value: x): give x; case None: { return "the buffer was refused"; } };
+    Optional<AudioBufferSourceNode> made = bufferSourceIn(context: context, options: loopRated(start: 10, end: 90, playbackRate: -1));
+    AudioBufferSourceNode s = match (give made) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+    AudioDestinationNode d = context.destination();
+    Optional<float64> none = Optional::None;
+    string why = takes(r: s.setBuffer(buffer: give b), what: "the set");
+    if (why.isEmpty()) { why = takes(r: s.connect(destination: d), what: "the connect"); }
+    if (why.isEmpty()) { why = takes(r: s.start(when: 0, offset: 89.0 / 48000.0, duration: none), what: "the start"); }
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render did not start"; } };
+    context.update();
+    // Quantum 0 played 90 down to 11, then 90 down to 43; loopStart moves to frame 60, above the playhead at 41.
+    why = takes(r: s.setLoopStart(loopStart: 60.0 / 48000.0), what: "the loopStart moved while playing");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    Optional<AudioBuffer> out = readyOf(r: r);
+    AudioBuffer o = match (give out) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = loopsDown(b: o, from: 0, to: 128, at: 90, first: 90, last: 11);
+    // Quantum 1 plays loopStart's 61, then from the new loop's last, 90, down round the loop 60..90.
+    if (why.isEmpty()) { why = loopsDown(b: o, from: 128, to: 256, at: 61, first: 90, last: 61); }
+    if (!why.isEmpty()) { return why; }
+    return s.ended() ? "a source looping backwards ended with no stop" : "";
+}
+
 // A source that fills one quantum ends in it: the update that renders it reads its end.
 unsafe fn string endsInItsQuantum() {
     Optional<OfflineAudioContext> got = contextFor(length: 512, perUpdate: 128, buffers: 4, backlog: 32);
@@ -1415,6 +1568,31 @@ unsafe fn void bufferSourceTests(ref Tally t) {
     t.verdict(name: "buffer source: going backwards, a step longer than the loop wraps by whole loops, landing on loopStart",
               why: pitched(frames: 100, rate: 48000, length: 1000, options: loopRated(start: 20, end: 50, playbackRate: -100),
                            when: 0, offset: 30, duration: -1, check: wrapsBackwards));
+    t.verdict(name: "buffer source: going backwards, a start below loopStart begins at it",
+              why: pitched(frames: 100, rate: 48000, length: 1000, options: loopRated(start: 20, end: 50, playbackRate: -1),
+                           when: 0, offset: 10, duration: -1, check: backwardsFromBelow));
+    t.verdict(name: "buffer source: going backwards, a loopStart moved above the playhead takes it to loopStart",
+              why: loopStartMovedAbove());
+    t.verdict(name: "buffer source: going backwards, a start past loopEnd plays the tail down into the loop",
+              why: pitched(frames: 100, rate: 48000, length: 1000, options: loopRated(start: 20, end: 50, playbackRate: -1),
+                           when: 0, offset: 70, duration: -1, check: backwardsFromPast));
+    t.verdict(name: "buffer source: going backwards, the tail past loopEnd reads between its own frames",
+              why: pitched(frames: 100, rate: 48000, length: 200, options: loopRated(start: 20, end: 50, playbackRate: -0.5),
+                           when: 0, offset: 70, duration: -1, check: tailBetween));
+    t.verdict(name: "buffer source: going backwards from the buffer's end, a silent frame, then all of it, and it ends",
+              why: pitched(frames: 100, rate: 48000, length: 300, options: rated(playbackRate: -1, detune: 0), when: 0,
+                           offset: 100, duration: -1, check: backwardsFromTheEnd));
+    t.verdict(name: "buffer source: an offset past the buffer's end is clamped to it",
+              why: pitched(frames: 100, rate: 48000, length: 300, options: rated(playbackRate: -1, detune: 0), when: 0,
+                           offset: 150, duration: -1, check: backwardsFromTheEnd));
+    t.verdict(name: "buffer source: going backwards from the buffer's end, a duration counts no silent frame",
+              why: pitched(frames: 100, rate: 48000, length: 300, options: rated(playbackRate: -1, detune: 0), when: 0,
+                           offset: 100, duration: 10, check: backwardsFromTheEndForTen));
+    t.verdict(name: "buffer source: looping backwards from past the buffer's end, the tail down into the loop",
+              why: pitched(frames: 100, rate: 48000, length: 1000, options: loopRated(start: 20, end: 50, playbackRate: -1),
+                           when: 0, offset: 150, duration: -1, check: loopFromTheEnd));
+    t.verdict(name: "buffer source: backwards from a stereo buffer's end, each channel's frame past its last is silent",
+              why: stereoFromTheEnd());
     t.verdict(name: "buffer source: a source that fills one quantum ends in it, read by that quantum's update",
               why: endsInItsQuantum());
     t.verdict(name: "buffer source: a whole frame is read exactly beside a frame that is not finite", why: wholeBesideInfinity());

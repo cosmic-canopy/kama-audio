@@ -475,22 +475,27 @@ type resource Engine {
         int64 i = from;
         while (i < to && !done) {
             // A playhead at or past the loop's end going forwards enters it at its start: a start past loopEnd, or a
-            // loopEnd moved before it, as Chromium's read index does; going backwards, one past its end enters at it.
+            // loopEnd moved before it, as Chromium's read index does. Going backwards, one below the loop's start enters
+            // at it: a start below loopStart (Web Audio's pseudocode) and a loopStart moved above it alike, as
+            // Chromium's and WebKit's clamp does; one past the loop's end plays its tail down into it, as all three do.
             if (p.loop && step >= 0 && p.position >= loopEnd) { p.position = loopStart; }
-            if (p.loop && step < 0 && p.position > loopEnd) { p.position = loopEnd; }
-            bool past = !p.loop && (p.position >= frames || p.position < 0);
+            if (p.loop && step < 0 && p.position < loopStart) { p.position = loopStart; }
+            bool past = !p.loop && (step >= 0 ? p.position >= frames : p.position < 0);
             if (past || (p.duration >= 0 && p.remaining <= 0)) {
                 done = true;
             } else {
+                // Going backwards, a playhead at or past the buffer's end is past its last frame: a silent frame, as Web
+                // Audio's pseudocode and Chromium's catch-up have it, which is no buffer played toward a duration.
+                bool beyond = p.position >= frames;
                 ch = 0;
-                while (ch < cast<int64>(channels)) {
+                while (!beyond && ch < cast<int64>(channels)) {
                     this.blocks[this.sampleAt(slot: slot, channel: ch) + i] =
                         this.readAt(v: v, channel: ch, position: p.position, loop: p.loop, loopStart: loopStart,
                                     loopEnd: loopEnd);
                     ch = ch + 1;
                 }
                 p.position = p.position + step;
-                if (p.duration >= 0) { p.remaining = p.remaining - (step < 0 ? -step : step); }
+                if (p.duration >= 0 && !beyond) { p.remaining = p.remaining - (step < 0 ? -step : step); }
                 // The seam is spliced at loopEnd: the frame after the loop's last is its start's, either way round. A
                 // step longer than the loop wraps by whole loops (decision 50), as the playback pseudocode's while loops
                 // do: forwards to loopStart plus the overshoot modulo the loop, backwards to loopEnd less it, and onto
@@ -502,7 +507,8 @@ type resource Engine {
                     float64 under = fmod(x: loopStart - p.position, y: length);
                     p.position = under == 0 ? loopStart : loopEnd - under;
                 }
-                done = (!p.loop && (p.position >= frames || p.position < 0)) || (p.duration >= 0 && p.remaining <= 0);
+                done = (!p.loop && (step >= 0 ? p.position >= frames : p.position < 0)) ||
+                       (p.duration >= 0 && p.remaining <= 0);
                 i = i + 1;
             }
         }
@@ -531,8 +537,9 @@ type resource Engine {
 
     // A buffer's `channel` at `position`, read between its frames linearly (decision 46): a whole frame exactly, as Web
     // Audio's text asks; otherwise the frame below and the frame after it, the loop's start's after the loop's last
-    // (spliced at loopEnd), and past a buffer's last frame not looping, the line through its last two (Chromium's,
-    // WebKit's and web-audio-api-rs's).
+    // (spliced at loopEnd, from a frame inside the loop only, so a backward playhead's tail past loopEnd reads its own
+    // frames, as Chromium's does), and past a buffer's last frame not looping, the line through its last two
+    // (Chromium's, WebKit's and web-audio-api-rs's).
     @noheap fn float32 readAt(BufferView v, int64 channel, float64 position, bool loop, float64 loopStart,
                               float64 loopEnd) {
         float64 below = floor(x: position);
@@ -541,7 +548,9 @@ type resource Engine {
         float32 here = this.sampleOf(v: v, channel: channel, frame: k);
         if (fraction == 0) { return here; }
         int64 next = k + 1;
-        if (loop && cast<float64>(next) >= loopEnd) { next = cast<int64>(floor(x: cast<float64>(next) - (loopEnd - loopStart))); }
+        if (loop && below < loopEnd && cast<float64>(next) >= loopEnd) {
+            next = cast<int64>(floor(x: cast<float64>(next) - (loopEnd - loopStart)));
+        }
         float32 after = 0;
         if (next < v.frames) {
             after = this.sampleOf(v: v, channel: channel, frame: next);
@@ -559,15 +568,17 @@ type resource Engine {
         return v.data[cast<isize>(channel * v.frames + frame)];
     }
 
-    // A buffer source's playback placed in its buffer, now that it is known: its playhead at its offset, and its duration
-    // in the buffer's frames.
+    // A buffer source's playback placed in its buffer, now that it is known: its playhead at its offset, clamped to the
+    // buffer's end as Web Audio's `start()` clamps it, and its duration in the buffer's frames.
     @noheap fn void place(int64 slot, int64 buffer) {
         Optional<BufferView> held = this.views.at(id: buffer);
         match (held) {
             case Some(value: v): {
                 Player p = this.players[slot];
                 p.buffer = buffer;
-                p.position = positionAt(time: p.offset, rate: v.rate);
+                float64 at = positionAt(time: p.offset, rate: v.rate);
+                float64 frames = cast<float64>(v.frames);
+                p.position = at < frames ? at : frames;
                 p.remaining = p.duration >= 0 ? positionAt(time: p.duration, rate: v.rate) : -1;
                 this.players[slot] = p;
             }

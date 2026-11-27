@@ -968,7 +968,7 @@ index the node does not have.
 
 ## The buffer player
 
-**Web Audio's `AudioBufferSourceNode`, a source that plays an `AudioBuffer`** (decisions 3, 4, 32, 41, 44, 46, 48 and 49;
+**Web Audio's `AudioBufferSourceNode`, a source that plays an `AudioBuffer`** (decisions 3, 4, 32, 41, 44, 46, 48, 49 and 50;
 Web Audio's § AudioBufferSourceNode).
 
 ### `audio::AudioBufferSourceNode`
@@ -1024,10 +1024,13 @@ Web Audio's § AudioBufferSourceNode).
   the offset's rule, each as its own definition reads it (decision 49), where the playback pseudocode's condition
   would loop the whole buffer: a `loopStart` below 0 is 0, and a `loopEnd` of 0 or below, or past the buffer's end, is
   the buffer's end. What is left loops when it is a range; a `loopStart` at or after `loopEnd`, or past the buffer's
-  end, loops the whole buffer. **Its seam is spliced at
-  `loopEnd`:** the frame after the loop's last is `loopStart`'s, never the frame after `loopEnd` (Chromium's and the
-  Looping section's reading, RESEARCH.md § 14.1). **A playhead at or past `loopEnd` enters the loop at its start,** a
-  start past `loopEnd` (disagreement 2) and a `loopEnd` moved before the playhead alike, as Chromium's read index does.
+  end, loops the whole buffer. **Its seam is spliced at `loopEnd`:** the frame after the loop's last is `loopStart`'s,
+  never the frame after `loopEnd` (Chromium's and the Looping section's reading, RESEARCH.md § 14.1). **A step longer
+  than the loop wraps by whole loops** (decision 50), as the playback pseudocode's `while` loops do, through
+  `std::math::fmod`: forwards to `loopStart` plus the overshoot modulo the loop's length, backwards to `loopEnd` less
+  it, and onto `loopStart` itself for whole loops, where Chromium and WebKit play silence for any quantum whose step
+  passes the loop's length. **A playhead at or past `loopEnd` enters the loop at its start,** a start past `loopEnd`
+  (disagreement 2) and a `loopEnd` moved before the playhead alike, as Chromium's read index does.
   A looping source plays until its stop or its duration, which counts what the loop plays; turned off while it plays,
   it plays on to its buffer's end and ends.
 - **`stop(when:)` and `ended()` are a constant source's.** It ends in the quantum that plays its buffer's last frame,
@@ -1048,7 +1051,7 @@ Web Audio's § AudioBufferSourceNode).
   `cue 0:1 on buffer 0:1 from 0.125 for 0.5`; and `Attach(node, buffer)`, `attach buffer 0:1 to 2:1`. The audio side
   refuses and counts an install at a held id, a forget of none, a cue to a node that is not a buffer source or has
   started, or naming a buffer it does not hold, and an attach to a source that has one.
-- **Tested** (`tests/src/buffer_source_tests.kama`, the `buffer source` cases, 55 of them: the first 41 each seen red
+- **Tested** (`tests/src/buffer_source_tests.kama`, the `buffer source` cases, 57 of them: the first 41 each seen red
   against a stub first, the defaults' against options stubbed wrong, but the last two, which mutations proved: a wrong
   frame count in the install and a cue without its duration, each caught; then the cases the mutation pass wrote,
   § Proved by mutation, the buffer player; then the loop's edges, each seen red first or proved by mutation):
@@ -1102,7 +1105,11 @@ Web Audio's § AudioBufferSourceNode).
     never ends: green on its first run, as the wrap was built, and proved by three mutations of the wrap (to
     `loopStart`, a frame early, and none), each caught;
   - over the points −10 and 50 frames it plays 1 to 50 round and round; with `loopStart` 20 and `loopEnd` 0, or −10,
-    it plays 1 to 100, then 21 to 100 round (decision 49), each seen red first, looping the whole buffer.
+    it plays 1 to 100, then 21 to 100 round (decision 49), each seen red first, looping the whole buffer;
+  - at a rate of 100 over the loop 20 to 50 from frame 30 it plays 31, 41, 21 round, and at −100, 31, 21, 41, the
+    first wrap three whole loops landing on `loopStart` (decision 50): each seen red first, forwards reading 21, and
+    backwards 0 from before the buffer's first sample; and three mutations of the wrap (one loop taken off either way,
+    and an exact multiple landing on `loopEnd`, as Chromium's arithmetic does), each caught.
 
 ## Proved by mutation
 

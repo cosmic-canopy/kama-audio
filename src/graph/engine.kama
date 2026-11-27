@@ -62,7 +62,7 @@
 
 import { audio::AudioMemory, audio::AudioError, audio::rt::Ring, audio::rt::SlotArray, audio::rt::CapacityError,
          audio::rt::slotOf, audio::store::Slots, Command, NodeKind, Connections, NO_CONNECTION, Automation, Cursor,
-         SET_VALUE, LINEAR_RAMP, EXPONENTIAL_RAMP, SET_TARGET, std::math::floor, std::math::pow };
+         SET_VALUE, LINEAR_RAMP, EXPONENTIAL_RAMP, SET_TARGET, std::math::floor, std::math::fmod, std::math::pow };
 
 export { Engine, Event, EngineNode, Output, Mark, BufferView, Player, engineFrom, positionAt, QUANTUM };
 
@@ -466,6 +466,7 @@ type resource Engine {
                 loopEnd = frames;
             }
         }
+        float64 length = loopEnd - loopStart;
         if (start >= this.clock && p.lead != 0) {
             p.position = p.position + p.lead * step;
             p.lead = 0;
@@ -490,9 +491,17 @@ type resource Engine {
                 }
                 p.position = p.position + step;
                 if (p.duration >= 0) { p.remaining = p.remaining - (step < 0 ? -step : step); }
-                // The seam is spliced at loopEnd: the frame after the loop's last is its start's, either way round.
-                if (p.loop && step >= 0 && p.position >= loopEnd) { p.position = loopStart + (p.position - loopEnd); }
-                if (p.loop && step < 0 && p.position < loopStart) { p.position = loopEnd - (loopStart - p.position); }
+                // The seam is spliced at loopEnd: the frame after the loop's last is its start's, either way round. A
+                // step longer than the loop wraps by whole loops (decision 50), as the playback pseudocode's while loops
+                // do: forwards to loopStart plus the overshoot modulo the loop, backwards to loopEnd less it, and onto
+                // loopStart itself for whole loops.
+                if (p.loop && step >= 0 && p.position >= loopEnd) {
+                    p.position = loopStart + fmod(x: p.position - loopStart, y: length);
+                }
+                if (p.loop && step < 0 && p.position < loopStart) {
+                    float64 under = fmod(x: loopStart - p.position, y: length);
+                    p.position = under == 0 ? loopStart : loopEnd - under;
+                }
                 done = (!p.loop && (p.position >= frames || p.position < 0)) || (p.duration >= 0 && p.remaining <= 0);
                 i = i + 1;
             }

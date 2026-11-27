@@ -1180,6 +1180,39 @@ unsafe fn string loopToTheEnd(ref AudioBuffer o, bool ended) {
     return ended ? "a looping source ended with no stop" : "";
 }
 
+// "" when frames [from, to) of channel 0 of `b` hold `first`, `second` and `third`, round and round.
+unsafe fn string threes(ref AudioBuffer b, int64 from, int64 to, float32 first, float32 second, float32 third) {
+    int64 f = from;
+    while (f < to) {
+        InlineArray<float32>#(1) one = [-7.0; (1)];
+        borrow one.viewMut() as v {
+            Result<Unit, AudioError> r = b.copyFromChannel(destination: v, channelNumber: 0, bufferOffset: f);
+        }
+        float32 x = one[0];
+        int64 k = (f - from) % 3;
+        float32 want = k == 0 ? first : (k == 1 ? second : third);
+        if (x != want) { return "frame ${f} held ${x} where ${want} was due"; }
+        f = f + 1;
+    }
+    return "";
+}
+
+unsafe fn string wrapsForwards(ref AudioBuffer o, bool ended) {
+    // 100 frames a frame over the loop 20..50 of 30, from frame 30 (31): 130 wraps three loops back to 40 (41), 140 four
+    // to 20 (21), 120 three to 30 (31), and round (decision 50).
+    string why = threes(b: o, from: 0, to: 1000, first: 31, second: 41, third: 21);
+    if (!why.isEmpty()) { return why; }
+    return ended ? "a looping source ended with no stop" : "";
+}
+
+unsafe fn string wrapsBackwards(ref AudioBuffer o, bool ended) {
+    // -100 frames a frame over the loop 20..50 of 30, from frame 30 (31): -70 is three whole loops below loopStart, so
+    // it lands on it, 20 (21); -80 wraps to 40 (41), -60 to 30 (31), and round (decision 50).
+    string why = threes(b: o, from: 0, to: 1000, first: 31, second: 21, third: 41);
+    if (!why.isEmpty()) { return why; }
+    return ended ? "a looping source ended with no stop" : "";
+}
+
 // A source that fills one quantum ends in it: the update that renders it reads its end.
 unsafe fn string endsInItsQuantum() {
     Optional<OfflineAudioContext> got = contextFor(length: 512, perUpdate: 128, buffers: 4, backlog: 32);
@@ -1376,6 +1409,12 @@ unsafe fn void bufferSourceTests(ref Tally t) {
     t.verdict(name: "buffer source: a loopEnd below 0 loops to the buffer's end",
               why: looping(frames: 100, length: 1000, options: loopFrom(start: 20, end: -10), offset: 0, duration: -1,
                            check: loopToTheEnd));
+    t.verdict(name: "buffer source: a step longer than the loop wraps by whole loops",
+              why: pitched(frames: 100, rate: 48000, length: 1000, options: loopRated(start: 20, end: 50, playbackRate: 100),
+                           when: 0, offset: 30, duration: -1, check: wrapsForwards));
+    t.verdict(name: "buffer source: going backwards, a step longer than the loop wraps by whole loops, landing on loopStart",
+              why: pitched(frames: 100, rate: 48000, length: 1000, options: loopRated(start: 20, end: 50, playbackRate: -100),
+                           when: 0, offset: 30, duration: -1, check: wrapsBackwards));
     t.verdict(name: "buffer source: a source that fills one quantum ends in it, read by that quantum's update",
               why: endsInItsQuantum());
     t.verdict(name: "buffer source: a whole frame is read exactly beside a frame that is not finite", why: wholeBesideInfinity());

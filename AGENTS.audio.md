@@ -227,8 +227,26 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
       down (settled, below);
     - 15 `buffer source` cases, each seen red first or proved by mutation: the backward wrap's, held by no case until
       then, and a stereo buffer's, which also catches the buffer player's two mutations that waited for stereo.
+  - on 2026-11-27, **stereo buffers** (decision 38; SPEC.md § The render), step 2 of the buffer player's Next:
+    - the `mix` cases (`tests/src/mix_tests.kama`), which catch six of the seven render mutations that waited for a
+      node of more than one channel besides the destination, the seventh, the capacity's bound, equivalent;
+    - Web Audio's speaker rules, up and down, between mono, stereo, quad and 5.1, and the in-place mix-up writing
+      silence where nothing goes, where it wrote 0 times a stale block (NaN where it was never written);
+    - decision 38's down-mix at the capacity, in the buffer's render, counted once a quantum it plays;
+    - 20 `mix` cases, each seen red first or proved by mutation; the speaker rules' 9 mutations and the down-mix's 6,
+      each caught.
 
-  253 cases, green on every leg: native debug and release, wasm debug and release.
+  273 cases, green on every leg: native debug and release, wasm debug and release.
+- **Settled while building stereo buffers, reported to the owner to object to** (each within decision 38, on Web
+  Audio's § Channel Up-Mixing and Down-Mixing):
+  - **every mix sums each output channel over the input's channels in their order,** each times its weight, from its
+    first part, and sqrt(0.5) is its `float32`: the bits can differ from Chromium's grouping (`L + sqrt(0.5) * (C +
+    SL)`), and are the same on every leg;
+  - **the capacity's down-mix happens in the buffer's render,** the one source of more channels than a node carries,
+    by the same rules and sums as a mix into a node; the mix's own bound stays as a guard on the slot's block;
+  - **its count is one a quantum a node plays down-mixed,** none for an ended source still rendered, read through a
+    tests' seam as `late()` is, and made public with playback statistics (FEATURES.md's row), not as a call of its own;
+  - **a sum mixed up in place writes silence on a channel nothing goes to,** never a multiple of what its block held.
 - **Settled while building the program's buffers, reported to the owner to object to** (each within decision 44, on
   Web Audio's text):
   - **`AudioBufferOptions.make(length:, sampleRate:)`,** Web Audio's two required members, its `numberOfChannels` a
@@ -673,8 +691,7 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
          and a stereo buffer's, the capacity's bound equivalent (SPEC.md § Proved by mutation);
        - the speakers' rules, up and down: **done on 2026-11-27,** and the in-place mix-up's defect with them (a
          surround nothing goes to was 0 times its stale block, NaN where it was never written or infinite);
-       - decision 38's down-mix at the capacity, with its count, which a buffer of more channels than a node carries
-         needs, where it plays its first ones today.
+       - decision 38's down-mix at the capacity, with its count: **done on 2026-11-27.**
     3. **The golden harness, on `@kama/graphics`' pattern** (decision 27), each part settled and reported:
        - a golden is the render's hash, kept in `tests/goldens/<test>.hash`, read through `std::asset`
          (`"assets": "goldens"` in `tests/kama.json`, the folder left out of the publish); first a probe that the wasm

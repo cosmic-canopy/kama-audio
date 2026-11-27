@@ -759,11 +759,17 @@ Audio's `AudioDestinationNode`, its `destination` attribute, and its rendering a
 
   sqrt(0.5) is its `float32`, and every leg sums in the same order, so the same bits. A sum that must carry more
   channels than it held is first mixed up to them in place, the same as mixing each input up before summing, since
-  every rule is linear; a channel nothing goes to is written as silence. The capacity's down-mix with its count is not
-  built yet: a buffer of more channels than a node carries plays its first ones.
-- **Tested with more than one channel** (`tests/src/mix_tests.kama`, the `mix` cases, 16 of them: the first 3 written
+  every rule is linear; a channel nothing goes to is written as silence.
+- **A buffer of more channels than a node carries plays down-mixed to them** (decision 38), by the same rules, in its
+  render: each frame reads every channel, and each output channel is their sum in order, each times its weight,
+  starting from its first part as a mix into a node does, so the bits are a mix's, a zero's sign with them. It is
+  counted once a quantum it plays, read through the tests' seam (`audiotests::downMixedIn`, as `late()` is), and made
+  public with playback statistics. Only a buffer can carry more channels than a node: a sum carries at most its
+  inputs' most, so the mix's own bound at the capacity only guards the slot's block.
+- **Tested with more than one channel** (`tests/src/mix_tests.kama`, the `mix` cases, 20 of them: the first 3 written
   for the render's mutations that waited for a node of more than one channel besides the destination, § Proved by
-  mutation, the rest for the speaker rules, each seen red first but the two discrete ones, which a mutation proved):
+  mutation, the rest for the speaker rules and the capacity's down-mix, each seen red first but the two discrete ones,
+  the uncounted stereo buffer and the zero's sign, which mutations proved):
   a stereo buffer of 1 to 100 and 1,000 to 1,099 through a gain plays each channel apart; a mono constant of 0.5, then
   that buffer, into one gain sum to 1.5 to 100.5 and 1,000.5 to 1,099.5, the constant's one channel mixed up first;
   and in a context of one row, a constant of 0.25 made in the slot a stereo source played in and left plays 0.25 on
@@ -776,7 +782,10 @@ Audio's `AudioDestinationNode`, its `destination` attribute, and its rendering a
     alone: the build's in-place mix-up kept quad's surrounds on C and LFE, and wrote a stereo sum's surrounds as 0
     times what the block held, NaN where it was never written;
   - a gain whose surrounds held infinity a quantum before, a stereo sum then mixed up to quad over them: silence plus
-    the quad's, never 0 times infinity; and with the stereo's right channel infinite too, the same.
+    the quad's, never 0 times infinity; and with the stereo's right channel infinite too, the same;
+  - a 5.1 buffer in nodes that carry 2 plays 5.1 to stereo's rule, and is counted once (the build played its first
+    two channels); a quad buffer of 300 frames playing three quanta is counted 3 times, where an ended source still
+    rendered makes no fourth, and a stereo buffer none; a 5.1 buffer of −0 plays −0, its sign kept.
 
 ### `audio::ConstantSourceNode`
 
@@ -1023,10 +1032,10 @@ Web Audio's § AudioBufferSourceNode).
   an `offset` or `duration` negative or not finite, `Range`; a backlog without room for its commands (two, three when
   its buffer is new to the context) `TooManyCommands`; and a context holding every buffer it declared
   `TooManyBuffers`.
-- **It plays its buffer from its start's frame, frame for frame,** each channel it has up to the most a node carries
-  (the speakers' down-mix at the capacity comes with stereo buffers), `offset` into it, for `duration` of it or to its
-  end, then it ends: Web Audio's prose, where its pseudocode ends a source only at its stop (RESEARCH.md § 14.1,
-  disagreement 5). An offset and a duration become the buffer's frames as decision 3 makes a time a frame: one a frame
+- **It plays its buffer from its start's frame, frame for frame,** each channel it has, down-mixed by the speaker
+  rules to the most a node carries when it has more (decision 38, § The render), `offset` into it, for `duration` of
+  it or to its end, then it ends: Web Audio's prose, where its pseudocode ends a source only at its stop
+  (RESEARCH.md § 14.1, disagreement 5). An offset and a duration become the buffer's frames as decision 3 makes a time a frame: one a frame
   made (`k / rate`) lands on that frame exactly, so 0.1 s at 48 kHz is frame 4,800 though `0.1 × 48000` is not.
 - **Its playhead moves a step a frame** (decision 46): `playbackRate` times 2 to the `detune` over 1,200, each read
   once a quantum at its first frame (Web Audio's k-rate), times the buffer's rate over the context's; clamped to 1,024
@@ -1419,6 +1428,10 @@ surrounds, 5.1 to stereo's surround, quad to stereo's surround, the discrete fal
 discrete rule, and a channel nothing goes to written as 0 times the sum's own channel (caught once the stereo's right
 channel was infinity; with every channel finite it was not, so that case was written for it). The whole old `mixUp`
 fails three cases. **9 of 9 caught.**
+
+The capacity's down-mix, the same way: six mutations of `renderBuffer`'s down-mix and its count (never folded, counted
+when nothing played, never counted, weights to the buffer's own count, every channel read as channel 0, and each sum
+started from 0), each caught, the last by the zero's sign once its case was written. **6 of 6 caught.**
 
 ### The buffer player
 

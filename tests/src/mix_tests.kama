@@ -8,13 +8,18 @@
 // - Web Audio's speaker rules, up and down, between mono, stereo, quad and 5.1, each output channel the sum in the
 //   input's channel order of each channel times its weight; any other count discretely. A sum mixed up in place writes
 //   silence where nothing goes, whatever its block held.
+// - A buffer of more channels than a node carries plays down-mixed to them by the same rules, counted once a quantum it
+//   plays (decision 38), its bits a mix's, a zero's sign with them.
 
 import { Tally, contextOf, constantIn, takes, bufferSourceIn, bufferOf, readyOf, stepsOn, audio::OfflineAudioContext,
          audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer, audio::AudioBufferSourceNode,
          audio::AudioBufferSourceOptions, audio::RenderRequest, audio::GainNode, audio::ConstantSourceNode,
          audio::AudioDestinationNode, std::collections::DynamicArray };
 
-export { mixTests, stereoRampOf };
+export { mixTests, stereoRampOf, downMixedIn };
+
+// The package's seam: how many times a node's channels were down-mixed to the most a node carries (decision 38).
+fn int64 downMixedIn(ref OfflineAudioContext context) { return context.downMixed(); }
 
 // ---- helpers ----------------------------------------------------------------------------------------------------------
 
@@ -426,6 +431,98 @@ unsafe fn string staleSurroundsSilent(bool infiniteRight) {
     return "";
 }
 
+// ---- the capacity's down-mix (decision 38) ----------------------------------------------------------------------------
+
+// A 5.1 buffer in a stereo context whose nodes carry 2: the source plays it down-mixed to stereo by the speaker rule, as
+// the destination would have mixed it, and it is counted once, for its one quantum.
+unsafe fn string downMixedAtTheCapacity() {
+    Optional<OfflineAudioContext> got = mixContext(outputs: 2, capacity: 2);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<AudioBuffer> made = valuesOf(channels: 6, above: 0);
+    AudioBuffer b = match (give made) { case Some(value: x): give x; case None: { return "the buffer was refused"; } };
+    Optional<AudioBufferSourceNode> player = bufferSourceIn(context: context, options: AudioBufferSourceOptions.make());
+    AudioBufferSourceNode s = match (give player) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+    AudioDestinationNode d = context.destination();
+    Optional<float64> none = Optional::None;
+    string why = takes(r: s.setBuffer(buffer: give b), what: "the set");
+    if (why.isEmpty()) { why = takes(r: s.connect(destination: d), what: "the connect"); }
+    if (why.isEmpty()) { why = takes(r: s.start(when: 0, offset: 0, duration: none), what: "the start"); }
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render did not start"; } };
+    context.update();
+    Optional<AudioBuffer> out = readyOf(r: r);
+    AudioBuffer o = match (give out) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = holdsMix(o: o, outputs: 2, expect: fiveOneToStereo);
+    if (!why.isEmpty()) { return why; }
+    int64 counted = downMixedIn(context: context);
+    return counted == 1 ? "" : "the down-mix at the capacity was counted ${counted} times where once was due";
+}
+
+// A buffer of `channels` channels and 300 frames, in nodes that carry 2, playing over three quanta: counted `want`
+// times, once a quantum it plays down-mixed.
+unsafe fn string countedEachQuantum(int32 channels, int64 want) {
+    OfflineAudioContextOptions co = OfflineAudioContextOptions.make(length: 512, sampleRate: 48000);
+    co.numberOfChannels = 2;
+    co.framesPerUpdate = 512;
+    co.nodeCapacity = 4;
+    co.ringCapacity = 32;
+    co.backlogCapacity = 32;
+    co.connectionCapacity = 16;
+    co.bufferCapacity = 4;
+    Result<OfflineAudioContext, AudioError> got = OfflineAudioContext.make(options: co);
+    OfflineAudioContext context = match (give got) { case Ok(value: c): give c; case Err(error: e): { return "the context was refused"; } };
+    Optional<AudioBuffer> made = bufferOf(channels: channels, length: 300, rate: 48000);
+    AudioBuffer b = match (give made) { case Some(value: x): give x; case None: { return "the buffer was refused"; } };
+    Optional<AudioBufferSourceNode> player = bufferSourceIn(context: context, options: AudioBufferSourceOptions.make());
+    AudioBufferSourceNode s = match (give player) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+    AudioDestinationNode d = context.destination();
+    Optional<float64> none = Optional::None;
+    string why = takes(r: s.setBuffer(buffer: give b), what: "the set");
+    if (why.isEmpty()) { why = takes(r: s.connect(destination: d), what: "the connect"); }
+    if (why.isEmpty()) { why = takes(r: s.start(when: 0, offset: 0, duration: none), what: "the start"); }
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    bool going = match (started) { case Ok(value: q): true; case Err(error: e): false; };
+    if (!going) { return "the render did not start"; }
+    context.update();
+    int64 counted = downMixedIn(context: context);
+    return counted == want ? "" : "a buffer of ${channels} channels was counted ${counted} times where ${want} were due";
+}
+
+// A 5.1 buffer of negative zeros in nodes that carry 2: its down-mix keeps the sign, -0 to the bit, as a mix into the
+// destination does, since each sum starts from its first part rather than from 0.
+unsafe fn string negativeZeroKept() {
+    Optional<OfflineAudioContext> got = mixContext(outputs: 2, capacity: 2);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<AudioBuffer> made = bufferOf(channels: 6, length: 8, rate: 48000);
+    AudioBuffer b = match (give made) { case Some(value: x): give x; case None: { return "the buffer was refused"; } };
+    float32 negative = -0.0;
+    InlineArray<float32>#(8) zeros = [negative; (8)];
+    int32 c = 0;
+    while (c < 6) {
+        borrow zeros.view() as v { Result<Unit, AudioError> r = b.copyToChannel(source: v, channelNumber: c, bufferOffset: 0); }
+        c = c + 1;
+    }
+    Optional<AudioBufferSourceNode> player = bufferSourceIn(context: context, options: AudioBufferSourceOptions.make());
+    AudioBufferSourceNode s = match (give player) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+    AudioDestinationNode d = context.destination();
+    Optional<float64> none = Optional::None;
+    string why = takes(r: s.setBuffer(buffer: give b), what: "the set");
+    if (why.isEmpty()) { why = takes(r: s.connect(destination: d), what: "the connect"); }
+    if (why.isEmpty()) { why = takes(r: s.start(when: 0, offset: 0, duration: none), what: "the start"); }
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render did not start"; } };
+    context.update();
+    Optional<AudioBuffer> out = readyOf(r: r);
+    AudioBuffer o = match (give out) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    InlineArray<float32>#(1) one = [1.0; (1)];
+    borrow one.viewMut() as v { Result<Unit, AudioError> rr = o.copyFromChannel(destination: v, channelNumber: 0, bufferOffset: 0); }
+    uint32 bits = bitcast<uint32>(one[0]);
+    return bits == 2147483648ui32 ? "" : "the down-mix of -0 held the bits ${bits} where -0's, 2147483648, were due";
+}
+
 unsafe fn void mixTests(ref Tally t) {
     t.verdict(name: "mix: a stereo buffer's channels stay apart through a gain, which carries both", why: throughAGain());
     t.verdict(name: "mix: a sum of one channel is mixed up when a node of two joins it", why: sumMixedUp());
@@ -454,4 +551,11 @@ unsafe fn void mixTests(ref Tally t) {
               why: staleSurroundsSilent(infiniteRight: false));
     t.verdict(name: "mix: and never a multiple of the sum's own channel, which may hold infinity",
               why: staleSurroundsSilent(infiniteRight: true));
+    t.verdict(name: "mix: a buffer of more channels than a node carries plays down-mixed to them, and is counted",
+              why: downMixedAtTheCapacity());
+    t.verdict(name: "mix: the down-mix at the capacity is counted once a quantum it plays",
+              why: countedEachQuantum(channels: 4, want: 3));
+    t.verdict(name: "mix: a buffer a node can carry is not counted", why: countedEachQuantum(channels: 2, want: 0));
+    t.verdict(name: "mix: the down-mix at the capacity keeps a zero's sign, as a mix into the destination does",
+              why: negativeZeroKept());
 }

@@ -684,6 +684,9 @@ type resource ContextState {
     // How many starts the audio side applied late.
     public const fn int64 late() { return this.engine.late(); }
 
+    // How many times the audio side down-mixed a node's channels to the capacity, once a quantum each (decision 38).
+    public const fn int64 downMixed() { return this.engine.downMixed(); }
+
     // A copy of the node `id` names.
     public fn bool countUp(int64 id) { return this.nodes.countUp(id: id); }
 

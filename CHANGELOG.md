@@ -5,6 +5,9 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- An `AudioBufferSourceNode` whose buffer has more channels than a node carries plays it down-mixed to them by the
+  speaker rules (decision 38), where it played the first ones, and the audio side counts each quantum it does
+  (2026-11-27).
 - The render mixes channels by Web Audio's speaker rules, up and down, between mono, stereo, quad and 5.1, where it
   kept a larger input's first channels, and put quad's surrounds on 5.1's C and LFE. A sum mixed up in place writes
   silence where nothing goes, where it wrote 0 times its block's stale samples, NaN where they were never written or

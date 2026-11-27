@@ -260,6 +260,7 @@ type resource Engine {
     int64 clock = 0;                     // the first frame of the next quantum
     int64 refusedCount = 0;
     int64 lateCount = 0;
+    int64 downMixedCount = 0;            // the quanta a node was down-mixed to the capacity (decision 38)
     int64 ordered = 0;
     bool released = false;   // a release applied this quantum, so the walk is due
     bool changed = true;     // the graph changed since the order was found, so the search is due
@@ -285,6 +286,7 @@ type resource Engine {
         this.clock = 0;
         this.refusedCount = 0;
         this.lateCount = 0;
+        this.downMixedCount = 0;
         this.ordered = 0;
         this.released = false;
         this.changed = true;
@@ -441,6 +443,12 @@ type resource Engine {
         int64 from = start > this.clock ? start - this.clock : 0;
         int64 to = stop >= 0 && stop < this.clock + QUANTUM ? stop - this.clock : QUANTUM;
         int32 channels = v.channels < this.capacity ? v.channels : this.capacity;
+        // A buffer of more channels than a node carries plays down-mixed to them by the speaker rules (decision 38), as
+        // a mix into a node of fewer would be: each frame reads every channel, and each output channel is their sum in
+        // order, each times its weight. It is counted once a quantum it plays.
+        bool folded = v.channels > this.capacity;
+        InlineArray<float32>#(32) reads = [0.0; (32)];
+        bool played = false;
         int64 ch = 0;
         while (ch < cast<int64>(channels)) {
             int64 at = this.sampleAt(slot: slot, channel: ch);
@@ -488,12 +496,38 @@ type resource Engine {
                 // Audio's pseudocode and Chromium's catch-up have it, which is no buffer played toward a duration.
                 bool beyond = p.position >= frames;
                 ch = 0;
-                while (!beyond && ch < cast<int64>(channels)) {
+                while (!beyond && !folded && ch < cast<int64>(channels)) {
                     this.blocks[this.sampleAt(slot: slot, channel: ch) + i] =
                         this.readAt(v: v, channel: ch, position: p.position, loop: p.loop, loopStart: loopStart,
                                     loopEnd: loopEnd);
                     ch = ch + 1;
                 }
+                if (!beyond && folded) {
+                    int32 c = 0;
+                    while (c < v.channels) {
+                        reads[cast<isize>(c)] = this.readAt(v: v, channel: cast<int64>(c), position: p.position, loop: p.loop,
+                                                            loopStart: loopStart, loopEnd: loopEnd);
+                        c = c + 1;
+                    }
+                    int32 t = 0;
+                    while (t < channels) {
+                        float32 sum = 0;
+                        bool wrote = false;
+                        c = 0;
+                        while (c < v.channels) {
+                            float32 w = this.weight(inputs: v.channels, outputs: channels, channel: c, target: t);
+                            if (w != 0) {
+                                float32 part = w * reads[cast<isize>(c)];
+                                sum = wrote ? sum + part : part;
+                                wrote = true;
+                            }
+                            c = c + 1;
+                        }
+                        this.blocks[this.sampleAt(slot: slot, channel: cast<int64>(t)) + i] = sum;
+                        t = t + 1;
+                    }
+                }
+                played = played || !beyond;
                 p.position = p.position + step;
                 if (p.duration >= 0 && !beyond) { p.remaining = p.remaining - (step < 0 ? -step : step); }
                 // The seam is spliced at loopEnd: the frame after the loop's last is its start's, either way round. A
@@ -513,6 +547,7 @@ type resource Engine {
             }
         }
         this.players[slot] = p;
+        if (folded && played) { this.downMixedCount = this.downMixedCount + 1; }
         this.outputs[slot].channels = channels;
         this.outputs[slot].silent = false;
         return done;
@@ -1113,6 +1148,9 @@ type resource Engine {
     // How many starts, stops and parameters' commands it applied late, their frame already rendered when their command
     // landed (decision 32).
     public const fn int64 late() { return this.lateCount; }
+
+    // How many times a node's channels were down-mixed to the capacity, once a quantum each (decision 38).
+    public const fn int64 downMixed() { return this.downMixedCount; }
 
     // How many automation events it holds (decision 42).
     public const fn isize events() { return this.automation.length(); }

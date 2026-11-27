@@ -634,7 +634,8 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
     its writes and window (step 1), and the buffer source, its table, loop and reader (step 2), proved by mutation
     (SPEC.md § Proved by mutation, the buffer player). What is left, in order:
     0. **The start:** pull kyoten, fast-forward `../kama-window`, and run both gates on the pin; read kama's log since
-       it (0.9.1028 and 0.9.1029 were read on 2026-11-24 and need no bump).
+       it (0.9.1028 to 0.9.1030 were read on 2026-11-26, kama's origin at `70d4f3ca`, and need no bump: a dependency's
+       syntax error said once, a package's C including its own `<name>.kama.h`, and iOS apps).
     1. **Step 2's open ends,** each test-first: a backward loop's case (the wrap from `loopStart` to `loopEnd` and a
        playhead past `loopEnd` entering at it, built and held by no case); Chromium's silence when one quantum's step
        passes the loop's length; and a negative `loopStart`, read first in Chromium's source (settled as Web Audio's
@@ -690,8 +691,9 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
     in kyoten's `.scratch/kama-pin-0.9.978`, 0.9.1026 in `.scratch/kama-pin-0.9.1026`, 0.9.966 and 0.9.981 beside
     them, and P5 to P9's 0.9.945 in `.scratch/kama-pin-0.9.945`.
   - This package's gate is green on it with no change, 179 cases on every leg, as it was on 0.9.1026. kyoten's
-    `tools/test.sh` is green on it on the Mac (2026-11-24, 10 min 24 s): the engine's 603 cases natively and on wasm,
-    each debug and release, the frame guard, the tool's 250, `kyoten check`, fps native and on wasm, and vr checked.
+    `tools/test.sh` is green on it on the Mac, last on 2026-11-26 over the Windows box's input work (12 min 31 s): the
+    engine's 961 cases natively and on wasm, each debug and release, the frame guard, the tool's 287, `kyoten check`,
+    fps native and on wasm, and vr checked.
     Its native legs need Homebrew's `CPATH` and `LIBRARY_PATH`, where the engine's tests compile `@kama/window`'s C;
     `.scratch/env.sh` now sets both.
   - **`try new` covers a `Shared`'s whole box since 0.9.973 (KR-399), and leaks nothing it was given since 0.9.971
@@ -770,7 +772,7 @@ Waiting, and not area 4's:
   each OS's echo cancellation (decision 18).
 - WASAPI's exclusive and `IAudioClient3` modes, and MMCSS for render workers (decisions 17 and 19), on the Windows box.
 - What `reproducible-float` costs the DSP (decision 14), once there is DSP.
-- KAUD-2, KAUD-5, KAUD-7 and KAUD-8 upstream.
+- KAUD-2 and KAUD-5 upstream.
 - Area 4's open ends, each for when its row is built:
   - pffft's SSE path compared on the Windows box (decision 21), with its twiddles computed in double;
   - the loop fixture's MP3 that WebCodecs decodes 16 dB from ours (RESEARCH.md § 9.3);

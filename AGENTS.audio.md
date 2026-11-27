@@ -668,9 +668,8 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
     1. **Step 2's open ends: built on 2026-11-27** (decisions 49 and 50, and the backward edges settled).
     2. **Stereo buffers:**
        - the cases for the seven mutations of the render that only a node of more than one channel besides the
-         destination can reach (SPEC.md § Proved by mutation, the render and the first source); the buffer player's
-         two (a channel read as channel 0, channels read apart by one) are caught since 2026-11-27 by a stereo
-         buffer's case;
+         destination can reach, and the buffer player's two: **done on 2026-11-27,** eight caught by the `mix` cases
+         and a stereo buffer's, the capacity's bound equivalent (SPEC.md § Proved by mutation);
        - the speakers' down-mixes, with decision 38's down-mix at the capacity, which a buffer of more channels than a
          node carries needs, where it plays its first ones today.
     3. **The golden harness, on `@kama/graphics`' pattern** (decision 27), each part settled and reported:

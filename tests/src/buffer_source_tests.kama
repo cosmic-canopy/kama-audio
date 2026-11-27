@@ -22,7 +22,7 @@ import { Tally, named, letGo, countedIn, flushSends, expectSent, sentIn, takes, 
          audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, audio::AudioParam, audio::RenderRequest,
          audio::RenderStatus, audio::AudioDestinationNode, std::collections::DynamicArray, std::collections::View };
 
-export { bufferSourceTests, bufferSourceIn, bufferOf, buffersHeldIn, audioBuffersIn };
+export { bufferSourceTests, bufferSourceIn, bufferOf, buffersHeldIn, audioBuffersIn, readyOf, stepsOn };
 
 // The package's seam: the buffers the context's program side holds for its audio side, and those the audio side holds.
 fn isize buffersHeldIn(ref OfflineAudioContext context) { return context.buffersHeld(); }

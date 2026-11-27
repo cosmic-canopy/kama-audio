@@ -1,0 +1,173 @@
+// mix: the render's channels once a node besides the destination carries more than one (AUD-29, stereo buffers;
+// AGENTS.audio.md decision 38; SPEC.md § The render).
+// - Each slot's block holds its own channels: a stereo buffer's two stay apart through a gain, which carries what it
+//   was fed.
+// - A sum that takes more channels than it held is mixed up to them first: a mono constant, then a stereo buffer, into
+//   one gain sum to the constant on both channels plus each of the buffer's.
+// - A slot's channel count is its node's own: a constant made in the slot a stereo source left carries one channel.
+
+import { Tally, contextOf, constantIn, takes, bufferSourceIn, bufferOf, readyOf, stepsOn, audio::OfflineAudioContext,
+         audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer, audio::AudioBufferSourceNode,
+         audio::AudioBufferSourceOptions, audio::RenderRequest, audio::GainNode, audio::ConstantSourceNode,
+         audio::AudioDestinationNode, std::collections::DynamicArray };
+
+export { mixTests, stereoRampOf };
+
+// ---- helpers ----------------------------------------------------------------------------------------------------------
+
+// A stereo buffer of `frames` frames at 48 kHz, its left frame k holding k + 1 and its right k + 1,000, so every frame
+// differs from its neighbours and from the other channel's; or `None` when a step was refused.
+unsafe fn Optional<AudioBuffer> stereoRampOf(int64 frames) {
+    Optional<AudioBuffer> made = bufferOf(channels: 2, length: frames, rate: 48000);
+    AudioBuffer b = match (give made) { case Some(value: x): give x; case None: { return Optional::None; } };
+    DynamicArray<float32> left = DynamicArray::<float32>.withCapacity(capacity: cast<isize>(frames));
+    DynamicArray<float32> right = DynamicArray::<float32>.withCapacity(capacity: cast<isize>(frames));
+    int64 k = 0;
+    while (k < frames) {
+        left.add(item: cast<float32>(k + 1));
+        right.add(item: cast<float32>(k + 1000));
+        k = k + 1;
+    }
+    bool copied = true;
+    borrow left.view() as v {
+        Result<Unit, AudioError> r = b.copyToChannel(source: v, channelNumber: 0, bufferOffset: 0);
+        bool took = match (r) { case Ok(value: u): true; case Err(error: e): false; };
+        copied = copied && took;
+    }
+    borrow right.view() as v {
+        Result<Unit, AudioError> r = b.copyToChannel(source: v, channelNumber: 1, bufferOffset: 0);
+        bool took = match (r) { case Ok(value: u): true; case Err(error: e): false; };
+        copied = copied && took;
+    }
+    if (!copied) { return Optional::None; }
+    return Optional::Some(value: give b);
+}
+
+// ---- cases ------------------------------------------------------------------------------------------------------------
+
+// A stereo buffer through a gain into a stereo destination: each channel its own, 1 to 100 and 1,000 to 1,099, the gain
+// carrying both. The source's slot is 0 and the gain's 1, so a block that took a channel for a slot would lay the
+// source's right channel over the gain's left.
+unsafe fn string throughAGain() {
+    Optional<OfflineAudioContext> got = contextOf(channels: 2, length: 128);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<AudioBuffer> ramp = stereoRampOf(frames: 100);
+    AudioBuffer b = match (give ramp) { case Some(value: x): give x; case None: { return "the buffer was refused"; } };
+    Optional<AudioBufferSourceNode> made = bufferSourceIn(context: context, options: AudioBufferSourceOptions.make());
+    AudioBufferSourceNode s = match (give made) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+    Result<GainNode, AudioError> rg = GainNode.make(context: context);
+    GainNode g = match (give rg) { case Ok(value: n): give n; case Err(error: e): { return "the gain was refused"; } };
+    AudioDestinationNode d = context.destination();
+    Optional<float64> none = Optional::None;
+    string why = takes(r: s.setBuffer(buffer: give b), what: "the set");
+    if (why.isEmpty()) { why = takes(r: s.connect(destination: g), what: "the source's connect"); }
+    if (why.isEmpty()) { why = takes(r: g.connect(destination: d), what: "the gain's connect"); }
+    if (why.isEmpty()) { why = takes(r: s.start(when: 0, offset: 0, duration: none), what: "the start"); }
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render did not start"; } };
+    context.update();
+    Optional<AudioBuffer> out = readyOf(r: r);
+    AudioBuffer o = match (give out) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = stepsOn(b: o, channel: 0, from: 0, to: 100, first: 1, by: 1);
+    if (why.isEmpty()) { why = stepsOn(b: o, channel: 1, from: 0, to: 100, first: 1000, by: 1); }
+    if (why.isEmpty()) { why = stepsOn(b: o, channel: 0, from: 100, to: 128, first: 0, by: 0); }
+    if (why.isEmpty()) { why = stepsOn(b: o, channel: 1, from: 100, to: 128, first: 0, by: 0); }
+    return why;
+}
+
+// A mono constant of 0.5, then a stereo buffer, into one gain: the gain's sum holds the constant's one channel when the
+// buffer's two arrive, so it is mixed up to two first, and sums to 1.5 to 100.5 on the left and 1,000.5 to 1,099.5 on
+// the right. The constant is made after the buffer, at slot 1: the order's search reaches it last, so it renders
+// first and its output reaches the gain first.
+unsafe fn string sumMixedUp() {
+    Optional<OfflineAudioContext> got = contextOf(channels: 2, length: 128);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<AudioBuffer> ramp = stereoRampOf(frames: 100);
+    AudioBuffer b = match (give ramp) { case Some(value: x): give x; case None: { return "the buffer was refused"; } };
+    Optional<AudioBufferSourceNode> made = bufferSourceIn(context: context, options: AudioBufferSourceOptions.make());
+    AudioBufferSourceNode s = match (give made) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+    Optional<ConstantSourceNode> mc = constantIn(context: context, offset: 0.5);
+    ConstantSourceNode c = match (give mc) { case Some(value: n): give n; case None: { return "the constant was refused"; } };
+    Result<GainNode, AudioError> rg = GainNode.make(context: context);
+    GainNode g = match (give rg) { case Ok(value: n): give n; case Err(error: e): { return "the gain was refused"; } };
+    AudioDestinationNode d = context.destination();
+    Optional<float64> none = Optional::None;
+    string why = takes(r: s.setBuffer(buffer: give b), what: "the set");
+    if (why.isEmpty()) { why = takes(r: c.connect(destination: g), what: "the constant's connect"); }
+    if (why.isEmpty()) { why = takes(r: s.connect(destination: g), what: "the source's connect"); }
+    if (why.isEmpty()) { why = takes(r: g.connect(destination: d), what: "the gain's connect"); }
+    if (why.isEmpty()) { why = takes(r: c.start(when: 0), what: "the constant's start"); }
+    if (why.isEmpty()) { why = takes(r: s.start(when: 0, offset: 0, duration: none), what: "the source's start"); }
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render did not start"; } };
+    context.update();
+    Optional<AudioBuffer> out = readyOf(r: r);
+    AudioBuffer o = match (give out) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = stepsOn(b: o, channel: 0, from: 0, to: 100, first: 1.5, by: 1);
+    if (why.isEmpty()) { why = stepsOn(b: o, channel: 1, from: 0, to: 100, first: 1000.5, by: 1); }
+    if (why.isEmpty()) { why = stepsOn(b: o, channel: 0, from: 100, to: 128, first: 0.5, by: 0); }
+    if (why.isEmpty()) { why = stepsOn(b: o, channel: 1, from: 100, to: 128, first: 0.5, by: 0); }
+    return why;
+}
+
+// A stereo source of `context`'s, playing a 100-frame stereo ramp from frame 0 into its destination, its handle dropped
+// once it is started: "", or what was refused.
+unsafe fn string playedAndDropped(ref OfflineAudioContext context) {
+    Optional<AudioBuffer> ramp = stereoRampOf(frames: 100);
+    AudioBuffer b = match (give ramp) { case Some(value: x): give x; case None: { return "the buffer was refused"; } };
+    Optional<AudioBufferSourceNode> made = bufferSourceIn(context: context, options: AudioBufferSourceOptions.make());
+    AudioBufferSourceNode s = match (give made) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+    AudioDestinationNode d = context.destination();
+    Optional<float64> none = Optional::None;
+    string why = takes(r: s.setBuffer(buffer: give b), what: "the set");
+    if (why.isEmpty()) { why = takes(r: s.connect(destination: d), what: "the source's connect"); }
+    if (why.isEmpty()) { why = takes(r: s.start(when: 0, offset: 0, duration: none), what: "the source's start"); }
+    return why;
+}
+
+// A context of one row: a stereo source plays in it and ends, its row freed, and a constant made next takes the same
+// slot. The constant carries one channel, mixed up to both of the stereo destination's, though the slot last carried two
+// and its block's right channel still holds the source's.
+unsafe fn string constantInAStereoSlot() {
+    OfflineAudioContextOptions co = OfflineAudioContextOptions.make(length: 384, sampleRate: 48000);
+    co.numberOfChannels = 2;
+    co.framesPerUpdate = 128;
+    co.nodeCapacity = 1;
+    co.ringCapacity = 32;
+    co.backlogCapacity = 32;
+    co.connectionCapacity = 16;
+    co.bufferCapacity = 4;
+    Result<OfflineAudioContext, AudioError> got = OfflineAudioContext.make(options: co);
+    OfflineAudioContext context = match (give got) { case Ok(value: c): give c; case Err(error: e): { return "the context was refused"; } };
+    string why = playedAndDropped(context: context);
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render did not start"; } };
+    context.update();   // quantum 0: the source plays its 100 frames and ends, and is freed, released
+    context.update();   // quantum 1: nothing plays; the way back has freed the row
+    Optional<ConstantSourceNode> mc = constantIn(context: context, offset: 0.25);
+    ConstantSourceNode c = match (give mc) { case Some(value: n): give n; case None: { return "the constant was refused: the row was not free"; } };
+    AudioDestinationNode d = context.destination();
+    why = takes(r: c.connect(destination: d), what: "the constant's connect");
+    if (why.isEmpty()) { why = takes(r: c.start(when: 256.0 / 48000.0), what: "the constant's start"); }
+    if (!why.isEmpty()) { return why; }
+    context.update();   // quantum 2: the constant
+    Optional<AudioBuffer> out = readyOf(r: r);
+    AudioBuffer o = match (give out) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = stepsOn(b: o, channel: 0, from: 0, to: 100, first: 1, by: 1);
+    if (why.isEmpty()) { why = stepsOn(b: o, channel: 1, from: 0, to: 100, first: 1000, by: 1); }
+    if (why.isEmpty()) { why = stepsOn(b: o, channel: 0, from: 100, to: 256, first: 0, by: 0); }
+    if (why.isEmpty()) { why = stepsOn(b: o, channel: 1, from: 100, to: 256, first: 0, by: 0); }
+    if (why.isEmpty()) { why = stepsOn(b: o, channel: 0, from: 256, to: 384, first: 0.25, by: 0); }
+    if (why.isEmpty()) { why = stepsOn(b: o, channel: 1, from: 256, to: 384, first: 0.25, by: 0); }
+    return why;
+}
+
+unsafe fn void mixTests(ref Tally t) {
+    t.verdict(name: "mix: a stereo buffer's channels stay apart through a gain, which carries both", why: throughAGain());
+    t.verdict(name: "mix: a sum of one channel is mixed up when a node of two joins it", why: sumMixedUp());
+    t.verdict(name: "mix: a constant in the slot a stereo source left carries its own one channel",
+              why: constantInAStereoSlot());
+}

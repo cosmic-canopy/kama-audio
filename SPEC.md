@@ -748,9 +748,16 @@ Audio's `AudioDestinationNode`, its `destination` attribute, and its rendering a
   destination's the context's (`explicit`), at most `capacity`. One channel reaches more by the speaker rules: stereo
   and quad take it left and right, 5.1 in its centre, and any other count in its first (Web Audio's discrete). Equal
   counts add channel by channel. A sum that must carry more channels than it held is first mixed up to them, the same
-  as mixing each input before summing, since every rule is linear. No node can carry more than one channel or the
-  context's yet, so the speakers' down-mixes, and the capacity's down-mix with its count, come with the first source of
-  more channels, the buffer player.
+  as mixing each input before summing, since every rule is linear. The buffer player is the first source of more
+  channels than one; the speakers' down-mixes, and the capacity's down-mix with its count, are not built yet, so a sum
+  of more channels than its destination takes keeps its first ones (Web Audio's discrete), and a buffer of more
+  channels than a node carries plays its first.
+- **Tested with more than one channel** (`tests/src/mix_tests.kama`, the `mix` cases, 3 of them, each written for the
+  render's mutations that waited for a node of more than one channel besides the destination, § Proved by mutation):
+  a stereo buffer of 1 to 100 and 1,000 to 1,099 through a gain plays each channel apart; a mono constant of 0.5, then
+  that buffer, into one gain sum to 1.5 to 100.5 and 1,000.5 to 1,099.5, the constant's one channel mixed up first;
+  and in a context of one row, a constant of 0.25 made in the slot a stereo source played in and left plays 0.25 on
+  both channels, though the slot's right channel still holds the source's.
 
 ### `audio::ConstantSourceNode`
 
@@ -1312,7 +1319,11 @@ only in the centre), and `frameAt` taking a negative time (a start at −1 s is 
     output only through a cycle, so the buffer player's stereo buffers bring their cases: a slot's blocks overlapping
     the next's (`sampleAt` without the capacity), equal counts mixed crossed, a sum never mixed up to more channels, a
     sum's channels not kept, the in-place mix-up doing nothing, the capacity's bound, and a constant's channels not
-    set (nothing feeds a source now);
+    set (nothing feeds a source now). **Six are caught since 2026-11-27,** by the `mix` cases and the stereo buffer's
+    backward case (§ The render, and § The buffer player, Tested), each run by hand on the native debug build with the
+    engine restored byte for byte. **The capacity's bound is equivalent:** no node's output can pass the capacity, since
+    a buffer source renders at most that many channels and a sum at most its inputs' most, so the bound only guards
+    the slot's block, held by review;
   - two only cost: a future start written as silence instead of flagged, and a muted node fed, which is out of the
     order and never read;
   - two are refusals the program side always makes first: a gain started, and a source started twice;
@@ -1320,7 +1331,8 @@ only in the centre), and `frameAt` taking a negative time (a start at −1 s is 
   first but a slot's fixed channel count, and a wrong count only moves where a mix happens, which every linear rule
   makes the same; `Slots`' rule is that a holder writes what it reads before it reads it.
 
-**69 of 81 caught, none by a hang; the other 12 equivalent or held by review.**
+**69 of 81 caught, none by a hang; the other 12 equivalent or held by review.** **With stereo buffers' cases, 75 of
+81 are caught, the other 6 equivalent or held by review.**
 
 ### A source's stop and its end
 

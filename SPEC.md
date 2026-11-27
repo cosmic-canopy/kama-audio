@@ -1046,9 +1046,10 @@ Web Audio's § AudioBufferSourceNode).
   `cue 0:1 on buffer 0:1 from 0.125 for 0.5`; and `Attach(node, buffer)`, `attach buffer 0:1 to 2:1`. The audio side
   refuses and counts an install at a held id, a forget of none, a cue to a node that is not a buffer source or has
   started, or naming a buffer it does not hold, and an attach to a source that has one.
-- **Tested** (`tests/src/buffer_source_tests.kama`, the `buffer source` cases, 41 of them, each seen red against a
-  stub first, the defaults' against options stubbed wrong, but the last two, which mutations proved: a wrong frame
-  count in the install and a cue without its duration, each caught):
+- **Tested** (`tests/src/buffer_source_tests.kama`, the `buffer source` cases, 52 of them: the first 41 each seen red
+  against a stub first, the defaults' against options stubbed wrong, but the last two, which mutations proved: a wrong
+  frame count in the install and a cue without its duration, each caught; then the cases the mutation pass wrote,
+  § Proved by mutation, the buffer player; then the loop's edges, each seen red first or proved by mutation):
   - the options take Web Audio's defaults;
   - a make sends `made buffer source 0:1 at rate 2 detune -300`, its parameters start at 2 and −300, their defaults
     are 1 and 0, and it has no input and one output;
@@ -1094,7 +1095,10 @@ Web Audio's § AudioBufferSourceNode).
     its start is 35.5; a rate of 2 set at frame 64 takes effect at frame 128; a rate of 2,000 reads every 1,024th frame;
     a rate of 0 detuned to infinity holds its frame and never ends;
   - a 24 kHz ramp at a rate of 0.75 detuned by 37 cents hashes `18259665384203582654` natively and on wasm, debug and
-    release.
+    release;
+  - going backwards over the loop 20 to 50 from frame 40, it plays 41 down to 21, then 50 down to 21 round again, and
+    never ends: green on its first run, as the wrap was built, and proved by three mutations of the wrap (to
+    `loopStart`, a frame early, and none), each caught.
 
 ## Proved by mutation
 

@@ -308,8 +308,8 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
   - **past a buffer's last frame, not looping, the reader extrapolates** from its last two, as three of the four do;
   - **a duration counts `|step|` a frame** (disagreement 4), and **a negative step plays backwards,** ending at the
     buffer's start; going backwards a loop wraps from `loopStart` to `loopEnd`, and a playhead past `loopEnd` enters at
-    it (the prose's "greater than", disagreement 3). **No case holds a backward loop yet**, nor is Chromium's silence
-    when one quantum's step passes the loop's length built: both wait for their cases.
+    it (the prose's "greater than", disagreement 3). **A case holds the backward wrap since 2026-11-27,** proved by
+    three mutations of it, each caught; the rest of a backward loop's edges wait for their cases.
 - **Settled while building the table, reported to the owner to object to** (each within decisions 34 and 35):
   - the name `SlotTable`, and its calls: `take()`, `countUp(id:)`, `countDown(id:)`, `nextRelease()`, `free(id:)`,
     `countOf(id:)`, `length()`, `capacity()`, `retired()`;

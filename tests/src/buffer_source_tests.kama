@@ -1132,6 +1132,39 @@ unsafe fn string overTheSeam(ref AudioBuffer o, bool ended) {
     return why;
 }
 
+// Loop options of `start` and `end` frames at 48 kHz, played at `playbackRate`.
+fn AudioBufferSourceOptions loopRated(int64 start, int64 end, float32 playbackRate) {
+    AudioBufferSourceOptions o = loopFrom(start: start, end: end);
+    o.playbackRate = playbackRate;
+    return o;
+}
+
+// "" when frames [from, to) of channel 0 of `b` loop down from `first` to `last` and round again, starting at `at`.
+unsafe fn string loopsDown(ref AudioBuffer b, int64 from, int64 to, float32 at, float32 first, float32 last) {
+    int64 f = from;
+    float32 want = at;
+    while (f < to) {
+        InlineArray<float32>#(1) one = [-7.0; (1)];
+        borrow one.viewMut() as v {
+            Result<Unit, AudioError> r = b.copyFromChannel(destination: v, channelNumber: 0, bufferOffset: f);
+        }
+        float32 x = one[0];
+        if (x != want) { return "frame ${f} held ${x} where ${want} was due"; }
+        want = want == last ? first : want - 1;
+        f = f + 1;
+    }
+    return "";
+}
+
+unsafe fn string backwardLoop(ref AudioBuffer o, bool ended) {
+    // Backwards over the loop 20..50 from frame 40: 41 down to loopStart's 21, then from the loop's last, 50, round
+    // again: the frame before loopStart's is the loop's last.
+    string why = steps(b: o, from: 0, to: 21, first: 41, by: -1);
+    if (why.isEmpty()) { why = loopsDown(b: o, from: 21, to: 1000, at: 50, first: 50, last: 21); }
+    if (!why.isEmpty()) { return why; }
+    return ended ? "a source looping backwards ended with no stop" : "";
+}
+
 // A source that fills one quantum ends in it: the update that renders it reads its end.
 unsafe fn string endsInItsQuantum() {
     Optional<OfflineAudioContext> got = contextFor(length: 512, perUpdate: 128, buffers: 4, backlog: 32);
@@ -1316,6 +1349,9 @@ unsafe fn void bufferSourceTests(ref Tally t) {
     t.verdict(name: "buffer source: a step over the loop's end wraps by the remainder",
               why: pitched(frames: 100, rate: 48000, length: 200, options: fastLoop, when: 0, offset: 0, duration: -1,
                            check: overTheSeam));
+    t.verdict(name: "buffer source: going backwards, a loop wraps from loopStart round to loopEnd, and never ends",
+              why: pitched(frames: 100, rate: 48000, length: 1000, options: loopRated(start: 20, end: 50, playbackRate: -1),
+                           when: 0, offset: 40, duration: -1, check: backwardLoop));
     t.verdict(name: "buffer source: a source that fills one quantum ends in it, read by that quantum's update",
               why: endsInItsQuantum());
     t.verdict(name: "buffer source: a whole frame is read exactly beside a frame that is not finite", why: wholeBesideInfinity());

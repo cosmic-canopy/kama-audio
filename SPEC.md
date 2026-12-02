@@ -1223,7 +1223,8 @@ A feature's golden is the hash of one offline render, the same on every leg (dec
 - **node runs from the build's folder,** since emscripten's program opens its packed assets in the working directory.
 
 **The first golden is `loop-exact`** (decision 47): 2 s of seeded noise at 48 kHz, looped whole 8 times through a gain
-ramping from 0.25 to 1 over 12 s, 768,000 frames, its hash `84acf31f…9c12e7` on every leg. Its 5 `loop-exact` and golden
+ramping from 0.25 to 1 over 12 s, 768,037 frames, its hash `37ab5d03…260559` on every leg. The source starts at frame 37,
+since 2 s is 750 quanta and a start at 0 would put every seam on a quantum's edge. Its 5 `loop-exact` and golden
 cases (`tests/src/loop_tests.kama`):
 - every frame of the fixture differs from its neighbours;
 - each output frame is, bit for bit, the buffer's frame due there times the gain there, read from a second render over a

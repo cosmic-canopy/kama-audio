@@ -246,7 +246,7 @@ This repository's documents, each to one purpose:
     - **measured first:** `std::asset` reads on wasm under node, debug and release, with Wasm Workers and Closure, only
       when node runs from the build's folder (`.scratch/aud29-golden/`).
   - on 2026-12-02, **the first golden, `loop-exact`** (decision 47; SPEC.md § The goldens), step 4: the seeded noise, the
-    exact comparison, the float64 reference, and the hash `84acf31f…9c12e7`, the same on every leg. 5 cases
+    exact comparison, the float64 reference, and the hash `37ab5d03…260559`, the same on every leg. 5 cases
     (`tests/src/loop_tests.kama`), the golden's and the reference's seen red first.
 
   - on 2026-12-02, **`setValueCurveAtTime`** (decisions 43, 44 and 51; SPEC.md § The curve), step 5: the call, its overlap
@@ -278,6 +278,8 @@ This repository's documents, each to one purpose:
 - **Settled while building the first golden, reported to the owner to object to** (within decision 47):
   - **the gain ramps from 0.25, never from 0,** so no frame is silent and every seam is heard in the hash, and it ends at
     12 s of the 16, so the steady gain is in it too;
+  - **the source starts at frame 37,** so the seams fall inside quanta: 2 s is 750 quanta, and the mutation pass showed
+    that a start at 0 put every seam of the whole loop on a quantum's edge (the golden rewritten before it was pushed);
   - **a second case loops between points inside the buffer,** beside the golden's whole loop: only there does a frame
     follow `loopEnd` for a seam to play wrongly;
   - **the float64 reference is checked on every run,** not only when the golden changes, since it costs little.

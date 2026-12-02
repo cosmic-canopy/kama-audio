@@ -2,7 +2,7 @@
 // - The fixture is seeded noise made here from an integer generator, so every frame differs from its neighbours and the
 //   same bits come out on every leg: a repeated frame, a skipped one, a wrap a frame late or a read past the loop's end
 //   each changes a frame.
-// - 2 s of it at 48 kHz, looped whole 8 times through a gain with a ramp: each output frame is, bit for bit, the buffer's
+// - 2 s of it at 48 kHz from frame 37, so no seam is on a quantum's edge, looped whole 8 times through a gain with a ramp: each output frame is, bit for bit, the buffer's
 //   frame due there times the gain there, the gain read from a second render of the same graph over a buffer of ones, so
 //   no copy of the parameter's formula is here. The same for loop points inside a buffer, where a frame follows loopEnd.
 // - The render is its golden on every leg (tests/goldens/loop-exact.hash), and is held to a float64 reference, the ramp's
@@ -16,7 +16,8 @@ import { Tally, golden, bufferOf, bufferSourceIn, readyOf, takes, timeOf, audio:
 export { loopTests };
 
 comptime int64 LOOP_FRAMES = 96000;        // 2 s at 48 kHz
-comptime int64 RENDER_FRAMES = 768000;     // 8 of them
+comptime int64 START = 37;                 // the source's first frame: 2 s is 750 quanta, so a start at 0 puts every seam on a quantum's edge
+comptime int64 RENDER_FRAMES = 768037;     // 8 of them, after it
 comptime int64 RAMP_FRAMES = 576000;       // the gain's ramp, 12 s of the 16, then it holds
 comptime float32 RAMP_FROM = 0.25;
 
@@ -64,7 +65,7 @@ unsafe fn Optional<AudioBuffer> holding(const ref FixedArray<float32> samples) {
     return Optional::Some(value: give b);
 }
 
-// The loop of `options` over `buffer`, started at frame 0 and rendered for `frames` frames through a gain ramping from
+// The loop of `options` over `buffer`, started at frame START and rendered for `frames` frames through a gain ramping from
 // RAMP_FROM at frame 0 to 1 at frame `rampEnd`, or `None` when a step was refused.
 unsafe fn Optional<AudioBuffer> looped(AudioBuffer buffer, AudioBufferSourceOptions options, int64 frames, int64 rampEnd) {
     OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: frames, sampleRate: 48000);
@@ -83,7 +84,7 @@ unsafe fn Optional<AudioBuffer> looped(AudioBuffer buffer, AudioBufferSourceOpti
     if (why.isEmpty()) { why = takes(r: g.connect(destination: d), what: "the gain's connect"); }
     if (why.isEmpty()) { why = takes(r: level.setValueAtTime(value: RAMP_FROM, startTime: 0.0), what: "the ramp's start"); }
     if (why.isEmpty()) { why = takes(r: level.linearRampToValueAtTime(value: 1, endTime: timeOf(frame: rampEnd)), what: "the ramp"); }
-    if (why.isEmpty()) { why = takes(r: s.start(when: 0, offset: 0, duration: none), what: "the start"); }
+    if (why.isEmpty()) { why = takes(r: s.start(when: timeOf(frame: START), offset: 0, duration: none), what: "the start"); }
     if (!why.isEmpty()) { return Optional::None; }
     Result<RenderRequest, AudioError> started = context.startRendering();
     RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return Optional::None; } };
@@ -98,9 +99,12 @@ unsafe fn FixedArray<float32> framesOf(ref AudioBuffer b) {
     return give s;
 }
 
-// The buffer's frame due at output frame `f`: from 0 up to `loopEnd`, then `loopStart` to `loopEnd` round and round.
+// The buffer's frame due at output frame `f`, or -1 before the start: from 0 up to `loopEnd`, then `loopStart` to
+// `loopEnd` round and round.
 fn int64 due(int64 f, int64 loopStart, int64 loopEnd) {
-    return f < loopEnd ? f : loopStart + (f - loopEnd) % (loopEnd - loopStart);
+    int64 played = f - START;
+    if (played < 0) { return -1; }
+    return played < loopEnd ? played : loopStart + (played - loopEnd) % (loopEnd - loopStart);
 }
 
 // Whole-loop options, and options whose loop is `start` to `end`, in frames.
@@ -117,15 +121,15 @@ fn AudioBufferSourceOptions pointsLoop(int64 start, int64 end) {
     return o;
 }
 
-// "" when `out` is, bit for bit, the noise's frame due at each frame times the gain `levels` holds there, or the first
-// frame that is not.
+// "" when `out` is, bit for bit, the noise's frame due at each frame times the gain `levels` holds there, and 0 before the
+// start, or the first frame that is not.
 fn string exact(const ref FixedArray<float32> out, const ref FixedArray<float32> noise, const ref FixedArray<float32> levels,
                 int64 loopStart, int64 loopEnd) {
     if (out.length() != levels.length()) { return "the two renders' lengths differ"; }
     isize i = 0;
     while (i < out.length()) {
         int64 at = due(f: cast<int64>(i), loopStart: loopStart, loopEnd: loopEnd);
-        float32 want = noise[cast<isize>(at)] * levels[i];
+        float32 want = at < 0 ? 0 : noise[cast<isize>(at)] * levels[i];
         if (bitcast<uint32>(out[i]) != bitcast<uint32>(want)) {
             float32 got = out[i];
             return "frame ${i} held ${got} where ${want} was due, the buffer's frame ${at}";
@@ -161,7 +165,8 @@ fn string nearReference(const ref FixedArray<float32> out, const ref FixedArray<
         int64 f = cast<int64>(i);
         float64 level = f < RAMP_FRAMES
             ? cast<float64>(RAMP_FROM) + (1.0 - cast<float64>(RAMP_FROM)) * cast<float64>(f) / cast<float64>(RAMP_FRAMES) : 1.0;
-        float64 want = cast<float64>(noise[cast<isize>(due(f: f, loopStart: 0, loopEnd: LOOP_FRAMES))]) * level;
+        int64 at = due(f: f, loopStart: 0, loopEnd: LOOP_FRAMES);
+        float64 want = at < 0 ? 0 : cast<float64>(noise[cast<isize>(at)]) * level;
         float64 off = cast<float64>(out[i]) - want;
         error = error + off * off;
         power = power + want * want;

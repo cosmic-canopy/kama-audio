@@ -87,6 +87,7 @@ fn string malformed() {
     string shorter = hashA().substring(start: 0, end: 63);
     string why = compares(saved: text(s: shorter + "\n"), why: due, line: line);
     if (why.isEmpty()) { why = compares(saved: text(s: hashA() + "0\n"), why: due, line: line); }
+    if (why.isEmpty()) { why = compares(saved: text(s: hashA() + "0"), why: due, line: line); }
     if (why.isEmpty()) { why = compares(saved: text(s: shorter + "F\n"), why: due, line: line); }
     if (why.isEmpty()) { why = compares(saved: text(s: shorter + "g\n"), why: due, line: line); }
     if (why.isEmpty()) { why = compares(saved: text(s: hashA() + "\n" + hashA() + "\n"), why: due, line: line); }

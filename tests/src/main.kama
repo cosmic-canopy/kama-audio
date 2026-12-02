@@ -4,7 +4,7 @@
 
 import { core::println, Tally, ringTests, backlogTests, slotsTests, slotArrayTests, nodesTests, commandsTests,
          audioSideTests, connectTests, renderTests, suspendTests, destinationTests, constantTests, stopTests,
-         paramTests, automationTests, bufferTests, bufferSourceTests, mixTests };
+         paramTests, automationTests, bufferTests, bufferSourceTests, mixTests, goldenTests };
 
 fn uint8 main() {
     Tally t = Tally.make();
@@ -26,6 +26,8 @@ fn uint8 main() {
     bufferTests(t: t);
     bufferSourceTests(t: t);
     mixTests(t: t);
+    goldenTests(t: t);
+    println(s: t.goldens());
     int32 runs = t.count();
     int32 failed = t.failed();
     println(s: "audio tests: ${runs} cases, ${failed} failed");

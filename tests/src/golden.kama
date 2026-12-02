@@ -1,0 +1,151 @@
+// The golden harness (AUD-29; AGENTS.audio.md decision 27, on @kama/graphics' pattern). A golden is the SHA-256 of one
+// offline render, the same on every leg, since the program sets `reproducible-float` (decision 14). A feature's render is
+// held to `tests/goldens/<test>.hash`, read through std::asset.
+//
+// The tests never write a golden. A render that differs from its golden, or has none yet, is printed as one line,
+// `golden-hash <test> <hash>`, which node carries as it carries any line. tools/update-goldens.sh, run on purpose, writes
+// those lines into tests/goldens/, and the change is reviewed in its diff.
+//
+// The hash covers what makes a render what it is: the channels, the frames and the rate, then every sample's bits, channel
+// after channel, each little-endian. So 0 and -0 differ, and so does a NaN's payload.
+//
+// The comparison is `compareGolden`, with the golden handed in as it was read, so the harness's own cases hold it to
+// goldens made in memory; `golden` reads it through std::asset, prints the line and gives the verdict.
+
+import { core::println, Tally, std::asset::readText, std::digest::sha256::Sha256, std::encoding::hex::encode as hexEncode,
+         std::io::IoError, std::io::IoErrorKind, std::collections::View, std::collections::ConstView, audio::AudioBuffer,
+         audio::AudioError };
+
+export { GoldenVerdict, compareGolden, golden, goldenAsset, isGoldenName, renderHash };
+
+// What a render's comparison with its golden found. `why()` is "" when the render's hash is its golden's, and otherwise
+// says how it is not; `line()` is then the line to print.
+type resource GoldenVerdict {
+    string said;
+    string printed;
+
+    public ctor make(string why, string line) {
+        this.said = give why;
+        this.printed = give line;
+    }
+    public const fn string why() { return copy this.said; }
+    public const fn string line() { return copy this.printed; }
+}
+
+// A golden's name under the assets directory, tests/goldens/.
+fn string goldenAsset(const ref string test) { return test + ".hash"; }
+
+// A test's name as a golden's path takes it: lowercase letters, digits and inner hyphens, so a printed line can never name
+// a file outside tests/goldens/.
+fn bool isGoldenName(const ref string name) {
+    isize n = name.length();
+    if (n == 0) { return false; }
+    for (isize i = 0; i < n; i = i + 1) {
+        uint8 c = name[i];
+        bool letter = c >= 97ui8 && c <= 122ui8;
+        bool digit = c >= 48ui8 && c <= 57ui8;
+        bool hyphen = c == 45ui8 && i > 0 && i < n - 1;
+        if (!letter && !digit && !hyphen) { return false; }
+    }
+    return true;
+}
+
+// Whether `text` is a golden file's text: a hash, 64 lowercase hex digits, then at most one line's end.
+fn bool isHash(const ref string text) {
+    isize n = text.length();
+    if (n == 65 && text[64] != 10ui8) { return false; }
+    if (n != 64 && n != 65) { return false; }
+    for (isize i = 0; i < 64; i = i + 1) {
+        uint8 c = text[i];
+        bool letter = c >= 97ui8 && c <= 102ui8;
+        bool digit = c >= 48ui8 && c <= 57ui8;
+        if (!letter && !digit) { return false; }
+    }
+    return true;
+}
+
+// Adds `value`'s low `bytes` bytes to `h`, little-endian.
+unsafe fn void feed(ref Sha256 h, uint64 value, int32 bytes) {
+    InlineArray<uint8>#(8) le = [0; (8)];
+    isize i = 0;
+    while (i < 8) {
+        le[i] = truncate<uint8>(value >> cast<uint64>(i * 8));
+        i = i + 1;
+    }
+    borrow le.view() as v { h.update(bytes: v.slice(from: 0, count: cast<isize>(bytes))); }
+}
+
+// The render's hash, 64 lowercase hex digits: SHA-256 over the channels (a uint32), the frames (an int64) and the rate (a
+// float32), then every sample's bits, channel after channel, each little-endian.
+unsafe fn string renderHash(ref AudioBuffer buffer) {
+    Sha256 h = Sha256.make();
+    int32 channels = buffer.numberOfChannels();
+    int64 frames = buffer.length();
+    feed(h: h, value: cast<uint64>(channels), bytes: 4);
+    feed(h: h, value: cast<uint64>(frames), bytes: 8);
+    feed(h: h, value: cast<uint64>(bitcast<uint32>(buffer.sampleRate())), bytes: 4);
+    InlineArray<float32>#(256) slice = [0.0; (256)];
+    InlineArray<uint8>#(1024) bytes = [0; (1024)];
+    int32 channel = 0;
+    while (channel < channels) {
+        int64 at = 0;
+        while (at < frames) {
+            borrow slice.viewMut() as v {
+                Result<Unit, AudioError> r = buffer.copyFromChannel(destination: v, channelNumber: channel, bufferOffset: at);
+            }
+            isize n = frames - at < 256 ? cast<isize>(frames - at) : 256;
+            isize i = 0;
+            while (i < n) {
+                uint32 bits = bitcast<uint32>(slice[i]);
+                bytes[i * 4] = truncate<uint8>(bits);
+                bytes[i * 4 + 1] = truncate<uint8>(bits >> 8);
+                bytes[i * 4 + 2] = truncate<uint8>(bits >> 16);
+                bytes[i * 4 + 3] = truncate<uint8>(bits >> 24);
+                i = i + 1;
+            }
+            borrow bytes.view() as v { h.update(bytes: v.slice(from: 0, count: n * 4)); }
+            at = at + 256;
+        }
+        channel = channel + 1;
+    }
+    InlineArray<uint8>#(32) digest = h.finish();
+    string hex = "";
+    borrow digest.view() as v { hex = hexEncode(bytes: v); }
+    return hex;
+}
+
+// The render's `hash` held to its golden, read as `saved` (NotFound when the test has none yet).
+fn GoldenVerdict compareGolden(const ref string test, const ref string hash, const ref Result<string, IoError> saved) {
+    string why = match (saved) {
+        case Ok(value: text): {
+            string want = text.length() == 65 ? text.substring(start: 0, end: 64) : copy text;
+            := !isHash(text: text) ? "the golden is not a hash: 64 lowercase hex digits and a line's end"
+                : want == hash ? "" : "the render hashed " + hash + ", its golden is " + want;
+        }
+        case Err(error: e): {
+            bool missing = match (e.kind()) { case NotFound: true; case _: false; };
+            := missing ? "no golden yet" : "the golden could not be read: " + e.message();
+        }
+    };
+    string line = why.isEmpty() ? "" : "golden-hash " + test + " " + hash;
+    return GoldenVerdict.make(why: give why, line: give line);
+}
+
+// The case `golden <test>`: the render held to `tests/goldens/<test>.hash`, counted as declared, and as matched when it
+// is. A render that is not its golden is printed as its line, for tools/update-goldens.sh.
+unsafe fn void golden(ref Tally t, const ref string test, ref AudioBuffer buffer) {
+    t.goldenDeclared();
+    string name = "golden " + test;
+    if (!isGoldenName(name: test)) {
+        t.verdict(name: name, why: "a golden's test is lowercase letters, digits and inner hyphens");
+        return;
+    }
+    string hash = renderHash(buffer: buffer);
+    Result<string, IoError> saved = readText(name: goldenAsset(test: test));
+    GoldenVerdict v = compareGolden(test: test, hash: hash, saved: saved);
+    string line = v.line();
+    if (!line.isEmpty()) { println(s: copy line); }
+    string why = v.why();
+    if (why.isEmpty()) { t.goldenMatched(); }
+    t.verdict(name: name, why: why);
+}

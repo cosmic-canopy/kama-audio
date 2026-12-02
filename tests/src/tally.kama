@@ -1,4 +1,5 @@
-// The tests' tally: each case reports a verdict by name, and the program's exit status says whether any failed.
+// The tests' tally: each case reports a verdict by name, and the program's exit status says whether any failed. It counts
+// the goldens too, those a case declares and those whose render matched, which tools/test.sh holds to tests/goldens/.
 
 import { core::println };
 
@@ -7,6 +8,8 @@ export { Tally };
 type resource Tally {
     int32 runs = 0;
     int32 failures = 0;
+    int32 declared = 0;
+    int32 matched = 0;
 
     public ctor make() { }
 
@@ -20,6 +23,14 @@ type resource Tally {
             println(s: "FAIL ${name}: ${why}");
         }
     }
+
+    // A case declares a golden, and its render matched it (tests/src/golden.kama).
+    public fn void goldenDeclared() { this.declared = this.declared + 1; }
+
+    public fn void goldenMatched() { this.matched = this.matched + 1; }
+
+    // The run's last word on its goldens.
+    public const fn string goldens() { return "goldens: ${this.declared} declared, ${this.matched} matched"; }
 
     public const fn int32 failed() { return this.failures; }
     public const fn int32 count() { return this.runs; }

@@ -238,7 +238,22 @@ This repository's documents, each to one purpose:
     - 20 `mix` cases, each seen red first or proved by mutation; the speaker rules' 9 mutations and the down-mix's 6,
       each caught.
 
-  273 cases, green on every leg: native debug and release, wasm debug and release.
+  - on 2026-12-02, **the golden harness** (decision 27; SPEC.md § The goldens), step 3 of the buffer player's Next:
+    - `tests/src/golden.kama`, the hash and the comparison; `Tally`'s count of goldens declared and matched;
+      `tools/legs.sh`, the four legs; `tools/goldens-agree.sh` and `tools/update-goldens.sh`; the gate's count on each
+      leg;
+    - its 9 `golden` cases, each seen red against a stub first, and 7 in the gate on crafted records;
+    - **measured first:** `std::asset` reads on wasm under node, debug and release, with Wasm Workers and Closure, only
+      when node runs from the build's folder (`.scratch/aud29-golden/`).
+
+  282 cases, green on every leg: native debug and release, wasm debug and release.
+- **Settled while building the golden harness, reported to the owner to object to** (each within decision 27, on
+  `@kama/graphics`' pattern):
+  - **the hash is SHA-256 from std, over the shape and the rate as well as the samples' bits,** so a render of another
+    length or rate is another golden, and one hash serves every render;
+  - **there is one golden a test, not one a machine or leg,** since `reproducible-float` makes every leg's samples one
+    (decision 14), so `update-goldens.sh` refuses without `emcc` and `node`;
+  - **a golden that is no hash fails by itself,** 64 lowercase hex digits and at most one line's end, never trimmed.
 - **Settled while building stereo buffers, reported to the owner to object to** (each within decision 38, on Web
   Audio's § Channel Up-Mixing and Down-Mixing):
   - **every mix sums each output channel over the input's channels in their order,** each times its weight, from its

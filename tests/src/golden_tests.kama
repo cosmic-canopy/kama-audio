@@ -1,0 +1,178 @@
+// golden: the golden harness's own cases (tests/src/golden.kama; AGENTS.audio.md decision 27).
+// - A render is held to its golden's hash: the same hash passes and prints nothing; another, none yet, one that could not
+//   be read or is no hash fails, saying why, and prints the render's line for tools/update-goldens.sh.
+// - A golden's name is lowercase letters, digits and inner hyphens, so a line can name no file outside tests/goldens/.
+// - The hash is SHA-256 over the shape, the rate and every sample's bits, pinned to one computed outside kama, and moves
+//   with any one of them.
+
+import { Tally, GoldenVerdict, compareGolden, goldenAsset, isGoldenName, renderHash, bufferOf, std::io::IoError,
+         std::io::IoErrorKind, std::collections::View, std::collections::ConstView, audio::AudioBuffer, audio::AudioError };
+
+export { goldenTests };
+
+// Two hashes to compare.
+fn string hashA() { return "6e5e33f2b345140e0014b071d030933ea911fb1e7ba895dc470f88816c1d8b4f"; }
+
+fn string hashB() { return "6e5e33f2b345140e0014b071d030933ea911fb1e7ba895dc470f88816c1d8b4e"; }
+
+// ---- helpers ----------------------------------------------------------------------------------------------------------
+
+// "" when a render of hash A, held to a golden read as `saved`, says `why` and prints `line`.
+fn string compares(Result<string, IoError> saved, const ref string why, const ref string line) {
+    GoldenVerdict v = compareGolden(test: "some-test", hash: hashA(), saved: saved);
+    string said = v.why();
+    string printed = v.line();
+    if (said != why) { return "it said '${said}' where '${why}' was due"; }
+    return printed == line ? "" : "it printed '${printed}' where '${line}' was due";
+}
+
+fn Result<string, IoError> text(string s) { return Result::Ok(value: give s); }
+
+fn Result<string, IoError> failing(IoErrorKind kind) { return Result::Err(error: IoError.make(kind: kind)); }
+
+// Writes `values` into `channel` of `b`; false when the write was refused.
+unsafe fn bool put(ref AudioBuffer b, int32 channel, ConstView<float32> values) {
+    Result<Unit, AudioError> r = b.copyToChannel(source: values, channelNumber: channel, bufferOffset: 0);
+    return match (r) { case Ok(value: u): true; case Err(error: e): false; };
+}
+
+// The hash of 2 channels of 3 frames at `rate`, whose first channel's first frame is `first` and whose second's second is
+// `zero`, or "" when a step was refused.
+unsafe fn string hashOf(float32 rate, float32 first, float32 zero) {
+    Optional<AudioBuffer> made = bufferOf(channels: 2, length: 3, rate: rate);
+    AudioBuffer b = match (give made) { case Some(value: x): give x; case None: { return ""; } };
+    InlineArray<float32>#(3) left = [first, -1.0, 0.25];
+    InlineArray<float32>#(3) right = [0.0, zero, 3.0];
+    bool ok = true;
+    borrow left.view() as v { ok = put(b: b, channel: 0, values: v); }
+    borrow right.view() as v { ok = put(b: b, channel: 1, values: v) && ok; }
+    if (!ok) { return ""; }
+    return renderHash(buffer: b);
+}
+
+// The hash of `frames` frames of `channels` channels at 48 kHz, every sample 0.
+unsafe fn string silenceHash(int32 channels, int64 frames) {
+    Optional<AudioBuffer> made = bufferOf(channels: channels, length: frames, rate: 48000);
+    AudioBuffer b = match (give made) { case Some(value: x): give x; case None: { return ""; } };
+    return renderHash(buffer: b);
+}
+
+// ---- cases ------------------------------------------------------------------------------------------------------------
+
+fn string matches() {
+    string why = compares(saved: text(s: hashA() + "\n"), why: "", line: "");
+    if (why.isEmpty()) { why = compares(saved: text(s: hashA()), why: "", line: ""); }
+    return why;
+}
+
+fn string differs() {
+    string due = "the render hashed " + hashA() + ", its golden is " + hashB();
+    return compares(saved: text(s: hashB() + "\n"), why: due, line: "golden-hash some-test " + hashA());
+}
+
+fn string noneYet() {
+    return compares(saved: failing(kind: IoErrorKind::NotFound), why: "no golden yet", line: "golden-hash some-test " + hashA());
+}
+
+fn string unreadable() {
+    IoError e = IoError.make(kind: IoErrorKind::PermissionDenied);
+    return compares(saved: failing(kind: IoErrorKind::PermissionDenied), why: "the golden could not be read: " + e.message(),
+                    line: "golden-hash some-test " + hashA());
+}
+
+// A golden of other than 64 lowercase hex digits and one line's end: a digit short, one over, an uppercase one, two lines.
+fn string malformed() {
+    string due = "the golden is not a hash: 64 lowercase hex digits and a line's end";
+    string line = "golden-hash some-test " + hashA();
+    string shorter = hashA().substring(start: 0, end: 63);
+    string why = compares(saved: text(s: shorter + "\n"), why: due, line: line);
+    if (why.isEmpty()) { why = compares(saved: text(s: hashA() + "0\n"), why: due, line: line); }
+    if (why.isEmpty()) { why = compares(saved: text(s: shorter + "F\n"), why: due, line: line); }
+    if (why.isEmpty()) { why = compares(saved: text(s: shorter + "g\n"), why: due, line: line); }
+    if (why.isEmpty()) { why = compares(saved: text(s: hashA() + "\n" + hashA() + "\n"), why: due, line: line); }
+    if (why.isEmpty()) { why = compares(saved: text(s: ""), why: due, line: line); }
+    return why;
+}
+
+fn string names() {
+    if (!isGoldenName(name: "loop-exact")) { return "loop-exact was refused"; }
+    if (!isGoldenName(name: "a")) { return "a was refused"; }
+    if (!isGoldenName(name: "z09")) { return "z09 was refused"; }
+    if (isGoldenName(name: "")) { return "an empty name was taken"; }
+    if (isGoldenName(name: "../x")) { return "../x was taken"; }
+    if (isGoldenName(name: "a/b")) { return "a/b was taken"; }
+    if (isGoldenName(name: "-a")) { return "-a was taken"; }
+    if (isGoldenName(name: "a-")) { return "a- was taken"; }
+    if (isGoldenName(name: "Loop")) { return "Loop was taken"; }
+    if (isGoldenName(name: "a b")) { return "a b was taken"; }
+    if (isGoldenName(name: "a`")) { return "a` was taken"; }
+    if (isGoldenName(name: "a{")) { return "a{ was taken"; }
+    if (isGoldenName(name: "a:")) { return "a: was taken"; }
+    string asset = goldenAsset(test: "loop-exact");
+    return asset == "loop-exact.hash" ? "" : "its file was ${asset}";
+}
+
+// Computed outside kama: SHA-256 over 2, 3 and 44100 as a uint32, an int64 and a float32, then 0.5, -1, 0.25, 0, -0 and
+// 3 as float32s, each little-endian.
+unsafe fn string pinned() {
+    string h = hashOf(rate: 44100, first: 0.5, zero: -0.0);
+    string due = hashA();
+    return h == due ? "" : "it hashed '${h}' where '${due}' was due";
+}
+
+unsafe fn string moves() {
+    string h = hashOf(rate: 44100, first: 0.5, zero: -0.0);
+    if (h.length() != 64) { return "the hash was '${h}'"; }
+    string positive = hashOf(rate: 44100, first: 0.5, zero: 0.0);
+    if (positive == h) { return "a 0 for a -0 kept the hash"; }
+    // 0.5 and the float32 after it, one bit apart.
+    string bit = hashOf(rate: 44100, first: 0.50000006, zero: -0.0);
+    if (bit == h) { return "one bit of one sample kept the hash"; }
+    string rate = hashOf(rate: 48000, first: 0.5, zero: -0.0);
+    if (rate == h) { return "another rate kept the hash"; }
+    // The same 600 zeros as 2 channels of 300 frames, 1 of 600, and 1 of 601: past one 256-frame slice.
+    string two = silenceHash(channels: 2, frames: 300);
+    string one = silenceHash(channels: 1, frames: 600);
+    string longer = silenceHash(channels: 1, frames: 601);
+    if (two.length() != 64 || two == one) { return "another shape of the same samples kept the hash"; }
+    return longer == one ? "a frame more kept the hash" : "";
+}
+
+// Every frame of every channel is hashed: a sample moved at any frame around the slices' edges moves the hash.
+unsafe fn string everyFrame() {
+    Optional<AudioBuffer> made = bufferOf(channels: 2, length: 600, rate: 48000);
+    AudioBuffer b = match (give made) { case Some(value: x): give x; case None: { return "the buffer was refused"; } };
+    string silent = renderHash(buffer: b);
+    if (silent.length() != 64) { return "the hash was '${silent}'"; }
+    InlineArray<int64>#(7) frames = [0, 255, 256, 511, 512, 598, 599];
+    int32 channel = 0;
+    while (channel < 2) {
+        isize i = 0;
+        while (i < 7) {
+            int64 frame = frames[i];
+            InlineArray<float32>#(1) one = [1.0; (1)];
+            InlineArray<float32>#(1) zero = [0.0; (1)];
+            borrow one.view() as v { Result<Unit, AudioError> r = b.copyToChannel(source: v, channelNumber: channel, bufferOffset: frame); }
+            string now = renderHash(buffer: b);
+            if (now == silent) { return "a sample at channel ${channel}, frame ${frame} kept the hash"; }
+            borrow zero.view() as v { Result<Unit, AudioError> r = b.copyToChannel(source: v, channelNumber: channel, bufferOffset: frame); }
+            string back = renderHash(buffer: b);
+            if (back != silent) { return "channel ${channel}, frame ${frame} put back gave another hash"; }
+            i = i + 1;
+        }
+        channel = channel + 1;
+    }
+    return "";
+}
+
+unsafe fn void goldenTests(ref Tally t) {
+    t.verdict(name: "golden: a render whose hash is its golden's matches, and prints nothing", why: matches());
+    t.verdict(name: "golden: a render whose hash is another's fails, and prints its line", why: differs());
+    t.verdict(name: "golden: a render with no golden yet fails, and prints its line", why: noneYet());
+    t.verdict(name: "golden: a golden that could not be read fails, saying why", why: unreadable());
+    t.verdict(name: "golden: a golden that is no hash fails", why: malformed());
+    t.verdict(name: "golden: a name is lowercase letters, digits and inner hyphens", why: names());
+    t.verdict(name: "golden: the hash is SHA-256 over the shape, the rate and the samples, as computed outside kama", why: pinned());
+    t.verdict(name: "golden: the hash moves with one bit, a sign of zero, the rate and the shape", why: moves());
+    t.verdict(name: "golden: the hash covers every frame of every channel", why: everyFrame());
+}

@@ -1166,6 +1166,24 @@ Web Audio's § AudioBufferSourceNode).
     the silent frame (channel 0 read 1,000, channel 1's first frame), and by the buffer player's two that waited for
     stereo buffers (§ Proved by mutation), each caught.
 
+## The goldens
+
+A feature's golden is the hash of one offline render, the same on every leg (decision 27), kept in
+`tests/goldens/<test>.hash` and left out of the published package.
+- **The hash** is SHA-256, in 64 lowercase hex digits, over the channels (a `uint32`), the frames (an `int64`) and the
+  rate (a `float32`), then every sample's bits, channel after channel, each little-endian. 0 and -0 differ.
+- **The tests read it through `std::asset`** (`"assets": "goldens"` in `tests/kama.json`) and never write one: a render
+  that differs, has none, or whose golden could not be read or is no hash, fails and prints `golden-hash <test> <hash>`.
+- **`tools/update-goldens.sh`, run on purpose, writes those lines.** It runs all four legs, and refuses, writing nothing,
+  when a leg is missing, did not build or did not run to its end, or when the legs disagree
+  (`tools/goldens-agree.sh`).
+- **The gate holds every leg to every golden:** a leg's last word, `goldens: <n> declared, <n> matched`, must count the
+  files on disk, with no hash printed. A golden no case declares fails, as does a case that skipped one.
+- **node runs from the build's folder,** since emscripten's program opens its packed assets in the working directory.
+
+The harness's own cases are 9 `golden` ones (`tests/src/golden_tests.kama`), each seen red against a stub first, its
+hash pinned to one computed outside kama, and the agreement's 7 in `tools/test.sh`, on crafted records.
+
 ## Proved by mutation
 
 ### The ring and the backlog

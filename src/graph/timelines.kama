@@ -125,17 +125,6 @@ type resource Timelines {
         return at != NO_EVENT && this.points[at].kind == CURVE;
     }
 
-    // The end of a curve of `parameter` that starts at `frame`: the first CURVE_END after it, or NO_EVENT when the rule
-    // has dropped it, the next curve's coming first.
-    public const fn int64 endAfter(int64 parameter, int64 frame) {
-        int64 e = this.firstAfter(parameter: parameter, frame: frame);
-        while (e != NO_EVENT && this.points[e].kind != CURVE_END) {
-            if (this.points[e].kind == CURVE) { return NO_EVENT; }
-            e = this.points[e].next;
-        }
-        return e;
-    }
-
     // The first event a cancelScheduledValues at `frame` takes out, or NO_EVENT: the curve `frame` is inside, or the
     // first at or after it.
     public const fn int64 firstCancelled(int64 parameter, int64 frame) {
@@ -162,8 +151,8 @@ type resource Timelines {
         return n;
     }
 
-    // Adds an event of `kind` at `frame` to `parameter`'s timeline, after every event at or before its frame, but a
-    // curve's end before a curve that starts there: its index, or NO_EVENT with every event held, and then nothing
+    // Adds an event of `kind` at `frame` to `parameter`'s timeline, after every event at or before its frame, but before
+    // a curve that starts there, where only the end of a curve that touches it can be added: its index, or NO_EVENT with every event held, and then nothing
     // changes.
     public fn int64 add(int64 parameter, int64 frame, uint8 kind) {
         if (this.freeHead == NO_EVENT) { return NO_EVENT; }
@@ -172,7 +161,7 @@ type resource Timelines {
         this.points[e].frame = frame;
         this.points[e].kind = kind;
         int64 prev = this.lastAtOrBefore(parameter: parameter, frame: frame);
-        if (kind == CURVE_END && prev != NO_EVENT && this.points[prev].kind == CURVE && this.points[prev].frame == frame) {
+        if (prev != NO_EVENT && this.points[prev].kind == CURVE && this.points[prev].frame == frame) {
             prev = this.before(parameter: parameter, at: prev);
         }
         if (prev == NO_EVENT) {

@@ -162,14 +162,15 @@ type resource Automation {
 
     // ---- the calls, as each command applies them ----------------------------------------------------------------------
 
-    // A curve at `frame` over the `count` values of `buffer`, up to its end, which is there already: false with no room,
-    // and the curve has left. One whose end the rule has dropped is past, and has left too.
+    // A curve at `frame` over the `count` values of `buffer`, up to the event after it, at its end's frame: false with no
+    // room, and the curve has left. Its end was sent first, so an event is there, but for a command no call sends, which
+    // has left at once. One whose end the rule has dropped is dropped itself as it lands, the event after having begun.
     @noheap public unsafe fn bool addCurve(int64 parameter, int64 frame, int64 buffer, UnsafeConstPtr<float32> values, int64 count) {
         int64 slot = slotOf(id: buffer);
         this.curves[slot].values = values;
         this.curves[slot].count = count;
         this.curves[slot].buffer = buffer;
-        int64 end = this.lists.endAfter(parameter: parameter, frame: frame);
+        int64 end = this.lists.firstAfter(parameter: parameter, frame: frame);
         if (end == NO_EVENT) {
             this.leave(slot: slot);
             return true;

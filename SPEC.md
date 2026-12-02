@@ -1181,6 +1181,14 @@ A feature's golden is the hash of one offline render, the same on every leg (dec
   files on disk, with no hash printed. A golden no case declares fails, as does a case that skipped one.
 - **node runs from the build's folder,** since emscripten's program opens its packed assets in the working directory.
 
+**The first golden is `loop-exact`** (decision 47): 2 s of seeded noise at 48 kHz, looped whole 8 times through a gain
+ramping from 0.25 to 1 over 12 s, 768,000 frames, its hash `84acf31f…9c12e7` on every leg. Its 5 `loop-exact` and golden
+cases (`tests/src/loop_tests.kama`):
+- every frame of the fixture differs from its neighbours;
+- each output frame is, bit for bit, the buffer's frame due there times the gain there, read from a second render over a
+  buffer of ones, looped whole and between points inside the buffer (frames 1,000 and 95,000);
+- the render is a float64 reference's within -150 dB; it measured -151.9 dB, the float32 gain's and product's rounding.
+
 The harness's own cases are 9 `golden` ones (`tests/src/golden_tests.kama`), each seen red against a stub first, its
 hash pinned to one computed outside kama, and the agreement's 7 in `tools/test.sh`, on crafted records.
 

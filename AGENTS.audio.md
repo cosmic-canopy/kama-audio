@@ -245,8 +245,17 @@ This repository's documents, each to one purpose:
     - its 9 `golden` cases, each seen red against a stub first, and 7 in the gate on crafted records;
     - **measured first:** `std::asset` reads on wasm under node, debug and release, with Wasm Workers and Closure, only
       when node runs from the build's folder (`.scratch/aud29-golden/`).
+  - on 2026-12-02, **the first golden, `loop-exact`** (decision 47; SPEC.md § The goldens), step 4: the seeded noise, the
+    exact comparison, the float64 reference, and the hash `84acf31f…9c12e7`, the same on every leg. 5 cases
+    (`tests/src/loop_tests.kama`), the golden's and the reference's seen red first.
 
-  282 cases, green on every leg: native debug and release, wasm debug and release.
+  287 cases, green on every leg: native debug and release, wasm debug and release.
+- **Settled while building the first golden, reported to the owner to object to** (within decision 47):
+  - **the gain ramps from 0.25, never from 0,** so no frame is silent and every seam is heard in the hash, and it ends at
+    12 s of the 16, so the steady gain is in it too;
+  - **a second case loops between points inside the buffer,** beside the golden's whole loop: only there does a frame
+    follow `loopEnd` for a seam to play wrongly;
+  - **the float64 reference is checked on every run,** not only when the golden changes, since it costs little.
 - **Settled while building the golden harness, reported to the owner to object to** (each within decision 27, on
   `@kama/graphics`' pattern):
   - **the hash is SHA-256 from std, over the shape and the rate as well as the samples' bits,** so a render of another

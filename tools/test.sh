@@ -85,7 +85,7 @@ goldensHeld() {
     printed="$(grep -c '^golden-hash ' "$log" || true)"
     said="$(grep '^goldens: ' "$log" || echo 'no goldens line')"
     want="$(find tests/goldens -maxdepth 1 -name '*.hash' | wc -l | tr -d ' ')"
-    if [ "$printed" = 0 ] && [ "$said" = "goldens: $want declared, $want matched" ]; then
+    if [ "$printed" = 0 ] && [ "$want" -gt 0 ] && [ "$said" = "goldens: $want declared, $want matched" ]; then
         echo "ok   every golden tests/goldens/ has, $want, compared and matched ($leg)"
     else
         echo "FAIL ($leg) $said; tests/goldens/ has $want, and $printed hash(es) were printed"

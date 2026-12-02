@@ -249,7 +249,32 @@ This repository's documents, each to one purpose:
     exact comparison, the float64 reference, and the hash `84acf31f…9c12e7`, the same on every leg. 5 cases
     (`tests/src/loop_tests.kama`), the golden's and the reference's seen red first.
 
-  287 cases, green on every leg: native debug and release, wasm debug and release.
+  - on 2026-12-02, **`setValueCurveAtTime`** (decisions 43, 44 and 51; SPEC.md § The curve), step 5: the call, its overlap
+    rule, the curve in the timelines and the automation, its branch of `cancelAndHoldAtTime`, its values in the context's
+    buffer table, and the way back's `CurveDone`. 33 `param-automation` cases (`tests/src/curve_tests.kama`), each seen
+    red against a stub first, and the golden `param-automation`, its hash `cff67a47…96a87`, the same on every leg. The
+    `nodes` cases re-counted to thirty-four parts, an event to 72 bytes and a buffer's place to 184 (160 on wasm32).
+
+  322 cases, green on every leg: native debug and release, wasm debug and release.
+- **Settled while building the curve, reported to the owner to object to** (within decisions 43, 44 and 51, on Web
+  Audio's text at `afa7542e`, then Chromium `4168f4bc` and Firefox `f422736c`, read on 2026-12-02):
+  - **a cancel at exactly a curve's end keeps it,** as Chromium and Firefox do, though the text's range is closed,
+    `[T0, T0 + TD]`: an open issue asks to make it exclusive
+    ([WebAudio/web-audio-api#2643](https://github.com/WebAudio/web-audio-api/issues/2643)), and the closed range would
+    silence a curve that has wholly played;
+  - **a hold at a curve's first frame holds its first value,** the text's, where Chromium drops the curve with no event;
+  - **inside a curve the curve is heard,** Firefox's reading, where Chromium lets a ramp ending at the curve's end run
+    over it: the text claims the interval for both;
+  - **a curve's end goes before a curve that starts there,** so curves that touch each play whole: the text's order would
+    put it after, where by its own overlap rule it would be refused;
+  - **a curve's duration is its frames,** as a ramp's is (decision 32), where the text uses exact times; and frames made
+    into times add as frames;
+  - **a curve between the same two frames is a set of its last value,** and takes no place;
+  - **the curve is two commands, its end first,** so a command keeps its 40 bytes; split over two quanta they are at
+    worst late;
+  - **a context's refusals of a curve** are `InvalidState`, `Range`, `NotSupported`, `TooManyCommands`, `TooManyEvents`,
+    `TooManyBuffers`, then `OutOfMemory`, the draw last;
+  - **its block goes back with the report, and its place one flush later,** as a source's buffer's does.
 - **Settled while building the first golden, reported to the owner to object to** (within decision 47):
   - **the gain ramps from 0.25, never from 0,** so no frame is silent and every seam is heard in the hash, and it ends at
     12 s of the 16, so the steady gain is in it too;

@@ -19,10 +19,10 @@
 // - **What it refuses, changing nothing,** in Web Audio's order: a time negative, not finite or past 2^51 frames, a value
 //   not finite, an exponential ramp to 0 and a time constant below 0 are `Range` (Web Audio's `RangeError`, and its
 //   IDL's `TypeError` for a value not finite); a full backlog is `TooManyCommands`; a full pool is `TooManyEvents`.
-// - **`setValueCurveAtTime` comes with the buffer player** (decision 43), and `automationRate` with the synth
-//   (decision 41).
+// - **A curve's values are copied at the call** (decisions 43 and 44), into a block the context keeps for its audio side
+//   until that reports the curve has left (decision 51). `automationRate` comes with the synth (decision 41).
 
-import { audio::graph::NodeHold, AudioError };
+import { audio::graph::NodeHold, AudioError, std::collections::ConstView };
 
 export { AudioParam };
 
@@ -81,6 +81,15 @@ type resource AudioParam implements Copyable<This>(bare: give) {
     // `target`, by e^(−t/timeConstant); a time constant of 0 jumps to it, and one below 0 is `Range`.
     public fn Result<Unit, AudioError> setTargetAtTime(float32 target, float64 startTime, float32 timeConstant) {
         return this.hold.targetAt(index: this.index, target: target, startTime: startTime, timeConstant: timeConstant);
+    }
+
+    // Web Audio's `setValueCurveAtTime(values, startTime, duration)`: the values, copied at the call, run over `duration`
+    // from `startTime`'s frame, linear between each two, and the last holds after. `InvalidState` for fewer than two; a
+    // duration not above 0, or anything not finite, is `Range`; `NotSupported` over another event, and any event inside
+    // it. Its values take a place among the context's buffers, `TooManyBuffers` with none left, and a block of its
+    // memory, `OutOfMemory` with no room, until the render is past them (decisions 44 and 51).
+    public unsafe fn Result<Unit, AudioError> setValueCurveAtTime(ConstView<float32> values, float64 startTime, float64 duration) {
+        return this.hold.curveAt(index: this.index, values: values, startTime: startTime, duration: duration);
     }
 
     // Web Audio's `cancelScheduledValues(cancelTime)`: every event at or after `cancelTime`'s frame is cut, a ramp

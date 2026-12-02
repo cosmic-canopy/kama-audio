@@ -23,8 +23,8 @@ import { audio::AudioMemory, audio::AudioError, audio::BaseAudioContext, audio::
          audio::rt::SlotTable, std::collections::FixedArray, std::memory::AllocError,
          audio::rt::Ring, audio::rt::Backlog, audio::rt::CapacityError, audio::rt::slotOf, audio::rt::generationOf,
          audio::store::Slots, std::memory::Shared, Engine, Event, Connections, engineFrom, Samples, SampleData,
-         samplesFrom, QUANTUM, frameAt, Timelines, NO_EVENT, PARAMETERS, SET_VALUE, LINEAR_RAMP, EXPONENTIAL_RAMP, SET_TARGET,
-         isRamp };
+         samplesFrom, blockFrom, QUANTUM, frameAt, positionAt, Timelines, NO_EVENT, PARAMETERS, SET_VALUE, LINEAR_RAMP,
+         EXPONENTIAL_RAMP, SET_TARGET, CURVE, CURVE_END, isRamp, std::collections::ConstView, std::math::ceil };
 
 export { ContextState, NodeHold, ContextKey, NodeLink, Command, NodeKind, Current, HeldBuffer, Looping, stateFrom };
 
@@ -98,7 +98,10 @@ type value Current {
 // A parameter's commands name it by its node and its index, and carry its event's frame (decisions 32 and 40 to 42):
 // a set, the two ramps and a target with their values (a target's time constant in seconds); an anchor, a set of the
 // value the timeline has at its frame, which a ramp with nothing before it, or after a target that has started, sends
-// first at the call's frame (Web Audio's implicit setValueAtTime); a cancel from its frame; and a hold at its frame.
+// first at the call's frame (Web Audio's implicit setValueAtTime); a cancel from its frame; and a hold at its frame. A
+// curve is two: its end, with its last value (Web Audio's implicit setValueAtTime), then itself, whose values are the
+// buffer an `Install` before them named (decision 51). Its end first, so the curve's duration is the frames up to it, and
+// the command stays the size of the others.
 type enum Command {
     Made(int64 node, NodeKind kind),
     Connect(int64 from, int64 to),
@@ -112,6 +115,8 @@ type enum Command {
     Anchor(int64 node, int64 frame, uint8 param),
     Cancel(int64 node, int64 frame, uint8 param),
     Hold(int64 node, int64 frame, uint8 param),
+    CurveEnd(int64 node, int64 frame, float32 value, uint8 param),
+    Curve(int64 node, int64 frame, int64 buffer, uint8 param),
     Install(int64 buffer, UnsafeConstPtr<float32> samples, int64 frames, int32 channels, float32 rate),
     Forget(int64 buffer),
     Cue(int64 node, int64 buffer, float64 offset, float64 duration),
@@ -183,6 +188,16 @@ type enum Command {
             case Hold(node: n, frame: f, param: p): {
                 string who = parameterNamed(node: n, param: p);
                 return "hold ${who} at ${f}";
+            }
+            case CurveEnd(node: n, frame: f, value: v, param: p): {
+                string who = parameterNamed(node: n, param: p);
+                return "curve end ${who} at ${v} at ${f}";
+            }
+            case Curve(node: n, frame: f, buffer: b, param: p): {
+                string who = parameterNamed(node: n, param: p);
+                int64 bufferSlot = slotOf(id: b);
+                int64 bufferGeneration = generationOf(id: b);
+                return "curve ${who} on buffer ${bufferSlot}:${bufferGeneration} at ${f}";
             }
             case Install(buffer: b, samples: s, frames: f, channels: c, rate: r): {
                 int64 slot = slotOf(id: b);
@@ -275,6 +290,7 @@ type resource ContextState {
     FixedArray<Optional<HeldBuffer>, AudioMemory> held;   // by buffer slot: its samples, until its last source is done
     Timelines timelines;                      // the program side's copy of every parameter's timeline (decision 42)
     Slots<Current, AudioMemory> currents;     // by parameter: its `[[current value]]` as `setValue` set it
+    AudioMemory memory;                       // the context's, which a curve's values are drawn from (decision 44)
     float32 rate = 0;
     int64 destinationId = 0;                  // the context's own node, at the slot past the table's rows
     int64 perUpdate = 1;                      // the frames an update renders at least, in whole quanta (decision 37)
@@ -290,7 +306,7 @@ type resource ContextState {
                      Slots<int64, AudioMemory> playing, Slots<Looping, AudioMemory> loops,
                      SlotTable<AudioMemory> bufferIds,
                      FixedArray<Optional<HeldBuffer>, AudioMemory> held, Timelines timelines,
-                     Slots<Current, AudioMemory> currents,
+                     Slots<Current, AudioMemory> currents, AudioMemory memory,
                      int64 destination, int64 framesPerUpdate, float32 sampleRate) {
         this.nodes = give nodes;
         this.commands = give commands;
@@ -308,6 +324,7 @@ type resource ContextState {
         this.held = give held;
         this.timelines = give timelines;
         this.currents = give currents;
+        this.memory = memory;
         this.destinationId = destination;
         this.perUpdate = framesPerUpdate;
         this.renderedSoFar = 0;
@@ -666,6 +683,12 @@ type resource ContextState {
         int64 id = this.playing[slot];
         if (id == 0) { return; }
         this.playing[slot] = 0;
+        this.doneWith(id: id);
+    }
+
+    // One user fewer of the buffer held at `id`, a source or a curve: at the last its samples are let go, its forgetting
+    // due at the next flush.
+    fn void doneWith(int64 id) {
         bool counted = this.bufferIds.countDown(id: id);
         if (this.bufferIds.countOf(id: id) == 0) {
             Optional<HeldBuffer> none = Optional::None;
@@ -783,6 +806,7 @@ type resource ContextState {
                             this.sources[slot] = this.sources[slot] | ENDED;
                             this.letGoOf(slot: slot);
                         }
+                        case CurveDone(buffer: b): { this.doneWith(id: b); }
                     };
                 }
                 case None: { more = false; }
@@ -840,9 +864,10 @@ type resource ContextState {
         if (!(value >= -MOST_FLOAT && value <= MOST_FLOAT)) { return Result::Err(error: AudioError::Range); }
         Optional<int64> at = this.frameFor(time: time);
         int64 frame = match (at) { case Some(value: f): f; case None: { return Result::Err(error: AudioError::Range); } };
+        int64 p = slotOf(id: node) * PARAMETERS + cast<int64>(index);
+        if (this.timelines.inCurve(parameter: p, frame: frame)) { return Result::Err(error: AudioError::NotSupported); }
         if (!this.canSend()) { return Result::Err(error: AudioError::TooManyCommands); }
         if (this.timelines.room() < 1) { return Result::Err(error: AudioError::TooManyEvents); }
-        int64 p = slotOf(id: node) * PARAMETERS + cast<int64>(index);
         int64 e = this.timelines.add(parameter: p, frame: frame, kind: SET_VALUE);
         bool sent = this.send(command: Command::SetValue(node: node, frame: frame, value: value, param: truncate<uint8>(index)));
         isize gone = this.timelines.dropPassed(parameter: p, next: this.renderedSoFar);
@@ -859,6 +884,7 @@ type resource ContextState {
         Optional<int64> at = this.frameFor(time: time);
         int64 frame = match (at) { case Some(value: f): f; case None: { return Result::Err(error: AudioError::Range); } };
         int64 p = slotOf(id: node) * PARAMETERS + cast<int64>(index);
+        if (this.timelines.inCurve(parameter: p, frame: frame)) { return Result::Err(error: AudioError::NotSupported); }
         int64 prev = this.timelines.lastAtOrBefore(parameter: p, frame: frame);
         bool anchored = prev == NO_EVENT
             || (this.timelines.kindOf(at: prev) == SET_TARGET && this.timelines.frameOf(at: prev) <= this.renderedSoFar);
@@ -885,9 +911,10 @@ type resource ContextState {
         }
         Optional<int64> at = this.frameFor(time: time);
         int64 frame = match (at) { case Some(value: f): f; case None: { return Result::Err(error: AudioError::Range); } };
+        int64 p = slotOf(id: node) * PARAMETERS + cast<int64>(index);
+        if (this.timelines.inCurve(parameter: p, frame: frame)) { return Result::Err(error: AudioError::NotSupported); }
         if (!this.canSend()) { return Result::Err(error: AudioError::TooManyCommands); }
         if (this.timelines.room() < 1) { return Result::Err(error: AudioError::TooManyEvents); }
-        int64 p = slotOf(id: node) * PARAMETERS + cast<int64>(index);
         int64 e = this.timelines.add(parameter: p, frame: frame, kind: SET_TARGET);
         bool sent = this.send(command: Command::SetTarget(node: node, frame: frame, value: target, constant: timeConstant,
                                                           param: truncate<uint8>(index)));
@@ -895,7 +922,60 @@ type resource ContextState {
         return Result::Ok(value: Unit::Unit);
     }
 
-    // Web Audio's `cancelScheduledValues`: every event at or after the frame cut.
+    // Web Audio's `setValueCurveAtTime`: `values` over the frames from `time`'s up to the first at or after its end, a
+    // start and a duration each made from a frame adding as frames do. `InvalidState` for fewer than two values; `Range` for
+    // a value, a time or a duration not finite, a negative time, a duration not above 0, or an end past 2^51 frames;
+    // `NotSupported` over another event, or inside another curve; then the room for its three commands, its two events,
+    // its place among the buffers, and its block, drawn from the context's memory (decisions 44 and 51). A curve shorter
+    // than a frame, between two, is a set of its last value.
+    public unsafe fn Result<Unit, AudioError> curveAt(int64 node, int32 index, ConstView<float32> values, float64 time,
+                                                      float64 duration) {
+        isize count = values.length();
+        if (count < 2) { return Result::Err(error: AudioError::InvalidState); }
+        isize i = 0;
+        while (i < count) {
+            if (!(values[i] >= -MOST_FLOAT && values[i] <= MOST_FLOAT)) { return Result::Err(error: AudioError::Range); }
+            i = i + 1;
+        }
+        Optional<int64> at = this.frameFor(time: time);
+        int64 frame = match (at) { case Some(value: f): f; case None: { return Result::Err(error: AudioError::Range); } };
+        if (!(duration > 0 && duration - duration == 0)) { return Result::Err(error: AudioError::Range); }
+        float64 from = time < this.currentTime() ? cast<float64>(this.renderedSoFar) : positionAt(time: time, rate: this.rate);
+        float64 stop = ceil(x: from + positionAt(time: duration, rate: this.rate));
+        if (!(stop < 2251799813685248.0)) { return Result::Err(error: AudioError::Range); }
+        int64 end = cast<int64>(stop);
+        int64 p = slotOf(id: node) * PARAMETERS + cast<int64>(index);
+        int64 after = this.timelines.firstAfter(parameter: p, frame: frame);
+        if (this.timelines.inCurve(parameter: p, frame: frame) || (after != NO_EVENT && this.timelines.frameOf(at: after) < end)) {
+            return Result::Err(error: AudioError::NotSupported);
+        }
+        float32 last = values[count - 1];
+        if (end <= frame) { return this.setValueAt(node: node, index: index, value: last, time: time); }
+        if (!this.canSendAll(count: 3)) { return Result::Err(error: AudioError::TooManyCommands); }
+        if (this.timelines.room() < 2) { return Result::Err(error: AudioError::TooManyEvents); }
+        if (this.bufferIds.length() >= this.bufferIds.capacity()) { return Result::Err(error: AudioError::TooManyBuffers); }
+        Result<Shared<SampleData, AudioMemory>, AudioError> drawn =
+            blockFrom(memory: this.memory, channels: 1, frames: cast<int64>(count), sampleRate: this.rate);
+        Shared<SampleData, AudioMemory> block = match (give drawn) {
+            case Ok(value: b): give b;
+            case Err(error: e): { return Result::Err(error: e); }
+        };
+        i = 0;
+        while (i < count) {
+            block.write(channel: 0, frame: cast<int64>(i), value: values[i]);
+            i = i + 1;
+        }
+        int64 id = this.acquire(samples: give block);
+        uint8 param = truncate<uint8>(index);
+        int64 e = this.timelines.add(parameter: p, frame: end, kind: CURVE_END);
+        bool ended = this.send(command: Command::CurveEnd(node: node, frame: end, value: last, param: param));
+        int64 c = this.timelines.add(parameter: p, frame: frame, kind: CURVE);
+        bool sent = this.send(command: Command::Curve(node: node, frame: frame, buffer: id, param: param));
+        isize gone = this.timelines.dropPassed(parameter: p, next: this.renderedSoFar);
+        return Result::Ok(value: Unit::Unit);
+    }
+
+    // Web Audio's `cancelScheduledValues`: every event at or after the frame cut, and a curve it is inside.
     public fn Result<Unit, AudioError> cancelFrom(int64 node, int32 index, float64 time) {
         Optional<int64> at = this.frameFor(time: time);
         int64 frame = match (at) { case Some(value: f): f; case None: { return Result::Err(error: AudioError::Range); } };
@@ -908,8 +988,9 @@ type resource ContextState {
     }
 
     // Web Audio's `cancelAndHoldAtTime`, as the audio side applies it (`Automation.hold`): with E1 the last event at or
-    // before the frame and E2 the first after it, a ramp E2 is cut to end there, or else a target E1 stops there, a set
-    // added; then every event after the frame is cut. A set added needs room once those are cut.
+    // before the frame and E2 the first after it, a curve E1 is cut to end there, or is a set at its first frame; or else a
+    // ramp E2 is cut to end there, or else a target E1 stops there, a set added; then every event after the frame is cut.
+    // A set added needs room once those are cut, which a curve's own end leaves.
     public fn Result<Unit, AudioError> cancelAndHold(int64 node, int32 index, float64 time) {
         Optional<int64> at = this.frameFor(time: time);
         int64 frame = match (at) { case Some(value: f): f; case None: { return Result::Err(error: AudioError::Range); } };
@@ -917,6 +998,15 @@ type resource ContextState {
         int64 p = slotOf(id: node) * PARAMETERS + cast<int64>(index);
         int64 e1 = this.timelines.lastAtOrBefore(parameter: p, frame: frame);
         int64 e2 = e1 == NO_EVENT ? this.timelines.first(parameter: p) : this.timelines.nextOf(at: e1);
+        if (this.timelines.inCurve(parameter: p, frame: frame)) {
+            bool whole = this.timelines.frameOf(at: e1) == frame;
+            isize removed = whole ? this.timelines.removeStarting(parameter: p, at: e1)
+                                  : this.timelines.removeAfter(parameter: p, frame: frame);
+            int64 added = this.timelines.add(parameter: p, frame: frame, kind: whole ? SET_VALUE : CURVE_END);
+            bool holdSent = this.send(command: Command::Hold(node: node, frame: frame, param: truncate<uint8>(index)));
+            isize dropped = this.timelines.dropPassed(parameter: p, next: this.renderedSoFar);
+            return Result::Ok(value: Unit::Unit);
+        }
         bool rampCut = e2 != NO_EVENT && isRamp(kind: this.timelines.kindOf(at: e2));
         bool adds = !rampCut && e1 != NO_EVENT && this.timelines.kindOf(at: e1) == SET_TARGET;
         if (adds && this.timelines.room() + this.timelines.countAfter(parameter: p, frame: frame) < 1) {
@@ -943,7 +1033,8 @@ type resource ContextState {
 
 // A context's state drawn from `memory` (decision 36), each part only once the one before it fit: its slot table of
 // `nodeCapacity` rows, its command ring of `ringCapacity`, its backlog of `backlogCapacity`, the way back of twice
-// `nodeCapacity` (decision 9: a node's end and its freeing for every row at once), its connections (`connectionCapacity`, and a list head
+// `nodeCapacity` (decision 9: a node's end and its freeing for every row at once) and once `bufferCapacity` (decision 51:
+// a curve's end for every place), its connections (`connectionCapacity`, and a list head
 // for each row and the destination), the audio side (`engineFrom`, its nodes carrying at most `channelCapacity`
 // channels, or the context's when more), the offline render's output of `channels` channels of `length` frames
 // (`samplesFrom`), its `suspendCapacity` suspends, a source state for each row, then the block that holds them. A part
@@ -976,9 +1067,17 @@ fn Result<Shared<ContextState, AudioMemory>, AudioError> stateFrom(AudioMemory m
         case Ok(value: w): give w;
         case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
     };
-    // Two reports a row: a node's end and its freeing (decision 9). The guard above keeps it within an isize.
+    // Two reports a row, a node's end and its freeing (decision 9), and one a buffer's place, a curve's end (decision 51):
+    // an id is not reused until its report is read. More places than an id's 32 bits are refused as the table would
+    // refuse them, so the sum is within an int64, and where an isize is 32 bits a sum past it has no room.
+    if (cast<int64>(bufferCapacity) > FIRST_GENERATION_ID) { return Result::Err(error: AudioError::OutOfMemory); }
+    Optional<isize> reports = try cast<isize>(cast<int64>(nodeCapacity) * 2 + cast<int64>(bufferCapacity));
+    isize reportCapacity = match (reports) {
+        case Some(value: n): n;
+        case None: { return Result::Err(error: AudioError::OutOfMemory); }
+    };
     Result<Ring<Event, AudioMemory>, CapacityError> back =
-        Ring::<Event, AudioMemory>.withCapacityAndAllocator(allocator: memory, capacity: nodeCapacity * 2);
+        Ring::<Event, AudioMemory>.withCapacityAndAllocator(allocator: memory, capacity: reportCapacity);
     Ring<Event, AudioMemory> events = match (give back) {
         case Ok(value: r): give r;
         case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
@@ -1073,7 +1172,7 @@ fn Result<Shared<ContextState, AudioMemory>, AudioError> stateFrom(AudioMemory m
                                                      playing: give playing, loops: give loops, bufferIds: give bufferIds,
                                                      held: give bufferHolds,
                                                      timelines: give timelines,
-                                                     currents: give currents, destination: destination,
+                                                     currents: give currents, memory: memory, destination: destination,
                                                      framesPerUpdate: framesPerUpdate,
                                                      sampleRate: sampleRate);
     return match (give state) {
@@ -1186,6 +1285,10 @@ type resource NodeHold implements Copyable<This>(bare: give) {
 
     public fn Result<Unit, AudioError> targetAt(int32 index, float32 target, float64 startTime, float32 timeConstant) {
         return this.state.targetAt(node: this.row, index: index, target: target, time: startTime, timeConstant: timeConstant);
+    }
+
+    public unsafe fn Result<Unit, AudioError> curveAt(int32 index, ConstView<float32> values, float64 startTime, float64 duration) {
+        return this.state.curveAt(node: this.row, index: index, values: values, time: startTime, duration: duration);
     }
 
     public fn Result<Unit, AudioError> cancelFrom(int32 index, float64 cancelTime) {

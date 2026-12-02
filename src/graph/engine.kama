@@ -53,16 +53,18 @@
 //   landed in time. At the end of every quantum, each parameter of every node held keeps its value then, and its
 //   timeline drops the events the rule has passed, a node muted or silent too, so the audio side never holds more
 //   events than the program side counts.
-// - **The way back always has room for a report:** its capacity is twice the node capacity, and a node reports its end
-//   at most once and its freeing at most once before the program side reads the reports, since only that read lets its
-//   slot be taken again. So a report is never refused, and a row never leaks.
+// - **The way back always has room for a report:** its capacity is twice the node capacity and once the buffer capacity.
+//   A node reports its end at most once and its freeing at most once, and a curve that it has left at most once, before
+//   the program side reads the reports, since only that read lets its slot, or its buffer's place, be taken again. So a
+//   report is never refused, and a row or a place never leaks.
+// - **A curve is reported at the end of the quantum it left in,** after every frame that could read it (decision 51).
 //
 // It runs on the audio thread for a real-time context, and on the program's thread for an offline render. Either way it
 // is handed the two rings it reads and writes, and owns only its nodes, its connections and its marks.
 
 import { audio::AudioMemory, audio::AudioError, audio::rt::Ring, audio::rt::SlotArray, audio::rt::CapacityError,
          audio::rt::slotOf, audio::store::Slots, Command, NodeKind, Connections, NO_CONNECTION, Automation, Cursor,
-         SET_VALUE, LINEAR_RAMP, EXPONENTIAL_RAMP, SET_TARGET, std::math::floor, std::math::fmod, std::math::pow };
+         SET_VALUE, LINEAR_RAMP, EXPONENTIAL_RAMP, SET_TARGET, CURVE_END, std::math::floor, std::math::fmod, std::math::pow };
 
 export { Engine, Event, EngineNode, Output, Mark, BufferView, Player, engineFrom, positionAt, QUANTUM };
 
@@ -70,11 +72,12 @@ export { Engine, Event, EngineNode, Output, Mark, BufferView, Player, engineFrom
 // program's setting.
 comptime int64 QUANTUM = 128;
 
-// What the audio side reports on the way back (decision 9). Each kind arrives with what sends it: a sound's end with
-// the first source, an error and a block handed back with theirs.
+// What the audio side reports on the way back (decision 9): a node freed, a source ended, and a curve whose event has
+// left, whose values it reads no more (decision 51). An error and a block handed back arrive with what sends them.
 type enum Event {
     Freed(int64 node),
-    Ended(int64 node);
+    Ended(int64 node),
+    CurveDone(int64 buffer);
 }
 
 // What the audio side keeps of a node, at its id's slot.
@@ -179,8 +182,8 @@ type value Mark {
 // The audio side drawn from `memory`, each part only once the one before it fit: its array of `slots` nodes, its
 // connections (`connectionCapacity`, and a list head for each slot), the marks of the walk and the search, one a slot,
 // the render's order, one a slot, the slots' states, then their blocks, a quantum for each of `capacity` channels a
-// slot (decision 38), then its parameters: their timelines of `events` events, the events' values, and each parameter's
-// state (decision 40). `OutOfMemory` when a part has no room, and every part taken before it goes back. The destination,
+// slot (decision 38), then its parameters: their timelines of `events` events, the events' values, each parameter's
+// state (decision 40), and a curve for each of `buffers` (decision 51). `OutOfMemory` when a part has no room, and every part taken before it goes back. The destination,
 // `destination`, is held from the start, its input fixed to the context's `channels`.
 fn Result<Engine, AudioError> engineFrom(AudioMemory memory, isize slots, isize connectionCapacity, int32 channels,
                                          int32 capacity, int64 destination, isize events, isize buffers,
@@ -220,7 +223,7 @@ fn Result<Engine, AudioError> engineFrom(AudioMemory memory, isize slots, isize 
         case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
     };
     Result<Automation, CapacityError> drawn = Automation.withCapacity(memory: memory, slots: slots, events: events,
-                                                                      sampleRate: sampleRate);
+                                                                      buffers: buffers, sampleRate: sampleRate);
     Automation automation = match (give drawn) {
         case Ok(value: a): give a;
         case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
@@ -327,6 +330,11 @@ type resource Engine {
         }
         this.render(events: events);
         this.automate();
+        int64 left = this.automation.nextLeft();
+        while (left != 0) {
+            bool reported = events.stage(item: Event::CurveDone(buffer: left));   // always room: see the file's head
+            left = this.automation.nextLeft();
+        }
         events.publish();
         this.clock = this.clock + QUANTUM;
         return applied;
@@ -949,6 +957,28 @@ type resource Engine {
                 if (p >= 0 && !this.automation.add(parameter: p, frame: f, kind: SET_TARGET, value: v, constant: c)) {
                     this.refusedCount = this.refusedCount + 1;
                 }
+                this.settle(parameter: p);
+            }
+            case CurveEnd(node: id, frame: f, value: v, param: i): {
+                int64 p = this.parameterFor(id: id, index: i, frame: f);
+                if (p >= 0 && !this.automation.add(parameter: p, frame: f, kind: CURVE_END, value: v, constant: 0)) {
+                    this.refusedCount = this.refusedCount + 1;
+                }
+                this.settle(parameter: p);
+            }
+            case Curve(node: id, frame: f, buffer: b, param: i): {
+                int64 p = this.parameterFor(id: id, index: i, frame: f);
+                Optional<BufferView> held = this.views.at(id: b);
+                match (held) {
+                    case Some(value: v): {
+                        if (p < 0) {
+                            this.automation.refuse(buffer: b);
+                        } else if (!this.automation.addCurve(parameter: p, frame: f, buffer: b, values: v.data, count: v.frames)) {
+                            this.refusedCount = this.refusedCount + 1;
+                        }
+                    }
+                    case None: { if (p >= 0) { this.refusedCount = this.refusedCount + 1; } }
+                };
                 this.settle(parameter: p);
             }
             case Anchor(node: id, frame: f, param: i): {

@@ -12,12 +12,17 @@
 //   last event that has begun stays, since a ramp starts from it and a target decays from it. The audio side drops at
 //   the end of each quantum, and the program side after an update has rendered, by the frames rendered, which are never
 //   ahead of the audio side's: so the program side never holds fewer.
+// - **A curve is two events,** itself at its first frame and its end (Web Audio's implicit setValueAtTime) at the frame
+//   after its last, and nothing is strictly between them: a call inside its interval is refused, and so is a curve over
+//   an event. An event already at its end's frame comes before its end, and one at its first frame before it, so the
+//   event after a curve is always at the frame its interval ends on. The end of a curve that touches the next goes before
+//   that next curve.
 // - **A parameter's events leave with its node,** before its slot can be taken again, as its connections do.
 // - **A caller names a parameter it holds,** as the program side's handle and the engine's checked command do.
 
 import { audio::AudioMemory, audio::rt::CapacityError, audio::store::Slots };
 
-export { Timelines, NO_EVENT, PARAMETERS, SET_VALUE, LINEAR_RAMP, EXPONENTIAL_RAMP, SET_TARGET, isRamp };
+export { Timelines, NO_EVENT, PARAMETERS, SET_VALUE, LINEAR_RAMP, EXPONENTIAL_RAMP, SET_TARGET, CURVE, CURVE_END, isRamp };
 
 // The end of a list, and an empty parameter's head.
 comptime int64 NO_EVENT = -1;
@@ -26,12 +31,14 @@ comptime int64 NO_EVENT = -1;
 // `offset` take the first of a slot's two.
 comptime int64 PARAMETERS = 2;
 
-// An event's kind: Web Audio's `setValueAtTime` (and what a ramp's start and a hold add), its two ramps, and
-// `setTargetAtTime`.
+// An event's kind: Web Audio's `setValueAtTime` (and what a ramp's start and a hold add), its two ramps,
+// `setTargetAtTime`, and `setValueCurveAtTime` with the set at its end.
 comptime uint8 SET_VALUE = 0;
 comptime uint8 LINEAR_RAMP = 1;
 comptime uint8 EXPONENTIAL_RAMP = 2;
 comptime uint8 SET_TARGET = 3;
+comptime uint8 CURVE = 4;
+comptime uint8 CURVE_END = 5;
 
 // Whether `kind` is a ramp: its segment runs from the event before it up to its own frame.
 fn bool isRamp(uint8 kind) { return kind == LINEAR_RAMP || kind == EXPONENTIAL_RAMP; }
@@ -106,6 +113,37 @@ type resource Timelines {
         return prev;
     }
 
+    // The first event of `parameter` after `frame`, or NO_EVENT.
+    public const fn int64 firstAfter(int64 parameter, int64 frame) {
+        int64 at = this.lastAtOrBefore(parameter: parameter, frame: frame);
+        return at == NO_EVENT ? this.heads[parameter] : this.points[at].next;
+    }
+
+    // Whether `frame` is inside a curve of `parameter`: at its first frame or after, and before its end's.
+    public const fn bool inCurve(int64 parameter, int64 frame) {
+        int64 at = this.lastAtOrBefore(parameter: parameter, frame: frame);
+        return at != NO_EVENT && this.points[at].kind == CURVE;
+    }
+
+    // The end of a curve of `parameter` that starts at `frame`: the first CURVE_END after it, or NO_EVENT when the rule
+    // has dropped it, the next curve's coming first.
+    public const fn int64 endAfter(int64 parameter, int64 frame) {
+        int64 e = this.firstAfter(parameter: parameter, frame: frame);
+        while (e != NO_EVENT && this.points[e].kind != CURVE_END) {
+            if (this.points[e].kind == CURVE) { return NO_EVENT; }
+            e = this.points[e].next;
+        }
+        return e;
+    }
+
+    // The first event a cancelScheduledValues at `frame` takes out, or NO_EVENT: the curve `frame` is inside, or the
+    // first at or after it.
+    public const fn int64 firstCancelled(int64 parameter, int64 frame) {
+        int64 at = this.lastAtOrBefore(parameter: parameter, frame: frame - 1);
+        if (at != NO_EVENT && this.points[at].kind == CURVE && this.points[this.points[at].next].frame > frame) { return at; }
+        return at == NO_EVENT ? this.heads[parameter] : this.points[at].next;
+    }
+
     // How many events every parameter holds, how many the pool has, and how many more it can take.
     public const fn isize length() { return cast<isize>(this.used); }
 
@@ -124,8 +162,9 @@ type resource Timelines {
         return n;
     }
 
-    // Adds an event of `kind` at `frame` to `parameter`'s timeline, after every event at or before its frame: its
-    // index, or NO_EVENT with every event held, and then nothing changes.
+    // Adds an event of `kind` at `frame` to `parameter`'s timeline, after every event at or before its frame, but a
+    // curve's end before a curve that starts there: its index, or NO_EVENT with every event held, and then nothing
+    // changes.
     public fn int64 add(int64 parameter, int64 frame, uint8 kind) {
         if (this.freeHead == NO_EVENT) { return NO_EVENT; }
         int64 e = this.freeHead;
@@ -133,6 +172,9 @@ type resource Timelines {
         this.points[e].frame = frame;
         this.points[e].kind = kind;
         int64 prev = this.lastAtOrBefore(parameter: parameter, frame: frame);
+        if (kind == CURVE_END && prev != NO_EVENT && this.points[prev].kind == CURVE && this.points[prev].frame == frame) {
+            prev = this.before(parameter: parameter, at: prev);
+        }
         if (prev == NO_EVENT) {
             this.points[e].next = this.heads[parameter];
             this.heads[parameter] = e;
@@ -148,14 +190,36 @@ type resource Timelines {
     // event after the hold goes.
     public fn void moveTo(int64 at, int64 frame) { this.points[at].frame = frame; }
 
-    // Takes out `parameter`'s events at or after `frame` (Web Audio's cancelScheduledValues), answering how many.
-    public fn isize removeFrom(int64 parameter, int64 frame) { return this.cut(parameter: parameter, keep: frame - 1); }
+    // Takes out `parameter`'s events at or after `frame`, and a curve `frame` is inside (Web Audio's
+    // cancelScheduledValues), answering how many. The end of a curve that ends at `frame` is the curve's own and stays,
+    // so what follows starts from it.
+    public fn isize removeFrom(int64 parameter, int64 frame) {
+        int64 first = this.firstCancelled(parameter: parameter, frame: frame);
+        int64 prev = this.before(parameter: parameter, at: first);
+        if (prev != NO_EVENT && this.points[prev].kind == CURVE) {
+            // `frame` is the curve's end's: that stays, and whatever was before it at its frame goes.
+            isize gone = 0;
+            while (this.points[this.points[prev].next].kind != CURVE_END) {
+                this.removeNext(prev: prev);
+                gone = gone + 1;
+            }
+            return gone + this.cutAfter(parameter: parameter, prev: this.points[prev].next);
+        }
+        return this.cutAfter(parameter: parameter, prev: prev);
+    }
 
     // Takes out `parameter`'s events after `frame` (cancelAndHoldAtTime's last step), answering how many.
-    public fn isize removeAfter(int64 parameter, int64 frame) { return this.cut(parameter: parameter, keep: frame); }
+    public fn isize removeAfter(int64 parameter, int64 frame) {
+        return this.cutAfter(parameter: parameter, prev: this.lastAtOrBefore(parameter: parameter, frame: frame));
+    }
+
+    // Takes out `at` and every event of `parameter` after it, answering how many.
+    public fn isize removeStarting(int64 parameter, int64 at) {
+        return this.cutAfter(parameter: parameter, prev: this.before(parameter: parameter, at: at));
+    }
 
     // Takes out every event of `parameter`, its node freed, answering how many.
-    public fn isize clear(int64 parameter) { return this.cut(parameter: parameter, keep: -1); }
+    public fn isize clear(int64 parameter) { return this.cutAfter(parameter: parameter, prev: NO_EVENT); }
 
     // Takes out `parameter`'s first event (the rule's one step). False when it holds none.
     public fn bool removeFirst(int64 parameter) {
@@ -183,9 +247,28 @@ type resource Timelines {
         return dropped;
     }
 
-    // Takes out `parameter`'s events whose frame is after `keep`, every one when `keep` is below every frame.
-    fn isize cut(int64 parameter, int64 keep) {
-        int64 prev = this.lastAtOrBefore(parameter: parameter, frame: keep);
+    // The event of `parameter` before `at`, or the last when `at` is NO_EVENT; NO_EVENT when there is none before it.
+    const fn int64 before(int64 parameter, int64 at) {
+        int64 prev = NO_EVENT;
+        int64 e = this.heads[parameter];
+        while (e != at && e != NO_EVENT) {
+            prev = e;
+            e = this.points[e].next;
+        }
+        return prev;
+    }
+
+    // Takes out the event after `prev`.
+    fn void removeNext(int64 prev) {
+        int64 e = this.points[prev].next;
+        this.points[prev].next = this.points[e].next;
+        this.points[e].next = this.freeHead;
+        this.freeHead = e;
+        this.used = this.used - 1;
+    }
+
+    // Takes out `parameter`'s events after `prev`, every one when it is NO_EVENT.
+    fn isize cutAfter(int64 parameter, int64 prev) {
         int64 e = prev == NO_EVENT ? this.heads[parameter] : this.points[prev].next;
         if (prev == NO_EVENT) { this.heads[parameter] = NO_EVENT; } else { this.points[prev].next = NO_EVENT; }
         isize removed = 0;

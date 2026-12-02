@@ -67,7 +67,7 @@ type value OfflineAudioContextOptions {
     public isize suspendCapacity = 64;       // the suspends a render can have scheduled at once (decisions 6 and 37)
     public int32 channelCapacity = 2;        // the most channels a node carries, or numberOfChannels when more (decision 38)
     public isize eventCapacity = 4096;       // the automation events every parameter holds at once, four for each node row (decision 40)
-    public isize bufferCapacity = 1024;      // the buffers its sources play at once, held for its audio side (decision 44)
+    public isize bufferCapacity = 1024;      // the buffers its sources play and the curves its parameters hold at once, held for its audio side (decisions 44 and 51)
     public AudioMemory memory = AudioMemory.global();
 
     public ctor make(int64 length, float32 sampleRate) {

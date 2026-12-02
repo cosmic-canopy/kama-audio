@@ -575,8 +575,8 @@ unsafe fn int64 bytesOf(isize events, isize nodes) {
     };
 }
 
-// What the parameters cost, for a program's budget (decision 40): an event takes 64 bytes, a point of 24 on each side
-// and its values' 16 on the audio side; and a node row 1,485 bytes in stereo on a 64-bit target, its two parameters'
+// What the parameters cost, for a program's budget (decision 40): an event takes 72 bytes, a point of 24 on each side
+// and its values' 24 on the audio side, a curve's buffer among them; and a node row 1,485 bytes in stereo on a 64-bit target, its two parameters'
 // 96 among them (each a list head and a state of 16 bytes on each side), its buffer's 56: an `Optional<AudioBuffer>`,
 // seven pointers wide (the `Shared`'s pointer and its count's, its allocator's user pointer and three functions, and
 // the optional's tag, padded), so 28 bytes and a row of 1,457 on wasm32; its playback's 56, the id of the buffer its
@@ -587,7 +587,7 @@ unsafe fn string eventBytes() {
     int64 five = bytesOf(events: 8, nodes: 5);
     if (eight < 0 || nine < 0 || five < 0) { return "a context was refused"; }
     int64 perEvent = nine - eight;
-    if (perEvent != 64) { return "an event took ${perEvent} bytes where 64 were due"; }
+    if (perEvent != 72) { return "an event took ${perEvent} bytes where 72 were due"; }
     int64 perRow = five - eight;
     int64 pointer = cast<int64>(sizeof(UnsafePtr<uint8>));
     int64 due = 1429 + 7 * pointer;
@@ -611,5 +611,5 @@ unsafe fn void paramTests(ref Tally t) {
     t.verdict(name: "param: a freed node's events come back", why: freedGivesBack());
     t.verdict(name: "param: a node the render does not run passes its events all the same", why: unrenderedPasses());
     t.verdict(name: "param: each call sends its frame, a ramp with nothing before it its start too", why: sendsItsFrame());
-    t.verdict(name: "param: an event takes 64 bytes, and a node row 1,485 in stereo (1,457 on wasm32)", why: eventBytes());
+    t.verdict(name: "param: an event takes 72 bytes, and a node row 1,485 in stereo (1,457 on wasm32)", why: eventBytes());
 }

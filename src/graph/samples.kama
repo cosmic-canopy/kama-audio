@@ -10,7 +10,7 @@
 
 import { audio::AudioMemory, audio::AudioError, audio::rt::CapacityError, audio::store::Slots, std::memory::Shared };
 
-export { Samples, SampleData, samplesFrom, shapeSupported, MOST_CHANNELS };
+export { Samples, SampleData, samplesFrom, blockFrom, shapeSupported, MOST_CHANNELS };
 
 // Web Audio's ranges for a buffer's shape and a context's: implementations support at least 32 channels and sample rates
 // from 3,000 to 768,000 Hz, and a length is at least one frame. A rate that is NaN is outside them, as Web Audio's IDL

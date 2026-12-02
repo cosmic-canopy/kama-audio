@@ -276,25 +276,26 @@ it. Its members:
     that is more (decision 38);
   - `eventCapacity`, the automation events every parameter of the context holds at once, 4,096 by default, four for
     each node row (decision 40);
-  - `bufferCapacity`, 1,024 by default, the buffers its sources play at once, held for its audio side (decision 44):
-    128 bytes each on a 64-bit target, 104 on wasm32;
+  - `bufferCapacity`, 1,024 by default, the buffers its sources play and the curves its parameters hold at once, held for
+    its audio side (decisions 44 and 51): 184 bytes each on a 64-bit target, 160 on wasm32;
   - `memory`, `AudioMemory.global()` by default.
-- **What a make takes:** thirty-three parts, drawn from `options.memory` once each and in this order: the slot table,
+- **What a make takes:** thirty-four parts, drawn from `options.memory` once each and in this order: the slot table,
   the command ring, the backlog, the way back, the program side's connections (the connections and a list head for
   each slot, two allocations), the audio side (its array of nodes, its connections, two allocations, the marks of the
   lifetime walk and the order's search, the render's order, the slots' states, their blocks, a quantum for each of the
   channels a node carries, decision 38, and its parameters: their timelines, the events and a list head for each
-  parameter, two allocations, the events' values and the parameters' states, then the buffers it holds and each
-  slot's playback), the render's output (its samples,
+  parameter, two allocations, the events' values, the parameters' states and the curves, then the buffers it holds and
+  each slot's playback), the render's output (its samples,
   the box that counts them), its suspends, the rows' source states, a byte each, the rows' buffers, a buffer source's
   each (an `Optional<AudioBuffer>`, seven pointers wide: 56 bytes on a 64-bit target, 28 on wasm32), the buffer each
   row's source plays, the rows' loop attributes, the buffers' table and their samples' holds (decision 44), the
   program side's copy of the
-  timelines (two allocations) and the parameters' current values, then the state. The way back, the source states, the
-  rows' buffers and the buffer each plays have `nodeCapacity` places, and the buffers' parts `bufferCapacity`; the array, the list heads, the marks, the order, the states, the blocks and the
+  timelines (two allocations) and the parameters' current values, then the state. The way back has two places a
+  row and one a buffer; the source states, the rows' buffers and the buffer each plays have `nodeCapacity` places, and
+  the buffers' parts and the curves `bufferCapacity`; the array, the list heads, the marks, the order, the states, the blocks and the
   parameters' parts have one more, the destination's slot. The blocks are the render's sample memory: 1 MiB at 1,024
-  rows in stereo, 16 MiB at 32 channels. An event takes 64 bytes across both sides, a point of 24 on each and its values'
-  16 on the audio side (256 KiB at the default 4,096), and the parameters 96 bytes a slot, two of 48 (96 KiB at 1,024
+  rows in stereo, 16 MiB at 32 channels. An event takes 72 bytes across both sides, a point of 24 on each and its values'
+  24 on the audio side (288 KiB at the default 4,096), and the parameters 96 bytes a slot, two of 48 (96 KiB at 1,024
   rows). The
   state is one `Shared`, made by `try new(allocator:)`, that holds the rest. All go back with the last hold, but the
   output's, which an `AudioBuffer` may still hold.
@@ -415,11 +416,13 @@ so a quantum is a call.
   slot that holds a node; a connection naming a node it does not hold at that generation, one it holds already, or one
   past its declared connections; and a release of a node it does not hold at that generation, or has released. No
   call can send one, so each would be the package's bug, and the count is how it is seen.
-- **The way back** is a `Ring` of `audio::graph::Event`: `Freed(node)`, and a source's `Ended(node)` (§ The render and
-  the first source). Each later kind arrives with what sends it (decision 9): an error, a block handed back. **It always
-  has room for a report:** its capacity is twice the node capacity, and a node reports its end at most once and its
-  freeing at most once before the program side reads the reports, since only that read lets its slot be taken again. A
-  refused command reports nothing, so it takes no report's room.
+- **The way back** is a `Ring` of `audio::graph::Event`: `Freed(node)`, a source's `Ended(node)` (§ The render and the
+  first source), and `CurveDone(buffer)`, a curve the audio side reads no more (§ Parameters; decision 51). Each later
+  kind arrives with what sends it (decision 9): an error, a block handed back. **It always has room for a report:** its
+  capacity is twice the node capacity and once the buffer capacity. A node reports its end at most once and its freeing
+  at most once, and a curve at most once, before the program side reads the reports, since only that read lets its slot,
+  or its buffer's place, be taken again. A refused command reports nothing, but a refused curve, which still gives its
+  place back.
 - **The program side's read,** `ContextState.poll()`, takes each report in the order the audio side made them, and a
   node freed gives its row back to the table at the next generation. Its public caller is `update()` (AUD-5). Until the
   read, the row stays held, so a context whose rows are all released refuses a make.
@@ -813,7 +816,7 @@ Audio's `AudioDestinationNode`, its `destination` attribute, and its rendering a
   row's source state. A source with no stop never ends.
 - **A started source can sound until it ends** (decision 4): released, it is kept and goes on sounding; once it ends,
   the walk is due and frees it. Released before its start, it is freed.
-- **The way back holds two reports a row,** twice `nodeCapacity`: a node reports its end at most once and its freeing at
+- **The way back holds two reports a row,** twice `nodeCapacity` (and one a buffer, § Parameters): a node reports its end at most once and its freeing at
   most once before the program reads them, and an update may render many quanta before it does.
 - **Tested** (`tests/src/constant_tests.kama`, the `constant` cases, 13 of them, each seen red against a stub first,
   or, for the last three, against the mutations they were written for):
@@ -879,18 +882,25 @@ RESEARCH.md § 12).
   - `setValueAtTime(value:, startTime:)`;
   - `linearRampToValueAtTime(value:, endTime:)` and `exponentialRampToValueAtTime(value:, endTime:)`;
   - `setTargetAtTime(target:, startTime:, timeConstant:)`, the time constant in seconds;
+  - `setValueCurveAtTime(values:, startTime:, duration:)`, the values a `ConstView<float32>`, the call `unsafe`, as
+    `copyToChannel` is;
   - `cancelScheduledValues(cancelTime:)` and `cancelAndHoldAtTime(cancelTime:)`.
 
-  `setValueCurveAtTime` comes with the buffer player and its sample memory (decision 43), and `automationRate` with the
-  synth (decision 41).
+  `automationRate` comes with the synth (decision 41).
 - **A time is Web Audio's float64 seconds,** made a frame by decision 3's rule (`frameAt`), and a time before
   `currentTime` is clamped to the current frame, as Web Audio's text says. The frame travels in the call's command.
 - **Its refusals change nothing,** in Web Audio's order:
+  - `InvalidState` for a curve of fewer than two values;
   - `Range`, Web Audio's `RangeError`, and its IDL's `TypeError` folded in: a time negative, not finite or past 2^51
-    frames; a value or a target not finite; an exponential ramp to 0; a time constant below 0 or not finite;
+    frames; a value or a target not finite; an exponential ramp to 0; a time constant below 0 or not finite; a curve's
+    value not finite, its duration not above 0 or not finite, or its end past 2^51 frames;
+  - `NotSupported` for an event, a `setValue` included, at a frame inside a curve's `[T, T + D)`, and for a curve with an
+    event strictly between its first frame and its end's. A cancel and a hold are not events;
   - `TooManyCommands` with the backlog full: a ramp that must send its start first needs room for two commands;
   - `TooManyEvents` with the context's pool of events full (decision 40): such a ramp needs room for two events, and a
-    hold that adds a set needs room for it once the events it cuts are counted out.
+    hold that adds a set needs room for it once the events it cuts are counted out. A curve needs three commands, two
+    events, a place among the context's buffers (`TooManyBuffers`) and a block of its memory (`OutOfMemory`), in that
+    order.
 
 ### The timeline and its value
 
@@ -912,9 +922,9 @@ RESEARCH.md § 12).
   and kept in the target once it leaves; with no event ever before it, the held value at the first frame it is
   computed for.
 - **`cancelScheduledValues` cuts every event at or after its frame,** a ramp running then included, and the events left
-  compute the value. **`cancelAndHoldAtTime`** follows Web Audio's steps without the curve's: with E1 the last event at
-  or before its frame and E2 the first after it, a ramp E2 is cut to end there at the value it has there; otherwise a
-  target E1 stops there, a set added at its value; then every event after the frame is cut.
+  compute the value. **`cancelAndHoldAtTime`** follows Web Audio's steps: with E1 the last event at or before its
+  frame and E2 the first after it, a curve E1 is cut to end there; otherwise a ramp E2 is cut to end there at the value it
+  has there; otherwise a target E1 stops there, a set added at its value; then every event after the frame is cut.
 - **Computed in float64 from int64 frames,** with std's `exp` and `pow`, and given to the node as float32. Under the
   program's `reproducible-float`, the same bits on every leg: a constant's offset through a set, an exponential ramp, a
   target, a hold and a linear ramp, under a gain's exponential ramp, 8,192 frames at 44.1 kHz, hashes the same natively
@@ -923,7 +933,7 @@ RESEARCH.md § 12).
   rule come with the first parameter that has a narrower range or an input.
 - **a-rate** (decision 41): a gain multiplies every channel of its input by its value at each frame, and a constant's
   output is its value at each frame it plays. A quantum the timeline does not change, with no event beginning inside
-  it, no ramp running through it and no target approaching, computes one value, as Chromium's
+  it, no ramp or curve running through it and no target approaching, computes one value, as Chromium's
   `HasSampleAccurateValues` does.
 - **A command that lands after its frame keeps it,** counted late (decision 32): its event is in effect at once, and
   from the quantum it lands in the render is what it would have been had it landed in time. Chromium moves a late
@@ -944,8 +954,38 @@ RESEARCH.md § 12).
   applied is still on its way until it lands, and lands before any call that uses the room it made.
 - **A freed node's events leave on both sides,** the audio side's when it frees the node, the program side's when the
   way back reports it, before the row can be taken again.
-- **Its cost:** an event takes 64 bytes, a point of 24 on each side and its values' 16 on the audio side; each node
+- **Its cost:** an event takes 72 bytes, a point of 24 on each side and its values' 24 on the audio side; each node
   slot's parameters 48, a list head and a state of 16 bytes on each side.
+
+### The curve
+
+`setValueCurveAtTime` is Web Audio's, on its editor's draft at `afa7542e` (decisions 43, 44 and 51).
+- **The values run over the duration:** of N values over the D frames from T, frame f is at `(N − 1) (f − T) / D` along
+  them, in float64, linear between the two it is between; then the last holds. T is the start's frame, and the end's frame
+  is the first at or after the start's time plus the duration. A start and a duration each made from a frame add as
+  frames do: 0.1 s and 0.2 s end on frame 14,400 of 48 kHz, though their float64 sum is past it. A curve that begins and
+  ends between the same two frames is a set of its last value.
+- **It is two events,** itself at T and its end at T + D, Web Audio's implicit `setValueAtTime`, so a ramp or a target
+  after it starts from its last value. An event already at T + D comes before its end; a set made there later, after it.
+  A curve may touch another, whichever was made first: its end goes before a curve that starts there.
+- **Inside it, the curve is what is heard,** whatever ends at its end's frame: a ramp made before it and ending there has
+  nothing left to ramp.
+- **`cancelScheduledValues` inside it, or at T, takes it out. At T + D it stays,** with its end, and whatever else is at
+  that frame or after goes.
+- **`cancelAndHoldAtTime` inside it stops it there,** its end moved to that frame with the value it has there, its
+  output before the hold unchanged; at T, a set of its first value takes its place. Its interval ends at the hold.
+- **Its values are copied at the call** into a block of the context's memory, held in the context's table of buffers
+  like a source's (§ The buffer player): an `Install` sends it, and it takes one of `bufferCapacity` places. **The audio
+  side reports `CurveDone` when the curve's event leaves,** at the end of that quantum, however it left: past, cancelled,
+  held at T, its node freed, or its command refused. `update()` reads it and frees the block; the place is free once the
+  next flush has sent its `Forget`. The program side's own drop of the event frees nothing, since its cancel may still be
+  on its way.
+- **The commands it adds:** `CurveEnd(node, frame, value, param)`, then `Curve(node, frame, buffer, param)`, as text
+  `curve end 0:1 param 0 at 0.5 at 384` and `curve 0:1 param 0 on buffer 0:1 at 128`. The end goes first, so the
+  curve's duration is the frames up to it, and a command stays 40 bytes. A curve landing past its end is done at once.
+- **Tested** (`tests/src/curve_tests.kama`, 33 `param-automation` cases, each seen red against a stub first), and held
+  by the golden `param-automation`: every automation method on one offset over two seconds, its hash `cff67a47…96a87`
+  on every leg, within 2e-15 of a float64 reference's power (-147 dB; it measured -150.0).
 
 ### The commands
 
@@ -976,7 +1016,7 @@ index the node does not have.
   - a freed node's events come back, one at frame 0 too;
   - a node the render does not run passes its events all the same;
   - each call sends its frame, a ramp with nothing before it its anchor first;
-  - an event takes 64 bytes, and a node row 1,485 in stereo on a 64-bit target and 1,457 on wasm32 (1,277 on every
+  - an event takes 72 bytes (64 until the curve), and a node row 1,485 in stereo on a 64-bit target and 1,457 on wasm32 (1,277 on every
     leg until the buffer player's second parameter, the rows' buffers, playback and loops, the buffer the first part a
     row whose size follows the pointer's).
 - **`tests/src/automation_tests.kama`, the `param-automation` cases,** 11 of them, each seen red against a stub first,
@@ -998,7 +1038,8 @@ index the node does not have.
   - the two sides' counts agree after every update through 28 calls of every kind, and nothing is refused;
   - three `setValue`s at one frame with two events declared take one place, and land together.
 
-  The `nodes` cases cover the twenty-five parts (thirty-three since the buffer player's buffers and loops) and
+  The `nodes` cases cover the twenty-five parts (thirty-three since the buffer player's buffers and loops, thirty-four
+  since the curve) and
   `eventCapacity`'s range.
 
 ## The buffer player
@@ -1117,7 +1158,7 @@ Web Audio's § AudioBufferSourceNode).
     handle is dropped; once both have ended, both sides let it go and the samples are freed;
   - a start sends `install`, `cue` and `start`, a second source of the buffer no install, and a set after a start
     `attach`;
-  - the options declare 1,024 buffers, none is `NotSupported`, and each takes 128 bytes on a 64-bit target, 104 on
+  - the options declare 1,024 buffers, none is `NotSupported`, and each takes 184 bytes on a 64-bit target, 160 on
     wasm32;
   - a write into a buffer a source plays goes to a copy: the source plays the ramp it took, every handle reads the
     write, a later source plays it, and the old block is freed once the source is done; with no room for the copy the

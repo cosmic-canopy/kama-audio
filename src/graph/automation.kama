@@ -17,24 +17,43 @@
 // - **A target's start is the value before it,** computed from the event before it while that event is in the timeline,
 //   and kept in the target once it is not: when the rule drops the event before it (decision 42), or, with none ever,
 //   at the first frame it is computed for, from the held value then.
+// - **A curve's values are read in place,** from the block the program side drew at the call and keeps until the audio
+//   side reports that the curve's event has left (decision 51): Web Audio's line between its values, at frame f of its D
+//   frames from T, `(N − 1) (f − T) / D` along its N. Whatever kind of event is at its end's frame, inside it the curve is
+//   what is heard.
+// - **However a curve's event leaves,** past, cut or its node freed, its buffer goes on a list the engine reports at the
+//   end of the quantum, after the last frame that could read it. The list is threaded through the curves' own records,
+//   one for each buffer a context declares, so it always has room.
 // - **Values are computed in float64 from int64 frames,** with std's `exp` and `pow` (musl's under the program's
 //   `reproducible-float`, decision 14), and given to the node as float32. Both parameters so far are unbounded and have
 //   no input, so nothing can leave their range or be NaN; the clamp to `[minValue, maxValue]` and the NaN rule come with
 //   the first parameter with a narrower range or an input.
 // - **A quantum the timeline does not change computes one value** (decision 41), as Chromium's `HasSampleAccurateValues`.
 
-import { audio::AudioMemory, audio::rt::CapacityError, audio::store::Slots, std::math::exp, std::math::pow, Timelines,
-         NO_EVENT, PARAMETERS, SET_VALUE, LINEAR_RAMP, EXPONENTIAL_RAMP, SET_TARGET, isRamp, NodeKind };
+import { audio::AudioMemory, audio::rt::CapacityError, audio::rt::slotOf, audio::store::Slots, std::math::exp,
+         std::math::pow, Timelines, NO_EVENT, PARAMETERS, SET_VALUE, LINEAR_RAMP, EXPONENTIAL_RAMP, SET_TARGET, CURVE,
+         CURVE_END, isRamp, NodeKind };
 
 export { Automation, Cursor };
 
-// What an event carries beyond its frame and kind: a set's or a ramp's value, a target's value and time constant (in
-// seconds), and a target's start once kept.
+// What an event carries beyond its frame and kind: a set's, a ramp's or a curve's end's value, a target's value and time
+// constant (in seconds), a target's start once kept, and a curve's buffer.
 type value Shape {
     public float32 value = 0;
     public float32 constant = 0;
     public float32 start = 0;
     public bool known = false;
+    public int64 buffer = 0;
+}
+
+// A curve, at its buffer's slot: its values, how many, the frames they run over, and its buffer's id; and, on the list
+// of the curves that have left, the slot after it.
+type value Curve {
+    public UnsafeConstPtr<float32> values = null;
+    public int64 count = 0;
+    public int64 frames = 0;
+    public int64 buffer = 0;
+    public int64 next = -1;
 }
 
 // A parameter's state: its held value, and the value at the first frame of the last quantum rendered and that frame,
@@ -63,18 +82,25 @@ type resource Automation {
     Timelines lists;
     Slots<Shape, AudioMemory> shapes;   // by event, beside the lists' own
     Slots<Param, AudioMemory> params;   // by parameter
+    Slots<Curve, AudioMemory> curves;   // by buffer slot
+    int64 leftHead = -1;                // the first of the curves that have left and are not reported, by slot, or -1
     float64 rate = 48000;
 
-    private ctor adopt(Timelines lists, Slots<Shape, AudioMemory> shapes, Slots<Param, AudioMemory> params, float32 rate) {
+    private ctor adopt(Timelines lists, Slots<Shape, AudioMemory> shapes, Slots<Param, AudioMemory> params,
+                       Slots<Curve, AudioMemory> curves, float32 rate) {
         this.lists = give lists;
         this.shapes = give shapes;
         this.params = give params;
+        this.curves = give curves;
+        this.leftHead = -1;
         this.rate = cast<float64>(rate);
     }
 
-    // The parameters of `slots` node slots and `events` events, drawn from `memory`: the timelines (two parts), the
-    // events' values, then the parameters' states. `OutOfMemory` when a part has no room, and those before it go back.
-    public ctor Result<Automation, CapacityError> withCapacity(AudioMemory memory, isize slots, isize events, float32 sampleRate) {
+    // The parameters of `slots` node slots, `events` events and `buffers` curves, drawn from `memory`: the timelines (two
+    // parts), the events' values, the parameters' states, then the curves. `OutOfMemory` when a part has no room, and
+    // those before it go back.
+    public ctor Result<Automation, CapacityError> withCapacity(AudioMemory memory, isize slots, isize events, isize buffers,
+                                                               float32 sampleRate) {
         isize parameters = slots * cast<isize>(PARAMETERS);
         Result<Timelines, CapacityError> t = Timelines.withCapacity(memory: memory, parameters: parameters, events: events);
         Timelines lists = match (give t) {
@@ -91,7 +117,13 @@ type resource Automation {
             case Ok(value: x): give x;
             case Err(error: err): { return Result::Err(error: err); }
         };
-        return Result::Ok(value: Automation.adopt(lists: give lists, shapes: give shapes, params: give params, rate: sampleRate));
+        Result<Slots<Curve, AudioMemory>, CapacityError> c = Slots::<Curve, AudioMemory>.take(allocator: memory, capacity: buffers);
+        Slots<Curve, AudioMemory> curves = match (give c) {
+            case Ok(value: x): give x;
+            case Err(error: err): { return Result::Err(error: err); }
+        };
+        return Result::Ok(value: Automation.adopt(lists: give lists, shapes: give shapes, params: give params,
+                                                  curves: give curves, rate: sampleRate));
     }
 
     // The parameter `index` of the node in `slot`.
@@ -112,7 +144,9 @@ type resource Automation {
     @noheap public fn void clear(int64 slot) {
         int64 i = 0;
         while (i < PARAMETERS) {
-            isize gone = this.lists.clear(parameter: this.parameterOf(slot: slot, index: i));
+            int64 p = this.parameterOf(slot: slot, index: i);
+            this.leaveFrom(at: this.lists.first(parameter: p));
+            isize gone = this.lists.clear(parameter: p);
             i = i + 1;
         }
     }
@@ -128,7 +162,44 @@ type resource Automation {
 
     // ---- the calls, as each command applies them ----------------------------------------------------------------------
 
-    // A set, a ramp or a target of `kind` at `frame`: `value`, and a target's `constant`. False with no room.
+    // A curve at `frame` over the `count` values of `buffer`, up to its end, which is there already: false with no room,
+    // and the curve has left. One whose end the rule has dropped is past, and has left too.
+    @noheap public unsafe fn bool addCurve(int64 parameter, int64 frame, int64 buffer, UnsafeConstPtr<float32> values, int64 count) {
+        int64 slot = slotOf(id: buffer);
+        this.curves[slot].values = values;
+        this.curves[slot].count = count;
+        this.curves[slot].buffer = buffer;
+        int64 end = this.lists.endAfter(parameter: parameter, frame: frame);
+        if (end == NO_EVENT) {
+            this.leave(slot: slot);
+            return true;
+        }
+        this.curves[slot].frames = this.lists.frameOf(at: end) - frame;
+        if (!this.add(parameter: parameter, frame: frame, kind: CURVE, value: values[0], constant: 0)) {
+            this.leave(slot: slot);
+            return false;
+        }
+        int64 at = this.lists.lastAtOrBefore(parameter: parameter, frame: frame);
+        this.shapes[at].buffer = buffer;
+        return true;
+    }
+
+    // A curve refused before it reached a timeline has left.
+    @noheap public unsafe fn void refuse(int64 buffer) {
+        this.curves[slotOf(id: buffer)].buffer = buffer;
+        this.leave(slot: slotOf(id: buffer));
+    }
+
+    // The next curve that has left and is not reported, its buffer's id, or 0 when every one is.
+    @noheap public fn int64 nextLeft() {
+        if (this.leftHead < 0) { return 0; }
+        int64 slot = this.leftHead;
+        this.leftHead = this.curves[slot].next;
+        return this.curves[slot].buffer;
+    }
+
+    // A set, a ramp, a target or a curve's end of `kind` at `frame`: `value`, and a target's `constant`. False with no
+    // room.
     @noheap public fn bool add(int64 parameter, int64 frame, uint8 kind, float32 value, float32 constant) {
         int64 e = this.lists.add(parameter: parameter, frame: frame, kind: kind);
         if (e == NO_EVENT) { return false; }
@@ -136,6 +207,7 @@ type resource Automation {
         this.shapes[e].constant = constant;
         this.shapes[e].start = 0;
         this.shapes[e].known = false;
+        this.shapes[e].buffer = 0;
         return true;
     }
 
@@ -145,22 +217,36 @@ type resource Automation {
         return this.add(parameter: parameter, frame: frame, kind: SET_VALUE, value: cast<float32>(v), constant: 0);
     }
 
-    // Web Audio's cancelScheduledValues: every event at or after `frame` cut.
-    @noheap public fn void cancelFrom(int64 parameter, int64 frame) { isize gone = this.lists.removeFrom(parameter: parameter, frame: frame); }
+    // Web Audio's cancelScheduledValues: every event at or after `frame` cut, and a curve it is inside.
+    @noheap public fn void cancelFrom(int64 parameter, int64 frame) {
+        this.leaveFrom(at: this.lists.firstCancelled(parameter: parameter, frame: frame));
+        isize gone = this.lists.removeFrom(parameter: parameter, frame: frame);
+    }
 
-    // Web Audio's cancelAndHoldAtTime: with E1 the last event at or before `frame` and E2 the first after it, a ramp E2
-    // ends at `frame` at the value it has there; otherwise a target E1 stops there, a set added at its value; then every
-    // event after `frame` is cut. False when the set had no room.
+    // Web Audio's cancelAndHoldAtTime: with E1 the last event at or before `frame` and E2 the first after it, a curve E1
+    // stops there, its end moved to `frame` with the value it has there, or, at its first frame, a set in its place;
+    // otherwise a ramp E2 ends at `frame` at the value it has there; otherwise a target E1 stops there, a set added at its
+    // value; then every event after `frame` is cut. False when the set had no room.
     @noheap public fn bool hold(int64 parameter, int64 frame) {
         int64 e1 = this.lists.lastAtOrBefore(parameter: parameter, frame: frame);
         int64 e2 = e1 == NO_EVENT ? this.lists.first(parameter: parameter) : this.lists.nextOf(at: e1);
         float64 v = this.valueAt(parameter: parameter, frame: frame);
+        if (e1 != NO_EVENT && this.lists.kindOf(at: e1) == CURVE) {
+            bool whole = this.lists.frameOf(at: e1) == frame;
+            this.leaveFrom(at: whole ? e1 : e2);
+            isize cut = whole ? this.lists.removeStarting(parameter: parameter, at: e1)
+                              : this.lists.removeAfter(parameter: parameter, frame: frame);
+            return this.add(parameter: parameter, frame: frame, kind: whole ? SET_VALUE : CURVE_END,
+                            value: cast<float32>(v), constant: 0);
+        }
         if (e2 != NO_EVENT && isRamp(kind: this.lists.kindOf(at: e2))) {
             this.lists.moveTo(at: e2, frame: frame);
             this.shapes[e2].value = cast<float32>(v);
+            this.leaveFrom(at: this.lists.firstAfter(parameter: parameter, frame: frame));
             isize gone = this.lists.removeAfter(parameter: parameter, frame: frame);
             return true;
         }
+        this.leaveFrom(at: e2);
         isize gone = this.lists.removeAfter(parameter: parameter, frame: frame);
         if (e1 != NO_EVENT && this.lists.kindOf(at: e1) == SET_TARGET) {
             return this.add(parameter: parameter, frame: frame, kind: SET_VALUE, value: cast<float32>(v), constant: 0);
@@ -192,6 +278,9 @@ type resource Automation {
     // The value at `frame`, `c` having been moved on to it.
     @noheap public const fn float64 valueOf(const ref Cursor c, int64 parameter, int64 frame) {
         int64 e = c.next;
+        if (c.prev != NO_EVENT && this.lists.kindOf(at: c.prev) == CURVE) {
+            return this.curveAt(at: c.prev, frame: frame);
+        }
         if (e != NO_EVENT && isRamp(kind: this.lists.kindOf(at: e))) {
             if (c.prev == NO_EVENT) { return cast<float64>(this.params[parameter].held); }
             float64 t0 = cast<float64>(this.lists.frameOf(at: c.prev));
@@ -214,13 +303,15 @@ type resource Automation {
     }
 
     // Whether the value holds through the QUANTUM frames from `frame`, `c` moved on to it: no event begins inside them,
-    // no ramp runs through them, and no target is approaching.
+    // no ramp or curve runs through them, and no target is approaching.
     @noheap public const fn bool steady(const ref Cursor c, int64 frame, int64 frames) {
         if (c.next != NO_EVENT) {
             if (this.lists.frameOf(at: c.next) < frame + frames) { return false; }
             if (isRamp(kind: this.lists.kindOf(at: c.next))) { return false; }
         }
-        return c.prev == NO_EVENT || this.lists.kindOf(at: c.prev) != SET_TARGET || this.shapes[c.prev].constant == 0;
+        if (c.prev == NO_EVENT) { return true; }
+        uint8 kind = this.lists.kindOf(at: c.prev);
+        return kind != CURVE && (kind != SET_TARGET || this.shapes[c.prev].constant == 0);
     }
 
     // The end of a quantum of `frames` frames from `clock`: the value at its first frame kept as `[[current value]]`,
@@ -248,15 +339,47 @@ type resource Automation {
                 this.shapes[after].start = cast<float32>(this.endOf(at: h, start: hStart, frame: this.lists.frameOf(at: after)));
                 this.shapes[after].known = true;
             }
+            if (this.lists.kindOf(at: h) == CURVE) { this.leave(slot: slotOf(id: this.shapes[h].buffer)); }
             bool removed = this.lists.removeFirst(parameter: parameter);
         }
     }
 
     // ---- inside -------------------------------------------------------------------------------------------------------
 
-    // The value event `at` gives at `frame`, at or after its own: a set's value, a ramp's end, or a target's approach from
-    // `start`.
+    // Puts the curve at buffer slot `slot` on the list of those that have left.
+    @noheap fn void leave(int64 slot) {
+        this.curves[slot].next = this.leftHead;
+        this.leftHead = slot;
+    }
+
+    // Puts every curve from event `at` to the end of its timeline on that list, about to be cut.
+    @noheap fn void leaveFrom(int64 at) {
+        int64 e = at;
+        while (e != NO_EVENT) {
+            if (this.lists.kindOf(at: e) == CURVE) { this.leave(slot: slotOf(id: this.shapes[e].buffer)); }
+            e = this.lists.nextOf(at: e);
+        }
+    }
+
+    // Curve `at`'s value at `frame`, at or after its first: between the values `(N − 1) (frame − T) / D` is between, and
+    // the last from its end on, where that could also round to.
+    @noheap const fn float64 curveAt(int64 at, int64 frame) {
+        int64 slot = slotOf(id: this.shapes[at].buffer);
+        Curve c = this.curves[slot];
+        float64 along = cast<float64>(c.count - 1) * (cast<float64>(frame - this.lists.frameOf(at: at)) / cast<float64>(c.frames));
+        int64 k = cast<int64>(along);
+        if (k >= c.count - 1) { return this.valueIn(c: c, index: c.count - 1); }
+        float64 here = this.valueIn(c: c, index: k);
+        return here + (this.valueIn(c: c, index: k + 1) - here) * (along - cast<float64>(k));
+    }
+
+    // A curve's value `index`, read in place: the program side keeps the block until the curve is reported as left.
+    @noheap unsafe const fn float64 valueIn(Curve c, int64 index) { return cast<float64>(c.values[cast<isize>(index)]); }
+
+    // The value event `at` gives at `frame`, at or after its own: a set's value, a ramp's or a curve's end, a curve's, or a
+    // target's approach from `start`.
     @noheap const fn float64 endOf(int64 at, float64 start, int64 frame) {
+        if (this.lists.kindOf(at: at) == CURVE) { return this.curveAt(at: at, frame: frame); }
         float64 v = cast<float64>(this.shapes[at].value);
         if (this.lists.kindOf(at: at) != SET_TARGET || this.shapes[at].constant == 0) { return v; }
         float64 elapsed = cast<float64>(frame - this.lists.frameOf(at: at));

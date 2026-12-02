@@ -5,6 +5,11 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- `AudioParam.setValueCurveAtTime(values:, startTime:, duration:)`, Web Audio's (decisions 43, 44 and 51): its values
+  copied at the call into a block of the context's memory, which the audio side reports it is done with, so `update()`
+  gives it back. A curve takes one of the context's `bufferCapacity` places, now 184 bytes each (160 on wasm32), and an
+  automation event 72 bytes, where they were 128 (104) and 64; a context draws thirty-four parts. An event inside a
+  curve, and a curve over an event, is `NotSupported` (2026-12-02).
 - An `AudioBufferSourceNode` whose buffer has more channels than a node carries plays it down-mixed to them by the
   speaker rules (decision 38), where it played the first ones, and the audio side counts each quantum it does
   (2026-11-27).

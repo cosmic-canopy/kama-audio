@@ -27,7 +27,9 @@ It is the audio half of kyoten's rule that each engine module is built on a gene
 (2026-11-15): areas 1 to 5 are decided (§ Decided, 1 to 30), and so are the first slice's module cut (31) and its
 command protocol's timing (32 and 33), its slots (34 and 35), the program's memory (36), the offline render (37),
 where a node's samples live (38), the first source (39), `AudioParam`'s timeline (40 to 43), a buffer's samples
-(44 and 45), the buffer player's reader and the loop seam's test (46 and 47), and how a buffer is written (48),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be. This repository's documents, each to one purpose:
+(44 and 45), the buffer player's reader and the loop seam's test (46 and 47), how a buffer is written (48), and the
+loop's edges (49 and 50),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be. This repository's
+documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
 - [ROADMAP.md](ROADMAP.md) is the order, by example (decision 28), and [ROADMAP_DETAIL.md](ROADMAP_DETAIL.md) its
@@ -679,12 +681,12 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
     (SPEC.md § Proved by mutation, the buffer player); on 2026-11-27, step 2's open ends (the loop's edges) and stereo
     buffers (the speaker rules and the capacity's down-mix). **Next is the golden harness, step 3.** What is left, in
     order:
-    0. **The start:** pull kyoten, fast-forward `../kama-window`, and run both gates on the pin; read kama's log since
-       it (0.9.1028 to 0.9.1033 were read by 2026-11-27, kama's origin at `e96bccd3`, and need no bump for audio: a
-       dependency's syntax error said once, a package's C including its own `<name>.kama.h`, iOS apps, an unreached
-       dependency adding nothing to the C command line, `query --search --deps`, and KR-449 and KR-450, which fix
-       kyoten's KY-69 and KY-70, for the Windows box to retire when the pin moves). Both gates were green on the pin on
-       2026-11-27: this package's 238 cases on every leg in 27 s, and kyoten's in 8 min 19 s; 273 by the session's end.
+    0. **The start:** pull kyoten, fast-forward `../kama-window` and `../kama-graphics`, and run both gates on the pin;
+       read kama's log since `9292b957` (0.9.1043, kama's origin at 2026-12-02). 0.9.1034 to 0.9.1043 were read then and
+       need no bump for audio: analysis made faster (KR-448, KR-451), an `else if` ladder of 10,000 arms, iOS's app
+       loop, extensions and file watcher, and the Windows build repaired.
+       **Both gates were green on 2026-12-02 on the pin, rebuilt that day** (below): this package's 273 cases on every
+       leg in 33 s, and kyoten's in 10 min 55 s.
     1. **Step 2's open ends: built on 2026-11-27** (decisions 49 and 50, and the backward edges settled).
     2. **Stereo buffers: built on 2026-11-27:**
        - the cases for the seven mutations of the render that only a node of more than one channel besides the
@@ -693,7 +695,9 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
        - the speakers' rules, up and down: **done on 2026-11-27,** and the in-place mix-up's defect with them (a
          surround nothing goes to was 0 times its stale block, NaN where it was never written or infinite);
        - decision 38's down-mix at the capacity, with its count: **done on 2026-11-27.**
-    3. **The golden harness, on `@kama/graphics`' pattern** (decision 27), each part settled and reported:
+    3. **The golden harness, on `@kama/graphics`' pattern** (decision 27), each part settled and reported. Its pattern
+       moved on 2026-11-20 (kama-graphics `60786ed`, `5aef69c`): the comparison is `@kama/imagediff`'s, which this
+       package does not need, and `tools/goldens-agree.sh` is where the legs are held to agree:
        - a golden is the render's hash, kept in `tests/goldens/<test>.hash`, read through `std::asset`
          (`"assets": "goldens"` in `tests/kama.json`, the folder left out of the publish); first a probe that the wasm
          legs read it under node, which kyoten's gate does only when node runs from the build's folder;
@@ -732,17 +736,17 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
 
   The synth's oscillators (`synth.kama`) need band-limiting first, since Web Audio's must not alias. Taken code is held
   to this package's rules like any other: test-first, proved by mutation.
-- **The pin is 0.9.1027 (`25d97c29`) on both machines.**
-  - The Windows box bumped kyoten's `.kama-version` through 0.9.1018 and 0.9.1026 to it on 2026-11-22, at the owner's
-    word. The Mac rebuilt it from a clean clone on 2026-11-24, keeping 0.9.978 (`5e542c55`, the pin from 2026-11-18)
-    in kyoten's `.scratch/kama-pin-0.9.978`, 0.9.1026 in `.scratch/kama-pin-0.9.1026`, 0.9.966 and 0.9.981 beside
-    them, and P5 to P9's 0.9.945 in `.scratch/kama-pin-0.9.945`.
-  - This package's gate is green on it with no change, 179 cases on every leg, as it was on 0.9.1026. kyoten's
-    `tools/test.sh` is green on it on the Mac, last on 2026-11-27 over the Windows box's input work (8 min 19 s): the
-    engine's 961 cases natively and on wasm, each debug and release, the frame guard, the tool's 287, `kyoten check`,
-    fps native and on wasm, and vr checked.
+- **The pin is 0.9.1033 (`03c39cb2`) on both machines.**
+  - The Windows box bumped kyoten's `.kama-version` to it on 2026-11-26, at the owner's word ("yes you can bump"), and
+    retired KY-69 and KY-70 with it. The Mac rebuilt it from a clean clone on 2026-12-02, keeping 0.9.1027 (`25d97c29`,
+    the pin from 2026-11-22) in kyoten's `.scratch/kama-pin-0.9.1027`, beside 0.9.1026, 0.9.981, 0.9.978, 0.9.966 and
+    P5 to P9's 0.9.945.
+  - This package's gate is green on it with no change, 273 cases on every leg, as it was on 0.9.1027. kyoten's
+    `tools/test.sh` is green on it on the Mac (2026-12-02, 10 min 55 s), with Windows's
+    counts: the engine's 1061 cases natively and on wasm, each debug and release, the frame guard, the tool's 321,
+    `kyoten check`, fps natively and on wasm, and vr checked.
     Its native legs need Homebrew's `CPATH` and `LIBRARY_PATH`, where the engine's tests compile `@kama/window`'s C;
-    `.scratch/env.sh` now sets both.
+    `.scratch/env.sh` sets both.
   - **`try new` covers a `Shared`'s whole box since 0.9.973 (KR-399), and leaks nothing it was given since 0.9.971
     (KR-402).** So KAUD-8 is retired, and the context's state is one `Shared` made by `try new(allocator:)`
     (`.scratch/aud2-trynew/`: `None` at every budget below 224 bytes, 0 bytes left out each time).

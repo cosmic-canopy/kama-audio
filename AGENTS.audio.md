@@ -251,11 +251,11 @@ This repository's documents, each to one purpose:
 
   - on 2026-12-02, **`setValueCurveAtTime`** (decisions 43, 44 and 51; SPEC.md § The curve), step 5: the call, its overlap
     rule, the curve in the timelines and the automation, its branch of `cancelAndHoldAtTime`, its values in the context's
-    buffer table, and the way back's `CurveDone`. 33 `param-automation` cases (`tests/src/curve_tests.kama`), each seen
+    buffer table, and the way back's `CurveDone`. 36 `param-automation` cases (`tests/src/curve_tests.kama`), each seen
     red against a stub first, and the golden `param-automation`, its hash `cff67a47…96a87`, the same on every leg. The
     `nodes` cases re-counted to thirty-four parts, an event to 72 bytes and a buffer's place to 184 (160 on wasm32).
 
-  322 cases, green on every leg: native debug and release, wasm debug and release.
+  325 cases, green on every leg: native debug and release, wasm debug and release.
 - **Settled while building the curve, reported to the owner to object to** (within decisions 43, 44 and 51, on Web
   Audio's text at `afa7542e`, then Chromium `4168f4bc` and Firefox `f422736c`, read on 2026-12-02):
   - **a cancel at exactly a curve's end keeps it,** as Chromium and Firefox do, though the text's range is closed,

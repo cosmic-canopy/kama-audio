@@ -9,7 +9,7 @@
 // - Its values take a place in the context's table of buffers, from the program's memory, until the audio side reports
 //   that its event has left, however it left: past, cancelled, held, its node freed, its command refused (decision 51).
 
-import { Tally, golden, bufferSourceIn, bufferOf, stepsOn, readyOf, countedIn, flushSends, expectSent, expectNothingSent,
+import { Tally, golden, named, bufferSourceIn, bufferOf, countedIn, flushSends, expectSent, expectNothingSent,
          buffersHeldIn, audioBuffersIn, eventsHeldIn, audioEventsIn, refusedIn, lateIn, forgeIn, gainIn, takes, refuses,
          rendered, holds, timeOf, playing, sampleAt, near, finished, audio::OfflineAudioContext,
          audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer, audio::AudioBufferSourceNode,
@@ -283,7 +283,7 @@ unsafe fn string betweenFrames(ref OfflineAudioContext context, ref AudioParam p
 }
 
 // A start and a duration each made from a frame end on the frame they add to, where their times' sum is past it: 0.1 s
-// and 0.2 s, whose sum is the float64 after 0.3.
+// and 0.2 s, whose sum is the float64 after 0.3; and 51 frames at frame 51.
 unsafe fn string endsOnItsFrame() {
     Optional<OfflineAudioContext> got = curveContext(length: 14500, perUpdate: 14500, events: 16, ring: 64, backlog: 64, buffers: 8,
                                                      memory: AudioMemory.global());
@@ -292,12 +292,17 @@ unsafe fn string endsOnItsFrame() {
     ConstantSourceNode c = match (give rc) { case Some(value: n): give n; case None: { return "the constant was refused"; } };
     AudioParam p = c.offset();
     DynamicArray<float32> v = two(a: 0, b: 9600);
-    string why = takes(r: curveFor(p: p, values: v, start: 0.1, duration: 0.2), what: "a curve of 0.2 s at 0.1 s");
+    // Frame 51, whose time multiplied back by the rate is past it.
+    DynamicArray<float32> fifths = two(a: 3, b: 8);
+    string why = takes(r: curve(p: p, values: fifths, from: 51, frames: 51), what: "a curve of 51 frames at frame 51");
+    if (why.isEmpty()) { why = takes(r: curveFor(p: p, values: v, start: 0.1, duration: 0.2), what: "a curve of 0.2 s at 0.1 s"); }
     if (why.isEmpty()) { why = takes(r: p.setValueAtTime(value: 3, startTime: 0.3), what: "a set at 0.3 s, its end"); }
     if (!why.isEmpty()) { return why; }
     Optional<AudioBuffer> rb = rendered(context: context);
     AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
-    why = line(b: b, from: 4800, to: 14400, first: 0, by: 1);
+    why = holds(b: b, channel: 0, from: 102, to: 4800, want: 8);
+    if (why.isEmpty()) { why = line(b: b, from: 51, to: 102, first: 3, by: 0.09803921568627451); }
+    if (why.isEmpty()) { why = line(b: b, from: 4800, to: 14400, first: 0, by: 1); }
     if (why.isEmpty()) { why = holds(b: b, channel: 0, from: 14400, to: 14500, want: 3); }
     return why;
 }
@@ -560,12 +565,43 @@ unsafe fn string cancelledAtItsEnd(ref OfflineAudioContext context, ref AudioPar
     isize events = eventsHeldIn(context: context);
     if (why.isEmpty() && events != 2) { why = "a cancel at a curve's end left ${events} events where its 2 were due"; }
     if (why.isEmpty()) { why = takes(r: p.linearRampToValueAtTime(value: 3, endTime: timeOf(frame: 640)), what: "a ramp to 3 at 640"); }
+    // The pool of 16 holds 3, so it takes 13 more, every event a cancel took out back in it.
+    int32 k = 0;
+    while (why.isEmpty() && k < 13) {
+        why = takes(r: p.setValueAtTime(value: 3, startTime: timeOf(frame: 700)), what: "a set in a place the cancel gave back");
+        k = k + 1;
+    }
+    if (why.isEmpty()) { why = refuses(r: p.setValueAtTime(value: 3, startTime: timeOf(frame: 700)), want: "TooManyEvents", what: "a set past the pool"); }
     if (!why.isEmpty()) { return why; }
     Optional<AudioBuffer> rb = rendered(context: context);
     AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
     why = line(b: b, from: 128, to: 384, first: 0, by: 0.00390625);
     if (why.isEmpty()) { why = line(b: b, from: 384, to: 640, first: 1, by: 0.0078125); }
     if (why.isEmpty()) { why = holds(b: b, channel: 0, from: 640, to: 1024, want: 3); }
+    if (why.isEmpty()) { why = settled(context: context, events: 1, buffers: 1, moment: "after the render"); }
+    return why;
+}
+
+// A cancel at the frame a hold stopped a curve at keeps the curve up to there, and its value after; a hold, then a cancel
+// inside what is left, takes it out.
+unsafe fn string cancelledAtItsHold(ref OfflineAudioContext context, ref AudioParam p) {
+    DynamicArray<float32> v = two(a: 0, b: 1);
+    string why = takes(r: curve(p: p, values: v, from: 128, frames: 256), what: "a curve");
+    if (why.isEmpty()) { why = takes(r: p.cancelAndHoldAtTime(cancelTime: timeOf(frame: 192)), what: "a hold inside it"); }
+    if (why.isEmpty()) { why = takes(r: p.setValueAtTime(value: 9, startTime: timeOf(frame: 192)), what: "9 at the hold"); }
+    if (why.isEmpty()) { why = takes(r: p.cancelScheduledValues(cancelTime: timeOf(frame: 192)), what: "a cancel at the hold"); }
+    isize events = eventsHeldIn(context: context);
+    if (why.isEmpty() && events != 2) { why = "a cancel at a hold left ${events} events where the curve's 2 were due"; }
+    if (why.isEmpty()) { why = takes(r: curve(p: p, values: v, from: 400, frames: 256), what: "a second curve"); }
+    if (why.isEmpty()) { why = takes(r: p.cancelAndHoldAtTime(cancelTime: timeOf(frame: 500)), what: "a hold inside it"); }
+    if (why.isEmpty()) { why = takes(r: p.cancelScheduledValues(cancelTime: timeOf(frame: 450)), what: "a cancel inside what is left"); }
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> rb = rendered(context: context);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = line(b: b, from: 128, to: 192, first: 0, by: 0.00390625);
+    if (why.isEmpty()) { why = holds(b: b, channel: 0, from: 192, to: 1024, want: 0.25); }
+    context.update();   // the places' forgetting, due at the next flush
+    if (why.isEmpty()) { why = settled(context: context, events: 1, buffers: 0, moment: "after the render"); }
     return why;
 }
 
@@ -719,6 +755,25 @@ unsafe fn string heldGivesBack(ref OfflineAudioContext context, ref AudioParam p
     return why;
 }
 
+// A hold that cuts a later curve gives it back: one in a ramp's middle, and one after a set.
+unsafe fn string heldBefore(ref OfflineAudioContext context, ref AudioParam p, UnsafePtr<int64> c) {
+    int64 blocks = c[0];
+    DynamicArray<float32> v = two(a: 0, b: 1);
+    string why = takes(r: p.setValueAtTime(value: 0, startTime: 0.0), what: "0 at frame 0");
+    if (why.isEmpty()) { why = takes(r: p.linearRampToValueAtTime(value: 1, endTime: timeOf(frame: 400)), what: "a ramp"); }
+    if (why.isEmpty()) { why = takes(r: curve(p: p, values: v, from: 600, frames: 100), what: "a curve"); }
+    if (why.isEmpty()) { why = takes(r: p.cancelAndHoldAtTime(cancelTime: timeOf(frame: 200)), what: "a hold in the ramp"); }
+    context.update();
+    int64 after = c[0];
+    if (why.isEmpty() && after != blocks) { why = "a hold in a ramp landed, ${after} blocks were out where ${blocks} were due"; }
+    if (why.isEmpty()) { why = takes(r: curve(p: p, values: v, from: 600, frames: 100), what: "a second curve"); }
+    if (why.isEmpty()) { why = takes(r: p.cancelAndHoldAtTime(cancelTime: timeOf(frame: 400)), what: "a hold after a ramp's end"); }
+    context.update();
+    after = c[0];
+    if (why.isEmpty() && after != blocks) { why = "a hold after an event landed, ${after} blocks were out where ${blocks} were due"; }
+    return why;
+}
+
 // A node freed in the middle of a curve gives its block back.
 unsafe fn string freedMidway(ref OfflineAudioContext context, ref AudioParam p, UnsafePtr<int64> c) {
     int64 blocks = c[0];
@@ -781,6 +836,20 @@ unsafe fn string onePlace(ref OfflineAudioContext context, ref AudioParam p, Uns
     context.update();
     if (why.isEmpty()) { why = settled(context: context, events: 1, buffers: 0, moment: "both done"); }
     return why;
+}
+
+// More places than the way back, or an id, can count are OutOfMemory, never a sum that overflowed.
+unsafe fn string tooManyPlaces() {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 128, sampleRate: 48000);
+    o.nodeCapacity = 4;
+    isize bits = cast<isize>(sizeof(isize)) * 8 - 2;
+    isize one = 1;
+    o.bufferCapacity = ((one << bits) - 1) * 2 + 1;   // the most an isize counts, whichever its size
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    return match (made) {
+        case Ok(value: x): "a context of the most places an isize counts was made";
+        case Err(error: e): { string n = named(e: e); := n == "OutOfMemory" ? "" : "it answered ${n} where OutOfMemory was due"; }
+    };
 }
 
 // The way back holds a report for every place and every row at once: eight curves done and a node ended and freed, all
@@ -968,6 +1037,7 @@ unsafe fn void curveTests(ref Tally t) {
     t.verdict(name: "param-automation: a curve with no room for its values is OutOfMemory, changing nothing", why: noMemory());
     t.verdict(name: "param-automation: a cancel inside a curve, or at its first frame, takes it out", why: onConstant(body: cancelled));
     t.verdict(name: "param-automation: a cancel at a curve's end keeps it and its last value", why: onConstant(body: cancelledAtItsEnd));
+    t.verdict(name: "param-automation: a cancel at the frame a hold stopped a curve at keeps it up to there", why: onConstant(body: cancelledAtItsHold));
     t.verdict(name: "param-automation: a hold inside a curve stops it there, its output before unchanged", why: onConstant(body: heldInside));
     t.verdict(name: "param-automation: a hold at a curve's first frame holds its first value, and at its end or past it its last",
               why: onConstant(body: heldAtItsEdges));
@@ -976,10 +1046,12 @@ unsafe fn void curveTests(ref Tally t) {
     t.verdict(name: "param-automation: a cancelled curve's values go back once its cancel has landed, never before",
               why: living(ring: 64, buffers: 8, body: cancelledInFlight));
     t.verdict(name: "param-automation: a held curve's values go back once the render is past the hold", why: living(ring: 64, buffers: 8, body: heldGivesBack));
+    t.verdict(name: "param-automation: a curve a hold cuts gives its values back", why: living(ring: 64, buffers: 8, body: heldBefore));
     t.verdict(name: "param-automation: a curve's values go back when its node is freed", why: living(ring: 64, buffers: 8, body: freedMidway));
     t.verdict(name: "param-automation: a refused curve's values go back", why: living(ring: 64, buffers: 8, body: refusedGivesBack));
     t.verdict(name: "param-automation: a curve never rendered goes back with its context", why: living(ring: 64, buffers: 8, body: neverRendered));
     t.verdict(name: "param-automation: one place takes a second curve once the first is done and forgotten", why: living(ring: 64, buffers: 1, body: onePlace));
+    t.verdict(name: "param-automation: more places than the way back can count are OutOfMemory", why: tooManyPlaces());
     t.verdict(name: "param-automation: the way back holds a report for every place and every row", why: everyReport());
     t.verdict(name: "param-automation: a curve landing late keeps its frames, and one past its end is done at once", why: living(ring: 2, buffers: 8, body: landsLate));
     t.verdict(name: "param-automation: a curve sends its values, its end, then itself", why: onConstant(body: sends));

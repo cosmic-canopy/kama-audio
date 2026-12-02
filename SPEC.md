@@ -983,7 +983,7 @@ RESEARCH.md § 12).
 - **The commands it adds:** `CurveEnd(node, frame, value, param)`, then `Curve(node, frame, buffer, param)`, as text
   `curve end 0:1 param 0 at 0.5 at 384` and `curve 0:1 param 0 on buffer 0:1 at 128`. The end goes first, so the
   curve's duration is the frames up to it, and a command stays 40 bytes. A curve landing past its end is done at once.
-- **Tested** (`tests/src/curve_tests.kama`, 33 `param-automation` cases, each seen red against a stub first), and held
+- **Tested** (`tests/src/curve_tests.kama`, 36 `param-automation` cases, the first 33 each seen red against a stub first, three written for mutations), and held
   by the golden `param-automation`: every automation method on one offset over two seconds, its hash `cff67a47…96a87`
   on every leg, within 2e-15 of a float64 reference's power (-147 dB; it measured -150.0).
 

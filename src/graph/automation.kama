@@ -175,7 +175,7 @@ type resource Automation {
             return true;
         }
         this.curves[slot].frames = this.lists.frameOf(at: end) - frame;
-        if (!this.add(parameter: parameter, frame: frame, kind: CURVE, value: values[0], constant: 0)) {
+        if (!this.add(parameter: parameter, frame: frame, kind: CURVE, value: 0, constant: 0)) {
             this.leave(slot: slot);
             return false;
         }
@@ -361,8 +361,8 @@ type resource Automation {
         }
     }
 
-    // Curve `at`'s value at `frame`, at or after its first: between the values `(N − 1) (frame − T) / D` is between, and
-    // the last from its end on, where that could also round to.
+    // Curve `at`'s value at `frame`, of its D: between the values `(N − 1) (frame − T) / D` is between. The last value
+    // ends the walk over the block, though a frame of its D never reaches it.
     @noheap const fn float64 curveAt(int64 at, int64 frame) {
         int64 slot = slotOf(id: this.shapes[at].buffer);
         Curve c = this.curves[slot];
@@ -376,10 +376,9 @@ type resource Automation {
     // A curve's value `index`, read in place: the program side keeps the block until the curve is reported as left.
     @noheap unsafe const fn float64 valueIn(Curve c, int64 index) { return cast<float64>(c.values[cast<isize>(index)]); }
 
-    // The value event `at` gives at `frame`, at or after its own: a set's value, a ramp's or a curve's end, a curve's, or a
-    // target's approach from `start`.
+    // The value event `at` gives at `frame`, at or after its own: a set's value, a ramp's or a curve's end, or a target's
+    // approach from `start`. Never a curve's: whatever follows a curve starts from its end.
     @noheap const fn float64 endOf(int64 at, float64 start, int64 frame) {
-        if (this.lists.kindOf(at: at) == CURVE) { return this.curveAt(at: at, frame: frame); }
         float64 v = cast<float64>(this.shapes[at].value);
         if (this.lists.kindOf(at: at) != SET_TARGET || this.shapes[at].constant == 0) { return v; }
         float64 elapsed = cast<float64>(frame - this.lists.frameOf(at: at));

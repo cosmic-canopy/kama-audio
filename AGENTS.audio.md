@@ -27,9 +27,9 @@ It is the audio half of kyoten's rule that each engine module is built on a gene
 (2026-11-15): areas 1 to 5 are decided (§ Decided, 1 to 30), and so are the first slice's module cut (31) and its
 command protocol's timing (32 and 33), its slots (34 and 35), the program's memory (36), the offline render (37),
 where a node's samples live (38), the first source (39), `AudioParam`'s timeline (40 to 43), a buffer's samples
-(44 and 45), the buffer player's reader and the loop seam's test (46 and 47), how a buffer is written (48), and the
-loop's edges (49 and 50),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be. This repository's
-documents, each to one purpose:
+(44 and 45), the buffer player's reader and the loop seam's test (46 and 47), how a buffer is written (48), the loop's
+edges (49 and 50), and a curve's end (51),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
+This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
 - [ROADMAP.md](ROADMAP.md) is the order, by example (decision 28), and [ROADMAP_DETAIL.md](ROADMAP_DETAIL.md) its
@@ -676,7 +676,7 @@ documents, each to one purpose:
     storage through `Slots` too.
 - **Next:**
   - **the buffer player and the first golden** (AUD-29's 2 s buffer looped 8 times through a gain with a ramp). Its
-    questions are decided (44 to 50). Built on 2026-11-24 and 25: the start (the rename to `when:`), the buffer's make,
+    questions are decided (44 to 51). Built on 2026-11-24 and 25: the start (the rename to `when:`), the buffer's make,
     its writes and window (step 1), and the buffer source, its table, loop and reader (step 2), proved by mutation
     (SPEC.md § Proved by mutation, the buffer player); on 2026-11-27, step 2's open ends (the loop's edges) and stereo
     buffers (the speaker rules and the capacity's down-mix). **Next is the golden harness, step 3.** What is left, in
@@ -715,7 +715,7 @@ documents, each to one purpose:
     since kama has no overloading, which brings the cases for a muted node unmuted and a slot reused after a node of
     more channels;
   - then the context's options and memory (AUD-4) and `update()` (AUD-5).
-- **Read first:** § Decided (4, 6, 9 and 32 to 50 above all), SPEC.md § Contexts and nodes, § The commands, § The
+- **Read first:** § Decided (4, 6, 9 and 32 to 51 above all), SPEC.md § Contexts and nodes, § The commands, § The
   audio side and the way back, § Connections, § The offline render, § The destination and the render's order, § The
   render and the first source and § Parameters, ROADMAP_DETAIL.md § AUD-29, RESEARCH.md § 11 (the engines' render
   memory and the layouts timed), § 12 (Web Audio's parameters and the engines' timelines), § 13 (sample memory) and
@@ -1820,7 +1820,7 @@ Those questions stay in kyoten's `audio.md`.
       (2026-11-20, reported): both sides also apply the rule to a parameter whenever they change it, at the call and as
       the command lands, so at every command the audio side holds no more events than the program side counted when it
       made the call; a cancel on its way makes the program side count fewer only until it lands.
-    - **Nothing is added to the way back.**
+    - **Nothing is added to the way back,** but a curve's end (decision 51).
     - **Why:**
       - Reports would size the way back by events instead of node rows (decision 9), and turn a burst of `.value` sets
         into a burst of reports.
@@ -1956,6 +1956,23 @@ Those questions stay in kyoten's `audio.md`.
       engine renders on both legs, so a browser's guard is not a parity it owes. It has no threshold where a pitch bend
       cuts out, and the browsers' rule, applied to a source that does not loop, holds a voice that never ends while its
       rate stays that high.
+51. **Decided on 2026-12-02: the audio side reports a curve it has finished with** (AUD-29, `setValueCurveAtTime`;
+    decisions 9, 42, 43 and 44). Decision 44 gives a curve's block back "when its event leaves", and the program side's
+    copy of a timeline can drop an event before the audio side does: a cancel is dropped at the call while its command
+    waits in the backlog or the ring. A block freed then is read by the audio thread after it is freed. Offered a report
+    from the audio side, the program side working it out from the ring's read count and the playhead, or keeping every
+    curve until its node is freed, the owner took the recommendation.
+    - **A curve's values take a place in the context's table of buffers** (decision 44): a block drawn from the
+      context's memory at the call, sent by the `Install` the sources' buffers use and forgotten by the same `Forget`.
+      It counts in `bufferCapacity`, and a full table is `TooManyBuffers`.
+    - **When a curve's event leaves the audio side, it puts one report on the way back,** however it leaves: the rule's
+      drop, a cancel, a hold, its node's freeing, or a command refused. `update()` reads it and lets the block go.
+    - **The way back grows by `bufferCapacity`,** one report a place: an id is not reused until its report is read.
+    - **Why:** it is the same path natively, on the shared route and on the page route, where no read count is shared,
+      and the block's end is told by the one side that knows it. Working it out rests a use after free on two counters
+      from two channels, and keeping a curve until its node goes grows without end on a bus that fades every bar.
+    - **Amends decision 42,** whose "nothing is added to the way back" keeps that one exception. Every other event's drop
+      is still counted without a report.
 
 ## Where the truth is
 

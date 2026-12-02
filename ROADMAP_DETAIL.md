@@ -7,7 +7,7 @@ Each row's reasoning: what drives it, what it builds, what it needs, what is ope
   [FEATURES.md](FEATURES.md), and how it was decided is the git log.
 - `tools/check-roadmap.sh` holds every section to a row.
 
-**Every row keeps the decided design** (AGENTS.audio.md § Decided, 1 to 48): one engine in kama on both legs, the two
+**Every row keeps the decided design** (AGENTS.audio.md § Decided, 1 to 51): one engine in kama on both legs, the two
 tiers, Web Audio's names, the real-time model, the two legs, the ladders, the module cut, the commands' timing, the
 slots, the program's memory as callbacks, the offline render as a request the program polls, a block for each node's
 samples, `AudioParam`'s pool of events, a buffer's samples from the program's memory, and its linear reader.
@@ -64,6 +64,7 @@ round a loop near its end, not exact to the sample. Web Audio's `AudioBufferSour
     comes: decided, 40 to 43;
   - how an `AudioBuffer`'s samples, and a `setValueCurveAtTime` curve's values, count against decision 6's sample memory,
     and what a write into a playing buffer does: decided, 44 and 45;
+  - how the program side learns the audio side has finished with a curve's values: decided, 51;
   - how the buffer player reads between frames: decided, 46;
   - whether cosmic-forge's page is isolated, which decides the route it tests first: **it is not** (read on 2026-11-22:
     cosmic-forge `dabbeb7`, `@kama/ui` `a381992` and `@kama/http` `a43c5a8` send neither `Cross-Origin-Opener-Policy`

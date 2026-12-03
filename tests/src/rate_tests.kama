@@ -1,0 +1,425 @@
+// rate: audio::dsp::RateConverter, the band-limited rung of decision 24 converting a stream between two fixed rates
+// (decision 54: natively, the context's rate to the device's). A Kaiser-windowed sinc of 32 zero crossings a side, read
+// from a table of 512 phases a crossing, its cutoff the lower rate's band.
+// - A make refuses a rate below 1 Hz, two equal rates, no channel and no frame as BadRate, and memory with no room as
+//   OutOfMemory, leaving nothing out.
+// - It is pulled: `ready(frames:)` says whether `pull` can make that many frames from what `push` gave it, and `room()`
+//   how many frames `push` can still take.
+// - Its output is the band-limited signal at the new rate: a constant comes out as itself, a sine in the band as the
+//   same sine below -100 dB of error, and a tone whose image would fold into the band is gone below -100 dB
+//   (RESEARCH.md § 9.4 measured 108 dB). Its first frames read the silence before the stream, so each case judges from frame 64.
+// - Converted in pieces of any size, the samples are those converted at once, each channel alone, interleaved or planar.
+
+import { Tally, countedIn, named, golden, bufferOf, std::collections::FixedArray, std::math::sin, std::math::cos,
+         std::math::sqrt, audio::AudioMemory, audio::AudioBuffer, audio::AudioError, audio::dsp::RateConverter,
+         audio::dsp::RateError };
+
+export { rateTests };
+
+comptime float64 TAU = 6.28318530717958647692;
+comptime int64 WARM = 64;   // the frames a case skips: those that read the silence before the stream
+comptime int64 BLOCK = 128;
+
+// ---- helpers ----------------------------------------------------------------------------------------------------------
+
+// The name of a refusal, or "" when the make was taken.
+fn string refusal(const ref Result<RateConverter, RateError> r) {
+    return match (r) {
+        case Ok(value: c): "";
+        case Err(error: e): match (e) { case BadRate: "BadRate"; case OutOfMemory: "OutOfMemory"; };
+    };
+}
+
+// A converter of `channels` from `inRate` to `outRate`, pushed BLOCK frames at a time and pulled at most 1,024, on the
+// global heap.
+fn Optional<RateConverter> converterOf(int32 channels, int64 inRate, int64 outRate) {
+    Result<RateConverter, RateError> made = RateConverter.make(memory: AudioMemory.global(), channels: channels,
+                                                               inRate: inRate, outRate: outRate, block: BLOCK, most: 1024);
+    return match (give made) {
+        case Ok(value: c): Optional::Some(value: give c);
+        case Err(error: e): Optional::None;
+    };
+}
+
+// `frames` frames of a sine of `hz` and amplitude `a` at `rate`, from frame 0, or a constant `a` when `hz` is 0.
+fn FixedArray<float32> toneOf(float64 hz, float64 a, int64 rate, int64 frames) {
+    FixedArray<float32> x = FixedArray::<float32>.filled(size: cast<isize>(frames), value: 0.0);
+    int64 i = 0;
+    while (i < frames) {
+        float64 v = hz == 0.0 ? a : a * sin(x: TAU * hz * cast<float64>(i) / cast<float64>(rate));
+        x[cast<isize>(i)] = cast<float32>(v);
+        i = i + 1;
+    }
+    return give x;
+}
+
+// Converts `input` (planar, `channels` rows of `n` frames) into `output`, its frame f of channel c at
+// [f * frameStride + c * channelStride], `frames` frames in pieces whose sizes cycle through `pieces`; pushing BLOCK
+// frames whenever a pull needs more. "", or what went wrong.
+unsafe fn string convert(ref RateConverter rc, const ref FixedArray<float32> input, int64 n, ref FixedArray<float32> output,
+                         int64 frameStride, int64 channelStride, int64 frames, const ref FixedArray<int64> pieces) {
+    int64 fed = 0;
+    int64 made = 0;
+    isize p = 0;
+    while (made < frames) {
+        int64 piece = pieces[p];
+        p = (p + 1) % pieces.length();
+        int64 want = frames - made < piece ? frames - made : piece;
+        int64 pushes = 0;
+        while (!rc.ready(frames: want)) {
+            if (fed + BLOCK > n) { return "the input ran out at ${fed} frames, with ${made} made"; }
+            int64 room = rc.room();
+            if (room < BLOCK) { return "the converter had room for ${room} frames where ${want} were wanted"; }
+            rc.push(input: input.dataPtr(), at: fed, channelStride: n, frames: BLOCK);
+            fed = fed + BLOCK;
+            pushes = pushes + 1;
+            if (pushes > 64) { return "64 pushes did not make ${want} frames ready"; }
+        }
+        rc.pull(output: output.dataPtrMut(), at: made, frameStride: frameStride, channelStride: channelStride, frames: want);
+        made = made + want;
+    }
+    return "";
+}
+
+// One piece size, for a conversion pulled in pieces of `piece`.
+fn FixedArray<int64> piecesOf(int64 piece) { return FixedArray::<int64>.filled(size: 1, value: piece); }
+
+// "" when frames [WARM, frames) of channel `c` of `y` (planar, rows of `frames`) are a sine of `hz` and amplitude `a`
+// at `rate` from frame 0: its least-squares fit within `gain` of `a` and `phase` of 0 in amplitude, and what the fit
+// leaves below `floor` of `a`, the SINAD's bound.
+fn string sineOn(const ref FixedArray<float32> y, int64 c, int64 frames, float64 hz, float64 a, int64 rate,
+                 float64 gain, float64 phase, float64 floor) {
+    float64 w = TAU * hz / cast<float64>(rate);
+    float64 ss = 0.0;
+    float64 sc = 0.0;
+    float64 cc = 0.0;
+    float64 ys = 0.0;
+    float64 yc = 0.0;
+    int64 j = WARM;
+    while (j < frames) {
+        float64 s = sin(x: w * cast<float64>(j));
+        float64 k = cos(x: w * cast<float64>(j));
+        float64 v = cast<float64>(y[cast<isize>(c * frames + j)]);
+        ss = ss + s * s;
+        sc = sc + s * k;
+        cc = cc + k * k;
+        ys = ys + v * s;
+        yc = yc + v * k;
+        j = j + 1;
+    }
+    float64 det = ss * cc - sc * sc;
+    float64 fa = (ys * cc - yc * sc) / det;
+    float64 fb = (yc * ss - ys * sc) / det;
+    float64 err = 0.0;
+    j = WARM;
+    while (j < frames) {
+        float64 r = cast<float64>(y[cast<isize>(c * frames + j)]) - fa * sin(x: w * cast<float64>(j)) - fb * cos(x: w * cast<float64>(j));
+        err = err + r * r;
+        j = j + 1;
+    }
+    float64 rms = sqrt(x: err / cast<float64>(frames - WARM));
+    float64 da = fa - a < 0.0 ? a - fa : fa - a;
+    float64 db = fb < 0.0 ? 0.0 - fb : fb;
+    if (da > gain * a) { return "a ${hz} Hz sine came out at ${fa} where ${a} was due"; }
+    if (db > phase * a) { return "a ${hz} Hz sine came out moved, its cosine part ${fb}"; }
+    if (rms > floor * a / sqrt(x: 2.0)) { return "a ${hz} Hz sine came out with ${rms} of error RMS beside it"; }
+    return "";
+}
+
+// "" when frames [WARM, frames) of channel `c` of `y` (planar, rows of `frames`) are within `floor` of `v`.
+fn string constantOn(const ref FixedArray<float32> y, int64 c, int64 frames, float64 v, float64 floor) {
+    int64 j = WARM;
+    while (j < frames) {
+        float64 got = cast<float64>(y[cast<isize>(c * frames + j)]);
+        float64 d = got - v < 0.0 ? v - got : got - v;
+        if (d > floor) { return "frame ${j} held ${got} where ${v} was due"; }
+        j = j + 1;
+    }
+    return "";
+}
+
+// A mono tone of `hz` (a constant when 0) and amplitude `a` converted from `inRate` to `outRate`, `frames` frames, in
+// pieces of 1,024: "" and the output in `y`, or what went wrong.
+unsafe fn string convertTone(float64 hz, float64 a, int64 inRate, int64 outRate, int64 frames, ref FixedArray<float32> y) {
+    Optional<RateConverter> made = converterOf(channels: 1, inRate: inRate, outRate: outRate);
+    RateConverter rc = match (give made) { case Some(value: c): give c; case None: { return "the converter was refused"; } };
+    int64 n = frames * 2 + 1024;
+    FixedArray<float32> x = toneOf(hz: hz, a: a, rate: inRate, frames: n);
+    FixedArray<int64> pieces = piecesOf(piece: 1024);
+    return convert(rc: rc, input: x, n: n, output: y, frameStride: 1, channelStride: frames, frames: frames, pieces: pieces);
+}
+
+// ---- cases ------------------------------------------------------------------------------------------------------------
+
+// A rate below 1 Hz, two equal rates, no channel, no frame pushed or pulled at once: each is BadRate.
+fn string badRates() {
+    AudioMemory m = AudioMemory.global();
+    Result<RateConverter, RateError> r = RateConverter.make(memory: m, channels: 1, inRate: 0, outRate: 44100, block: 128, most: 1024);
+    string n = refusal(r: r);
+    if (n != "BadRate") { return "an input rate of 0 answered `${n}`"; }
+    r = RateConverter.make(memory: m, channels: 1, inRate: 48000, outRate: -1, block: 128, most: 1024);
+    n = refusal(r: r);
+    if (n != "BadRate") { return "an output rate of -1 answered `${n}`"; }
+    r = RateConverter.make(memory: m, channels: 1, inRate: 48000, outRate: 48000, block: 128, most: 1024);
+    n = refusal(r: r);
+    if (n != "BadRate") { return "two equal rates answered `${n}`"; }
+    r = RateConverter.make(memory: m, channels: 0, inRate: 48000, outRate: 44100, block: 128, most: 1024);
+    n = refusal(r: r);
+    if (n != "BadRate") { return "no channel answered `${n}`"; }
+    r = RateConverter.make(memory: m, channels: 1, inRate: 48000, outRate: 44100, block: 0, most: 1024);
+    n = refusal(r: r);
+    if (n != "BadRate") { return "a block of 0 answered `${n}`"; }
+    r = RateConverter.make(memory: m, channels: 1, inRate: 48000, outRate: 44100, block: 128, most: 0);
+    n = refusal(r: r);
+    if (n != "BadRate") { return "a pull of 0 answered `${n}`"; }
+    r = RateConverter.make(memory: m, channels: 2, inRate: 1, outRate: 768000, block: 128, most: 1024);
+    n = refusal(r: r);
+    return n == "" ? "" : "1 Hz to 768 kHz answered `${n}`";
+}
+
+// Memory with no room is OutOfMemory at every budget short of the converter, and leaves nothing out.
+unsafe fn string noRoom() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    UnsafePtr<int64> c = addr(of: cells[0]);
+    int64 budget = 0;
+    int64 refusals = 0;
+    while (budget <= 1048576) {
+        cells[0] = 0;
+        cells[1] = 0;
+        cells[2] = 0;
+        cells[3] = budget;
+        bool made = false;
+        {
+            Result<RateConverter, RateError> r = RateConverter.make(memory: countedIn(cells: c), channels: 2, inRate: 48000,
+                                                                    outRate: 44100, block: 128, most: 1024);
+            string n = refusal(r: r);
+            if (n == "") {
+                made = true;
+            } else {
+                if (n != "OutOfMemory") { return "a budget of ${budget} bytes answered ${n} where OutOfMemory was due"; }
+                refusals = refusals + 1;
+            }
+        }
+        int64 blocks = c[0];
+        if (blocks != 0) { return "a budget of ${budget} bytes left ${blocks} blocks out"; }
+        if (made) {
+            return refusals >= 3 ? "" : "only ${refusals} budgets were refused before the make was taken";
+        }
+        budget = budget + 512;
+    }
+    return "no budget up to 1 MiB made the converter";
+}
+
+// A fresh converter is not ready for a frame, and has room; once a block is pushed, frames are ready, and fewer of
+// them than its room allows a pull to make.
+unsafe fn string readyAndRoom() {
+    Optional<RateConverter> made = converterOf(channels: 1, inRate: 48000, outRate: 44100);
+    RateConverter rc = match (give made) { case Some(value: c): give c; case None: { return "the converter was refused"; } };
+    if (rc.ready(frames: 1)) { return "a fresh converter was ready for a frame"; }
+    int64 room = rc.room();
+    if (room < BLOCK) { return "a fresh converter had room for ${room} frames, less than a block"; }
+    FixedArray<float32> x = toneOf(hz: 0.0, a: 0.5, rate: 48000, frames: BLOCK);
+    rc.push(input: x.dataPtr(), at: 0, channelStride: BLOCK, frames: BLOCK);
+    int64 after = rc.room();
+    if (after != room - BLOCK) { return "a block's push left room for ${after} frames where ${room} - 128 was due"; }
+    if (!rc.ready(frames: 1)) { return "a block pushed made no frame ready"; }
+    if (rc.ready(frames: BLOCK)) { return "a block pushed made a block of output ready, beyond what it can read"; }
+    return "";
+}
+
+// A constant comes out as itself, 48 kHz down to 44.1 kHz and 44.1 kHz up to 48 kHz.
+unsafe fn string constantKept() {
+    FixedArray<float32> y = FixedArray::<float32>.filled(size: 4096, value: 0.0);
+    string why = convertTone(hz: 0.0, a: 0.25, inRate: 48000, outRate: 44100, frames: 4096, y: y);
+    if (why.isEmpty()) { why = constantOn(y: y, c: 0, frames: 4096, v: 0.25, floor: 0.25 * 1.0e-5); }
+    if (!why.isEmpty()) { return "down: ${why}"; }
+    why = convertTone(hz: 0.0, a: 0.25, inRate: 44100, outRate: 48000, frames: 4096, y: y);
+    if (why.isEmpty()) { why = constantOn(y: y, c: 0, frames: 4096, v: 0.25, floor: 0.25 * 1.0e-5); }
+    return why.isEmpty() ? "" : "up: ${why}";
+}
+
+// A sine in the band comes out as the same sine, its error below -100 dB, its gain within 0.01 dB at 1 kHz and 0.1 dB
+// at 15 kHz, and unmoved: 48 kHz down to 44.1 kHz and 44.1 kHz up to 48 kHz.
+unsafe fn string sinesKept() {
+    FixedArray<float32> y = FixedArray::<float32>.filled(size: 8192, value: 0.0);
+    InlineArray<float64>#(2) tones = [1000.0, 15000.0];
+    InlineArray<float64>#(2) gains = [0.00115, 0.0116];
+    isize k = 0;
+    while (k < 2) {
+        float64 hz = tones[k];
+        string why = convertTone(hz: hz, a: 0.5, inRate: 48000, outRate: 44100, frames: 8192, y: y);
+        if (why.isEmpty()) { why = sineOn(y: y, c: 0, frames: 8192, hz: hz, a: 0.5, rate: 44100, gain: gains[k], phase: 1.0e-4, floor: 1.0e-5); }
+        if (!why.isEmpty()) { return "down: ${why}"; }
+        why = convertTone(hz: hz, a: 0.5, inRate: 44100, outRate: 48000, frames: 8192, y: y);
+        if (why.isEmpty()) { why = sineOn(y: y, c: 0, frames: 8192, hz: hz, a: 0.5, rate: 48000, gain: gains[k], phase: 1.0e-4, floor: 1.0e-5); }
+        if (!why.isEmpty()) { return "up: ${why}"; }
+        k = k + 1;
+    }
+    return "";
+}
+
+// A tone whose image would fold into the band is gone, below -100 dB, and a tone in the band beside it kept: 20 kHz and
+// 1 kHz at 48 kHz, down to 32 kHz, where 20 kHz would fold to 12 kHz. What is left beside the 1 kHz sine is the
+// alias. (Down to 44.1 kHz no tone can fold below 20.1 kHz, so there every image lands above the band.)
+unsafe fn string aliasGone() {
+    int64 frames = 8192;
+    int64 n = frames * 2 + 1024;
+    FixedArray<float32> x = toneOf(hz: 1000.0, a: 0.25, rate: 48000, frames: n);
+    FixedArray<float32> high = toneOf(hz: 20000.0, a: 0.25, rate: 48000, frames: n);
+    isize i = 0;
+    while (i < cast<isize>(n)) {
+        x[i] = x[i] + high[i];
+        i = i + 1;
+    }
+    Optional<RateConverter> made = converterOf(channels: 1, inRate: 48000, outRate: 32000);
+    RateConverter rc = match (give made) { case Some(value: c): give c; case None: { return "the converter was refused"; } };
+    FixedArray<float32> y = FixedArray::<float32>.filled(size: cast<isize>(frames), value: 0.0);
+    FixedArray<int64> pieces = piecesOf(piece: 1024);
+    string why = convert(rc: rc, input: x, n: n, output: y, frameStride: 1, channelStride: frames, frames: frames, pieces: pieces);
+    if (why.isEmpty()) {
+        why = sineOn(y: y, c: 0, frames: frames, hz: 1000.0, a: 0.25, rate: 32000, gain: 0.00115, phase: 1.0e-4, floor: 1.0e-5);
+    }
+    return why;
+}
+
+// Converted in pieces of any size, the samples are those converted at once, bit for bit.
+unsafe fn string piecesAgree() {
+    int64 frames = 6000;
+    int64 n = frames * 2 + 1024;
+    FixedArray<float32> x = toneOf(hz: 3000.0, a: 0.5, rate: 48000, frames: n);
+    FixedArray<float32> whole = FixedArray::<float32>.filled(size: cast<isize>(frames), value: 0.0);
+    FixedArray<float32> cut = FixedArray::<float32>.filled(size: cast<isize>(frames), value: 0.0);
+    Optional<RateConverter> m1 = converterOf(channels: 1, inRate: 48000, outRate: 44100);
+    RateConverter r1 = match (give m1) { case Some(value: c): give c; case None: { return "the converter was refused"; } };
+    FixedArray<int64> once = piecesOf(piece: 1024);
+    string why = convert(rc: r1, input: x, n: n, output: whole, frameStride: 1, channelStride: frames, frames: frames, pieces: once);
+    if (!why.isEmpty()) { return "at once: ${why}"; }
+    Optional<RateConverter> m2 = converterOf(channels: 1, inRate: 48000, outRate: 44100);
+    RateConverter r2 = match (give m2) { case Some(value: c): give c; case None: { return "the converter was refused"; } };
+    FixedArray<int64> ragged = FixedArray::<int64>.filled(size: 5, value: 1);
+    ragged[0] = 37;
+    ragged[1] = 441;
+    ragged[2] = 1;
+    ragged[3] = 1024;
+    ragged[4] = 128;
+    why = convert(rc: r2, input: x, n: n, output: cut, frameStride: 1, channelStride: frames, frames: frames, pieces: ragged);
+    if (!why.isEmpty()) { return "in pieces: ${why}"; }
+    why = sineOn(y: whole, c: 0, frames: frames, hz: 3000.0, a: 0.5, rate: 44100, gain: 0.00115, phase: 1.0e-4, floor: 1.0e-5);
+    if (!why.isEmpty()) { return "at once: ${why}"; }
+    isize i = 0;
+    while (i < cast<isize>(frames)) {
+        if (bitcast<uint32>(whole[i]) != bitcast<uint32>(cut[i])) {
+            float32 a = whole[i];
+            float32 b = cut[i];
+            return "frame ${i} was ${b} in pieces where it was ${a} at once";
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+// Each channel is converted alone, and the samples are the same written interleaved or planar: a stereo converter's
+// right channel, a 7 kHz sine, is a mono converter's of the same sine, and its left, a constant, is unmoved by it.
+unsafe fn string channelsApart() {
+    int64 frames = 4096;
+    int64 n = frames * 2 + 1024;
+    FixedArray<float32> x = FixedArray::<float32>.filled(size: cast<isize>(2 * n), value: 0.0);
+    FixedArray<float32> right = toneOf(hz: 7000.0, a: 0.5, rate: 48000, frames: n);
+    isize i = 0;
+    while (i < cast<isize>(n)) {
+        x[i] = 0.25;
+        x[cast<isize>(n) + i] = right[i];
+        i = i + 1;
+    }
+    FixedArray<int64> pieces = piecesOf(piece: 300);
+    Optional<RateConverter> ms = converterOf(channels: 2, inRate: 48000, outRate: 44100);
+    RateConverter stereo = match (give ms) { case Some(value: c): give c; case None: { return "the stereo converter was refused"; } };
+    FixedArray<float32> planar = FixedArray::<float32>.filled(size: cast<isize>(2 * frames), value: 0.0);
+    string why = convert(rc: stereo, input: x, n: n, output: planar, frameStride: 1, channelStride: frames, frames: frames, pieces: pieces);
+    if (!why.isEmpty()) { return "planar: ${why}"; }
+    Optional<RateConverter> mi = converterOf(channels: 2, inRate: 48000, outRate: 44100);
+    RateConverter woven = match (give mi) { case Some(value: c): give c; case None: { return "the stereo converter was refused"; } };
+    FixedArray<float32> interleaved = FixedArray::<float32>.filled(size: cast<isize>(2 * frames), value: 0.0);
+    why = convert(rc: woven, input: x, n: n, output: interleaved, frameStride: 2, channelStride: 1, frames: frames, pieces: pieces);
+    if (!why.isEmpty()) { return "interleaved: ${why}"; }
+    Optional<RateConverter> mm = converterOf(channels: 1, inRate: 48000, outRate: 44100);
+    RateConverter mono = match (give mm) { case Some(value: c): give c; case None: { return "the mono converter was refused"; } };
+    FixedArray<float32> alone = FixedArray::<float32>.filled(size: cast<isize>(frames), value: 0.0);
+    why = convert(rc: mono, input: right, n: n, output: alone, frameStride: 1, channelStride: frames, frames: frames, pieces: pieces);
+    if (!why.isEmpty()) { return "mono: ${why}"; }
+    i = 0;
+    while (i < cast<isize>(frames)) {
+        uint32 l = bitcast<uint32>(planar[i]);
+        uint32 r = bitcast<uint32>(planar[cast<isize>(frames) + i]);
+        if (bitcast<uint32>(interleaved[2 * i]) != l || bitcast<uint32>(interleaved[2 * i + 1]) != r) {
+            return "frame ${i} differed between planar and interleaved output";
+        }
+        if (r != bitcast<uint32>(alone[i])) { return "frame ${i}'s right channel was not the mono converter's"; }
+        i = i + 1;
+    }
+    return constantOn(y: planar, c: 0, frames: frames, v: 0.25, floor: 0.25 * 1.0e-5);
+}
+
+// The golden `rate-down`: 1 s of stereo converted from 48 kHz to 44.1 kHz, a chirp from 20 Hz to 20 kHz on the left
+// and three tones on the right, so every phase of the table is read; its hash the same on every leg (decision 14).
+unsafe fn void rateGolden(ref Tally t) {
+    int64 frames = 44100;
+    int64 n = 48000 + 1024;
+    FixedArray<float32> x = FixedArray::<float32>.filled(size: cast<isize>(2 * n), value: 0.0);
+    int64 i = 0;
+    while (i < n) {
+        float64 s = cast<float64>(i) / 48000.0;
+        float64 chirp = 0.5 * sin(x: TAU * (20.0 * s + (20000.0 - 20.0) * s * s / 2.0));
+        float64 tones = 0.2 * sin(x: TAU * 440.0 * s) + 0.2 * sin(x: TAU * 5000.0 * s) + 0.1 * sin(x: TAU * 17000.0 * s);
+        x[cast<isize>(i)] = cast<float32>(chirp);
+        x[cast<isize>(n + i)] = cast<float32>(tones);
+        i = i + 1;
+    }
+    Optional<RateConverter> made = converterOf(channels: 2, inRate: 48000, outRate: 44100);
+    RateConverter rc = match (give made) {
+        case Some(value: c): give c;
+        case None: { t.verdict(name: "rate-down: the converter was made", why: "it was refused"); return; }
+    };
+    FixedArray<float32> y = FixedArray::<float32>.filled(size: cast<isize>(2 * frames), value: 0.0);
+    FixedArray<int64> pieces = piecesOf(piece: 441);
+    string why = convert(rc: rc, input: x, n: n, output: y, frameStride: 1, channelStride: frames, frames: frames, pieces: pieces);
+    t.verdict(name: "rate-down: 1 s of stereo converted from 48 kHz to 44.1 kHz", why: why);
+    Optional<AudioBuffer> got = bufferOf(channels: 2, length: frames, rate: 44100);
+    AudioBuffer b = match (give got) {
+        case Some(value: v): give v;
+        case None: { t.verdict(name: "rate-down: its buffer was made", why: "it was refused"); return; }
+    };
+    FixedArray<float32> left = FixedArray::<float32>.filled(size: cast<isize>(frames), value: 0.0);
+    FixedArray<float32> right = FixedArray::<float32>.filled(size: cast<isize>(frames), value: 0.0);
+    isize k = 0;
+    while (k < cast<isize>(frames)) {
+        left[k] = y[k];
+        right[k] = y[cast<isize>(frames) + k];
+        k = k + 1;
+    }
+    bool copied = true;
+    borrow left.view() as v {
+        Result<Unit, AudioError> r = b.copyToChannel(source: v, channelNumber: 0, bufferOffset: 0);
+        bool took = match (r) { case Ok(value: u): true; case Err(error: e): false; };
+        copied = copied && took;
+    }
+    borrow right.view() as v {
+        Result<Unit, AudioError> r = b.copyToChannel(source: v, channelNumber: 1, bufferOffset: 0);
+        bool took = match (r) { case Ok(value: u): true; case Err(error: e): false; };
+        copied = copied && took;
+    }
+    t.verdict(name: "rate-down: its output copied into a buffer", why: copied ? "" : "a copy was refused");
+    golden(t: t, test: "rate-down", buffer: b);
+}
+
+unsafe fn void rateTests(ref Tally t) {
+    t.verdict(name: "rate: a rate below 1 Hz, two equal rates, no channel or no frame is BadRate", why: badRates());
+    t.verdict(name: "rate: memory with no room is OutOfMemory at every budget short of it, leaving nothing out", why: noRoom());
+    t.verdict(name: "rate: ready and room say what pull and push can do", why: readyAndRoom());
+    t.verdict(name: "rate: a constant comes out as itself, down from 48 kHz and up to it", why: constantKept());
+    t.verdict(name: "rate: a sine in the band comes out as the same sine, its error below -100 dB, down and up", why: sinesKept());
+    t.verdict(name: "rate: a tone whose image would fold into the band is gone, below -100 dB", why: aliasGone());
+    t.verdict(name: "rate: converted in pieces of any size, the samples are those converted at once", why: piecesAgree());
+    t.verdict(name: "rate: each channel is converted alone, interleaved or planar alike", why: channelsApart());
+    rateGolden(t: t);
+}

@@ -16,6 +16,7 @@
   "modules": {
     ".": { "visibility": "public" },
     "rt": { "visibility": "public" },
+    "dsp": { "visibility": "public" },
     "graph": { "visibility": "internal" },
     "store": { "visibility": "internal" }
   }

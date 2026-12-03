@@ -1,0 +1,278 @@
+// audio::dsp::RateConverter: decision 24's band-limited rung, converting a stream between two fixed rates; natively,
+// the context's rate to the device's (decision 54).
+//
+// - **The kernel is decision 24's at 32 zero crossings:** a Kaiser-windowed sinc (β 10), its cutoff 0.95 of the lower
+//   rate's Nyquist, read from a table of 512 phases a crossing with linear interpolation between them (Julius Smith's
+//   band-limited interpolation). Going down, the kernel is stretched by the ratio, so its cutoff follows the output's
+//   band. RESEARCH.md § 9.4 measured it at 108 dB of SINAD and 6.0 ms of one core per second for one channel.
+// - **The table is computed in float64 and rounded once to float32,** with std's `sin`, so a program that sets
+//   `reproducible-float` gets the same table, and the same samples, on every leg (decision 14).
+// - **Positions step in whole numbers:** the rates reduced by their greatest common divisor, an output frame advances
+//   the input position by `up / down` exactly, so a stream never drifts however long it runs.
+// - **It is pulled:** `push` takes input frames, `ready(frames:)` says whether `pull` can make that many from them, and
+//   `room()` how many more `push` can take. Before the stream it reads silence, so its first frames ramp in.
+// - **Everything is drawn at the make from the program's memory** (decision 36): the table, one frame's taps, and the
+//   input frames it holds, enough for a pull of `most` output frames with a `block` pushed beyond what it needs. `push`
+//   and `pull` allocate nothing, and run on the audio thread.
+// - **It never traps there:** a push of more than its room takes nothing, and a pull it is not ready for writes silence
+//   and moves nothing, as an underrun does.
+
+import { audio::AudioMemory, audio::store::Slots, audio::rt::CapacityError, std::math::sin, std::math::sqrt,
+         std::math::floor };
+
+export { RateConverter, RateError };
+
+comptime int64 PHASES = 512;       // the table's phases a zero crossing
+comptime int64 CROSSINGS = 32;     // the kernel's zero crossings a side
+comptime float64 ROLLOFF = 0.95;   // the cutoff, a fraction of the lower rate's Nyquist
+comptime float64 BETA = 10.0;      // the Kaiser window's
+comptime float64 PI = 3.14159265358979323846;
+
+// Why a converter was not made.
+type enum RateError implements Error {
+    BadRate, OutOfMemory;
+
+    public const fn string message() {
+        return match (this) {
+            case BadRate: "a converter's two rates must each be at least 1 Hz and differ, and it takes at least one channel and one frame";
+            case OutOfMemory: "the program's memory had no room for the converter's table and frames";
+        };
+    }
+}
+
+// The modified Bessel function of the first kind, order 0, by its series.
+fn float64 besselI0(float64 x) {
+    float64 sum = 1.0;
+    float64 term = 1.0;
+    float64 k = 1.0;
+    while (k < 60.0) {
+        float64 q = x / (2.0 * k);
+        term = term * q * q;
+        sum = sum + term;
+        if (term < sum * 1.0e-17) { return sum; }
+        k = k + 1.0;
+    }
+    return sum;
+}
+
+fn int64 gcdOf(int64 a, int64 b) {
+    int64 x = a;
+    int64 y = b;
+    while (y != 0) {
+        int64 r = x % y;
+        x = y;
+        y = r;
+    }
+    return x;
+}
+
+fn RateError fromCapacity(CapacityError e) {
+    return match (e) { case BadCapacity: RateError::BadRate; case OutOfMemory: RateError::OutOfMemory; };
+}
+
+type resource RateConverter {
+    Slots<float32, AudioMemory> table;     // K(u) for u from 0 to CROSSINGS at PHASES a crossing, and two guard entries
+    Slots<float32, AudioMemory> taps;      // one output frame's taps, 2 * span + 2 of them
+    Slots<float32, AudioMemory> rows;      // planar: `lanes` rows of `capacity` input frames
+    int32 lanes = 1;
+    int64 capacity = 0;    // the input frames a row holds
+    int64 span = 0;        // the input frames read each side of a position
+    int64 up = 1;          // the input frames an output frame advances, as up / down, reduced
+    int64 down = 1;
+    float64 scale = 1.0;   // how far the kernel is stretched: the input's rate over the output's going down, else 1
+    int64 origin = 0;      // the input frame at a row's position 0, below 0 for the silence before the stream
+    int64 have = 0;        // the input frames a row holds, from position 0
+    int64 whole = 0;       // the next output frame's input position, whole + rem / down
+    int64 rem = 0;
+
+    private ctor adopt(Slots<float32, AudioMemory> table, Slots<float32, AudioMemory> taps,
+                       Slots<float32, AudioMemory> rows, int32 channels, int64 capacity, int64 span, int64 up,
+                       int64 down, float64 scale) {
+        this.table = give table;
+        this.taps = give taps;
+        this.rows = give rows;
+        this.lanes = channels;
+        this.capacity = capacity;
+        this.span = span;
+        this.up = up;
+        this.down = down;
+        this.scale = scale;
+        float64 i0b = besselI0(x: BETA);
+        int64 n = this.table.count();
+        int64 i = 0;
+        while (i < n) {
+            float64 u = cast<float64>(i) / cast<float64>(PHASES);
+            float64 v = 0.0;
+            if (u < cast<float64>(CROSSINGS)) {
+                float64 r = u / cast<float64>(CROSSINGS);
+                float64 w = besselI0(x: BETA * sqrt(x: 1.0 - r * r)) / i0b;
+                float64 a = PI * ROLLOFF * u;
+                float64 s = u == 0.0 ? 1.0 : sin(x: a) / a;
+                v = ROLLOFF * s * w;
+            }
+            this.table[i] = cast<float32>(v);
+            i = i + 1;
+        }
+        i = 0;
+        while (i < this.taps.count()) {
+            this.taps[i] = 0;
+            i = i + 1;
+        }
+        i = 0;
+        while (i < this.rows.count()) {
+            this.rows[i] = 0;
+            i = i + 1;
+        }
+        this.origin = 0 - span;
+        this.have = span;
+        this.whole = 0;
+        this.rem = 0;
+    }
+
+    // A converter of `channels` channels from `inRate` to `outRate`, in Hz, drawn from `memory`: input pushed `block`
+    // frames at a time, and output pulled at most `most` frames at a time. `BadRate` for a rate below 1, two equal
+    // rates, or no channel, block or pull; `OutOfMemory` when `memory` has no room, giving back what it drew.
+    public ctor Result<RateConverter, RateError> make(AudioMemory memory, int32 channels, int64 inRate, int64 outRate,
+                                                      int64 block, int64 most) {
+        if (channels < 1 || inRate < 1 || outRate < 1 || inRate == outRate || block < 1 || most < 1) {
+            return Result::Err(error: RateError::BadRate);
+        }
+        int64 g = gcdOf(a: inRate, b: outRate);
+        int64 up = inRate / g;
+        int64 down = outRate / g;
+        float64 scale = inRate > outRate ? cast<float64>(inRate) / cast<float64>(outRate) : 1.0;
+        int64 span = cast<int64>(floor(x: cast<float64>(CROSSINGS) * scale)) + 1;
+        // A pull of `most` reads up to `most * up / down + 1` positions on, each with `span` frames either side, and
+        // the push that made it ready may have brought a block beyond what it needs.
+        int64 capacity = most * up / down + 1 + 2 * span + 2 + block;
+        Result<Slots<float32, AudioMemory>, CapacityError> t =
+            Slots::<float32, AudioMemory>.take(allocator: memory, capacity: cast<isize>(CROSSINGS * PHASES + 2));
+        Slots<float32, AudioMemory> table = match (give t) {
+            case Ok(value: s): give s;
+            case Err(error: e): { return Result::Err(error: fromCapacity(e: e)); }
+        };
+        Result<Slots<float32, AudioMemory>, CapacityError> k =
+            Slots::<float32, AudioMemory>.take(allocator: memory, capacity: cast<isize>(2 * span + 2));
+        Slots<float32, AudioMemory> taps = match (give k) {
+            case Ok(value: s): give s;
+            case Err(error: e): { return Result::Err(error: fromCapacity(e: e)); }
+        };
+        Result<Slots<float32, AudioMemory>, CapacityError> r =
+            Slots::<float32, AudioMemory>.take(allocator: memory, capacity: cast<isize>(cast<int64>(channels) * capacity));
+        Slots<float32, AudioMemory> rows = match (give r) {
+            case Ok(value: s): give s;
+            case Err(error: e): { return Result::Err(error: fromCapacity(e: e)); }
+        };
+        return Result::Ok(value: RateConverter.adopt(table: give table, taps: give taps, rows: give rows,
+                                                      channels: channels, capacity: capacity, span: span, up: up,
+                                                      down: down, scale: scale));
+    }
+
+    public const fn int32 channels() { return this.lanes; }
+
+    // How many input frames a push can take now.
+    public const fn int64 room() { return this.capacity - this.have; }
+
+    // Whether a pull of `frames` output frames can be made from the input it holds: the last of them reads `span`
+    // frames past its position, and one more for the interpolation.
+    public const fn bool ready(int64 frames) {
+        if (frames < 1) { return true; }
+        int64 last = this.whole + (this.rem + (frames - 1) * this.up) / this.down;
+        return last + this.span + 1 < this.origin + this.have;
+    }
+
+    // Takes `frames` input frames of each channel, channel c's frame i at input[c * channelStride + at + i]. A push of
+    // more than `room()` takes nothing.
+    @noheap public unsafe fn void push(UnsafeConstPtr<float32> input, int64 at, int64 channelStride, int64 frames) {
+        if (frames < 1 || frames > this.capacity - this.have) { return; }
+        int64 c = 0;
+        while (c < cast<int64>(this.lanes)) {
+            int64 into = c * this.capacity + this.have;
+            int64 from = c * channelStride + at;
+            int64 i = 0;
+            while (i < frames) {
+                this.rows[into + i] = input[cast<isize>(from + i)];
+                i = i + 1;
+            }
+            c = c + 1;
+        }
+        this.have = this.have + frames;
+    }
+
+    // Makes `frames` output frames, channel c's frame j written at output[(at + j) * frameStride + c * channelStride],
+    // so interleaved and planar alike. A pull it is not ready for writes silence and moves nothing.
+    @noheap public unsafe fn void pull(UnsafePtr<float32> output, int64 at, int64 frameStride, int64 channelStride,
+                                       int64 frames) {
+        int64 rowsOf = cast<int64>(this.lanes);
+        if (!this.ready(frames: frames)) {
+            int64 j = 0;
+            while (j < frames) {
+                int64 c = 0;
+                while (c < rowsOf) {
+                    output[cast<isize>((at + j) * frameStride + c * channelStride)] = 0;
+                    c = c + 1;
+                }
+                j = j + 1;
+            }
+            return;
+        }
+        float64 inv = 1.0 / this.scale;
+        float64 limit = cast<float64>(CROSSINGS * PHASES);
+        int64 count = 2 * this.span + 2;
+        int64 j = 0;
+        while (j < frames) {
+            // The taps for this position, the same for every channel: input frame first + k lies (span - k) + frac
+            // before it.
+            float64 frac = cast<float64>(this.rem) / cast<float64>(this.down);
+            int64 k = 0;
+            while (k < count) {
+                float64 d = cast<float64>(this.span - k) + frac;
+                float64 u = (d < 0.0 ? 0.0 - d : d) * inv * cast<float64>(PHASES);
+                float32 w = 0;
+                if (u < limit) {
+                    float64 uf = floor(x: u);
+                    int64 p = cast<int64>(uf);
+                    float32 f = cast<float32>(u - uf);
+                    float32 a = this.table[p];
+                    w = a + f * (this.table[p + 1] - a);
+                }
+                this.taps[k] = w;
+                k = k + 1;
+            }
+            int64 first = this.whole - this.span - this.origin;
+            int64 c = 0;
+            while (c < rowsOf) {
+                int64 row = c * this.capacity + first;
+                float32 sum = 0;
+                k = 0;
+                while (k < count) {
+                    sum = sum + this.rows[row + k] * this.taps[k];
+                    k = k + 1;
+                }
+                output[cast<isize>((at + j) * frameStride + c * channelStride)] = sum * cast<float32>(inv);
+                c = c + 1;
+            }
+            this.rem = this.rem + this.up;
+            this.whole = this.whole + this.rem / this.down;
+            this.rem = this.rem % this.down;
+            j = j + 1;
+        }
+        // The frames before the next position's first are read no more: the rows move down over them.
+        int64 spent = this.whole - this.span - this.origin;
+        if (spent > 0) {
+            int64 keep = this.have - spent;
+            int64 c = 0;
+            while (c < rowsOf) {
+                int64 row = c * this.capacity;
+                int64 i = 0;
+                while (i < keep) {
+                    this.rows[row + i] = this.rows[row + spent + i];
+                    i = i + 1;
+                }
+                c = c + 1;
+            }
+            this.origin = this.origin + spent;
+            this.have = keep;
+        }
+    }
+}

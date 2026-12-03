@@ -360,6 +360,77 @@ unsafe fn string channelsApart() {
     return constantOn(y: planar, c: 0, frames: frames, v: 0.25, floor: 0.25 * 1.0e-5);
 }
 
+// A push past its room, or of no frames or fewer, takes nothing; a pull it is not ready for writes silence where it
+// writes and moves nothing, so the frames it makes once it is ready are a fresh converter's.
+unsafe fn string guards() {
+    Optional<RateConverter> made = converterOf(channels: 1, inRate: 48000, outRate: 44100);
+    RateConverter rc = match (give made) { case Some(value: c): give c; case None: { return "the converter was refused"; } };
+    int64 room = rc.room();
+    FixedArray<float32> x = toneOf(hz: 2000.0, a: 0.5, rate: 48000, frames: room + 1);
+    rc.push(input: x.dataPtr(), at: 0, channelStride: room + 1, frames: room + 1);
+    int64 after = rc.room();
+    if (after != room) { return "a push of one frame past its room left room for ${after} where ${room} was due"; }
+    rc.push(input: x.dataPtr(), at: 0, channelStride: room + 1, frames: 0);
+    rc.push(input: x.dataPtr(), at: 0, channelStride: room + 1, frames: -5);
+    after = rc.room();
+    if (after != room) { return "a push of 0 frames, then -5, left room for ${after} where ${room} was due"; }
+    FixedArray<float32> y = FixedArray::<float32>.filled(size: 4, value: 1.0);
+    rc.pull(output: y.dataPtrMut(), at: 1, frameStride: 1, channelStride: 4, frames: 2);
+    if (y[0] != 1.0 || y[1] != 0.0 || y[2] != 0.0 || y[3] != 1.0) {
+        return "a pull it was not ready for wrote ${y[0]}, ${y[1]}, ${y[2]} and ${y[3]} where 1, 0, 0 and 1 were due";
+    }
+    Optional<RateConverter> fresh = converterOf(channels: 1, inRate: 48000, outRate: 44100);
+    RateConverter other = match (give fresh) { case Some(value: c): give c; case None: { return "the converter was refused"; } };
+    FixedArray<float32> a = FixedArray::<float32>.filled(size: 512, value: 0.0);
+    FixedArray<float32> b = FixedArray::<float32>.filled(size: 512, value: 0.0);
+    FixedArray<int64> pieces = piecesOf(piece: 128);
+    string why = convert(rc: rc, input: x, n: room, output: a, frameStride: 1, channelStride: 512, frames: 512, pieces: pieces);
+    if (!why.isEmpty()) { return "after the refusals: ${why}"; }
+    why = convert(rc: other, input: x, n: room, output: b, frameStride: 1, channelStride: 512, frames: 512, pieces: pieces);
+    if (!why.isEmpty()) { return "fresh: ${why}"; }
+    isize i = 0;
+    while (i < 512) {
+        if (bitcast<uint32>(a[i]) != bitcast<uint32>(b[i])) { return "frame ${i} differed from a fresh converter's"; }
+        i = i + 1;
+    }
+    return "";
+}
+
+// The frames before the stream are silence, whatever the program's memory held: converted from memory poisoned with
+// NaNs, a constant steps in from its first frame, each frame finite and none past the step's band-limited overshoot
+// (Gibbs', under 9% for a brickwall, and less with the window). Frame 0 lies on the stream's first frame, so only the
+// taps before it read the silence: it is about 0.94 of the constant, where a constant before the stream would make it
+// the constant.
+unsafe fn string silenceBefore() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    UnsafePtr<int64> cp = addr(of: cells[0]);
+    cells[3] = -1;
+    Result<RateConverter, RateError> made = RateConverter.make(memory: countedIn(cells: cp), channels: 1, inRate: 48000,
+                                                               outRate: 44100, block: BLOCK, most: 1024);
+    RateConverter rc = match (give made) { case Ok(value: c): give c; case Err(error: e): { return "the converter was refused"; } };
+    int64 n = 4096;
+    FixedArray<float32> x = toneOf(hz: 0.0, a: 0.25, rate: 48000, frames: n);
+    FixedArray<float32> y = FixedArray::<float32>.filled(size: 1024, value: 0.0);
+    FixedArray<int64> pieces = piecesOf(piece: 1024);
+    string why = convert(rc: rc, input: x, n: n, output: y, frameStride: 1, channelStride: 1024, frames: 1024, pieces: pieces);
+    if (!why.isEmpty()) { return why; }
+    isize i = 0;
+    while (i < 1024) {
+        float32 v = y[i];
+        if (!(v == v) || v > 0.25 * 1.09 || v < -0.0001) { return "frame ${i} held ${v}"; }
+        i = i + 1;
+    }
+    return y[0] < 0.245 ? "" : "the first frame held ${y[0]}, as if what came before the stream were the constant";
+}
+
+// Going up, a tone's images are gone below -100 dB: 10 kHz at 32 kHz, up to 48 kHz, where its image would be 22 kHz.
+unsafe fn string imagesGone() {
+    FixedArray<float32> y = FixedArray::<float32>.filled(size: 8192, value: 0.0);
+    string why = convertTone(hz: 10000.0, a: 0.5, inRate: 32000, outRate: 48000, frames: 8192, y: y);
+    if (why.isEmpty()) { why = sineOn(y: y, c: 0, frames: 8192, hz: 10000.0, a: 0.5, rate: 48000, gain: 0.0116, phase: 1.0e-4, floor: 1.0e-5); }
+    return why;
+}
+
 // The golden `rate-down`: 1 s of stereo converted from 48 kHz to 44.1 kHz, a chirp from 20 Hz to 20 kHz on the left
 // and three tones on the right, so every phase of the table is read; its hash the same on every leg (decision 14).
 unsafe fn void rateGolden(ref Tally t) {
@@ -421,5 +492,8 @@ unsafe fn void rateTests(ref Tally t) {
     t.verdict(name: "rate: a tone whose image would fold into the band is gone, below -100 dB", why: aliasGone());
     t.verdict(name: "rate: converted in pieces of any size, the samples are those converted at once", why: piecesAgree());
     t.verdict(name: "rate: each channel is converted alone, interleaved or planar alike", why: channelsApart());
+    t.verdict(name: "rate: a push past its room takes nothing, and a pull it is not ready for writes silence", why: guards());
+    t.verdict(name: "rate: the frames before the stream are silence, whatever the program's memory held", why: silenceBefore());
+    t.verdict(name: "rate: going up, a tone's images are gone below -100 dB", why: imagesGone());
     rateGolden(t: t);
 }

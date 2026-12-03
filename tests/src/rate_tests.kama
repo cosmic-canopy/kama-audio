@@ -151,30 +151,43 @@ unsafe fn string convertTone(float64 hz, float64 a, int64 inRate, int64 outRate,
 
 // ---- cases ------------------------------------------------------------------------------------------------------------
 
-// A rate below 1 Hz, two equal rates, no channel, no frame pushed or pulled at once: each is BadRate.
-fn string badRates() {
-    AudioMemory m = AudioMemory.global();
-    Result<RateConverter, RateError> r = RateConverter.make(memory: m, channels: 1, inRate: 0, outRate: 44100, block: 128, most: 1024);
-    string n = refusal(r: r);
-    if (n != "BadRate") { return "an input rate of 0 answered `${n}`"; }
-    r = RateConverter.make(memory: m, channels: 1, inRate: 48000, outRate: -1, block: 128, most: 1024);
-    n = refusal(r: r);
-    if (n != "BadRate") { return "an output rate of -1 answered `${n}`"; }
-    r = RateConverter.make(memory: m, channels: 1, inRate: 48000, outRate: 48000, block: 128, most: 1024);
-    n = refusal(r: r);
-    if (n != "BadRate") { return "two equal rates answered `${n}`"; }
-    r = RateConverter.make(memory: m, channels: 0, inRate: 48000, outRate: 44100, block: 128, most: 1024);
-    n = refusal(r: r);
-    if (n != "BadRate") { return "no channel answered `${n}`"; }
-    r = RateConverter.make(memory: m, channels: 1, inRate: 48000, outRate: 44100, block: 0, most: 1024);
-    n = refusal(r: r);
-    if (n != "BadRate") { return "a block of 0 answered `${n}`"; }
-    r = RateConverter.make(memory: m, channels: 1, inRate: 48000, outRate: 44100, block: 128, most: 0);
-    n = refusal(r: r);
-    if (n != "BadRate") { return "a pull of 0 answered `${n}`"; }
-    r = RateConverter.make(memory: m, channels: 2, inRate: 1, outRate: 768000, block: 128, most: 1024);
-    n = refusal(r: r);
-    return n == "" ? "" : "1 Hz to 768 kHz answered `${n}`";
+// A rate below 1 Hz, two equal rates, no channel, no frame pushed or pulled at once: each is BadRate, and draws
+// nothing from the program's memory.
+unsafe fn string badRates() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    UnsafePtr<int64> cp = addr(of: cells[0]);
+    cells[3] = -1;
+    InlineArray<int64>#(7) ins = [0, 48000, 48000, 48000, 48000, 48000, 1];
+    InlineArray<int64>#(7) outs = [44100, -1, 48000, 44100, 44100, 44100, 768000];
+    InlineArray<int32>#(7) lanes = [1, 1, 1, 0, 1, 1, 2];
+    InlineArray<int64>#(7) blocks = [128, 128, 128, 128, 0, 128, 128];
+    InlineArray<int64>#(7) mosts = [1024, 1024, 1024, 1024, 1024, 0, 1024];
+    isize k = 0;
+    while (k < 7) {
+        cells[2] = 0;
+        {
+            Result<RateConverter, RateError> r = RateConverter.make(memory: countedIn(cells: cp), channels: lanes[k],
+                                                                    inRate: ins[k], outRate: outs[k], block: blocks[k],
+                                                                    most: mosts[k]);
+            string n = refusal(r: r);
+            int64 drew = cells[2];
+            int64 i = ins[k];
+            int64 o = outs[k];
+            int32 c = lanes[k];
+            int64 b = blocks[k];
+            int64 m = mosts[k];
+            string what = "${i} Hz to ${o} Hz, ${c} channels, a block of ${b} and a pull of ${m}";
+            if (k < 6) {
+                if (n != "BadRate") { return "${what} answered `${n}`"; }
+                if (drew != 0) { return "${what} drew ${drew} blocks before its refusal"; }
+            } else {
+                if (n != "") { return "${what} answered `${n}`"; }
+            }
+        }
+        k = k + 1;
+    }
+    int64 out = cells[0];
+    return out == 0 ? "" : "${out} blocks were left out";
 }
 
 // Memory with no room is OutOfMemory at every budget short of the converter, and leaves nothing out.
@@ -210,12 +223,13 @@ unsafe fn string noRoom() {
     return "no budget up to 1 MiB made the converter";
 }
 
-// A fresh converter is not ready for a frame, and has room; once a block is pushed, frames are ready, and fewer of
-// them than its room allows a pull to make.
+// A fresh converter is ready for no frames and not for one, and has room; once a block is pushed, frames are ready,
+// fewer than a block; a push of all its room leaves none, and a push into none takes nothing.
 unsafe fn string readyAndRoom() {
     Optional<RateConverter> made = converterOf(channels: 1, inRate: 48000, outRate: 44100);
     RateConverter rc = match (give made) { case Some(value: c): give c; case None: { return "the converter was refused"; } };
     if (rc.ready(frames: 1)) { return "a fresh converter was ready for a frame"; }
+    if (!rc.ready(frames: 0)) { return "a fresh converter was not ready for no frames"; }
     int64 room = rc.room();
     if (room < BLOCK) { return "a fresh converter had room for ${room} frames, less than a block"; }
     FixedArray<float32> x = toneOf(hz: 0.0, a: 0.5, rate: 48000, frames: BLOCK);
@@ -224,7 +238,13 @@ unsafe fn string readyAndRoom() {
     if (after != room - BLOCK) { return "a block's push left room for ${after} frames where ${room} - 128 was due"; }
     if (!rc.ready(frames: 1)) { return "a block pushed made no frame ready"; }
     if (rc.ready(frames: BLOCK)) { return "a block pushed made a block of output ready, beyond what it can read"; }
-    return "";
+    FixedArray<float32> rest = toneOf(hz: 0.0, a: 0.5, rate: 48000, frames: after);
+    rc.push(input: rest.dataPtr(), at: 0, channelStride: after, frames: after);
+    int64 none = rc.room();
+    if (none != 0) { return "a push of all its room, ${after} frames, left room for ${none}"; }
+    rc.push(input: rest.dataPtr(), at: 0, channelStride: after, frames: 1);
+    none = rc.room();
+    return none == 0 ? "" : "a push into no room left room for ${none}";
 }
 
 // A constant comes out as itself, 48 kHz down to 44.1 kHz and 44.1 kHz up to 48 kHz.

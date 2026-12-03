@@ -7,8 +7,8 @@
 //   band. RESEARCH.md § 9.4 measured it at 108 dB of SINAD and 6.0 ms of one core per second for one channel.
 // - **The table is computed in float64 and rounded once to float32,** with std's `sin`, so a program that sets
 //   `reproducible-float` gets the same table, and the same samples, on every leg (decision 14).
-// - **Positions step in whole numbers:** the rates reduced by their greatest common divisor, an output frame advances
-//   the input position by `up / down` exactly, so a stream never drifts however long it runs.
+// - **Positions step in whole numbers:** an output frame advances the input position by the input's rate over the
+//   output's exactly, kept as a whole frame and a remainder, so a stream never drifts however long it runs.
 // - **It is pulled:** `push` takes input frames, `ready(frames:)` says whether `pull` can make that many from them, and
 //   `room()` how many more `push` can take. Before the stream it reads silence, so its first frames ramp in.
 // - **Everything is drawn at the make from the program's memory** (decision 36): the table, one frame's taps, and the
@@ -55,29 +55,18 @@ fn float64 besselI0(float64 x) {
     return sum;
 }
 
-fn int64 gcdOf(int64 a, int64 b) {
-    int64 x = a;
-    int64 y = b;
-    while (y != 0) {
-        int64 r = x % y;
-        x = y;
-        y = r;
-    }
-    return x;
-}
-
 fn RateError fromCapacity(CapacityError e) {
     return match (e) { case BadCapacity: RateError::BadRate; case OutOfMemory: RateError::OutOfMemory; };
 }
 
 type resource RateConverter {
-    Slots<float32, AudioMemory> table;     // K(u) for u from 0 to CROSSINGS at PHASES a crossing, and two guard entries
+    Slots<float32, AudioMemory> table;     // K(u) for u from 0 to CROSSINGS at PHASES a crossing, its end 0
     Slots<float32, AudioMemory> taps;      // one output frame's taps, 2 * span + 2 of them
     Slots<float32, AudioMemory> rows;      // planar: `lanes` rows of `capacity` input frames
     int32 lanes = 1;
     int64 capacity = 0;    // the input frames a row holds
-    int64 span = 0;        // the input frames read each side of a position
-    int64 up = 1;          // the input frames an output frame advances, as up / down, reduced
+    int64 span = 0;        // the kernel's reach in input frames, whole: a position reads span before it and span + 1 after
+    int64 up = 1;          // the input frames an output frame advances, as up / down: the two rates
     int64 down = 1;
     float64 scale = 1.0;   // how far the kernel is stretched: the input's rate over the output's going down, else 1
     int64 origin = 0;      // the input frame at a row's position 0, below 0 for the silence before the stream
@@ -114,11 +103,6 @@ type resource RateConverter {
             i = i + 1;
         }
         i = 0;
-        while (i < this.taps.count()) {
-            this.taps[i] = 0;
-            i = i + 1;
-        }
-        i = 0;
         while (i < this.rows.count()) {
             this.rows[i] = 0;
             i = i + 1;
@@ -137,16 +121,15 @@ type resource RateConverter {
         if (channels < 1 || inRate < 1 || outRate < 1 || inRate == outRate || block < 1 || most < 1) {
             return Result::Err(error: RateError::BadRate);
         }
-        int64 g = gcdOf(a: inRate, b: outRate);
-        int64 up = inRate / g;
-        int64 down = outRate / g;
+        int64 up = inRate;
+        int64 down = outRate;
         float64 scale = inRate > outRate ? cast<float64>(inRate) / cast<float64>(outRate) : 1.0;
-        int64 span = cast<int64>(floor(x: cast<float64>(CROSSINGS) * scale)) + 1;
+        int64 span = cast<int64>(floor(x: cast<float64>(CROSSINGS) * scale));
         // A pull of `most` reads up to `most * up / down + 1` positions on, each with `span` frames either side, and
         // the push that made it ready may have brought a block beyond what it needs.
         int64 capacity = most * up / down + 1 + 2 * span + 2 + block;
         Result<Slots<float32, AudioMemory>, CapacityError> t =
-            Slots::<float32, AudioMemory>.take(allocator: memory, capacity: cast<isize>(CROSSINGS * PHASES + 2));
+            Slots::<float32, AudioMemory>.take(allocator: memory, capacity: cast<isize>(CROSSINGS * PHASES + 1));
         Slots<float32, AudioMemory> table = match (give t) {
             case Ok(value: s): give s;
             case Err(error: e): { return Result::Err(error: fromCapacity(e: e)); }

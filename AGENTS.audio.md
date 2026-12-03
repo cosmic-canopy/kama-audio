@@ -785,9 +785,13 @@ This repository's documents, each to one purpose:
     golden harness, the first golden `loop-exact`, and `setValueCurveAtTime` with the golden `param-automation`, which
     finishes `AudioParam`'s timeline (2026-12-02). What is left, in order:
     0. **The start:** pull kyoten, fast-forward `../kama-window` and `../kama-graphics`, and run both gates on the pin;
-       read kama's log on origin's `dev` since `c25746e2` (its tip at the end of 2026-12-03; the pin, `9a5ac562`, is
+       read kama's log on origin's `dev` since `813a6d13` (its tip at the end of 2026-12-03; the pin, `9a5ac562`, is
        0.9.1045). **Both gates were green on 2026-12-03 on the pin:** this package's 352 cases on every leg, its 3
-       goldens matched on each, and kyoten's engine's 1080.
+       goldens matched on each, and kyoten's engine's 1080. kama to 0.9.1049 needs no bump for audio: std's `Url`,
+       percent-encoding and `resolve`'s fix (0.9.1046, 0.9.1047), and `spawn job` (0.9.1048, 0.9.1049), none of which
+       the package calls. KR-460, filed and open, leaks what a local of `Optional<string>`, `Result<string, E>` or
+       `Optional<DynamicArray<…>>` held when a call's result is assigned to it: nothing here assigns to one (read on
+       2026-12-03), so a new local of those types is declared, never reassigned, until it closes.
     1. **The real-time `AudioContext`, natively first, its device handed in** (decision 53). Its converter is built
        (`audio::dsp::RateConverter`, decision 54, 2026-12-03). In order, each test-first:
        1. **the `AudioDevice` contract and a `ManualDevice`:** open at a rate (the device's own when none is asked),

@@ -446,14 +446,16 @@ so a quantum is a call.
 
 ## Connections
 
-**A node's output connected to another node's input, and the lifetime rule it brings** (decisions 3, 4, 6, 8 and 34;
-Web Audio's `connect(destinationNode)`).
+**A node's output connected to another node's input, cut again, and the lifetime rule it brings** (decisions 3, 4, 6,
+8, 34 and 52; Web Audio's `connect(destinationNode)`, `disconnect()` and `disconnect(destinationNode)`).
 
 ### `audio::AudioNode`
 
 **A contract every node implements,** as Web Audio's `AudioNode` is the base of every node. kama's inheritance cannot
 carry it, since a derived type may add no public member and each node adds its own. Its members:
 - `connect(destination:)`, which takes any node with an input;
+- `disconnect()` and `disconnectFrom(destination:)`, which cut every connection out of the node, or the one to
+  `destination`;
 - `numberOfInputs()` and `numberOfOutputs()`, Web Audio's: a gain and the destination have one of each, and a source
   no input and one output;
 - `linkFor(key:)`, the node's context and id. Its key's type is in `audio::graph`, so only the package can call it.
@@ -478,12 +480,40 @@ carry it, since a derived type may add no public member and each node adds its o
   - every declared connection held, as `TooManyConnections` (decision 6). A connection already held is taken even then,
     since it adds none.
 
+### `disconnect()` and `disconnectFrom(destination:)`
+
+- **`disconnect()` cuts every connection out of the node,** Web Audio's `disconnect()`, and
+  **`disconnectFrom(destination:)` the one to `destination`,** Web Audio's `disconnect(destinationNode)` with its one
+  output (decision 52: kama has no overloading, and `disconnect()` is the form programs write most). The forms naming
+  an output, an input or a parameter come with the first node or connection that needs them.
+- **Each answers `Result<Unit, AudioError>`,** as `connect` does.
+- **A cut is taken out of the program side's record at the call,** so its declared connection is free at once, and its
+  command, `Disconnect(from, to)` or `DisconnectAll(from)`, is added to the backlog. A connect behind it lands behind
+  it, so the audio side never holds more than it declared. The audio side cuts in the quantum the command lands in
+  (decision 32), at once, with no fade, as every browser does.
+- **`disconnect()` refuses nothing Web Audio's refuses,** so with nothing to cut it is taken and sends nothing, the
+  backlog full or not. With something to cut, a full backlog is `TooManyCommands`, changing nothing.
+- **What `disconnectFrom` refuses, changing nothing,** checked in this order:
+  - a node of another context, as `InvalidAccess`. Contexts are told apart before the connections, since the other
+    context's node may carry the slot and generation of the node this one's connection goes to;
+  - a node this one's output does not go to, a source among them, as `InvalidAccess`, Web Audio's InvalidAccessError
+    (Chromium's and WebKit's find no input to cut, so a source is not `connect`'s `IndexSize`);
+  - a full backlog, as `TooManyCommands` (decision 8), after Web Audio's refusals.
+- **What a cut does on the audio side:** the order's search is due, so a cycle cut is unmuted and back in the order,
+  and a node's channels are its remaining inputs' from that quantum. A cut from all also makes the lifetime walk due,
+  since a released node it fed may be fed by nothing that can sound any more. A cut naming a destination does not:
+  the program held that node at the call, and its release, if any, comes after the cut, so the node can still sound
+  and keeps what it feeds.
+- **The audio side refuses and counts a cut it cannot make,** which no call sends: one naming a node at another
+  generation, one of a connection it does not hold, and one from all of a node with no connection.
+
 ### The connections on each side
 
 `audio::graph::Connections` is a fixed pool of `connectionCapacity` connections, with a list of each node slot's
 outputs, drawn from the program's memory at the make. Each side holds one:
 - **the program side's** answers at the call whether a connection is held already and whether a declared one is free.
-  A freed node takes its connections with it when the way back is read, so they come back then;
+  A cut gives its connection back at the call, and a freed node takes its connections with it when the way back is
+  read, so they come back then;
 - **the audio side's** is what the lifetime walk follows, and a node it frees takes its connections with it at once.
 
 **A slot's list is the connections of the node in it, and they leave with it.** Only outputs are listed, and a
@@ -501,10 +531,10 @@ deleted once nothing references it and then disconnects its outputs).
 - **A node's own outputs keep nothing alive,** so a released node feeding a held one is freed at once.
 - **A released cycle that nothing feeds is freed whole,** though each of its nodes feeds another. A count of live
   inputs alone would keep it forever, which is why the rule is a walk.
-- **The walk:** in a quantum that applied a release, the engine marks every node reached along the outputs from the
-  nodes that can sound, with an explicit stack in its marks' storage, so it neither recurses nor allocates; then it
-  frees every released node it did not reach, taking its connections out and reporting it on the way back. A quantum
-  that releases nothing does not walk.
+- **The walk:** in a quantum that applied a release or a cut from all, or after one in which a released source ended,
+  the engine marks every node reached along the outputs from the nodes that can sound, with an explicit stack in its
+  marks' storage, so it neither recurses nor allocates; then it frees every released node it did not reach, taking its
+  connections out and reporting it on the way back. Any other quantum does not walk.
 - **What it costs:** a pass over the slots and the connections. At 1,024 nodes and 4,096 connections a walk took 5.0 µs
   natively on the M4 and 6.6 µs on wasm under node, a quarter of a percent of a 128-frame quantum at 48 kHz; at 4,096
   nodes and 16,384 connections, 42 µs and 55 µs (`.scratch/aud1-mark/`, release builds, 2026-11-18, load average 4 to
@@ -533,6 +563,30 @@ deleted once nothing references it and then disconnects its outputs).
   - a held node feeding two released nodes keeps both, and every declared connection comes back on both sides once all
     three are freed;
   - a freed node's slot, taken again, starts with no connections.
+- **Tested** (`tests/src/disconnect_tests.kama`, the `disconnect` cases, 12 of them, each seen red against a stub
+  first):
+  - every node's two forms, a gain's, a constant's, a buffer source's and the destination's, send their commands in
+    order, and only a flush sends them;
+  - with nothing to cut, `disconnect()` is taken and sends nothing, with the backlog full too, on the destination, and
+    once a node's last connection is cut;
+  - a destination not connected is `InvalidAccess`: one never connected, one that only feeds the node, a source, and a
+    connection cut already; nothing is sent, and the connection the other way is still held;
+  - a node of another context is `InvalidAccess` both ways, though it carries the slot and generation of the node
+    this context's connection goes to, which is still held;
+  - a full backlog is `TooManyCommands` after Web Audio's refusals, for both forms, and cuts nothing;
+  - a cut gives its connection back at the call, so a connect behind it is taken before any flush, and the audio side
+    holds them all and refuses none;
+  - a cut from all frees, in the quantum it lands in, a released chain nothing that can sound feeds any more, and keeps
+    a released node another held node still feeds;
+  - a cut into a held node frees nothing, the cut of a node's newest connection keeps its older one on both sides, and
+    the held node's own release then frees what it fed;
+  - a cycle cut, and a node's loop to itself cut from all, are each unmuted and back in the order, each in a quantum of
+    its own;
+  - the destination's cut from a cycle unmutes it from the quantum the cut lands in, heard in the render;
+  - a node's channels are its remaining inputs' after a cut, heard in a 5.1 render: a stereo feed in the front, then a
+    mono one in the centre alone;
+  - the audio side refuses and counts a cut naming another generation either way, of a connection it does not hold,
+    and from all of another generation or of a node with no connection, and keeps the connection it holds.
 
   The `nodes` cases cover the context's eleven parts, each in turn refused with what came before it given back, and a
   connection capacity's range.
@@ -1386,8 +1440,8 @@ for byte after each. **The first pass caught 71 of 78, 3 by a hang, and kama ref
   - a node made muted, since the search, due in the quantum of every make, writes every held node's muting before
     anything reads it;
   - the search run in every quantum, or left due, which orders nothing differently and only costs more;
-  - a muted node never unmuted: a cycle breaks only when its nodes are freed, until `disconnect()` comes, and its case
-    comes with it;
+  - a muted node never unmuted: a cycle broke only when its nodes were freed. **Caught since 2026-12-03** by the
+    `disconnect` cases, a cycle cut and the destination's cut from one (§ Disconnecting, below);
   - `nodeCapacity` of 2^32 or more taken: no allocator a test can hand has room for 2^32 rows, and both ways answer
     `OutOfMemory`, so the guard is held by review.
 
@@ -1584,3 +1638,21 @@ its timelines, its automation, the audio side's commands and reports, and the ca
 **The rerun of the sharpened and replaced: 122 of 125 caught, the other 3 equivalent.** The finiteness test's removal
 left an infinite duration to the 2^51 test, whose own mutation now traps the tests program on that duration's cast,
 and is caught so.
+
+### Disconnecting
+
+Each of 42 mutations of `disconnect()` and `disconnectFrom(destination:)` runs through the whole gate
+(`.scratch/aud1/mutate_disconnect.py`, from a worktree), and each file is restored byte for byte after each: the
+program side's two calls, the commands' text and the hold (`src/graph/graph.kama`), the connections' removal
+(`src/graph/connections.kama`), the audio side's two cuts (`src/graph/engine.kama`), and each node's forwarding
+(`src/gain.kama`, `src/constant.kama`, `src/buffersource.kama`, `src/destination.kama`). **41 turn a case red, none by
+a hang, and kama refuses none; the other is equivalent.**
+- **Two cases were sharpened before the pass,** for mutations its list named: each of `cycleCut`'s cuts lands in a
+  quantum of its own, so neither cut's search hides the other's, and a node's newest connection is cut while its older
+  one is kept, the one cut that moves a list's head.
+- **The one equivalent is `remove` without its range guard:** every caller names a node it holds, the audio side's
+  after checking its generation. The guard stays, as `firstOut`'s does, for a caller that someday does not.
+- **The render order's last equivalent is caught:** the muting only ever set, never cleared, run again through the
+  whole gate, turns the two cases written for it red, and a destination case.
+
+**42 of 43 caught, the other equivalent.**

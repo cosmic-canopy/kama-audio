@@ -7,7 +7,7 @@ Each row's reasoning: what drives it, what it builds, what it needs, what is ope
   [FEATURES.md](FEATURES.md), and how it was decided is the git log.
 - `tools/check-roadmap.sh` holds every section to a row.
 
-**Every row keeps the decided design** (AGENTS.audio.md § Decided, 1 to 51): one engine in kama on both legs, the two
+**Every row keeps the decided design** (AGENTS.audio.md § Decided, 1 to 53): one engine in kama on both legs, the two
 tiers, Web Audio's names, the real-time model, the two legs, the ladders, the module cut, the commands' timing, the
 slots, the program's memory as callbacks, the offline render as a request the program polls, a block for each node's
 samples, `AudioParam`'s pool of events, a buffer's samples from the program's memory, and its linear reader.
@@ -70,7 +70,9 @@ round a loop near its end, not exact to the sample. Web Audio's `AudioBufferSour
     cosmic-forge `dabbeb7`, `@kama/ui` `a381992` and `@kama/http` `a43c5a8` send neither `Cross-Origin-Opener-Policy`
     nor `Cross-Origin-Embedder-Policy`, and none names `SharedArrayBuffer`), so its loop takes the page route first,
     unless cosmic-forge sends the two headers;
-  - the loop seam's test: its fixture, and how a seam is compared: decided, 47.
+  - the loop seam's test: its fixture, and how a seam is compared: decided, 47;
+  - `disconnect`'s forms and their names, since kama has no overloading: decided, 52;
+  - how the real-time context gets its device, so its own logic is tested without hardware: decided, 53.
 - **Done:**
   - `examples/loop` plays from one source natively and in both pinned browsers, muted, on both web routes;
   - its golden passes on every leg;

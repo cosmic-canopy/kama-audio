@@ -28,7 +28,7 @@ It is the audio half of kyoten's rule that each engine module is built on a gene
 command protocol's timing (32 and 33), its slots (34 and 35), the program's memory (36), the offline render (37),
 where a node's samples live (38), the first source (39), `AudioParam`'s timeline (40 to 43), a buffer's samples
 (44 and 45), the buffer player's reader and the loop seam's test (46 and 47), how a buffer is written (48), the loop's
-edges (49 and 50), a curve's end (51), and `disconnect`'s names (52),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
+edges (49 and 50), a curve's end (51), `disconnect`'s names (52), and the real-time context's device (53),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
 This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
@@ -260,8 +260,33 @@ This repository's documents, each to one purpose:
     the 11 misses, four cases were sharpened (one new), four redundant tests removed, and three are equivalent; the
     rerun caught 122 of the 125 left, the other 3 equivalent. Reading the misses moved the loop golden's source to frame
     37, so its seams fall inside quanta.
+  - on 2026-12-03, **`disconnect()` and `disconnectFrom(destination:)`** (decision 52; SPEC.md § Connections), step 1,
+    the rest of AUD-1's commands, on Web Audio's text and the three engines' read first (RESEARCH.md § 15):
+    - the program side's record cut at the call, `Disconnect` and `DisconnectAll` applied in the quantum they land in,
+      the order's search due after either and the walk after a cut from all (the engine's flag now `walkDue`);
+    - 12 `disconnect` cases (`tests/src/disconnect_tests.kama`), each seen red against a stub first, two sharpened
+      before the mutation pass;
+    - proved by mutation (SPEC.md § Proved by mutation, Disconnecting): 41 of 42 caught, the other equivalent, and the
+      render order's last equivalent, a muted node never unmuted, caught by them.
 
-  326 cases, green on every leg: native debug and release, wasm debug and release.
+  338 cases, green on every leg: native debug and release, wasm debug and release.
+- **Settled while building `disconnect`, reported to the owner to object to** (within decisions 4, 8, 32 and 52, on Web
+  Audio's text and Chromium's, Firefox's and WebKit's sources, RESEARCH.md § 15):
+  - **`disconnect()` with nothing to cut is taken and sends nothing,** the backlog full or not, as Web Audio's refuses
+    nothing; with something to cut, a full backlog is `TooManyCommands`;
+  - **a source named by `disconnectFrom` is `InvalidAccess`, not `connect`'s `IndexSize`,** as Chromium's and WebKit's
+    answer: there is no input to cut, so it is not connected;
+  - **Web Audio's refusals come before the backlog's,** as a buffer source's start orders its own;
+  - **a cut is one command, `Disconnect(from, to)` or `DisconnectAll(from)`,** so a cut from all takes one place in the
+    backlog however many connections it cuts;
+  - **a cut gives its declared connection back at the call,** before any flush, since the connect behind it lands
+    behind it;
+  - **only a cut from all makes the walk due:** a cut naming a destination cannot free anything, since the program held
+    that node at the call and its release comes after. The engine's flag `released` is now `walkDue`;
+  - **the audio side refuses and counts a cut from all of a node with no connection,** which no call sends, as it
+    refuses a connection it holds already;
+  - **a cut lands at once, with no fade,** as in every browser: a fade before it is the program's, or the upper tier's
+    (AUD-30).
 - **Settled while building the curve, reported to the owner to object to** (within decisions 43, 44 and 51, on Web
   Audio's text at `afa7542e`, then Chromium `4168f4bc` and Firefox `f422736c`, read on 2026-12-02):
   - **a cancel at exactly a curve's end keeps it,** as Chromium and Firefox do, though the text's range is closed,
@@ -652,8 +677,8 @@ This repository's documents, each to one purpose:
     caught,** 3 by a hang, none refused by kama, the other 5 equivalent. The first pass caught 71 of 78. One miss showed
     every cycle reached from its own lowest slot, now written as cycles reached through their feeder; one was a
     redundant clearing, now gone. The equivalents: a node made muted (the search writes it first), the search every
-    quantum or left due (cost only), a muted node never unmuted (until `disconnect()`), and the 2^32-row guard (held
-    by review).
+    quantum or left due (cost only), a muted node never unmuted (caught by the `disconnect` cases since 2026-12-03),
+    and the 2^32-row guard (held by review).
   - the ring and the backlog (`.scratch/aud29/mutate_ring.py`, through the whole gate): 38 of 39 mutations of
     `src/rt/ring.kama` are caught, none by a hang.
     - **The miss is the publish made relaxed,** a weak-memory race: caught in one run, missed in the next. So the
@@ -738,19 +763,23 @@ This repository's documents, each to one purpose:
     golden harness, the first golden `loop-exact`, and `setValueCurveAtTime` with the golden `param-automation`, which
     finishes `AudioParam`'s timeline (2026-12-02). What is left, in order:
     0. **The start:** pull kyoten, fast-forward `../kama-window` and `../kama-graphics`, and run both gates on the pin;
-       read kama's log on `dev` since `b3d919a5` (0.9.1044, its tip at the end of 2026-12-02). 0.9.1044 needs no bump
-       for audio: std::app's `quit` takes a `uint8` on every target (KR-454), and every quit here passes one.
-       **Both gates were green on 2026-12-02 on the pin:** this package's 326 cases on every leg, its 2 goldens matched
-       on each, and kyoten's in 10 min 55 s.
-    1. **The rest of AUD-1's commands, each with its call:** `disconnect()` and its forms, each needing a name of its own
-       since kama has no overloading, which brings the cases for a muted node unmuted and a slot reused after a node of
-       more channels. Its questions are asked at the start, after Web Audio's text and the engines' are read.
-    2. Then the context's options and memory (AUD-4) and `update()` (AUD-5), and AUD-29's other parts in
-       ROADMAP_DETAIL.md § AUD-29's list, up to its *Done*: `examples/loop` natively and in both pinned browsers, its
-       wasm and render cost measured, and its FEATURES.md rows `built`.
+       read kama's log on origin's `dev` since `c25746e2` (its tip at the end of 2026-12-03; the pin, `9a5ac562`, is
+       0.9.1045). **Both gates were green on 2026-12-03 on the pin:** this package's 338 cases on every leg, its 2
+       goldens matched on each, and kyoten's engine's 1080.
+    1. **The real-time `AudioContext`, natively first, its device handed in** (decision 53): the `AudioDevice` contract
+       and a `ManualDevice` the tests drive at any period; the FIFO between a device's period and the declared block
+       (decision 15); the context's options and `update()`, the rest of AUD-4 and AUD-5; its states (decision 16);
+       output timestamps and the underrun count; then `MiniaudioDevice` (decision 17), muted or the null device in the
+       gate. Its questions are asked at the start, after decisions 11 and 15 to 17, RESEARCH.md § 7.3, and the probes
+       `aud-probe-device`, `aud-probe-context` and `area4/rt/` are read.
+    2. Then the web's two routes and the unlock (AUD-7, AUD-10), WAV through dr_wav (AUD-21), and AUD-29's *Done* in
+       ROADMAP_DETAIL.md: `examples/loop` natively and in both pinned browsers, its wasm and render cost measured, and
+       its FEATURES.md rows `built`.
+    AUD-1's last forms (an output, an input or a parameter named) come with the first node or connection that needs
+    them (decision 52).
   - **A mutation pass takes about 45 s a mutation** through the whole gate on a quiet machine, so a batch of 100 is over
     an hour: run it in the background from a worktree, as `.scratch/aud29/mutate_curve.py` does.
-- **Read first:** § Decided (4, 6, 9 and 32 to 51 above all), SPEC.md § Contexts and nodes, § The commands, § The
+- **Read first:** § Decided (4, 6, 9, 11, 15 to 17 and 32 to 53 above all), SPEC.md § Contexts and nodes, § The commands, § The
   audio side and the way back, § Connections, § The offline render, § The destination and the render's order, § The
   render and the first source and § Parameters, ROADMAP_DETAIL.md § AUD-29, RESEARCH.md § 11 (the engines' render
   memory and the layouts timed), § 12 (Web Audio's parameters and the engines' timelines), § 13 (sample memory) and
@@ -770,18 +799,19 @@ This repository's documents, each to one purpose:
 
   The synth's oscillators (`synth.kama`) need band-limiting first, since Web Audio's must not alias. Taken code is held
   to this package's rules like any other: test-first, proved by mutation.
-- **The pin is 0.9.1033 (`03c39cb2`) on both machines.**
-  - The Windows box bumped kyoten's `.kama-version` to it on 2026-11-26, at the owner's word ("yes you can bump"), and
-    retired KY-69 and KY-70 with it. The Mac rebuilt it from a clean clone on 2026-12-02, keeping 0.9.1027 (`25d97c29`,
-    the pin from 2026-11-22) in kyoten's `.scratch/kama-pin-0.9.1027`, beside 0.9.1026, 0.9.981, 0.9.978, 0.9.966 and
-    P5 to P9's 0.9.945.
-  - This package's gate is green on it, 273 cases on every leg with no change, as it was on 0.9.1027, and 326 with the
-    goldens and the curve (2026-12-02). kyoten's
-    `tools/test.sh` is green on it on the Mac (2026-12-02, 10 min 55 s), with Windows's
-    counts: the engine's 1061 cases natively and on wasm, each debug and release, the frame guard, the tool's 321,
-    `kyoten check`, fps natively and on wasm, and vr checked.
+- **The pin is 0.9.1045 (`9a5ac562`) on both machines.**
+  - The Windows box bumped kyoten's `.kama-version` to it on 2026-12-02, at the owner's word ("1. Yes": KR-451 made
+    `kama check` on kyoten's engine take 16 to 18 s where 0.9.1033 took 40 to 50), with nothing to port. The Mac rebuilt
+    it from a clean clone on 2026-12-03, keeping 0.9.1033 (`03c39cb2`, the pin from 2026-11-26) in kyoten's
+    `.scratch/kama-pin-0.9.1033`, beside 0.9.1027, 0.9.1026, 0.9.981, 0.9.978, 0.9.966 and P5 to P9's 0.9.945.
+  - This package's gate is green on it with no change, 326 cases on every leg and both goldens matched, and 338 with
+    `disconnect` (2026-12-03). kyoten's `tools/test.sh` is green on it on the Mac (2026-12-03): the engine's 1080 cases
+    natively and on wasm, each debug and release, the frame guard, the tool's 340, `kyoten check`, fps natively and on
+    wasm, and vr checked.
     Its native legs need Homebrew's `CPATH` and `LIBRARY_PATH`, where the engine's tests compile `@kama/window`'s C;
     `.scratch/env.sh` sets both.
+  - **The editor's language server is an older kama than the pin:** it flags `when:` and `out` as reserved in code the
+    pin builds, so its diagnostics on this package are noise. `kama check` on the manifests is the check.
   - **`try new` covers a `Shared`'s whole box since 0.9.973 (KR-399), and leaks nothing it was given since 0.9.971
     (KR-402).** So KAUD-8 is retired, and the context's state is one `Shared` made by `try new(allocator:)`
     (`.scratch/aud2-trynew/`: `None` at every budget below 224 bytes, 0 bytes left out each time).
@@ -2020,6 +2050,21 @@ Those questions stay in kyoten's `audio.md`.
     - **Why:** decision 3 keeps Web Audio's names, and `node.disconnect()` is the form programs write most, for tearing a
       node down, so it ports letter for letter. The form that names a destination reads as what it does: a gain
       disconnected from the destination.
+53. **Decided on 2026-12-03: the real-time context is handed its device** (AUD-29, the real-time context; decisions 11,
+    15, 16 and 17, and kyoten's rule that dependencies are injected). The context's own logic must be tested without
+    hardware: the FIFO when a device's period is not a multiple of the block, the underrun count, output timestamps and
+    the context's states. Offered the device handed in, or chosen inside with a tests-only seam to swap it, the owner
+    took the recommendation.
+    - **`AudioContext.make(options:, device:)` takes any implementation of the package's `AudioDevice` contract:**
+      miniaudio's natively, the Wasm Audio Worklet's on the web, and a manual device whose callback a test drives at any
+      period.
+    - **The contract is decision 17's device seam.** A console's package implements it, in kama or over miniaudio's
+      custom-backend vtable, and kama-native backends later replace miniaudio as another implementation, with no change
+      to a program.
+    - **Samples are still tested offline** (decision 17); the manual device tests what only a real-time context does.
+    - **Why:** kyoten's rule (AGENTS.kyoten.md § Rules, the owner, 2026-11-08) that code takes what it depends on as a
+      parameter, so a test hands a fake: kyoten's own tests then hand its audio module a fake device, as they hand `run`
+      a headless window. It costs one argument more than Web Audio's `new AudioContext()`.
 
 ## Where the truth is
 

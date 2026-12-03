@@ -38,6 +38,13 @@ type resource AudioDestinationNode implements AudioNode, Copyable<This>(bare: gi
         return this.state.connectFrom(from: this.state.destination(), destination: destination);
     }
 
+    // Disconnects every connection out of the destination, and the one to `destination` (`AudioNode`'s contract).
+    public fn Result<Unit, AudioError> disconnect() { return this.state.disconnectAll(from: this.state.destination()); }
+
+    public fn Result<Unit, AudioError> disconnectFrom(AudioNode destination) {
+        return this.state.disconnectFrom(from: this.state.destination(), destination: destination);
+    }
+
     // Web Audio's `numberOfInputs` and `numberOfOutputs`: one each.
     public const fn int32 numberOfInputs() { return 1; }
 

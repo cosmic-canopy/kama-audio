@@ -94,6 +94,8 @@ type resource OfflineAudioContext implements BaseAudioContext {
     friend audiotests::refusedIn[refused];
     friend audiotests::forgeIn[forge];
     friend audiotests::forgeConnectIn[forgeConnect];
+    friend audiotests::forgeDisconnectIn[forgeDisconnect];
+    friend audiotests::forgeDisconnectAllIn[forgeDisconnectAll];
     friend audiotests::markIn[mark];
     friend audiotests::orderAtIn[orderAt];
     friend audiotests::mutedIn[muted];
@@ -238,4 +240,11 @@ type resource OfflineAudioContext implements BaseAudioContext {
 
     // A connection no call would send, added to the backlog: from `from`'s output to `to`'s input, any ids at all.
     private fn bool forgeConnect(int64 from, int64 to) { return this.state.send(command: Command::Connect(from: from, to: to)); }
+
+    // A disconnect no call would send, added to the backlog: of `from`'s output from `to`'s input, or from all, any ids.
+    private fn bool forgeDisconnect(int64 from, int64 to) {
+        return this.state.send(command: Command::Disconnect(from: from, to: to));
+    }
+
+    private fn bool forgeDisconnectAll(int64 from) { return this.state.send(command: Command::DisconnectAll(from: from)); }
 }

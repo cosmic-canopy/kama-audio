@@ -105,6 +105,8 @@ type value Current {
 type enum Command {
     Made(int64 node, NodeKind kind),
     Connect(int64 from, int64 to),
+    Disconnect(int64 from, int64 to),
+    DisconnectAll(int64 from),
     Start(int64 node, int64 frame, float64 lead),
     Stop(int64 node, int64 frame),
     Release(int64 node),
@@ -144,6 +146,18 @@ type enum Command {
                 int64 toSlot = slotOf(id: t);
                 int64 toGeneration = generationOf(id: t);
                 return "connect ${fromSlot}:${fromGeneration} to ${toSlot}:${toGeneration}";
+            }
+            case Disconnect(from: f, to: t): {
+                int64 fromSlot = slotOf(id: f);
+                int64 fromGeneration = generationOf(id: f);
+                int64 toSlot = slotOf(id: t);
+                int64 toGeneration = generationOf(id: t);
+                return "disconnect ${fromSlot}:${fromGeneration} from ${toSlot}:${toGeneration}";
+            }
+            case DisconnectAll(from: f): {
+                int64 fromSlot = slotOf(id: f);
+                int64 fromGeneration = generationOf(id: f);
+                return "disconnect ${fromSlot}:${fromGeneration} from all";
             }
             case Start(node: n, frame: f, lead: l): {
                 int64 slot = slotOf(id: n);
@@ -464,6 +478,33 @@ type resource ContextState {
         if (this.links.length() >= this.links.capacity()) { return Result::Err(error: AudioError::TooManyConnections); }
         bool linked = this.links.add(from: from, to: to.id);
         bool sent = this.send(command: Command::Connect(from: from, to: to.id));
+        return Result::Ok(value: Unit::Unit);
+    }
+
+    // Disconnects the node `from` names from `destination`'s input (`AudioNode.disconnectFrom`, decision 52): taken out
+    // of the program side's record at the call, so its declared connection is free at once, and its command sent behind
+    // the calls before it. `InvalidAccess` for a node of another context, then for one the node's output does not go to,
+    // a source among them, as Web Audio's disconnect checks them; then `TooManyCommands` with the backlog full. A
+    // refusal changes nothing.
+    public unsafe fn Result<Unit, AudioError> disconnectFrom(int64 from, AudioNode destination) {
+        ContextKey key = ContextKey.mint();
+        NodeLink to = destination.linkFor(key: key);
+        if (to.state != this.where()) { return Result::Err(error: AudioError::InvalidAccess); }
+        if (!this.links.has(from: from, to: to.id)) { return Result::Err(error: AudioError::InvalidAccess); }
+        if (!this.canSend()) { return Result::Err(error: AudioError::TooManyCommands); }
+        bool cut = this.links.remove(from: from, to: to.id);
+        bool sent = this.send(command: Command::Disconnect(from: from, to: to.id));
+        return Result::Ok(value: Unit::Unit);
+    }
+
+    // Disconnects every connection out of the node `from` names (`AudioNode.disconnect`, decision 52): taken out of the
+    // program side's record at the call, and one command sent. With nothing to cut it is taken and sends nothing, as
+    // Web Audio's refuses nothing; else `TooManyCommands` with the backlog full, changing nothing.
+    public fn Result<Unit, AudioError> disconnectAll(int64 from) {
+        if (!this.links.hasAny(from: from)) { return Result::Ok(value: Unit::Unit); }
+        if (!this.canSend()) { return Result::Err(error: AudioError::TooManyCommands); }
+        isize cut = this.links.removeFrom(from: from);
+        bool sent = this.send(command: Command::DisconnectAll(from: from));
         return Result::Ok(value: Unit::Unit);
     }
 
@@ -1268,6 +1309,14 @@ type resource NodeHold implements Copyable<This>(bare: give) {
     public unsafe fn Result<Unit, AudioError> connect(AudioNode destination) {
         return this.state.connectFrom(from: this.row, destination: destination);
     }
+
+    // Disconnects this node's output from `destination`'s input, and every connection out of it
+    // (`AudioNode.disconnectFrom` and `AudioNode.disconnect`, `ContextState.disconnectFrom` and `disconnectAll`).
+    public unsafe fn Result<Unit, AudioError> disconnectFrom(AudioNode destination) {
+        return this.state.disconnectFrom(from: this.row, destination: destination);
+    }
+
+    public fn Result<Unit, AudioError> disconnect() { return this.state.disconnectAll(from: this.row); }
 
     // The node's parameter `index` (`audio::AudioParam`): its `[[current value]]`, and its calls.
     public const fn float32 paramValue(int32 index) { return this.state.parameterValue(node: this.row, index: index); }

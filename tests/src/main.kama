@@ -3,7 +3,7 @@
 // the exit status is 1 when any case failed. Nothing here makes a sound: every render is offline.
 
 import { core::println, Tally, ringTests, backlogTests, slotsTests, slotArrayTests, nodesTests, commandsTests,
-         audioSideTests, connectTests, renderTests, suspendTests, destinationTests, constantTests, stopTests,
+         audioSideTests, connectTests, disconnectTests, renderTests, suspendTests, destinationTests, constantTests, stopTests,
          paramTests, automationTests, bufferTests, bufferSourceTests, mixTests, goldenTests, loopTests, curveTests };
 
 fn uint8 main() {
@@ -16,6 +16,7 @@ fn uint8 main() {
     commandsTests(t: t);
     audioSideTests(t: t);
     connectTests(t: t);
+    disconnectTests(t: t);
     renderTests(t: t);
     suspendTests(t: t);
     destinationTests(t: t);

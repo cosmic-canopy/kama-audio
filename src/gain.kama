@@ -36,6 +36,13 @@ type resource GainNode implements AudioNode, Copyable<This>(bare: give) {
     // Connects this node's output to `destination`'s input (`AudioNode`'s contract).
     public fn Result<Unit, AudioError> connect(AudioNode destination) { return this.hold.connect(destination: destination); }
 
+    // Disconnects every connection out of this node, and the one to `destination` (`AudioNode`'s contract).
+    public fn Result<Unit, AudioError> disconnect() { return this.hold.disconnect(); }
+
+    public fn Result<Unit, AudioError> disconnectFrom(AudioNode destination) {
+        return this.hold.disconnectFrom(destination: destination);
+    }
+
     // Web Audio's `numberOfInputs` and `numberOfOutputs`: one each.
     public const fn int32 numberOfInputs() { return 1; }
 

@@ -25,6 +25,11 @@ export { AudioNode };
 type contract AudioNode for resource {
     fn Result<Unit, AudioError> connect(AudioNode destination);
 
+    // Web Audio's `disconnect()` and `disconnect(destinationNode)` (decision 52).
+    fn Result<Unit, AudioError> disconnect();
+
+    fn Result<Unit, AudioError> disconnectFrom(AudioNode destination);
+
     // Web Audio's `numberOfInputs` and `numberOfOutputs`: a source has no input.
     const fn int32 numberOfInputs();
 

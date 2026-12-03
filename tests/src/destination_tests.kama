@@ -14,7 +14,7 @@ import { Tally, named, letGo, idAt, quantumApplies, audioHolds, pollFrees, rowsH
          expectSent, expectNothingSent, releaseDueIn, withLinks, taken, refusedAs, lands, audio::OfflineAudioContext,
          audio::OfflineAudioContextOptions, audio::AudioError, audio::GainNode, audio::AudioDestinationNode };
 
-export { destinationTests, orderAtIn, mutedIn };
+export { destinationTests, orderAtIn, mutedIn, sounds, mutedOut, feedsBefore, gainAt };
 
 // The package's seam into a context: the node at a position in the render's order, and whether a node is muted.
 fn Optional<int64> orderAtIn(ref OfflineAudioContext context, int64 position) { return context.orderAt(position: position); }

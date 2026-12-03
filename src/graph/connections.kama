@@ -91,6 +91,30 @@ type resource Connections {
         return true;
     }
 
+    // Whether any connection goes out of `from`'s output.
+    public const fn bool hasAny(int64 from) { return this.firstOut(slot: slotOf(id: from)) != NO_CONNECTION; }
+
+    // Takes out the connection from `from` to `to`, answering whether it was held; when it was not, nothing changes.
+    public fn bool remove(int64 from, int64 to) {
+        int64 slot = slotOf(id: from);
+        if (slot >= this.heads.count()) { return false; }
+        int64 before = NO_CONNECTION;
+        int64 e = this.heads[slot];
+        while (e != NO_CONNECTION) {
+            int64 after = this.edges[e].next;
+            if (this.edges[e].to == to) {
+                if (before == NO_CONNECTION) { this.heads[slot] = after; } else { this.edges[before].next = after; }
+                this.edges[e].next = this.freeHead;
+                this.freeHead = e;
+                this.used = this.used - 1;
+                return true;
+            }
+            before = e;
+            e = after;
+        }
+        return false;
+    }
+
     // Takes out every connection from `from`'s output, its slot's whole list, answering how many.
     public fn isize removeFrom(int64 from) {
         int64 slot = slotOf(id: from);

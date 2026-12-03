@@ -265,7 +265,7 @@ type resource Engine {
     int64 lateCount = 0;
     int64 downMixedCount = 0;            // the quanta a node was down-mixed to the capacity (decision 38)
     int64 ordered = 0;
-    bool released = false;   // a release applied this quantum, so the walk is due
+    bool walkDue = false;    // a release, a released source's end or a cut from all, so the walk is due
     bool changed = true;     // the graph changed since the order was found, so the search is due
 
     public ctor make(SlotArray<EngineNode, AudioMemory> nodes, Connections edges, Slots<Mark, AudioMemory> marks,
@@ -291,7 +291,7 @@ type resource Engine {
         this.lateCount = 0;
         this.downMixedCount = 0;
         this.ordered = 0;
-        this.released = false;
+        this.walkDue = false;
         this.changed = true;
         int64 slots = this.outputs.count();
         int64 slot = 0;
@@ -303,8 +303,8 @@ type resource Engine {
         bool placed = this.nodes.put(id: destination, value: EngineNode.make(kind: NodeKind::Destination));
     }
 
-    // One render quantum: every command published before it applied in order; then, if one was a release or a released
-    // source ended, the walk; then, if the graph changed, the order's search; then the render, the order run over the
+    // One render quantum: every command published before it applied in order; then, if one was a release or a cut from
+    // all, or a released source ended, the walk; then, if the graph changed, the order's search; then the render, the order run over the
     // blocks; then the end of the quantum for every parameter; then the reports they made published on the way back with
     // one store. Answers how many commands it applied.
     @noheap public fn isize renderQuantum(ref Ring<Command, AudioMemory> commands, ref Ring<Event, AudioMemory> events) {
@@ -320,9 +320,9 @@ type resource Engine {
                 case None: { more = false; }
             };
         }
-        if (this.released) {
+        if (this.walkDue) {
             this.collect(events: events);
-            this.released = false;
+            this.walkDue = false;
         }
         if (this.changed) {
             this.sort();
@@ -377,7 +377,7 @@ type resource Engine {
                                 now.ended = true;
                                 bool set = this.nodes.set(id: id, value: now);
                                 bool reported = events.stage(item: Event::Ended(node: id));   // always room: see the file's head
-                                this.released = true;   // ended, a released source can sound no more: the walk is due
+                                this.walkDue = true;   // ended, a released source can sound no more: the walk is due
                             }
                         }
                         case Gain: {
@@ -390,7 +390,7 @@ type resource Engine {
                                 now.ended = true;
                                 bool set = this.nodes.set(id: id, value: now);
                                 bool reported = events.stage(item: Event::Ended(node: id));   // always room: see the file's head
-                                this.released = true;   // ended, a released source can sound no more: the walk is due
+                                this.walkDue = true;   // ended, a released source can sound no more: the walk is due
                             }
                         }
                         case Destination: { }
@@ -804,6 +804,25 @@ type resource Engine {
                     this.changed = true;
                 }
             }
+            case Disconnect(from: f, to: t): {
+                // The node cut from is one the program held at the call, and its release, if any, comes after this, so
+                // it can sound now and keeps what it feeds: only the order can change, so the walk is not due.
+                Optional<EngineNode> source = this.nodes.at(id: f);
+                if (!source.isSome() || !this.edges.remove(from: f, to: t)) {
+                    this.refusedCount = this.refusedCount + 1;
+                } else {
+                    this.changed = true;
+                }
+            }
+            case DisconnectAll(from: f): {
+                Optional<EngineNode> source = this.nodes.at(id: f);
+                if (!source.isSome() || this.edges.removeFrom(from: f) == 0) {
+                    this.refusedCount = this.refusedCount + 1;
+                } else {
+                    this.changed = true;
+                    this.walkDue = true;   // a released node it fed may be fed by nothing that can sound now
+                }
+            }
             case Start(node: id, frame: f, lead: l): {
                 Optional<EngineNode> held = this.nodes.at(id: id);
                 match (held) {
@@ -925,7 +944,7 @@ type resource Engine {
                             EngineNode now = n;
                             now.released = true;
                             bool set = this.nodes.set(id: id, value: now);
-                            this.released = true;
+                            this.walkDue = true;
                         }
                     }
                     case None: { this.refusedCount = this.refusedCount + 1; }

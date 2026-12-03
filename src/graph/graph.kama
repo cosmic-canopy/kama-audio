@@ -939,9 +939,10 @@ type resource ContextState {
         }
         Optional<int64> at = this.frameFor(time: time);
         int64 frame = match (at) { case Some(value: f): f; case None: { return Result::Err(error: AudioError::Range); } };
-        if (!(duration > 0 && duration - duration == 0)) { return Result::Err(error: AudioError::Range); }
+        if (!(duration > 0)) { return Result::Err(error: AudioError::Range); }
         float64 from = time < this.currentTime() ? cast<float64>(this.renderedSoFar) : positionAt(time: time, rate: this.rate);
         float64 stop = ceil(x: from + positionAt(time: duration, rate: this.rate));
+        // An end past 2^51 frames, an infinite duration's among them.
         if (!(stop < 2251799813685248.0)) { return Result::Err(error: AudioError::Range); }
         int64 end = cast<int64>(stop);
         int64 p = slotOf(id: node) * PARAMETERS + cast<int64>(index);

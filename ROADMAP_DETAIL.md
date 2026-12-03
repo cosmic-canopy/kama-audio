@@ -75,6 +75,7 @@ round a loop near its end, not exact to the sample. Web Audio's `AudioBufferSour
   - `disconnect`'s forms and their names, since kama has no overloading: decided, 52;
   - how the real-time context gets its device, so its own logic is tested without hardware: decided, 53;
   - who converts natively when the device's rate is not the context's: decided, 54.
+  - how decision 9's snapshot crosses from the audio thread to the program's: decided, 55.
 - **Done:**
   - `examples/loop` plays from one source natively and in both pinned browsers, muted, on both web routes;
   - its golden passes on every leg;

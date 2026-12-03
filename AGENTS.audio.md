@@ -28,7 +28,7 @@ It is the audio half of kyoten's rule that each engine module is built on a gene
 command protocol's timing (32 and 33), its slots (34 and 35), the program's memory (36), the offline render (37),
 where a node's samples live (38), the first source (39), `AudioParam`'s timeline (40 to 43), a buffer's samples
 (44 and 45), the buffer player's reader and the loop seam's test (46 and 47), how a buffer is written (48), the loop's
-edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53) and its rate (54),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
+edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53), its rate (54) and how its snapshot crosses (55),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
 This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
@@ -848,8 +848,10 @@ This repository's documents, each to one purpose:
           snapshot. **The program side of a real-time context never reads the engine:** today `parameterValue`, the
           playhead (`renderedSoFar`, advanced by the offline `update()`) and the diagnostics seams read it, and on a
           real-time context each reads the snapshot instead. **How the snapshot crosses was measured on 2026-12-03**
-          (RESEARCH.md § 16, `.scratch/aud29-snapshot/`): a sequence count, a triple buffer, and a double buffer to
-          show its tear, and asked of the owner;
+          (RESEARCH.md § 16, `.scratch/aud29-snapshot/`), and it crosses by a triple buffer (decision 55): the audio
+          side swaps its copy in at the end of a quantum, and `update()` swaps the freshest in and reads it in place.
+          The rest of this step's questions come as it is built (the FIFO's size, and what a quantum the device's
+          callback cannot wait for does);
        3. **`AudioContext` and `AudioContextOptions`:** `make(options:, device:)`, the offline options' capacities, its
           `update()` (flush, then the way back and the snapshot read; the rest of AUD-4 and AUD-5), `currentTime` from
           the snapshot, and its states (decision 16): running from the make natively, as a context allowed to start is,
@@ -866,7 +868,7 @@ This repository's documents, each to one purpose:
     them (decision 52).
   - **A mutation pass takes about 45 s a mutation** through the whole gate on a quiet machine, so a batch of 100 is over
     an hour: run it in the background from a worktree, as `.scratch/aud29/mutate_curve.py` does.
-- **Read first:** § Decided (4, 6, 9, 11, 15 to 17, 24 and 32 to 54 above all), SPEC.md § Contexts and nodes, § The commands, § The
+- **Read first:** § Decided (4, 6, 9, 11, 15 to 17, 24 and 32 to 55 above all), SPEC.md § Contexts and nodes, § The commands, § The
   audio side and the way back, § Connections, § The offline render, § The destination and the render's order, § The
   render and the first source and § Parameters, ROADMAP_DETAIL.md § AUD-29, RESEARCH.md § 11 (the engines' render
   memory and the layouts timed), § 12 (Web Audio's parameters and the engines' timelines), § 13 (sample memory) and
@@ -2169,6 +2171,24 @@ Those questions stay in kyoten's `audio.md`.
       load (RESEARCH.md § 9.4). miniaudio's converter is linear interpolation with a low-pass filter, which images and
       dulls the top octave, and the device's rate alone would make a native program refuse a rate the same program
       plays on the web.
+55. **Decided on 2026-12-03: decision 9's snapshot crosses by a triple buffer** (AUD-29, the real-time context's audio
+    side; decisions 5, 9 and 10). The audio side rewrites the snapshot every quantum (the playhead and its timestamp,
+    each parameter's value, later the meters: 8 KiB at the default rows), and the program reads it in `update()`. A read
+    that met a rewrite halfway would mix two quanta, and the audio thread must never wait to prevent it. Measured
+    natively and on wasm (RESEARCH.md § 16) and offered a triple buffer, a sequence count, or a double buffer shown to
+    tear, the owner took the recommendation.
+    - **Three copies of the snapshot and one atomic index.** The audio side writes its own copy with plain stores at the
+      end of a quantum and swaps it into the middle, marked fresh, with one acq_rel swap, keeping the copy it gets back.
+      `update()`, when the middle is fresh, swaps its own copy for it, and every read on the program side until the next
+      `update()` is of that copy, in place: `parameterValue`, `currentTime` and, later, the meters.
+    - **The copies are drawn at the make from the program's memory** (decision 36), sized from the declared capacities,
+      as every other part is.
+    - **Why:** it is the only crossing measured that never tore and never waited on either side. Its plain stores
+      vectorize and its read copies nothing: at 8 KiB, 117 ns a publish and 8 ns a take natively (255 and 29 on wasm),
+      against a sequence count's 278 and 171, whose every element must be its own atomic access since kama has no
+      fence, and whose reader starved for 14.8 ms under a writer publishing back to back. It costs one snapshot more
+      memory, 8 KiB at the default. A program's reads between two updates see one quantum, as Web Audio's control
+      thread sees its attributes stable within a task.
 
 ## Where the truth is
 

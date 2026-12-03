@@ -7,7 +7,7 @@ Each row's reasoning: what drives it, what it builds, what it needs, what is ope
   [FEATURES.md](FEATURES.md), and how it was decided is the git log.
 - `tools/check-roadmap.sh` holds every section to a row.
 
-**Every row keeps the decided design** (AGENTS.audio.md § Decided, 1 to 53): one engine in kama on both legs, the two
+**Every row keeps the decided design** (AGENTS.audio.md § Decided, 1 to 54): one engine in kama on both legs, the two
 tiers, Web Audio's names, the real-time model, the two legs, the ladders, the module cut, the commands' timing, the
 slots, the program's memory as callbacks, the offline render as a request the program polls, a block for each node's
 samples, `AudioParam`'s pool of events, a buffer's samples from the program's memory, and its linear reader.
@@ -39,7 +39,8 @@ round a loop near its end, not exact to the sample. Web Audio's `AudioBufferSour
     - both web routes and the loader (AUD-7);
     - the declared block (AUD-9);
     - starting (AUD-10);
-    - miniaudio natively (AUD-11);
+    - miniaudio natively (AUD-11), handed to the context as an `AudioDevice` (decision 53);
+    - the band-limited rung of AUD-23, converting the context's rate to the device's natively (decision 54);
     - `reproducible-float` in the tests (AUD-14);
     - WAV through dr_wav (AUD-21);
   - `AudioContext` and `OfflineAudioContext`, `AudioBuffer`, `AudioBufferSourceNode` with `loop`, `loopStart`, `loopEnd`
@@ -72,7 +73,8 @@ round a loop near its end, not exact to the sample. Web Audio's `AudioBufferSour
     unless cosmic-forge sends the two headers;
   - the loop seam's test: its fixture, and how a seam is compared: decided, 47;
   - `disconnect`'s forms and their names, since kama has no overloading: decided, 52;
-  - how the real-time context gets its device, so its own logic is tested without hardware: decided, 53.
+  - how the real-time context gets its device, so its own logic is tested without hardware: decided, 53;
+  - who converts natively when the device's rate is not the context's: decided, 54.
 - **Done:**
   - `examples/loop` plays from one source natively and in both pinned browsers, muted, on both web routes;
   - its golden passes on every leg;

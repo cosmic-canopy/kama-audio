@@ -28,7 +28,7 @@ It is the audio half of kyoten's rule that each engine module is built on a gene
 command protocol's timing (32 and 33), its slots (34 and 35), the program's memory (36), the offline render (37),
 where a node's samples live (38), the first source (39), `AudioParam`'s timeline (40 to 43), a buffer's samples
 (44 and 45), the buffer player's reader and the loop seam's test (46 and 47), how a buffer is written (48), the loop's
-edges (49 and 50), a curve's end (51), `disconnect`'s names (52), and the real-time context's device (53),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
+edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53) and its rate (54),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
 This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
@@ -769,9 +769,10 @@ This repository's documents, each to one purpose:
     1. **The real-time `AudioContext`, natively first, its device handed in** (decision 53): the `AudioDevice` contract
        and a `ManualDevice` the tests drive at any period; the FIFO between a device's period and the declared block
        (decision 15); the context's options and `update()`, the rest of AUD-4 and AUD-5; its states (decision 16);
-       output timestamps and the underrun count; then `MiniaudioDevice` (decision 17), muted or the null device in the
-       gate. Its questions are asked at the start, after decisions 11 and 15 to 17, RESEARCH.md § 7.3, and the probes
-       `aud-probe-device`, `aud-probe-context` and `area4/rt/` are read.
+       output timestamps and the underrun count; the band-limited rung converting the context's rate to the device's
+       (decision 54); then `MiniaudioDevice` (decision 17), muted or the null device in the gate. Decisions 53 and 54
+       were asked at the end of 2026-12-03, once decisions 11 and 15 to 17, RESEARCH.md § 7.3 and § 9.4, and
+       `area4/rt/` had been read; the rest of its questions come as each part comes up.
     2. Then the web's two routes and the unlock (AUD-7, AUD-10), WAV through dr_wav (AUD-21), and AUD-29's *Done* in
        ROADMAP_DETAIL.md: `examples/loop` natively and in both pinned browsers, its wasm and render cost measured, and
        its FEATURES.md rows `built`.
@@ -779,7 +780,7 @@ This repository's documents, each to one purpose:
     them (decision 52).
   - **A mutation pass takes about 45 s a mutation** through the whole gate on a quiet machine, so a batch of 100 is over
     an hour: run it in the background from a worktree, as `.scratch/aud29/mutate_curve.py` does.
-- **Read first:** § Decided (4, 6, 9, 11, 15 to 17 and 32 to 53 above all), SPEC.md § Contexts and nodes, § The commands, § The
+- **Read first:** § Decided (4, 6, 9, 11, 15 to 17, 24 and 32 to 54 above all), SPEC.md § Contexts and nodes, § The commands, § The
   audio side and the way back, § Connections, § The offline render, § The destination and the render's order, § The
   render and the first source and § Parameters, ROADMAP_DETAIL.md § AUD-29, RESEARCH.md § 11 (the engines' render
   memory and the layouts timed), § 12 (Web Audio's parameters and the engines' timelines), § 13 (sample memory) and
@@ -2065,6 +2066,23 @@ Those questions stay in kyoten's `audio.md`.
     - **Why:** kyoten's rule (AGENTS.kyoten.md § Rules, the owner, 2026-11-08) that code takes what it depends on as a
       parameter, so a test hands a fake: kyoten's own tests then hand its audio module a fake device, as they hand `run`
       a headless window. It costs one argument more than Web Audio's `new AudioContext()`.
+54. **Decided on 2026-12-03: natively, the package converts between the context's rate and the device's with its own
+    band-limited rung** (AUD-29, the real-time context; decisions 3, 15, 17 and 24). A device often runs at another
+    rate than the context: a 44.1 kHz DAC under a 48 kHz program, or a Bluetooth headset dropping to 24 kHz when its
+    microphone opens. A context's rate is fixed for its life, Web Audio's rule, and on the web the browser converts
+    (Chromium's sinc resampler, Firefox's speex). Offered the package's band-limited rung, miniaudio's converter as a
+    stopgap, or the device's rate only, the owner took the recommendation.
+    - **The context runs at the device's rate unless the program asks for one** (`sampleRate` in its options, Web
+      Audio's).
+    - **When the rates differ, asked or because the device changed mid-run, decision 24's band-limited rung converts**
+      after the engine and before the device, at a fixed ratio, in kama: the same on every native leg. That rung is
+      brought forward from AUD-23 into AUD-29.
+    - **On the web the browser converts,** as Web Audio's `sampleRate` option asks it to.
+    - **Why:** it is the browsers' quality with no new dependency. At 32 zero crossings the rung measured 108 dB of
+      SINAD and cost 6.0 ms of one core per second for one channel natively, so about 1.2% of a core for stereo, under
+      load (RESEARCH.md § 9.4). miniaudio's converter is linear interpolation with a low-pass filter, which images and
+      dulls the top octave, and the device's rate alone would make a native program refuse a rate the same program
+      plays on the web.
 
 ## Where the truth is
 

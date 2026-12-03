@@ -268,8 +268,30 @@ This repository's documents, each to one purpose:
       before the mutation pass;
     - proved by mutation (SPEC.md § Proved by mutation, Disconnecting): 41 of 42 caught, the other equivalent, and the
       render order's last equivalent, a muted node never unmuted, caught by them.
+  - on 2026-12-03, **`audio::dsp::RateConverter`** (decisions 24 and 54; SPEC.md § Rate conversion), step 1's first part,
+    the band-limited rung converting the context's rate to the device's, in a new public module `audio::dsp`:
+    - 11 `rate` cases (`tests/src/rate_tests.kama`), the first 8 seen red against a stub first, and the golden
+      `rate-down`, its hash `663355a3…cf41e6` the same on every leg;
+    - proved by mutation (SPEC.md § Proved by mutation, Rate conversion): 45 of 47 caught on the code as it stands, the
+      other 2 held by review, after the first pass's 11 misses sharpened two cases, removed three redundant parts and
+      the kernel's padded reach.
 
-  338 cases, green on every leg: native debug and release, wasm debug and release.
+  352 cases, green on every leg: native debug and release, wasm debug and release, and 3 goldens matched on each.
+- **Settled while building the rate converter, reported to the owner to object to** (within decisions 14, 24, 31, 36
+  and 54):
+  - **a public module of its own, `audio::dsp`,** for decision 31's reasons for `audio::rt`: the tests program and the
+    DAW and speech packages reach only public modules, and decision 24's ladder, the FFT and the convolver will join it;
+  - **its rates are whole hertz,** stepped exactly as `up / down` reduced by their gcd, so a stream never drifts; a
+    context asking natively for a rate that is not whole is the context's question, when it comes;
+  - **it is pulled** (`push`, `ready`, `room`, `pull`), the shape decision 15's FIFO needs in front of a device, and a
+    pull writes through a frame stride and a channel stride, so interleaved and planar devices take it alike;
+  - **it never traps on the audio thread:** a push past its room takes nothing, and a pull it is not ready for writes
+    silence and moves nothing, as an underrun does;
+  - **its promise is that no image folds into the band,** below -100 dB. Down to a rate close below, a tone in the
+    kernel's transition band folds above the band, where decision 24's kernel leaves it: from 48 kHz to 44.1 kHz no
+    tone can fold below 20.1 kHz, and a 23 kHz tone's image at 21.1 kHz is at about -74 dB;
+  - **its first frames read `span` frames of silence before the stream,** and a stream that starts loud steps in with a
+    band-limited step's overshoot.
 - **Settled while building `disconnect`, reported to the owner to object to** (within decisions 4, 8, 32 and 52, on Web
   Audio's text and Chromium's, Firefox's and WebKit's sources, RESEARCH.md § 15):
   - **`disconnect()` with nothing to cut is taken and sends nothing,** the backlog full or not, as Web Audio's refuses
@@ -764,15 +786,30 @@ This repository's documents, each to one purpose:
     finishes `AudioParam`'s timeline (2026-12-02). What is left, in order:
     0. **The start:** pull kyoten, fast-forward `../kama-window` and `../kama-graphics`, and run both gates on the pin;
        read kama's log on origin's `dev` since `c25746e2` (its tip at the end of 2026-12-03; the pin, `9a5ac562`, is
-       0.9.1045). **Both gates were green on 2026-12-03 on the pin:** this package's 338 cases on every leg, its 2
+       0.9.1045). **Both gates were green on 2026-12-03 on the pin:** this package's 352 cases on every leg, its 3
        goldens matched on each, and kyoten's engine's 1080.
-    1. **The real-time `AudioContext`, natively first, its device handed in** (decision 53): the `AudioDevice` contract
-       and a `ManualDevice` the tests drive at any period; the FIFO between a device's period and the declared block
-       (decision 15); the context's options and `update()`, the rest of AUD-4 and AUD-5; its states (decision 16);
-       output timestamps and the underrun count; the band-limited rung converting the context's rate to the device's
-       (decision 54); then `MiniaudioDevice` (decision 17), muted or the null device in the gate. Decisions 53 and 54
-       were asked at the end of 2026-12-03, once decisions 11 and 15 to 17, RESEARCH.md § 7.3 and § 9.4, and
-       `area4/rt/` had been read; the rest of its questions come as each part comes up.
+    1. **The real-time `AudioContext`, natively first, its device handed in** (decision 53). Its converter is built
+       (`audio::dsp::RateConverter`, decision 54, 2026-12-03). In order, each test-first:
+       1. **the `AudioDevice` contract and a `ManualDevice`:** open at a rate (the device's own when none is asked),
+          channels and a period; start, stop and close; a `@noheap @noparks` render callback with a user pointer and
+          frame and channel strides, as the converter writes. The manual device's callback is run by a test at any
+          period;
+       2. **the audio side of a real-time context,** reached by the device's thread through one pointer into the
+          state's box: it drains the command ring, renders quanta into the FIFO in front of the device (decision 15),
+          through the converter when the rates differ (54), reports on the way back, and publishes decision 9's
+          snapshot. **The program side of a real-time context never reads the engine:** today `parameterValue`, the
+          playhead (`renderedSoFar`, advanced by the offline `update()`) and the diagnostics seams read it, and on a
+          real-time context each reads the snapshot instead. How the snapshot crosses (a sequence count, or two copies
+          and an index) is measured first, as the ring was;
+       3. **`AudioContext` and `AudioContextOptions`:** `make(options:, device:)`, the offline options' capacities, its
+          `update()` (flush, then the way back and the snapshot read; the rest of AUD-4 and AUD-5), `currentTime` from
+          the snapshot, and its states (decision 16): running from the make natively, as a context allowed to start is,
+          `suspend()` and `resume()` stopping and starting the device, and `close()`;
+       4. **output timestamps and the underrun count,** what the device reports and what the FIFO counts;
+       5. **`MiniaudioDevice`** (decision 17), vendored through the C seam, muted or the null device in the gate.
+
+       Decisions 53 and 54 were asked at the end of 2026-12-03, once decisions 11 and 15 to 17, RESEARCH.md § 7.3 and
+       § 9.4, and `area4/rt/` had been read; the rest of its questions come as each part comes up.
     2. Then the web's two routes and the unlock (AUD-7, AUD-10), WAV through dr_wav (AUD-21), and AUD-29's *Done* in
        ROADMAP_DETAIL.md: `examples/loop` natively and in both pinned browsers, its wasm and render cost measured, and
        its FEATURES.md rows `built`.

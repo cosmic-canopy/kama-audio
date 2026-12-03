@@ -27,6 +27,7 @@ Decision 31 sets the first cut:
 | `audio` | the lower tier, Web Audio's graph under Web Audio's names: `AudioMemory`, `BaseAudioContext`, `OfflineAudioContext`, `OfflineAudioContextOptions`, `AudioError`, `AudioNode`, `AudioDestinationNode`, `GainNode`, `ConstantSourceNode`, `ConstantSourceOptions`, `AudioBuffer`, `RenderRequest`, `RenderStatus` |
 | `audio::sound` | the upper tier: sounds, voices, buses, snapshots and emitters. Not made yet |
 | `audio::rt` | the real-time primitives that the engine and a program's own DSP share: `Ring`, `Backlog`, `SlotTable`, `SlotArray`, `CapacityError`, `slotOf`, `generationOf` |
+| `audio::dsp` | the DSP that the engine and a program's own share, public for `audio::rt`'s reasons (the tests program, and the DAW and speech packages, reach only public modules): `RateConverter` and `RateError` |
 | `audio::store` | **internal**: `Slots`, the storage under every declared capacity, taken once from the allocator a part is handed and never grown. std's collections cannot serve, since each traps when its allocator has no room (KAMA_GAPS.md KAUD-7). Its indexer masks a ring's counter at the array, and an index already in the array, as every part kept by slot uses, skips the division |
 | `audio::graph` | **internal**: what a context and its nodes share, `ContextState`, `NodeHold`, `NodeLink`, the commands (`Command` and `NodeKind`), `Connections` and `Samples`; and the audio side, `Engine`, `EngineNode`, a slot's `Output`, the marks of the lifetime walk and the order's search (`Mark`) and the way back's `Event`. The package's own modules import it, and no program can |
 
@@ -1262,6 +1263,63 @@ Web Audio's § AudioBufferSourceNode).
     the silent frame (channel 0 read 1,000, channel 1's first frame), and by the buffer player's two that waited for
     stereo buffers (§ Proved by mutation), each caught.
 
+## Rate conversion
+
+**A stream converted between two fixed rates by decision 24's band-limited rung** (decisions 24 and 54): natively, the
+real-time context's rate to its device's when they differ. Built before the context, which is its first user.
+
+### `audio::dsp::RateConverter`
+
+- **`RateConverter.make(memory:, channels:, inRate:, outRate:, block:, most:)`** answers `Result<RateConverter,
+  RateError>`: a converter of `channels` channels between two rates in whole hertz, input pushed `block` frames at a
+  time and output pulled at most `most` at a time. `RateError::BadRate` for a rate below 1, two equal rates, or no
+  channel, block or pull; `OutOfMemory` when the memory has no room, giving back what it drew.
+- **The kernel is decision 24's at 32 zero crossings:** a Kaiser-windowed sinc (β 10), its cutoff 0.95 of the lower
+  rate's Nyquist, read from a table of 512 phases a crossing with linear interpolation between phases. Going down, the
+  kernel is stretched by the ratio and its gain divided by it, so the cutoff follows the output's band.
+- **The table is computed in float64 and rounded once to float32,** with std's `sin`, so under the program's
+  `reproducible-float` every leg makes the same samples (decision 14).
+- **Positions step in whole numbers:** an output frame advances the input position by the input's rate over the
+  output's exactly, kept as a whole frame and a remainder, so a stream never drifts.
+- **Its reach is the kernel's, to the frame:** `span`, the whole part of 32 times the stretch, frames before a position
+  and `span + 1` after it, every one of which the kernel can weigh.
+- **It is pulled.** `push(input:, at:, channelStride:, frames:)` takes input frames, channel c's frame i at
+  `input[c * channelStride + at + i]`; `ready(frames:)` says whether `pull(output:, at:, frameStride:, channelStride:,
+  frames:)` can make that many, writing channel c's frame j at `output[(at + j) * frameStride + c * channelStride]`,
+  interleaved and planar alike; and `room()` is how many frames `push` can still take. Each frame's taps are computed
+  once and applied to every channel.
+- **Before the stream it reads silence,** `span` frames of it, so its first frames step in, with a band-limited step's
+  overshoot (Gibbs').
+- **Everything is drawn at the make from the program's memory** (decision 36): the table (64 KiB), one frame's taps,
+  and `channels` rows of input frames, enough for a pull of `most` frames with a block pushed beyond what it needs; the
+  rows move down over what is read no more after each pull. `push` and `pull` are `@noheap` and run on the audio
+  thread.
+- **They never trap:** a push of more than `room()`, or of no frames, takes nothing, and a pull it is not ready for
+  writes silence where it writes and moves nothing, as an underrun does.
+- **What it keeps and what it lets through:** in the band, a sine's error is below -100 dB and its gain within 0.01 dB
+  at 1 kHz and 0.1 dB at 15 kHz, 48 kHz to 44.1 kHz and back; no image folds into the band above -100 dB. Down to a rate
+  close below, an input tone in the transition band folds above the band: from 48 kHz to 44.1 kHz no tone can fold below
+  20.1 kHz, and a 23 kHz tone's image at 21.1 kHz is left at about -74 dB.
+- **Tested** (`tests/src/rate_tests.kama`, the `rate` cases, 11 of them, the first 8 seen red against a stub first, two
+  of those sharpened so silence could not pass them, and the last 3 written for the mutation pass's list):
+  - a rate below 1 Hz, two equal rates, no channel, block or pull is `BadRate` and draws nothing from the program's
+    memory, and 1 Hz to 768 kHz is taken;
+  - memory with no room is `OutOfMemory` at every budget short of the converter, leaving nothing out;
+  - `ready` and `room` say what `pull` and `push` can do: ready for no frames, not for one until a block is pushed,
+    and a push of all its room leaves none;
+  - a constant comes out as itself, 48 kHz down to 44.1 kHz and up again;
+  - sines of 1 and 15 kHz come out as the same sines, their error below -100 dB, down and up;
+  - a 20 kHz tone going from 48 kHz to 32 kHz, whose image would be 12 kHz, is gone below -100 dB beside a 1 kHz tone
+    kept;
+  - converted in pieces of 37, 441, 1, 1,024 and 128 frames, the samples are those converted at once, bit for bit;
+  - each channel is converted alone, and interleaved and planar output are the same;
+  - a push past its room, or of 0 or -5 frames, takes nothing, and a pull it is not ready for writes silence and moves
+    nothing;
+  - the frames before the stream are silence, from memory poisoned with NaNs;
+  - going up from 32 kHz to 48 kHz, a 10 kHz tone's image at 22 kHz is gone below -100 dB;
+  - the golden `rate-down`: 1 s of stereo, a chirp from 20 Hz to 20 kHz and three tones, converted from 48 kHz to
+    44.1 kHz, its hash `663355a3…cf41e6` the same on every leg.
+
 ## The goldens
 
 A feature's golden is the hash of one offline render, the same on every leg (decision 27), kept in
@@ -1656,3 +1714,24 @@ a hang, and kama refuses none; the other is equivalent.**
   whole gate, turns the two cases written for it red, and a destination case.
 
 **42 of 43 caught, the other equivalent.**
+
+### Rate conversion
+
+Each of 47 mutations of the converter (`src/dsp/rate.kama`) runs through the whole gate
+(`.scratch/aud29/mutate_rate.py`, from a worktree), and the file is restored byte for byte after each. **45 turn a case
+red, none by a hang, and kama refuses none; the other 2 are held by review.**
+- **The first pass caught 38 of 49.** Of its 11 misses:
+  - **two showed a case too loose,** now sharpened: a refused shape drew the table before a later part refused it, so
+    a refusal now must draw nothing; and no push filled the converter, so a push of all its room must leave none, and
+    a fresh converter must be ready for no frames;
+  - **three were redundant code, now gone:** the rates' reduction by their gcd (positions are exact without it, and
+    the numbers stay small at every rate), the taps' clearing (every tap is written before it is read), and a second
+    guard entry at the table's end;
+  - **three showed the kernel's reach padded by a frame each side,** whose taps always weighed 0: `span` is now the
+    whole part of 32 times the stretch, and a reach one short, a tap one short or a frame one short of ready each
+    turns the golden or the pieces case red;
+  - **two are held by review:** the table's end set to exactly 0, where without the guard it is about 1e-6, below
+    every case's resolution; and the table one entry short, whose last entry is read only when a tap lies within a
+    512th of the kernel's end, an out-of-bounds read `Slots` does not trap. The table is the largest index read plus
+    one, by `u < limit`.
+- **The rerun on the code as it now stands: 45 of 47 caught,** the other 2 the two held by review.

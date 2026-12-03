@@ -1719,3 +1719,76 @@ render quantum, as a connect does.
   order, and its lifetime walk runs on the audio side, after the disconnect is applied.
 - **A source named as a destination** has no input. Chromium's and WebKit's loops over its inputs find none to
   disconnect, so it is `InvalidAccessError`, not `connect`'s `IndexSizeError`.
+
+## 16. How the snapshot crosses (AUD-29, the real-time context)
+
+Measured on 2026-12-03 on the Mac (Apple M4, macOS 26.7.3), kama 0.9.1045 (`9a5ac562`), release builds, natively and on
+wasm under node 26.13.0 (a Wasm Worker as the writer), with the load average at 2.4 to 4.7 from kama's own session.
+`.scratch/aud29-snapshot/` (`run.sh`; its rows in `results/`).
+
+**The question.** Decision 9's snapshot is what the audio side overwrites every quantum and the program reads in
+`update()`, once a frame: the playhead and its output timestamp, each parameter's value (two a node row, 8 KiB at the
+default 1,024 rows) and, later, meters. A read must never see half of one quantum's snapshot and half of the next's, and
+the audio thread must never wait for it.
+
+**The arms**, a snapshot of N `int64`s, element i of publish s holding `s * 2^20 + i`, so a mixed copy is seen:
+- **seq**, a sequence count around one shared copy. The writer makes the count odd with an acq_rel add, stores every
+  element with a relaxed atomic store, and makes it even with a release store; the reader loads it with acquire, loads
+  every element with a relaxed atomic load into its own copy, reads the count again with an acq_rel add of 0, and tries
+  again while it was odd or moved. **kama has no fence**, so the reader's second read is a read-modify-write (Boehm's
+  read-don't-modify-write), and **every element must be an atomic access,** since a plain read of data a writer may be
+  writing is a data race in C: so the copy cannot be a `memcpy`.
+- **triple**, three copies and one index. The writer writes its own copy with plain stores, swaps it into the middle
+  marked fresh with an acq_rel swap, and keeps the copy it gets back. The reader, when the middle is fresh, swaps its own
+  copy for it, and reads its copy in place with plain loads until the next swap. No copy is written while another
+  thread reads it, so nothing races and no access is atomic but the swap.
+- **double**, two copies and an index, run to show why it is not an option: the writer writes the copy not published
+  and publishes it with a release store, and the reader copies the published one.
+
+**Modes:** alone (each side flat out with the other idle, the reader's publish made on its own thread before each
+take); contended (both flat out, the worst case); paced (a publish every 128 frames at 48 kHz, 2.667 ms, and a read
+every 16.667 ms, each timed, the clock in each: 24 MHz natively); held (paced, every fourth read held up 6 ms in its
+middle, as a program's thread can be).
+
+The writer's cost a publish, ns, natively / on wasm:
+
+| | seq 64 B | triple 64 B | seq 8 KiB | triple 8 KiB | seq 32 KiB | triple 32 KiB |
+|---|---|---|---|---|---|---|
+| alone | 5 / 7 | 2 / 6 | 278 / 350 | 117 / 255 | 1,073 / 1,749 | 449 / 1,071 |
+| paced (the clock in it) | 145 / 215 | 175 / 167 | 441 / 734 | 405 / 599 | 1,258 / 1,765 | 679 / 1,633 |
+
+The reader's take, ns, natively / on wasm (a seq take is its copy; a triple take is one load, and one swap when fresh):
+
+| | seq 64 B | triple 64 B | seq 8 KiB | triple 8 KiB | seq 32 KiB | triple 32 KiB |
+|---|---|---|---|---|---|---|
+| alone (the clock in it) | 9 / 30 | 8 / 29 | 171 / 549 | 8 / 29 | 613 / 2,044 | 8 / 30 |
+| paced | 177 / 340 | 80 / 552 | 710 / 1,721 | 93 / 163 | 1,490 / 2,581 | 74 / 202 |
+| paced, the longest | 2,750 / 2,875 | 2,667 / 5,208 | 8,750 / 89,250 | 2,750 / 1,000 | 16,459 / 18,541 | 333 / 2,375 |
+| paced, the take and a read of every element | 199 / 387 | 109 / 634 | 942 / 2,089 | 369 / 703 | 2,152 / 3,756 | 900 / 1,827 |
+
+What the reads held (180 a paced run, 45 of them held; reads flat out when contended):
+
+| | seq | triple | double |
+|---|---|---|---|
+| torn, paced | 0 | 0 | 0 |
+| torn, held | 0 (each held read tried again, 45) | 0 | **45 of 45**, every size, both legs |
+| torn, contended | 0 | 0 | 120,743 / 1,173 at 64 B; 8,879 / 43,203 at 8 KiB; 528,807 / 84,550 at 32 KiB |
+| a contended read's cost | **4,770 / 746 ns at 64 B; 14.8 ms / 119 µs at 8 KiB; 23.4 ms / 511 µs at 32 KiB** | 22 / 55 ns; 174 / 320 ns; 869 / 1,090 ns | |
+
+- **The triple buffer never tore, in any mode, on either leg,** and neither side ever waited: the writer's publish is
+  its plain stores and one swap, and the reader's take one load and, when fresh, one swap.
+- **The sequence count never tore either, but its reader can starve:** while the writer publishes back to back, a read
+  of 8 KiB took 14.8 ms natively, because almost every copy overlapped a publish and was tried again (3.8 billion
+  retries in 1 s). Paced, it retried once for each held read, and 899 times over 180 reads at 8 KiB natively, where a
+  few reads met a publish in flight and spun on its odd count.
+- **The triple buffer costs less on both sides:** the writer's plain stores vectorize where the sequence count's atomic
+  stores do not, 117 against 278 ns at 8 KiB natively alone, and the reader copies nothing, 8 against 171 ns. Its
+  memory is three snapshots where the sequence count's is two (the shared one and the program's copy): 8 KiB more at
+  the default capacity.
+- **The double buffer tears whenever a read spans two publishes:** every held read, at every size, on both legs. It is
+  not a candidate.
+- **A first run's wasm rows tore the triple buffer at 32 KiB,** which its protocol rules out: the probe's thread harness,
+  copied from `aud-probe-ring/`, never reset its done flag, so from the second run on `thr_join` returned at once and a
+  stale writer kept publishing beside the new one. The tests' own `csrc/thr.c` already resets it and ends the worker;
+  with it, nothing tore. The first run's paced native rows were discarded too: macOS's `CLOCK_MONOTONIC` ticks in whole
+  microseconds, so the harness now reads `CLOCK_UPTIME_RAW`.

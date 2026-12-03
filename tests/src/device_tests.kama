@@ -550,6 +550,8 @@ unsafe fn string copiesAreOneDevice() {
         ManualDevice d = match (give made) { case Some(value: x): give x; case None: { return "the device was refused"; } };
         int64 drawn = mem[0];
         if (drawn != 2) { return "a device drew ${drawn} blocks where 2 were due: its frames and the block sharing them"; }
+        int64 bytes = mem[1];
+        if (bytes < 2 * 512 * 4) { return "a device of 2 channels and 512 frames drew ${bytes} bytes, fewer than its frames' 4096"; }
         {
             ManualDevice e = copy d;
             string got = openedAs(r: e.open(request: DeviceRequest.make(channels: 2), render: record,

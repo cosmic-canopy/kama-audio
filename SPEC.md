@@ -1332,7 +1332,7 @@ hand. Built before the context, which is its first user, so the context's own lo
   - a render runs at 1, 127, 128, 129, 441, 4,096 and 255 frames, each as asked, and refuses 4,097, 0 and -1;
   - a callback that writes a channel on odd calls only leaves it NaN on the even ones, in either layout;
   - opened through one copy, started through another and rendered through a third, each sees one device; it draws two
-    blocks, the copies' drops give none back, and the last drop gives back both;
+    blocks, at least its frames' 4,096 bytes, the copies' drops give none back, and the last drop gives back both;
   - a `RateConverter` from 44.1 kHz pulled in the callback of a 48 kHz device, 441 frames a render, writes the same
     samples interleaved and planar, bit for bit, and each channel's constant after its first frames.
 
@@ -1808,3 +1808,19 @@ red, none by a hang, and kama refuses none; the other 2 are held by review.**
     512th of the kernel's end, an out-of-bounds read `Slots` does not trap. The table is the largest index read plus
     one, by `u < limit`.
 - **The rerun on the code as it now stands: 45 of 47 caught,** the other 2 the two held by review.
+
+### The device
+
+Each of 56 mutations of the device seam and the manual device (`src/device.kama`) runs through the whole gate
+(`.scratch/aud29/mutate_device.py`, from a worktree), and the file is restored byte for byte after each. **56 turn a case
+red, none by a hang, and kama refuses none.**
+- **Before the pass, one guard was found redundant and is gone:** an open's refusal of a negative rate, which the range's
+  own refusal already makes.
+- **Three are caught only by a trap or a crash on some legs:**
+  - a make with no channel traps on the division of the frame guard, on every leg;
+  - the frame guard taken away lets 2^62 frames of two channels overflow, which traps in debug; in release the product
+    wraps below 0 and the frames' storage refuses it as no room, the answer the guard gives;
+  - a render past its most writes past the frames, which crashes wasm, and is refused by its case on every leg.
+- **One showed a case too loose, now sharpened:** the frames drawn for one channel, a write past their end, crashed wasm
+  and passed natively, so the copies case now asks that a device of two channels and 512 frames draw at least its
+  frames' 4,096 bytes, and it is caught on every leg.

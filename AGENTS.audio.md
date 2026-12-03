@@ -275,8 +275,46 @@ This repository's documents, each to one purpose:
     - proved by mutation (SPEC.md § Proved by mutation, Rate conversion): 45 of 47 caught on the code as it stands, the
       other 2 held by review, after the first pass's 11 misses sharpened two cases, removed three redundant parts and
       the kernel's padded reach.
+  - on 2026-12-03, **`audio::AudioDevice` and `audio::ManualDevice`** (decision 53; SPEC.md § The device), step 1.1,
+    the device seam the real-time context is handed, and a device a test drives (`src/device.kama`):
+    - 14 `device` cases (`tests/src/device_tests.kama`), each seen red against a stub first, one sharpened after the
+      mutation pass;
+    - proved by mutation (SPEC.md § Proved by mutation, The device): 56 of 56 caught, after a redundant guard went
+      before the pass, and the copies case sharpened for the one mutation only wasm's crash had caught.
 
-  352 cases, green on every leg: native debug and release, wasm debug and release, and 3 goldens matched on each.
+  366 cases, green on every leg: native debug and release, wasm debug and release, and 3 goldens matched on each.
+- **Settled while building the device, reported to the owner to object to** (within decisions 4, 11, 15, 17, 36, 53
+  and 54):
+  - **the contract and the manual device are in the root module, `audio`,** beside the contexts, since a program names
+    its device where it makes its context; `ManualDevice` is public, as decision 53 has a program's own tests hand it to
+    the context, as kyoten's will;
+  - **a device is opened once, with its callback and the callback's user pointer,** as miniaudio takes its data
+    callback at `ma_device_init` and a worklet its processor at its creation; then `start()` and `stop()` as often as
+    the program likes, and `close()`, after which every call is `InvalidState`, a second close changing nothing. A
+    start while running and a stop while stopped are taken, as Web Audio's `resume()` on a running context is;
+  - **the request is only a request:** `DeviceRequest.make(channels:)` with `sampleRate` 0, miniaudio's convention for
+    the device's own, and `period` 128, the engine's block; the device answers a `DeviceFormat`, what it gave. Rates are
+    whole hertz, as the converter's are; a request outside Web Audio's range, of no channel, more than the device has,
+    or no period, is `NotSupported` and leaves it unopened;
+  - **the callback is `@foreignEntry @noheap @noparks`,** with the user pointer, the output, its channels, and a frame
+    and a channel stride, `RateConverter.pull`'s: miniaudio hands interleaved frames, and the Wasm Audio Worklet each
+    channel's frames one after another (`AudioSampleFrame`), so a stride for each covers both. CoreAudio's
+    non-interleaved buffers, a pointer a channel, are miniaudio's to gather, and no backend of ours sees them;
+  - **`DeviceError` is `NotSupported`, `InvalidState` or `OutOfMemory`,** its own, not `AudioError`, since a device is
+    not a context; the context will map them when it opens one;
+  - **`ManualDevice` is a counted handle,** `Copyable` with a bare hand-off that moves, the package's idiom, so a test
+    keeps one copy to drive while the context holds another: decision 53's "a test drives it" needs a handle the context
+    does not own alone;
+  - **its options:** its own `sampleRate`, 48 kHz; `keepsRate`, false, true for a device that answers its own rate
+    whatever is asked, as WASAPI's shared mode does; `channels`, 2, the most it plays; `interleaved`, true; `mostFrames`,
+    4,096, the most a callback asks for; and `memory`, the global heap. A request for a period past its most is answered
+    with its most;
+  - **a render runs the callback on the caller's thread,** once a call, for 1 to its most frames, any count, changing
+    call to call, and only while started, answering whether it ran. A planar device's channel stride is the frames of
+    that call, as the worklet's is;
+  - **before each callback its frames are NaNs,** so a context that leaves a frame unwritten, on an underrun or a FIFO's
+    edge, is seen; `sampleAt(channel:, frame:)` reads what the last callback left, `None` outside it;
+  - **frames no `isize` can count are `OutOfMemory`,** without asking the memory, on wasm32 as natively, never a trap.
 - **Settled while building the rate converter, reported to the owner to object to** (within decisions 14, 24, 31, 36
   and 54):
   - **a public module of its own, `audio::dsp`,** for decision 31's reasons for `audio::rt`: the tests program and the
@@ -778,6 +816,11 @@ This repository's documents, each to one purpose:
     so the engine is bound to a local before the state's `try new`.
   - std's `FixedArray` traps when its allocator has no room, as KAUD-7's collections do, so the slot array takes its
     storage through `Slots` too.
+  - On 2026-12-03, building the device, three more, each with a repro on the pin and a workaround (KAMA_GAPS.md): a
+    function bound to an imported contract member's `fnptr` parameter is refused through a generic bound (KAUD-12),
+    so a callback is bound to a typed local first; a member call on an indexed call result cannot resolve its receiver
+    (KAUD-13); and an array literal's elements are not typed by the destination's element type (KAUD-14), so a frame
+    count past 2^31 takes a suffix.
 - **Next:**
   - **AUD-29's buffer player and its first golden are built** (decisions 44 to 51), each step proved by mutation (SPEC.md
     § Proved by mutation): the start (the rename to `when:`), the buffer's make, its writes and window, and the buffer
@@ -785,26 +828,28 @@ This repository's documents, each to one purpose:
     golden harness, the first golden `loop-exact`, and `setValueCurveAtTime` with the golden `param-automation`, which
     finishes `AudioParam`'s timeline (2026-12-02). What is left, in order:
     0. **The start:** pull kyoten, fast-forward `../kama-window` and `../kama-graphics`, and run both gates on the pin;
-       read kama's log on origin's `dev` since `813a6d13` (its tip at the end of 2026-12-03; the pin, `9a5ac562`, is
-       0.9.1045). **Both gates were green on 2026-12-03 on the pin:** this package's 352 cases on every leg, its 3
-       goldens matched on each, and kyoten's engine's 1080. kama to 0.9.1049 needs no bump for audio: std's `Url`,
-       percent-encoding and `resolve`'s fix (0.9.1046, 0.9.1047), and `spawn job` (0.9.1048, 0.9.1049), none of which
-       the package calls. KR-460, filed and open, leaks what a local of `Optional<string>`, `Result<string, E>` or
-       `Optional<DynamicArray<…>>` held when a call's result is assigned to it: nothing here assigns to one (read on
-       2026-12-03), so a new local of those types is declared, never reassigned, until it closes.
+       read kama's log on origin's `dev` since `2f590b38` (its tip at the end of 2026-12-03; the pin, `9a5ac562`, is
+       0.9.1045). **Both gates were green on 2026-12-03 on the pin, at the session's start and again with the device:**
+       this package's 366 cases on every leg, its 3 goldens matched on each, and kyoten's engine's 1080 on every leg,
+       the tool's 340, `kyoten check`, fps and vr. kama to 0.9.1051 needs no bump for audio: 0.9.1050 refuses the MSVC
+       ABI by name (KR-461), and 0.9.1051 adds `std::memory::sameObject` and lets a box over a contract answer std's own
+       members (KR-464), none of which the package calls; KR-464 may serve the context holding its device (step 1.3).
+       KR-460, filed and open, leaks what a local of `Optional<string>`, `Result<string, E>` or
+       `Optional<DynamicArray<…>>` held when a call's result is assigned to it: nothing here assigns to one, so a new
+       local of those types is declared, never reassigned, until it closes.
     1. **The real-time `AudioContext`, natively first, its device handed in** (decision 53). Its converter is built
-       (`audio::dsp::RateConverter`, decision 54, 2026-12-03). In order, each test-first:
-       1. **the `AudioDevice` contract and a `ManualDevice`:** open at a rate (the device's own when none is asked),
-          channels and a period; start, stop and close; a `@noheap @noparks` render callback with a user pointer and
-          frame and channel strides, as the converter writes. The manual device's callback is run by a test at any
-          period;
+       (`audio::dsp::RateConverter`, decision 54, 2026-12-03), and so is its device seam (2026-12-03). In order, each
+       test-first:
+       1. ~~the `AudioDevice` contract and a `ManualDevice`~~: built on 2026-12-03 (§ Built above, SPEC.md § The
+          device);
        2. **the audio side of a real-time context,** reached by the device's thread through one pointer into the
           state's box: it drains the command ring, renders quanta into the FIFO in front of the device (decision 15),
           through the converter when the rates differ (54), reports on the way back, and publishes decision 9's
           snapshot. **The program side of a real-time context never reads the engine:** today `parameterValue`, the
           playhead (`renderedSoFar`, advanced by the offline `update()`) and the diagnostics seams read it, and on a
-          real-time context each reads the snapshot instead. How the snapshot crosses (a sequence count, or two copies
-          and an index) is measured first, as the ring was;
+          real-time context each reads the snapshot instead. **How the snapshot crosses was measured on 2026-12-03**
+          (RESEARCH.md § 16, `.scratch/aud29-snapshot/`): a sequence count, a triple buffer, and a double buffer to
+          show its tear, and asked of the owner;
        3. **`AudioContext` and `AudioContextOptions`:** `make(options:, device:)`, the offline options' capacities, its
           `update()` (flush, then the way back and the snapshot read; the rest of AUD-4 and AUD-5), `currentTime` from
           the snapshot, and its states (decision 16): running from the make natively, as a context allowed to start is,

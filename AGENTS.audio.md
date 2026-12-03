@@ -28,7 +28,7 @@ It is the audio half of kyoten's rule that each engine module is built on a gene
 command protocol's timing (32 and 33), its slots (34 and 35), the program's memory (36), the offline render (37),
 where a node's samples live (38), the first source (39), `AudioParam`'s timeline (40 to 43), a buffer's samples
 (44 and 45), the buffer player's reader and the loop seam's test (46 and 47), how a buffer is written (48), the loop's
-edges (49 and 50), and a curve's end (51),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
+edges (49 and 50), a curve's end (51), and `disconnect`'s names (52),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
 This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
@@ -2008,6 +2008,18 @@ Those questions stay in kyoten's `audio.md`.
       from two channels, and keeping a curve until its node goes grows without end on a bus that fades every bar.
     - **Amends decision 42,** whose "nothing is added to the way back" keeps that one exception. Every other event's drop
       is still counted without a report.
+52. **Decided on 2026-12-03: `disconnect()` keeps its name, and the form naming a destination is
+    `disconnectFrom(destination:)`** (AUD-1, the rest of its commands; decision 3, and `connect()`'s settling of
+    2026-11-18). Web Audio's `disconnect()` cuts every connection out of a node, and `disconnect(destinationNode)` only
+    the one to that node. kama has no overloading, so one of the two needs another name. Offered `disconnect()` with
+    `disconnectFrom(destination:)`, or `disconnectAll()` with `disconnect(destination:)`, which mirrors
+    `connect(destination:)`, the owner took the recommendation.
+    - **The two forms come now,** since every node so far has one output and one input, and nothing connects to an
+      `AudioParam`. The forms naming an output, an input or a parameter each come with the first node or connection
+      that needs them, as `connect`'s do, on the same stem (`disconnectFrom…`, `disconnectOutput…`).
+    - **Why:** decision 3 keeps Web Audio's names, and `node.disconnect()` is the form programs write most, for tearing a
+      node down, so it ports letter for letter. The form that names a destination reads as what it does: a gain
+      disconnected from the destination.
 
 ## Where the truth is
 

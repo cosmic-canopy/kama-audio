@@ -1681,3 +1681,41 @@ and counts none of it toward a duration.
 - **At an exact frame,** linear, cubic and band-limited reading at or below one input frame per output frame each
   return that frame, as the text asks. **Band-limited reading faster** stretches its kernel so its cutoff follows the
   pitch, and then no longer returns an exact frame at an exact position.
+
+## 15. Disconnecting a node (AUD-1, the rest of its commands)
+
+Gathered on 2026-12-03 on the Mac for `disconnect()`, read from the files at the commits named: `WebAudio/web-audio-api`
+`index.bs` at `42e974ad6a62` (the same file as `afa7542ea84e`), Chromium's `audio_node.cc` at `b917861537c9`,
+Firefox's `dom/media/webaudio/AudioNode.cpp` at `accdc6afc6fa` (`mozilla-firefox/firefox`), and WebKit's
+`Source/WebCore/Modules/webaudio/AudioNode.cpp` at `90f473254145`.
+
+### 15.1 Web Audio's text
+
+`AudioNode` has seven forms, each returning nothing:
+- `disconnect()`: "Disconnects all outgoing connections from the AudioNode." It refuses nothing;
+- `disconnect(output)`: every connection out of one output, `IndexSizeError` for an output out of bounds;
+- `disconnect(destinationNode)`: "all outgoing connections to the given destinationNode", and "If there is no
+  connection to the destinationNode, an InvalidAccessError exception MUST be thrown";
+- `disconnect(destinationNode, output)` and `disconnect(destinationNode, output, input)`: the same, narrowed to an
+  output and an input, each index out of bounds an `IndexSizeError`;
+- `disconnect(destinationParam)` and `disconnect(destinationParam, output)`: the same for an `AudioParam`, whose
+  computed value loses the node's contribution "when this operation takes effect"; its intrinsic value is untouched.
+
+The text says nothing of when a disconnect takes effect beyond its control-message model, so it lands at the next
+render quantum, as a connect does.
+
+### 15.2 The engines
+
+| Engine | `disconnect()` with nothing connected | a destination not connected | a destination of another context |
+|---|---|---|---|
+| Chromium | nothing, no exception | `InvalidAccessError`, "the given destination is not connected." | `InvalidAccessError`, checked first |
+| Firefox | nothing, no exception | `InvalidAccessError`, "Trying to disconnect from a node we're not connected to" | no check of its own: never connected, so the same `InvalidAccessError` |
+| WebKit | nothing, no exception | `InvalidAccessError`, "The given destination is not connected" | `InvalidAccessError` at connect; at disconnect, not connected |
+
+- **Every engine cuts at once,** with no fade: a node still sounding clicks, so a fade before a disconnect is the
+  program's, or the upper tier's.
+- **Firefox keeps a disconnected destination alive one round trip to its graph thread** (`RunAfterPendingUpdates`), so
+  a source starting on the audio thread can still reference it. This package needs no such wait: its commands land in
+  order, and its lifetime walk runs on the audio side, after the disconnect is applied.
+- **A source named as a destination** has no input. Chromium's and WebKit's loops over its inputs find none to
+  disconnect, so it is `InvalidAccessError`, not `connect`'s `IndexSizeError`.

@@ -251,11 +251,17 @@ This repository's documents, each to one purpose:
 
   - on 2026-12-02, **`setValueCurveAtTime`** (decisions 43, 44 and 51; SPEC.md § The curve), step 5: the call, its overlap
     rule, the curve in the timelines and the automation, its branch of `cancelAndHoldAtTime`, its values in the context's
-    buffer table, and the way back's `CurveDone`. 36 `param-automation` cases (`tests/src/curve_tests.kama`), each seen
-    red against a stub first, and the golden `param-automation`, its hash `cff67a47…96a87`, the same on every leg. The
-    `nodes` cases re-counted to thirty-four parts, an event to 72 bytes and a buffer's place to 184 (160 on wasm32).
+    buffer table, and the way back's `CurveDone`. 37 `param-automation` cases (`tests/src/curve_tests.kama`), the first 33
+    seen red against a stub first and four written for mutations, and the golden `param-automation`, its hash
+    `cff67a47…96a87`, the same on every leg. The `nodes` cases re-counted to thirty-four parts, an event to 72 bytes and
+    a buffer's place to 184 (160 on wasm32).
+  - on 2026-12-02, **the harness, the loop golden and the curve proved by mutation** (SPEC.md § Proved by mutation, The
+    goldens and the curve), step 6: 128 mutations from a worktree through the whole gate, 117 caught (9 by a hang). Of
+    the 11 misses, four cases were sharpened (one new), four redundant tests removed, and three are equivalent; the
+    rerun caught 122 of the 125 left, the other 3 equivalent. Reading the misses moved the loop golden's source to frame
+    37, so its seams fall inside quanta.
 
-  325 cases, green on every leg: native debug and release, wasm debug and release.
+  326 cases, green on every leg: native debug and release, wasm debug and release.
 - **Settled while building the curve, reported to the owner to object to** (within decisions 43, 44 and 51, on Web
   Audio's text at `afa7542e`, then Chromium `4168f4bc` and Firefox `f422736c`, read on 2026-12-02):
   - **a cancel at exactly a curve's end keeps it,** as Chromium and Firefox do, though the text's range is closed,
@@ -726,55 +732,32 @@ This repository's documents, each to one purpose:
   - std's `FixedArray` traps when its allocator has no room, as KAUD-7's collections do, so the slot array takes its
     storage through `Slots` too.
 - **Next:**
-  - **the buffer player and the first golden** (AUD-29's 2 s buffer looped 8 times through a gain with a ramp). Its
-    questions are decided (44 to 51). Built on 2026-11-24 and 25: the start (the rename to `when:`), the buffer's make,
-    its writes and window (step 1), and the buffer source, its table, loop and reader (step 2), proved by mutation
-    (SPEC.md § Proved by mutation, the buffer player); on 2026-11-27, step 2's open ends (the loop's edges) and stereo
-    buffers (the speaker rules and the capacity's down-mix). **Next is the golden harness, step 3.** What is left, in
-    order:
+  - **AUD-29's buffer player and its first golden are built** (decisions 44 to 51), each step proved by mutation (SPEC.md
+    § Proved by mutation): the start (the rename to `when:`), the buffer's make, its writes and window, and the buffer
+    source, its table, loop and reader (2026-11-24 and 25); its loop's edges and stereo buffers (2026-11-27); and the
+    golden harness, the first golden `loop-exact`, and `setValueCurveAtTime` with the golden `param-automation`, which
+    finishes `AudioParam`'s timeline (2026-12-02). What is left, in order:
     0. **The start:** pull kyoten, fast-forward `../kama-window` and `../kama-graphics`, and run both gates on the pin;
-       read kama's log since `9292b957` (0.9.1043, kama's origin at 2026-12-02). 0.9.1034 to 0.9.1043 were read then and
-       need no bump for audio: analysis made faster (KR-448, KR-451), an `else if` ladder of 10,000 arms, iOS's app
-       loop, extensions and file watcher, and the Windows build repaired.
-       **Both gates were green on 2026-12-02 on the pin, rebuilt that day** (below): this package's 273 cases on every
-       leg in 33 s, and kyoten's in 10 min 55 s.
-    1. **Step 2's open ends: built on 2026-11-27** (decisions 49 and 50, and the backward edges settled).
-    2. **Stereo buffers: built on 2026-11-27:**
-       - the cases for the seven mutations of the render that only a node of more than one channel besides the
-         destination can reach, and the buffer player's two: **done on 2026-11-27,** eight caught by the `mix` cases
-         and a stereo buffer's, the capacity's bound equivalent (SPEC.md § Proved by mutation);
-       - the speakers' rules, up and down: **done on 2026-11-27,** and the in-place mix-up's defect with them (a
-         surround nothing goes to was 0 times its stale block, NaN where it was never written or infinite);
-       - decision 38's down-mix at the capacity, with its count: **done on 2026-11-27.**
-    3. **The golden harness, on `@kama/graphics`' pattern** (decision 27), each part settled and reported. Its pattern
-       moved on 2026-11-20 (kama-graphics `60786ed`, `5aef69c`): the comparison is `@kama/imagediff`'s, which this
-       package does not need, and `tools/goldens-agree.sh` is where the legs are held to agree:
-       - a golden is the render's hash, kept in `tests/goldens/<test>.hash`, read through `std::asset`
-         (`"assets": "goldens"` in `tests/kama.json`, the folder left out of the publish); first a probe that the wasm
-         legs read it under node, which kyoten's gate does only when node runs from the build's folder;
-       - the tests never write one: a render that differs, or has none, fails and prints `golden-hash <test> <hash>`;
-       - `tools/update-goldens.sh` runs all four legs, writes those lines, and refuses when the legs disagree;
-       - the gate tees each leg and holds it to its count of goldens declared and matched, the files on disk.
-    4. **The first golden** (47): seeded noise made by the tests; each output frame compared bit for bit with the buffer
-       frame it should play times the gain, read from a second render over a buffer of ones; its hash on every leg,
-       checked once against a float64 reference within a stated dB.
-    5. **`setValueCurveAtTime`:** its values copied at the call (44), its overlap rule, and its branch of
-       `cancelAndHoldAtTime`.
-    6. **Proved by mutation**, through the whole gate, from a worktree (`.scratch/aud29/mutate_player.py`'s pattern):
-       a pass takes about 30 s a mutation on a quiet machine, so a batch of 100 is close to an hour.
-  - **the rest of AUD-1's commands, each with its call:** `disconnect()` and its forms, each needing a name of its own
-    since kama has no overloading, which brings the cases for a muted node unmuted and a slot reused after a node of
-    more channels;
-  - then the context's options and memory (AUD-4) and `update()` (AUD-5).
+       read kama's log on `dev` since `b3d919a5` (0.9.1044, its tip at the end of 2026-12-02). 0.9.1044 needs no bump
+       for audio: std::app's `quit` takes a `uint8` on every target (KR-454), and every quit here passes one.
+       **Both gates were green on 2026-12-02 on the pin:** this package's 326 cases on every leg, its 2 goldens matched
+       on each, and kyoten's in 10 min 55 s.
+    1. **The rest of AUD-1's commands, each with its call:** `disconnect()` and its forms, each needing a name of its own
+       since kama has no overloading, which brings the cases for a muted node unmuted and a slot reused after a node of
+       more channels. Its questions are asked at the start, after Web Audio's text and the engines' are read.
+    2. Then the context's options and memory (AUD-4) and `update()` (AUD-5), and AUD-29's other parts in
+       ROADMAP_DETAIL.md § AUD-29's list, up to its *Done*: `examples/loop` natively and in both pinned browsers, its
+       wasm and render cost measured, and its FEATURES.md rows `built`.
+  - **A mutation pass takes about 45 s a mutation** through the whole gate on a quiet machine, so a batch of 100 is over
+    an hour: run it in the background from a worktree, as `.scratch/aud29/mutate_curve.py` does.
 - **Read first:** § Decided (4, 6, 9 and 32 to 51 above all), SPEC.md § Contexts and nodes, § The commands, § The
   audio side and the way back, § Connections, § The offline render, § The destination and the render's order, § The
   render and the first source and § Parameters, ROADMAP_DETAIL.md § AUD-29, RESEARCH.md § 11 (the engines' render
   memory and the layouts timed), § 12 (Web Audio's parameters and the engines' timelines), § 13 (sample memory) and
-  § 14 (reading a buffer between its frames), `@kama/graphics`' golden harness (its `tests/src/golden.kama` and
-  `tools/update-goldens.sh`), and the probes it starts
-  from (`aud-probe-cmd` for the commands and the way back, `aud-probe-routes` for slots and a block split at a frame,
-  `aud29-order` and `aud29-blocks` for the render's costs, `aud29-param` for the parameters' shape and bits,
-  `aud-probe-resample` for the ladder's linear rung).
+  § 14 (reading a buffer between its frames), SPEC.md § The goldens, and the probes it starts from (`aud-probe-cmd` for
+  the commands and the way back, `aud-probe-routes` for slots and a block split at a frame, `aud29-order` and
+  `aud29-blocks` for the render's costs, `aud29-param` for the parameters' shape and bits, `aud-probe-resample` for the
+  ladder's linear rung).
 - **Each slice checks the owner's games for code it can take** (2026-11-18, after the owner asked why audio came so
   fast in them). `../friendly-fire-department/audio/` and `../the-mallow-man/audio/` each answer one game: a fixed set
   of commands, a ring that drops when full, and the web leg rendered on the page's thread. But parts of them fit rungs
@@ -792,7 +775,8 @@ This repository's documents, each to one purpose:
     retired KY-69 and KY-70 with it. The Mac rebuilt it from a clean clone on 2026-12-02, keeping 0.9.1027 (`25d97c29`,
     the pin from 2026-11-22) in kyoten's `.scratch/kama-pin-0.9.1027`, beside 0.9.1026, 0.9.981, 0.9.978, 0.9.966 and
     P5 to P9's 0.9.945.
-  - This package's gate is green on it with no change, 273 cases on every leg, as it was on 0.9.1027. kyoten's
+  - This package's gate is green on it, 273 cases on every leg with no change, as it was on 0.9.1027, and 326 with the
+    goldens and the curve (2026-12-02). kyoten's
     `tools/test.sh` is green on it on the Mac (2026-12-02, 10 min 55 s), with Windows's
     counts: the engine's 1061 cases natively and on wasm, each debug and release, the frame guard, the tool's 321,
     `kyoten check`, fps natively and on wasm, and vr checked.

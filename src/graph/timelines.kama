@@ -152,8 +152,8 @@ type resource Timelines {
     }
 
     // Adds an event of `kind` at `frame` to `parameter`'s timeline, after every event at or before its frame, but before
-    // a curve that starts there, where only the end of a curve that touches it can be added: its index, or NO_EVENT with every event held, and then nothing
-    // changes.
+    // a curve that starts there, where only the end of a curve that touches it can be added: its index, or NO_EVENT with
+    // every event held, and then nothing changes.
     public fn int64 add(int64 parameter, int64 frame, uint8 kind) {
         if (this.freeHead == NO_EVENT) { return NO_EVENT; }
         int64 e = this.freeHead;

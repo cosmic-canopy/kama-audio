@@ -983,9 +983,10 @@ RESEARCH.md § 12).
 - **The commands it adds:** `CurveEnd(node, frame, value, param)`, then `Curve(node, frame, buffer, param)`, as text
   `curve end 0:1 param 0 at 0.5 at 384` and `curve 0:1 param 0 on buffer 0:1 at 128`. The end goes first, so the
   curve's duration is the frames up to it, and a command stays 40 bytes. A curve landing past its end is done at once.
-- **Tested** (`tests/src/curve_tests.kama`, 36 `param-automation` cases, the first 33 each seen red against a stub first, three written for mutations), and held
-  by the golden `param-automation`: every automation method on one offset over two seconds, its hash `cff67a47…96a87`
-  on every leg, within 2e-15 of a float64 reference's power (-147 dB; it measured -150.0).
+- **Tested** (`tests/src/curve_tests.kama`, 37 `param-automation` cases, the first 33 each seen red against a stub
+  first, four written for mutations), and held by the golden `param-automation`: every automation method on one offset
+  over two seconds, its hash `cff67a47…96a87` on every leg, within 2e-15 of a float64 reference's power (-147 dB; it
+  measured -150.0).
 
 ### The commands
 
@@ -1542,3 +1543,44 @@ either way, an exact multiple landing on `loopEnd`), and eight of the backward e
 reader's splice from inside the loop, and `place`'s clamp, each caught. **The eighth, the end test after a step taking
 the step's direction, is equivalent:** `place`'s clamp keeps a backward step from ever ending at or past the buffer's
 end, so either test answers the same. **13 of 14 caught, the other equivalent.**
+
+### The goldens and the curve
+
+`.scratch/aud29/mutate_curve.py`, from a quiet worktree, through the whole gate (2026-12-02): 128 mutations of the
+golden harness (`tests/src/golden.kama`, `tools/goldens-agree.sh`); the loop's seam and the gain under the first golden
+(`src/graph/engine.kama`, `src/graph/automation.kama`), where `loop-exact` must be among what goes red; and the curve:
+its timelines, its automation, the audio side's commands and reports, and the call (`src/graph/timelines.kama`,
+`automation.kama`, `engine.kama`, `graph.kama`).
+- **The pass caught 117 of 128, 9 by a hang** (a hang counts as caught), and kama refused none. Of the 11 misses:
+  - **four showed a case too loose,** each now written and its mutation caught:
+    - a golden of 65 bytes whose last is not a newline is malformed;
+    - a curve of 28 frames at frame 0 ends on frame 28. Its duration multiplied by the rate is past 28, which 51
+      frames at frame 51 had rounded away in the addition, so a duration multiplied by the rate, not read as decision
+      3's frame, is caught;
+    - a curve shorter than a frame holds its last value after its frame, not its first;
+    - a curve from now drops the event before it at the call, as every call does (decision 42);
+  - **four were redundant, now gone:**
+    - the timelines' `endAfter` (two mutations), since a curve's end is always the event after it, which `firstAfter`
+      finds;
+    - `add`'s test that an event added before a curve at its frame is a curve's end, since the overlap rule leaves no
+      other event there;
+    - the duration's finiteness test, since an infinite duration's end is past 2^51 frames, refused as `Range` by the
+      next test.
+
+    Their mutations were replaced by mutations of what is left: two of `add`'s test and one of a duration below 0, each
+    caught;
+  - **three are equivalent:**
+    - the wrap's `>=` made `>`: the entry check before each read makes both the same, as the buffer player's pass found;
+    - `curveAt`'s guard at the last value, which no frame inside a curve reaches;
+    - `addCurve`'s guard for a curve with no event after it, since every call sends the end first, in the same flush.
+
+    Both guards stay, since without either the audio side would read outside its arrays.
+- **Reading the misses showed the first golden's seams each on a quantum's edge** (2 s is 750 quanta, and the source
+  started at frame 0). So its source starts at frame 37, every seam falls inside a quantum, and the golden was made
+  again before it was pushed.
+- **"The last frame played twice" is caught by the buffer source's seam cases, not by `loop-exact`:** it mutates the
+  entry check for a start past `loopEnd`, which a loop played whole from its start never reaches.
+
+**The rerun of the sharpened and replaced: 122 of 125 caught, the other 3 equivalent.** The finiteness test's removal
+left an infinite duration to the 2^51 test, whose own mutation now traps the tests program on that duration's cast,
+and is caught so.

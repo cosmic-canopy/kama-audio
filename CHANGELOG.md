@@ -5,6 +5,9 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- `AudioDevice`, the contract of the device a real-time context is handed (decision 53), with `DeviceRequest`,
+  `DeviceFormat`, `DeviceRender`, `DeviceError` and `DeviceState`; and `ManualDevice`, a device whose callback a program
+  runs with `render(frames:)`, at any count of frames, so a context is tested without hardware (2026-12-03).
 - `AudioParam.setValueCurveAtTime(values:, startTime:, duration:)`, Web Audio's (decisions 43, 44 and 51): its values
   copied at the call into a block of the context's memory, which the audio side reports it is done with, so `update()`
   gives it back. A curve takes one of the context's `bufferCapacity` places, now 184 bytes each (160 on wasm32), and an

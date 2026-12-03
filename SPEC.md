@@ -24,7 +24,7 @@ Decision 31 sets the first cut:
 
 | Module | What it holds |
 |---|---|
-| `audio` | the lower tier, Web Audio's graph under Web Audio's names: `AudioMemory`, `BaseAudioContext`, `OfflineAudioContext`, `OfflineAudioContextOptions`, `AudioError`, `AudioNode`, `AudioDestinationNode`, `GainNode`, `ConstantSourceNode`, `ConstantSourceOptions`, `AudioBuffer`, `RenderRequest`, `RenderStatus` |
+| `audio` | the lower tier, Web Audio's graph under Web Audio's names: `AudioMemory`, `BaseAudioContext`, `OfflineAudioContext`, `OfflineAudioContextOptions`, `AudioError`, `AudioNode`, `AudioDestinationNode`, `GainNode`, `ConstantSourceNode`, `ConstantSourceOptions`, `AudioBuffer`, `RenderRequest`, `RenderStatus`; and the device a real-time context is handed (decision 53), `AudioDevice`, `DeviceRender`, `DeviceRequest`, `DeviceFormat`, `DeviceError`, `DeviceState`, `ManualDevice`, `ManualDeviceOptions` |
 | `audio::sound` | the upper tier: sounds, voices, buses, snapshots and emitters. Not made yet |
 | `audio::rt` | the real-time primitives that the engine and a program's own DSP share: `Ring`, `Backlog`, `SlotTable`, `SlotArray`, `CapacityError`, `slotOf`, `generationOf` |
 | `audio::dsp` | the DSP that the engine and a program's own share, public for `audio::rt`'s reasons (the tests program, and the DAW and speech packages, reach only public modules): `RateConverter` and `RateError` |
@@ -1262,6 +1262,79 @@ Web Audio's § AudioBufferSourceNode).
     100 down to 1 and 1,099 down to 1,000, and it ends: green on its first run, and proved by the mutation that reads
     the silent frame (channel 0 read 1,000, channel 1's first frame), and by the buffer player's two that waited for
     stereo buffers (§ Proved by mutation), each caught.
+
+## The device
+
+**The device a real-time context is handed** (decision 53), decision 17's device seam, and a device a test drives by
+hand. Built before the context, which is its first user, so the context's own logic can be tested without hardware.
+
+### `audio::AudioDevice`
+
+- **A contract a device implements:** miniaudio's natively, the Wasm Audio Worklet's on the web, a console's in its own
+  package, and kama backends later, each one more implementation. A program hands one to its context.
+- **`open(request:, render:, user:)`** answers `Result<DeviceFormat, DeviceError>`: the device opened for a
+  `DeviceRequest`, its callback `render` handed `user` on every call, once. `NotSupported` for a request it cannot
+  play, and `InvalidState` once it has been opened or closed. It is `unsafe`, as its user pointer is raw.
+- **`start()` and `stop()`** answer `Result<Unit, DeviceError>`, `InvalidState` before the open or after the close; a
+  start while running and a stop while stopped are taken and change nothing.
+- **`close()`** stops it for good: every call after it is `InvalidState`, and a second close changes nothing.
+- **`DeviceRequest.make(channels:)`** is what a program asks for: `channels`, `sampleRate` in whole hertz, 0 by default
+  for the device's own (miniaudio's convention), and `period`, the frames a callback is asked for, 128 by default, the
+  engine's block (decision 15). A request only: **`DeviceFormat`** is what the device gave, its `sampleRate`, `channels`
+  and `period`. A device may keep its own rate whatever is asked, as one in shared mode does, and the context converts
+  (decision 54).
+- **`DeviceRender`** is the callback's type, `@foreignEntry @noheap @noparks`: a device runs it on a thread kama did not
+  create, and it neither allocates nor waits (decision 11). It is handed the user pointer, `output`, `channels`,
+  `frameStride`, `channelStride` and `frames`, and writes channel c's frame f at
+  `output[f * frameStride + c * channelStride]`, as `RateConverter.pull` writes. miniaudio hands interleaved frames, and
+  the Wasm Audio Worklet each channel's frames one after another, so a stride for each covers both.
+- **`DeviceError`** is `NotSupported`, `InvalidState` or `OutOfMemory`; **`DeviceState`** is `Unopened`, `Stopped`,
+  `Running` or `Closed`.
+
+### `audio::ManualDevice`
+
+- **A device that runs its callback when a program calls `render(frames:)`,** on the caller's thread, as a device's
+  thread would: once a call, for any count of frames from 1 to its most, the count changing call to call as a device's
+  may. It runs only while started, and answers whether it ran.
+- **`ManualDevice.make(options:)`** from **`ManualDeviceOptions.make()`**, whose fields are its own `sampleRate`, 48 kHz
+  by default; `keepsRate`, whether it answers its own rate whatever is asked, false by default; `channels`, the most it
+  plays, 2; `interleaved`, its layout, frames of channels (true) or each channel's frames in a row; `mostFrames`, the
+  most frames a callback asks for, 4,096; and `memory`, the global heap by default. `NotSupported` for a rate outside
+  3,000 to 768,000 Hz, channels outside 1 to 32, or no frame a callback; `OutOfMemory` with no room for its frames or
+  the block that shares them, and for frames no `isize` can count, and then nothing is left drawn.
+- **It answers a request** with its own rate when none is asked or it keeps its own, else the rate asked; the channels
+  asked, refusing more than it plays as `NotSupported`; and the period asked, or its most frames when that is fewer.
+- **An interleaved device hands a frame stride of the channels and a channel stride of 1; a planar one a frame stride of
+  1 and a channel stride of the frames asked,** so the stride changes call to call, as a worklet's would.
+- **Before each callback its frames are NaNs,** so a frame the callback leaves is seen: `sampleAt(channel:, frame:)`
+  reads what the last callback left, `None` outside the channels and frames it was handed. `callbacks()` counts the
+  callbacks run, and `state()` is its `DeviceState`.
+- **A counted handle,** `Copyable` with a bare hand-off that moves: `copy d` is the same device, so a test keeps one copy
+  to drive while a context holds another. Its frames and the block that shares them are drawn at the make from the
+  program's memory (decision 36), and go back at the last drop.
+- **Tested** (`tests/src/device_tests.kama`, the `device` cases, 14 of them, each seen red against a stub first):
+  - a make refuses a rate outside the range, no channel, 33 channels and no frame as `NotSupported`, and takes each edge;
+  - memory with no room is `OutOfMemory` at every budget short of the device, leaving nothing out, and so are 2^62
+    frames of one and two channels and 2^58 of 32, without asking the memory;
+  - opened with no rate asked, it answers its own, the channels and the period asked, and is stopped, the callback not
+    run; opened through the contract, as a generic `D: AudioDevice`;
+  - it answers the rate asked, or its own when it keeps it, the edges of the range taken, and a period no longer than
+    its most;
+  - a request of no channel, more than it plays, no period or a negative one, or a rate outside the range is
+    `NotSupported` and leaves it unopened, so a request it can play is then taken;
+  - its calls answer in order: a start or stop before the open and a second open are `InvalidState`, a start while
+    running and a stop while stopped are taken, and after a close every call is `InvalidState`, a second close taken;
+    a device closed before it was opened cannot be opened;
+  - the callback runs once a render, only while started, never before the open or start, after a stop or a close;
+  - the callback has its user pointer, the channels asked (one of a device's two) and the frames of each render;
+  - an interleaved device of three channels opened for two hands frame stride 2 and channel stride 1, and a planar one
+    frame stride 1 and the frames asked, 441 then 128; each callback's frames are read back where it wrote them;
+  - a render runs at 1, 127, 128, 129, 441, 4,096 and 255 frames, each as asked, and refuses 4,097, 0 and -1;
+  - a callback that writes a channel on odd calls only leaves it NaN on the even ones, in either layout;
+  - opened through one copy, started through another and rendered through a third, each sees one device; it draws two
+    blocks, the copies' drops give none back, and the last drop gives back both;
+  - a `RateConverter` from 44.1 kHz pulled in the callback of a 48 kHz device, 441 frames a render, writes the same
+    samples interleaved and planar, bit for bit, and each channel's constant after its first frames.
 
 ## Rate conversion
 

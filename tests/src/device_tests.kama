@@ -1,0 +1,679 @@
+// device: audio::AudioDevice, the device a real-time context is handed (decision 53), and audio::ManualDevice, the
+// device a test drives.
+// - A manual device's make refuses a rate outside 3,000 to 768,000 Hz, channels outside 1 to 32 and no frame a callback
+//   as NotSupported, and memory with no room as OutOfMemory, leaving nothing out.
+// - A device is opened once, for a request it answers with what it gave: its own rate when none is asked, or always
+//   when it keeps it, the channels asked, and a period no longer than it can give. A request it cannot play is
+//   NotSupported, and leaves it unopened.
+// - Its calls answer in order: start and stop only while open, a second open and every call after close InvalidState.
+// - Its callback runs only while it is started, once a `render(frames:)`, at any count up to its most, with the user
+//   pointer it was opened with, the channels asked, and the strides of its layout; before each, its frames are NaNs.
+// - Its copies are one device, and its memory goes back at the last drop.
+// - A rate converter pulled in its callback writes the same samples in either layout.
+
+import { Tally, countedIn, std::collections::FixedArray, audio::AudioMemory, audio::AudioDevice, audio::DeviceRequest,
+         audio::DeviceFormat, audio::DeviceError, audio::DeviceRender, audio::DeviceState, audio::ManualDevice, audio::ManualDeviceOptions,
+         audio::dsp::RateConverter, audio::dsp::RateError };
+
+export { deviceTests };
+
+// ---- helpers ----------------------------------------------------------------------------------------------------------
+
+fn string deviceNamed(DeviceError e) {
+    return match (e) {
+        case NotSupported: "NotSupported";
+        case InvalidState: "InvalidState";
+        case OutOfMemory: "OutOfMemory";
+    };
+}
+
+fn string stateNamed(DeviceState s) {
+    return match (s) {
+        case Unopened: "Unopened";
+        case Stopped: "Stopped";
+        case Running: "Running";
+        case Closed: "Closed";
+    };
+}
+
+// The name of a make's refusal, or "" when it was taken.
+fn string madeAs(const ref Result<ManualDevice, DeviceError> r) {
+    return match (r) {
+        case Ok(value: d): "";
+        case Err(error: e): deviceNamed(e: e);
+    };
+}
+
+// The name of a call's refusal, or "" when it was taken.
+fn string calledAs(const ref Result<Unit, DeviceError> r) {
+    return match (r) {
+        case Ok(value: u): "";
+        case Err(error: e): deviceNamed(e: e);
+    };
+}
+
+fn string openedAs(const ref Result<DeviceFormat, DeviceError> r) {
+    return match (r) {
+        case Ok(value: f): "";
+        case Err(error: e): deviceNamed(e: e);
+    };
+}
+
+// A manual device of `channels` channels at its own `rate`, in `interleaved` layout, `most` frames a callback at most.
+fn ManualDeviceOptions optionsOf(int64 rate, int32 channels, bool interleaved, int64 most) {
+    ManualDeviceOptions o = ManualDeviceOptions.make();
+    o.sampleRate = rate;
+    o.channels = channels;
+    o.interleaved = interleaved;
+    o.mostFrames = most;
+    return o;
+}
+
+fn Optional<ManualDevice> deviceOf(ManualDeviceOptions options) {
+    Result<ManualDevice, DeviceError> made = ManualDevice.make(options: options);
+    return match (give made) {
+        case Ok(value: d): Optional::Some(value: give d);
+        case Err(error: e): Optional::None;
+    };
+}
+
+// What a callback saw, written through its user pointer: 0 calls, 1 channels, 2 frame stride, 3 channel stride, 4 frames.
+// It writes channel c's frame f as c * 1000 + f, where its strides say.
+@noheap unsafe fn void record(UnsafePtr user, UnsafePtr<float32> output, int32 channels, int64 frameStride,
+                              int64 channelStride, int64 frames) {
+    UnsafePtr<int64> cells = cast<UnsafePtr<int64>>(user);
+    cells[0] = cells[0] + 1;
+    cells[1] = cast<int64>(channels);
+    cells[2] = frameStride;
+    cells[3] = channelStride;
+    cells[4] = frames;
+    int64 c = 0;
+    while (c < cast<int64>(channels)) {
+        int64 f = 0;
+        while (f < frames) {
+            output[cast<isize>(f * frameStride + c * channelStride)] = cast<float32>(c * 1000 + f);
+            f = f + 1;
+        }
+        c = c + 1;
+    }
+}
+
+// Writes channel 0's frame f as f on every call, and channel 1's as 1000 + f on odd calls only, counting its calls
+// through its user pointer.
+@noheap unsafe fn void oddCallsBoth(UnsafePtr user, UnsafePtr<float32> output, int32 channels, int64 frameStride,
+                                    int64 channelStride, int64 frames) {
+    UnsafePtr<int64> cells = cast<UnsafePtr<int64>>(user);
+    cells[0] = cells[0] + 1;
+    bool both = cells[0] % 2 == 1;
+    int64 f = 0;
+    while (f < frames) {
+        output[cast<isize>(f * frameStride)] = cast<float32>(f);
+        if (both) { output[cast<isize>(f * frameStride + channelStride)] = cast<float32>(1000 + f); }
+        f = f + 1;
+    }
+}
+
+// Pulls the frames from the rate converter its user pointer names, as the context's audio side will (decision 54).
+@noheap unsafe fn void pullFrom(UnsafePtr user, UnsafePtr<float32> output, int32 channels, int64 frameStride,
+                                int64 channelStride, int64 frames) {
+    UnsafePtr<RateConverter> rc = cast<UnsafePtr<RateConverter>>(user);
+    rc[0].pull(output: output, at: 0, frameStride: frameStride, channelStride: channelStride, frames: frames);
+}
+
+// Opens any device through the contract, its callback `record` writing into `cells`.
+unsafe fn Result<DeviceFormat, DeviceError> openRecording<D: AudioDevice>(ref D device, DeviceRequest request,
+                                                                           UnsafePtr<int64> cells) {
+    DeviceRender render = record;
+    return device.open(request: request, render: render, user: cast<UnsafePtr>(cells));
+}
+
+// "" when the last callback left channel c's frame f at c * 1000 + f for every channel below `channels` and frame below
+// `frames`, and nothing outside them.
+fn string recorded(const ref ManualDevice d, int32 channels, int64 frames) {
+    int32 c = 0;
+    while (c < channels) {
+        int64 f = 0;
+        while (f < frames) {
+            Optional<float32> got = d.sampleAt(channel: c, frame: f);
+            float32 want = cast<float32>(cast<int64>(c) * 1000 + f);
+            string bad = match (got) {
+                case Some(value: v): v == want ? "" : "channel ${c} frame ${f} read ${v} where ${want} was written";
+                case None: "channel ${c} frame ${f} read nothing";
+            };
+            if (bad != "") { return bad; }
+            f = f + 1;
+        }
+        c = c + 1;
+    }
+    Optional<float32> past = d.sampleAt(channel: channels, frame: 0);
+    if (past.isSome()) { return "channel ${channels}, past the channels written, read a sample"; }
+    past = d.sampleAt(channel: 0, frame: frames);
+    if (past.isSome()) { return "frame ${frames}, past the frames written, read a sample"; }
+    past = d.sampleAt(channel: -1, frame: 0);
+    if (past.isSome()) { return "channel -1 read a sample"; }
+    past = d.sampleAt(channel: 0, frame: -1);
+    if (past.isSome()) { return "frame -1 read a sample"; }
+    return "";
+}
+
+// ---- the make -----------------------------------------------------------------------------------------------------
+
+// A make refuses a rate outside Web Audio's range, channels outside 1 to 32 and no frame a callback, and takes each edge.
+fn string refusesWhatItCannotPlay() {
+    InlineArray<int64>#(11) rates = [2999, 768001, 0, -48000, 3000, 768000, 48000, 48000, 48000, 48000, 48000];
+    InlineArray<int32>#(11) lanes = [2, 2, 2, 2, 2, 2, 0, 33, 1, 32, 2];
+    InlineArray<int64>#(11) mosts = [128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 0];
+    InlineArray<bool>#(11) refused = [true, true, true, true, false, false, true, true, false, false, true];
+    isize k = 0;
+    while (k < rates.length()) {
+        Result<ManualDevice, DeviceError> r = ManualDevice.make(options: optionsOf(rate: rates[k], channels: lanes[k],
+                                                                                   interleaved: true, most: mosts[k]));
+        string got = madeAs(r: r);
+        string want = refused[k] ? "NotSupported" : "";
+        if (got != want) {
+            int64 rate = rates[k];
+            int32 c = lanes[k];
+            int64 m = mosts[k];
+            return "a device at ${rate} Hz of ${c} channels and ${m} frames answered '${got}' where '${want}' was due";
+        }
+        k = k + 1;
+    }
+    return "";
+}
+
+// Memory with no room is OutOfMemory at every budget short of the device, and leaves nothing out; so are frames no
+// `isize` or `usize` can count, without asking the memory.
+unsafe fn string noRoom() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    UnsafePtr<int64> c = addr(of: cells[0]);
+    int64 budget = 0;
+    int64 refusals = 0;
+    bool made = false;
+    while (!made && budget <= 65536) {
+        cells[0] = 0;
+        cells[1] = 0;
+        cells[2] = 0;
+        cells[3] = budget;
+        {
+            ManualDeviceOptions o = optionsOf(rate: 48000, channels: 2, interleaved: true, most: 1024);
+            o.memory = countedIn(cells: c);
+            Result<ManualDevice, DeviceError> r = ManualDevice.make(options: o);
+            string n = madeAs(r: r);
+            if (n == "") {
+                made = true;
+            } else {
+                if (n != "OutOfMemory") { return "a budget of ${budget} bytes answered ${n} where OutOfMemory was due"; }
+                refusals = refusals + 1;
+            }
+        }
+        int64 blocks = c[0];
+        if (blocks != 0) { return "a budget of ${budget} bytes left ${blocks} blocks out"; }
+        budget = budget + 64;
+    }
+    if (!made) { return "no budget up to 64 KiB made the device"; }
+    if (refusals < 2) { return "only ${refusals} budgets were refused before the make was taken"; }
+    // 2^62 frames of 2 channels pass an int64; of 1 channel, the bytes pass a usize (or an isize, on wasm32).
+    InlineArray<int32>#(3) lanes = [2, 1, 32];
+    InlineArray<int64>#(3) mosts = [4611686018427387904i64, 4611686018427387904i64, 288230376151711744i64];
+    isize k = 0;
+    while (k < lanes.length()) {
+        cells[0] = 0;
+        cells[1] = 0;
+        cells[2] = 0;
+        cells[3] = -1;
+        {
+            ManualDeviceOptions o = optionsOf(rate: 48000, channels: lanes[k], interleaved: true, most: mosts[k]);
+            o.memory = countedIn(cells: c);
+            Result<ManualDevice, DeviceError> r = ManualDevice.make(options: o);
+            string n = madeAs(r: r);
+            int64 m = mosts[k];
+            if (n != "OutOfMemory") { return "${m} frames a callback answered '${n}' where OutOfMemory was due"; }
+        }
+        int64 asked = c[2];
+        if (asked != 0) { return "frames no memory can hold still asked the memory ${asked} times"; }
+        k = k + 1;
+    }
+    return "";
+}
+
+// ---- opening ------------------------------------------------------------------------------------------------------
+
+// Opened with no rate asked, a device answers its own, the channels asked and the period asked, and is stopped.
+unsafe fn string opensAtItsOwnRate() {
+    Optional<ManualDevice> made = deviceOf(options: optionsOf(rate: 44100, channels: 2, interleaved: true, most: 4096));
+    ManualDevice d = match (give made) { case Some(value: x): give x; case None: { return "the device was refused"; } };
+    string before = stateNamed(s: d.state());
+    if (before != "Unopened") { return "a fresh device was ${before}"; }
+    InlineArray<int64>#(8) cells = [0; (8)];
+    DeviceRequest request = DeviceRequest.make(channels: 2);
+    if (request.sampleRate != 0 || request.period != 128) { return "a request's defaults were not a rate of 0 and 128 frames"; }
+    Result<DeviceFormat, DeviceError> r = openRecording::<ManualDevice>(device: d, request: request, cells: addr(of: cells[0]));
+    DeviceFormat f = match (r) {
+        case Ok(value: x): x;
+        case Err(error: e): { string n = deviceNamed(e: e); return "the open answered ${n}"; }
+    };
+    if (f.sampleRate != 44100) { return "it opened at ${f.sampleRate} Hz where its own 44100 was due"; }
+    if (f.channels != 2) { return "it opened ${f.channels} channels where 2 were asked"; }
+    if (f.period != 128) { return "it opened a period of ${f.period} where 128 was asked"; }
+    string after = stateNamed(s: d.state());
+    if (after != "Stopped") { return "an opened device was ${after}"; }
+    if (cells[0] != 0) { return "the open ran the callback"; }
+    return "";
+}
+
+// A device answers the rate asked, or its own when it keeps it, whatever is asked; and a period no longer than its most.
+unsafe fn string answersWhatItGave() {
+    InlineArray<bool>#(5) keeps = [false, true, false, false, false];
+    InlineArray<int64>#(5) asked = [44100, 44100, 3000, 768000, 96000];
+    InlineArray<int64>#(5) periods = [441, 128, 256, 257, 1];
+    InlineArray<int64>#(5) rates = [44100, 48000, 3000, 768000, 96000];
+    InlineArray<int64>#(5) gave = [256, 128, 256, 256, 1];
+    InlineArray<int64>#(8) cells = [0; (8)];
+    isize k = 0;
+    while (k < keeps.length()) {
+        ManualDeviceOptions o = optionsOf(rate: 48000, channels: 2, interleaved: true, most: 256);
+        o.keepsRate = keeps[k];
+        Optional<ManualDevice> made = deviceOf(options: o);
+        ManualDevice d = match (give made) { case Some(value: x): give x; case None: { return "the device was refused"; } };
+        DeviceRequest request = DeviceRequest.make(channels: 1);
+        request.sampleRate = asked[k];
+        request.period = periods[k];
+        Result<DeviceFormat, DeviceError> r = d.open(request: request, render: record, user: cast<UnsafePtr>(addr(of: cells[0])));
+        int64 a = asked[k];
+        int64 p = periods[k];
+        int64 wantRate = rates[k];
+        int64 wantPeriod = gave[k];
+        string refused = openedAs(r: r);
+        if (refused != "") { return "asked ${a} Hz and ${p} frames, the open answered ${refused}"; }
+        string bad = match (r) {
+            case Ok(value: f): f.sampleRate != wantRate ? "asked ${a} Hz, it gave ${f.sampleRate} where ${wantRate} was due"
+                             : f.period != wantPeriod ? "asked ${p} frames, it gave ${f.period} where ${wantPeriod} was due"
+                             : f.channels != 1 ? "asked 1 channel, it gave ${f.channels}" : "";
+            case Err(error: e): "";
+        };
+        if (bad != "") { return bad; }
+        k = k + 1;
+    }
+    return "";
+}
+
+// A request it cannot play is NotSupported and leaves the device unopened, so a request it can play is then taken.
+unsafe fn string refusesARequest() {
+    Optional<ManualDevice> made = deviceOf(options: optionsOf(rate: 48000, channels: 2, interleaved: true, most: 256));
+    ManualDevice d = match (give made) { case Some(value: x): give x; case None: { return "the device was refused"; } };
+    InlineArray<int64>#(8) cells = [0; (8)];
+    InlineArray<int32>#(9) lanes = [0, 3, -1, 2, 2, 2, 2, 2, 2];
+    InlineArray<int64>#(9) periods = [128, 128, 128, 0, -128, 128, 128, 128, 128];
+    InlineArray<int64>#(9) rates = [0, 0, 0, 0, 0, -1, 2999, 768001, -48000];
+    isize k = 0;
+    while (k < lanes.length()) {
+        DeviceRequest request = DeviceRequest.make(channels: lanes[k]);
+        request.period = periods[k];
+        request.sampleRate = rates[k];
+        Result<DeviceFormat, DeviceError> r = d.open(request: request, render: record, user: cast<UnsafePtr>(addr(of: cells[0])));
+        string n = openedAs(r: r);
+        int32 c = lanes[k];
+        int64 p = periods[k];
+        int64 rate = rates[k];
+        if (n != "NotSupported") { return "${c} channels, ${p} frames at ${rate} Hz answered '${n}' where NotSupported was due"; }
+        string s = stateNamed(s: d.state());
+        if (s != "Unopened") { return "a refused open left the device ${s}"; }
+        k = k + 1;
+    }
+    Result<DeviceFormat, DeviceError> r = d.open(request: DeviceRequest.make(channels: 2), render: record,
+                                                 user: cast<UnsafePtr>(addr(of: cells[0])));
+    string n = openedAs(r: r);
+    if (n != "") { return "after the refusals, a request it can play answered ${n}"; }
+    return "";
+}
+
+// ---- the order of its calls ---------------------------------------------------------------------------------------
+
+// Start and stop only while open, a second open refused, start and stop each taken twice, and after close every call
+// refused, close itself taken again; and a device closed before it was opened cannot be opened.
+unsafe fn string callsInOrder() {
+    Optional<ManualDevice> made = deviceOf(options: optionsOf(rate: 48000, channels: 2, interleaved: true, most: 256));
+    ManualDevice d = match (give made) { case Some(value: x): give x; case None: { return "the device was refused"; } };
+    InlineArray<int64>#(8) cells = [0; (8)];
+    UnsafePtr u = cast<UnsafePtr>(addr(of: cells[0]));
+    DeviceRequest q = DeviceRequest.make(channels: 2);
+    string got = calledAs(r: d.start());
+    if (got != "InvalidState") { return "a start before the open answered '${got}'"; }
+    got = calledAs(r: d.stop());
+    if (got != "InvalidState") { return "a stop before the open answered '${got}'"; }
+    got = openedAs(r: d.open(request: q, render: record, user: u));
+    if (got != "") { return "the open answered '${got}'"; }
+    got = openedAs(r: d.open(request: q, render: record, user: u));
+    if (got != "InvalidState") { return "a second open answered '${got}'"; }
+    got = calledAs(r: d.stop());
+    if (got != "") { return "a stop while stopped answered '${got}'"; }
+    string s = stateNamed(s: d.state());
+    if (s != "Stopped") { return "a stop while stopped left it ${s}"; }
+    got = calledAs(r: d.start());
+    if (got != "") { return "the start answered '${got}'"; }
+    s = stateNamed(s: d.state());
+    if (s != "Running") { return "a started device was ${s}"; }
+    got = calledAs(r: d.start());
+    if (got != "") { return "a start while running answered '${got}'"; }
+    s = stateNamed(s: d.state());
+    if (s != "Running") { return "a second start left it ${s}"; }
+    got = calledAs(r: d.stop());
+    if (got != "") { return "the stop answered '${got}'"; }
+    s = stateNamed(s: d.state());
+    if (s != "Stopped") { return "a stopped device was ${s}"; }
+    got = calledAs(r: d.start());
+    if (got != "") { return "a start after a stop answered '${got}'"; }
+    d.close();
+    s = stateNamed(s: d.state());
+    if (s != "Closed") { return "a closed device was ${s}"; }
+    got = openedAs(r: d.open(request: q, render: record, user: u));
+    if (got != "InvalidState") { return "an open after the close answered '${got}'"; }
+    got = calledAs(r: d.start());
+    if (got != "InvalidState") { return "a start after the close answered '${got}'"; }
+    got = calledAs(r: d.stop());
+    if (got != "InvalidState") { return "a stop after the close answered '${got}'"; }
+    d.close();
+    s = stateNamed(s: d.state());
+    if (s != "Closed") { return "a second close left it ${s}"; }
+    Optional<ManualDevice> other = deviceOf(options: optionsOf(rate: 48000, channels: 2, interleaved: true, most: 256));
+    ManualDevice e = match (give other) { case Some(value: x): give x; case None: { return "the second device was refused"; } };
+    e.close();
+    got = openedAs(r: e.open(request: q, render: record, user: u));
+    if (got != "InvalidState") { return "an open after a close before any open answered '${got}'"; }
+    if (cells[0] != 0) { return "no render was asked, and the callback ran ${cells[0]} times"; }
+    return "";
+}
+
+// ---- the callback -------------------------------------------------------------------------------------------------
+
+// The callback runs once a render, only while the device is started.
+unsafe fn string runsOnlyWhileStarted() {
+    Optional<ManualDevice> made = deviceOf(options: optionsOf(rate: 48000, channels: 2, interleaved: true, most: 256));
+    ManualDevice d = match (give made) { case Some(value: x): give x; case None: { return "the device was refused"; } };
+    InlineArray<int64>#(8) cells = [0; (8)];
+    if (d.render(frames: 128)) { return "a render before the open ran"; }
+    string got = openedAs(r: d.open(request: DeviceRequest.make(channels: 2), render: record,
+                                    user: cast<UnsafePtr>(addr(of: cells[0]))));
+    if (got != "") { return "the open answered '${got}'"; }
+    if (d.render(frames: 128)) { return "a render before the start ran"; }
+    got = calledAs(r: d.start());
+    if (!d.render(frames: 128)) { return "a render while started did not run"; }
+    int64 counted = d.callbacks();
+    if (cells[0] != 1 || counted != 1) { return "one render ran the callback ${cells[0]} times, and counted ${counted}"; }
+    if (!d.render(frames: 128)) { return "a second render while started did not run"; }
+    got = calledAs(r: d.stop());
+    if (d.render(frames: 128)) { return "a render after the stop ran"; }
+    got = calledAs(r: d.start());
+    if (!d.render(frames: 128)) { return "a render after a second start did not run"; }
+    d.close();
+    if (d.render(frames: 128)) { return "a render after the close ran"; }
+    counted = d.callbacks();
+    if (cells[0] != 3 || counted != 3) { return "three renders ran the callback ${cells[0]} times, and counted ${counted}"; }
+    return "";
+}
+
+// The callback has the user pointer it was opened with, the channels asked, and the frames each render asks.
+unsafe fn string hasItsUserAndFrames() {
+    Optional<ManualDevice> made = deviceOf(options: optionsOf(rate: 48000, channels: 2, interleaved: true, most: 4096));
+    ManualDevice d = match (give made) { case Some(value: x): give x; case None: { return "the device was refused"; } };
+    InlineArray<int64>#(8) cells = [0; (8)];
+    string got = openedAs(r: d.open(request: DeviceRequest.make(channels: 1), render: record,
+                                    user: cast<UnsafePtr>(addr(of: cells[0]))));
+    got = calledAs(r: d.start());
+    if (!d.render(frames: 128)) { return "the render did not run"; }
+    if (cells[0] != 1) { return "the callback wrote ${cells[0]} calls through its user pointer where 1 was due"; }
+    if (cells[1] != 1) { return "the callback had ${cells[1]} channels where 1 was asked"; }
+    if (cells[4] != 128) { return "the callback had ${cells[4]} frames where 128 were asked"; }
+    if (!d.render(frames: 441)) { return "the second render did not run"; }
+    if (cells[0] != 2 || cells[4] != 441) { return "the second callback had ${cells[4]} frames where 441 were asked"; }
+    return recorded(d: d, channels: 1, frames: 441);
+}
+
+// An interleaved device hands frames of channels: a frame stride of the channels and a channel stride of 1.
+unsafe fn string interleavedStrides() {
+    Optional<ManualDevice> made = deviceOf(options: optionsOf(rate: 48000, channels: 3, interleaved: true, most: 4096));
+    ManualDevice d = match (give made) { case Some(value: x): give x; case None: { return "the device was refused"; } };
+    InlineArray<int64>#(8) cells = [0; (8)];
+    string got = openedAs(r: d.open(request: DeviceRequest.make(channels: 2), render: record,
+                                    user: cast<UnsafePtr>(addr(of: cells[0]))));
+    got = calledAs(r: d.start());
+    if (!d.render(frames: 441)) { return "the render did not run"; }
+    if (cells[2] != 2 || cells[3] != 1) {
+        return "two channels interleaved had a frame stride of ${cells[2]} and a channel stride of ${cells[3]} where 2 and 1 were due";
+    }
+    return recorded(d: d, channels: 2, frames: 441);
+}
+
+// A planar device hands each channel's frames in a row: a frame stride of 1 and a channel stride of the frames asked.
+unsafe fn string planarStrides() {
+    Optional<ManualDevice> made = deviceOf(options: optionsOf(rate: 48000, channels: 2, interleaved: false, most: 4096));
+    ManualDevice d = match (give made) { case Some(value: x): give x; case None: { return "the device was refused"; } };
+    InlineArray<int64>#(8) cells = [0; (8)];
+    string got = openedAs(r: d.open(request: DeviceRequest.make(channels: 2), render: record,
+                                    user: cast<UnsafePtr>(addr(of: cells[0]))));
+    got = calledAs(r: d.start());
+    if (!d.render(frames: 441)) { return "the render did not run"; }
+    if (cells[2] != 1 || cells[3] != 441) {
+        return "441 frames planar had a frame stride of ${cells[2]} and a channel stride of ${cells[3]} where 1 and 441 were due";
+    }
+    string bad = recorded(d: d, channels: 2, frames: 441);
+    if (bad != "") { return bad; }
+    if (!d.render(frames: 128)) { return "the second render did not run"; }
+    if (cells[3] != 128) { return "128 frames planar had a channel stride of ${cells[3]}"; }
+    return recorded(d: d, channels: 2, frames: 128);
+}
+
+// A render runs at any count of frames from 1 to the most, each as asked, and refuses none, a negative count and more.
+unsafe fn string anyCountUpToItsMost() {
+    Optional<ManualDevice> made = deviceOf(options: optionsOf(rate: 48000, channels: 2, interleaved: false, most: 4096));
+    ManualDevice d = match (give made) { case Some(value: x): give x; case None: { return "the device was refused"; } };
+    InlineArray<int64>#(8) cells = [0; (8)];
+    string got = openedAs(r: d.open(request: DeviceRequest.make(channels: 2), render: record,
+                                    user: cast<UnsafePtr>(addr(of: cells[0]))));
+    got = calledAs(r: d.start());
+    InlineArray<int64>#(7) counts = [1, 127, 128, 129, 441, 4096, 255];
+    isize k = 0;
+    while (k < counts.length()) {
+        int64 n = counts[k];
+        if (!d.render(frames: n)) { return "a render of ${n} frames did not run"; }
+        if (cells[4] != n) { return "a render of ${n} frames ran the callback for ${cells[4]}"; }
+        string bad = recorded(d: d, channels: 2, frames: n);
+        if (bad != "") { return "after ${n} frames, ${bad}"; }
+        k = k + 1;
+    }
+    int64 before = cells[0];
+    if (d.render(frames: 4097)) { return "a render past its most ran"; }
+    if (d.render(frames: 0)) { return "a render of no frames ran"; }
+    if (d.render(frames: -1)) { return "a render of -1 frames ran"; }
+    if (cells[0] != before) { return "a refused render ran the callback"; }
+    return "";
+}
+
+// Before each callback its frames are NaNs: a callback writing channel 1 on odd calls only leaves it NaN on the even
+// ones, in either layout, though the call before wrote it.
+unsafe fn string poisonBeforeEachCallback() {
+    InlineArray<bool>#(2) layouts = [true, false];
+    isize k = 0;
+    while (k < layouts.length()) {
+        Optional<ManualDevice> made = deviceOf(options: optionsOf(rate: 48000, channels: 2, interleaved: layouts[k],
+                                                                  most: 1024));
+        ManualDevice d = match (give made) { case Some(value: x): give x; case None: { return "the device was refused"; } };
+        InlineArray<int64>#(8) cells = [0; (8)];
+        string got = openedAs(r: d.open(request: DeviceRequest.make(channels: 2), render: oddCallsBoth,
+                                        user: cast<UnsafePtr>(addr(of: cells[0]))));
+        got = calledAs(r: d.start());
+        InlineArray<int64>#(4) counts = [300, 300, 1024, 7];
+        isize n = 0;
+        while (n < counts.length()) {
+            int64 frames = counts[n];
+            bool both = n % 2 == 0;
+            if (!d.render(frames: frames)) { return "a render of ${frames} frames did not run"; }
+            int64 f = 0;
+            while (f < frames) {
+                Optional<float32> first = d.sampleAt(channel: 0, frame: f);
+                Optional<float32> second = d.sampleAt(channel: 1, frame: f);
+                float32 want = cast<float32>(f);
+                float32 wantSecond = cast<float32>(1000 + f);
+                string bad = match (first) {
+                    case Some(value: v): v == want ? "" : "channel 0 frame ${f} read ${v} where ${want} was written";
+                    case None: "channel 0 frame ${f} read nothing";
+                };
+                if (bad != "") { return bad; }
+                bad = match (second) {
+                    case Some(value: v): both ? (v == wantSecond ? "" : "channel 1 frame ${f} read ${v} where ${wantSecond} was written")
+                                              : (v != v ? "" : "channel 1 frame ${f}, not written this call, read ${v} where a NaN was due");
+                    case None: "channel 1 frame ${f} read nothing";
+                };
+                if (bad != "") { return "on render ${n} of ${frames} frames, ${bad}"; }
+                f = f + 1;
+            }
+            n = n + 1;
+        }
+        k = k + 1;
+    }
+    return "";
+}
+
+// ---- copies and memory --------------------------------------------------------------------------------------------
+
+// A copy is the same device: opened through one, started through another, rendered through a third, each sees it; it
+// lives while any copy does, and its memory goes back with the last.
+unsafe fn string copiesAreOneDevice() {
+    InlineArray<int64>#(4) mem = [0; (4)];
+    UnsafePtr<int64> c = addr(of: mem[0]);
+    mem[3] = -1;
+    InlineArray<int64>#(8) cells = [0; (8)];
+    {
+        ManualDeviceOptions o = optionsOf(rate: 48000, channels: 2, interleaved: true, most: 512);
+        o.memory = countedIn(cells: c);
+        Optional<ManualDevice> made = deviceOf(options: o);
+        ManualDevice d = match (give made) { case Some(value: x): give x; case None: { return "the device was refused"; } };
+        int64 drawn = mem[0];
+        if (drawn != 2) { return "a device drew ${drawn} blocks where 2 were due: its frames and the block sharing them"; }
+        {
+            ManualDevice e = copy d;
+            string got = openedAs(r: e.open(request: DeviceRequest.make(channels: 2), render: record,
+                                            user: cast<UnsafePtr>(addr(of: cells[0]))));
+            if (got != "") { return "the open through a copy answered '${got}'"; }
+            got = calledAs(r: d.start());
+            if (got != "") { return "a start through the first handle, opened through a copy, answered '${got}'"; }
+            ManualDevice f = copy e;
+            if (!f.render(frames: 64)) { return "a render through a third copy did not run"; }
+            if (d.callbacks() != 1 || e.callbacks() != 1) { return "a render through one copy was not counted by the others"; }
+            string s = stateNamed(s: e.state());
+            if (s != "Running") { return "a copy of a device started through another was ${s}"; }
+            string bad = recorded(d: d, channels: 2, frames: 64);
+            if (bad != "") { return "read through the first handle, ${bad}"; }
+            if (mem[2] != 2) { return "copies drew ${mem[2]} blocks in all where the device's 2 were due"; }
+        }
+        if (mem[0] != 2) { return "the copies' drops gave back blocks the first handle still held: ${mem[0]} left"; }
+        if (!d.render(frames: 32)) { return "once the copies were dropped, a render did not run"; }
+        if (cells[0] != 2) { return "the callback ran ${cells[0]} times where 2 were due"; }
+    }
+    if (mem[0] != 0 || mem[1] != 0) { return "the last drop left ${mem[0]} blocks and ${mem[1]} bytes out"; }
+    return "";
+}
+
+// ---- with the rate converter --------------------------------------------------------------------------------------
+
+// The frames `d` left, planar into `out` from `at`, rows of `n`.
+fn void collect(const ref ManualDevice d, ref FixedArray<float32> out, int64 at, int64 frames, int64 n) {
+    int32 c = 0;
+    while (c < 2) {
+        int64 f = 0;
+        while (f < frames) {
+            Optional<float32> got = d.sampleAt(channel: c, frame: f);
+            float32 v = match (got) { case Some(value: x): x; case None: 9.0; };
+            out[cast<isize>(cast<int64>(c) * n + at + f)] = v;
+            f = f + 1;
+        }
+        c = c + 1;
+    }
+}
+
+// A converter from 44.1 kHz to the device's 48 kHz pulled in its callback, each render 441 frames, pushed 128 input
+// frames at a time between them; into `out`, planar, rows of `n`. "" or what went wrong.
+unsafe fn string convertInto(bool interleaved, ref FixedArray<float32> out, int64 n) {
+    Optional<ManualDevice> made = deviceOf(options: optionsOf(rate: 48000, channels: 2, interleaved: interleaved, most: 1024));
+    ManualDevice d = match (give made) { case Some(value: x): give x; case None: { return "the device was refused"; } };
+    Result<RateConverter, RateError> m = RateConverter.make(memory: AudioMemory.global(), channels: 2, inRate: 44100,
+                                                            outRate: 48000, block: 128, most: 1024);
+    RateConverter rc = match (give m) { case Ok(value: x): give x; case Err(error: e): { return "the converter was refused"; } };
+    int64 inputs = 4096;
+    FixedArray<float32> input = FixedArray::<float32>.filled(size: cast<isize>(2 * inputs), value: 0.5);
+    int64 i = 0;
+    while (i < inputs) {
+        input[cast<isize>(inputs + i)] = -0.25;
+        i = i + 1;
+    }
+    Result<DeviceFormat, DeviceError> r = d.open(request: DeviceRequest.make(channels: 2), render: pullFrom,
+                                                 user: cast<UnsafePtr>(addr(of: rc)));
+    DeviceFormat f = match (r) { case Ok(value: x): x; case Err(error: e): { return "the open was refused"; } };
+    string got = calledAs(r: d.start());
+    int64 fed = 0;
+    int64 made2 = 0;
+    while (made2 < n) {
+        while (!rc.ready(frames: 441)) {
+            if (fed + 128 > inputs) { return "the input ran out"; }
+            rc.push(input: input.dataPtr(), at: fed, channelStride: inputs, frames: 128);
+            fed = fed + 128;
+        }
+        if (!d.render(frames: 441)) { return "a render did not run"; }
+        collect(d: d, out: out, at: made2, frames: 441, n: n);
+        made2 = made2 + 441;
+    }
+    return "";
+}
+
+// A converter pulled in the callback writes the same samples in either layout, and after its first frames, each
+// channel's constant.
+unsafe fn string converterInEitherLayout() {
+    int64 n = 441 * 6;
+    FixedArray<float32> a = FixedArray::<float32>.filled(size: cast<isize>(2 * n), value: 7.0);
+    FixedArray<float32> b = FixedArray::<float32>.filled(size: cast<isize>(2 * n), value: 7.0);
+    string bad = convertInto(interleaved: true, out: a, n: n);
+    if (bad != "") { return "interleaved: ${bad}"; }
+    bad = convertInto(interleaved: false, out: b, n: n);
+    if (bad != "") { return "planar: ${bad}"; }
+    isize i = 0;
+    while (i < a.length()) {
+        float32 x = a[i];
+        float32 y = b[i];
+        if (x != y) { return "sample ${i} was ${x} interleaved and ${y} planar"; }
+        i = i + 1;
+    }
+    InlineArray<float32>#(2) wants = [0.5, -0.25];
+    int64 c = 0;
+    while (c < 2) {
+        float32 want = wants[cast<isize>(c)];
+        int64 j = 64;
+        while (j < n) {
+            float32 v = a[cast<isize>(c * n + j)];
+            float32 d = v - want < 0.0 ? want - v : v - want;
+            if (!(d < 0.001)) { return "channel ${c} frame ${j} was ${v} where ${want} was due"; }
+            j = j + 1;
+        }
+        c = c + 1;
+    }
+    return "";
+}
+
+fn void deviceTests(ref Tally t) {
+    t.verdict(name: "device: a make refuses what it cannot play", why: refusesWhatItCannotPlay());
+    t.verdict(name: "device: memory with no room is OutOfMemory, leaving nothing out", why: noRoom());
+    t.verdict(name: "device: open with no rate asked answers its own, and the channels and period asked",
+              why: opensAtItsOwnRate());
+    t.verdict(name: "device: open answers the rate asked, or its own when it keeps it, and a period it can give",
+              why: answersWhatItGave());
+    t.verdict(name: "device: a request it cannot play is NotSupported, and leaves it unopened", why: refusesARequest());
+    t.verdict(name: "device: its calls answer in order", why: callsInOrder());
+    t.verdict(name: "device: the callback runs once a render, only while started", why: runsOnlyWhileStarted());
+    t.verdict(name: "device: the callback has its user pointer, the channels asked and the frames", why: hasItsUserAndFrames());
+    t.verdict(name: "device: an interleaved device hands frames of channels", why: interleavedStrides());
+    t.verdict(name: "device: a planar device hands each channel's frames in a row", why: planarStrides());
+    t.verdict(name: "device: a render runs at any count of frames up to its most", why: anyCountUpToItsMost());
+    t.verdict(name: "device: before each callback its frames are NaNs", why: poisonBeforeEachCallback());
+    t.verdict(name: "device: its copies are one device, its memory back at the last drop", why: copiesAreOneDevice());
+    t.verdict(name: "device: a rate converter pulled in its callback writes the same samples in either layout",
+              why: converterInEitherLayout());
+}

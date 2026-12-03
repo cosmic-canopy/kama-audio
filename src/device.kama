@@ -1,0 +1,266 @@
+// audio::AudioDevice, the device a real-time context is handed (decision 53), and audio::ManualDevice, a device a test
+// drives by hand.
+//
+// - **The contract is decision 17's device seam:** miniaudio's device natively, the Wasm Audio Worklet on the web, a
+//   console's own in its package, and kama backends later, each one more implementation, with no change to a program.
+// - **A device is opened once, with the render callback and its user pointer,** as miniaudio takes its data callback
+//   at `ma_device_init` and a worklet its processor at its creation. Then `start()` and `stop()`, as often as the
+//   program likes, and `close()`, after which every call is `InvalidState`. The order is answered at the call, never
+//   with a trap.
+// - **The request is only a request** (decision 15): the device answers the rate, channels and period it gave. A rate
+//   of 0 asks for the device's own, miniaudio's convention, and a device may keep its own whatever is asked, as a
+//   device in shared mode does; the context then converts (decision 54).
+// - **The callback is `@foreignEntry @noheap @noparks`:** a device calls it on a thread kama did not create, and it
+//   must neither allocate nor wait (decision 11). Its samples are `float32`, channel c's frame f at
+//   `output[f * frameStride + c * channelStride]`, so interleaved and planar devices are written alike, as
+//   `RateConverter.pull` writes. miniaudio hands its callback interleaved frames, and the Wasm Audio Worklet each
+//   channel's frames one after another, so a stride for each covers both.
+// - **`ManualDevice` runs its callback when a test calls `render(frames:)`,** on the test's own thread, at any count of
+//   frames up to its most, so a context's logic is tested with no hardware (decision 53): a period that is not a
+//   multiple of the block, an underrun, its states. It is a counted handle, `Copyable` with a bare hand-off that moves,
+//   so a test keeps one copy to drive while a context holds another. Its memory is drawn at the make, from the
+//   program's (decision 36), and before each callback its frames are poison, each sample a NaN, so a frame the callback
+//   did not write is seen.
+
+import { AudioMemory, audio::store::Slots, audio::rt::CapacityError, audio::graph::MOST_CHANNELS, std::memory::Shared };
+
+export { AudioDevice, DeviceRender, DeviceRequest, DeviceFormat, DeviceError, DeviceState, ManualDevice,
+         ManualDeviceOptions };
+
+comptime int64 LOWEST_RATE = 3000;     // Web Audio's range for a sample rate, in whole Hz
+comptime int64 HIGHEST_RATE = 768000;
+comptime uint32 POISON = 4294967295;   // every bit set: a float32 NaN
+
+// The render callback a device runs: `frames` frames of `channels` channels to write at `output`, channel c's frame f at
+// `output[f * frameStride + c * channelStride]`, with the user pointer the device was opened with.
+@foreignEntry @noheap @noparks fnptr void DeviceRender(UnsafePtr user, UnsafePtr<float32> output, int32 channels,
+                                                       int64 frameStride, int64 channelStride, int64 frames);
+
+// Why a device was not made, opened, started or stopped.
+type enum DeviceError implements Error {
+    NotSupported, InvalidState, OutOfMemory;
+
+    public const fn string message() {
+        return match (this) {
+            case NotSupported: "the device cannot play what was asked: 1 to 32 channels and no more than it has, a period of at least one frame, a sample rate of 0 for its own or from 3,000 to 768,000 Hz, and a manual device at least one frame a callback";
+            case InvalidState: "the device is not in a state for the call: it is opened once, started and stopped only while open, and every call after close() is refused";
+            case OutOfMemory: "the program's memory had no room for the device's frames";
+        };
+    }
+}
+
+// What a program asks a device for. A request only: the device answers what it gave, as a `DeviceFormat`.
+type value DeviceRequest {
+    public int64 sampleRate = 0;   // in whole Hz; 0 for the device's own
+    public int32 channels = 2;
+    public int64 period = 128;     // the frames a callback is asked for: the engine's block by default (decision 15)
+
+    public ctor make(int32 channels) { this.channels = channels; }
+}
+
+// What a device gave: its rate, the channels its callback writes, and the frames a callback asks for. A callback may
+// still ask for another count, as a device whose period drifts does.
+type value DeviceFormat {
+    public int64 sampleRate = 0;   // in whole Hz
+    public int32 channels = 0;
+    public int64 period = 0;
+
+    public ctor make(int64 sampleRate, int32 channels, int64 period) {
+        this.sampleRate = sampleRate;
+        this.channels = channels;
+        this.period = period;
+    }
+}
+
+// Where a device is in its life: made, opened and stopped, running, or closed.
+type enum DeviceState { Unopened, Stopped, Running, Closed; }
+
+type contract AudioDevice for resource {
+    // Opens the device for `request`, its callback `render` handed `user` on every call, and answers what it gave.
+    // `NotSupported` for a request it cannot play, and `InvalidState` once it has been opened or closed.
+    fn Result<DeviceFormat, DeviceError> open(DeviceRequest request, DeviceRender render, UnsafePtr user);
+
+    // Runs the callback from now on, `InvalidState` before the open or after the close; taken while it runs.
+    fn Result<Unit, DeviceError> start();
+
+    // Runs it no more, `InvalidState` before the open or after the close; taken while it is stopped.
+    fn Result<Unit, DeviceError> stop();
+
+    // Stops it for good. Every call after it is `InvalidState`, and a second close changes nothing.
+    fn void close();
+}
+
+// A manual device's make: its own rate, the most channels it plays, its layout, and the most frames a callback asks for,
+// drawn from `memory`.
+type value ManualDeviceOptions {
+    public int64 sampleRate = 48000;    // its own, in whole Hz
+    public bool keepsRate = false;      // whether it answers its own rate whatever is asked, as a device in shared mode does
+    public int32 channels = 2;          // the most channels it plays
+    public bool interleaved = true;     // frames of channels, as miniaudio's callback; or each channel's frames in a row, as a worklet's
+    public int64 mostFrames = 4096;     // the most frames a callback asks for
+    public AudioMemory memory = AudioMemory.global();
+
+    public ctor make() { }
+}
+
+// Does nothing: what a manual device holds before it is opened.
+@noheap unsafe fn void unopened(UnsafePtr user, UnsafePtr<float32> output, int32 channels, int64 frameStride,
+                                int64 channelStride, int64 frames) { }
+
+// A manual device's state, which every copy of its handle shares.
+type resource ManualState {
+    Slots<float32, AudioMemory> frames;   // the most frames a callback asks for, of the most channels it plays
+    int64 own = 48000;
+    bool keeps = false;
+    int32 lanes = 2;
+    bool interleaved = true;
+    int64 most = 1;
+    DeviceState now = DeviceState::Unopened;
+    DeviceRender callback;
+    UnsafePtr user = null;
+    int32 opened = 0;     // the channels the callback writes
+    int64 last = 0;       // the frames the last callback wrote
+    int64 calls = 0;
+
+    public unsafe ctor make(Slots<float32, AudioMemory> frames, ManualDeviceOptions options) {
+        this.frames = give frames;
+        this.own = options.sampleRate;
+        this.keeps = options.keepsRate;
+        this.lanes = options.channels;
+        this.interleaved = options.interleaved;
+        this.most = options.mostFrames;
+        this.now = DeviceState::Unopened;
+        this.callback = unopened;
+        this.user = null;
+        this.opened = 0;
+        this.last = 0;
+        this.calls = 0;
+    }
+
+    public unsafe fn Result<DeviceFormat, DeviceError> open(DeviceRequest request, DeviceRender render, UnsafePtr user) {
+        if (this.now != DeviceState::Unopened) { return Result::Err(error: DeviceError::InvalidState); }
+        if (request.channels < 1 || request.channels > this.lanes || request.period < 1
+            || (request.sampleRate != 0 && (request.sampleRate < LOWEST_RATE || request.sampleRate > HIGHEST_RATE))) {
+            return Result::Err(error: DeviceError::NotSupported);
+        }
+        int64 rate = request.sampleRate == 0 || this.keeps ? this.own : request.sampleRate;
+        int64 period = request.period > this.most ? this.most : request.period;
+        this.callback = render;
+        this.user = user;
+        this.opened = request.channels;
+        this.now = DeviceState::Stopped;
+        return Result::Ok(value: DeviceFormat.make(sampleRate: rate, channels: request.channels, period: period));
+    }
+
+    public fn Result<Unit, DeviceError> start() {
+        if (this.now == DeviceState::Unopened || this.now == DeviceState::Closed) {
+            return Result::Err(error: DeviceError::InvalidState);
+        }
+        this.now = DeviceState::Running;
+        return Result::Ok(value: Unit::Unit);
+    }
+
+    public fn Result<Unit, DeviceError> stop() {
+        if (this.now == DeviceState::Unopened || this.now == DeviceState::Closed) {
+            return Result::Err(error: DeviceError::InvalidState);
+        }
+        this.now = DeviceState::Stopped;
+        return Result::Ok(value: Unit::Unit);
+    }
+
+    public fn void close() { this.now = DeviceState::Closed; }
+
+    public unsafe fn bool render(int64 frames) {
+        if (this.now != DeviceState::Running || frames < 1 || frames > this.most) { return false; }
+        int64 samples = frames * cast<int64>(this.opened);
+        UnsafePtr<float32> out = this.frames.firstMut();
+        UnsafePtr<uint32> bits = cast<UnsafePtr<uint32>>(out);
+        int64 i = 0;
+        while (i < samples) {
+            bits[cast<isize>(i)] = POISON;
+            i = i + 1;
+        }
+        int64 frameStride = this.interleaved ? cast<int64>(this.opened) : 1;
+        int64 channelStride = this.interleaved ? 1 : frames;
+        this.callback(user: this.user, output: out, channels: this.opened, frameStride: frameStride,
+                      channelStride: channelStride, frames: frames);
+        this.last = frames;
+        this.calls = this.calls + 1;
+        return true;
+    }
+
+    public unsafe const fn Optional<float32> sampleAt(int32 channel, int64 frame) {
+        if (channel < 0 || channel >= this.opened || frame < 0 || frame >= this.last) { return Optional::None; }
+        int64 at = this.interleaved ? frame * cast<int64>(this.opened) + cast<int64>(channel)
+                                    : cast<int64>(channel) * this.last + frame;
+        UnsafeConstPtr<float32> out = this.frames.first();
+        return Optional::Some(value: out[cast<isize>(at)]);
+    }
+
+    public const fn int64 callbacks() { return this.calls; }
+
+    public const fn DeviceState state() { return this.now; }
+}
+
+type resource ManualDevice implements AudioDevice, Copyable<This>(bare: give) {
+    Shared<ManualState, AudioMemory> inner;
+
+    private ctor adopt(Shared<ManualState, AudioMemory> inner) { this.inner = give inner; }
+
+    // A device of `options.channels` channels at its own `options.sampleRate`, its frames drawn from `options.memory`.
+    // `NotSupported` for a rate outside 3,000 to 768,000 Hz, channels outside 1 to 32, or no frame a callback;
+    // `OutOfMemory` with no room for its frames or the block that shares them, and then nothing is left drawn.
+    public ctor Result<ManualDevice, DeviceError> make(ManualDeviceOptions options) {
+        if (options.sampleRate < LOWEST_RATE || options.sampleRate > HIGHEST_RATE || options.channels < 1
+            || options.channels > MOST_CHANNELS || options.mostFrames < 1) {
+            return Result::Err(error: DeviceError::NotSupported);
+        }
+        // Frames no `isize` can count are frames there is no room for, on wasm32 too, never a trap.
+        int64 lanes = cast<int64>(options.channels);
+        if (options.mostFrames > 9223372036854775807 / lanes) { return Result::Err(error: DeviceError::OutOfMemory); }
+        Optional<isize> count = try cast<isize>(options.mostFrames * lanes);
+        isize capacity = match (count) {
+            case Some(value: n): n;
+            case None: { return Result::Err(error: DeviceError::OutOfMemory); }
+        };
+        Result<Slots<float32, AudioMemory>, CapacityError> taken =
+            Slots::<float32, AudioMemory>.take(allocator: options.memory, capacity: capacity);
+        Slots<float32, AudioMemory> frames = match (give taken) {
+            case Ok(value: s): give s;
+            case Err(error: e): { return Result::Err(error: DeviceError::OutOfMemory); }
+        };
+        Optional<Shared<ManualState, AudioMemory>> made =
+            try new(allocator: options.memory) ManualState.make(frames: give frames, options: options);
+        return match (give made) {
+            case Some(value: s): Result::Ok(value: ManualDevice.adopt(inner: give s));
+            case None: Result::Err(error: DeviceError::OutOfMemory);
+        };
+    }
+
+    public ctor copy(ref ManualDevice source) { this.inner = copy source.inner; }
+
+    public unsafe fn Result<DeviceFormat, DeviceError> open(DeviceRequest request, DeviceRender render, UnsafePtr user) {
+        return this.inner.open(request: request, render: render, user: user);
+    }
+
+    public fn Result<Unit, DeviceError> start() { return this.inner.start(); }
+
+    public fn Result<Unit, DeviceError> stop() { return this.inner.stop(); }
+
+    public fn void close() { this.inner.close(); }
+
+    // Runs the callback once for `frames` frames, on the caller's thread, as a device's thread would: true when it ran.
+    // It runs only while started, and for 1 to the most frames a callback asks for; before it, every sample of those
+    // frames is a NaN.
+    public fn bool render(int64 frames) { return this.inner.render(frames: frames); }
+
+    // The sample the last callback left at `channel` and `frame`, or none outside the channels and frames it wrote.
+    public const fn Optional<float32> sampleAt(int32 channel, int64 frame) {
+        return this.inner.sampleAt(channel: channel, frame: frame);
+    }
+
+    // The callbacks it has run.
+    public const fn int64 callbacks() { return this.inner.callbacks(); }
+
+    public const fn DeviceState state() { return this.inner.state(); }
+}

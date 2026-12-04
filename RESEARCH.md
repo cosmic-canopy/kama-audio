@@ -1792,3 +1792,59 @@ What the reads held (180 a paced run, 45 of them held; reads flat out when conte
   stale writer kept publishing beside the new one. The tests' own `csrc/thr.c` already resets it and ends the worker;
   with it, nothing tore. The first run's paced native rows were discarded too: macOS's `CLOCK_MONOTONIC` ticks in whole
   microseconds, so the harness now reads `CLOCK_UPTIME_RAW`.
+
+## 17. A native device's output clock (AUD-29, `MiniaudioDevice`)
+
+Measured on 2026-12-04 on the Mac (Apple M4, macOS 26.7.3), the default output at 48 kHz, with the load average at 2.5
+to 4.6 from kama's own session. `.scratch/aud29-clock/` (`run.sh`; its rows in `*.out`), a C probe: miniaudio 0.11.25's
+device layer on CoreAudio, the device's own rate, a period of 128 with `noFixedSizedCallback`, silence written.
+
+**The question.** Decision 59's device says which frame of its callbacks' stream is heard, and when, on kama's
+monotonic clock. miniaudio 0.11.25 discards CoreAudio's `AudioTimeStamp` (`(void)pTimeStamp` in
+`ma_on_output__coreaudio`), and so does 0.11.26 (2026-10-31, the latest). A native device can learn the moment in two
+ways:
+- from its callback's entry: kama's clock read as the callback starts, beside the frames asked so far, plus the
+  latency the OS reports;
+- from the OS's own output clock. On CoreAudio that is the `AudioTimeStamp`, which a render notify
+  (`AudioUnitAddRenderNotify`) on miniaudio's `AudioUnit` (`ma_device.coreaudio.audioUnitPlayback`) reads with no
+  change to miniaudio. Its `mHostTime` is `mach_absolute_time`, the clock kama's monotonic clock reads on Apple
+  (`CLOCK_UPTIME_RAW`), so it converts by the timebase alone.
+
+**Each callback against one line** (frames on x, nanoseconds on y, least squares), three runs of 20 s, the first second
+left out:
+
+| | residual, µs: median | 99.9th | worst | slope against 48 kHz |
+|---|---|---|---|---|
+| the callback's entry against the frames asked | 3.0 to 3.9 | 30 to 61 | 195 to 541 | +2.2 to +4.0 ppm |
+| `mHostTime` against `mSampleTime` | 0.3 to 0.9 | 1.2 to 2.8 | 1.2 to 2.8 | +1.1 to +4.0 ppm |
+
+- **The OS's clock is far tighter at the worst:** 1.2 to 2.8 µs from its line where the callback's entry is 195 to
+  541 µs, and 0.3 to 0.9 against 3.0 to 3.9 at the median. The pages differ the same way: Chrome's
+  `getOutputTimestamp()` 1.4 µs at the median, Firefox's 1.4 ms (§ 7.2). Smoothing the entries (a delay-locked loop, as
+  JACK does) would take most of their jitter out, but not a step (below).
+- **`mHostTime` led the callback's entry by 3,676 µs at the median**, 176 frames: the buffer (128) and the safety offset
+  (48). So it is the moment the buffer reaches the device. Apple's model hears it after the device's latency (60
+  frames) and the stream's (183) more, 243 frames, 5.06 ms; the callback's entry plus all four, 419 frames, 8.73 ms,
+  lands within 9 µs of it at the median. Neither moment is checked against what a microphone hears: that waits for the
+  owner's hardware (decision 18).
+- **The frames asked and the sample time agreed at every callback** with `noFixedSizedCallback`: one AudioUnit render,
+  one callback, of the same frames.
+- **One overload in the first run,** which its count of jumps did not cover (it began after the first second), and
+  none in the next two.
+
+**A stall of 6 ms in every thousandth callback** (2.25 periods spun in the callback, 10 s): CoreAudio's overload listener
+(`kAudioDeviceProcessorOverload`) fired 3 times, and at the same 3 callbacks the sample time jumped past the frames
+rendered, by 296, 300 and 292 frames (888 in all). `mHostTime` against `mSampleTime` stayed on its line within 0.15 µs.
+So:
+- **the OS's clock counts an underrun's frames,** the sample time's jump, where the overload listener gives only the
+  event;
+- **the callback's entry counts nothing:** after each stall the frames asked fall behind the device's timeline by the
+  frames missed, a real step that a smoothing filter cannot tell from jitter.
+
+**The other platforms, from their documentation** *(unchecked; the Windows box and a Linux machine measure them)*:
+- **WASAPI:** `IAudioClock::GetPosition` answers the stream's position and the performance counter's time at it (the
+  clock kama reads on Windows), from any thread, through `GetService` on miniaudio's `pAudioClientPlayback`. No
+  underrun count in shared mode, but the position passing the frames written is one.
+- **Linux:** miniaudio 0.11.25 and 0.11.26 have no PipeWire backend; a PipeWire system is reached through PulseAudio's
+  or ALSA's. PulseAudio's `pa_stream_get_timing_info` and its underflow callback, and ALSA's `snd_pcm_status` (a
+  timestamp on `CLOCK_MONOTONIC` when asked for, its delay, and its xrun state), give the moment and the misses.

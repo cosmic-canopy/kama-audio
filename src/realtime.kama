@@ -72,7 +72,7 @@ type resource AudioContext implements BaseAudioContext {
     DeviceFormat format;
     int32 channels = 2;
     AudioContextState current = AudioContextState::Running;   // as the device last reported at an update
-    bool closed = false;                                         // close() was called
+    bool closed = false;                                         // close() was called, so a second is refused
 
     friend audiotests::realtimeRowsHeldIn[rowsHeld];
     friend audiotests::realtimeAudioHeldIn[audioHeld];
@@ -188,9 +188,9 @@ type resource AudioContext implements BaseAudioContext {
     public const fn AudioContextState state() { return this.current; }
 
     // Web Audio's `suspend()` (decision 57): the device stopped at the call, the state showing it at the next update.
-    // `InvalidState` after `close()`, and the device's own refusal as its name; taken while suspended.
+    // The device's refusal is its name: `InvalidState` after `close()`, as its contract has every call after its close
+    // answer; taken while suspended.
     public fn Result<Unit, AudioError> suspend() {
-        if (this.closed) { return Result::Err(error: AudioError::InvalidState); }
         Result<Unit, DeviceError> stopped = this.device.stop();
         return match (stopped) {
             case Ok(value: u): Result::Ok(value: Unit::Unit);
@@ -200,7 +200,6 @@ type resource AudioContext implements BaseAudioContext {
 
     // Web Audio's `resume()`: the device started at the call, the same way.
     public fn Result<Unit, AudioError> resume() {
-        if (this.closed) { return Result::Err(error: AudioError::InvalidState); }
         Result<Unit, DeviceError> started = this.device.start();
         return match (started) {
             case Ok(value: u): Result::Ok(value: Unit::Unit);
@@ -209,7 +208,8 @@ type resource AudioContext implements BaseAudioContext {
     }
 
     // Web Audio's `close()`: the device closed at the call, the state `Closed` at the next update, and every call after
-    // it `InvalidState`, a second close too.
+    // it `InvalidState`: a suspend's and a resume's the device's own, and a second close the context's, since a device's
+    // second close changes nothing.
     public fn Result<Unit, AudioError> close() {
         if (this.closed) { return Result::Err(error: AudioError::InvalidState); }
         this.device.close();

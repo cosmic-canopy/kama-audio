@@ -576,6 +576,7 @@ type value Script {
     public int32 refuseOpen = 0;       // its open refused: 0 not, 1 NotSupported, 2 InvalidState, 3 OutOfMemory
     public int32 refuseStart = 0;      // its start refused, the same way
     public int32 refuseLaterStarts = 0;   // every start after the make's refused, the same way
+    public int32 refuseStop = 0;       // its stop refused, the same way
     public bool primeAtOpen = false;   // it runs the callback once at its open, before any start
 
     public ctor make() { }
@@ -638,7 +639,10 @@ type resource ScriptedDevice implements AudioDevice {
         return this.inner.start();
     }
 
-    public fn Result<Unit, DeviceError> stop() { return this.inner.stop(); }
+    public fn Result<Unit, DeviceError> stop() {
+        if (this.script.refuseStop != 0) { return Result::Err(error: deviceErrorOf(code: this.script.refuseStop)); }
+        return this.inner.stop();
+    }
 
     public fn void close() { this.inner.close(); }
 
@@ -864,6 +868,25 @@ unsafe fn string closes() {
     return t == want ? "" : "after the close the playhead is ${t} s, not the ${want} rendered before it";
 }
 
+// A device that refuses its stop: the suspend answers its refusal, and the context stays running.
+unsafe fn string aRefusedSuspend() {
+    Optional<ManualDevice> md = manualOf(rate: 48000, keeps: false, interleaved: true);
+    ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    Script script = Script.make();
+    script.refuseStop = 3;
+    InlineArray<int64>#(1) report = [0; (1)];
+    Result<AudioContext, AudioError> made = scriptedContext(device: device, script: script, report: addr(of: report[0]),
+                                                            options: optionsAt(rate: 0, memory: AudioMemory.global()));
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    string why = refuses(r: context.suspend(), want: "OutOfMemory", what: "a suspend the device refuses");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    return stateIs(context: context, want: AudioContextState::Running, moment: "after a refused suspend");
+}
+
 // A device that refuses a start after the make's: the resume answers its refusal, and the context stays suspended.
 unsafe fn string aRefusedResume() {
     Optional<ManualDevice> md = manualOf(rate: 48000, keeps: false, interleaved: true);
@@ -1034,7 +1057,8 @@ unsafe fn void realtimeTests(ref Tally t) {
     t.verdict(name: "realtime: the device's own stop, start and close each show at the next update", why: theDevicesOwnChanges());
     t.verdict(name: "realtime: a close closes the device at the call, shown at the next update, and every call after it is InvalidState",
               why: closes());
-    t.verdict(name: "realtime: a resume the device refuses answers its refusal, and the context stays suspended", why: aRefusedResume());
+    t.verdict(name: "realtime: a suspend or a resume the device refuses answers its refusal, and the context stays as it was",
+              why: aRefusedSuspend() + aRefusedResume());
     t.verdict(name: "realtime: memory with no room is OutOfMemory at every budget short of the context, leaving nothing out, and the drop closes the device",
               why: noRoom(converting: false));
     t.verdict(name: "realtime: so too with a converter's parts",

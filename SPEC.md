@@ -1492,8 +1492,8 @@ front of it, the converter when the rates differ, and the snapshot the program r
   close nobody asked of the context, an interruption or a lost device, shows as one the program asked for does. It is
   `Running` from the make.
 - **`suspend()` and `resume()`** stop and start the device at the call, answering `Result<Unit, AudioError>` at once:
-  `InvalidState` after `close()`, and the device's own refusal as its name; a suspend while suspended and a resume while
-  running are taken. The state shows each at the next update.
+  the device's refusal as its name, so `InvalidState` after `close()`, as a device's contract has every call after its
+  close answer; a suspend while suspended and a resume while running are taken. The state shows each at the next update.
 - **`close()`** closes the device at the call; the state is `Closed` at the next update, and every call after it is
   `InvalidState`, a second close too. Updates go on, the playhead where the device left it.
 - **`currentTime()`** is the snapshot's playhead, whole quanta, over the sample rate, read only at an update;
@@ -1562,7 +1562,8 @@ front of it, the converter when the rates differ, and the snapshot the program r
   - the device's own stop, start and close each show at the next update;
   - a close closes the device at the call, the next update reports `Closed`, a suspend, a resume and a second close are
     `InvalidState`, and the playhead stays where the device left it;
-  - a resume a scripted device refuses answers `InvalidState`, its refusal, and the context stays suspended;
+  - a suspend a scripted device refuses answers `OutOfMemory`, its refusal, and the context stays running; a resume it
+    refuses answers `InvalidState`, and the context stays suspended;
   - memory with no room is `OutOfMemory` at every budget short of the context, each of its thirty-three parts in turn
     the one refused, leaving nothing out; and so with a converter's, thirty-seven; the drop closes the device and gives
     back every block;
@@ -2006,3 +2007,35 @@ red, none by a hang, and kama refuses none.**
 - **One showed a case too loose, now sharpened:** the frames drawn for one channel, a write past their end, crashed wasm
   and passed natively, so the copies case now asks that a device of two channels and 512 frames draw at least its
   frames' 4,096 bytes, and it is caught on every leg.
+
+### The triple buffer and the real-time context's audio side
+
+Each of 67 mutations of the triple buffer (`src/rt/triple.kama`), the engine's snapshot and output block
+(`src/graph/engine.kama`), the audio side and its feed (`src/graph/audioside.kama`), the program side's reads and settle
+(`src/graph/graph.kama`) and the real-time context's make, update and drop (`src/realtime.kama`) runs through the native
+debug leg, and through the whole gate when that leg stays green (`.scratch/aud29/mutate_realtime.py`, from a worktree);
+each file is restored byte for byte after each. **63 turn a case red, and kama refuses none; the other 4 are held by
+review.**
+- **The first run caught 46 of 68.** Its misses sharpened eight cases and changed two parts:
+  - a scripted device in the tests program, over a manual one, catches what a manual device cannot do. It gives other
+    channels or another period than asked (64 or 512 frames, so the feed's pieces and the converter's pull are each the
+    period, not a quantum). It refuses an open or a start, each `DeviceError` answered by its own name. It runs its
+    callback at its open, and calls back for a channel the context lacks;
+  - a destination nothing feeds, drawn from memory that hands out NaNs, catches a silent block left uncleared;
+  - a callback ending a frame short of a quantum catches a quantum rendered a frame early;
+  - a channel refused before the open now asks that the device be left unopened, so the context's own range check is
+    seen beside the device's;
+  - the triple buffer's no-row refusal now asks that the allocator not be asked, and a copy published with nothing
+    staged must read as made, so every copy's start is seen;
+  - **the snapshot drew a row for the destination,** which has no parameter, so nothing read it: it is gone;
+  - **an offline render took its playhead from the frames its output holds,** which no case could tell from the
+    snapshot's, whole quanta, but after a last partial quantum: Web Audio's `currentTime` is the frame after the last
+    block processed, so both contexts now settle on the snapshot's, a case seen red first.
+- **The rerun of the misses caught 18 of 22.** The four held by review:
+  - the triple buffer's publish and its take made relaxed: a memory order no case can force. RESEARCH.md § 6.1 saw the
+    M4 tear the command ring's items when its pair was relaxed, so the acq_rel swaps stay;
+  - the quantum's reports published before its snapshot: wrong only when the program's thread runs between the two
+    stores, which no case can force (§ The snapshot);
+  - the feed's guard against a converter with no room for a quantum: the converter's capacity always has room while it
+    is not ready, so the guard is never reached; it stays, so a converter's arithmetic gone wrong pulls silence on the
+    audio thread rather than spinning there.

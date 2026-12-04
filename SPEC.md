@@ -2039,3 +2039,14 @@ review.**
   - the feed's guard against a converter with no room for a quantum: the converter's capacity always has room while it
     is not ready, so the guard is never reached; it stays, so a converter's arithmetic gone wrong pulls silence on the
     audio thread rather than spinning there.
+
+### The real-time context's states
+
+Each of 10 mutations of `AudioContext`'s states (`src/realtime.kama`: the device's state read at an update, its mapping,
+and `suspend()`, `resume()` and `close()`) runs as the audio side's did (`.scratch/aud29/mutate_realtime.py "states:"`).
+**All 10 turn a case red.** The first run caught 9 of 12. Its misses removed two redundant parts and sharpened a case:
+- **a suspend and a resume after `close()` checked by the context:** the device's contract answers `InvalidState` to
+  every call after its close, so the context's own check changed nothing, and both are gone. `close()` keeps its flag,
+  since a device's second close changes nothing;
+- **a stop the device refuses** had no case: the scripted device now refuses its stop, and a suspend it refuses answers
+  the refusal, the context still running.

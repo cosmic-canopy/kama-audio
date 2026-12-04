@@ -28,7 +28,7 @@ It is the audio half of kyoten's rule that each engine module is built on a gene
 command protocol's timing (32 and 33), its slots (34 and 35), the program's memory (36), the offline render (37),
 where a node's samples live (38), the first source (39), `AudioParam`'s timeline (40 to 43), a buffer's samples
 (44 and 45), the buffer player's reader and the loop seam's test (46 and 47), how a buffer is written (48), the loop's
-edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53), its rate (54) and how its snapshot crosses (55),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
+edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53), its rate (54), how its snapshot crosses (55), how it holds its device (56) and how its state is learned (57),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
 This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
@@ -282,7 +282,96 @@ This repository's documents, each to one purpose:
     - proved by mutation (SPEC.md § Proved by mutation, The device): 56 of 56 caught, after a redundant guard went
       before the pass, and the copies case sharpened for the one mutation only wasm's crash had caught.
 
-  366 cases, green on every leg: native debug and release, wasm debug and release, and 3 goldens matched on each.
+  - on 2026-12-04, **`audio::rt::TripleBuffer<H, R, A>`** (decision 55; SPEC.md § The latest value), the snapshot's
+    crossing, a public `audio::rt` primitive (`src/rt/triple.kama`): three copies of a header and rows and one atomic
+    index; 10 `triple` cases (`tests/src/triple_tests.kama`), each seen red against a stub first, among them a hundred
+    thousand snapshots of 256 rows published back to back on another thread, each read whole.
+  - on 2026-12-04, **the audio side as a resource of its own, and the offline render's parts beside the state** (SPEC.md
+    § The offline render), no change in what renders: `audio::graph::AudioSide` (`src/graph/audioside.kama`) holds the
+    engine and the rings' far ends, which `ContextState` reaches only through their near ends; `audio::graph::
+    OfflineRender` (`src/graph/offline.kama`) holds the output, the suspends and the update, drawn after the state, so a
+    real-time context's state draws no output. The `nodes` cases re-counted.
+  - on 2026-12-04, **step 1.2, the real-time context's audio side, with as much of `AudioContext` (step 1.3) as its cases
+    need** (decisions 53 to 56; SPEC.md § The real-time context), test-first:
+    - `audio::AudioContext` and `AudioContextOptions` (`src/realtime.kama`): `make(options:, device:)`, the device in an
+      `Owned<AudioDevice, AudioMemory>` that `audio::boxDevice(memory:, device:)` makes (decision 56, KAMA_GAPS.md
+      KAUD-15), opened with the context's `Feed`, the state drawn at the rate asked or the device's, a `RateConverter`
+      when the device gives another, then started; `update()`, `currentTime()`, and the drop closing the device;
+    - the audio side on the device's thread: the FIFO the last quantum's rest at the device's rate, the converter at
+      another; each quantum's snapshot (`src/graph/snapshot.kama`) staged and published before its reports, and taken by
+      `update()` after it reads them; a parameter's `value()` read from it on both contexts;
+    - 15 `realtime` cases (`tests/src/realtime_tests.kama`), each seen red against a stub first but the two of memory with
+      no room, which the mutations prove; the `nodes` cases re-counted to thirty-seven parts, and the bytes case to
+      1,533 a node row (1,505 on wasm32).
+    - proved by mutation (SPEC.md § Proved by mutation, The triple buffer and the real-time context's audio side): 63 of
+      67 caught on the code as it stands, the other 4 held by review (two memory orders, the order race, an unreachable
+      guard). The first run's misses sharpened six `realtime` cases and two `triple` ones, over a scripted device written
+      for them, and changed two parts: the snapshot draws no row for the destination, and both contexts settle on the snapshot's playhead, so an
+      offline render's `currentTime()` after a last quantum its output holds only part of is the whole quanta, Web
+      Audio's frame after the last block processed.
+  - on 2026-12-04, **the rest of step 1.3, the context's states** (decision 57; SPEC.md § `audio::AudioContext`):
+    `AudioContextState`, `state()` read from the device at each `update()` through the contract's new `state()`, and
+    `suspend()`, `resume()` and `close()` answered at the call; 4 `realtime` cases, each seen red against a stub first;
+    proved by mutation (SPEC.md § Proved by mutation, The real-time context's states): 10 of 10 caught, after the
+    first run's misses removed the context's own refusal of a suspend and a resume after `close()`, which the device's
+    contract answers, and sharpened the refused-resume case with a refused stop.
+
+  403 cases, green on every leg: native debug and release, wasm debug and release, and 3 goldens matched on each.
+- **Settled while building the context's states, reported to the owner to object to** (within decisions 16, 53 and 57):
+  - **`AudioDevice` gains `state()`,** a `const fn` answering its `DeviceState`, which `ManualDevice` had: the context
+    reads it at each `update()`, so a change nobody asked for shows, and a console's device reports its own;
+  - **`AudioContextState` is `Suspended`, `Running` or `Closed`,** Web Audio's three, and a device `Stopped` or
+    `Unopened` is `Suspended`. Safari's `interrupted` joins it when the web's device can report one;
+  - **a suspend while suspended and a resume while running are taken,** as Web Audio's are, the device's own answers;
+    after `close()` every call is `InvalidState`, as Web Audio's `close()` on a closed context rejects: a suspend's and a
+    resume's the device's own, as its contract has every call after its close answer, and a second close the context's;
+  - **`update()` goes on after a close,** flushing and reading the way back, the playhead where the device left it.
+- **Settled while building the real-time context's audio side, reported to the owner to object to** (within decisions
+  9, 11, 15, 16, 36 and 53 to 56):
+  - **the triple buffer is `audio::rt::TripleBuffer<H, R, A>`,** public beside `Ring`, as a program's own DSP will report
+    its meters the same way: a copy is one header and `count()` rows, so one type serves any snapshot; the writer's
+    `stageHeader(header:)`, `stageRow(index:, row:)` and `publish()`, the reader's `take()`, `header()` and
+    `row(index:)`; fewer than one row is `BadCapacity`, and every copy starts as the header and row it was made with;
+  - **the audio side is a resource of its own, `audio::graph::AudioSide`,** inside the state's box, as the layout had it,
+    and **the offline render's parts are their own, `audio::graph::OfflineRender`,** shared by the offline context and
+    its `RenderRequest`, so a real-time context draws no output: an offline context's output and suspends now go with
+    its handle and its request while a node still holds the state;
+  - **the snapshot's header is the playhead and the seams' counts, and a row a slot is the id it holds beside its two
+    parameters' values,** 16 bytes, written whole every quantum: 48 bytes a node row in three copies, about 48 KiB at
+    the default 1,024 rows. The destination's slot has a row, which nothing reads;
+  - **both contexts read a parameter's value from the snapshot,** the offline one's taken at the end of each update, so
+    there is one path; the offline context's seams (the order, the mute, the counts) still read its audio side, which it
+    runs on the program's own thread;
+  - **the device comes boxed: `make(options:, device:)` takes an `Owned<AudioDevice, AudioMemory>`, which
+    `boxDevice(memory:, device:)` makes from any implementation.** kama has no generic ctor, and boxes a value into a
+    contract's handle only from the global heap (KAUD-15), so boxing is one step before the make, and `boxDevice` is an
+    `unsafe fn` that moves the device into the program's memory with a raw store;
+  - **the device is handed one callback, `renderFeed`, its user pointer the context's `Feed`, drawn before the open,**
+    since a callback is fixed at the open and the rate the device gives is known only then; the feed is filled in with
+    the audio side and the converter, if any, before the device starts, and plays silence until then;
+  - **the make asks for the context's channels, the rate asked or 0, and a quantum's period, and starts the device:**
+    running from the make (decision 16). A device that gives other channels than asked is `NotSupported`;
+  - **`AudioContextOptions`** has `numberOfChannels`, 2 by default, as Web Audio's destination's `channelCount`;
+    `sampleRate`, a `float32` as Web Audio's, 0 by default for the device's own, whole natively or `NotSupported`; and
+    the offline context's capacities with their defaults, and `memory`;
+  - **a refusal before the open leaves the device unopened, and one after it closes it;** either way the make drops it.
+    A device's refusal is the `AudioError` of the same name;
+  - **a converter is moved into a block of the program's memory by a raw store, as `boxDevice` moves a device,** since
+    `RateConverter.make` is fallible and `new` panics on a box with no room for an error that is not `AllocError`; with a
+    converter a make takes thirty-seven allocations, without one thirty-three;
+  - **at the device's rate a channel the context does not have is silence, and a silent or muted destination's block is
+    cleared before it is read;** at another rate, a converter with no room for a quantum pulls silence rather than spin;
+  - **the drop closes the device first,** so no callback runs while what the feed names goes;
+  - **the snapshot draws no row for the destination,** which has no parameter, and **an offline render's `currentTime()`
+    after its last quantum is the whole quanta,** Web Audio's time of the frame after the last block processed, since
+    both contexts settle on the snapshot's playhead (the mutation pass found both);
+  - **what a device does that a manual device cannot is tested through a scripted device in the tests program,** over a
+    manual one: other channels or another period answered, an open or a start refused, a callback at the open, and a
+    callback for a channel the context lacks;
+  - **the order on each side cannot be forced by a case:** the audio side's snapshot before its reports, and `update()`'s
+    reports before the snapshot, go wrong only when the other thread runs between the two. They are held by review and
+    by the crossing case's check that the snapshot never counts more nodes than the program side's rows; a parameter's
+    value never depends on them, since a row names its node's generation.
 - **Settled while building the device, reported to the owner to object to** (within decisions 4, 11, 15, 17, 36, 53
   and 54):
   - **the contract and the manual device are in the root module, `audio`,** beside the contexts, since a program names
@@ -828,10 +917,14 @@ This repository's documents, each to one purpose:
     golden harness, the first golden `loop-exact`, and `setValueCurveAtTime` with the golden `param-automation`, which
     finishes `AudioParam`'s timeline (2026-12-02). What is left, in order:
     0. **The start:** pull kyoten, fast-forward `../kama-window` and `../kama-graphics`, and run both gates on the pin;
-       read kama's log on origin's `dev` since `88b7dfb8` (its tip at the end of 2026-12-03, 0.9.1052; the pin,
-       `2f590b38`, is 0.9.1051). **The Mac's pin was rebuilt at 0.9.1051 at the end of 2026-12-03, and both gates were
-       green on it** (below). 0.9.1052 (KR-462's decision 4) moves Windows' isolates, job pool and channels onto Win32's
-       own threads; the package starts none of kama's threads, so it changes nothing here. KR-460, filed and open, leaks
+       read kama's log on origin's `dev` since `349fde25` (its tip on 2026-12-04, 0.9.1056; the pin, `2f590b38`, is
+       0.9.1051). **On 2026-12-04 the range from 0.9.1052 to 0.9.1056 was read and closes no gap the package waits on,
+       so the pin stays:** 0.9.1052 moves Windows' isolates, job pool and channels onto Win32's own threads (KR-462's
+       decision 4), and the package starts none of kama's threads; 0.9.1053 infers a generic's type from a value
+       reached through a box or a contract; 0.9.1054 builds `x86_64-windows-msvc` with Visual Studio; 0.9.1055 makes an
+       enumerator outside `int` a macro of its enum's type; and 0.9.1056 runs an operator's operands, a receiver and a
+       compound store in the order written on any C compiler. A bump to 0.9.1056 would bring that order, which no case
+       here has shown wrong; it is the owner's to ask for. KR-460, filed and open, leaks
        what a local of `Optional<string>`, `Result<string, E>` or `Optional<DynamicArray<…>>` held when a call's result
        is assigned to it: nothing here assigns to one, so a new local of those types is declared, never reassigned,
        until it closes.
@@ -840,78 +933,19 @@ This repository's documents, each to one purpose:
        test-first:
        1. ~~the `AudioDevice` contract and a `ManualDevice`~~: built on 2026-12-03 (§ Built above, SPEC.md § The
           device);
-       2. **the audio side of a real-time context,** reached by the device's thread through one pointer into the
-          state's box: it drains the command ring, renders quanta into the FIFO in front of the device (decision 15),
-          through the converter when the rates differ (54), reports on the way back, and publishes decision 9's
-          snapshot. **The program side of a real-time context never reads the engine:** today `parameterValue`, the
-          playhead (`renderedSoFar`, advanced by the offline `update()`) and the diagnostics seams read it, and on a
-          real-time context each reads the snapshot instead. **How the snapshot crosses was measured on 2026-12-03**
-          (RESEARCH.md § 16, `.scratch/aud29-snapshot/`), and it crosses by a triple buffer (decision 55): the audio
-          side swaps its copy in at the end of a quantum, and `update()` swaps the freshest in and reads it in place.
-          **Laid out from the code at the end of 2026-12-03, for the session that builds it:**
-          - **Today one box holds both sides.** `ContextState` (`src/graph/graph.kama`) holds the program side's rows,
-            backlog, timelines and `currents`, and the audio side's `Engine` with the rings' far ends. The offline
-            `update()` calls `engine.renderQuantum(commands:, events:)` in line, copies the destination's block out
-            with `blockAt`, and advances `renderedSoFar`.
-          - **The program side reads the engine in three places,** and on a real-time context each reads the snapshot
-            instead:
-            - `parameterValue`, through the engine's `snapshotOf` and `snapshotAtOf`. The second asks the engine's
-              node table whether it holds the node, and answers -1 when it does not;
-            - the playhead, `renderedSoFar`: in `currentTime`, `setParameter`'s `setAt`, and every `dropPassed`;
-            - the test seams: `orderAt`, `muted`, `late`, `downMixed`, `audioHeld`, `refused`, `audioEvents` and
-              `audioBuffers`.
-          - **So the snapshot carries three things:**
-            - the playhead: the engine's `clock` after the quantum;
-            - each row's id beside its `PARAMETERS` (2) values. A node the audio side does not hold yet, or a row reused
-              since, must read its `[[current value]]`, not the last occupant's;
-            - the counters the seams read.
-
-            Its size is measured when built. Rows × (8 + 2 × 4) bytes comes to about 16 KiB at the default 1,024 rows,
-            more than the 8 KiB of values decision 55 was measured with.
-          - **The order on each side:**
-            - the audio side swaps its snapshot in before it publishes the quantum's events (`events.publish()` in
-              `Engine.renderQuantum`);
-            - `update()` reads the way back before it takes the snapshot.
-
-            So a row the way back has freed is never read from a snapshot older than its freeing. A case shows each
-            order's failure.
-          - **When the rates are equal, the FIFO needs no memory of its own.** The callback renders quanta on the
-            device's own thread: decision 19's default, since decision 10 starts no thread of the package's. The frames
-            one callback leaves are the rest of the last quantum's destination block, which the next callback reads
-            from an offset. That is under one quantum, decision 11's up to 127 frames.
-          - **When the rates differ, the converter is the FIFO.** It is made once `open` answers the device's rate,
-            with `most` the format's period. Each quantum's block is pushed into it, and it is pulled in pieces of at
-            most `most`, so a callback of any length is served.
-          - **So the callback never waits for a quantum:** it renders the one it needs. A callback that runs late is
-            the device's underrun, which the device counts (step 4). A render-ahead FIFO, fed by a thread of its own,
-            would absorb a slow quantum at the cost of latency; decisions 10 and 19 already set that aside.
-          - **To settle while building, and report for the owner to object to:**
-            - the audio side becomes a resource of its own inside the state's box, the one the device's `user` points
-              at: the engine, the rings' far ends, the snapshot's writing side and the converter. Then program-side code
-              cannot reach the engine;
-            - the offline context drives that same audio side from its `update()`, so both contexts render through one
-              path.
-          - **Its cases:**
-            - the manual device rendering on the test's own thread at 128 frames, at 441 and at varying counts, in both
-              layouts and at both equal and unequal rates;
-            - every snapshot read holds one whole quantum, with `ManualDevice.render` driven from the tests' second
-              thread (`tests/csrc/thr.c`, as `crossing.kama` drains the ring there) while the program updates.
-
-          The layout leaves no question for the owner. One is asked if the build finds the FIFO or the order otherwise;
-       3. **`AudioContext` and `AudioContextOptions`:** `make(options:, device:)`, the offline options' capacities, its
-          `update()` (flush, then the way back and the snapshot read; the rest of AUD-4 and AUD-5), `currentTime` from
-          the snapshot, and its states (decision 16): running from the make natively, as a context allowed to start is,
-          `suspend()` and `resume()` stopping and starting the device, and `close()`.
-
-          **Its first question for the owner is how the context holds its device:**
-          - **(A) generic:** `AudioContext<D: AudioDevice>`, with the device a field of type `D` and its calls direct.
-            kyoten's audio module is then generic over `D`, as kyoten's `play<W, P: Platform, S>` is over its platform;
-          - **(B) boxed:** one `AudioContext` type, holding the device in a box over the contract, as decision 11's
-            processor is held. Its start and stop go through the contract's table, and KR-464 (0.9.1051) lets such a
-            box answer std's own members.
-
-          The callback is an `fnptr` either way, so the render costs the same under both;
-       4. **output timestamps and the underrun count,** what the device reports and what the FIFO counts;
+       2. ~~the audio side of a real-time context~~: built on 2026-12-04 with as much of step 3 as its cases needed (§ Built
+          above, SPEC.md § The real-time context), and proved by mutation (SPEC.md § Proved by mutation). Its layout,
+          written at the end of 2026-12-03, held: the audio side a resource of its own in the state's box, the FIFO the
+          last quantum's rest at the device's rate, the converter at another, and the snapshot staged and published
+          before the quantum's reports. What it found is settled above: the offline render's parts went beside the
+          state, so a real-time state draws no output, and a device is handed one `Feed`, drawn before the open;
+       3. ~~the rest of `AudioContext`~~: its states built on 2026-12-04 (decision 57: `suspend()` and `resume()` answered
+          at the call, `state()` polled at `update()`), after decision 56 (one type, the device boxed by `boxDevice`);
+       4. **output timestamps and the underrun count,** what the device reports and what the FIFO counts: the next
+          step. The snapshot's header carries them, beside the playhead (decision 9: "the playhead's frame with its
+          output timestamp"), and the manual device needs a way to say when a frame plays and how many it missed, so a
+          test can drive both. Its first question is the timestamp's form: Web Audio's `getOutputTimestamp()`, a context
+          time and a performance time, or a frame and the host's clock;
        5. **`MiniaudioDevice`** (decision 17), vendored through the C seam, muted or the null device in the gate.
 
        Decisions 53 and 54 were asked at the end of 2026-12-03, once decisions 11 and 15 to 17, RESEARCH.md § 7.3 and
@@ -923,7 +957,8 @@ This repository's documents, each to one purpose:
     them (decision 52).
   - **A mutation pass takes about 45 s a mutation** through the whole gate on a quiet machine, so a batch of 100 is over
     an hour: run it in the background from a worktree, as `.scratch/aud29/mutate_curve.py` does.
-- **Read first:** § Decided (4, 6, 9, 11, 15 to 17, 24 and 32 to 55 above all), SPEC.md § Contexts and nodes, § The commands, § The
+- **Read first:** § Decided (4, 6, 9, 11, 15 to 17, 24 and 32 to 57 above all), SPEC.md § The real-time context, § The
+  device, § Rate conversion and § The latest value, then § Contexts and nodes, § The commands, § The
   audio side and the way back, § Connections, § The offline render, § The destination and the render's order, § The
   render and the first source and § Parameters, ROADMAP_DETAIL.md § AUD-29, RESEARCH.md § 11 (the engines' render
   memory and the layouts timed), § 12 (Web Audio's parameters and the engines' timelines), § 13 (sample memory) and
@@ -2245,6 +2280,36 @@ Those questions stay in kyoten's `audio.md`.
       fence, and whose reader starved for 14.8 ms under a writer publishing back to back. It costs one snapshot more
       memory, 8 KiB at the default. A program's reads between two updates see one quantum, as Web Audio's control
       thread sees its attributes stable within a task.
+56. **Decided on 2026-12-04: the real-time context holds its device boxed, one `AudioContext` type** (AUD-29, the
+    real-time context; decisions 11, 36 and 53). The context calls its device's `open`, `start`, `stop` and `close`.
+    Offered (A) a context generic over its device, `AudioContext<D: AudioDevice>`, the device a field of type `D` and
+    its calls direct, so that kyoten's audio module would be generic over the device as its `play<W, P: Platform, S>`
+    is over the platform; or (B) one `AudioContext` holding the device in an `Owned` box over the contract, drawn from
+    the program's memory, as decision 11 holds a program's processor, the owner took (B), the recommendation:
+    "(B) Boxed (Recommended)".
+    - **One `AudioContext` type serves every device:** miniaudio's natively, the Wasm Audio Worklet's on the web, a
+      console's, and a test's `ManualDevice`. The device is chosen where the context is made, as Web Audio has one
+      `AudioContext` type. kyoten's audio module holds that one type.
+    - **The box is in the program's memory** (decision 36). Building it showed that kama has no generic ctor and boxes a
+      value into a contract's handle only from the global heap (KAMA_GAPS.md KAUD-15), so `boxDevice(memory:,
+      device:)` boxes any implementation in one step before `AudioContext.make(options:, device:)` (settled above).
+    - **Why:** the device calls the render through a function pointer either way, so the render costs the same; only
+      `start`, `stop` and `close` go through the contract's table, a few times in a program's life. A type parameter
+      would reach every holder of a context, kyoten's world among them, for no gain.
+57. **Decided on 2026-12-04: a real-time context's `suspend()` and `resume()` answer at the call, and its state is
+    polled** (AUD-29, the real-time context; decisions 9, 10 and 16). On the web, stopping and starting sound is not
+    immediate: the browser's `suspend()` and `resume()` return a promise that settles later, and `resume()` can wait for
+    a user gesture; natively, miniaudio's `ma_device_stop` and `ma_device_start` finish before they return. kama has no
+    promise, and the engine never calls back into the program. Offered (A) the calls answered at once and the context's
+    state polled at `update()`, or (B) a request per call, polled to pending, done or refused, as `startRendering()`'s
+    `RenderRequest` is (decision 37), the owner took (A), the recommendation: "(A) State polled (Recommended)".
+    - **`suspend()` and `resume()` answer `Result<Unit, AudioError>` at once,** refusing only what is known then: every
+      call after `close()` is `InvalidState`, and a device's own refusal is its name.
+    - **`state()` is `Running`, `Suspended` or `Closed`, as the device last reported it at an `update()`,** Web Audio's
+      `state` attribute. The one state shows every change, asked for or not: a browser interrupting the page's audio, or
+      a device lost, which Web Audio reports through `state` and `statechange`.
+    - **Why:** a change nobody asked for needs a polled state anyway, so a request per call would be a second way to
+      learn the same thing; and the program already polls once a frame (decision 10).
 
 ## Where the truth is
 

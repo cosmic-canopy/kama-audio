@@ -828,15 +828,13 @@ This repository's documents, each to one purpose:
     golden harness, the first golden `loop-exact`, and `setValueCurveAtTime` with the golden `param-automation`, which
     finishes `AudioParam`'s timeline (2026-12-02). What is left, in order:
     0. **The start:** pull kyoten, fast-forward `../kama-window` and `../kama-graphics`, and run both gates on the pin;
-       read kama's log on origin's `dev` since `2f590b38` (its tip at the end of 2026-12-03; the pin, `9a5ac562`, is
-       0.9.1045). **Both gates were green on 2026-12-03 on the pin, at the session's start and again with the device:**
-       this package's 366 cases on every leg, its 3 goldens matched on each, and kyoten's engine's 1080 on every leg,
-       the tool's 340, `kyoten check`, fps and vr. kama to 0.9.1051 needs no bump for audio: 0.9.1050 refuses the MSVC
-       ABI by name (KR-461), and 0.9.1051 adds `std::memory::sameObject` and lets a box over a contract answer std's own
-       members (KR-464), none of which the package calls; KR-464 may serve the context holding its device (step 1.3).
-       KR-460, filed and open, leaks what a local of `Optional<string>`, `Result<string, E>` or
-       `Optional<DynamicArray<…>>` held when a call's result is assigned to it: nothing here assigns to one, so a new
-       local of those types is declared, never reassigned, until it closes.
+       read kama's log on origin's `dev` since `88b7dfb8` (its tip at the end of 2026-12-03, 0.9.1052; the pin,
+       `2f590b38`, is 0.9.1051). **The Mac's pin was rebuilt at 0.9.1051 at the end of 2026-12-03, and both gates were
+       green on it** (below). 0.9.1052 (KR-462's decision 4) moves Windows' isolates, job pool and channels onto Win32's
+       own threads; the package starts none of kama's threads, so it changes nothing here. KR-460, filed and open, leaks
+       what a local of `Optional<string>`, `Result<string, E>` or `Optional<DynamicArray<…>>` held when a call's result
+       is assigned to it: nothing here assigns to one, so a new local of those types is declared, never reassigned,
+       until it closes.
     1. **The real-time `AudioContext`, natively first, its device handed in** (decision 53). Its converter is built
        (`audio::dsp::RateConverter`, decision 54, 2026-12-03), and so is its device seam (2026-12-03). In order, each
        test-first:
@@ -850,12 +848,69 @@ This repository's documents, each to one purpose:
           real-time context each reads the snapshot instead. **How the snapshot crosses was measured on 2026-12-03**
           (RESEARCH.md § 16, `.scratch/aud29-snapshot/`), and it crosses by a triple buffer (decision 55): the audio
           side swaps its copy in at the end of a quantum, and `update()` swaps the freshest in and reads it in place.
-          The rest of this step's questions come as it is built (the FIFO's size, and what a quantum the device's
-          callback cannot wait for does);
+          **Laid out from the code at the end of 2026-12-03, for the session that builds it:**
+          - **Today one box holds both sides.** `ContextState` (`src/graph/graph.kama`) holds the program side's rows,
+            backlog, timelines and `currents`, and the audio side's `Engine` with the rings' far ends. The offline
+            `update()` calls `engine.renderQuantum(commands:, events:)` in line, copies the destination's block out
+            with `blockAt`, and advances `renderedSoFar`.
+          - **The program side reads the engine in three places,** and on a real-time context each reads the snapshot
+            instead:
+            - `parameterValue`, through the engine's `snapshotOf` and `snapshotAtOf`. The second asks the engine's
+              node table whether it holds the node, and answers -1 when it does not;
+            - the playhead, `renderedSoFar`: in `currentTime`, `setParameter`'s `setAt`, and every `dropPassed`;
+            - the test seams: `orderAt`, `muted`, `late`, `downMixed`, `audioHeld`, `refused`, `audioEvents` and
+              `audioBuffers`.
+          - **So the snapshot carries three things:**
+            - the playhead: the engine's `clock` after the quantum;
+            - each row's id beside its `PARAMETERS` (2) values. A node the audio side does not hold yet, or a row reused
+              since, must read its `[[current value]]`, not the last occupant's;
+            - the counters the seams read.
+
+            Its size is measured when built. Rows × (8 + 2 × 4) bytes comes to about 16 KiB at the default 1,024 rows,
+            more than the 8 KiB of values decision 55 was measured with.
+          - **The order on each side:**
+            - the audio side swaps its snapshot in before it publishes the quantum's events (`events.publish()` in
+              `Engine.renderQuantum`);
+            - `update()` reads the way back before it takes the snapshot.
+
+            So a row the way back has freed is never read from a snapshot older than its freeing. A case shows each
+            order's failure.
+          - **When the rates are equal, the FIFO needs no memory of its own.** The callback renders quanta on the
+            device's own thread: decision 19's default, since decision 10 starts no thread of the package's. The frames
+            one callback leaves are the rest of the last quantum's destination block, which the next callback reads
+            from an offset. That is under one quantum, decision 11's up to 127 frames.
+          - **When the rates differ, the converter is the FIFO.** It is made once `open` answers the device's rate,
+            with `most` the format's period. Each quantum's block is pushed into it, and it is pulled in pieces of at
+            most `most`, so a callback of any length is served.
+          - **So the callback never waits for a quantum:** it renders the one it needs. A callback that runs late is
+            the device's underrun, which the device counts (step 4). A render-ahead FIFO, fed by a thread of its own,
+            would absorb a slow quantum at the cost of latency; decisions 10 and 19 already set that aside.
+          - **To settle while building, and report for the owner to object to:**
+            - the audio side becomes a resource of its own inside the state's box, the one the device's `user` points
+              at: the engine, the rings' far ends, the snapshot's writing side and the converter. Then program-side code
+              cannot reach the engine;
+            - the offline context drives that same audio side from its `update()`, so both contexts render through one
+              path.
+          - **Its cases:**
+            - the manual device rendering on the test's own thread at 128 frames, at 441 and at varying counts, in both
+              layouts and at both equal and unequal rates;
+            - every snapshot read holds one whole quantum, with `ManualDevice.render` driven from the tests' second
+              thread (`tests/csrc/thr.c`, as `crossing.kama` drains the ring there) while the program updates.
+
+          The layout leaves no question for the owner. One is asked if the build finds the FIFO or the order otherwise;
        3. **`AudioContext` and `AudioContextOptions`:** `make(options:, device:)`, the offline options' capacities, its
           `update()` (flush, then the way back and the snapshot read; the rest of AUD-4 and AUD-5), `currentTime` from
           the snapshot, and its states (decision 16): running from the make natively, as a context allowed to start is,
-          `suspend()` and `resume()` stopping and starting the device, and `close()`;
+          `suspend()` and `resume()` stopping and starting the device, and `close()`.
+
+          **Its first question for the owner is how the context holds its device:**
+          - **(A) generic:** `AudioContext<D: AudioDevice>`, with the device a field of type `D` and its calls direct.
+            kyoten's audio module is then generic over `D`, as kyoten's `play<W, P: Platform, S>` is over its platform;
+          - **(B) boxed:** one `AudioContext` type, holding the device in a box over the contract, as decision 11's
+            processor is held. Its start and stop go through the contract's table, and KR-464 (0.9.1051) lets such a
+            box answer std's own members.
+
+          The callback is an `fnptr` either way, so the render costs the same under both;
        4. **output timestamps and the underrun count,** what the device reports and what the FIFO counts;
        5. **`MiniaudioDevice`** (decision 17), vendored through the C seam, muted or the null device in the gate.
 
@@ -888,15 +943,16 @@ This repository's documents, each to one purpose:
 
   The synth's oscillators (`synth.kama`) need band-limiting first, since Web Audio's must not alias. Taken code is held
   to this package's rules like any other: test-first, proved by mutation.
-- **The pin is 0.9.1045 (`9a5ac562`) on both machines.**
-  - The Windows box bumped kyoten's `.kama-version` to it on 2026-12-02, at the owner's word ("1. Yes": KR-451 made
-    `kama check` on kyoten's engine take 16 to 18 s where 0.9.1033 took 40 to 50), with nothing to port. The Mac rebuilt
-    it from a clean clone on 2026-12-03, keeping 0.9.1033 (`03c39cb2`, the pin from 2026-11-26) in kyoten's
-    `.scratch/kama-pin-0.9.1033`, beside 0.9.1027, 0.9.1026, 0.9.981, 0.9.978, 0.9.966 and P5 to P9's 0.9.945.
-  - This package's gate is green on it with no change, 326 cases on every leg and both goldens matched, and 338 with
-    `disconnect` (2026-12-03). kyoten's `tools/test.sh` is green on it on the Mac (2026-12-03): the engine's 1080 cases
-    natively and on wasm, each debug and release, the frame guard, the tool's 340, `kyoten check`, fps natively and on
-    wasm, and vr checked.
+- **The pin is 0.9.1051 (`2f590b38`) on both machines.**
+  - The Windows box bumped kyoten's `.kama-version` to it on 2026-12-03, at the owner's word, for KR-464
+    (`std::memory::sameObject`, which closes kyoten's KY-71), with nothing to port. The Mac rebuilt it from a clean
+    clone the same day, keeping 0.9.1045 (`9a5ac562`, the pin from 2026-12-02) in kyoten's
+    `.scratch/kama-pin-0.9.1045`, beside 0.9.1033, 0.9.1027, 0.9.1026, 0.9.981, 0.9.978, 0.9.966 and P5 to P9's
+    0.9.945.
+  - This package's gate is green on it with no change: 366 cases on every leg and its 3 goldens matched on each
+    (2026-12-03). The open gaps reproduce there, each repro run (KAMA_GAPS.md). kyoten's `tools/test.sh` is green on it
+    on the Mac (2026-12-03): the engine's 1080 cases natively and on wasm, each debug and release, the frame guard, the
+    tool's 340, `kyoten check`, fps natively and on wasm, and vr checked.
     Its native legs need Homebrew's `CPATH` and `LIBRARY_PATH`, where the engine's tests compile `@kama/window`'s C;
     `.scratch/env.sh` sets both.
   - **The editor's language server is an older kama than the pin:** it flags `when:` and `out` as reserved in code the

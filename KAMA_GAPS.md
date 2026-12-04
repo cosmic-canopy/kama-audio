@@ -3,7 +3,7 @@
 What this package hits in kama. Each entry is reduced to the smallest program that shows it and **run** on the version
 it names. Never edit `../kama` from here: this file is how kama hears about it, relayed by the owner.
 
-**Current compiler:** kama 0.9.1033+g03c39cb2, kyoten's pin since 2026-11-26 (bumped on the Windows box, rebuilt on the Mac on 2026-12-02 from a clean clone; 0.9.1027 before it, kept in kyoten's `.scratch/kama-pin-0.9.1027`; seeded on 0.9.938). On it KAUD-2 reproduces, each probe run, and two of KAUD-5's three causes stand, read from kama's commits. KAUD-7, KAUD-9, KAUD-10 and KAUD-11 were fixed by 0.9.1027, each repro run there (Retired, below).
+**Current compiler:** kama 0.9.1051+g2f590b38, kyoten's pin since 2026-12-03 (bumped on the Windows box, rebuilt on the Mac the same day from a clean clone; 0.9.1045 before it, kept in kyoten's `.scratch/kama-pin-0.9.1045`; seeded on 0.9.938). On it KAUD-2 reproduces (`.scratch/aud-probe-kama/nh/`: a lock window, `Atomic.wait`, `sleep` and `println` each pass inside a `@noheap fn`, and `noparks.kama`'s wait is refused under `@noparks`), KAUD-12, KAUD-13 and KAUD-14 reproduce, each repro run, and two of KAUD-5's three causes stand, read from kama's commits. KAUD-7, KAUD-9, KAUD-10 and KAUD-11 were fixed by 0.9.1027, each repro run there (Retired, below).
 
 Ids are `KAUD-<n>` and are permanent. **Next id: KAUD-15**
 

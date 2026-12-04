@@ -24,7 +24,7 @@ Decision 31 sets the first cut:
 
 | Module | What it holds |
 |---|---|
-| `audio` | the lower tier, Web Audio's graph under Web Audio's names: `AudioMemory`, `BaseAudioContext`, `OfflineAudioContext`, `OfflineAudioContextOptions`, `AudioError`, `AudioNode`, `AudioDestinationNode`, `GainNode`, `ConstantSourceNode`, `ConstantSourceOptions`, `AudioBuffer`, `RenderRequest`, `RenderStatus`; the real-time context, `AudioContext` and `AudioContextOptions`; and the device it is handed (decisions 53 and 56), `AudioDevice`, `boxDevice`, `DeviceRender`, `DeviceRequest`, `DeviceFormat`, `DeviceError`, `DeviceState`, `ManualDevice`, `ManualDeviceOptions` |
+| `audio` | the lower tier, Web Audio's graph under Web Audio's names: `AudioMemory`, `BaseAudioContext`, `OfflineAudioContext`, `OfflineAudioContextOptions`, `AudioError`, `AudioNode`, `AudioDestinationNode`, `GainNode`, `ConstantSourceNode`, `ConstantSourceOptions`, `AudioBuffer`, `RenderRequest`, `RenderStatus`; the real-time context, `AudioContext`, `AudioContextOptions` and `AudioContextState`; and the device it is handed (decisions 53 and 56), `AudioDevice`, `boxDevice`, `DeviceRender`, `DeviceRequest`, `DeviceFormat`, `DeviceError`, `DeviceState`, `ManualDevice`, `ManualDeviceOptions` |
 | `audio::sound` | the upper tier: sounds, voices, buses, snapshots and emitters. Not made yet |
 | `audio::rt` | the real-time primitives that the engine and a program's own DSP share: `Ring`, `Backlog`, `SlotTable`, `SlotArray`, `TripleBuffer`, `CapacityError`, `slotOf`, `generationOf` |
 | `audio::dsp` | the DSP that the engine and a program's own share, public for `audio::rt`'s reasons (the tests program, and the DAW and speech packages, reach only public modules): `RateConverter` and `RateError` |
@@ -1346,6 +1346,8 @@ hand. Built before the context, which is its first user, so the context's own lo
   `frameStride`, `channelStride` and `frames`, and writes channel c's frame f at
   `output[f * frameStride + c * channelStride]`, as `RateConverter.pull` writes. miniaudio hands interleaved frames, and
   the Wasm Audio Worklet each channel's frames one after another, so a stride for each covers both.
+- **`state()`** answers its `DeviceState`, so a context reads at each update where its device is, a change it did not
+  ask for included (decision 57).
 - **`DeviceError`** is `NotSupported`, `InvalidState` or `OutOfMemory`; **`DeviceState`** is `Unopened`, `Stopped`,
   `Running` or `Closed`.
 
@@ -1482,8 +1484,18 @@ front of it, the converter when the rates differ, and the snapshot the program r
   capacity below one, a rate outside 3,000 to 768,000 Hz or not whole, a request the device cannot play, or a device that gives other
   channels than asked; `OutOfMemory` when the memory has no room, with nothing left drawn; the device's own refusals as
   theirs. A refusal before the open leaves the device unopened; after it, the device is closed. Either way it is dropped.
-- **`update()`,** the program's once a frame (decisions 9 and 10): the flush, then the way back read, then the freshest
-  snapshot taken, then each parameter's timeline dropping what the snapshot's playhead has passed.
+- **`update()`,** the program's once a frame (decisions 9, 10 and 57): the flush, then the way back read, then the
+  freshest snapshot taken, then each parameter's timeline dropping what the snapshot's playhead has passed, then the
+  device's state read.
+- **Its states** (decision 57), **`audio::AudioContextState`**, Web Audio's: `Running`, `Suspended` or `Closed`.
+  **`state()`** is what the device last reported at an update, through the contract's `state()`: so a stop, a start or a
+  close nobody asked of the context, an interruption or a lost device, shows as one the program asked for does. It is
+  `Running` from the make.
+- **`suspend()` and `resume()`** stop and start the device at the call, answering `Result<Unit, AudioError>` at once:
+  `InvalidState` after `close()`, and the device's own refusal as its name; a suspend while suspended and a resume while
+  running are taken. The state shows each at the next update.
+- **`close()`** closes the device at the call; the state is `Closed` at the next update, and every call after it is
+  `InvalidState`, a second close too. Updates go on, the playhead where the device left it.
 - **`currentTime()`** is the snapshot's playhead, whole quanta, over the sample rate, read only at an update;
   `sampleRate()` the rate asked or the device's; `numberOfChannels()`; `destination()`; and `stateFor`, as a
   `BaseAudioContext`.
@@ -1521,8 +1533,9 @@ front of it, the converter when the rates differ, and the snapshot the program r
   quantum: a 128-frame callback on an empty graph took 2.5 to 3.0 µs natively and 3.4 to 4.1 µs on wasm as built, and
   0.6 to 1.1 and 1.6 to 2.1 with the rows' loop cut, at a load average of 6 to 10 (`.scratch/aud29-rtcost/`). An offline context takes the same snapshot at the end of each update, so both contexts read parameters
   one way.
-- **Tested** (`tests/src/realtime_tests.kama`, the `realtime` cases, 21 of them, the first 15 each seen red against a
-  stub first but the two of memory with no room, and six written for the mutations, § Proved by mutation):
+- **Tested** (`tests/src/realtime_tests.kama`, the `realtime` cases, 25 of them: the first 15 each seen red against a
+  stub first but the two of memory with no room, six written for the mutations, § Proved by mutation, and the states'
+  four, each seen red against a stub first):
   - a make opens the device at the context's channels, a quantum's period and the device's own rate, 44.1 kHz, starts
     it, and runs no callback until the device asks;
   - at 128 frames a callback, interleaved and planar, at 441 in either layout, and at counts changing call to call,
@@ -1543,6 +1556,13 @@ front of it, the converter when the rates differ, and the snapshot the program r
     one that refuses its open or its start as `NotSupported`, `InvalidState` or `OutOfMemory` answers that name, the
     device closed each time; one that runs its callback at its open, before the start, hears silence; and one that
     calls back for three channels on a stereo context hears silence on the third and the ramp on the first;
+  - running from the make, a suspend stops the device at the call, its callback no longer run, and the next update
+    reports `Suspended`; a second suspend is taken; a resume starts it, the next update reports `Running`, and a quantum
+    renders on from where it stopped;
+  - the device's own stop, start and close each show at the next update;
+  - a close closes the device at the call, the next update reports `Closed`, a suspend, a resume and a second close are
+    `InvalidState`, and the playhead stays where the device left it;
+  - a resume a scripted device refuses answers `InvalidState`, its refusal, and the context stays suspended;
   - memory with no room is `OutOfMemory` at every budget short of the context, each of its thirty-three parts in turn
     the one refused, leaving nothing out; and so with a converter's, thirty-seven; the drop closes the device and gives
     back every block;

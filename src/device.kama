@@ -89,6 +89,10 @@ type contract AudioDevice for resource {
 
     // Stops it for good. Every call after it is `InvalidState`, and a second close changes nothing.
     fn void close();
+
+    // Where it is now: what a context reads at each `update()` (decision 57), so a stop or a start nobody asked for, an
+    // interruption or a lost device, shows as one the program asked for does.
+    const fn DeviceState state();
 }
 
 // `device` moved into a block drawn from `memory`, behind a box over the contract, as `AudioContext.make` takes its

@@ -19,9 +19,9 @@
 import { audio::graph::ContextState, audio::graph::ContextKey, audio::graph::Feed, audio::graph::renderFeed,
          audio::graph::Snapshot, audio::graph::stateFrom, audio::graph::MOST_CHANNELS, audio::graph::QUANTUM,
          audio::dsp::RateConverter, audio::dsp::RateError, AudioMemory, AudioError, BaseAudioContext, AudioDestinationNode, AudioDevice,
-         DeviceRequest, DeviceFormat, DeviceRender, DeviceError, std::memory::Shared, std::memory::Owned };
+         DeviceRequest, DeviceFormat, DeviceRender, DeviceError, DeviceState, std::memory::Shared, std::memory::Owned };
 
-export { AudioContext, AudioContextOptions };
+export { AudioContext, AudioContextOptions, AudioContextState };
 
 comptime float32 LOWEST = 3000;      // Web Audio's range for a sample rate, in Hz
 comptime float32 HIGHEST = 768000;
@@ -42,6 +42,20 @@ type value AudioContextOptions {
     public ctor make() { }
 }
 
+// Where a real-time context is (decision 57), Web Audio's `AudioContextState`: as its device last reported at an
+// `update()`.
+type enum AudioContextState { Suspended, Running, Closed; }
+
+// A device's state as the context's.
+fn AudioContextState contextStateOf(DeviceState s) {
+    return match (s) {
+        case Unopened: AudioContextState::Suspended;
+        case Stopped: AudioContextState::Suspended;
+        case Running: AudioContextState::Running;
+        case Closed: AudioContextState::Closed;
+    };
+}
+
 fn AudioError fromDevice(DeviceError e) {
     return match (e) {
         case NotSupported: AudioError::NotSupported;
@@ -51,12 +65,14 @@ fn AudioError fromDevice(DeviceError e) {
 }
 
 type resource AudioContext implements BaseAudioContext {
-    Shared<ContextState, AudioMemory> state;
+    Shared<ContextState, AudioMemory> graph;   // what its nodes share, the audio side in it
     Owned<AudioDevice, AudioMemory> device;
     Owned<Feed, AudioMemory> feed;                          // what the device's callback is handed
     Optional<Owned<RateConverter, AudioMemory>> converter;  // when the device's rate is not the context's
     DeviceFormat format;
     int32 channels = 2;
+    AudioContextState current = AudioContextState::Running;   // as the device last reported at an update
+    bool closed = false;                                         // close() was called
 
     friend audiotests::realtimeRowsHeldIn[rowsHeld];
     friend audiotests::realtimeAudioHeldIn[audioHeld];
@@ -65,12 +81,14 @@ type resource AudioContext implements BaseAudioContext {
     private ctor adopt(Shared<ContextState, AudioMemory> state, Owned<AudioDevice, AudioMemory> device,
                        Owned<Feed, AudioMemory> feed, Optional<Owned<RateConverter, AudioMemory>> converter,
                        DeviceFormat format, int32 channels) {
-        this.state = give state;
+        this.graph = give state;
         this.device = give device;
         this.feed = give feed;
         this.converter = give converter;
         this.format = format;
         this.channels = channels;
+        this.current = AudioContextState::Running;
+        this.closed = false;
     }
 
     // A context of `options.numberOfChannels` channels on `device`, its state drawn from `options.memory`, running from
@@ -154,32 +172,66 @@ type resource AudioContext implements BaseAudioContext {
                                                      channels: options.numberOfChannels));
     }
 
-    public const fn float32 sampleRate() { return this.state.sampleRate(); }
+    public const fn float32 sampleRate() { return this.graph.sampleRate(); }
 
     public const fn int32 numberOfChannels() { return this.channels; }
 
-    // The program's call once a frame (decisions 9 and 10): the calls made since the last one flushed to the audio side,
-    // then the way back read, then the freshest snapshot taken.
+    // The program's call once a frame (decisions 9, 10 and 57): the calls made since the last one flushed to the audio
+    // side, then the way back read, then the freshest snapshot taken, then the device's state read.
     public fn void update() {
-        isize sent = this.state.flush();
-        this.state.settle();
+        isize sent = this.graph.flush();
+        this.graph.settle();
+        this.current = contextStateOf(s: this.device.state());
+    }
+
+    // Web Audio's `state` (decision 57): `Running`, `Suspended` or `Closed`, as the device last reported at an update.
+    public const fn AudioContextState state() { return this.current; }
+
+    // Web Audio's `suspend()` (decision 57): the device stopped at the call, the state showing it at the next update.
+    // `InvalidState` after `close()`, and the device's own refusal as its name; taken while suspended.
+    public fn Result<Unit, AudioError> suspend() {
+        if (this.closed) { return Result::Err(error: AudioError::InvalidState); }
+        Result<Unit, DeviceError> stopped = this.device.stop();
+        return match (stopped) {
+            case Ok(value: u): Result::Ok(value: Unit::Unit);
+            case Err(error: e): Result::Err(error: fromDevice(e: e));
+        };
+    }
+
+    // Web Audio's `resume()`: the device started at the call, the same way.
+    public fn Result<Unit, AudioError> resume() {
+        if (this.closed) { return Result::Err(error: AudioError::InvalidState); }
+        Result<Unit, DeviceError> started = this.device.start();
+        return match (started) {
+            case Ok(value: u): Result::Ok(value: Unit::Unit);
+            case Err(error: e): Result::Err(error: fromDevice(e: e));
+        };
+    }
+
+    // Web Audio's `close()`: the device closed at the call, the state `Closed` at the next update, and every call after
+    // it `InvalidState`, a second close too.
+    public fn Result<Unit, AudioError> close() {
+        if (this.closed) { return Result::Err(error: AudioError::InvalidState); }
+        this.device.close();
+        this.closed = true;
+        return Result::Ok(value: Unit::Unit);
     }
 
     // Web Audio's `currentTime`: the frames the snapshot the last update took says were rendered, over the sample rate.
-    public const fn float64 currentTime() { return this.state.currentTime(); }
+    public const fn float64 currentTime() { return this.graph.currentTime(); }
 
     // Web Audio's `destination`: the node whose input the context renders, made with the context.
-    public fn AudioDestinationNode destination() { return AudioDestinationNode.of(state: copy this.state); }
+    public fn AudioDestinationNode destination() { return AudioDestinationNode.of(state: copy this.graph); }
 
-    public fn Shared<ContextState, AudioMemory> stateFor(ContextKey key) { return copy this.state; }
+    public fn Shared<ContextState, AudioMemory> stateFor(ContextKey key) { return copy this.graph; }
 
     // ---- the tests' seams ----
 
-    private const fn isize rowsHeld() { return this.state.rowsHeld(); }
+    private const fn isize rowsHeld() { return this.graph.rowsHeld(); }
 
     // The program's nodes the audio side held, as the snapshot the last update took says.
     private const fn int64 audioHeld() {
-        Snapshot taken = this.state.lastSnapshot();
+        Snapshot taken = this.graph.lastSnapshot();
         return taken.held;
     }
 

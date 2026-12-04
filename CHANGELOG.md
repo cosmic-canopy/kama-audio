@@ -5,6 +5,9 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- `AudioContext.state()`, `suspend()`, `resume()` and `close()` (decision 57): the calls stop, start and close the device
+  at once, and `state()`, `AudioContextState`'s `Running`, `Suspended` or `Closed`, is what the device last reported at
+  an `update()`, read through `AudioDevice`'s new `state()` member (2026-12-04).
 - `OfflineAudioContext.currentTime()` after a last quantum the output holds only part of is the whole quanta rendered,
   Web Audio's time of the frame after the last block processed, where it was the frames the output holds: a render of
   200 frames ends at 256 frames' time. Both contexts take their playhead from the snapshot (2026-12-04).

@@ -15,10 +15,10 @@
 // - While another thread renders, every update reads one whole quantum: a parameter's value matches the playhead, the
 //   playhead never goes back, and the audio side never holds more nodes than the program side's rows.
 
-import { Tally, named, takes, countedIn, bufferOf, readyOf, stereoRampOf, thr_start, thr_join, thr_now_ns,
+import { Tally, named, takes, refuses, countedIn, bufferOf, readyOf, stereoRampOf, thr_start, thr_join, thr_now_ns,
          std::collections::DynamicArray, std::memory::Owned, std::concurrent::Atomic, std::concurrent::MemoryOrder,
          audio::AudioMemory, audio::AudioError, audio::AudioContext, audio::AudioContextOptions, audio::AudioDevice,
-         audio::boxDevice, audio::DeviceFormat, audio::DeviceState, audio::ManualDevice, audio::ManualDeviceOptions,
+         audio::boxDevice, audio::AudioContextState, audio::DeviceFormat, audio::DeviceState, audio::ManualDevice, audio::ManualDeviceOptions,
          audio::DeviceError, audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioBuffer,
          audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, audio::ConstantSourceNode,
          audio::ConstantSourceOptions, audio::AudioDestinationNode, audio::BaseAudioContext, audio::GainNode,
@@ -575,6 +575,7 @@ type value Script {
     public int32 openChannels = 0;     // the channels its manual device is opened for, 0 for those asked
     public int32 refuseOpen = 0;       // its open refused: 0 not, 1 NotSupported, 2 InvalidState, 3 OutOfMemory
     public int32 refuseStart = 0;      // its start refused, the same way
+    public int32 refuseLaterStarts = 0;   // every start after the make's refused, the same way
     public bool primeAtOpen = false;   // it runs the callback once at its open, before any start
 
     public ctor make() { }
@@ -593,11 +594,13 @@ type resource ScriptedDevice implements AudioDevice {
     ManualDevice inner;
     Script script;
     UnsafePtr<int64> report;
+    int32 starts = 0;
 
     public unsafe ctor make(ManualDevice inner, Script script, UnsafePtr<int64> report) {
         this.inner = give inner;
         this.script = script;
         this.report = report;
+        this.starts = 0;
     }
 
     public unsafe fn Result<DeviceFormat, DeviceError> open(DeviceRequest request, DeviceRender render, UnsafePtr user) {
@@ -627,13 +630,19 @@ type resource ScriptedDevice implements AudioDevice {
     }
 
     public fn Result<Unit, DeviceError> start() {
+        this.starts = this.starts + 1;
         if (this.script.refuseStart != 0) { return Result::Err(error: deviceErrorOf(code: this.script.refuseStart)); }
+        if (this.script.refuseLaterStarts != 0 && this.starts > 1) {
+            return Result::Err(error: deviceErrorOf(code: this.script.refuseLaterStarts));
+        }
         return this.inner.start();
     }
 
     public fn Result<Unit, DeviceError> stop() { return this.inner.stop(); }
 
     public fn void close() { this.inner.close(); }
+
+    public const fn DeviceState state() { return this.inner.state(); }
 }
 
 // A context made with `options` on a scripted device over a copy of `device`, boxed in the global heap.
@@ -747,6 +756,133 @@ unsafe fn string aChannelTheContextLacks() {
         call = call + 1;
     }
     return "";
+}
+
+// ---- the context's states (decision 57) ----------------------------------------------------------------------------
+
+fn string contextStateNamed(AudioContextState s) {
+    return match (s) {
+        case Running: "Running";
+        case Suspended: "Suspended";
+        case Closed: "Closed";
+    };
+}
+
+// "" when `context`'s state is `want`, or what it was.
+fn string stateIs(ref AudioContext context, AudioContextState want, const ref string moment) {
+    AudioContextState s = context.state();
+    if (s == want) { return ""; }
+    string got = contextStateNamed(s: s);
+    string w = contextStateNamed(s: want);
+    return "${moment}: the context was ${got} where ${w} was due";
+}
+
+// Running from the make; suspend() stops the device at the call, and the next update reports it; resume() starts it.
+unsafe fn string suspendsAndResumes() {
+    Optional<ManualDevice> md = manualOf(rate: 48000, keeps: false, interleaved: true);
+    ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: optionsAt(rate: 0, memory: AudioMemory.global()));
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    string why = stateIs(context: context, want: AudioContextState::Running, moment: "made");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: context.suspend(), what: "the suspend");
+    if (!why.isEmpty()) { return why; }
+    if (device.state() != DeviceState::Stopped) { return "the suspend did not stop the device"; }
+    if (device.render(frames: 128)) { return "a suspended context's device ran its callback"; }
+    why = stateIs(context: context, want: AudioContextState::Running, moment: "suspended, before an update");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    why = stateIs(context: context, want: AudioContextState::Suspended, moment: "suspended, after an update");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: context.suspend(), what: "a second suspend");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: context.resume(), what: "the resume");
+    if (!why.isEmpty()) { return why; }
+    if (device.state() != DeviceState::Running) { return "the resume did not start the device"; }
+    if (!device.render(frames: 128)) { return "a resumed context's device did not run its callback"; }
+    context.update();
+    why = stateIs(context: context, want: AudioContextState::Running, moment: "resumed, after an update");
+    if (!why.isEmpty()) { return why; }
+    float64 t = context.currentTime();
+    float64 want = 128.0 / 48000.0;
+    if (t != want) { return "after a quantum rendered once resumed, the playhead is ${t} s, not ${want}"; }
+    return takes(r: context.resume(), what: "a second resume");
+}
+
+// A stop and a start nobody asked of the context, the device's own, as an interruption or a lost device would be: each
+// shows at the next update.
+unsafe fn string theDevicesOwnChanges() {
+    Optional<ManualDevice> md = manualOf(rate: 48000, keeps: false, interleaved: true);
+    ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: optionsAt(rate: 0, memory: AudioMemory.global()));
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    Result<Unit, DeviceError> stopped = device.stop();
+    context.update();
+    string why = stateIs(context: context, want: AudioContextState::Suspended, moment: "the device stopped by itself");
+    if (!why.isEmpty()) { return why; }
+    Result<Unit, DeviceError> started = device.start();
+    context.update();
+    why = stateIs(context: context, want: AudioContextState::Running, moment: "the device started by itself");
+    if (!why.isEmpty()) { return why; }
+    device.close();
+    context.update();
+    return stateIs(context: context, want: AudioContextState::Closed, moment: "the device closed by itself");
+}
+
+// close() closes the device at the call, the next update reports Closed, and every call after it is InvalidState;
+// updates go on, flushing and reading nothing new.
+unsafe fn string closes() {
+    Optional<ManualDevice> md = manualOf(rate: 48000, keeps: false, interleaved: true);
+    ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: optionsAt(rate: 0, memory: AudioMemory.global()));
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    if (!device.render(frames: 128)) { return "the device did not run"; }
+    string why = takes(r: context.close(), what: "the close");
+    if (!why.isEmpty()) { return why; }
+    if (device.state() != DeviceState::Closed) { return "close() did not close the device"; }
+    context.update();
+    why = stateIs(context: context, want: AudioContextState::Closed, moment: "closed, after an update");
+    if (!why.isEmpty()) { return why; }
+    why = refuses(r: context.suspend(), want: "InvalidState", what: "a suspend after the close");
+    if (!why.isEmpty()) { return why; }
+    why = refuses(r: context.resume(), want: "InvalidState", what: "a resume after the close");
+    if (!why.isEmpty()) { return why; }
+    why = refuses(r: context.close(), want: "InvalidState", what: "a second close");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    float64 t = context.currentTime();
+    float64 want = 128.0 / 48000.0;
+    return t == want ? "" : "after the close the playhead is ${t} s, not the ${want} rendered before it";
+}
+
+// A device that refuses a start after the make's: the resume answers its refusal, and the context stays suspended.
+unsafe fn string aRefusedResume() {
+    Optional<ManualDevice> md = manualOf(rate: 48000, keeps: false, interleaved: true);
+    ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    Script script = Script.make();
+    script.refuseLaterStarts = 2;
+    InlineArray<int64>#(1) report = [0; (1)];
+    Result<AudioContext, AudioError> made = scriptedContext(device: device, script: script, report: addr(of: report[0]),
+                                                            options: optionsAt(rate: 0, memory: AudioMemory.global()));
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    string why = takes(r: context.suspend(), what: "the suspend");
+    if (!why.isEmpty()) { return why; }
+    why = refuses(r: context.resume(), want: "InvalidState", what: "a resume the device refuses");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    return stateIs(context: context, want: AudioContextState::Suspended, moment: "after a refused resume");
 }
 
 // ---- across threads -----------------------------------------------------------------------------------------------
@@ -893,6 +1029,12 @@ unsafe fn void realtimeTests(ref Tally t) {
               why: scriptedRefusals());
     t.verdict(name: "realtime: a device that runs its callback at its open, before the start, hears silence", why: primedAtOpen());
     t.verdict(name: "realtime: a device calling back for a channel the context lacks hears silence there", why: aChannelTheContextLacks());
+    t.verdict(name: "realtime: running from the make, a suspend and a resume stop and start the device at the call, each shown at the next update",
+              why: suspendsAndResumes());
+    t.verdict(name: "realtime: the device's own stop, start and close each show at the next update", why: theDevicesOwnChanges());
+    t.verdict(name: "realtime: a close closes the device at the call, shown at the next update, and every call after it is InvalidState",
+              why: closes());
+    t.verdict(name: "realtime: a resume the device refuses answers its refusal, and the context stays suspended", why: aRefusedResume());
     t.verdict(name: "realtime: memory with no room is OutOfMemory at every budget short of the context, leaving nothing out, and the drop closes the device",
               why: noRoom(converting: false));
     t.verdict(name: "realtime: so too with a converter's parts",

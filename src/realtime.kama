@@ -125,8 +125,8 @@ type resource AudioContext implements BaseAudioContext {
     bool closed = false;                                         // close() was called, so a second is refused
     int64 before = 0;            // the device frames its feed played before the context's first (decision 59)
     float64 added = 0;           // baseLatency, in seconds
-    DeviceTimestamp heard;       // as the device said at the make or the last update
-    DeviceUnderruns missed;
+    DeviceTimestamp heard;       // as the device said at the last update: nothing is heard before one
+    DeviceUnderruns missed;      // as the device said at the make or the last update, so they are known from the make
     int64 latencies = 0;         // the updates since resetLatency() that knew the device's latency, and its sum, least and
     int64 latencySum = 0;        // most across them, in nanoseconds
     int64 latencyLeast = 0;
@@ -149,7 +149,7 @@ type resource AudioContext implements BaseAudioContext {
         this.closed = false;
         this.before = before;
         this.added = added;
-        this.heard = this.device.timestamp();
+        this.heard = DeviceTimestamp.make();
         this.missed = this.device.underruns();
         this.latencies = 0;
         this.latencySum = 0;
@@ -333,11 +333,10 @@ type resource AudioContext implements BaseAudioContext {
     }
 
     // Web Audio 1.1's `resetLatency()`: the playback statistics' latencies are counted from the next update.
+    // The least and the most are taken afresh at the first update after it.
     public fn void resetLatency() {
         this.latencies = 0;
         this.latencySum = 0;
-        this.latencyLeast = 0;
-        this.latencyMost = 0;
     }
 
     // Web Audio's `currentTime`: the frames the snapshot the last update took says were rendered, over the sample rate.

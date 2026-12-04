@@ -584,6 +584,7 @@ type value Script {
     public int32 refuseLaterStarts = 0;   // every start after the make's refused, the same way
     public int32 refuseStop = 0;       // its stop refused, the same way
     public bool primeAtOpen = false;   // it runs the callback once at its open, before any start
+    public bool staleTimestamp = false;   // it answers a timestamp it does not know, its fields left from another
 
     public ctor make() { }
 }
@@ -654,7 +655,14 @@ type resource ScriptedDevice implements AudioDevice {
 
     public const fn DeviceState state() { return this.inner.state(); }
 
-    public fn DeviceTimestamp timestamp() { return this.inner.timestamp(); }
+    public fn DeviceTimestamp timestamp() {
+        if (!this.script.staleTimestamp) { return this.inner.timestamp(); }
+        DeviceTimestamp stale = DeviceTimestamp.make();
+        stale.frame = 500;
+        stale.nanos = 7000000;
+        stale.latency = 3000000;
+        return stale;
+    }
 
     public fn DeviceUnderruns underruns() { return this.inner.underruns(); }
 }
@@ -1194,8 +1202,24 @@ unsafe fn string heldAtPeriod(int64 period, int64 want) {
 // baseLatency is the most the context holds rendered ahead of its device at a callback's end: at its rate, the rest of
 // a quantum a period leaves, 128 less the period's greatest common divisor with 128.
 unsafe fn string baseLatencyAtThePeriod() {
-    return heldAtPeriod(period: 128, want: 0) + heldAtPeriod(period: 512, want: 0) + heldAtPeriod(period: 64, want: 64)
-         + heldAtPeriod(period: 441, want: 127) + heldAtPeriod(period: 96, want: 96) + heldAtPeriod(period: 1, want: 127);
+    string why = heldAtPeriod(period: 128, want: 0) + heldAtPeriod(period: 512, want: 0) + heldAtPeriod(period: 64, want: 64)
+               + heldAtPeriod(period: 441, want: 127) + heldAtPeriod(period: 96, want: 96) + heldAtPeriod(period: 1, want: 127);
+    if (!why.isEmpty()) { return why; }
+    // A device that gives no period may ask for any count, so the most is the rest of a quantum a frame leaves.
+    Optional<ManualDevice> md = manualOf(rate: 48000, keeps: false, interleaved: true);
+    ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    Script script = Script.make();
+    script.answerPeriod = -1;
+    InlineArray<int64>#(1) report = [0; (1)];
+    Result<AudioContext, AudioError> made = scriptedContext(device: device, script: script, report: addr(of: report[0]),
+                                                            options: optionsAt(rate: 0, memory: AudioMemory.global()));
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    float64 added = context.baseLatency();
+    float64 want = 127.0 / 48000.0;
+    return added == want ? "" : "on a device giving no period, baseLatency is ${added} s, not 127 frames' ${want}";
 }
 
 // With a converter, it is the converter's reach, span + 1 frames, and a quantum, less an output frame: so a 44.1 kHz
@@ -1244,44 +1268,70 @@ fn string statsAre(ref AudioContext context, int64 events, float64 underrun, flo
     return "${moment}, the statistics are ${s.underrunEvents} underruns of ${s.underrunDuration} s in ${s.totalDuration} s, latency ${s.minimumLatency} to ${s.maximumLatency} s averaging ${s.averageLatency}; not ${events} of ${underrun} in ${total}, ${least} to ${most} averaging ${average}";
 }
 
-// playbackStats() are the device's underruns as an update read them, their duration and all it played at its rate, and
-// its latency's least, average and most across the updates since resetLatency() that knew it.
+// playbackStats() are the device's underruns as the make or an update read them, their duration and all it played at
+// its own rate, 44.1 kHz under a 48 kHz context; and its latency's least, average and most across the updates since
+// resetLatency() that knew it.
 unsafe fn string playbackStatsFromTheDevice() {
-    Optional<ManualDevice> md = manualOf(rate: 48000, keeps: false, interleaved: true);
+    Optional<ManualDevice> md = manualOf(rate: 44100, keeps: true, interleaved: true);
     ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
-    Result<AudioContext, AudioError> made = contextOn(device: device, options: optionsAt(rate: 0, memory: AudioMemory.global()));
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: optionsAt(rate: 48000, memory: AudioMemory.global()));
     AudioContext context = match (give made) {
         case Ok(value: c): give c;
         case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
     };
-    context.update();
     string why = statsAre(context: context, events: 0, underrun: 0, total: 0, average: 0, least: 0, most: 0, moment: "made");
     if (!why.isEmpty()) { return why; }
+    context.update();
     if (!device.render(frames: 128) || !device.render(frames: 128) || !device.render(frames: 128)) { return "the device did not run"; }
     if (!device.misses(frames: 64)) { return "the device took no miss"; }
     why = statsAre(context: context, events: 0, underrun: 0, total: 0, average: 0, least: 0, most: 0, moment: "before an update");
     if (!why.isEmpty()) { return why; }
     context.update();
-    why = statsAre(context: context, events: 1, underrun: 64.0 / 48000.0, total: 448.0 / 48000.0, average: 0, least: 0, most: 0,
+    why = statsAre(context: context, events: 1, underrun: 64.0 / 44100.0, total: 448.0 / 44100.0, average: 0, least: 0, most: 0,
                    moment: "a miss of 64 frames in 448");
     if (!why.isEmpty()) { return why; }
-    device.hears(frame: 0, at: 1000000, latency: 8000000);
+    device.hears(frame: 0, at: 1000000, latency: 9000000);
     context.update();
-    device.hears(frame: 128, at: 3000000, latency: 10000000);
+    device.hears(frame: 128, at: 3000000, latency: 8000000);
     context.update();
-    device.hears(frame: 256, at: 6000000, latency: 9000000);
+    device.hears(frame: 256, at: 6000000, latency: 10000000);
     context.update();
-    why = statsAre(context: context, events: 1, underrun: 64.0 / 48000.0, total: 448.0 / 48000.0, average: 0.009, least: 0.008,
-                   most: 0.010, moment: "latencies of 8, 10 and 9 ms");
+    why = statsAre(context: context, events: 1, underrun: 64.0 / 44100.0, total: 448.0 / 44100.0, average: 0.009, least: 0.008,
+                   most: 0.010, moment: "latencies of 9, 8 and 10 ms");
     if (!why.isEmpty()) { return why; }
     context.resetLatency();
-    why = statsAre(context: context, events: 1, underrun: 64.0 / 48000.0, total: 448.0 / 48000.0, average: 0, least: 0, most: 0,
+    why = statsAre(context: context, events: 1, underrun: 64.0 / 44100.0, total: 448.0 / 44100.0, average: 0, least: 0, most: 0,
                    moment: "reset, before an update");
     if (!why.isEmpty()) { return why; }
     device.hears(frame: 300, at: 7000000, latency: 7000000);
     context.update();
-    return statsAre(context: context, events: 1, underrun: 64.0 / 48000.0, total: 448.0 / 48000.0, average: 0.007, least: 0.007,
+    return statsAre(context: context, events: 1, underrun: 64.0 / 44100.0, total: 448.0 / 44100.0, average: 0.007, least: 0.007,
                     most: 0.007, moment: "reset, then a latency of 7 ms");
+}
+
+// A timestamp the device says it does not know is none, whatever its fields hold: no frame heard, no latency, and no
+// latency counted in the playback statistics.
+unsafe fn string anUnknownTimestampIsNone() {
+    Optional<ManualDevice> md = manualOf(rate: 48000, keeps: false, interleaved: true);
+    ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    Script script = Script.make();
+    script.staleTimestamp = true;
+    InlineArray<int64>#(1) report = [0; (1)];
+    Result<AudioContext, AudioError> made = scriptedContext(device: device, script: script, report: addr(of: report[0]),
+                                                            options: optionsAt(rate: 0, memory: AudioMemory.global()));
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    if (!device.render(frames: 1024)) { return "the device did not run"; }
+    context.update();
+    context.update();
+    string why = timestampIs(context: context, contextTime: 0, performanceTime: 0, moment: "a stale timestamp not known");
+    if (!why.isEmpty()) { return why; }
+    float64 l = context.outputLatency();
+    if (l != 0) { return "a latency the device does not know is ${l} s"; }
+    return statsAre(context: context, events: 0, underrun: 0, total: 1024.0 / 48000.0, average: 0, least: 0, most: 0,
+                    moment: "a stale latency not known");
 }
 
 // A device that cannot count what it misses gives the context no playback statistics, its latency known or not.
@@ -1366,4 +1416,5 @@ unsafe fn void realtimeTests(ref Tally t) {
     t.verdict(name: "realtime: playbackStats are the device's underruns at an update, and its latency across the updates since resetLatency",
               why: playbackStatsFromTheDevice());
     t.verdict(name: "realtime: a device that cannot count what it misses gives no playback statistics", why: noStatsWhereTheDeviceCannotCount());
+    t.verdict(name: "realtime: a timestamp the device does not know is none, whatever its fields hold", why: anUnknownTimestampIsNone());
 }

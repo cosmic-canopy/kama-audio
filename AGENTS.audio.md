@@ -28,7 +28,7 @@ It is the audio half of kyoten's rule that each engine module is built on a gene
 command protocol's timing (32 and 33), its slots (34 and 35), the program's memory (36), the offline render (37),
 where a node's samples live (38), the first source (39), `AudioParam`'s timeline (40 to 43), a buffer's samples
 (44 and 45), the buffer player's reader and the loop seam's test (46 and 47), how a buffer is written (48), the loop's
-edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53), its rate (54), how its snapshot crosses (55), how it holds its device (56) and how its state is learned (57),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
+edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53), its rate (54), how its snapshot crosses (55), how it holds its device (56), how its state is learned (57), its output timestamp's form (58) and how a device's timestamp and underruns are learned (59),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
 This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
@@ -2310,6 +2310,60 @@ Those questions stay in kyoten's `audio.md`.
       a device lost, which Web Audio reports through `state` and `statechange`.
     - **Why:** a change nobody asked for needs a polled state anyway, so a request per call would be a second way to
       learn the same thing; and the program already polls once a frame (decision 10).
+58. **Decided on 2026-12-04: a real-time context's output timestamp and latencies are Web Audio's** (AUD-29, the
+    real-time context; decisions 3, 9 and 15). A game schedules a sound against its own frames, such as a footstep when
+    the foot lands at frame time T. But a frame is heard 9 to 20 ms after it is rendered: 8.7 ms on CoreAudio at 128
+    frames, and 17 ms in Chrome at `interactive`. The audio clock also drifts from the program's, by −6.1 ppm in Chrome
+    over 20 s. So a sound scheduled at the context's "now" lands late, and later still as the clocks part, unless the
+    context says which of its frames is heard at which moment on the program's clock. The owner was offered two forms:
+    (A) Web Audio's, `getOutputTimestamp()`'s `contextTime` in seconds and `performanceTime` in milliseconds, with
+    `outputLatency` and `baseLatency`; or (B) integers, the context's frame heard and the `std::time` instant it is
+    heard at. The owner took (A), the recommendation: "Web Audio's form (Recommended)".
+    - **`getOutputTimestamp()` answers an `AudioTimestamp`** with two fields:
+      - `contextTime`: the frame being heard, on the context's own clock, in `currentTime`'s seconds;
+      - `performanceTime`: when that frame is heard, in milliseconds on kama's monotonic clock (`std::time`'s
+        `monotonicNow`). That clock is `performance.now()` on the web and the OS's monotonic clock natively, and it is
+        the clock kyoten's `Platform.now()` reads.
+
+      Both are 0 until a frame of the context has been heard, Web Audio's rule.
+    - **`outputLatency()` and `baseLatency()` answer seconds:**
+      - `outputLatency()` is the device's latency, from a callback to its first frame heard;
+      - `baseLatency()` is the latency the context adds between a render and the device.
+    - **Why:**
+      - These are decision 3's names and units.
+      - On the web, the browser's own answer passes straight through. It was measured to a 1.4 µs residual in Chrome
+        and 1.4 ms in Firefox (RESEARCH.md § 7.2).
+      - A float64 count of milliseconds spaces its values under a nanosecond apart until the clock reads 2^33 ms,
+        99 days, so it carries the monotonic clock's nanoseconds.
+59. **Decided on 2026-12-04: a device's timestamp and underruns are polled from it at `update()`** (AUD-29, the
+    real-time context; decisions 9, 15, 17, 53 and 57). Only the device knows when a frame is heard, and it learns that
+    on different threads:
+    - natively, CoreAudio hands each render callback an `AudioTimeStamp` whose `mHostTime` is when its first frame
+      plays, but miniaudio 0.11.25 discards it (`(void)pTimeStamp` in `ma_on_output__coreaudio`);
+    - on the web, the AudioWorklet's scope has no clock at all (it has no `performance.now()`, as P4 found). Only the
+      page's `AudioContext.getOutputTimestamp()` and Chrome's `playbackStats` know.
+
+    The owner was offered two paths: (A) the device's timestamp and underrun counts polled from it at `update()`, as
+    its state is; or (B) both handed to the render callback and carried in the snapshot. The owner took (A), the
+    recommendation: "Polled from the device (Recommended)".
+    - **`AudioDevice` answers two calls:**
+      - `timestamp()`: a frame of its own heard at a moment on kama's monotonic clock, in nanoseconds, with its output
+        latency;
+      - `underruns()`: the events and frames it missed, or unknown where it cannot count them (Firefox has no
+        `playbackStats`).
+
+      The context reads both at each `update()`, after `state()`.
+    - **Each device answers from where it learns:**
+      - the web's device reads the page's `getOutputTimestamp()` and `playbackStats`;
+      - a native device records each callback's pair behind a latest-value crossing of its own;
+      - a test's `ManualDevice` is told.
+    - **The context maps the device's frame to its own** from what its audio side says it served, carried in the
+      snapshot: the device frame its first frame went out at, and the two rates. The converter's positions are exact
+      (`RateConverter`), so the map is linear and never drifts.
+    - **Why:**
+      - It is one path on every leg. Handed to the callback, the web's device would answer unknown, since its worklet
+        has no clock, and would poll anyway: two ways to learn one thing.
+      - It is decision 57's shape, so the program learns the device's time where it learns its state.
 
 ## Where the truth is
 

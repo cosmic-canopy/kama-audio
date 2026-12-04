@@ -1002,7 +1002,7 @@ This repository's documents, each to one purpose:
           (polled from the device), asked at the start (§ Built above, SPEC.md § The output timestamp and the playback
           statistics). The device says when its frames are heard, and the context maps them at the make. Nothing new
           crosses in the snapshot;
-       5. **`MiniaudioDevice`** (decision 17), vendored through the C seam, the null device in the gate: the next step.
+       5. **`MiniaudioDevice`** (decision 17), vendored through the C seam: the next step.
           **Laid out from the code and measured at the end of 2026-12-04, for the session that builds it:**
           - **What miniaudio gives, and what it does not** (0.11.25, read; 0.11.26, 2026-10-31, the latest, the same
             here):
@@ -1011,7 +1011,8 @@ This repository's documents, each to one purpose:
               stride of 1;
             - its state, an atomic `ma_device_get_state(const ma_device*)` answers from any thread, and a notification
               callback: `started`, `stopped`, `rerouted`, `interruption_began` and `_ended`, `unlocked`. So `state()`
-              stays `const` (an extern over a read-only pointer), and a stop nobody asked for shows as decision 57 says;
+              stays `const`: an `unsafe const fn` calling an extern over a read-only pointer implements the contract's
+              `const fn` (checked on the pin). A stop nobody asked for then shows as decision 57 says;
             - **no output time and no latency:** it discards CoreAudio's `AudioTimeStamp` (`(void)pTimeStamp` in
               `ma_on_output__coreaudio`) and reads none of CoreAudio's latency properties;
             - **no underrun count;**

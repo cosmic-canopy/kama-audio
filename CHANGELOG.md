@@ -5,6 +5,14 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- `AudioContext` and `AudioContextOptions`, the real-time context, natively first (decisions 53 to 56): made on a
+  device boxed in the program's memory by `boxDevice(memory:, device:)`, which it opens at its channels, a quantum's
+  period and the rate asked or the device's own, and starts. Its audio side renders on the device's thread, serving a
+  callback of any count from the last quantum's rest, and through `audio::dsp::RateConverter` when the device keeps
+  another rate; `update()` flushes, reads the way back and takes the snapshot the audio side publishes each quantum,
+  whose playhead is `currentTime()`. Its drop closes the device (2026-12-04).
+- A parameter's `value()` reads the snapshot the last update took, on either context, so a node row costs 48 bytes
+  more, three copies of its row, and an `OfflineAudioContext` draws thirty-seven parts (2026-12-04).
 - An `OfflineAudioContext` draws thirty-five parts: its output and suspends are now the offline render's own, drawn
   after the context's state with the block that holds them, so dropping the context and its `RenderRequest` gives them
   back while a node still holds the state, and a real-time context's state will draw none. The audio side, the engine

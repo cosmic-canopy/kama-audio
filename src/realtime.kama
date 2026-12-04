@@ -1,0 +1,189 @@
+// audio::AudioContext and audio::AudioContextOptions, Web Audio's real-time context (decisions 10, 15, 16, 53 to 56),
+// natively first.
+//
+// - **It is handed its device** (decision 53), any implementation of `AudioDevice`, boxed in the program's memory
+//   (decision 56, `boxDevice`): miniaudio's natively, the Wasm Audio Worklet's on the web, and a manual device whose
+//   callback a test drives. One `AudioContext` type serves them all; its device's `open`, `start`, `stop` and `close` go
+//   through the contract's table, and the render through the callback's pointer either way.
+// - **Its make opens the device and starts it,** running from the make, as a context allowed to start is (decision 16).
+//   The device is opened with the context's `Feed`, made first, since a callback is fixed at the open and the rate the
+//   device gives is known only then; the state is drawn at that rate, or at the one asked, and the feed filled in, before
+//   the device starts.
+// - **The context runs at the device's rate unless the program asks for one** (decision 54); when the device gives
+//   another, the package's band-limited rung converts, `audio::dsp::RateConverter`, made once the open answers.
+// - **Its `update()` is the program's once a frame** (decisions 9 and 10): the flush, then the way back read, then the
+//   freshest snapshot taken, its playhead the context's `currentTime()`. The program side never reads the engine,
+//   which runs on the device's thread.
+// - **Its drop closes the device first,** so no callback runs while what the feed names goes.
+
+import { audio::graph::ContextState, audio::graph::ContextKey, audio::graph::Feed, audio::graph::renderFeed,
+         audio::graph::Snapshot, audio::graph::stateFrom, audio::graph::MOST_CHANNELS, audio::graph::QUANTUM,
+         audio::dsp::RateConverter, audio::dsp::RateError, AudioMemory, AudioError, BaseAudioContext, AudioDestinationNode, AudioDevice,
+         DeviceRequest, DeviceFormat, DeviceRender, DeviceError, std::memory::Shared, std::memory::Owned };
+
+export { AudioContext, AudioContextOptions };
+
+comptime float32 LOWEST = 3000;      // Web Audio's range for a sample rate, in Hz
+comptime float32 HIGHEST = 768000;
+
+// Web Audio's `AudioContextOptions`, with the package's declared capacities and the program's memory (decision 6).
+type value AudioContextOptions {
+    public int32 numberOfChannels = 2;       // the destination's channels, and the device's asked for
+    public float32 sampleRate = 0;           // in Hz, whole natively; 0 for the device's own (decision 54)
+    public isize nodeCapacity = 1024;        // the nodes a program can hold at once (decision 34)
+    public isize ringCapacity = 1024;        // the commands that can cross to the audio side at once (decision 7)
+    public isize backlogCapacity = 4096;     // the commands that can wait for a flush (decisions 8 and 33)
+    public isize connectionCapacity = 4096;  // the connections between its nodes at once (decision 6)
+    public int32 channelCapacity = 2;        // the most channels a node carries, or numberOfChannels when more (decision 38)
+    public isize eventCapacity = 4096;       // the automation events every parameter holds at once (decision 40)
+    public isize bufferCapacity = 1024;      // the buffers its sources play and the curves its parameters hold (decisions 44 and 51)
+    public AudioMemory memory = AudioMemory.global();
+
+    public ctor make() { }
+}
+
+fn AudioError fromDevice(DeviceError e) {
+    return match (e) {
+        case NotSupported: AudioError::NotSupported;
+        case InvalidState: AudioError::InvalidState;
+        case OutOfMemory: AudioError::OutOfMemory;
+    };
+}
+
+type resource AudioContext implements BaseAudioContext {
+    Shared<ContextState, AudioMemory> state;
+    Owned<AudioDevice, AudioMemory> device;
+    Owned<Feed, AudioMemory> feed;                          // what the device's callback is handed
+    Optional<Owned<RateConverter, AudioMemory>> converter;  // when the device's rate is not the context's
+    DeviceFormat format;
+    int32 channels = 2;
+
+    friend audiotests::realtimeRowsHeldIn[rowsHeld];
+    friend audiotests::realtimeAudioHeldIn[audioHeld];
+    friend audiotests::realtimeFormatIn[deviceFormat];
+
+    private ctor adopt(Shared<ContextState, AudioMemory> state, Owned<AudioDevice, AudioMemory> device,
+                       Owned<Feed, AudioMemory> feed, Optional<Owned<RateConverter, AudioMemory>> converter,
+                       DeviceFormat format, int32 channels) {
+        this.state = give state;
+        this.device = give device;
+        this.feed = give feed;
+        this.converter = give converter;
+        this.format = format;
+        this.channels = channels;
+    }
+
+    // A context of `options.numberOfChannels` channels on `device`, its state drawn from `options.memory`, running from
+    // the make. `NotSupported` for an option outside Web Audio's ranges, a native rate that is not whole, or a device that
+    // cannot play what is asked or gives other channels; `OutOfMemory` when the memory has no room, with nothing left
+    // drawn; the device's own refusals as theirs. A refused make closes the device, and drops it.
+    public unsafe ctor Result<AudioContext, AudioError> make(AudioContextOptions options, Owned<AudioDevice, AudioMemory> device) {
+        float32 asked = options.sampleRate;
+        bool rateOk = asked == 0 || (asked >= LOWEST && asked <= HIGHEST && cast<float32>(cast<int64>(asked)) == asked);
+        if (!rateOk || options.numberOfChannels < 1 || options.numberOfChannels > MOST_CHANNELS || options.nodeCapacity < 1
+            || options.ringCapacity < 1 || options.backlogCapacity < 1 || options.connectionCapacity < 1
+            || options.channelCapacity < 1 || options.channelCapacity > MOST_CHANNELS || options.eventCapacity < 1
+            || options.bufferCapacity < 1) {
+            return Result::Err(error: AudioError::NotSupported);
+        }
+        Optional<Owned<Feed, AudioMemory>> fed = try new(allocator: options.memory) Feed.make();
+        Owned<Feed, AudioMemory> feed = match (give fed) {
+            case Some(value: f): give f;
+            case None: { return Result::Err(error: AudioError::OutOfMemory); }
+        };
+        DeviceRequest request = DeviceRequest.make(channels: options.numberOfChannels);
+        request.sampleRate = cast<int64>(asked);
+        request.period = QUANTUM;
+        // A callback is bound to a typed local before it crosses a contract's member (KAMA_GAPS.md KAUD-12).
+        DeviceRender render = renderFeed;
+        Result<DeviceFormat, DeviceError> opened = device.open(request: request, render: render,
+                                                               user: cast<UnsafePtr>(feed.where()));
+        DeviceFormat format = match (opened) {
+            case Ok(value: f): f;
+            case Err(error: e): { device.close(); return Result::Err(error: fromDevice(e: e)); }
+        };
+        if (format.channels != options.numberOfChannels) {
+            device.close();
+            return Result::Err(error: AudioError::NotSupported);
+        }
+        float32 rate = asked == 0 ? cast<float32>(format.sampleRate) : asked;
+        Result<Shared<ContextState, AudioMemory>, AudioError> drawn =
+            stateFrom(memory: options.memory, nodeCapacity: options.nodeCapacity, ringCapacity: options.ringCapacity,
+                      backlogCapacity: options.backlogCapacity, connectionCapacity: options.connectionCapacity,
+                      channels: options.numberOfChannels, channelCapacity: options.channelCapacity,
+                      eventCapacity: options.eventCapacity, bufferCapacity: options.bufferCapacity, sampleRate: rate);
+        Shared<ContextState, AudioMemory> state = match (give drawn) {
+            case Ok(value: s): give s;
+            case Err(error: e): { device.close(); return Result::Err(error: e); }
+        };
+        // The converter, when the device gave another rate: moved into a block of the program's memory, which the feed
+        // names and the context's box drops.
+        Optional<Owned<RateConverter, AudioMemory>> converter = Optional::None;
+        UnsafePtr<RateConverter> converting = null;
+        int64 contextRate = cast<int64>(rate);
+        if (format.sampleRate != contextRate) {
+            Result<RateConverter, RateError> made =
+                RateConverter.make(memory: options.memory, channels: options.numberOfChannels, inRate: contextRate,
+                                   outRate: format.sampleRate, block: QUANTUM, most: format.period);
+            RateConverter rc = match (give made) {
+                case Ok(value: c): give c;
+                case Err(error: e): {
+                    device.close();
+                    return Result::Err(error: e == RateError::OutOfMemory ? AudioError::OutOfMemory : AudioError::NotSupported);
+                }
+            };
+            Optional<UnsafePtr> block = options.memory.allocate(bytes: sizeof(RateConverter), align: alignof(RateConverter));
+            UnsafePtr raw = match (block) {
+                case Some(value: r): r;
+                case None: { device.close(); return Result::Err(error: AudioError::OutOfMemory); }
+            };
+            converting = cast<UnsafePtr<RateConverter>>(raw);
+            converting[0] = give rc;
+            Owned<RateConverter, AudioMemory> boxed = Owned::<RateConverter, AudioMemory>.adoptIn(raw: converting,
+                                                                                                allocator: options.memory);
+            converter = Optional::Some(value: give boxed);
+        }
+        feed.place(audio: state.audioSide(), converter: converting, most: format.period);
+        Result<Unit, DeviceError> started = device.start();
+        match (started) {
+            case Ok(value: u): { }
+            case Err(error: e): { device.close(); return Result::Err(error: fromDevice(e: e)); }
+        };
+        return Result::Ok(value: AudioContext.adopt(state: give state, device: give device, feed: give feed,
+                                                     converter: give converter, format: format,
+                                                     channels: options.numberOfChannels));
+    }
+
+    public const fn float32 sampleRate() { return this.state.sampleRate(); }
+
+    public const fn int32 numberOfChannels() { return this.channels; }
+
+    // The program's call once a frame (decisions 9 and 10): the calls made since the last one flushed to the audio side,
+    // then the way back read, then the freshest snapshot taken.
+    public fn void update() {
+        isize sent = this.state.flush();
+        this.state.settleAtSnapshot();
+    }
+
+    // Web Audio's `currentTime`: the frames the snapshot the last update took says were rendered, over the sample rate.
+    public const fn float64 currentTime() { return this.state.currentTime(); }
+
+    // Web Audio's `destination`: the node whose input the context renders, made with the context.
+    public fn AudioDestinationNode destination() { return AudioDestinationNode.of(state: copy this.state); }
+
+    public fn Shared<ContextState, AudioMemory> stateFor(ContextKey key) { return copy this.state; }
+
+    // ---- the tests' seams ----
+
+    private const fn isize rowsHeld() { return this.state.rowsHeld(); }
+
+    // The program's nodes the audio side held, as the snapshot the last update took says.
+    private const fn int64 audioHeld() {
+        Snapshot taken = this.state.lastSnapshot();
+        return taken.held;
+    }
+
+    private const fn DeviceFormat deviceFormat() { return this.format; }
+
+    ~AudioContext() { this.device.close(); }
+}

@@ -1,29 +1,44 @@
-// audio::graph::AudioSide, a context's audio side as one resource (decisions 5, 9, 10, 53 and 55): the engine, the command
-// ring it drains and the way back it reports on. A real-time context's device reaches it through one pointer, its
-// callback's user pointer, on the device's thread; an offline render runs it on the program's thread.
+// audio::graph::AudioSide, a context's audio side as one resource (decisions 5, 9, 10, 11, 15, 53 to 55): the engine, the
+// command ring it drains, the way back it reports on, and the snapshot it publishes. A real-time context's device
+// reaches it through one pointer, its `Feed`, on the device's thread; an offline render runs it on the program's thread.
 //
-// - **The program side never reaches the engine.** It holds the rings' near ends through this resource's calls:
-//   staging commands and publishing them, and reading the reports. Every other read of the audio side's state is the
-//   offline render's, which runs the audio side on its own thread, or the tests' seams into one.
-// - **A quantum is the engine's:** it drains the command ring, renders, and stages its reports, and then the reports are
-//   published on the way back with one store.
+// - **The program side never reaches the engine.** It holds the rings' near ends through this resource's calls,
+//   staging commands and publishing them and reading the reports, and the snapshot's reading side. Every other read of
+//   the audio side's state is the offline render's, which runs the audio side on its own thread, or the tests' seams
+//   into one.
+// - **A quantum is the engine's,** draining the command ring, rendering and staging its reports; then the snapshot is
+//   staged and published, and only then the reports (decision 55): so a row the way back has freed is never read from a
+//   snapshot older than its freeing, as `update()` reads the way back before it takes the snapshot.
+// - **When the device's rate is the context's, the FIFO in front of the device needs no memory of its own** (decisions
+//   11 and 15): a callback renders the quanta it needs on the device's thread, and the frames one callback leaves are
+//   the rest of the last quantum's destination block, which the next callback reads from an offset, under one quantum.
+// - **When the rates differ, the converter is the FIFO** (decision 54): each quantum's block is pushed into it, and it
+//   is pulled in pieces of at most the device's period, so a callback of any length is served.
+// - **So a callback never waits for a quantum:** it renders the one it needs. A callback that runs late is the device's
+//   underrun, which the device counts.
 
-import { audio::AudioMemory, audio::rt::Ring, audio::rt::Backlog, Command, Engine, Event };
+import { audio::AudioMemory, audio::rt::Ring, audio::rt::Backlog, audio::rt::TripleBuffer, audio::dsp::RateConverter,
+         Command, Engine, Event, Snapshot, SnapshotRow, QUANTUM };
 
-export { AudioSide };
+export { AudioSide, Feed, renderFeed };
 
 type resource AudioSide {
     Engine engine;
     Ring<Command, AudioMemory> commands;   // the program side stages and publishes; the audio side pops
     Ring<Event, AudioMemory> events;       // the audio side stages and publishes; the program side pops
+    TripleBuffer<Snapshot, SnapshotRow, AudioMemory> snapshots;   // the audio side publishes; the program side takes
+    int64 served = 128;                    // the audio side's: the last quantum's frames a device has been handed
 
-    public ctor make(Engine engine, Ring<Command, AudioMemory> commands, Ring<Event, AudioMemory> events) {
+    public ctor make(Engine engine, Ring<Command, AudioMemory> commands, Ring<Event, AudioMemory> events,
+                     TripleBuffer<Snapshot, SnapshotRow, AudioMemory> snapshots) {
         this.engine = give engine;
         this.commands = give commands;
         this.events = give events;
+        this.snapshots = give snapshots;
+        this.served = QUANTUM;
     }
 
-    // ---- the program side's ends of the rings ----
+    // ---- the program side's ends of the rings and the snapshot ----
 
     // Stages what `backlog` holds that the command ring has room for, in order: answers how many.
     public fn isize stageFrom(ref Backlog<Command, AudioMemory> backlog) { return backlog.stageInto(ring: this.commands); }
@@ -40,14 +55,63 @@ type resource AudioSide {
     // The next report on the way back, or none.
     public fn Optional<Event> nextEvent() { return this.events.pop(); }
 
+    // Takes the freshest snapshot published since the last take, answering whether there was one; every read of it
+    // until the next take is of the one taken.
+    public fn bool takeSnapshot() { return this.snapshots.take(); }
+
+    // The snapshot taken: the playhead and the counts. Before any, the frames rendered are 0.
+    public const fn Snapshot snapshot() { return this.snapshots.header(); }
+
+    // The snapshot's row of `slot`, or none past the slots.
+    public const fn Optional<SnapshotRow> rowAt(int64 slot) { return this.snapshots.row(index: slot); }
+
     // The next command the audio side would take from the ring: the tests' seam, never the program side's.
     public fn Optional<Command> nextCommand() { return this.commands.pop(); }
 
     // ---- the audio side ----
 
-    // One render quantum: every command published before it applied, the render, and the reports published on the way
-    // back. Answers how many commands it applied.
-    @noheap public fn isize quantum() { return this.engine.renderQuantum(commands: this.commands, events: this.events); }
+    // One render quantum: every command published before it applied, the render, its snapshot published, then its
+    // reports published on the way back. Answers how many commands it applied.
+    @noheap public fn isize quantum() {
+        isize applied = this.engine.renderQuantum(commands: this.commands, events: this.events);
+        this.engine.stageSnapshot(into: this.snapshots);
+        this.snapshots.publish();
+        this.events.publish();
+        return applied;
+    }
+
+    // A device's callback at the context's own rate: `frames` frames of `channels` channels at `output`, channel c's
+    // frame f at `output[f * frameStride + c * channelStride]`. The rest of the last quantum first, then each quantum it
+    // needs rendered here; a channel the context does not have is silence.
+    @noheap public unsafe fn void fill(UnsafePtr<float32> output, int32 channels, int64 frameStride, int64 channelStride,
+                                       int64 frames) {
+        int32 have = this.engine.channels();
+        int64 done = 0;
+        while (done < frames) {
+            if (this.served >= QUANTUM) {
+                isize applied = this.quantum();
+                this.served = 0;
+            }
+            int64 n = QUANTUM - this.served < frames - done ? QUANTUM - this.served : frames - done;
+            UnsafeConstPtr<float32> block = this.engine.outputBlock();
+            int32 c = 0;
+            while (c < channels) {
+                int64 f = 0;
+                while (f < n) {
+                    float32 v = 0;
+                    if (c < have) { v = block[cast<isize>(cast<int64>(c) * QUANTUM + this.served + f)]; }
+                    output[cast<isize>((done + f) * frameStride + cast<int64>(c) * channelStride)] = v;
+                    f = f + 1;
+                }
+                c = c + 1;
+            }
+            this.served = this.served + n;
+            done = done + n;
+        }
+    }
+
+    // The destination's block of the last quantum, `channels()` channels of QUANTUM frames: what the converter is fed.
+    @noheap public unsafe fn UnsafeConstPtr<float32> outputBlock() { return this.engine.outputBlock(); }
 
     // ---- read on the thread that runs it: an offline render's, and the tests' seams ----
 
@@ -70,7 +134,76 @@ type resource AudioSide {
 
     public const fn isize buffers() { return this.engine.buffers(); }
 
-    public const fn float32 snapshotOf(int64 id, int32 index) { return this.engine.snapshotOf(id: id, index: index); }
+    // Where it is, for a device's `Feed`: it lives in the context's state, one block that never moves.
+    public unsafe fn UnsafePtr<AudioSide> where() { return addr(of: this); }
+}
 
-    public const fn int64 snapshotAtOf(int64 id, int32 index) { return this.engine.snapshotAtOf(id: id, index: index); }
+// What a real-time context's device callback is handed (decisions 15, 53 and 54): the audio side, reached through one
+// pointer into the context's state, and, when the device's rate is not the context's, the converter in front of it and
+// the most frames a pull makes, the device's period. A device's callback is fixed at its open, before the context knows
+// the rate the device gave, so the feed is made first and filled in before the device starts; until then it plays
+// silence. The context owns what its pointers name, and closes the device before either goes.
+type resource Feed {
+    UnsafePtr<AudioSide> audio = null;
+    UnsafePtr<RateConverter> converter = null;
+    int64 most = 0;
+
+    public unsafe ctor make() {
+        this.audio = null;
+        this.converter = null;
+        this.most = 0;
+    }
+
+    // Feeds the device from `audio`, through `converter` when it is not null, pulled at most `most` frames at a time.
+    public unsafe fn void place(UnsafePtr<AudioSide> audio, UnsafePtr<RateConverter> converter, int64 most) {
+        this.audio = audio;
+        this.converter = converter;
+        this.most = most;
+    }
+
+    // Where it is, for the device's user pointer: in a block of its own, which never moves.
+    public unsafe fn UnsafePtr<Feed> where() { return addr(of: this); }
+
+    // The device's callback, as `AudioSide.fill` writes it.
+    @noheap public unsafe fn void render(UnsafePtr<float32> output, int32 channels, int64 frameStride, int64 channelStride,
+                                         int64 frames) {
+        if (this.audio == null) {
+            int64 j = 0;
+            while (j < frames) {
+                int32 c = 0;
+                while (c < channels) {
+                    output[cast<isize>(j * frameStride + cast<int64>(c) * channelStride)] = 0;
+                    c = c + 1;
+                }
+                j = j + 1;
+            }
+            return;
+        }
+        if (this.converter == null) {
+            this.audio[0].fill(output: output, channels: channels, frameStride: frameStride, channelStride: channelStride,
+                               frames: frames);
+            return;
+        }
+        int64 done = 0;
+        while (done < frames) {
+            int64 n = frames - done < this.most ? frames - done : this.most;
+            // Each quantum it needs is rendered and pushed; the converter's room always takes one while it is not ready,
+            // and a converter that had none would pull silence rather than spin.
+            while (!this.converter[0].ready(frames: n) && this.converter[0].room() >= QUANTUM) {
+                isize applied = this.audio[0].quantum();
+                this.converter[0].push(input: this.audio[0].outputBlock(), at: 0, channelStride: QUANTUM, frames: QUANTUM);
+            }
+            this.converter[0].pull(output: output, at: done, frameStride: frameStride, channelStride: channelStride,
+                                   frames: n);
+            done = done + n;
+        }
+    }
+}
+
+// The callback a real-time context opens its device with: its user pointer is the context's `Feed`.
+@noheap unsafe fn void renderFeed(UnsafePtr user, UnsafePtr<float32> output, int32 channels, int64 frameStride,
+                                  int64 channelStride, int64 frames) {
+    UnsafePtr<Feed> feed = cast<UnsafePtr<Feed>>(user);
+    feed[0].render(output: output, channels: channels, frameStride: frameStride, channelStride: channelStride,
+                   frames: frames);
 }

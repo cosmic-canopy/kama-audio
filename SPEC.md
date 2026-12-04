@@ -24,12 +24,12 @@ Decision 31 sets the first cut:
 
 | Module | What it holds |
 |---|---|
-| `audio` | the lower tier, Web Audio's graph under Web Audio's names: `AudioMemory`, `BaseAudioContext`, `OfflineAudioContext`, `OfflineAudioContextOptions`, `AudioError`, `AudioNode`, `AudioDestinationNode`, `GainNode`, `ConstantSourceNode`, `ConstantSourceOptions`, `AudioBuffer`, `RenderRequest`, `RenderStatus`; and the device a real-time context is handed (decision 53), `AudioDevice`, `DeviceRender`, `DeviceRequest`, `DeviceFormat`, `DeviceError`, `DeviceState`, `ManualDevice`, `ManualDeviceOptions` |
+| `audio` | the lower tier, Web Audio's graph under Web Audio's names: `AudioMemory`, `BaseAudioContext`, `OfflineAudioContext`, `OfflineAudioContextOptions`, `AudioError`, `AudioNode`, `AudioDestinationNode`, `GainNode`, `ConstantSourceNode`, `ConstantSourceOptions`, `AudioBuffer`, `RenderRequest`, `RenderStatus`; the real-time context, `AudioContext` and `AudioContextOptions`; and the device it is handed (decisions 53 and 56), `AudioDevice`, `boxDevice`, `DeviceRender`, `DeviceRequest`, `DeviceFormat`, `DeviceError`, `DeviceState`, `ManualDevice`, `ManualDeviceOptions` |
 | `audio::sound` | the upper tier: sounds, voices, buses, snapshots and emitters. Not made yet |
 | `audio::rt` | the real-time primitives that the engine and a program's own DSP share: `Ring`, `Backlog`, `SlotTable`, `SlotArray`, `TripleBuffer`, `CapacityError`, `slotOf`, `generationOf` |
 | `audio::dsp` | the DSP that the engine and a program's own share, public for `audio::rt`'s reasons (the tests program, and the DAW and speech packages, reach only public modules): `RateConverter` and `RateError` |
 | `audio::store` | **internal**: `Slots`, the storage under every declared capacity, taken once from the allocator a part is handed and never grown. std's collections cannot serve, since each traps when its allocator has no room (KAMA_GAPS.md KAUD-7). Its indexer masks a ring's counter at the array, and an index already in the array, as every part kept by slot uses, skips the division |
-| `audio::graph` | **internal**: what a context and its nodes share, `ContextState`, `NodeHold`, `NodeLink`, the commands (`Command` and `NodeKind`), `Connections` and `Samples`; an offline render's own parts, `OfflineRender`; and the audio side, `AudioSide`, which holds the `Engine` and the rings' far ends, with `EngineNode`, a slot's `Output`, the marks of the lifetime walk and the order's search (`Mark`) and the way back's `Event`. The package's own modules import it, and no program can |
+| `audio::graph` | **internal**: what a context and its nodes share, `ContextState`, `NodeHold`, `NodeLink`, the commands (`Command` and `NodeKind`), `Connections` and `Samples`; an offline render's own parts, `OfflineRender`; and the audio side, `AudioSide`, which holds the `Engine`, the rings' far ends and the snapshot's writing side, with the `Snapshot` and its `SnapshotRow`s it publishes, the `Feed` a real-time context's device is handed, `EngineNode`, a slot's `Output`, the marks of the lifetime walk and the order's search (`Mark`) and the way back's `Event`. The package's own modules import it, and no program can |
 
 ## The command protocol's two halves
 
@@ -326,13 +326,14 @@ it. Its members:
   - `bufferCapacity`, 1,024 by default, the buffers its sources play and the curves its parameters hold at once, held for
     its audio side (decisions 44 and 51): 184 bytes each on a 64-bit target, 160 on wasm32;
   - `memory`, `AudioMemory.global()` by default.
-- **What a make takes:** thirty-five parts, drawn from `options.memory` once each and in this order: the slot table,
+- **What a make takes:** thirty-seven parts, drawn from `options.memory` once each and in this order: the slot table,
   the command ring, the backlog, the way back, the program side's connections (the connections and a list head for
   each slot, two allocations), the audio side (its array of nodes, its connections, two allocations, the marks of the
   lifetime walk and the order's search, the render's order, the slots' states, their blocks, a quantum for each of the
   channels a node carries, decision 38, and its parameters: their timelines, the events and a list head for each
   parameter, two allocations, the events' values, the parameters' states and the curves, then the buffers it holds and
-  each slot's playback), the rows' source states, a byte each, the rows' buffers, a buffer source's
+  each slot's playback, and the snapshot's three copies, decision 55: their headers, then their rows, one a slot), the
+  rows' source states, a byte each, the rows' buffers, a buffer source's
   each (an `Optional<AudioBuffer>`, seven pointers wide: 56 bytes on a 64-bit target, 28 on wasm32), the buffer each
   row's source plays, the rows' loop attributes, the buffers' table and their samples' holds (decision 44), the
   program side's copy of the
@@ -458,7 +459,7 @@ so a quantum is a call.
   lifetime walk's marks. Each quantum it is handed the command ring and the way back, so the same engine runs on a
   real-time context's audio thread or an offline render's.
 - **A quantum** drains the command ring at its top and applies every command published before it, in order, then
-  publishes the reports it made on the way back with one store:
+  publishes its snapshot (§ The real-time context), and then the reports it made on the way back with one store:
   - `Made` puts the node at its id's slot;
   - `Connect` adds the connection;
   - `Release` marks the node released, and makes the lifetime walk due (§ Connections).
@@ -979,7 +980,8 @@ RESEARCH.md § 12).
   `defaultValue()` 1, their `minValue()` and `maxValue()` the finite float32s, ±3.4028235e38.
 - **`value()` is Web Audio's `[[current value]]`:** a gain's 1 or a constant's options' `offset` at the make; what
   `setValue(value:)` set, at once; and, once an update has rendered a quantum since, the value the audio side computed
-  at that quantum's first frame, read from the engine.
+  at that quantum's first frame, read from the snapshot the update took (decision 55). A node the snapshot's row does
+  not hold, since the audio side does not hold it yet or the row was taken again since, reads its own.
 - **Its calls, each answering `Result<Unit, AudioError>`,** under Web Audio's names (MDN documents them):
   - `setValue(value:)`, Web Audio's `value` setter: `setValueAtTime(value, currentTime)`, and `[[current value]]` set
     once it is taken;
@@ -1121,7 +1123,8 @@ index the node does not have.
   - a freed node's events come back, one at frame 0 too;
   - a node the render does not run passes its events all the same;
   - each call sends its frame, a ramp with nothing before it its anchor first;
-  - an event takes 72 bytes (64 until the curve), and a node row 1,485 in stereo on a 64-bit target and 1,457 on wasm32 (1,277 on every
+  - an event takes 72 bytes (64 until the curve), and a node row 1,533 in stereo on a 64-bit target and 1,505 on wasm32,
+    the snapshot's three copies of its row 48 of them (1,485 and 1,457 until the real-time context; 1,277 on every
     leg until the buffer player's second parameter, the rows' buffers, playback and loops, the buffer the first part a
     row whose size follows the pointer's).
 - **`tests/src/automation_tests.kama`, the `param-automation` cases,** 11 of them, each seen red against a stub first,
@@ -1441,6 +1444,102 @@ real-time context's rate to its device's when they differ. Built before the cont
   - going up from 32 kHz to 48 kHz, a 10 kHz tone's image at 22 kHz is gone below -100 dB;
   - the golden `rate-down`: 1 s of stereo, a chirp from 20 Hz to 20 kHz and three tones, converted from 48 kHz to
     44.1 kHz, its hash `663355a3…cf41e6` the same on every leg.
+
+## The real-time context
+
+**Web Audio's `AudioContext`, natively first, rendering on its device's thread** (decisions 10, 15, 16, 53 to 56). Its
+audio side is the offline render's, the same engine through the same quantum; what is its own is the device, the FIFO in
+front of it, the converter when the rates differ, and the snapshot the program reads.
+
+### `audio::AudioContext`
+
+- **`AudioContext.make(options:, device:)`** answers `Result<AudioContext, AudioError>`, from **`AudioContextOptions.make()`**,
+  whose fields are `numberOfChannels`, the destination's channels and the device's asked for, 2 by default;
+  `sampleRate`, in hertz, 0 by default for the device's own (decision 54); the offline context's capacities with their
+  defaults, `nodeCapacity`, `ringCapacity`, `backlogCapacity`, `connectionCapacity`, `channelCapacity`, `eventCapacity`
+  and `bufferCapacity`; and `memory`, the global heap by default.
+- **Its device is any `AudioDevice`, boxed in the program's memory** (decision 56): `device` is an
+  `Owned<AudioDevice, AudioMemory>`, which **`boxDevice(memory:, device:)`** makes from any implementation, moving it into
+  a block of `memory` and answering `None`, the device dropped, with no room. kama boxes a value into a handle over a
+  contract only from the global heap, and a ctor cannot be generic, so this is the one generic step. One `AudioContext`
+  type serves every device: its `open`, `start`, `stop` and `close` go through the contract's table, and the render
+  through the callback's pointer.
+- **A make opens the device and starts it,** running from the make, as a context allowed to start is (decision 16): it
+  asks for the context's channels, the rate asked (0 for the device's own) and a quantum's period. The device's callback
+  is the context's `Feed`, drawn first, since a callback is fixed at the open and the rate the device gives is known only
+  then. The state is drawn at the rate asked, or the device's, and, when the device gave another, a converter
+  (`RateConverter`, its rates whole, pulled at most the device's period at a time) moved into a block of the memory; the
+  feed is filled in, and the device started.
+- **What a make takes:** the feed's block, the state's thirty-two parts (the offline context's, less the offline
+  render's), and with a converter its three parts and its block: thirty-three or thirty-seven allocations.
+- **What a make answers instead:** `NotSupported` for channels outside 1 to 32, a node's channels outside 1 to 32, a
+  capacity below one, a rate outside 3,000 to 768,000 Hz or not whole, a request the device cannot play, or a device that gives other
+  channels than asked; `OutOfMemory` when the memory has no room, with nothing left drawn; the device's own refusals as
+  theirs. A refusal before the open leaves the device unopened; after it, the device is closed. Either way it is dropped.
+- **`update()`,** the program's once a frame (decisions 9 and 10): the flush, then the way back read, then the freshest
+  snapshot taken, then each parameter's timeline dropping what the snapshot's playhead has passed.
+- **`currentTime()`** is the snapshot's playhead, whole quanta, over the sample rate, read only at an update;
+  `sampleRate()` the rate asked or the device's; `numberOfChannels()`; `destination()`; and `stateFor`, as a
+  `BaseAudioContext`.
+- **Its drop closes the device first,** so no callback runs while what the feed names goes, then gives every block back.
+
+### The audio side and the FIFO
+
+- **`audio::graph::AudioSide`** holds the engine, the command ring's far end, the way back's near end and the snapshot's
+  writing side, inside the context's state, one block that never moves. The program side reaches it only through the
+  rings' near ends and the snapshot's reading side, so it never reads the engine.
+- **The device is handed one callback, `renderFeed`, whose user pointer is the context's `audio::graph::Feed`:** the
+  audio side, and the converter when there is one. A feed not yet filled in plays silence.
+- **At the device's rate, the FIFO needs no memory of its own** (decisions 11 and 15): a callback renders the quanta it
+  needs on the device's thread, and the frames one callback leaves are the rest of the last quantum's destination block,
+  which the next callback reads from an offset, under one quantum. A channel the context does not have is silence, and
+  a silent or muted destination's block is cleared before it is read.
+- **At another rate, the converter is the FIFO** (decision 54): each quantum's block is pushed into it, and it is pulled
+  in pieces of at most the device's period, so a callback of any length is served. A converter with no room for a
+  quantum pulls silence rather than spin.
+- **So a callback never waits for a quantum:** it renders the one it needs.
+
+### The snapshot
+
+- **At the end of every quantum the audio side stages its snapshot and publishes it, then the quantum's reports**
+  (decisions 9 and 55), through an `audio::rt::TripleBuffer` of `audio::graph::Snapshot` and one `SnapshotRow` a slot,
+  the destination's included. `update()` reads the way back, then takes it. So a row the way back has freed is never
+  read from a snapshot older than its freeing.
+- **The header** is the frames rendered, the playhead, and the counts a test reads: the nodes the audio side holds, the
+  commands it refused and applied late, the quanta it down-mixed, and the automation events and buffers it holds.
+- **A row** is the id of the node its slot holds, 0 for none, beside its two parameters' values at the quantum's first
+  frame. A parameter's `value()` is the row's when the row holds that node, and the snapshot's quantum is at or after
+  the node's last `setValue`; otherwise what `setValue` set.
+- **What it costs:** 16 bytes a row, three copies, so 48 bytes a node row (§ Parameters' bytes), 48 KiB at the default
+  1,024 rows. An offline context takes the same snapshot at the end of each update, so both contexts read parameters
+  one way.
+- **Tested** (`tests/src/realtime_tests.kama`, the `realtime` cases, 15 of them, each seen red against a stub first but
+  the two of memory with no room, which the mutations prove):
+  - a make opens the device at the context's channels, a quantum's period and the device's own rate, 44.1 kHz, starts
+    it, and runs no callback until the device asks;
+  - at 128 frames a callback, interleaved and planar, at 441 in either layout, and at counts changing call to call,
+    1, 127, 129, 4,096, 255 and 128, in either layout, a manual device plays a stereo ramp exactly as an offline render
+    of the same graph plays it, bit for bit;
+  - a rate asked that the device gives runs with no converter, as offline at that rate;
+  - a device keeping 44.1 kHz under a 48 kHz context plays, interleaved and planar, at counts from 1 to 441, what a
+    `RateConverter` fed the offline render's quanta makes, bit for bit;
+  - the playhead is the quanta rendered, read only at an update, and a callback served from the last quantum's rest
+    renders none;
+  - a constant's offset, set at each quantum's first frame, reads the quantum the snapshot is of at every update;
+  - a node made in a row the snapshot holds another node in reads its own value, until a quantum has made it;
+  - a rate of 44,100.5, 2,999, 768,001 or −1 Hz, and 0 or 33 channels, are `NotSupported` and leave the device unopened;
+    three channels on a device of two are `NotSupported` and close it;
+  - memory with no room is `OutOfMemory` at every budget short of the context, each of its thirty-three parts in turn
+    the one refused, leaving nothing out; and so with a converter's, thirty-seven; the drop closes the device and gives
+    back every block;
+  - while another thread renders the device, a call at a time of 441, 1, 128 or 300 frames, every update reads one
+    whole quantum: a constant's offset, set at each of a thousand quanta, matches the playhead, which never goes back; a
+    gain made and dropped each round, the snapshot never says the audio side holds more nodes than the program side's
+    rows; and after the thread the playhead is the quanta the frames played took.
+- **The order on each side is held by review and by that last case:** the audio side's publish of the snapshot before
+  the reports, and `update()`'s read of the reports before the snapshot, can be seen wrong only by the other thread
+  running between the two, so no case can force it. A parameter's value never depends on it, since a row names its
+  node's generation.
 
 ## The goldens
 

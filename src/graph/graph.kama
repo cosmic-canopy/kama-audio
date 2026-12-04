@@ -22,7 +22,7 @@
 import { audio::AudioMemory, audio::AudioError, audio::BaseAudioContext, audio::AudioNode, audio::AudioBuffer,
          audio::rt::SlotTable, std::collections::FixedArray, std::memory::AllocError,
          audio::rt::Ring, audio::rt::Backlog, audio::rt::CapacityError, audio::rt::slotOf, audio::rt::generationOf,
-         audio::store::Slots, std::memory::Shared, Engine, Event, AudioSide, Connections, engineFrom, Samples, SampleData,
+         audio::store::Slots, std::memory::Shared, Engine, Event, AudioSide, Snapshot, SnapshotRow, audio::rt::TripleBuffer, Connections, engineFrom, Samples, SampleData,
          samplesFrom, blockFrom, QUANTUM, frameAt, positionAt, Timelines, NO_EVENT, PARAMETERS, SET_VALUE, LINEAR_RAMP,
          EXPONENTIAL_RAMP, SET_TARGET, CURVE, CURVE_END, isRamp, std::collections::ConstView, std::math::ceil };
 
@@ -308,7 +308,8 @@ type resource ContextState {
 
     public ctor make(SlotTable<AudioMemory> nodes, Ring<Command, AudioMemory> commands,
                      Backlog<Command, AudioMemory> waiting, Ring<Event, AudioMemory> events, Connections links,
-                     Engine engine, Slots<uint8, AudioMemory> sources, FixedArray<Optional<AudioBuffer>, AudioMemory> buffers,
+                     Engine engine, TripleBuffer<Snapshot, SnapshotRow, AudioMemory> snapshots,
+                     Slots<uint8, AudioMemory> sources, FixedArray<Optional<AudioBuffer>, AudioMemory> buffers,
                      Slots<int64, AudioMemory> playing, Slots<Looping, AudioMemory> loops,
                      SlotTable<AudioMemory> bufferIds,
                      FixedArray<Optional<HeldBuffer>, AudioMemory> held, Timelines timelines,
@@ -317,7 +318,8 @@ type resource ContextState {
         this.nodes = give nodes;
         this.waiting = give waiting;
         this.links = give links;
-        this.audio = AudioSide.make(engine: give engine, commands: give commands, events: give events);
+        this.audio = AudioSide.make(engine: give engine, commands: give commands, events: give events,
+                                    snapshots: give snapshots);
         this.sources = give sources;
         this.buffers = give buffers;
         this.playing = give playing;
@@ -337,11 +339,19 @@ type resource ContextState {
     // seconds.
     public const fn float64 currentTime() { return cast<float64>(this.renderedSoFar) / cast<float64>(this.rate); }
 
-    // The end of an update (decisions 9, 10 and 42): the way back read, then the playhead moved to `playhead`, and each
-    // parameter's timeline dropping what the frames rendered have passed.
-    public fn void settle(int64 playhead) {
+    // The end of an offline render's update (decisions 9, 10, 42 and 55): the way back read, then the snapshot taken,
+    // then the playhead moved to `playhead`, the frames its output holds, and each parameter's timeline dropping what the
+    // frames rendered have passed.
+    public fn void settle(int64 playhead) { this.settleAt(own: true, playhead: playhead); }
+
+    // The end of a real-time context's update: the same, the playhead the snapshot's.
+    public fn void settleAtSnapshot() { this.settleAt(own: false, playhead: 0); }
+
+    fn void settleAt(bool own, int64 playhead) {
         isize freed = this.poll();
-        this.renderedSoFar = playhead;
+        bool fresh = this.audio.takeSnapshot();
+        Snapshot taken = this.audio.snapshot();
+        this.renderedSoFar = own ? playhead : taken.rendered;
         int64 parameters = this.currents.count();
         int64 p = 0;
         while (p < parameters) {
@@ -775,13 +785,25 @@ type resource ContextState {
     }
 
     // The `[[current value]]` of parameter `index` of row `node`: what `setValue` set, until a quantum has been rendered
-    // since, then the audio side's value at that quantum's first frame.
+    // since, then the audio side's value at that quantum's first frame, from the snapshot the last update took
+    // (decision 55). A row the snapshot does not hold the node in, since the audio side does not hold it yet or the row
+    // was taken again since, reads what `setValue` set.
     public const fn float32 parameterValue(int64 node, int32 index) {
         int64 p = slotOf(id: node) * PARAMETERS + cast<int64>(index);
-        int64 at = this.audio.snapshotAtOf(id: node, index: index);
-        if (at >= 0 && at >= this.currents[p].setAt) { return this.audio.snapshotOf(id: node, index: index); }
-        return this.currents[p].value;
+        Snapshot taken = this.audio.snapshot();
+        int64 at = taken.rendered - QUANTUM;   // the frame the snapshot's values are of
+        Optional<SnapshotRow> row = this.audio.rowAt(slot: slotOf(id: node));
+        return match (row) {
+            case Some(value: r): r.id == node && at >= this.currents[p].setAt ? r.value(index: index) : this.currents[p].value;
+            case None: this.currents[p].value;
+        };
     }
+
+    // The snapshot the last update took: the playhead and the audio side's counts.
+    public const fn Snapshot lastSnapshot() { return this.audio.snapshot(); }
+
+    // Where the audio side is, for a device's `Feed`: in this state, one block that never moves.
+    public unsafe fn UnsafePtr<AudioSide> audioSide() { return this.audio.where(); }
 
     // Web Audio's `value` setter: `setValueAtTime(value, currentTime)`, and `[[current value]]` set once it is taken.
     public fn Result<Unit, AudioError> setParameter(int64 node, int32 index, float32 value) {
@@ -1040,6 +1062,15 @@ fn Result<Shared<ContextState, AudioMemory>, AudioError> stateFrom(AudioMemory m
         case Ok(value: a): give a;
         case Err(error: e): { return Result::Err(error: e); }
     };
+    // The snapshot's three copies (decision 55): a row a slot, the destination's included.
+    Result<TripleBuffer<Snapshot, SnapshotRow, AudioMemory>, CapacityError> copies =
+        TripleBuffer::<Snapshot, SnapshotRow, AudioMemory>.withCapacityAndAllocator(allocator: memory, rows: slots,
+                                                                                    header: Snapshot.make(),
+                                                                                    row: SnapshotRow.make(id: 0, first: 0, second: 0));
+    TripleBuffer<Snapshot, SnapshotRow, AudioMemory> snapshots = match (give copies) {
+        case Ok(value: c): give c;
+        case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
+    };
     Result<Slots<uint8, AudioMemory>, CapacityError> kept = Slots::<uint8, AudioMemory>.take(allocator: memory, capacity: nodeCapacity);
     Slots<uint8, AudioMemory> sources = match (give kept) {
         case Ok(value: k): give k;
@@ -1092,7 +1123,7 @@ fn Result<Shared<ContextState, AudioMemory>, AudioError> stateFrom(AudioMemory m
     Optional<Shared<ContextState, AudioMemory>> state =
         try new(allocator: memory) ContextState.make(nodes: give nodes, commands: give commands, waiting: give waiting,
                                                      events: give events, links: give links, engine: give engine,
-                                                     sources: give sources, buffers: give buffers,
+                                                     snapshots: give snapshots, sources: give sources, buffers: give buffers,
                                                      playing: give playing, loops: give loops, bufferIds: give bufferIds,
                                                      held: give bufferHolds,
                                                      timelines: give timelines,

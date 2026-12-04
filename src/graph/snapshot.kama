@@ -1,0 +1,40 @@
+// audio::graph::Snapshot and audio::graph::SnapshotRow, what the audio side publishes at the end of every quantum
+// (decisions 9 and 55) through an `audio::rt::TripleBuffer`, and the program side reads in `update()`: so the program
+// side of a real-time context never reads the engine.
+//
+// - **The header** is the playhead, the frames rendered after the quantum, and the counts the tests' seams read.
+// - **A row a slot,** the destination's included: the id of the node the slot holds, 0 for none, beside its parameters'
+//   values at the quantum's first frame, Web Audio's `[[current value]]`. A row whose id is not a node's, because the
+//   audio side does not hold it yet or the row was taken again since, says nothing of that node, so the program side
+//   reads its own `[[current value]]` instead.
+// - **Every row is written every quantum,** since a publish is of the whole copy: 16 bytes a slot, 16 KiB at the
+//   default 1,024 rows, three copies of it.
+
+export { Snapshot, SnapshotRow };
+
+type value Snapshot {
+    public int64 rendered = 0;    // the frames rendered: the first frame of the next quantum
+    public int64 held = 0;        // the program's nodes the audio side holds
+    public int64 refused = 0;     // the commands it has refused
+    public int64 late = 0;        // the starts, stops and parameters' commands it applied late
+    public int64 downMixed = 0;   // the quanta a node was down-mixed to the capacity
+    public int64 events = 0;      // the automation events it holds
+    public int64 buffers = 0;     // the buffers it holds
+
+    public ctor make() { }
+}
+
+type value SnapshotRow {
+    public int64 id = 0;          // the node the slot holds, or 0
+    public float32 first = 0;     // its parameter 0's value at the quantum's first frame
+    public float32 second = 0;    // its parameter 1's
+
+    public ctor make(int64 id, float32 first, float32 second) {
+        this.id = id;
+        this.first = first;
+        this.second = second;
+    }
+
+    // Its parameter `index`'s value: 0 or 1, as `PARAMETERS` is two a slot.
+    public const fn float32 value(int32 index) { return index == 0 ? this.first : this.second; }
+}

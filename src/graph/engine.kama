@@ -63,6 +63,7 @@
 // is handed the two rings it reads and writes, and owns only its nodes, its connections and its marks.
 
 import { audio::AudioMemory, audio::AudioError, audio::rt::Ring, audio::rt::SlotArray, audio::rt::CapacityError,
+         audio::rt::TripleBuffer, Snapshot, SnapshotRow,
          audio::rt::slotOf, audio::store::Slots, Command, NodeKind, Connections, NO_CONNECTION, Automation, Cursor,
          SET_VALUE, LINEAR_RAMP, EXPONENTIAL_RAMP, SET_TARGET, CURVE_END, std::math::floor, std::math::fmod, std::math::pow };
 
@@ -305,8 +306,8 @@ type resource Engine {
 
     // One render quantum: every command published before it applied in order; then, if one was a release or a cut from
     // all, or a released source ended, the walk; then, if the graph changed, the order's search; then the render, the order run over the
-    // blocks; then the end of the quantum for every parameter; then the reports they made published on the way back with
-    // one store. Answers how many commands it applied.
+    // blocks; then the end of the quantum for every parameter; then its reports staged on the way back, which the audio
+    // side publishes with one store once it has published the quantum's snapshot. Answers how many commands it applied.
     @noheap public fn isize renderQuantum(ref Ring<Command, AudioMemory> commands, ref Ring<Event, AudioMemory> events) {
         isize applied = 0;
         bool more = true;
@@ -335,10 +336,53 @@ type resource Engine {
             bool reported = events.stage(item: Event::CurveDone(buffer: left));   // always room: see the file's head
             left = this.automation.nextLeft();
         }
-        events.publish();
         this.clock = this.clock + QUANTUM;
         return applied;
     }
+
+    // Stages the snapshot of the quantum just rendered (decisions 9 and 55): the frames rendered and the counts, then a
+    // row a slot, the id it holds, or 0, beside its parameters' values at the quantum's first frame.
+    @noheap public fn void stageSnapshot(ref TripleBuffer<Snapshot, SnapshotRow, AudioMemory> into) {
+        Snapshot head = Snapshot.make();
+        head.rendered = this.clock;
+        head.held = cast<int64>(this.nodes.length() - 1);
+        head.refused = this.refusedCount;
+        head.late = this.lateCount;
+        head.downMixed = this.downMixedCount;
+        head.events = cast<int64>(this.automation.length());
+        head.buffers = cast<int64>(this.views.length());
+        into.stageHeader(header: head);
+        int64 slots = this.outputs.count();
+        int64 slot = 0;
+        while (slot < slots) {
+            int64 id = this.nodes.idAt(slot: slot);
+            float32 first = this.automation.snapshot(parameter: this.automation.parameterOf(slot: slot, index: 0));
+            float32 second = this.automation.snapshot(parameter: this.automation.parameterOf(slot: slot, index: 1));
+            bool staged = into.stageRow(index: slot, row: SnapshotRow.make(id: id, first: first, second: second));
+            slot = slot + 1;
+        }
+    }
+
+    // The destination's block of the quantum just rendered, its first `channels` channels of QUANTUM frames each after
+    // the one before: what a device is fed. A silent or muted destination's block is cleared first, as `blockAt` reads
+    // silence there; the next quantum writes it afresh either way.
+    @noheap public unsafe fn UnsafeConstPtr<float32> outputBlock() {
+        int64 slot = this.destinationSlot;
+        int64 at = this.sampleAt(slot: slot, channel: 0);
+        if (this.outputs[slot].silent || this.outputs[slot].muted) {
+            int64 n = cast<int64>(this.channelCount) * QUANTUM;
+            int64 i = 0;
+            while (i < n) {
+                this.blocks[at + i] = 0;
+                i = i + 1;
+            }
+        }
+        UnsafePtr<float32> first = addr(of: this.blocks[at]);
+        return cast<UnsafeConstPtr<float32>>(first);
+    }
+
+    // The context's channels, the destination's.
+    @noheap public const fn int32 channels() { return this.channelCount; }
 
     // The sample the last quantum rendered for `channel` at `frame`, of QUANTUM: the destination's, or silence when it
     // is silent or muted.
@@ -1203,18 +1247,6 @@ type resource Engine {
 
     // How many automation events it holds (decision 42).
     public const fn isize events() { return this.automation.length(); }
-
-    // The `[[current value]]` of the parameter `index` of the node `id` names, and the first frame of the quantum it
-    // was computed for: -1 before any, or when it does not hold the node.
-    public const fn float32 snapshotOf(int64 id, int32 index) {
-        return this.automation.snapshot(parameter: this.automation.parameterOf(slot: slotOf(id: id), index: cast<int64>(index)));
-    }
-
-    public const fn int64 snapshotAtOf(int64 id, int32 index) {
-        Optional<EngineNode> held = this.nodes.at(id: id);
-        if (!held.isSome()) { return -1; }
-        return this.automation.snapshotAt(parameter: this.automation.parameterOf(slot: slotOf(id: id), index: cast<int64>(index)));
-    }
 
     // Whether the node `id` names can sound of itself: while the program holds it, or, released, while it is a source
     // that has started and not ended. A tail still ringing joins it when it comes.

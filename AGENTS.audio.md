@@ -1023,13 +1023,13 @@ This repository's documents, each to one purpose:
     an hour: run it in the background from a worktree, as `.scratch/aud29/mutate_curve.py` does.
 - **Read first:** § Decided (4, 6, 9, 11, 15 to 17, 24 and 32 to 59 above all), SPEC.md § The real-time context (with
   § The output timestamp and the playback statistics), § The device, § Rate conversion and § The latest value, then
-  § Contexts and nodes, § The commands, § The audio side and the way back, § Connections, § The offline render, § The destination and the render's order, § The
-  render and the first source and § Parameters, ROADMAP_DETAIL.md § AUD-29, RESEARCH.md § 11 (the engines' render
-  memory and the layouts timed), § 12 (Web Audio's parameters and the engines' timelines), § 13 (sample memory) and
-  § 14 (reading a buffer between its frames), SPEC.md § The goldens, and the probes it starts from (`aud-probe-cmd` for
-  the commands and the way back, `aud-probe-routes` for slots and a block split at a frame, `aud29-order` and
-  `aud29-blocks` for the render's costs, `aud29-param` for the parameters' shape and bits, `aud-probe-resample` for the
-  ladder's linear rung).
+  § Contexts and nodes, § The commands, § The audio side and the way back, § Connections, § The offline render, § The
+  destination and the render's order, § The render and the first source and § Parameters, ROADMAP_DETAIL.md § AUD-29,
+  RESEARCH.md § 11 (the engines' render memory and the layouts timed), § 12 (Web Audio's parameters and the engines'
+  timelines), § 13 (sample memory) and § 14 (reading a buffer between its frames), SPEC.md § The goldens, and the probes
+  it starts from (`aud-probe-cmd` for the commands and the way back, `aud-probe-routes` for slots and a block split at a
+  frame, `aud29-order` and `aud29-blocks` for the render's costs, `aud29-param` for the parameters' shape and bits,
+  `aud-probe-resample` for the ladder's linear rung).
 - **Each slice checks the owner's games for code it can take** (2026-11-18, after the owner asked why audio came so
   fast in them). `../friendly-fire-department/audio/` and `../the-mallow-man/audio/` each answer one game: a fixed set
   of commands, a ring that drops when full, and the web leg rendered on the page's thread. But parts of them fit rungs

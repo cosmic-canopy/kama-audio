@@ -6,7 +6,7 @@
 // - **`poll()` answers where the render is:** `Pending` with the frames rendered so far, `Suspended` at a suspend's
 //   frame until `resume()`, or `Ready` with the `AudioBuffer`, again at every poll after.
 
-import { audio::graph::ContextState, AudioBuffer, AudioMemory, std::memory::Shared };
+import { audio::graph::OfflineRender, AudioBuffer, AudioMemory, std::memory::Shared };
 
 export { RenderRequest, RenderStatus };
 
@@ -18,14 +18,14 @@ type enum RenderStatus {
 }
 
 type resource RenderRequest {
-    Shared<ContextState, AudioMemory> state;
+    Shared<OfflineRender, AudioMemory> render;
 
-    // A request on the render `state` holds. Its type is in `audio::graph`, so only the package makes one.
-    public ctor of(Shared<ContextState, AudioMemory> state) { this.state = give state; }
+    // A request on `render`. Its type is in `audio::graph`, so only the package makes one.
+    public ctor of(Shared<OfflineRender, AudioMemory> render) { this.render = give render; }
 
     public fn RenderStatus poll() {
-        if (this.state.renderDone()) { return RenderStatus::Ready(buffer: AudioBuffer.of(samples: this.state.output())); }
-        if (this.state.renderSuspended()) { return RenderStatus::Suspended(framesRendered: this.state.framesRendered()); }
-        return RenderStatus::Pending(framesRendered: this.state.framesRendered());
+        if (this.render.renderDone()) { return RenderStatus::Ready(buffer: AudioBuffer.of(samples: this.render.output())); }
+        if (this.render.renderSuspended()) { return RenderStatus::Suspended(framesRendered: this.render.framesRendered()); }
+        return RenderStatus::Pending(framesRendered: this.render.framesRendered());
     }
 }

@@ -29,7 +29,7 @@ Decision 31 sets the first cut:
 | `audio::rt` | the real-time primitives that the engine and a program's own DSP share: `Ring`, `Backlog`, `SlotTable`, `SlotArray`, `TripleBuffer`, `CapacityError`, `slotOf`, `generationOf` |
 | `audio::dsp` | the DSP that the engine and a program's own share, public for `audio::rt`'s reasons (the tests program, and the DAW and speech packages, reach only public modules): `RateConverter` and `RateError` |
 | `audio::store` | **internal**: `Slots`, the storage under every declared capacity, taken once from the allocator a part is handed and never grown. std's collections cannot serve, since each traps when its allocator has no room (KAMA_GAPS.md KAUD-7). Its indexer masks a ring's counter at the array, and an index already in the array, as every part kept by slot uses, skips the division |
-| `audio::graph` | **internal**: what a context and its nodes share, `ContextState`, `NodeHold`, `NodeLink`, the commands (`Command` and `NodeKind`), `Connections` and `Samples`; and the audio side, `Engine`, `EngineNode`, a slot's `Output`, the marks of the lifetime walk and the order's search (`Mark`) and the way back's `Event`. The package's own modules import it, and no program can |
+| `audio::graph` | **internal**: what a context and its nodes share, `ContextState`, `NodeHold`, `NodeLink`, the commands (`Command` and `NodeKind`), `Connections` and `Samples`; an offline render's own parts, `OfflineRender`; and the audio side, `AudioSide`, which holds the `Engine` and the rings' far ends, with `EngineNode`, a slot's `Output`, the marks of the lifetime walk and the order's search (`Mark`) and the way back's `Event`. The package's own modules import it, and no program can |
 
 ## The command protocol's two halves
 
@@ -326,26 +326,29 @@ it. Its members:
   - `bufferCapacity`, 1,024 by default, the buffers its sources play and the curves its parameters hold at once, held for
     its audio side (decisions 44 and 51): 184 bytes each on a 64-bit target, 160 on wasm32;
   - `memory`, `AudioMemory.global()` by default.
-- **What a make takes:** thirty-four parts, drawn from `options.memory` once each and in this order: the slot table,
+- **What a make takes:** thirty-five parts, drawn from `options.memory` once each and in this order: the slot table,
   the command ring, the backlog, the way back, the program side's connections (the connections and a list head for
   each slot, two allocations), the audio side (its array of nodes, its connections, two allocations, the marks of the
   lifetime walk and the order's search, the render's order, the slots' states, their blocks, a quantum for each of the
   channels a node carries, decision 38, and its parameters: their timelines, the events and a list head for each
   parameter, two allocations, the events' values, the parameters' states and the curves, then the buffers it holds and
-  each slot's playback), the render's output (its samples,
-  the box that counts them), its suspends, the rows' source states, a byte each, the rows' buffers, a buffer source's
+  each slot's playback), the rows' source states, a byte each, the rows' buffers, a buffer source's
   each (an `Optional<AudioBuffer>`, seven pointers wide: 56 bytes on a 64-bit target, 28 on wasm32), the buffer each
   row's source plays, the rows' loop attributes, the buffers' table and their samples' holds (decision 44), the
   program side's copy of the
-  timelines (two allocations) and the parameters' current values, then the state. The way back has two places a
+  timelines (two allocations) and the parameters' current values, then the state; then the offline render's own
+  (`audio::graph::OfflineRender`): its output (its samples, the box that counts them and the box its handles share),
+  its suspends, then the block that holds them. The way back has two places a
   row and one a buffer; the source states, the rows' buffers and the buffer each plays have `nodeCapacity` places, and
   the buffers' parts and the curves `bufferCapacity`; the array, the list heads, the marks, the order, the states, the blocks and the
   parameters' parts have one more, the destination's slot. The blocks are the render's sample memory: 1 MiB at 1,024
   rows in stereo, 16 MiB at 32 channels. An event takes 72 bytes across both sides, a point of 24 on each and its values'
   24 on the audio side (288 KiB at the default 4,096), and the parameters 96 bytes a slot, two of 48 (96 KiB at 1,024
   rows). The
-  state is one `Shared`, made by `try new(allocator:)`, that holds the rest. All go back with the last hold, but the
-  output's, which an `AudioBuffer` may still hold.
+  state is one `Shared`, made by `try new(allocator:)`, that holds the rest, and the offline render another, that
+  holds the state and its own parts, shared by the context and its `RenderRequest`. So a real-time context's state
+  draws no output it would never write. The state's go back with its last hold, the context's or a node's, and the
+  render's with the context's and the request's, but the output's, which an `AudioBuffer` may still hold.
 - **What a make answers instead** (`audio::AudioError`), with nothing left allocated:
   - `NotSupported` for an option outside Web Audio's ranges, as Web Audio's `NotSupportedError`: 1 to 32 channels, a
     length of at least one frame, a sample rate from 3,000 to 768,000 Hz, NaN and infinity among those outside it

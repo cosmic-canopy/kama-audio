@@ -22,7 +22,7 @@
 import { audio::AudioMemory, audio::AudioError, audio::BaseAudioContext, audio::AudioNode, audio::AudioBuffer,
          audio::rt::SlotTable, std::collections::FixedArray, std::memory::AllocError,
          audio::rt::Ring, audio::rt::Backlog, audio::rt::CapacityError, audio::rt::slotOf, audio::rt::generationOf,
-         audio::store::Slots, std::memory::Shared, Engine, Event, Connections, engineFrom, Samples, SampleData,
+         audio::store::Slots, std::memory::Shared, Engine, Event, AudioSide, Connections, engineFrom, Samples, SampleData,
          samplesFrom, blockFrom, QUANTUM, frameAt, positionAt, Timelines, NO_EVENT, PARAMETERS, SET_VALUE, LINEAR_RAMP,
          EXPONENTIAL_RAMP, SET_TARGET, CURVE, CURVE_END, isRamp, std::collections::ConstView, std::math::ceil };
 
@@ -290,12 +290,8 @@ type resource HeldBuffer {
 type resource ContextState {
     SlotTable<AudioMemory> nodes;
     Backlog<Command, AudioMemory> waiting;
-    Ring<Command, AudioMemory> commands;
-    Ring<Event, AudioMemory> events;
     Connections links;
-    Engine engine;
-    Shared<Samples, AudioMemory> rendering;   // an offline render's output, its length the context's
-    Slots<int64, AudioMemory> suspends;       // the frames a render will stop at, ascending, in [0, suspendCount)
+    AudioSide audio;                          // the engine and the rings' far ends: the device's, or the offline render's
     Slots<uint8, AudioMemory> sources;        // by row: STARTED once a source's start is sent, ENDED once its end is read
     FixedArray<Optional<AudioBuffer>, AudioMemory> buffers;   // by row: a buffer source's buffer, once set
     Slots<int64, AudioMemory> playing;        // by row: the id of the buffer its source took to the audio side, or 0
@@ -306,30 +302,22 @@ type resource ContextState {
     Slots<Current, AudioMemory> currents;     // by parameter: its `[[current value]]` as `setValue` set it
     AudioMemory memory;                       // the context's, which a curve's values are drawn from (decision 44)
     float32 rate = 0;
+    int32 channelCount = 1;                   // the context's channels, its destination's
     int64 destinationId = 0;                  // the context's own node, at the slot past the table's rows
-    int64 perUpdate = 1;                      // the frames an update renders at least, in whole quanta (decision 37)
-    int64 renderedSoFar = 0;
-    int64 suspendCount = 0;
-    bool started = false;
-    bool suspended = false;
+    int64 renderedSoFar = 0;                  // the playhead: the frames rendered, as the last update settled it
 
     public ctor make(SlotTable<AudioMemory> nodes, Ring<Command, AudioMemory> commands,
                      Backlog<Command, AudioMemory> waiting, Ring<Event, AudioMemory> events, Connections links,
-                     Engine engine, Shared<Samples, AudioMemory> output, Slots<int64, AudioMemory> suspends,
-                     Slots<uint8, AudioMemory> sources, FixedArray<Optional<AudioBuffer>, AudioMemory> buffers,
+                     Engine engine, Slots<uint8, AudioMemory> sources, FixedArray<Optional<AudioBuffer>, AudioMemory> buffers,
                      Slots<int64, AudioMemory> playing, Slots<Looping, AudioMemory> loops,
                      SlotTable<AudioMemory> bufferIds,
                      FixedArray<Optional<HeldBuffer>, AudioMemory> held, Timelines timelines,
                      Slots<Current, AudioMemory> currents, AudioMemory memory,
-                     int64 destination, int64 framesPerUpdate, float32 sampleRate) {
+                     int64 destination, int32 channels, float32 sampleRate) {
         this.nodes = give nodes;
-        this.commands = give commands;
         this.waiting = give waiting;
-        this.events = give events;
         this.links = give links;
-        this.engine = give engine;
-        this.rendering = give output;
-        this.suspends = give suspends;
+        this.audio = AudioSide.make(engine: give engine, commands: give commands, events: give events);
         this.sources = give sources;
         this.buffers = give buffers;
         this.playing = give playing;
@@ -340,98 +328,20 @@ type resource ContextState {
         this.currents = give currents;
         this.memory = memory;
         this.destinationId = destination;
-        this.perUpdate = framesPerUpdate;
+        this.channelCount = channels;
         this.renderedSoFar = 0;
-        this.suspendCount = 0;
-        this.started = false;
-        this.suspended = false;
         this.rate = sampleRate;
     }
 
-    // Schedules the render to stop at `time` (Web Audio's `suspend(suspendTime)`, decision 37): its frame by decision
-    // 3's rule, quantized up to a quantum. `InvalidState` when that frame is negative, at or before the current time,
-    // at or past the end, or one another suspend holds; `TooManySuspends` when every declared suspend is held.
-    public fn Result<Unit, AudioError> suspendAt(float64 time) {
-        Optional<int64> at = frameAt(time: time, sampleRate: this.rate);
-        int64 frame = match (at) {
-            case Some(value: f): f;
-            case None: { return Result::Err(error: AudioError::InvalidState); }
-        };
-        int64 quantum = (frame + QUANTUM - 1) / QUANTUM * QUANTUM;
-        if (quantum <= this.renderedSoFar || quantum >= this.rendering.frames()) {
-            return Result::Err(error: AudioError::InvalidState);
-        }
-        int64 place = 0;
-        while (place < this.suspendCount && this.suspends[place] < quantum) { place = place + 1; }
-        if (place < this.suspendCount && this.suspends[place] == quantum) { return Result::Err(error: AudioError::InvalidState); }
-        if (this.suspendCount >= this.suspends.count()) { return Result::Err(error: AudioError::TooManySuspends); }
-        int64 i = this.suspendCount;
-        while (i > place) {
-            this.suspends[i] = this.suspends[i - 1];
-            i = i - 1;
-        }
-        this.suspends[place] = quantum;
-        this.suspendCount = this.suspendCount + 1;
-        return Result::Ok(value: Unit::Unit);
-    }
-
-    // Goes on rendering after a suspend (Web Audio's `resume()`). False before the start, and then nothing changes.
-    public fn bool resume() {
-        if (!this.started) { return false; }
-        this.suspended = false;
-        return true;
-    }
-
-    // Whether the render is stopped at a suspend.
-    public const fn bool renderSuspended() { return this.suspended; }
-
-    // The render's time: the frames rendered so far over the sample rate, in seconds.
+    // The context's time: the playhead, the frames rendered as the last update settled it, over the sample rate, in
+    // seconds.
     public const fn float64 currentTime() { return cast<float64>(this.renderedSoFar) / cast<float64>(this.rate); }
 
-    // Starts the offline render (decision 37). False when it has started already, and then nothing changes.
-    public fn bool startRendering() {
-        if (this.started) { return false; }
-        this.started = true;
-        return true;
-    }
-
-    // The program's `update()` (decisions 10 and 37): the flush; then, while a started render that is not suspended has
-    // frames left, whole quanta until this update has rendered at least its declared frames, each copied into the
-    // output, the last stopping at its length, and the render stopping on reaching a suspend's frame; then the way back
-    // read.
-    public fn void update() {
-        isize sent = this.flush();
-        int64 length = this.rendering.frames();
-        int32 channels = this.rendering.channels();
-        int64 thisUpdate = 0;
-        while (this.started && !this.suspended && this.renderedSoFar < length && thisUpdate < this.perUpdate) {
-            isize applied = this.renderQuantum();
-            int64 frames = length - this.renderedSoFar < QUANTUM ? length - this.renderedSoFar : QUANTUM;
-            int32 channel = 0;
-            while (channel < channels) {
-                int64 frame = 0;
-                while (frame < frames) {
-                    this.rendering.write(channel: channel, frame: this.renderedSoFar + frame,
-                                         value: this.engine.blockAt(channel: channel, frame: frame));
-                    frame = frame + 1;
-                }
-                channel = channel + 1;
-            }
-            this.renderedSoFar = this.renderedSoFar + frames;
-            thisUpdate = thisUpdate + frames;
-            // A suspend's frame is past the render when it is scheduled, so the render reaches it here, after a
-            // quantum, and stops before the next: poll() says so at once, and the calls made until resume() land in it.
-            if (this.suspendCount > 0 && this.suspends[0] == this.renderedSoFar) {
-                int64 i = 1;
-                while (i < this.suspendCount) {
-                    this.suspends[i - 1] = this.suspends[i];
-                    i = i + 1;
-                }
-                this.suspendCount = this.suspendCount - 1;
-                this.suspended = true;
-            }
-        }
+    // The end of an update (decisions 9, 10 and 42): the way back read, then the playhead moved to `playhead`, and each
+    // parameter's timeline dropping what the frames rendered have passed.
+    public fn void settle(int64 playhead) {
         isize freed = this.poll();
+        this.renderedSoFar = playhead;
         int64 parameters = this.currents.count();
         int64 p = 0;
         while (p < parameters) {
@@ -440,25 +350,9 @@ type resource ContextState {
         }
     }
 
-    // Whether the render has rendered every frame of its length. Frames are rendered only once it has started, and its
-    // length is at least one, so a render not started is never done.
-    public const fn bool renderDone() { return this.renderedSoFar >= this.rendering.frames(); }
-
-    // Writes `value` into the render's output at `channel` and `frame`: the tests' mark, which a render's overrun or a
-    // read of the wrong channel or frame would show where silence cannot. False when either is out of range.
-    public fn bool mark(int32 channel, int64 frame, float32 value) {
-        if (channel < 0 || channel >= this.rendering.channels() || frame < 0 || frame >= this.rendering.frames()) {
-            return false;
-        }
-        this.rendering.write(channel: channel, frame: frame, value: value);
-        return true;
-    }
-
-    // The frames the render has rendered so far.
-    public const fn int64 framesRendered() { return this.renderedSoFar; }
-
-    // The render's output, shared with the `AudioBuffer` that hands it over.
-    public fn Shared<Samples, AudioMemory> output() { return copy this.rendering; }
+    // The sample the last quantum rendered for `channel` at `frame` of it: what an offline render copies into its
+    // output, running the audio side on the program's thread.
+    public const fn float32 blockAt(int32 channel, int64 frame) { return this.audio.blockAt(channel: channel, frame: frame); }
 
     // Where this state is: what tells one context from another.
     public unsafe const fn UnsafeConstPtr<ContextState> where() { return addr(of: this); }
@@ -512,12 +406,12 @@ type resource ContextState {
     // context's.
     public const fn int64 destination() { return this.destinationId; }
 
-    public const fn int32 channels() { return this.rendering.channels(); }
+    public const fn int32 channels() { return this.channelCount; }
 
     // The node at `position` in the render's order, or `None` past its end; and whether the node `id` names is muted.
-    public const fn Optional<int64> orderAt(int64 position) { return this.engine.orderAt(position: position); }
+    public const fn Optional<int64> orderAt(int64 position) { return this.audio.orderAt(position: position); }
 
-    public const fn bool muted(int64 id) { return this.engine.isMuted(id: id); }
+    public const fn bool muted(int64 id) { return this.audio.isMuted(id: id); }
 
     public const fn float32 sampleRate() { return this.rate; }
 
@@ -743,13 +637,13 @@ type resource ContextState {
     // How many buffers the context holds for its audio side, and how many the audio side holds.
     public const fn isize buffersHeld() { return this.bufferIds.length(); }
 
-    public const fn isize audioBuffers() { return this.engine.buffers(); }
+    public const fn isize audioBuffers() { return this.audio.buffers(); }
 
     // How many starts the audio side applied late.
-    public const fn int64 late() { return this.engine.late(); }
+    public const fn int64 late() { return this.audio.late(); }
 
     // How many times the audio side down-mixed a node's channels to the capacity, once a quantum each (decision 38).
-    public const fn int64 downMixed() { return this.engine.downMixed(); }
+    public const fn int64 downMixed() { return this.audio.downMixed(); }
 
     // A copy of the node `id` names.
     public fn bool countUp(int64 id) { return this.nodes.countUp(id: id); }
@@ -777,14 +671,14 @@ type resource ContextState {
     // - A release is taken from the table only when the ring has room for it, so none is handed over and not sent: a
     //   row stays marked, and its release due, until a flush has room.
     public fn isize flush() {
-        isize sent = this.waiting.stageInto(ring: this.commands);
+        isize sent = this.audio.stageFrom(backlog: this.waiting);
         if (this.waiting.length() == 0) {
             bool more = true;
-            while (more && this.commands.room() > 0) {
+            while (more && this.audio.room() > 0) {
                 Optional<int64> due = this.nodes.nextRelease();
                 match (due) {
                     case Some(value: id): {
-                        bool staged = this.commands.stage(item: Command::Release(node: id));
+                        bool staged = this.audio.stage(command: Command::Release(node: id));
                         sent = sent + 1;
                     }
                     case None: { more = false; }
@@ -793,11 +687,11 @@ type resource ContextState {
             // A buffer whose last source is done is forgotten on the audio side; its id is free once its command is
             // staged, since every later install lands behind it.
             more = true;
-            while (more && this.commands.room() > 0) {
+            while (more && this.audio.room() > 0) {
                 Optional<int64> due = this.bufferIds.nextRelease();
                 match (due) {
                     case Some(value: id): {
-                        bool staged = this.commands.stage(item: Command::Forget(buffer: id));
+                        bool staged = this.audio.stage(command: Command::Forget(buffer: id));
                         bool freed = this.bufferIds.free(id: id);
                         sent = sent + 1;
                     }
@@ -805,17 +699,17 @@ type resource ContextState {
                 };
             }
         }
-        this.commands.publish();
+        this.audio.publish();
         return sent;
     }
 
     // The audio side's next command from the ring, or `None` when it holds none published. An offline render takes its
     // commands on the program's thread; a real-time context's audio side reads the same ring.
-    public fn Optional<Command> nextCommand() { return this.commands.pop(); }
+    public fn Optional<Command> nextCommand() { return this.audio.nextCommand(); }
 
     // One render quantum on the audio side, which an offline render runs on the program's thread: the commands the
     // flushes published, applied, and their reports published on the way back. Answers how many it applied.
-    public fn isize renderQuantum() { return this.engine.renderQuantum(commands: this.commands, events: this.events); }
+    public fn isize renderQuantum() { return this.audio.quantum(); }
 
     // The way back read (decision 9): each report the audio side published, in the order it made them. A source's end
     // is kept in its row's state. A node freed takes its connections with it, and gives its row back to the table, which
@@ -826,7 +720,7 @@ type resource ContextState {
         isize freed = 0;
         bool more = true;
         while (more) {
-            Optional<Event> got = this.events.pop();
+            Optional<Event> got = this.audio.nextEvent();
             match (got) {
                 case Some(value: e): {
                     match (e) {
@@ -857,15 +751,15 @@ type resource ContextState {
     }
 
     // How many nodes the audio side holds.
-    public const fn isize audioHeld() { return this.engine.held(); }
+    public const fn isize audioHeld() { return this.audio.held(); }
 
     // How many commands the audio side has refused.
-    public const fn int64 refused() { return this.engine.refused(); }
+    public const fn int64 refused() { return this.audio.refused(); }
 
     // How many automation events the program side counts, and how many the audio side holds (decision 42).
     public const fn isize eventsHeld() { return this.timelines.length(); }
 
-    public const fn isize audioEvents() { return this.engine.events(); }
+    public const fn isize audioEvents() { return this.audio.automationEvents(); }
 
     // ---- parameters (decisions 32 and 40 to 42) -----------------------------------------------------------------------
 
@@ -884,8 +778,8 @@ type resource ContextState {
     // since, then the audio side's value at that quantum's first frame.
     public const fn float32 parameterValue(int64 node, int32 index) {
         int64 p = slotOf(id: node) * PARAMETERS + cast<int64>(index);
-        int64 at = this.engine.snapshotAtOf(id: node, index: index);
-        if (at >= 0 && at >= this.currents[p].setAt) { return this.engine.snapshotOf(id: node, index: index); }
+        int64 at = this.audio.snapshotAtOf(id: node, index: index);
+        if (at >= 0 && at >= this.currents[p].setAt) { return this.audio.snapshotOf(id: node, index: index); }
         return this.currents[p].value;
     }
 
@@ -1078,14 +972,14 @@ type resource ContextState {
 // `nodeCapacity` (decision 9: a node's end and its freeing for every row at once) and once `bufferCapacity` (decision 51:
 // a curve's end for every place), its connections (`connectionCapacity`, and a list head
 // for each row and the destination), the audio side (`engineFrom`, its nodes carrying at most `channelCapacity`
-// channels, or the context's when more), the offline render's output of `channels` channels of `length` frames
-// (`samplesFrom`), its `suspendCapacity` suspends, a source state for each row, then the block that holds them. A part
-// with no room is `OutOfMemory`, and every part taken before it goes back when this returns.
+// channels, or the context's when more), a source state for each row, the rows' buffers, the buffers held for the audio
+// side, the timelines' copy and the parameters' current values, then the block that holds them. A part with no room is
+// `OutOfMemory`, and every part taken before it goes back when this returns. An offline render's output and suspends
+// are its own (`offlineFrom`), drawn after the state, so a real-time context draws none.
 fn Result<Shared<ContextState, AudioMemory>, AudioError> stateFrom(AudioMemory memory, isize nodeCapacity,
                                                                    isize ringCapacity, isize backlogCapacity,
                                                                    isize connectionCapacity, int32 channels,
-                                                                   int32 channelCapacity, int64 length,
-                                                                   int64 framesPerUpdate, isize suspendCapacity,
+                                                                   int32 channelCapacity,
                                                                    isize eventCapacity, isize bufferCapacity,
                                                                    float32 sampleRate) {
     // The destination takes the slot past the table's rows, which must fit an id's 32 bits: 2^32 rows or more leave it
@@ -1146,17 +1040,6 @@ fn Result<Shared<ContextState, AudioMemory>, AudioError> stateFrom(AudioMemory m
         case Ok(value: a): give a;
         case Err(error: e): { return Result::Err(error: e); }
     };
-    Result<Shared<Samples, AudioMemory>, AudioError> drawn = samplesFrom(memory: memory, channels: channels, frames: length,
-                                                                         sampleRate: sampleRate);
-    Shared<Samples, AudioMemory> output = match (give drawn) {
-        case Ok(value: o): give o;
-        case Err(error: e): { return Result::Err(error: e); }
-    };
-    Result<Slots<int64, AudioMemory>, CapacityError> held = Slots::<int64, AudioMemory>.take(allocator: memory, capacity: suspendCapacity);
-    Slots<int64, AudioMemory> suspends = match (give held) {
-        case Ok(value: s): give s;
-        case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
-    };
     Result<Slots<uint8, AudioMemory>, CapacityError> kept = Slots::<uint8, AudioMemory>.take(allocator: memory, capacity: nodeCapacity);
     Slots<uint8, AudioMemory> sources = match (give kept) {
         case Ok(value: k): give k;
@@ -1209,14 +1092,12 @@ fn Result<Shared<ContextState, AudioMemory>, AudioError> stateFrom(AudioMemory m
     Optional<Shared<ContextState, AudioMemory>> state =
         try new(allocator: memory) ContextState.make(nodes: give nodes, commands: give commands, waiting: give waiting,
                                                      events: give events, links: give links, engine: give engine,
-                                                     output: give output, suspends: give suspends,
                                                      sources: give sources, buffers: give buffers,
                                                      playing: give playing, loops: give loops, bufferIds: give bufferIds,
                                                      held: give bufferHolds,
                                                      timelines: give timelines,
                                                      currents: give currents, memory: memory, destination: destination,
-                                                     framesPerUpdate: framesPerUpdate,
-                                                     sampleRate: sampleRate);
+                                                     channels: channels, sampleRate: sampleRate);
     return match (give state) {
         case Some(value: s): Result::Ok(value: give s);
         case None: Result::Err(error: AudioError::OutOfMemory);

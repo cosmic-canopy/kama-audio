@@ -5,6 +5,11 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- An `OfflineAudioContext` draws thirty-five parts: its output and suspends are now the offline render's own, drawn
+  after the context's state with the block that holds them, so dropping the context and its `RenderRequest` gives them
+  back while a node still holds the state, and a real-time context's state will draw none. The audio side, the engine
+  and the rings' far ends, is one resource inside the state, which the program side reaches only through its rings'
+  near ends (2026-12-04).
 - `audio::rt::TripleBuffer<H, R, A>`, the latest value crossing from one thread to another (decision 55): three copies
   of a header and rows and one atomic index, the writer staging its own copy and publishing it with one swap, the
   reader taking the freshest with another and reading it in place, never torn and neither side waiting (2026-12-04).

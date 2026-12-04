@@ -15,7 +15,7 @@
 //   Audio's `InvalidAccessError`.
 
 import { audio::graph::ContextState, audio::graph::ContextKey, audio::graph::Command, audio::graph::NodeKind,
-         audio::graph::stateFrom, audio::graph::shapeSupported, audio::graph::MOST_CHANNELS, AudioMemory, RenderRequest,
+         audio::graph::stateFrom, audio::graph::OfflineRender, audio::graph::offlineFrom, audio::graph::shapeSupported, audio::graph::MOST_CHANNELS, AudioMemory, RenderRequest,
          AudioDestinationNode, std::memory::Shared };
 
 export { BaseAudioContext, OfflineAudioContext, OfflineAudioContextOptions, AudioError };
@@ -78,6 +78,7 @@ type value OfflineAudioContextOptions {
 
 type resource OfflineAudioContext implements BaseAudioContext {
     Shared<ContextState, AudioMemory> state;
+    Shared<OfflineRender, AudioMemory> render;   // its output, suspends and progress, beside the state (decision 37)
     int32 channels = 1;
     int64 frames = 1;
 
@@ -106,8 +107,10 @@ type resource OfflineAudioContext implements BaseAudioContext {
     friend audiotests::buffersHeldIn[buffersHeld];
     friend audiotests::audioBuffersIn[audioBuffers];
 
-    private ctor adopt(Shared<ContextState, AudioMemory> state, int32 channels, int64 frames) {
+    private ctor adopt(Shared<ContextState, AudioMemory> state, Shared<OfflineRender, AudioMemory> render, int32 channels,
+                       int64 frames) {
         this.state = give state;
+        this.render = give render;
         this.channels = channels;
         this.frames = frames;
     }
@@ -125,15 +128,23 @@ type resource OfflineAudioContext implements BaseAudioContext {
         Result<Shared<ContextState, AudioMemory>, AudioError> state =
             stateFrom(memory: options.memory, nodeCapacity: options.nodeCapacity, ringCapacity: options.ringCapacity,
                       backlogCapacity: options.backlogCapacity, connectionCapacity: options.connectionCapacity,
-                      channels: options.numberOfChannels, channelCapacity: options.channelCapacity, length: options.length,
-                      framesPerUpdate: options.framesPerUpdate, suspendCapacity: options.suspendCapacity,
+                      channels: options.numberOfChannels, channelCapacity: options.channelCapacity,
                       eventCapacity: options.eventCapacity, bufferCapacity: options.bufferCapacity,
                       sampleRate: options.sampleRate);
-        return match (give state) {
-            case Ok(value: s): Result::Ok(value: OfflineAudioContext.adopt(state: give s, channels: options.numberOfChannels,
-                                                                            frames: options.length));
-            case Err(error: e): Result::Err(error: e);
+        Shared<ContextState, AudioMemory> s = match (give state) {
+            case Ok(value: st): give st;
+            case Err(error: e): { return Result::Err(error: e); }
         };
+        Result<Shared<OfflineRender, AudioMemory>, AudioError> drawn =
+            offlineFrom(state: copy s, memory: options.memory, channels: options.numberOfChannels, length: options.length,
+                        framesPerUpdate: options.framesPerUpdate, suspendCapacity: options.suspendCapacity,
+                        sampleRate: options.sampleRate);
+        Shared<OfflineRender, AudioMemory> render = match (give drawn) {
+            case Ok(value: r): give r;
+            case Err(error: e): { return Result::Err(error: e); }
+        };
+        return Result::Ok(value: OfflineAudioContext.adopt(state: give s, render: give render,
+                                                            channels: options.numberOfChannels, frames: options.length));
     }
 
     public const fn float32 sampleRate() { return this.state.sampleRate(); }
@@ -146,26 +157,26 @@ type resource OfflineAudioContext implements BaseAudioContext {
     // Starts the render (Web Audio's `startRendering()`, decision 37): it renders nothing now, and answers the request
     // the program polls. `InvalidState` when the render has started already.
     public fn Result<RenderRequest, AudioError> startRendering() {
-        if (!this.state.startRendering()) { return Result::Err(error: AudioError::InvalidState); }
-        return Result::Ok(value: RenderRequest.of(state: copy this.state));
+        if (!this.render.startRendering()) { return Result::Err(error: AudioError::InvalidState); }
+        return Result::Ok(value: RenderRequest.of(render: copy this.render));
     }
 
     // The program's call once a frame (decisions 10 and 37): the calls made since the last one flushed to the audio side,
     // then, once the render has started, at least `options.framesPerUpdate` frames rendered in whole quanta, or the rest,
     // then the way back read.
-    public fn void update() { this.state.update(); }
+    public fn void update() { this.render.update(); }
 
     // Schedules the render to stop at `suspendTime`, in seconds (Web Audio's `suspend(suspendTime)`, decision 37): the
     // time's frame (decision 3), quantized up to a quantum. The render stops before that quantum, `poll()` answers
     // `Suspended`, and the calls made until `resume()` land in that quantum. `InvalidState` when the frame is negative,
     // at or before the current time, at or past the end, or another suspend's; `TooManySuspends` when every declared
     // suspend is held.
-    public fn Result<Unit, AudioError> suspend(float64 suspendTime) { return this.state.suspendAt(time: suspendTime); }
+    public fn Result<Unit, AudioError> suspend(float64 suspendTime) { return this.render.suspendAt(time: suspendTime); }
 
     // Goes on rendering after a suspend (Web Audio's `resume()`); taken while it runs, and changing nothing then.
     // `InvalidState` before the start.
     public fn Result<Unit, AudioError> resume() {
-        if (!this.state.resume()) { return Result::Err(error: AudioError::InvalidState); }
+        if (!this.render.resume()) { return Result::Err(error: AudioError::InvalidState); }
         return Result::Ok(value: Unit::Unit);
     }
 
@@ -212,7 +223,7 @@ type resource OfflineAudioContext implements BaseAudioContext {
 
     // A mark in the render's output: `value` at `channel` and `frame`. False when either is out of range.
     private fn bool mark(int32 channel, int64 frame, float32 value) {
-        return this.state.mark(channel: channel, frame: frame, value: value);
+        return this.render.mark(channel: channel, frame: frame, value: value);
     }
 
     // The node at `position` in the render's order, or `None` past its end.

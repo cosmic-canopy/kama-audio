@@ -1,0 +1,76 @@
+// audio::graph::AudioSide, a context's audio side as one resource (decisions 5, 9, 10, 53 and 55): the engine, the command
+// ring it drains and the way back it reports on. A real-time context's device reaches it through one pointer, its
+// callback's user pointer, on the device's thread; an offline render runs it on the program's thread.
+//
+// - **The program side never reaches the engine.** It holds the rings' near ends through this resource's calls:
+//   staging commands and publishing them, and reading the reports. Every other read of the audio side's state is the
+//   offline render's, which runs the audio side on its own thread, or the tests' seams into one.
+// - **A quantum is the engine's:** it drains the command ring, renders, and stages its reports, and then the reports are
+//   published on the way back with one store.
+
+import { audio::AudioMemory, audio::rt::Ring, audio::rt::Backlog, Command, Engine, Event };
+
+export { AudioSide };
+
+type resource AudioSide {
+    Engine engine;
+    Ring<Command, AudioMemory> commands;   // the program side stages and publishes; the audio side pops
+    Ring<Event, AudioMemory> events;       // the audio side stages and publishes; the program side pops
+
+    public ctor make(Engine engine, Ring<Command, AudioMemory> commands, Ring<Event, AudioMemory> events) {
+        this.engine = give engine;
+        this.commands = give commands;
+        this.events = give events;
+    }
+
+    // ---- the program side's ends of the rings ----
+
+    // Stages what `backlog` holds that the command ring has room for, in order: answers how many.
+    public fn isize stageFrom(ref Backlog<Command, AudioMemory> backlog) { return backlog.stageInto(ring: this.commands); }
+
+    // How many more commands the ring can stage now.
+    public fn isize room() { return this.commands.room(); }
+
+    // Stages `command` behind what is staged: false with no room, and then nothing is written.
+    public fn bool stage(Command command) { return this.commands.stage(item: command); }
+
+    // Publishes every command staged, with one store.
+    public fn void publish() { this.commands.publish(); }
+
+    // The next report on the way back, or none.
+    public fn Optional<Event> nextEvent() { return this.events.pop(); }
+
+    // The next command the audio side would take from the ring: the tests' seam, never the program side's.
+    public fn Optional<Command> nextCommand() { return this.commands.pop(); }
+
+    // ---- the audio side ----
+
+    // One render quantum: every command published before it applied, the render, and the reports published on the way
+    // back. Answers how many commands it applied.
+    @noheap public fn isize quantum() { return this.engine.renderQuantum(commands: this.commands, events: this.events); }
+
+    // ---- read on the thread that runs it: an offline render's, and the tests' seams ----
+
+    // The sample the last quantum rendered for `channel` at `frame` of it: the destination's.
+    public const fn float32 blockAt(int32 channel, int64 frame) { return this.engine.blockAt(channel: channel, frame: frame); }
+
+    public const fn Optional<int64> orderAt(int64 position) { return this.engine.orderAt(position: position); }
+
+    public const fn bool isMuted(int64 id) { return this.engine.isMuted(id: id); }
+
+    public const fn int64 late() { return this.engine.late(); }
+
+    public const fn int64 downMixed() { return this.engine.downMixed(); }
+
+    public const fn isize held() { return this.engine.held(); }
+
+    public const fn int64 refused() { return this.engine.refused(); }
+
+    public const fn isize automationEvents() { return this.engine.events(); }
+
+    public const fn isize buffers() { return this.engine.buffers(); }
+
+    public const fn float32 snapshotOf(int64 id, int32 index) { return this.engine.snapshotOf(id: id, index: index); }
+
+    public const fn int64 snapshotAtOf(int64 id, int32 index) { return this.engine.snapshotAtOf(id: id, index: index); }
+}

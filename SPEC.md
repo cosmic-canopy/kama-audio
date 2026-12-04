@@ -1348,6 +1348,21 @@ hand. Built before the context, which is its first user, so the context's own lo
   the Wasm Audio Worklet each channel's frames one after another, so a stride for each covers both.
 - **`state()`** answers its `DeviceState`, so a context reads at each update where its device is, a change it did not
   ask for included (decision 57).
+- **`timestamp()`** answers a **`DeviceTimestamp`** (decisions 58 and 59) with four fields:
+  - `frame`: a frame of its callbacks' stream, counted from 0 at the first frame its callback was asked for after the
+    open;
+  - `nanos`: when it is heard, in nanoseconds on kama's monotonic clock (`std::time`'s `monotonicNow`);
+  - `latency`: its output latency, in nanoseconds from a callback to its first frame heard;
+  - `known`: false until it has heard a frame.
+- **`underruns()`** answers a **`DeviceUnderruns`** (decisions 15 and 59): the `events` it ran dry, the `frames` it
+  missed, and the `total` it played, the missed among them, at its own rate. `known` is false where it cannot count
+  them, as a page in Firefox cannot.
+- **Each device answers both from where it learns them,** and a context reads them at each update:
+  - the web's device from the page's `getOutputTimestamp()` and `playbackStats`;
+  - a native one from what its callback recorded;
+  - a manual one as it is told.
+- **Neither is `const`:** a device that learns them on its callback's thread reads them through a crossing, whose
+  reading side moves (an atomic's load, a triple buffer's take).
 - **`DeviceError`** is `NotSupported`, `InvalidState` or `OutOfMemory`; **`DeviceState`** is `Unopened`, `Stopped`,
   `Running` or `Closed`.
 
@@ -1359,7 +1374,8 @@ hand. Built before the context, which is its first user, so the context's own lo
 - **`ManualDevice.make(options:)`** from **`ManualDeviceOptions.make()`**, whose fields are its own `sampleRate`, 48 kHz
   by default; `keepsRate`, whether it answers its own rate whatever is asked, false by default; `channels`, the most it
   plays, 2; `interleaved`, its layout, frames of channels (true) or each channel's frames in a row; `mostFrames`, the
-  most frames a callback asks for, 4,096; and `memory`, the global heap by default. `NotSupported` for a rate outside
+  most frames a callback asks for, 4,096; `countsUnderruns`, whether it can count what it misses, true by default; and
+  `memory`, the global heap by default. `NotSupported` for a rate outside
   3,000 to 768,000 Hz, channels outside 1 to 32, or no frame a callback; `OutOfMemory` with no room for its frames or
   the block that shares them, and for frames no `isize` can count, and then nothing is left drawn.
 - **It answers a request** with its own rate when none is asked or it keeps its own, else the rate asked; the channels
@@ -1369,10 +1385,19 @@ hand. Built before the context, which is its first user, so the context's own lo
 - **Before each callback its frames are NaNs,** so a frame the callback leaves is seen: `sampleAt(channel:, frame:)`
   reads what the last callback left, `None` outside the channels and frames it was handed. `callbacks()` counts the
   callbacks run, and `state()` is its `DeviceState`.
+- **It is told what a real device learns** (decision 59):
+  - **`hears(frame:, at:, latency:)`** sets what `timestamp()` answers until it is told again: that frame of its
+    callbacks' stream is heard at `at` nanoseconds, with that latency;
+  - **`misses(frames:)`** adds a miss of that many frames, an event, answering whether it was taken. It is refused for
+    no frame, and on a device made not to count, whose `underruns()` is then unknown.
+
+  Both are told on the thread that reads them. It counts every frame its callbacks were asked for through an atomic
+  that the rendering thread adds to, so `underruns()`' `total` can be read from any thread.
 - **A counted handle,** `Copyable` with a bare hand-off that moves: `copy d` is the same device, so a test keeps one copy
   to drive while a context holds another. Its frames and the block that shares them are drawn at the make from the
   program's memory (decision 36), and go back at the last drop.
-- **Tested** (`tests/src/device_tests.kama`, the `device` cases, 14 of them, each seen red against a stub first):
+- **Tested** (`tests/src/device_tests.kama`, the `device` cases, 17 of them, each seen red against a stub first but the
+  unknown device's, which the mutation pass holds):
   - a make refuses a rate outside the range, no channel, 33 channels and no frame as `NotSupported`, and takes each edge;
   - memory with no room is `OutOfMemory` at every budget short of the device, leaving nothing out, and so are 2^62
     frames of one and two channels and 2^58 of 32, without asking the memory;
@@ -1394,7 +1419,11 @@ hand. Built before the context, which is its first user, so the context's own lo
   - opened through one copy, started through another and rendered through a third, each sees one device; it draws two
     blocks, at least its frames' 4,096 bytes, the copies' drops give none back, and the last drop gives back both;
   - a `RateConverter` from 44.1 kHz pulled in the callback of a 48 kHz device, 441 frames a render, writes the same
-    samples interleaved and planar, bit for bit, and each channel's constant after its first frames.
+    samples interleaved and planar, bit for bit, and each channel's constant after its first frames;
+  - its timestamp is unknown and zero until it is told, then what it was last told, through any copy;
+  - it counts the frames its callbacks were asked for (128, 100 and 1 make 229) and each miss it is told of, an event
+    and its frames in all it played. A miss of 0 or -3 frames is refused, and a render it does not run counts nothing;
+  - one made not to count answers unknown, and takes no miss.
 
 ## Rate conversion
 
@@ -1455,7 +1484,7 @@ real-time context's rate to its device's when they differ. Built before the cont
 
 ## The real-time context
 
-**Web Audio's `AudioContext`, natively first, rendering on its device's thread** (decisions 10, 15, 16, 53 to 56). Its
+**Web Audio's `AudioContext`, natively first, rendering on its device's thread** (decisions 10, 15, 16, 53 to 59). Its
 audio side is the offline render's, the same engine through the same quantum; what is its own is the device, the FIFO in
 front of it, the converter when the rates differ, and the snapshot the program reads.
 
@@ -1484,9 +1513,12 @@ front of it, the converter when the rates differ, and the snapshot the program r
   capacity below one, a rate outside 3,000 to 768,000 Hz or not whole, a request the device cannot play, or a device that gives other
   channels than asked; `OutOfMemory` when the memory has no room, with nothing left drawn; the device's own refusals as
   theirs. A refusal before the open leaves the device unopened; after it, the device is closed. Either way it is dropped.
-- **`update()`,** the program's once a frame (decisions 9, 10 and 57): the flush, then the way back read, then the
-  freshest snapshot taken, then each parameter's timeline dropping what the snapshot's playhead has passed, then the
-  device's state read.
+- **`update()`,** the program's once a frame (decisions 9, 10, 57 and 59) does these in order:
+  1. the flush;
+  2. the way back read;
+  3. the freshest snapshot taken;
+  4. each parameter's timeline dropping what the snapshot's playhead has passed;
+  5. the device's state, timestamp and underruns read, its latency counted when it knows it.
 - **Its states** (decision 57), **`audio::AudioContextState`**, Web Audio's: `Running`, `Suspended` or `Closed`.
   **`state()`** is what the device last reported at an update, through the contract's `state()`: so a stop, a start or a
   close nobody asked of the context, an interruption or a lost device, shows as one the program asked for does. It is
@@ -1496,6 +1528,21 @@ front of it, the converter when the rates differ, and the snapshot the program r
   close answer; a suspend while suspended and a resume while running are taken. The state shows each at the next update.
 - **`close()`** closes the device at the call; the state is `Closed` at the next update, and every call after it is
   `InvalidState`, a second close too. Updates go on, the playhead where the device left it.
+- **`getOutputTimestamp()`** is Web Audio's **`AudioTimestamp`** (decision 58). It is 0 and 0 until the device has
+  heard a frame of the context, and after that has two fields:
+  - `contextTime`: the device's frame heard, on the context's clock, in seconds;
+  - `performanceTime`: when it is heard, in milliseconds on kama's monotonic clock. That clock is `performance.now()`
+    on the web and the OS's monotonic clock natively, the same clock kyoten's `Platform.now()` reads.
+
+  It is read at an update, as the device said then (§ The output timestamp and the playback statistics).
+- **`outputLatency()`** is the device's latency in seconds, as an update read it, and 0 while the device does not know
+  it. **`baseLatency()`** is the most the context holds rendered ahead of its device, a constant.
+- **`playbackStats()`** is Web Audio 1.1's **`AudioPlaybackStats`** (decisions 15 and 59), or none where the device
+  cannot count what it misses. It holds:
+  - the device's `underrunEvents`, and the `underrunDuration` and `totalDuration` at its own rate, as the make or the
+    last update read them;
+  - its latency's `minimumLatency`, `averageLatency` and `maximumLatency` across the updates since **`resetLatency()`**
+    that knew it, 0 before one.
 - **`currentTime()`** is the snapshot's playhead, whole quanta, over the sample rate, read only at an update;
   `sampleRate()` the rate asked or the device's; `numberOfChannels()`; `destination()`; and `stateFor`, as a
   `BaseAudioContext`.
@@ -1517,6 +1564,36 @@ front of it, the converter when the rates differ, and the snapshot the program r
   quantum pulls silence rather than spin.
 - **So a callback never waits for a quantum:** it renders the one it needs.
 
+### The output timestamp and the playback statistics
+
+- **The device says when its frames are heard, and the context maps them to its own** (decisions 58 and 59):
+  - From the feed's placement on, every frame the device's callback asks for is the context's next one. At the
+    device's rate the two match one for one; through the converter they follow the rates' ratio, since its positions
+    are exact (an output frame j sits at input position j × r_c / r_d).
+  - So the device's frame f is the context's (f − b) × r_c / r_d. Here b is the frames the feed played as silence
+    before it was placed (`Feed.before()`), fixed before the device starts. The frame's time is (f − b) / r_d seconds,
+    the context's rate cancelling.
+  - **So nothing new crosses in the snapshot:** what maps a frame is fixed at the make, and what the device says is
+    read from it at the update.
+- **A frame before the context's first is none of the context's:** the timestamp stays 0 and 0 until the device hears
+  frame b.
+- **`baseLatency()` is the most the context holds rendered ahead of its device at a callback's end,** each callback
+  asking for the device's period:
+  - at the device's rate, the rest of a quantum a period leaves: 128 less the period's greatest common divisor with
+    128, so 0 at 128 or 512, 64 at 64, and 127 at 441, at 1, or on a device that gives no period;
+  - with a converter, a frame waits for the converter's reach (`RateConverter.reach()`) and one frame more, with up to
+    a quantum pushed beyond, less the output frame its pull has advanced past: (reach + 129) / r_c − 1 / r_d. For a
+    44.1 kHz device under a 48 kHz context the reach is 34 frames, so 161.9 of the context's frames, 3.37 ms.
+
+  So `currentTime()` less `getOutputTimestamp()`'s `contextTime` is at most `baseLatency()` and `outputLatency()`
+  together.
+- **The playback statistics are the device's,** at its own rate.
+  - The engine counts no underrun of its own natively: a callback renders the quanta it needs, so its FIFO never runs
+    dry, and a converter with no room for a quantum, which would pull silence, cannot arise, since its capacity is
+    sized for the device's period.
+  - The engine's own count comes with the first FIFO that can run dry: the web's shared route, a ring a worker fills
+    for the worklet (AUD-7).
+
 ### The snapshot
 
 - **At the end of every quantum the audio side stages its snapshot and publishes it, then the quantum's reports**
@@ -1533,9 +1610,14 @@ front of it, the converter when the rates differ, and the snapshot the program r
   quantum: a 128-frame callback on an empty graph took 2.5 to 3.0 µs natively and 3.4 to 4.1 µs on wasm as built, and
   0.6 to 1.1 and 1.6 to 2.1 with the rows' loop cut, at a load average of 6 to 10 (`.scratch/aud29-rtcost/`). An offline context takes the same snapshot at the end of each update, so both contexts read parameters
   one way.
-- **Tested** (`tests/src/realtime_tests.kama`, the `realtime` cases, 25 of them: the first 15 each seen red against a
-  stub first but the two of memory with no room, six written for the mutations, § Proved by mutation, and the states'
-  four, each seen red against a stub first):
+- **Tested** (`tests/src/realtime_tests.kama`, the `realtime` cases, 34 of them):
+  - the first 15, each seen red against a stub first except the two of memory with no room;
+  - six written for the mutations (§ Proved by mutation);
+  - the states' four, each seen red against a stub first;
+  - the timestamps' and statistics' nine, each seen red against a stub first except the stale timestamp's, written
+    for the mutations.
+
+  What they show:
   - a make opens the device at the context's channels, a quantum's period and the device's own rate, 44.1 kHz, starts
     it, and runs no callback until the device asks;
   - at 128 frames a callback, interleaved and planar, at 441 in either layout, and at counts changing call to call,
@@ -1568,9 +1650,30 @@ front of it, the converter when the rates differ, and the snapshot the program r
     the one refused, leaving nothing out; and so with a converter's, thirty-seven; the drop closes the device and gives
     back every block;
   - while another thread renders the device, a call at a time of 441, 1, 128 or 300 frames, every update reads one
-    whole quantum: a constant's offset, set at each of a thousand quanta, matches the playhead, which never goes back; a
-    gain made and dropped each round, the snapshot never says the audio side holds more nodes than the program side's
-    rows; and after the thread the playhead is the quanta the frames played took.
+    whole quantum:
+    - a constant's offset, set at each of a thousand quanta, matches the playhead, which never goes back;
+    - with a gain made and dropped each round, the snapshot never says the audio side holds more nodes than the
+      program side's rows;
+    - the frames the device counts as played never go back;
+    - after the thread, the playhead is the quanta the frames played took, and the frames counted are those played;
+  - `getOutputTimestamp()` and `outputLatency()` are 0 until the device says it heard a frame. Told, they change only
+    at an update. After that, frame 100 heard at 1.5 ms with 8.7 ms of latency reads 100 / 48,000 s at 1.5 ms and
+    0.0087 s, and told twice between updates, the last is read;
+  - a 44.1 kHz device's frame 441 is 10 ms, 480 of a 48 kHz context's frames;
+  - on a device that played 128 frames of silence before the context's first, frame 100 is none of the context's,
+    frame 128 is its time 0, heard at 2 ms, and frame 428 is its frame 300;
+  - a suspended context answers what it last heard, and after a resume frame 384 is the context's 384, its playhead;
+  - `baseLatency()` at periods of 128, 512, 64, 441, 96 and 1 is 0, 0, 64, 127, 96 and 127 frames, the most the
+    context held ahead of its device across 300 callbacks of each. On a device that gives no period it is 127;
+  - with a converter, 44.1 kHz under 48 kHz, it is (34 + 129) / 48,000 − 1 / 44,100 s. Across 1,000 callbacks of 128,
+    the most held is never past it, and comes within a frame of it;
+  - `playbackStats()` on a 44.1 kHz device under a 48 kHz context, known from the make:
+    - a miss of 64 frames in 448 is one event, 64 / 44,100 s in 448 / 44,100;
+    - latencies of 9, 8 and 10 ms make 8 to 10 ms, averaging 9;
+    - after `resetLatency()` the latencies read 0 until an update, then 7 ms alone;
+  - a device that cannot count what it misses gives no statistics, its timestamp still read;
+  - a timestamp the device says it does not know is none, whatever its fields hold: no frame, no latency, and no
+    latency counted.
 - **The order on each side is held by review and by that last case:** the audio side's publish of the snapshot before
   the reports, and `update()`'s read of the reports before the snapshot, can be seen wrong only by the other thread
   running between the two, so no case can force it. A parameter's value never depends on it, since a row names its
@@ -2050,3 +2153,25 @@ and `suspend()`, `resume()` and `close()`) runs as the audio side's did (`.scrat
   since a device's second close changes nothing;
 - **a stop the device refuses** had no case: the scripted device now refuses its stop, and a suspend it refuses answers
   the refusal, the context still running.
+
+### Output timestamps and the underrun count
+
+Each of 70 mutations of step 1.4 runs as the audio side's did (`.scratch/aud29/mutate_timestamps.py`): native debug
+first, then the whole gate. They cover:
+- the manual device's `hears`, `misses`, `timestamp()`, `underruns()` and frame count (`src/device.kama`);
+- the feed's frames before its placement (`src/graph/audioside.kama`);
+- the converter's reach (`src/dsp/rate.kama`);
+- the context's reads, `baseLatency()` and playback statistics (`src/realtime.kama`).
+
+**68 of the 70 turn a case red,** all on the native debug leg:
+- one kama refused as written (the context's underruns left unset in its ctor) was rewritten to set them unknown, and
+  is caught;
+- the cases were sharpened from the list before the run: statistics on a 44.1 kHz device under a 48 kHz context and
+  known from the make, latencies told 9, 8 and 10 ms, a device giving no period, and a stale timestamp the device does
+  not know;
+- two parts went as redundant while writing it: the timestamp read at the make, since nothing is heard before the
+  device starts, and `resetLatency()`'s reset of the least and the most, which the first update after it takes afresh.
+
+**The other 2 are held by review:** the manual device's frame count added with a release store and read with an acquire
+load. Relaxed, either still reads a whole count on one machine, so no case can see it. This is the same as the triple
+buffer's two orders (§ The triple buffer and the real-time context's audio side).

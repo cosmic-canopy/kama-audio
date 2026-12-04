@@ -315,8 +315,50 @@ This repository's documents, each to one purpose:
     proved by mutation (SPEC.md § Proved by mutation, The real-time context's states): 10 of 10 caught, after the
     first run's misses removed the context's own refusal of a suspend and a resume after `close()`, which the device's
     contract answers, and sharpened the refused-resume case with a refused stop.
+  - on 2026-12-04, **step 1.4, output timestamps and the underrun count** (decisions 58 and 59; SPEC.md
+    § `audio::AudioDevice`, § `audio::ManualDevice`, § `audio::AudioContext`, and § The output timestamp and the
+    playback statistics):
+    - `DeviceTimestamp` and `DeviceUnderruns`, and the contract's `timestamp()` and `underruns()`;
+    - the manual device is told them (`hears`, `misses`, `countsUnderruns`), and counts its callbacks' frames through
+      an atomic;
+    - the context reads both at each `update()`, and the underruns at the make. It answers `getOutputTimestamp()`,
+      `outputLatency()`, `baseLatency()`, `playbackStats()` and `resetLatency()`;
+    - 3 `device` and 9 `realtime` cases, and the cross-thread case holding the frames played. Each was seen red against
+      a stub first, except the unknown device's and the stale timestamp's, which the mutation pass holds;
+    - proved by mutation (SPEC.md § Proved by mutation, Output timestamps and the underrun count): 68 of 70
+      caught, all on the native debug leg, and the other 2 (the frame count's release store and acquire load) held by
+      review. The list sharpened the cases before the run and removed two redundant parts: the timestamp read at the
+      make, and `resetLatency()`'s reset of the least and the most.
 
-  403 cases, green on every leg: native debug and release, wasm debug and release, and 3 goldens matched on each.
+  415 cases, green on every leg: native debug and release, wasm debug and release, and 3 goldens matched on each.
+- **Settled while building output timestamps and the underrun count, reported to the owner to object to** (within
+  decisions 15, 58 and 59):
+  - **the device's frame is mapped at the make, and nothing new crosses in the snapshot.** From the feed's placement
+    on, every frame the device's callback asks for is the context's next one, and the converter's positions are exact.
+    So the device's frame f is heard at (f − b) / r_d seconds of the context's clock, the context's rate cancelling.
+    Here b is the frames the feed played as silence before it was placed (`Feed.before()`), fixed before the device
+    starts. The plan had the map in the snapshot's header; nothing there was needed;
+  - **a device's timestamp counts its callbacks' frames, not its clock's:** frame f is the f-th frame its callback was
+    asked for since the open. So frames an underrun skipped, which no callback wrote, never shift the map. A native
+    device whose clock jumps over an overload (CoreAudio's `mSampleTime`) reports the callback frame heard;
+  - **`timestamp()` and `underruns()` are not `const`,** unlike `state()`: a device that learns them on its callback's
+    thread reads them through a crossing whose reading side moves. kama's `Atomic` load is not `const`, and a triple
+    buffer's take swaps;
+  - **`baseLatency()` is the most the context holds rendered ahead of its device at a callback's end,** each callback
+    asking for the period the device gave (SPEC.md § The output timestamp and the playback statistics). At the
+    device's rate that is 128 less the period's greatest common divisor with 128. With a converter it is its reach and
+    a quantum, less an output frame: 161.9 frames for 44.1 kHz under 48 kHz. A device asking other counts than its
+    period may hold up to 127 frames at its rate. So `currentTime()` less `contextTime` is at most `baseLatency()` and
+    `outputLatency()` together, which is what Web Audio's two mean;
+  - **`playbackStats()` is known from the make, and none where the device cannot count.** Its latencies are the
+    device's `outputLatency`, sampled once an update: the least, average and most since `resetLatency()`. That
+    function is the context's, since the statistics are a value copied out; Web Audio has it on the statistics object;
+  - **the engine counts no underrun of its own natively.** A callback renders the quanta it needs, so the FIFO never
+    runs dry, and the converter's room is sized for the device's period. A count of its own would be code no case
+    could reach, so it comes with the first FIFO that can run dry: the web's shared route, a ring a worker fills for
+    the worklet (AUD-7);
+  - **the manual device is told on the thread that reads it,** as a test drives it, and counts its callbacks' frames
+    through an atomic, since another thread may render it.
 - **Settled while building the context's states, reported to the owner to object to** (within decisions 16, 53 and 57):
   - **`AudioDevice` gains `state()`,** a `const fn` answering its `DeviceState`, which `ManualDevice` had: the context
     reads it at each `update()`, so a change nobody asked for shows, and a console's device reports its own;
@@ -916,18 +958,32 @@ This repository's documents, each to one purpose:
     source, its table, loop and reader (2026-11-24 and 25); its loop's edges and stereo buffers (2026-11-27); and the
     golden harness, the first golden `loop-exact`, and `setValueCurveAtTime` with the golden `param-automation`, which
     finishes `AudioParam`'s timeline (2026-12-02). What is left, in order:
-    0. **The start:** pull kyoten, fast-forward `../kama-window` and `../kama-graphics`, and run both gates on the pin;
-       read kama's log on origin's `dev` since `349fde25` (its tip on 2026-12-04, 0.9.1056; the pin, `2f590b38`, is
-       0.9.1051). **On 2026-12-04 the range from 0.9.1052 to 0.9.1056 was read and closes no gap the package waits on,
-       so the pin stays:** 0.9.1052 moves Windows' isolates, job pool and channels onto Win32's own threads (KR-462's
+    0. **The start:**
+       - pull kyoten;
+       - fast-forward `../kama-window`, `../kama-gpu`, `../kama-graphics` and `../kama-image`, which kyoten's workspace
+         names since its engine draws through `@kama/graphics`. Clone any that is missing: `../kama-image` was, on
+         2026-12-04;
+       - run both gates on the pin;
+       - read kama's log on origin's `dev` since `cf196e01` (its tip on 2026-12-04, 0.9.1062; the pin, `2f590b38`, is
+         0.9.1051).
+
+       **At the second session of 2026-12-04, the range from 0.9.1057 to 0.9.1062 was read, and the pin stays:**
+       - 0.9.1057 closes KR-460. A store into a place that owns drops what it held, so a bump would let the package
+         reassign a local of `Optional<string>` and its kin;
+       - the rest closes no gap the package waits on: a generic's inference from a `match` payload (KR-465), macOS
+         binaries stamped with their deployment target (KR-455), a job a fiber runs blocking its thread (KR-458), and
+         `View.splitAt` with `spawn`'s views (KR-3).
+
+       **Earlier that day the range from 0.9.1052 to 0.9.1056 was read, and closes no gap the package waits on:**
+       0.9.1052 moves Windows' isolates, job pool and channels onto Win32's own threads (KR-462's
        decision 4), and the package starts none of kama's threads; 0.9.1053 infers a generic's type from a value
        reached through a box or a contract; 0.9.1054 builds `x86_64-windows-msvc` with Visual Studio; 0.9.1055 makes an
        enumerator outside `int` a macro of its enum's type; and 0.9.1056 runs an operator's operands, a receiver and a
        compound store in the order written on any C compiler. A bump to 0.9.1056 would bring that order, which no case
-       here has shown wrong; it is the owner's to ask for. KR-460, filed and open, leaks
+       here has shown wrong; it is the owner's to ask for. KR-460 leaks, on the pin,
        what a local of `Optional<string>`, `Result<string, E>` or `Optional<DynamicArray<…>>` held when a call's result
        is assigned to it: nothing here assigns to one, so a new local of those types is declared, never reassigned,
-       until it closes.
+       until a bump past 0.9.1057 brings its fix.
     1. **The real-time `AudioContext`, natively first, its device handed in** (decision 53). Its converter is built
        (`audio::dsp::RateConverter`, decision 54, 2026-12-03), and so is its device seam (2026-12-03). In order, each
        test-first:
@@ -941,12 +997,20 @@ This repository's documents, each to one purpose:
           state, so a real-time state draws no output, and a device is handed one `Feed`, drawn before the open;
        3. ~~the rest of `AudioContext`~~: its states built on 2026-12-04 (decision 57: `suspend()` and `resume()` answered
           at the call, `state()` polled at `update()`), after decision 56 (one type, the device boxed by `boxDevice`);
-       4. **output timestamps and the underrun count,** what the device reports and what the FIFO counts: the next
-          step. The snapshot's header carries them, beside the playhead (decision 9: "the playhead's frame with its
-          output timestamp"), and the manual device needs a way to say when a frame plays and how many it missed, so a
-          test can drive both. Its first question is the timestamp's form: Web Audio's `getOutputTimestamp()`, a context
-          time and a performance time, or a frame and the host's clock;
-       5. **`MiniaudioDevice`** (decision 17), vendored through the C seam, muted or the null device in the gate.
+       4. ~~output timestamps and the underrun count~~: built on 2026-12-04, after decisions 58 (Web Audio's form) and 59
+          (polled from the device), asked at the start (§ Built above, SPEC.md § The output timestamp and the playback
+          statistics). The device says when its frames are heard, and the context maps them at the make. Nothing new
+          crosses in the snapshot;
+       5. **`MiniaudioDevice`** (decision 17), vendored through the C seam, muted or the null device in the gate: the
+          next step. Beyond the open, start, stop, close and state, its `timestamp()` and `underruns()` need what
+          miniaudio 0.11.25 does not give:
+          - it discards CoreAudio's `AudioTimeStamp` (`(void)pTimeStamp` in `ma_on_output__coreaudio`);
+          - it has no overload count.
+
+          So its callback records the pair it can know behind a latest-value crossing of its own. That pair is either
+          the monotonic clock at the callback's entry plus the device's latency, or, through decision 17's small seams,
+          CoreAudio's `mHostTime` and its `kAudioDeviceProcessorOverload` listener (as `area4/rt` did), WASAPI's
+          `IAudioClock`, and PipeWire's `pw_time`. Which of the two is likely its first question.
 
        Decisions 53 and 54 were asked at the end of 2026-12-03, once decisions 11 and 15 to 17, RESEARCH.md § 7.3 and
        § 9.4, and `area4/rt/` had been read; the rest of its questions come as each part comes up.
@@ -957,9 +1021,9 @@ This repository's documents, each to one purpose:
     them (decision 52).
   - **A mutation pass takes about 45 s a mutation** through the whole gate on a quiet machine, so a batch of 100 is over
     an hour: run it in the background from a worktree, as `.scratch/aud29/mutate_curve.py` does.
-- **Read first:** § Decided (4, 6, 9, 11, 15 to 17, 24 and 32 to 57 above all), SPEC.md § The real-time context, § The
-  device, § Rate conversion and § The latest value, then § Contexts and nodes, § The commands, § The
-  audio side and the way back, § Connections, § The offline render, § The destination and the render's order, § The
+- **Read first:** § Decided (4, 6, 9, 11, 15 to 17, 24 and 32 to 59 above all), SPEC.md § The real-time context (with
+  § The output timestamp and the playback statistics), § The device, § Rate conversion and § The latest value, then
+  § Contexts and nodes, § The commands, § The audio side and the way back, § Connections, § The offline render, § The destination and the render's order, § The
   render and the first source and § Parameters, ROADMAP_DETAIL.md § AUD-29, RESEARCH.md § 11 (the engines' render
   memory and the layouts timed), § 12 (Web Audio's parameters and the engines' timelines), § 13 (sample memory) and
   § 14 (reading a buffer between its frames), SPEC.md § The goldens, and the probes it starts from (`aud-probe-cmd` for
@@ -986,8 +1050,16 @@ This repository's documents, each to one purpose:
     0.9.945.
   - This package's gate is green on it with no change: 366 cases on every leg and its 3 goldens matched on each
     (2026-12-03). The open gaps reproduce there, each repro run (KAMA_GAPS.md). kyoten's `tools/test.sh` is green on it
-    on the Mac (2026-12-03): the engine's 1080 cases natively and on wasm, each debug and release, the frame guard, the
-    tool's 340, `kyoten check`, fps natively and on wasm, and vr checked.
+    on the Mac (2026-12-03, and again on 2026-12-04 at kyoten `3f1b442`):
+    - the engine's 1130 cases natively and on wasm, each debug and release;
+    - the frame guard;
+    - the tool's 350;
+    - `kyoten check`;
+    - fps natively and on wasm;
+    - vr checked.
+
+    Since the engine draws through `@kama/graphics`, it needs `../kama-gpu`, `../kama-image` and `../kama-graphics`
+    beside it, and wgpu-native for macOS in `../kama-gpu/third_party/wgpu/Darwin-arm64`.
     Its native legs need Homebrew's `CPATH` and `LIBRARY_PATH`, where the engine's tests compile `@kama/window`'s C;
     `.scratch/env.sh` sets both.
   - **The editor's language server is an older kama than the pin:** it flags `when:` and `out` as reserved in code the

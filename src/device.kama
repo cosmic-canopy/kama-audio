@@ -23,10 +23,10 @@
 //   did not write is seen.
 
 import { AudioMemory, audio::store::Slots, audio::rt::CapacityError, audio::graph::MOST_CHANNELS, std::memory::Shared,
-         std::memory::Owned };
+         std::memory::Owned, std::concurrent::Atomic, std::concurrent::MemoryOrder };
 
-export { AudioDevice, DeviceRender, DeviceRequest, DeviceFormat, DeviceError, DeviceState, ManualDevice,
-         ManualDeviceOptions, boxDevice };
+export { AudioDevice, DeviceRender, DeviceRequest, DeviceFormat, DeviceError, DeviceState, DeviceTimestamp,
+         DeviceUnderruns, ManualDevice, ManualDeviceOptions, boxDevice };
 
 comptime int64 LOWEST_RATE = 3000;     // Web Audio's range for a sample rate, in whole Hz
 comptime int64 HIGHEST_RATE = 768000;
@@ -76,6 +76,29 @@ type value DeviceFormat {
 // Where a device is in its life: made, opened and stopped, running, or closed.
 type enum DeviceState { Unopened, Stopped, Running, Closed; }
 
+// When a device hears a frame (decisions 58 and 59): a frame of its callbacks' stream, counted from 0 at the first frame
+// its callback was asked for after the open, heard at `nanos` on kama's monotonic clock (`std::time`'s
+// `monotonicNow`), with its output latency. Not known until it has heard a frame.
+type value DeviceTimestamp {
+    public bool known = false;
+    public int64 frame = 0;      // the frame heard, of every frame its callbacks were asked for since the open
+    public int64 nanos = 0;      // when, in nanoseconds on kama's monotonic clock
+    public int64 latency = 0;    // its output latency, in nanoseconds: from a callback to its first frame heard
+
+    public ctor make() { }
+}
+
+// What a device has missed (decisions 15 and 59): the times it ran dry and the frames it missed, of every frame it
+// played, the missed among them, at its own rate. Not known where it cannot count them, as a page in Firefox cannot.
+type value DeviceUnderruns {
+    public bool known = false;
+    public int64 events = 0;     // the times it ran dry
+    public int64 frames = 0;     // the frames it missed
+    public int64 total = 0;      // the frames it played, the missed among them
+
+    public ctor make() { }
+}
+
 type contract AudioDevice for resource {
     // Opens the device for `request`, its callback `render` handed `user` on every call, and answers what it gave.
     // `NotSupported` for a request it cannot play, and `InvalidState` once it has been opened or closed.
@@ -93,6 +116,13 @@ type contract AudioDevice for resource {
     // Where it is now: what a context reads at each `update()` (decision 57), so a stop or a start nobody asked for, an
     // interruption or a lost device, shows as one the program asked for does.
     const fn DeviceState state();
+
+    // The frame it last knew heard, when, and its output latency: what a context reads at each `update()` (decision 59).
+    // Not `const`: a device that learns it on its callback's thread reads it through a crossing whose reading side moves.
+    fn DeviceTimestamp timestamp();
+
+    // What it has missed of what it played, or not known where it cannot count it (decision 59); not `const`, the same way.
+    fn DeviceUnderruns underruns();
 }
 
 // `device` moved into a block drawn from `memory`, behind a box over the contract, as `AudioContext.make` takes its
@@ -120,6 +150,7 @@ type value ManualDeviceOptions {
     public int32 channels = 2;          // the most channels it plays
     public bool interleaved = true;     // frames of channels, as miniaudio's callback; or each channel's frames in a row, as a worklet's
     public int64 mostFrames = 4096;     // the most frames a callback asks for
+    public bool countsUnderruns = true; // whether it can count what it misses, as a page in Firefox cannot
     public AudioMemory memory = AudioMemory.global();
 
     public ctor make() { }
@@ -143,6 +174,11 @@ type resource ManualState {
     int32 opened = 0;     // the channels the callback writes
     int64 last = 0;       // the frames the last callback wrote
     int64 calls = 0;
+    DeviceTimestamp heard;   // as it was last told, on the thread that reads it
+    bool counts = true;      // whether it can count what it misses
+    int64 events = 0;        // the misses it was told of, and their frames, on the thread that reads them
+    int64 missed = 0;
+    Atomic<int64> asked;     // the frames its callbacks were asked for: added by the thread that renders, read by any
 
     public unsafe ctor make(Slots<float32, AudioMemory> frames, ManualDeviceOptions options) {
         this.frames = give frames;
@@ -157,6 +193,11 @@ type resource ManualState {
         this.opened = 0;
         this.last = 0;
         this.calls = 0;
+        this.heard = DeviceTimestamp.make();
+        this.counts = options.countsUnderruns;
+        this.events = 0;
+        this.missed = 0;
+        this.asked = Atomic.make(value: 0);
     }
 
     public unsafe fn Result<DeviceFormat, DeviceError> open(DeviceRequest request, DeviceRender render, UnsafePtr user) {
@@ -208,6 +249,8 @@ type resource ManualState {
                       channelStride: channelStride, frames: frames);
         this.last = frames;
         this.calls = this.calls + 1;
+        int64 sum = this.asked.loadExplicit(order: MemoryOrder::Relaxed) + frames;
+        this.asked.storeExplicit(value: sum, order: MemoryOrder::Release);
         return true;
     }
 
@@ -222,6 +265,32 @@ type resource ManualState {
     public const fn int64 callbacks() { return this.calls; }
 
     public const fn DeviceState state() { return this.now; }
+
+    public fn void hears(int64 frame, int64 at, int64 latency) {
+        this.heard.known = true;
+        this.heard.frame = frame;
+        this.heard.nanos = at;
+        this.heard.latency = latency;
+    }
+
+    public fn bool misses(int64 frames) {
+        if (!this.counts || frames < 1) { return false; }
+        this.events = this.events + 1;
+        this.missed = this.missed + frames;
+        return true;
+    }
+
+    public fn DeviceTimestamp timestamp() { return this.heard; }
+
+    public fn DeviceUnderruns underruns() {
+        DeviceUnderruns u = DeviceUnderruns.make();
+        if (!this.counts) { return u; }
+        u.known = true;
+        u.events = this.events;
+        u.frames = this.missed;
+        u.total = this.asked.loadExplicit(order: MemoryOrder::Acquire) + this.missed;
+        return u;
+    }
 }
 
 type resource ManualDevice implements AudioDevice, Copyable<This>(bare: give) {
@@ -285,4 +354,20 @@ type resource ManualDevice implements AudioDevice, Copyable<This>(bare: give) {
     public const fn int64 callbacks() { return this.inner.callbacks(); }
 
     public const fn DeviceState state() { return this.inner.state(); }
+
+    // What it was last told it heard (`hears`), unknown before.
+    public fn DeviceTimestamp timestamp() { return this.inner.timestamp(); }
+
+    // The frames its callbacks were asked for and the misses it was told of (`misses`), or unknown when it was made not to
+    // count them.
+    public fn DeviceUnderruns underruns() { return this.inner.underruns(); }
+
+    // Tells it that frame `frame` of its callbacks' stream is heard at `at` nanoseconds on kama's monotonic clock, with
+    // an output latency of `latency` nanoseconds, as a real device learns it: `timestamp()` answers that until told again.
+    // Told on the thread that reads it.
+    public fn void hears(int64 frame, int64 at, int64 latency) { this.inner.hears(frame: frame, at: at, latency: latency); }
+
+    // Tells it that it ran dry for `frames` frames, as a real device learns it: true when taken, false for no frame or on a
+    // device made not to count what it misses. Told on the thread that reads it.
+    public fn bool misses(int64 frames) { return this.inner.misses(frames: frames); }
 }

@@ -147,11 +147,13 @@ type resource Feed {
     UnsafePtr<AudioSide> audio = null;
     UnsafePtr<RateConverter> converter = null;
     int64 most = 0;
+    int64 unplaced = 0;   // the frames it played as silence before it was placed
 
     public unsafe ctor make() {
         this.audio = null;
         this.converter = null;
         this.most = 0;
+        this.unplaced = 0;
     }
 
     // Feeds the device from `audio`, through `converter` when it is not null, pulled at most `most` frames at a time.
@@ -163,6 +165,11 @@ type resource Feed {
 
     // Where it is, for the device's user pointer: in a block of its own, which never moves.
     public unsafe fn UnsafePtr<Feed> where() { return addr(of: this); }
+
+    // The device frames it played as silence before it was placed: so the context's first frame went out at this one of
+    // the device's (decision 59). Written only before the placing, on the thread that places it or before the device
+    // starts.
+    public const fn int64 before() { return this.unplaced; }
 
     // The device's callback, as `AudioSide.fill` writes it.
     @noheap public unsafe fn void render(UnsafePtr<float32> output, int32 channels, int64 frameStride, int64 channelStride,
@@ -177,6 +184,7 @@ type resource Feed {
                 }
                 j = j + 1;
             }
+            this.unplaced = this.unplaced + frames;
             return;
         }
         if (this.converter == null) {

@@ -153,6 +153,10 @@ type resource RateConverter {
 
     public const fn int32 channels() { return this.lanes; }
 
+    // Its reach, in input frames: a position reads this many before it and one more after it, so a frame pushed is
+    // pulled no sooner than this and one more have been pushed after it.
+    public const fn int64 reach() { return this.span; }
+
     // How many input frames a push can take now.
     public const fn int64 room() { return this.capacity - this.have; }
 

@@ -10,9 +10,12 @@
 //   pointer it was opened with, the channels asked, and the strides of its layout; before each, its frames are NaNs.
 // - Its copies are one device, and its memory goes back at the last drop.
 // - A rate converter pulled in its callback writes the same samples in either layout.
+// - It answers when a frame was heard only as told, through any copy (decision 59); and it counts every frame its
+//   callbacks were asked for and each miss it is told of, or nothing, as unknown, when it cannot count them.
 
 import { Tally, countedIn, std::collections::FixedArray, audio::AudioMemory, audio::AudioDevice, audio::DeviceRequest,
-         audio::DeviceFormat, audio::DeviceError, audio::DeviceRender, audio::DeviceState, audio::ManualDevice, audio::ManualDeviceOptions,
+         audio::DeviceFormat, audio::DeviceError, audio::DeviceRender, audio::DeviceState, audio::DeviceTimestamp,
+         audio::DeviceUnderruns, audio::ManualDevice, audio::ManualDeviceOptions,
          audio::dsp::RateConverter, audio::dsp::RateError };
 
 export { deviceTests };
@@ -660,6 +663,78 @@ unsafe fn string converterInEitherLayout() {
     return "";
 }
 
+// It answers when a frame was heard only as told, and what it was told last, through any copy.
+unsafe fn string toldWhenHeard() {
+    Optional<ManualDevice> made = deviceOf(options: optionsOf(rate: 48000, channels: 2, interleaved: true, most: 256));
+    ManualDevice d = match (give made) { case Some(value: x): give x; case None: { return "the device was refused"; } };
+    DeviceTimestamp t = d.timestamp();
+    if (t.known || t.frame != 0 || t.nanos != 0 || t.latency != 0) {
+        return "before it was told, it answered frame ${t.frame} at ${t.nanos} ns with ${t.latency} ns of latency";
+    }
+    ManualDevice other = copy d;
+    other.hears(frame: 300, at: 5000000, latency: 8700000);
+    t = d.timestamp();
+    if (!t.known || t.frame != 300 || t.nanos != 5000000 || t.latency != 8700000) {
+        return "told frame 300 heard at 5 ms with 8.7 ms of latency, it answered frame ${t.frame} at ${t.nanos} ns with ${t.latency} ns";
+    }
+    d.hears(frame: 1, at: 7, latency: 3);
+    t = other.timestamp();
+    if (!t.known || t.frame != 1 || t.nanos != 7 || t.latency != 3) {
+        return "told again, frame 1 at 7 ns with 3, its copy answered frame ${t.frame} at ${t.nanos} ns with ${t.latency}";
+    }
+    return "";
+}
+
+// The underruns it answers, as a sentence for a verdict.
+fn string underrunsAre(DeviceUnderruns u, bool known, int64 events, int64 frames, int64 total, const ref string moment) {
+    if (u.known == known && u.events == events && u.frames == frames && u.total == total) { return ""; }
+    return "${moment}, it answered known ${u.known}, ${u.events} events, ${u.frames} frames missed of ${u.total}, not known ${known}, ${events}, ${frames} of ${total}";
+}
+
+// It counts every frame its callbacks were asked for, and each miss it is told of, an event and its frames, in all it
+// played; a miss of no frame is refused, and a render it does not run counts nothing.
+unsafe fn string countsWhatItMisses() {
+    Optional<ManualDevice> made = deviceOf(options: optionsOf(rate: 48000, channels: 2, interleaved: true, most: 256));
+    ManualDevice d = match (give made) { case Some(value: x): give x; case None: { return "the device was refused"; } };
+    InlineArray<int64>#(8) cells = [0; (8)];
+    string why = underrunsAre(u: d.underruns(), known: true, events: 0, frames: 0, total: 0, moment: "made");
+    if (!why.isEmpty()) { return why; }
+    string got = openedAs(r: d.open(request: DeviceRequest.make(channels: 2), render: record,
+                                    user: cast<UnsafePtr>(addr(of: cells[0]))));
+    if (got != "") { return "the open answered '${got}'"; }
+    got = calledAs(r: d.start());
+    if (!d.render(frames: 128) || !d.render(frames: 100) || !d.render(frames: 1)) { return "a render did not run"; }
+    why = underrunsAre(u: d.underruns(), known: true, events: 0, frames: 0, total: 229, moment: "after 229 frames");
+    if (!why.isEmpty()) { return why; }
+    if (!d.misses(frames: 64)) { return "a miss of 64 frames was refused"; }
+    why = underrunsAre(u: d.underruns(), known: true, events: 1, frames: 64, total: 293, moment: "after a miss of 64");
+    if (!why.isEmpty()) { return why; }
+    if (d.misses(frames: 0)) { return "a miss of no frame was taken"; }
+    if (d.misses(frames: -3)) { return "a miss of -3 frames was taken"; }
+    got = calledAs(r: d.stop());
+    if (d.render(frames: 128)) { return "a render after the stop ran"; }
+    why = underrunsAre(u: d.underruns(), known: true, events: 1, frames: 64, total: 293,
+                       moment: "after misses of no frame and a render it did not run");
+    if (!why.isEmpty()) { return why; }
+    if (!d.misses(frames: 5)) { return "a miss of 5 frames was refused"; }
+    return underrunsAre(u: d.underruns(), known: true, events: 2, frames: 69, total: 298, moment: "after a second miss");
+}
+
+// One that cannot count what it misses answers it unknown, and takes no miss.
+unsafe fn string unknownWhereItCannotCount() {
+    ManualDeviceOptions o = optionsOf(rate: 48000, channels: 2, interleaved: true, most: 256);
+    o.countsUnderruns = false;
+    Optional<ManualDevice> made = deviceOf(options: o);
+    ManualDevice d = match (give made) { case Some(value: x): give x; case None: { return "the device was refused"; } };
+    InlineArray<int64>#(8) cells = [0; (8)];
+    string got = openedAs(r: d.open(request: DeviceRequest.make(channels: 2), render: record,
+                                    user: cast<UnsafePtr>(addr(of: cells[0]))));
+    got = calledAs(r: d.start());
+    if (!d.render(frames: 128)) { return "a render did not run"; }
+    if (d.misses(frames: 64)) { return "a device that cannot count its misses took one"; }
+    return underrunsAre(u: d.underruns(), known: false, events: 0, frames: 0, total: 0, moment: "after a render and a miss");
+}
+
 fn void deviceTests(ref Tally t) {
     t.verdict(name: "device: a make refuses what it cannot play", why: refusesWhatItCannotPlay());
     t.verdict(name: "device: memory with no room is OutOfMemory, leaving nothing out", why: noRoom());
@@ -678,4 +753,8 @@ fn void deviceTests(ref Tally t) {
     t.verdict(name: "device: its copies are one device, its memory back at the last drop", why: copiesAreOneDevice());
     t.verdict(name: "device: a rate converter pulled in its callback writes the same samples in either layout",
               why: converterInEitherLayout());
+    t.verdict(name: "device: it answers when a frame was heard only as told, through any copy", why: toldWhenHeard());
+    t.verdict(name: "device: it counts the frames its callbacks were asked for and each miss it is told of",
+              why: countsWhatItMisses());
+    t.verdict(name: "device: one that cannot count what it misses answers it unknown", why: unknownWhereItCannotCount());
 }

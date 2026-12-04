@@ -19,9 +19,10 @@
 import { audio::graph::ContextState, audio::graph::ContextKey, audio::graph::Feed, audio::graph::renderFeed,
          audio::graph::Snapshot, audio::graph::stateFrom, audio::graph::MOST_CHANNELS, audio::graph::QUANTUM,
          audio::dsp::RateConverter, audio::dsp::RateError, AudioMemory, AudioError, BaseAudioContext, AudioDestinationNode, AudioDevice,
-         DeviceRequest, DeviceFormat, DeviceRender, DeviceError, DeviceState, std::memory::Shared, std::memory::Owned };
+         DeviceRequest, DeviceFormat, DeviceRender, DeviceError, DeviceState, DeviceTimestamp, DeviceUnderruns,
+         std::memory::Shared, std::memory::Owned };
 
-export { AudioContext, AudioContextOptions, AudioContextState };
+export { AudioContext, AudioContextOptions, AudioContextState, AudioTimestamp, AudioPlaybackStats };
 
 comptime float32 LOWEST = 3000;      // Web Audio's range for a sample rate, in Hz
 comptime float32 HIGHEST = 768000;
@@ -46,6 +47,30 @@ type value AudioContextOptions {
 // `update()`.
 type enum AudioContextState { Suspended, Running, Closed; }
 
+// Web Audio's `AudioTimestamp` (decision 58): the frame being heard, on the context's own clock in `currentTime`'s
+// seconds, and when it is heard, in milliseconds on kama's monotonic clock (`std::time`'s `monotonicNow`):
+// `performance.now()` on the web, the OS's monotonic clock natively. Both 0 until a frame of the context is heard.
+type value AudioTimestamp {
+    public float64 contextTime = 0;
+    public float64 performanceTime = 0;
+
+    public ctor make() { }
+}
+
+// Web Audio 1.1's `AudioPlaybackStats` (decisions 15 and 59): the device's underruns, its count and their duration, of
+// all it played, at its own rate; and its output latency's least, average and most across the updates since the
+// context's `resetLatency()`, in seconds.
+type value AudioPlaybackStats {
+    public float64 underrunDuration = 0;
+    public int64 underrunEvents = 0;
+    public float64 totalDuration = 0;
+    public float64 averageLatency = 0;
+    public float64 minimumLatency = 0;
+    public float64 maximumLatency = 0;
+
+    public ctor make() { }
+}
+
 // A device's state as the context's.
 fn AudioContextState contextStateOf(DeviceState s) {
     return match (s) {
@@ -54,6 +79,31 @@ fn AudioContextState contextStateOf(DeviceState s) {
         case Running: AudioContextState::Running;
         case Closed: AudioContextState::Closed;
     };
+}
+
+// The greatest common divisor of two positive counts.
+fn int64 gcdOf(int64 a, int64 b) {
+    int64 x = a;
+    int64 y = b;
+    while (y != 0) {
+        int64 r = x % y;
+        x = y;
+        y = r;
+    }
+    return x;
+}
+
+// What a context adds between a render and its device, in seconds (decision 58's `baseLatency`): the most it holds
+// rendered ahead of its device at a callback's end, each callback asking for the device's period. At the device's rate,
+// the rest of a quantum a period leaves: 128 less the period's greatest common divisor with 128, or 127 for a device
+// that gives no period. With a converter, its reach and one frame more, which a frame waits for, and up to a quantum
+// pushed beyond, less the output frame its pull has advanced past (`RateConverter`).
+fn float64 heldAhead(int64 period, float32 contextRate, int64 deviceRate, int64 reach, bool converting) {
+    if (converting) {
+        return cast<float64>(reach + 1 + QUANTUM) / cast<float64>(contextRate) - 1.0 / cast<float64>(deviceRate);
+    }
+    int64 g = period >= 1 ? gcdOf(a: period, b: QUANTUM) : 1;
+    return cast<float64>(QUANTUM - g) / cast<float64>(deviceRate);
 }
 
 fn AudioError fromDevice(DeviceError e) {
@@ -73,6 +123,14 @@ type resource AudioContext implements BaseAudioContext {
     int32 channels = 2;
     AudioContextState current = AudioContextState::Running;   // as the device last reported at an update
     bool closed = false;                                         // close() was called, so a second is refused
+    int64 before = 0;            // the device frames its feed played before the context's first (decision 59)
+    float64 added = 0;           // baseLatency, in seconds
+    DeviceTimestamp heard;       // as the device said at the make or the last update
+    DeviceUnderruns missed;
+    int64 latencies = 0;         // the updates since resetLatency() that knew the device's latency, and its sum, least and
+    int64 latencySum = 0;        // most across them, in nanoseconds
+    int64 latencyLeast = 0;
+    int64 latencyMost = 0;
 
     friend audiotests::realtimeRowsHeldIn[rowsHeld];
     friend audiotests::realtimeAudioHeldIn[audioHeld];
@@ -80,7 +138,7 @@ type resource AudioContext implements BaseAudioContext {
 
     private ctor adopt(Shared<ContextState, AudioMemory> state, Owned<AudioDevice, AudioMemory> device,
                        Owned<Feed, AudioMemory> feed, Optional<Owned<RateConverter, AudioMemory>> converter,
-                       DeviceFormat format, int32 channels) {
+                       DeviceFormat format, int32 channels, int64 before, float64 added) {
         this.graph = give state;
         this.device = give device;
         this.feed = give feed;
@@ -89,6 +147,14 @@ type resource AudioContext implements BaseAudioContext {
         this.channels = channels;
         this.current = AudioContextState::Running;
         this.closed = false;
+        this.before = before;
+        this.added = added;
+        this.heard = this.device.timestamp();
+        this.missed = this.device.underruns();
+        this.latencies = 0;
+        this.latencySum = 0;
+        this.latencyLeast = 0;
+        this.latencyMost = 0;
     }
 
     // A context of `options.numberOfChannels` channels on `device`, its state drawn from `options.memory`, running from
@@ -138,6 +204,7 @@ type resource AudioContext implements BaseAudioContext {
         // names and the context's box drops.
         Optional<Owned<RateConverter, AudioMemory>> converter = Optional::None;
         UnsafePtr<RateConverter> converting = null;
+        int64 reach = 0;
         int64 contextRate = cast<int64>(rate);
         if (format.sampleRate != contextRate) {
             Result<RateConverter, RateError> made =
@@ -150,6 +217,7 @@ type resource AudioContext implements BaseAudioContext {
                     return Result::Err(error: e == RateError::OutOfMemory ? AudioError::OutOfMemory : AudioError::NotSupported);
                 }
             };
+            reach = rc.reach();
             Optional<UnsafePtr> block = options.memory.allocate(bytes: sizeof(RateConverter), align: alignof(RateConverter));
             UnsafePtr raw = match (block) {
                 case Some(value: r): r;
@@ -162,6 +230,9 @@ type resource AudioContext implements BaseAudioContext {
             converter = Optional::Some(value: give boxed);
         }
         feed.place(audio: state.audioSide(), converter: converting, most: format.period);
+        int64 before = feed.before();
+        float64 added = heldAhead(period: format.period, contextRate: rate, deviceRate: format.sampleRate, reach: reach,
+                                  converting: converting != null);
         Result<Unit, DeviceError> started = device.start();
         match (started) {
             case Ok(value: u): { }
@@ -169,19 +240,29 @@ type resource AudioContext implements BaseAudioContext {
         };
         return Result::Ok(value: AudioContext.adopt(state: give state, device: give device, feed: give feed,
                                                      converter: give converter, format: format,
-                                                     channels: options.numberOfChannels));
+                                                     channels: options.numberOfChannels, before: before, added: added));
     }
 
     public const fn float32 sampleRate() { return this.graph.sampleRate(); }
 
     public const fn int32 numberOfChannels() { return this.channels; }
 
-    // The program's call once a frame (decisions 9, 10 and 57): the calls made since the last one flushed to the audio
-    // side, then the way back read, then the freshest snapshot taken, then the device's state read.
+    // The program's call once a frame (decisions 9, 10, 57 and 59): the calls made since the last one flushed to the audio
+    // side, then the way back read, then the freshest snapshot taken, then the device's state, timestamp and underruns
+    // read, its latency counted when it knows it.
     public fn void update() {
         isize sent = this.graph.flush();
         this.graph.settle();
         this.current = contextStateOf(s: this.device.state());
+        this.heard = this.device.timestamp();
+        this.missed = this.device.underruns();
+        if (this.heard.known) {
+            int64 l = this.heard.latency;
+            if (this.latencies == 0 || l < this.latencyLeast) { this.latencyLeast = l; }
+            if (this.latencies == 0 || l > this.latencyMost) { this.latencyMost = l; }
+            this.latencySum = this.latencySum + l;
+            this.latencies = this.latencies + 1;
+        }
     }
 
     // Web Audio's `state` (decision 57): `Running`, `Suspended` or `Closed`, as the device last reported at an update.
@@ -215,6 +296,48 @@ type resource AudioContext implements BaseAudioContext {
         this.device.close();
         this.closed = true;
         return Result::Ok(value: Unit::Unit);
+    }
+
+    // Web Audio's `getOutputTimestamp()` (decisions 58 and 59): the frame the device last said it heard, as an update read
+    // it, on the context's clock, and when; both 0 until it has heard a frame of the context.
+    public const fn AudioTimestamp getOutputTimestamp() {
+        AudioTimestamp t = AudioTimestamp.make();
+        if (!this.heard.known || this.heard.frame < this.before) { return t; }
+        t.contextTime = cast<float64>(this.heard.frame - this.before) / cast<float64>(this.format.sampleRate);
+        t.performanceTime = cast<float64>(this.heard.nanos) / 1000000.0;
+        return t;
+    }
+
+    // Web Audio's `outputLatency`: the device's, from a callback to its first frame heard, in seconds, as an update read it.
+    public const fn float64 outputLatency() {
+        return this.heard.known ? cast<float64>(this.heard.latency) / 1000000000.0 : 0.0;
+    }
+
+    // Web Audio's `baseLatency`: the most the context holds rendered ahead of its device at a callback's end, in seconds.
+    public const fn float64 baseLatency() { return this.added; }
+
+    // Web Audio 1.1's `playbackStats` (decisions 15 and 59): none where the device cannot count what it misses.
+    public const fn Optional<AudioPlaybackStats> playbackStats() {
+        if (!this.missed.known) { return Optional::None; }
+        float64 r = cast<float64>(this.format.sampleRate);
+        AudioPlaybackStats s = AudioPlaybackStats.make();
+        s.underrunEvents = this.missed.events;
+        s.underrunDuration = cast<float64>(this.missed.frames) / r;
+        s.totalDuration = cast<float64>(this.missed.total) / r;
+        if (this.latencies > 0) {
+            s.averageLatency = cast<float64>(this.latencySum) / cast<float64>(this.latencies) / 1000000000.0;
+            s.minimumLatency = cast<float64>(this.latencyLeast) / 1000000000.0;
+            s.maximumLatency = cast<float64>(this.latencyMost) / 1000000000.0;
+        }
+        return Optional::Some(value: s);
+    }
+
+    // Web Audio 1.1's `resetLatency()`: the playback statistics' latencies are counted from the next update.
+    public fn void resetLatency() {
+        this.latencies = 0;
+        this.latencySum = 0;
+        this.latencyLeast = 0;
+        this.latencyMost = 0;
     }
 
     // Web Audio's `currentTime`: the frames the snapshot the last update took says were rendered, over the sample rate.

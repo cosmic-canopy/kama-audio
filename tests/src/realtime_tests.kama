@@ -13,13 +13,19 @@
 // - update() takes the snapshot: the playhead, whole quanta, is the context's currentTime, and a parameter's value is the
 //   one at the snapshot's quantum, but for a node the snapshot does not hold, which reads its own.
 // - While another thread renders, every update reads one whole quantum: a parameter's value matches the playhead, the
-//   playhead never goes back, and the audio side never holds more nodes than the program side's rows.
+//   playhead never goes back, and the audio side never holds more nodes than the program side's rows; the frames the
+//   device counts as played never go back, and end as those it played.
+// - getOutputTimestamp(), outputLatency() and playbackStats() are what the device last said at an update (decisions 58
+//   and 59): its frame on the context's clock, the frames before the context's first left out, at either rate, and its
+//   underruns with its latency across the updates since resetLatency(); none where it cannot count. baseLatency() is
+//   the most the context holds rendered ahead of its device at a callback's end.
 
 import { Tally, named, takes, refuses, countedIn, bufferOf, readyOf, stereoRampOf, thr_start, thr_join, thr_now_ns,
          std::collections::DynamicArray, std::memory::Owned, std::concurrent::Atomic, std::concurrent::MemoryOrder,
          audio::AudioMemory, audio::AudioError, audio::AudioContext, audio::AudioContextOptions, audio::AudioDevice,
          audio::boxDevice, audio::AudioContextState, audio::DeviceFormat, audio::DeviceState, audio::ManualDevice, audio::ManualDeviceOptions,
-         audio::DeviceError, audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioBuffer,
+         audio::DeviceError, audio::DeviceTimestamp, audio::DeviceUnderruns, audio::AudioTimestamp,
+         audio::AudioPlaybackStats, audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioBuffer,
          audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, audio::ConstantSourceNode,
          audio::ConstantSourceOptions, audio::AudioDestinationNode, audio::BaseAudioContext, audio::GainNode,
          audio::RenderRequest, audio::DeviceRequest, audio::DeviceRender, audio::dsp::RateConverter, audio::dsp::RateError };
@@ -647,6 +653,10 @@ type resource ScriptedDevice implements AudioDevice {
     public fn void close() { this.inner.close(); }
 
     public const fn DeviceState state() { return this.inner.state(); }
+
+    public fn DeviceTimestamp timestamp() { return this.inner.timestamp(); }
+
+    public fn DeviceUnderruns underruns() { return this.inner.underruns(); }
 }
 
 // A context made with `options` on a scripted device over a copy of `device`, boxed in the global heap.
@@ -975,6 +985,7 @@ unsafe fn string whileAnotherThreadRenders() {
     if (thr_start(cb: driveSome, user: cast<UnsafePtr>(addr(of: driver))) != 0) { return "no second thread"; }
     string why = "";
     int64 last = 0;
+    int64 lastTotal = 0;
     int64 reads = 0;
     int64 start = thr_now_ns();
     bool done = false;
@@ -993,6 +1004,11 @@ unsafe fn string whileAnotherThreadRenders() {
             float32 want = cast<float32>(quantum < QUANTA ? quantum : QUANTA - 1);
             if (v != want) { why = "at ${rendered} frames rendered the offset reads ${v}, not quantum ${quantum}'s ${want}: the snapshot mixed two quanta"; }
         }
+        Optional<AudioPlaybackStats> ps = context.playbackStats();
+        float64 seconds = match (ps) { case Some(value: x): x.totalDuration; case None: -1.0; };
+        int64 total = cast<int64>(seconds * 48000.0 + 0.5);
+        if (why.isEmpty() && total < lastTotal) { why = "the frames the device played went back from ${lastTotal} to ${total}"; }
+        lastTotal = total;
         int64 audio = realtimeAudioHeldIn(context: context);
         isize rows = realtimeRowsHeldIn(context: context);
         if (why.isEmpty() && audio > cast<int64>(rows)) {
@@ -1012,9 +1028,280 @@ unsafe fn string whileAnotherThreadRenders() {
         int64 played = driver.progress();
         int64 due = (played + 127) / 128 * 128;
         if (rendered != due) { why = "after the thread, the playhead is ${rendered} frames where ${played} played make ${due}"; }
+        Optional<AudioPlaybackStats> ps = context.playbackStats();
+        float64 seconds = match (ps) { case Some(value: x): x.totalDuration; case None: -1.0; };
+        int64 total = cast<int64>(seconds * 48000.0 + 0.5);
+        if (why.isEmpty() && total != played) { why = "after the thread, the device counts ${total} frames played, not ${played}"; }
     }
     if (why.isEmpty() && reads < 2) { why = "only ${reads} updates ran while the device's thread did"; }
     return why;
+}
+
+// ---- output timestamps, latencies and playback statistics (decisions 58 and 59) --------------------------------------
+
+// The timestamp `context` answers, as a sentence for a verdict.
+fn string timestampIs(ref AudioContext context, float64 contextTime, float64 performanceTime, const ref string moment) {
+    AudioTimestamp t = context.getOutputTimestamp();
+    if (t.contextTime == contextTime && t.performanceTime == performanceTime) { return ""; }
+    return "${moment}, the timestamp is ${t.contextTime} s at ${t.performanceTime} ms, not ${contextTime} s at ${performanceTime} ms";
+}
+
+// getOutputTimestamp() and outputLatency() are 0 until the device says it heard a frame, then what it last said, as an
+// update read it: its frame over the rate, and when, in milliseconds.
+unsafe fn string timestampAtUpdate() {
+    Optional<ManualDevice> md = manualOf(rate: 48000, keeps: false, interleaved: true);
+    ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: optionsAt(rate: 0, memory: AudioMemory.global()));
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    context.update();
+    string why = timestampIs(context: context, contextTime: 0, performanceTime: 0, moment: "made");
+    if (!why.isEmpty()) { return why; }
+    if (!device.render(frames: 256)) { return "the device did not run"; }
+    context.update();
+    why = timestampIs(context: context, contextTime: 0, performanceTime: 0, moment: "played, the device not yet told");
+    if (!why.isEmpty()) { return why; }
+    float64 l = context.outputLatency();
+    if (l != 0) { return "before the device said its latency, outputLatency is ${l} s"; }
+    device.hears(frame: 100, at: 1500000, latency: 8700000);
+    why = timestampIs(context: context, contextTime: 0, performanceTime: 0, moment: "told, before an update");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    why = timestampIs(context: context, contextTime: 100.0 / 48000.0, performanceTime: 1.5, moment: "frame 100 heard at 1.5 ms");
+    if (!why.isEmpty()) { return why; }
+    l = context.outputLatency();
+    if (l != 0.0087) { return "the device said 8.7 ms of latency, and outputLatency is ${l} s"; }
+    device.hears(frame: 200, at: 2000000, latency: 8800000);
+    device.hears(frame: 250, at: 3000000, latency: 9000000);
+    context.update();
+    why = timestampIs(context: context, contextTime: 250.0 / 48000.0, performanceTime: 3.0, moment: "told twice, at the update");
+    if (!why.isEmpty()) { return why; }
+    l = context.outputLatency();
+    return l == 0.009 ? "" : "the device last said 9 ms of latency, and outputLatency is ${l} s";
+}
+
+// At another rate the device keeps, its frame is on the context's clock by the rates: 441 frames at 44.1 kHz are 10 ms,
+// 480 of a 48 kHz context's.
+unsafe fn string timestampAcrossRates() {
+    Optional<ManualDevice> md = manualOf(rate: 44100, keeps: true, interleaved: true);
+    ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: optionsAt(rate: 48000, memory: AudioMemory.global()));
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    if (!device.render(frames: 441) || !device.render(frames: 441)) { return "the device did not run"; }
+    device.hears(frame: 441, at: 20000000, latency: 5000000);
+    context.update();
+    string why = timestampIs(context: context, contextTime: 441.0 / 44100.0, performanceTime: 20.0, moment: "frame 441 of 44.1 kHz heard");
+    if (!why.isEmpty()) { return why; }
+    AudioTimestamp t = context.getOutputTimestamp();
+    float64 frames = t.contextTime * 48000.0;
+    return frames > 479.999999 && frames < 480.000001 ? "" : "frame 441 of 44.1 kHz is ${frames} of the context's 48 kHz, not 480";
+}
+
+// A device that ran its callback before the context had its state played frames of silence before the context's first:
+// its frames map past them, and one of them heard is none of the context's.
+unsafe fn string timestampPastFramesBeforeTheContext() {
+    Optional<ManualDevice> md = manualOf(rate: 48000, keeps: false, interleaved: true);
+    ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    Script script = Script.make();
+    script.primeAtOpen = true;
+    InlineArray<int64>#(1) report = [0; (1)];
+    Result<AudioContext, AudioError> made = scriptedContext(device: device, script: script, report: addr(of: report[0]),
+                                                            options: optionsAt(rate: 0, memory: AudioMemory.global()));
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    if (report[0] == 0) { return "the device did not run its callback at its open"; }
+    if (!device.render(frames: 512)) { return "the device did not run"; }
+    device.hears(frame: 100, at: 1000000, latency: 1);
+    context.update();
+    string why = timestampIs(context: context, contextTime: 0, performanceTime: 0, moment: "frame 100 of the 128 primed heard");
+    if (!why.isEmpty()) { return why; }
+    device.hears(frame: 128, at: 2000000, latency: 1);
+    context.update();
+    why = timestampIs(context: context, contextTime: 0, performanceTime: 2.0, moment: "frame 128, the context's first, heard");
+    if (!why.isEmpty()) { return why; }
+    device.hears(frame: 428, at: 3000000, latency: 1);
+    context.update();
+    return timestampIs(context: context, contextTime: 300.0 / 48000.0, performanceTime: 3.0, moment: "frame 428 heard");
+}
+
+// After a suspend and a resume the device's frames map on as before, and a suspended context answers what it last
+// heard.
+unsafe fn string timestampAcrossASuspend() {
+    Optional<ManualDevice> md = manualOf(rate: 48000, keeps: false, interleaved: true);
+    ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: optionsAt(rate: 0, memory: AudioMemory.global()));
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    if (!device.render(frames: 256)) { return "the device did not run"; }
+    device.hears(frame: 200, at: 4000000, latency: 1);
+    string why = takes(r: context.suspend(), what: "the suspend");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    why = timestampIs(context: context, contextTime: 200.0 / 48000.0, performanceTime: 4.0, moment: "suspended");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: context.resume(), what: "the resume");
+    if (!why.isEmpty()) { return why; }
+    if (!device.render(frames: 128)) { return "the device did not run once resumed"; }
+    device.hears(frame: 384, at: 9000000, latency: 1);
+    context.update();
+    why = timestampIs(context: context, contextTime: 384.0 / 48000.0, performanceTime: 9.0, moment: "resumed, frame 384 heard");
+    if (!why.isEmpty()) { return why; }
+    float64 t = context.currentTime();
+    return t == 384.0 / 48000.0 ? "" : "the playhead is ${t} s where the device heard the context's frame 384";
+}
+
+// A context on a scripted device answering `period` frames a callback: its baseLatency, and the most it held rendered
+// ahead of the device across 300 callbacks of that period, in frames.
+unsafe fn string heldAtPeriod(int64 period, int64 want) {
+    Optional<ManualDevice> md = manualOf(rate: 48000, keeps: false, interleaved: true);
+    ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    Script script = Script.make();
+    script.answerPeriod = period;
+    InlineArray<int64>#(1) report = [0; (1)];
+    Result<AudioContext, AudioError> made = scriptedContext(device: device, script: script, report: addr(of: report[0]),
+                                                            options: optionsAt(rate: 0, memory: AudioMemory.global()));
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    float64 added = context.baseLatency();
+    float64 wantBase = cast<float64>(want) / 48000.0;
+    if (added != wantBase) { return "at a period of ${period}, baseLatency is ${added} s, not ${want} frames' ${wantBase}"; }
+    int64 asked = 0;
+    int64 most = 0;
+    int64 call = 0;
+    while (call < 300) {
+        if (!device.render(frames: period)) { return "the device did not run"; }
+        asked = asked + period;
+        context.update();
+        float64 t = context.currentTime();
+        int64 held = cast<int64>(t * 48000.0 + 0.5) - asked;
+        if (held > most) { most = held; }
+        call = call + 1;
+    }
+    return most == want ? "" : "at a period of ${period}, the context held at most ${most} frames ahead of its device, not ${want}";
+}
+
+// baseLatency is the most the context holds rendered ahead of its device at a callback's end: at its rate, the rest of
+// a quantum a period leaves, 128 less the period's greatest common divisor with 128.
+unsafe fn string baseLatencyAtThePeriod() {
+    return heldAtPeriod(period: 128, want: 0) + heldAtPeriod(period: 512, want: 0) + heldAtPeriod(period: 64, want: 64)
+         + heldAtPeriod(period: 441, want: 127) + heldAtPeriod(period: 96, want: 96) + heldAtPeriod(period: 1, want: 127);
+}
+
+// With a converter, it is the converter's reach, span + 1 frames, and a quantum, less an output frame: so a 44.1 kHz
+// device under a 48 kHz context, whose span is 32 crossings stretched by 48 / 44.1, 34 frames, holds at most
+// 163 - 48 / 44.1 frames, and comes within a frame of it.
+unsafe fn string baseLatencyWithAConverter() {
+    Optional<ManualDevice> md = manualOf(rate: 44100, keeps: true, interleaved: true);
+    ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: optionsAt(rate: 48000, memory: AudioMemory.global()));
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    float64 added = context.baseLatency();
+    float64 want = 163.0 / 48000.0 - 1.0 / 44100.0;
+    if (added != want) { return "with a converter, baseLatency is ${added} s, not ${want}"; }
+    int64 asked = 0;
+    float64 most = 0;
+    int64 call = 0;
+    while (call < 1000) {
+        if (!device.render(frames: 128)) { return "the device did not run"; }
+        asked = asked + 128;
+        context.update();
+        float64 t = context.currentTime();
+        float64 held = t * 48000.0 - cast<float64>(asked) * 48000.0 / 44100.0;
+        if (held > most) { most = held; }
+        call = call + 1;
+    }
+    float64 bound = want * 48000.0;
+    if (most > bound + 0.000001) { return "the context held ${most} frames ahead of its device, past baseLatency's ${bound}"; }
+    return most > bound - 1.0 ? "" : "the context held at most ${most} frames ahead of its device, not within a frame of baseLatency's ${bound}";
+}
+
+// The playback statistics `context` answers, as a sentence for a verdict.
+fn string statsAre(ref AudioContext context, int64 events, float64 underrun, float64 total, float64 average,
+                   float64 least, float64 most, const ref string moment) {
+    Optional<AudioPlaybackStats> got = context.playbackStats();
+    AudioPlaybackStats s = match (got) {
+        case Some(value: x): x;
+        case None: { return "${moment}, there are no playback statistics"; }
+    };
+    if (s.underrunEvents == events && s.underrunDuration == underrun && s.totalDuration == total
+        && s.averageLatency == average && s.minimumLatency == least && s.maximumLatency == most) {
+        return "";
+    }
+    return "${moment}, the statistics are ${s.underrunEvents} underruns of ${s.underrunDuration} s in ${s.totalDuration} s, latency ${s.minimumLatency} to ${s.maximumLatency} s averaging ${s.averageLatency}; not ${events} of ${underrun} in ${total}, ${least} to ${most} averaging ${average}";
+}
+
+// playbackStats() are the device's underruns as an update read them, their duration and all it played at its rate, and
+// its latency's least, average and most across the updates since resetLatency() that knew it.
+unsafe fn string playbackStatsFromTheDevice() {
+    Optional<ManualDevice> md = manualOf(rate: 48000, keeps: false, interleaved: true);
+    ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: optionsAt(rate: 0, memory: AudioMemory.global()));
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    context.update();
+    string why = statsAre(context: context, events: 0, underrun: 0, total: 0, average: 0, least: 0, most: 0, moment: "made");
+    if (!why.isEmpty()) { return why; }
+    if (!device.render(frames: 128) || !device.render(frames: 128) || !device.render(frames: 128)) { return "the device did not run"; }
+    if (!device.misses(frames: 64)) { return "the device took no miss"; }
+    why = statsAre(context: context, events: 0, underrun: 0, total: 0, average: 0, least: 0, most: 0, moment: "before an update");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    why = statsAre(context: context, events: 1, underrun: 64.0 / 48000.0, total: 448.0 / 48000.0, average: 0, least: 0, most: 0,
+                   moment: "a miss of 64 frames in 448");
+    if (!why.isEmpty()) { return why; }
+    device.hears(frame: 0, at: 1000000, latency: 8000000);
+    context.update();
+    device.hears(frame: 128, at: 3000000, latency: 10000000);
+    context.update();
+    device.hears(frame: 256, at: 6000000, latency: 9000000);
+    context.update();
+    why = statsAre(context: context, events: 1, underrun: 64.0 / 48000.0, total: 448.0 / 48000.0, average: 0.009, least: 0.008,
+                   most: 0.010, moment: "latencies of 8, 10 and 9 ms");
+    if (!why.isEmpty()) { return why; }
+    context.resetLatency();
+    why = statsAre(context: context, events: 1, underrun: 64.0 / 48000.0, total: 448.0 / 48000.0, average: 0, least: 0, most: 0,
+                   moment: "reset, before an update");
+    if (!why.isEmpty()) { return why; }
+    device.hears(frame: 300, at: 7000000, latency: 7000000);
+    context.update();
+    return statsAre(context: context, events: 1, underrun: 64.0 / 48000.0, total: 448.0 / 48000.0, average: 0.007, least: 0.007,
+                    most: 0.007, moment: "reset, then a latency of 7 ms");
+}
+
+// A device that cannot count what it misses gives the context no playback statistics, its latency known or not.
+unsafe fn string noStatsWhereTheDeviceCannotCount() {
+    ManualDeviceOptions o = ManualDeviceOptions.make();
+    o.countsUnderruns = false;
+    Result<ManualDevice, DeviceError> md = ManualDevice.make(options: o);
+    ManualDevice device = match (give md) { case Ok(value: d): give d; case Err(error: e): { return "the device was refused"; } };
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: optionsAt(rate: 0, memory: AudioMemory.global()));
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    if (!device.render(frames: 128)) { return "the device did not run"; }
+    device.hears(frame: 64, at: 1000000, latency: 8000000);
+    context.update();
+    Optional<AudioPlaybackStats> got = context.playbackStats();
+    string why = match (got) { case Some(value: s): "a device that cannot count its underruns gave statistics"; case None: ""; };
+    if (!why.isEmpty()) { return why; }
+    return timestampIs(context: context, contextTime: 64.0 / 48000.0, performanceTime: 1.0, moment: "its frame 64 heard");
 }
 
 unsafe fn void realtimeTests(ref Tally t) {
@@ -1065,4 +1352,18 @@ unsafe fn void realtimeTests(ref Tally t) {
               why: noRoom(converting: true));
     t.verdict(name: "realtime: while another thread renders, every update reads one whole quantum, and the audio side never holds more nodes than the rows",
               why: whileAnotherThreadRenders());
+    t.verdict(name: "realtime: getOutputTimestamp and outputLatency are 0 until the device says it heard a frame, then what it last said at an update",
+              why: timestampAtUpdate());
+    t.verdict(name: "realtime: a 44.1 kHz device's frame heard is on a 48 kHz context's clock by the rates", why: timestampAcrossRates());
+    t.verdict(name: "realtime: a device's frames before the context's first are left out, one of them heard none of the context's",
+              why: timestampPastFramesBeforeTheContext());
+    t.verdict(name: "realtime: after a suspend and a resume the device's frames map on, and a suspended context answers what it last heard",
+              why: timestampAcrossASuspend());
+    t.verdict(name: "realtime: baseLatency is the rest of a quantum a period leaves, the most the context holds ahead of its device",
+              why: baseLatencyAtThePeriod());
+    t.verdict(name: "realtime: with a converter, baseLatency is its reach and a quantum less an output frame, the most it holds, come within a frame of",
+              why: baseLatencyWithAConverter());
+    t.verdict(name: "realtime: playbackStats are the device's underruns at an update, and its latency across the updates since resetLatency",
+              why: playbackStatsFromTheDevice());
+    t.verdict(name: "realtime: a device that cannot count what it misses gives no playback statistics", why: noStatsWhereTheDeviceCannotCount());
 }

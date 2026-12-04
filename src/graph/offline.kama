@@ -8,7 +8,7 @@
 //   part with no room is `OutOfMemory`, and every part taken before it goes back when it returns.
 // - **An update flushes, renders whole quanta until it has rendered at least its declared frames, each copied into the
 //   output, the last stopping at its length, and stops on reaching a suspend's frame;** then the context's state reads
-//   the way back and settles at the frames rendered.
+//   the way back and takes the snapshot, whose playhead counts the last quantum whole.
 
 import { audio::AudioMemory, audio::AudioError, audio::store::Slots, audio::rt::CapacityError, std::memory::Shared,
          ContextState, Samples, samplesFrom, QUANTUM, frameAt };
@@ -83,8 +83,8 @@ type resource OfflineRender {
 
     // The program's `update()` (decisions 10 and 37): the flush; then, while a started render that is not suspended has
     // frames left, whole quanta until this update has rendered at least its declared frames, each copied into the
-    // output, the last stopping at its length, and the render stopping on reaching a suspend's frame; then the way back
-    // read, and the state settled at the frames rendered.
+    // output, the last stopping at its length, and the render stopping on reaching a suspend's frame; then the state
+    // settled: the way back read and the snapshot taken.
     public fn void update() {
         isize sent = this.state.flush();
         int64 length = this.rendering.frames();
@@ -117,7 +117,7 @@ type resource OfflineRender {
                 this.suspended = true;
             }
         }
-        this.state.settle(playhead: this.rendered);
+        this.state.settle();
     }
 
     // Whether the render has rendered every frame of its length. Frames are rendered only once it has started, and its

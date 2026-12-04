@@ -5,6 +5,9 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- `OfflineAudioContext.currentTime()` after a last quantum the output holds only part of is the whole quanta rendered,
+  Web Audio's time of the frame after the last block processed, where it was the frames the output holds: a render of
+  200 frames ends at 256 frames' time. Both contexts take their playhead from the snapshot (2026-12-04).
 - `AudioContext` and `AudioContextOptions`, the real-time context, natively first (decisions 53 to 56): made on a
   device boxed in the program's memory by `boxDevice(memory:, device:)`, which it opens at its channels, a quantum's
   period and the rate asked or the device's own, and starts. Its audio side renders on the device's thread, serving a

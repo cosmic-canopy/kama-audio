@@ -244,14 +244,17 @@ DSP, and the packages built on this one's public API, report levels the same way
 - **Never torn, and neither side waits:** no copy is written while the other side reads it, and each side's call is one
   swap. The writer's index, the reader's and the middle's each sit on their own 128-byte line, as the ring's counters
   do. Measured against a sequence count and a double buffer in RESEARCH.md § 16.
-- **Tested** (`tests/src/triple_tests.kama`, the `triple` cases, 10 of them, each seen red against a stub first):
+- **Tested** (`tests/src/triple_tests.kama`, the `triple` cases, 11 of them, each seen red against a stub first but the
+  unstaged copies', written for the mutations):
   - a fresh buffer reads the header and the rows it was made with, with nothing to take;
   - a publish is seen only once taken, and a take answers true once a publish, then false;
   - of five publishes before a take, the take sees the last;
   - over thirty rounds, the reader taking every third, what the writer stages and publishes never changes the copy the
     reader holds, so every copy passes through every place;
   - a row outside the count is refused on both sides, and a whole publish is then taken;
-  - fewer than one row is `BadCapacity`;
+  - fewer than one row is `BadCapacity`, before the allocator is asked;
+  - a copy published with nothing staged is the header and rows it was made with, every copy in turn, from memory that
+    hands out NaNs;
   - the copies come from an injected allocator, two blocks, once, the headers' and the rows' bytes exactly, and go back at
     the drop, never reallocated;
   - memory with no room is `OutOfMemory` at every budget short of it, leaving nothing out, the headers drawn before the
@@ -671,7 +674,9 @@ deleted once nothing references it and then disconnects its outputs).
   until `resume()` land in the quantum at that frame. Suspends scheduled out of order stop in order.
 - **`resume()`,** Web Audio's, goes on rendering. It is `InvalidState` before the start, and taken, changing nothing,
   while the render runs.
-- **`currentTime()`,** Web Audio's `currentTime`, is the frames rendered over the sample rate, in seconds.
+- **`currentTime()`,** Web Audio's `currentTime`, is the frames of the quanta rendered over the sample rate, in seconds:
+  the time of the frame after the last block the graph processed, so after a last quantum the output holds only part
+  of, the whole quantum. It is the snapshot's playhead, taken at the end of each update, as a real-time context's is.
 - **A time becomes a frame by decision 3's one rule,** settled here, its first use: the first frame whose own time, the
   frame divided by the rate in float64, is at or after the time (`audio::graph::frameAt`). A time made from a frame,
   `frame / rate`, lands on that frame, though about one frame in six at 48 kHz multiplies back off by a little (322,579
@@ -772,7 +777,8 @@ deleted once nothing references it and then disconnects its outputs).
     frames 128 and 256;
   - a resume before the start is `InvalidState`, and one while running changes nothing;
   - with every declared suspend held, one more is `TooManySuspends`, and a reached one frees its place;
-  - the current time is the frames rendered over the rate.
+  - the current time is the frames rendered over the rate, and after a last quantum of which a render of 200 frames
+    keeps only 72, the whole quanta's, 256 frames.
 
 ## The destination and the render's order
 
@@ -1502,8 +1508,8 @@ front of it, the converter when the rates differ, and the snapshot the program r
 ### The snapshot
 
 - **At the end of every quantum the audio side stages its snapshot and publishes it, then the quantum's reports**
-  (decisions 9 and 55), through an `audio::rt::TripleBuffer` of `audio::graph::Snapshot` and one `SnapshotRow` a slot,
-  the destination's included. `update()` reads the way back, then takes it. So a row the way back has freed is never
+  (decisions 9 and 55), through an `audio::rt::TripleBuffer` of `audio::graph::Snapshot` and one `SnapshotRow` for
+  each of the program's rows; the destination has no parameter, and no row. `update()` reads the way back, then takes it. So a row the way back has freed is never
   read from a snapshot older than its freeing.
 - **The header** is the frames rendered, the playhead, and the counts a test reads: the nodes the audio side holds, the
   commands it refused and applied late, the quanta it down-mixed, and the automation events and buffers it holds.
@@ -1511,24 +1517,32 @@ front of it, the converter when the rates differ, and the snapshot the program r
   frame. A parameter's `value()` is the row's when the row holds that node, and the snapshot's quantum is at or after
   the node's last `setValue`; otherwise what `setValue` set.
 - **What it costs:** 16 bytes a row, three copies, so 48 bytes a node row (§ Parameters' bytes), 48 KiB at the default
-  1,024 rows. An offline context takes the same snapshot at the end of each update, so both contexts read parameters
+  1,024 rows. Staging its rows costs about 2 µs a quantum at 1,024 rows, natively and on wasm, under 0.1% of a 2.67 ms
+  quantum: a 128-frame callback on an empty graph took 2.5 to 3.0 µs natively and 3.4 to 4.1 µs on wasm as built, and
+  0.6 to 1.1 and 1.6 to 2.1 with the rows' loop cut, at a load average of 6 to 10 (`.scratch/aud29-rtcost/`). An offline context takes the same snapshot at the end of each update, so both contexts read parameters
   one way.
-- **Tested** (`tests/src/realtime_tests.kama`, the `realtime` cases, 15 of them, each seen red against a stub first but
-  the two of memory with no room, which the mutations prove):
+- **Tested** (`tests/src/realtime_tests.kama`, the `realtime` cases, 21 of them, the first 15 each seen red against a
+  stub first but the two of memory with no room, and six written for the mutations, § Proved by mutation):
   - a make opens the device at the context's channels, a quantum's period and the device's own rate, 44.1 kHz, starts
     it, and runs no callback until the device asks;
   - at 128 frames a callback, interleaved and planar, at 441 in either layout, and at counts changing call to call,
-    1, 127, 129, 4,096, 255 and 128, in either layout, a manual device plays a stereo ramp exactly as an offline render
-    of the same graph plays it, bit for bit;
+    127, 1, 1, 129, 4,096 and 255, one ending a frame short of a quantum, in either layout, a manual device plays a
+    stereo ramp exactly as an offline render of the same graph plays it, bit for bit;
   - a rate asked that the device gives runs with no converter, as offline at that rate;
   - a device keeping 44.1 kHz under a 48 kHz context plays, interleaved and planar, at counts from 1 to 441, what a
-    `RateConverter` fed the offline render's quanta makes, bit for bit;
+    `RateConverter` fed the offline render's quanta makes, bit for bit; and so does one giving a period of 64 frames,
+    pulled 64 at a time, and one giving 512, pulled up to 441 at a time;
+  - a destination nothing feeds plays silence on both channels, in either layout, from memory that hands out NaNs;
   - the playhead is the quanta rendered, read only at an update, and a callback served from the last quantum's rest
     renders none;
   - a constant's offset, set at each quantum's first frame, reads the quantum the snapshot is of at every update;
   - a node made in a row the snapshot holds another node in reads its own value, until a quantum has made it;
   - a rate of 44,100.5, 2,999, 768,001 or −1 Hz, and 0 or 33 channels, are `NotSupported` and leave the device unopened;
     three channels on a device of two are `NotSupported` and close it;
+  - a scripted device, over a manual one, that gives one or three channels where two were asked is `NotSupported`, and
+    one that refuses its open or its start as `NotSupported`, `InvalidState` or `OutOfMemory` answers that name, the
+    device closed each time; one that runs its callback at its open, before the start, hears silence; and one that
+    calls back for three channels on a stereo context hears silence on the third and the ramp on the first;
   - memory with no room is `OutOfMemory` at every budget short of the context, each of its thirty-three parts in turn
     the one refused, leaving nothing out; and so with a converter's, thirty-seven; the drop closes the device and gives
     back every block;

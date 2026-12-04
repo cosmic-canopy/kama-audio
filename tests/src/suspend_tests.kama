@@ -300,6 +300,24 @@ fn string currentTime(ref OfflineAudioContext context) {
     return now == want ? "" : "after 256 frames the current time was ${now} where ${want} was due";
 }
 
+// A render's last quantum renders whole, though only its first frames reach the output, so the current time after it is
+// the quanta rendered: Web Audio's `currentTime` is the time of the frame after the last block the graph processed. A
+// render of 200 frames ends at 256 / 48,000 s, as a real-time context's playhead counts whole quanta.
+fn string currentTimeAtTheEnd(ref OfflineAudioContext context) {
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the start was refused"; } };
+    context.update();
+    float64 first = context.currentTime();
+    float64 one = timeOf(frame: 128, rate: 48000);
+    if (first != one) { return "after a quantum the current time was ${first} where ${one} was due"; }
+    context.update();
+    string why = expectStatus(r: r, want: "ready", moment: "after 200 frames");
+    if (!why.isEmpty()) { return why; }
+    float64 now = context.currentTime();
+    float64 want = timeOf(frame: 256, rate: 48000);
+    return now == want ? "" : "after the last quantum of 200 frames the current time was ${now} where two quanta's ${want} was due";
+}
+
 // A quantum's first frame after its start, k × 128 + 1, stops the render at the next quantum, though its product with
 // the rate falls a little short of it for about one frame in six: a frame read a frame early would stop a quantum early.
 fn string firstFrameAfterEach(ref OfflineAudioContext context) {
@@ -349,4 +367,6 @@ unsafe fn void suspendTests(ref Tally t) {
                  rate: 48000, length: 1024, framesPerUpdate: 1024, suspends: 2, body: tooMany);
     withSuspends(t: t, name: "suspend: the current time is the frames rendered over the rate", rate: 48000, length: 1024,
                  framesPerUpdate: 128, suspends: 4, body: currentTime);
+    withSuspends(t: t, name: "suspend: after a last quantum the output holds only part of, the current time is the whole quanta rendered",
+                 rate: 48000, length: 200, framesPerUpdate: 128, suspends: 4, body: currentTimeAtTheEnd);
 }

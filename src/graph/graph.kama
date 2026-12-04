@@ -335,23 +335,19 @@ type resource ContextState {
         this.rate = sampleRate;
     }
 
-    // The context's time: the playhead, the frames rendered as the last update settled it, over the sample rate, in
-    // seconds.
+    // The context's time: the playhead, the frames of the quanta rendered as the last update settled it, over the sample
+    // rate, in seconds.
     public const fn float64 currentTime() { return cast<float64>(this.renderedSoFar) / cast<float64>(this.rate); }
 
-    // The end of an offline render's update (decisions 9, 10, 42 and 55): the way back read, then the snapshot taken,
-    // then the playhead moved to `playhead`, the frames its output holds, and each parameter's timeline dropping what the
-    // frames rendered have passed.
-    public fn void settle(int64 playhead) { this.settleAt(own: true, playhead: playhead); }
-
-    // The end of a real-time context's update: the same, the playhead the snapshot's.
-    public fn void settleAtSnapshot() { this.settleAt(own: false, playhead: 0); }
-
-    fn void settleAt(bool own, int64 playhead) {
+    // The end of an update, either context's (decisions 9, 10, 42 and 55): the way back read, then the snapshot taken,
+    // then the playhead moved to the snapshot's, the frames of the quanta rendered, and each parameter's timeline dropping
+    // what they have passed. So the current time is Web Audio's, the time of the frame after the last block the graph
+    // processed, an offline render's last quantum whole though its output holds only its first frames.
+    public fn void settle() {
         isize freed = this.poll();
         bool fresh = this.audio.takeSnapshot();
         Snapshot taken = this.audio.snapshot();
-        this.renderedSoFar = own ? playhead : taken.rendered;
+        this.renderedSoFar = taken.rendered;
         int64 parameters = this.currents.count();
         int64 p = 0;
         while (p < parameters) {
@@ -1062,9 +1058,9 @@ fn Result<Shared<ContextState, AudioMemory>, AudioError> stateFrom(AudioMemory m
         case Ok(value: a): give a;
         case Err(error: e): { return Result::Err(error: e); }
     };
-    // The snapshot's three copies (decision 55): a row a slot, the destination's included.
+    // The snapshot's three copies (decision 55): a row a node row, since the destination has no parameter.
     Result<TripleBuffer<Snapshot, SnapshotRow, AudioMemory>, CapacityError> copies =
-        TripleBuffer::<Snapshot, SnapshotRow, AudioMemory>.withCapacityAndAllocator(allocator: memory, rows: slots,
+        TripleBuffer::<Snapshot, SnapshotRow, AudioMemory>.withCapacityAndAllocator(allocator: memory, rows: nodeCapacity,
                                                                                     header: Snapshot.make(),
                                                                                     row: SnapshotRow.make(id: 0, first: 0, second: 0));
     TripleBuffer<Snapshot, SnapshotRow, AudioMemory> snapshots = match (give copies) {

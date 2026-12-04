@@ -162,15 +162,57 @@ fn string outsideRefused(ref TripleBuffer<Stamp, Cell> b) {
     return holds(b: b, seq: 2, rows: 4, moment: "after refused stages, a whole publish taken");
 }
 
-fn void badCount(ref Tally t) {
-    Result<TripleBuffer<Stamp, Cell>, CapacityError> zero =
-        TripleBuffer::<Stamp, Cell>.withCapacity(rows: 0, header: Stamp.make(seq: 0), row: Cell.make(seq: 0, at: 0));
-    Result<TripleBuffer<Stamp, Cell>, CapacityError> negative =
-        TripleBuffer::<Stamp, Cell>.withCapacity(rows: -1, header: Stamp.make(seq: 0), row: Cell.make(seq: 0, at: 0));
+unsafe fn void badCount(ref Tally t) {
+    InlineArray<int64>#(5) cells = [0; (5)];
+    Counting a = Counting.make(cells: addr(of: cells[0]), room: true);
+    Result<TripleBuffer<Stamp, Cell, Counting>, CapacityError> zero =
+        TripleBuffer::<Stamp, Cell, Counting>.withCapacityAndAllocator(allocator: a, rows: 0, header: Stamp.make(seq: 0),
+                                                                       row: Cell.make(seq: 0, at: 0));
+    Result<TripleBuffer<Stamp, Cell, Counting>, CapacityError> negative =
+        TripleBuffer::<Stamp, Cell, Counting>.withCapacityAndAllocator(allocator: a, rows: -1, header: Stamp.make(seq: 0),
+                                                                       row: Cell.make(seq: 0, at: 0));
     bool zeroRefused = match (zero) { case Ok(value: b): false; case Err(error: e): e == CapacityError::BadCapacity; };
     bool negativeRefused = match (negative) { case Ok(value: b): false; case Err(error: e): e == CapacityError::BadCapacity; };
     string why = zeroRefused && negativeRefused ? "" : "0 rows refused: ${zeroRefused}, -1 refused: ${negativeRefused}";
-    t.verdict(name: "triple: fewer than one row is refused as BadCapacity", why: why);
+    if (why.isEmpty() && cells[0] != 0) { int64 n = cells[0]; why = "the refusals asked the allocator ${n} times"; }
+    t.verdict(name: "triple: fewer than one row is refused as BadCapacity, before the allocator is asked", why: why);
+}
+
+// A copy the writer publishes without staging is the copy it was made with, every copy of it: drawn from memory that
+// hands out poison, so a copy the make left unwritten reads as NaNs. The writer stages nothing in round after round, so
+// every copy passes the reader.
+unsafe fn void unstagedReadsAsMade(ref Tally t) {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    string why = "";
+    {
+        AudioMemory m = countedIn(cells: addr(of: cells[0]));
+        Result<TripleBuffer<Stamp, Cell, AudioMemory>, CapacityError> made =
+            TripleBuffer::<Stamp, Cell, AudioMemory>.withCapacityAndAllocator(allocator: m, rows: 4, header: Stamp.make(seq: 6),
+                                                                              row: Cell.make(seq: 6, at: 9));
+        match (give made) {
+            case Ok(value: b): {
+                TripleBuffer<Stamp, Cell, AudioMemory> buffer = give b;
+                int32 round = 0;
+                while (round < 6 && why.isEmpty()) {
+                    buffer.publish();
+                    if (!buffer.take()) { why = "round ${round}: a publish was not there to take"; }
+                    Stamp h = buffer.header();
+                    if (why.isEmpty() && (h.seq != 6 || !h.whole())) { why = "round ${round}: an unstaged copy's header is publish ${h.seq}'s, not the make's"; }
+                    int64 i = 0;
+                    while (i < 4 && why.isEmpty()) {
+                        Optional<Cell> got = buffer.row(index: i);
+                        Cell c = match (got) { case Some(value: v): v; case None: Cell.make(seq: -2, at: -2); };
+                        if (c.seq != 6 || c.at != 9) { why = "round ${round}: an unstaged copy's row ${i} is not the make's"; }
+                        i = i + 1;
+                    }
+                    round = round + 1;
+                }
+            }
+            case Err(error: e): { why = "the buffer was not made"; }
+        };
+    }
+    t.verdict(name: "triple: a copy published unstaged is the header and rows it was made with, every copy", why: why);
 }
 
 // ---- the injected allocator --------------------------------------------------------------------------------------
@@ -382,6 +424,7 @@ unsafe fn void tripleTests(ref Tally t) {
                body: neverAliased);
     withTriple(t: t, name: "triple: a row outside its count is refused on both sides", rows: 4, body: outsideRefused);
     badCount(t: t);
+    unstagedReadsAsMade(t: t);
     fromTheAllocator(t: t);
     noRoom(t: t);
     tooManyRows(t: t);

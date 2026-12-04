@@ -22,7 +22,7 @@ import { Tally, named, takes, countedIn, bufferOf, readyOf, stereoRampOf, thr_st
          audio::DeviceError, audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioBuffer,
          audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, audio::ConstantSourceNode,
          audio::ConstantSourceOptions, audio::AudioDestinationNode, audio::BaseAudioContext, audio::GainNode,
-         audio::RenderRequest, audio::dsp::RateConverter, audio::dsp::RateError };
+         audio::RenderRequest, audio::DeviceRequest, audio::DeviceRender, audio::dsp::RateConverter, audio::dsp::RateError };
 
 export { realtimeTests, realtimeRowsHeldIn, realtimeAudioHeldIn, realtimeFormatIn };
 
@@ -254,10 +254,18 @@ unsafe fn string askedRateGiven() {
 
 // A device that keeps 44.1 kHz under a 48 kHz context: the converter, pulled at most the device's period at a time,
 // plays what a RateConverter fed the offline render's quanta plays, bit for bit, in `interleaved` layout.
-unsafe fn string convertsAsAConverter(bool interleaved) {
+unsafe fn string convertsAsAConverter(bool interleaved) { return convertsAtPeriod(interleaved: interleaved, period: 0); }
+
+// The same through a scripted device that answers `period` frames, 0 for the one asked, whatever it opened: the
+// converter is made for pulls of that many, and pulled at most that many at a time.
+unsafe fn string convertsAtPeriod(bool interleaved, int64 period) {
     Optional<ManualDevice> md = manualOf(rate: 44100, keeps: true, interleaved: interleaved);
     ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
-    Result<AudioContext, AudioError> made = contextOn(device: device, options: optionsAt(rate: 48000, memory: AudioMemory.global()));
+    Script script = Script.make();
+    script.answerPeriod = period;
+    InlineArray<int64>#(1) report = [0; (1)];
+    Result<AudioContext, AudioError> made = scriptedContext(device: device, script: script, report: addr(of: report[0]),
+                                                            options: optionsAt(rate: 48000, memory: AudioMemory.global()));
     AudioContext context = match (give made) {
         case Ok(value: c): give c;
         case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
@@ -277,11 +285,12 @@ unsafe fn string convertsAsAConverter(bool interleaved) {
     // The oracle: the offline render's quanta pushed into a converter as each pull needs them, pulled in the same pieces.
     Optional<AudioBuffer> off = offlineRamp(rate: 48000, frames: 4096);
     AudioBuffer o = match (give off) { case Some(value: b): give b; case None: { return "the offline render failed"; } };
+    int64 most = period == 0 ? 128 : period;
     Result<RateConverter, RateError> rc = RateConverter.make(memory: AudioMemory.global(), channels: 2, inRate: 48000,
-                                                             outRate: 44100, block: 128, most: 128);
+                                                             outRate: 44100, block: 128, most: most);
     RateConverter conv = match (give rc) { case Ok(value: c): give c; case Err(error: e): { return "the oracle's converter was refused"; } };
     InlineArray<float32>#(256) block = [0.0; (256)];
-    InlineArray<float32>#(256) out = [0.0; (256)];
+    InlineArray<float32>#(1024) out = [0.0; (1024)];
     int64 quantum = 0;
     int64 played = 0;
     isize next = 0;
@@ -291,7 +300,7 @@ unsafe fn string convertsAsAConverter(bool interleaved) {
         if (n > total - played) { n = total - played; }
         int64 done = 0;
         while (done < n) {
-            int64 piece = n - done < 128 ? n - done : 128;
+            int64 piece = n - done < most ? n - done : most;
             while (!conv.ready(frames: piece)) {
                 int64 k = 0;
                 while (k < 128) {
@@ -435,8 +444,8 @@ unsafe fn string rowReusedReadsItsOwn() {
     return vb == 7 ? "" : "once rendered, the second constant reads ${vb}, not 7";
 }
 
-// What a make refuses, and what it does to the device: an option outside Web Audio's ranges leaves it unopened, and a
-// request it cannot play closes it.
+// What a make refuses, and what it does to the device: an option outside Web Audio's ranges is refused before the open,
+// leaving it unopened, and a request it cannot play closes it.
 unsafe fn string refusals() {
     InlineArray<float32>#(4) rates = [44100.5, 2999, 768001, -1];
     isize i = 0;
@@ -461,6 +470,8 @@ unsafe fn string refusals() {
         Result<AudioContext, AudioError> made = contextOn(device: device, options: o);
         string n = match (made) { case Ok(value: c): "taken"; case Err(error: e): named(e: e); };
         if (n != "NotSupported") { int32 k = channels[i]; return "${k} channels were ${n}, not NotSupported"; }
+        DeviceState s = device.state();
+        if (s != DeviceState::Unopened) { int32 k = channels[i]; string sn = stateNamed(s: s); return "${k} channels left the device ${sn}"; }
         i = i + 1;
     }
     Optional<ManualDevice> md = manualOf(rate: 48000, keeps: false, interleaved: true);
@@ -525,6 +536,217 @@ unsafe fn string noRoom(bool converting) {
         budget = budget + 8;
     }
     return "no budget up to 400,000 bytes made a context";
+}
+
+// A destination nothing feeds plays silence on both channels, from memory that hands out poison, so a block that was
+// never written reads as NaNs: its block is cleared before the device reads it.
+unsafe fn string silentDestination(bool interleaved) {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    Optional<ManualDevice> md = manualOf(rate: 48000, keeps: false, interleaved: interleaved);
+    ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: optionsAt(rate: 0, memory: countedIn(cells: addr(of: cells[0]))));
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    context.update();
+    DynamicArray<int64> counts = countsOf(a: 441, b: 0, c: 0, d: 0, e: 0, f: 0);
+    DynamicArray<float32> left = DynamicArray::<float32>.withCapacity(capacity: 882);
+    DynamicArray<float32> right = DynamicArray::<float32>.withCapacity(capacity: 882);
+    string why = playInto(device: device, counts: counts, total: 882, left: left, right: right);
+    if (!why.isEmpty()) { return why; }
+    isize i = 0;
+    while (i < 882) {
+        float32 l = left[i];
+        float32 r = right[i];
+        if (bitcast<uint32>(l) != 0 || bitcast<uint32>(r) != 0) { return "frame ${i} played ${l}, ${r} where silence was due"; }
+        i = i + 1;
+    }
+    return "";
+}
+
+// ---- a scripted device ------------------------------------------------------------------------------------------------
+
+// What a scripted device does differently from the manual device it drives.
+type value Script {
+    public int32 answerChannels = 0;   // the channels it answers, 0 for those asked
+    public int64 answerPeriod = 0;     // the period it answers, 0 for the one it opened
+    public int32 openChannels = 0;     // the channels its manual device is opened for, 0 for those asked
+    public int32 refuseOpen = 0;       // its open refused: 0 not, 1 NotSupported, 2 InvalidState, 3 OutOfMemory
+    public int32 refuseStart = 0;      // its start refused, the same way
+    public bool primeAtOpen = false;   // it runs the callback once at its open, before any start
+
+    public ctor make() { }
+}
+
+fn DeviceError deviceErrorOf(int32 code) {
+    if (code == 2) { return DeviceError::InvalidState; }
+    if (code == 3) { return DeviceError::OutOfMemory; }
+    return DeviceError::NotSupported;
+}
+
+// A device whose answers a case scripts, over a manual device the case drives: so a context meets a device that gives
+// other channels or another period than it asked, refuses its open or its start, or runs its callback before the start,
+// as a device may. A primed open writes its verdict through `report`: 1 when the callback wrote silence, 2 when not.
+type resource ScriptedDevice implements AudioDevice {
+    ManualDevice inner;
+    Script script;
+    UnsafePtr<int64> report;
+
+    public unsafe ctor make(ManualDevice inner, Script script, UnsafePtr<int64> report) {
+        this.inner = give inner;
+        this.script = script;
+        this.report = report;
+    }
+
+    public unsafe fn Result<DeviceFormat, DeviceError> open(DeviceRequest request, DeviceRender render, UnsafePtr user) {
+        if (this.script.refuseOpen != 0) { return Result::Err(error: deviceErrorOf(code: this.script.refuseOpen)); }
+        DeviceRequest asked = request;
+        if (this.script.openChannels != 0) { asked.channels = this.script.openChannels; }
+        Result<DeviceFormat, DeviceError> opened = this.inner.open(request: asked, render: render, user: user);
+        DeviceFormat f = match (opened) {
+            case Ok(value: x): x;
+            case Err(error: e): { return Result::Err(error: e); }
+        };
+        if (this.script.primeAtOpen) {
+            InlineArray<uint32>#(256) frames = [4294967295ui32; (256)];   // NaNs: an array literal takes a suffix (KAUD-14)
+            render(user: user, output: cast<UnsafePtr<float32>>(addr(of: frames[0])), channels: 2, frameStride: 2,
+                   channelStride: 1, frames: 128);
+            bool silent = true;
+            isize i = 0;
+            while (i < 256) {
+                if (frames[i] != 0) { silent = false; }
+                i = i + 1;
+            }
+            this.report[0] = silent ? 1 : 2;
+        }
+        f.channels = this.script.answerChannels != 0 ? this.script.answerChannels : request.channels;
+        if (this.script.answerPeriod != 0) { f.period = this.script.answerPeriod; }
+        return Result::Ok(value: f);
+    }
+
+    public fn Result<Unit, DeviceError> start() {
+        if (this.script.refuseStart != 0) { return Result::Err(error: deviceErrorOf(code: this.script.refuseStart)); }
+        return this.inner.start();
+    }
+
+    public fn Result<Unit, DeviceError> stop() { return this.inner.stop(); }
+
+    public fn void close() { this.inner.close(); }
+}
+
+// A context made with `options` on a scripted device over a copy of `device`, boxed in the global heap.
+unsafe fn Result<AudioContext, AudioError> scriptedContext(ref ManualDevice device, Script script, UnsafePtr<int64> report,
+                                                           AudioContextOptions options) {
+    ScriptedDevice scripted = ScriptedDevice.make(inner: copy device, script: script, report: report);
+    Optional<Owned<AudioDevice, AudioMemory>> boxed = boxDevice(memory: AudioMemory.global(), device: give scripted);
+    return match (give boxed) {
+        case Some(value: b): AudioContext.make(options: options, device: give b);
+        case None: Result::Err(error: AudioError::OutOfMemory);
+    };
+}
+
+// The answer a make on a device scripted with `script` gave, and the device's state after it.
+unsafe fn string scriptedAnswer(Script script, const ref string want, DeviceState after, const ref string what) {
+    Optional<ManualDevice> md = manualOf(rate: 48000, keeps: false, interleaved: true);
+    ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    InlineArray<int64>#(1) report = [0; (1)];
+    Result<AudioContext, AudioError> made = scriptedContext(device: device, script: script, report: addr(of: report[0]),
+                                                            options: optionsAt(rate: 0, memory: AudioMemory.global()));
+    string n = match (made) { case Ok(value: c): "taken"; case Err(error: e): named(e: e); };
+    if (n != want) { return "${what} was ${n}, not ${want}"; }
+    DeviceState s = device.state();
+    if (s != after) { string sn = stateNamed(s: s); string an = stateNamed(s: after); return "${what} left the device ${sn}, not ${an}"; }
+    return "";
+}
+
+// A device that gives other channels than asked is NotSupported, and closed; one that refuses its open or its start
+// answers the refusal's name, the device closed after a refused start.
+unsafe fn string scriptedRefusals() {
+    Script fewer = Script.make();
+    fewer.answerChannels = 1;
+    string why = scriptedAnswer(script: fewer, want: "NotSupported", after: DeviceState::Closed, what: "a device giving one channel of two");
+    if (!why.isEmpty()) { return why; }
+    Script more = Script.make();
+    more.answerChannels = 3;
+    why = scriptedAnswer(script: more, want: "NotSupported", after: DeviceState::Closed, what: "a device giving three channels of two");
+    if (!why.isEmpty()) { return why; }
+    InlineArray<string>#(3) names = ["NotSupported", "InvalidState", "OutOfMemory"];
+    int32 code = 1;
+    while (code <= 3) {
+        string name = copy names[cast<isize>(code - 1)];
+        Script open = Script.make();
+        open.refuseOpen = code;
+        why = scriptedAnswer(script: open, want: name, after: DeviceState::Closed, what: "an open refused as ${name}");
+        if (!why.isEmpty()) { return why; }
+        Script start = Script.make();
+        start.refuseStart = code;
+        why = scriptedAnswer(script: start, want: name, after: DeviceState::Closed, what: "a start refused as ${name}");
+        if (!why.isEmpty()) { return why; }
+        code = code + 1;
+    }
+    return "";
+}
+
+// A device that runs its callback at its open, before the context has its state, hears silence.
+unsafe fn string primedAtOpen() {
+    Optional<ManualDevice> md = manualOf(rate: 48000, keeps: false, interleaved: true);
+    ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    Script script = Script.make();
+    script.primeAtOpen = true;
+    InlineArray<int64>#(1) report = [0; (1)];
+    Result<AudioContext, AudioError> made = scriptedContext(device: device, script: script, report: addr(of: report[0]),
+                                                            options: optionsAt(rate: 0, memory: AudioMemory.global()));
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    int64 heard = report[0];
+    if (heard == 0) { return "the device did not run its callback at its open"; }
+    return heard == 1 ? "" : "a callback before the start wrote something other than silence";
+}
+
+// A device that calls back for three channels on a stereo context hears silence on the third, and the context's own two
+// on the first two.
+unsafe fn string aChannelTheContextLacks() {
+    Optional<ManualDevice> md = manualOf(rate: 48000, keeps: false, interleaved: true);
+    ManualDevice inner = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    ManualDeviceOptions wide = ManualDeviceOptions.make();
+    wide.channels = 3;
+    Result<ManualDevice, DeviceError> mw = ManualDevice.make(options: wide);
+    ManualDevice device = match (give mw) { case Ok(value: d): give d; case Err(error: e): { return "the device was refused"; } };
+    Script script = Script.make();
+    script.openChannels = 3;
+    InlineArray<int64>#(1) report = [0; (1)];
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    Result<AudioContext, AudioError> made = scriptedContext(device: device, script: script, report: addr(of: report[0]),
+                                                            options: optionsAt(rate: 0, memory: countedIn(cells: addr(of: cells[0]))));
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    Optional<AudioBufferSourceNode> s = rampIn(context: context);
+    if (s.isNone()) { return "the ramp was refused"; }
+    context.update();
+    int32 call = 0;
+    while (call < 3) {
+        if (!device.render(frames: 441)) { return "the device did not run"; }
+        int64 f = 0;
+        while (f < 441) {
+            Optional<float32> third = device.sampleAt(channel: 2, frame: f);
+            float32 v = match (third) { case Some(value: x): x; case None: -1; };
+            if (bitcast<uint32>(v) != 0) { return "call ${call}, frame ${f}: the third channel played ${v}, not silence"; }
+            Optional<float32> left = device.sampleAt(channel: 0, frame: f);
+            float32 l = match (left) { case Some(value: x): x; case None: -1; };
+            float32 want = cast<float32>(cast<int64>(call) * 441 + f + 1);
+            if (l != want) { return "call ${call}, frame ${f}: the left channel played ${l}, not the ramp's ${want}"; }
+            f = f + 1;
+        }
+        call = call + 1;
+    }
+    return "";
 }
 
 // ---- across threads -----------------------------------------------------------------------------------------------
@@ -641,14 +863,14 @@ unsafe fn void realtimeTests(ref Tally t) {
               why: opensAndStarts());
     DynamicArray<int64> quantum = countsOf(a: 128, b: 0, c: 0, d: 0, e: 0, f: 0);
     DynamicArray<int64> odd = countsOf(a: 441, b: 0, c: 0, d: 0, e: 0, f: 0);
-    DynamicArray<int64> changing = countsOf(a: 1, b: 127, c: 129, d: 4096, e: 255, f: 128);
+    DynamicArray<int64> changing = countsOf(a: 127, b: 1, c: 1, d: 129, e: 4096, f: 255);
     t.verdict(name: "realtime: at 128 frames a callback, interleaved, the device plays the offline render's samples",
               why: playsAsOffline(interleaved: true, counts: quantum, total: 2560));
     t.verdict(name: "realtime: at 128 frames a callback, planar, the device plays the offline render's samples",
               why: playsAsOffline(interleaved: false, counts: quantum, total: 2560));
     t.verdict(name: "realtime: at 441 frames a callback, in either layout, the device plays the offline render's samples",
               why: playsAsOffline(interleaved: true, counts: odd, total: 2646) + playsAsOffline(interleaved: false, counts: odd, total: 2646));
-    t.verdict(name: "realtime: at counts changing call to call, 1 to 4,096, in either layout, the device plays the offline render's samples",
+    t.verdict(name: "realtime: at counts changing call to call, 1 to 4,096, a call ending a frame short of a quantum, in either layout, the device plays the offline render's samples",
               why: playsAsOffline(interleaved: true, counts: changing, total: 4900) + playsAsOffline(interleaved: false, counts: changing, total: 4900));
     t.verdict(name: "realtime: a rate asked that the device gives runs with no converter, as offline at that rate",
               why: askedRateGiven());
@@ -656,11 +878,21 @@ unsafe fn void realtimeTests(ref Tally t) {
               why: convertsAsAConverter(interleaved: true));
     t.verdict(name: "realtime: a device keeping 44.1 kHz under a 48 kHz context plays the converter's samples, planar",
               why: convertsAsAConverter(interleaved: false));
+    t.verdict(name: "realtime: a device giving 64 frames a period, called for up to 441, plays the converter's samples pulled 64 at a time",
+              why: convertsAtPeriod(interleaved: true, period: 64));
+    t.verdict(name: "realtime: a device giving 512 frames a period plays the converter's samples pulled up to 441 at a time",
+              why: convertsAtPeriod(interleaved: false, period: 512));
+    t.verdict(name: "realtime: a destination nothing feeds plays silence, never what its block held, in either layout",
+              why: silentDestination(interleaved: true) + silentDestination(interleaved: false));
     t.verdict(name: "realtime: the playhead is the quanta rendered, read at an update", why: playheadAtUpdate());
     t.verdict(name: "realtime: a parameter's value is the snapshot's, at its quantum's first frame", why: valueFromTheSnapshot());
     t.verdict(name: "realtime: a node made in a row the snapshot holds another in reads its own value", why: rowReusedReadsItsOwn());
     t.verdict(name: "realtime: a make refuses a rate or channels outside Web Audio's ranges, and a request the device cannot play",
               why: refusals());
+    t.verdict(name: "realtime: a device giving other channels than asked is NotSupported, and a refused open or start answers its own name, the device closed",
+              why: scriptedRefusals());
+    t.verdict(name: "realtime: a device that runs its callback at its open, before the start, hears silence", why: primedAtOpen());
+    t.verdict(name: "realtime: a device calling back for a channel the context lacks hears silence there", why: aChannelTheContextLacks());
     t.verdict(name: "realtime: memory with no room is OutOfMemory at every budget short of the context, leaving nothing out, and the drop closes the device",
               why: noRoom(converting: false));
     t.verdict(name: "realtime: so too with a converter's parts",

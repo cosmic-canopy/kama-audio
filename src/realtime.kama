@@ -162,7 +162,7 @@ type resource AudioContext implements BaseAudioContext {
     // then the way back read, then the freshest snapshot taken.
     public fn void update() {
         isize sent = this.state.flush();
-        this.state.settleAtSnapshot();
+        this.state.settle();
     }
 
     // Web Audio's `currentTime`: the frames the snapshot the last update took says were rendered, over the sample rate.

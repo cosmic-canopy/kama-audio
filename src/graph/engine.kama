@@ -341,7 +341,8 @@ type resource Engine {
     }
 
     // Stages the snapshot of the quantum just rendered (decisions 9 and 55): the frames rendered and the counts, then a
-    // row a slot, the id it holds, or 0, beside its parameters' values at the quantum's first frame.
+    // row for each of the program's slots, the id it holds, or 0, beside its parameters' values at the quantum's first
+    // frame. The destination, past them, has no parameter and no row.
     @noheap public fn void stageSnapshot(ref TripleBuffer<Snapshot, SnapshotRow, AudioMemory> into) {
         Snapshot head = Snapshot.make();
         head.rendered = this.clock;
@@ -352,7 +353,7 @@ type resource Engine {
         head.events = cast<int64>(this.automation.length());
         head.buffers = cast<int64>(this.views.length());
         into.stageHeader(header: head);
-        int64 slots = this.outputs.count();
+        int64 slots = into.count();
         int64 slot = 0;
         while (slot < slots) {
             int64 id = this.nodes.idAt(slot: slot);

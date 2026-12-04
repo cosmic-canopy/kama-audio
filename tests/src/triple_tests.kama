@@ -1,0 +1,389 @@
+// triple: audio::rt::TripleBuffer, the latest value crossing from one thread to another (decisions 9 and 55), as a
+// context's snapshot crosses from its audio side to the program.
+// - Its copies are drawn from the allocator it is handed, once, and go back at the drop (decision 6). Fewer than one row
+//   is BadCapacity, memory with no room OutOfMemory, leaving nothing out, and rows whose copies no isize can count are
+//   OutOfMemory before the allocator is asked.
+// - Before any publish, the reader reads the header and the rows it was made with, and has nothing to take.
+// - What the writer stages is seen only once published and taken, and a take answers true once a publish; of several
+//   publishes before a take, the take sees the last.
+// - What the writer stages never changes what the reader holds: no copy is written while the other side reads it.
+// - A row outside its count is refused on both sides.
+// - Published back to back from another thread, every copy the reader takes is whole: one publish, never two.
+
+import { Tally, Counting, countedIn, thr_start, thr_join, thr_now_ns, audio::rt::TripleBuffer, audio::rt::CapacityError,
+         audio::AudioMemory, std::concurrent::Atomic, std::concurrent::MemoryOrder };
+
+export { tripleTests };
+
+// A header: the publish it was staged for.
+type value Stamp {
+    public int64 seq = 0;
+    public int64 check = 0;
+    public ctor make(int64 seq) { this.seq = seq; this.check = seq * 31 + 7; }
+    public const fn bool whole() { return this.check == this.seq * 31 + 7; }
+}
+
+// A row: the publish it was staged for and where, so a row of another publish or another place is seen.
+type value Cell {
+    public int64 seq = 0;
+    public int64 at = 0;
+    public ctor make(int64 seq, int64 at) { this.seq = seq; this.at = at; }
+}
+
+fnptr string TripleCase(ref TripleBuffer<Stamp, Cell> b);
+
+fn void withTriple(ref Tally t, const ref string name, isize rows, TripleCase body) {
+    Result<TripleBuffer<Stamp, Cell>, CapacityError> made =
+        TripleBuffer::<Stamp, Cell>.withCapacity(rows: rows, header: Stamp.make(seq: -1), row: Cell.make(seq: -1, at: -1));
+    match (give made) {
+        case Ok(value: b): {
+            TripleBuffer<Stamp, Cell> buffer = give b;
+            string why = body(b: buffer);
+            t.verdict(name: name, why: why);
+        }
+        case Err(error: e): {
+            string m = e.message();
+            t.verdict(name: name, why: "the buffer was not made: ${m}");
+        }
+    };
+}
+
+// Stages publish `seq` whole: its header and every row.
+fn string stageWhole(ref TripleBuffer<Stamp, Cell> b, int64 seq) {
+    b.stageHeader(header: Stamp.make(seq: seq));
+    int64 n = b.count();
+    int64 i = 0;
+    while (i < n) {
+        if (!b.stageRow(index: i, row: Cell.make(seq: seq, at: i))) { return "row ${i} of ${n} was refused a stage"; }
+        i = i + 1;
+    }
+    return "";
+}
+
+// What is wrong with the reader's copy, which should be publish `seq` whole over `rows` rows, or the copy it was made
+// with for a `seq` below 0, or "".
+fn string holds(const ref TripleBuffer<Stamp, Cell> b, int64 seq, int64 rows, const ref string moment) {
+    int64 n = b.count();
+    if (n != rows) { return "${moment}: it counts ${n} rows where ${rows} were made"; }
+    Stamp h = b.header();
+    if (h.seq != seq || !h.whole()) { return "${moment}: the reader's header is of publish ${h.seq} where ${seq} was due"; }
+    int64 i = 0;
+    while (i < n) {
+        // Every row of the copies the buffer was made with is the one row it was handed, at -1.
+        int64 at = seq < 0 ? -1 : i;
+        Optional<Cell> got = b.row(index: i);
+        string why = match (got) {
+            case Some(value: c): c.seq == seq && c.at == at ? "" : "${moment}: row ${i} holds publish ${c.seq}'s row ${c.at} where publish ${seq}'s was due";
+            case None: "${moment}: row ${i} of ${n} was not read";
+        };
+        if (!why.isEmpty()) { return why; }
+        i = i + 1;
+    }
+    return "";
+}
+
+// ---- one thread --------------------------------------------------------------------------------------------------
+
+fn string freshReadsInitial(ref TripleBuffer<Stamp, Cell> b) {
+    string why = holds(b: b, seq: -1, rows: 4, moment: "made");
+    if (!why.isEmpty()) { return why; }
+    if (b.take()) { return "a buffer nothing was published to had something to take"; }
+    return holds(b: b, seq: -1, rows: 4, moment: "after a take with nothing published");
+}
+
+fn string seenOnceTaken(ref TripleBuffer<Stamp, Cell> b) {
+    string why = stageWhole(b: b, seq: 1);
+    if (!why.isEmpty()) { return why; }
+    why = holds(b: b, seq: -1, rows: 4, moment: "staged, not published");
+    if (!why.isEmpty()) { return why; }
+    b.publish();
+    why = holds(b: b, seq: -1, rows: 4, moment: "published, not taken");
+    if (!why.isEmpty()) { return why; }
+    if (!b.take()) { return "a publish was not there to take"; }
+    why = holds(b: b, seq: 1, rows: 4, moment: "taken");
+    if (!why.isEmpty()) { return why; }
+    if (b.take()) { return "one publish was taken twice"; }
+    return holds(b: b, seq: 1, rows: 4, moment: "after a second take with nothing new");
+}
+
+fn string lastOfSeveral(ref TripleBuffer<Stamp, Cell> b) {
+    int64 seq = 1;
+    while (seq <= 5) {
+        string why = stageWhole(b: b, seq: seq);
+        if (!why.isEmpty()) { return why; }
+        b.publish();
+        seq = seq + 1;
+    }
+    if (!b.take()) { return "five publishes left nothing to take"; }
+    string last = holds(b: b, seq: 5, rows: 4, moment: "five published, then taken");
+    if (!last.isEmpty()) { return last; }
+    if (b.take()) { return "five publishes were taken twice"; }
+    return "";
+}
+
+// Round after round, the writer stages and publishes and the reader takes only every third round, so every copy passes
+// through every place: what the reader holds is always the last publish it took, whatever the writer stages since.
+fn string neverAliased(ref TripleBuffer<Stamp, Cell> b) {
+    int64 taken = -1;
+    int64 round = 0;
+    while (round < 30) {
+        string why = stageWhole(b: b, seq: round);
+        if (!why.isEmpty()) { return why; }
+        why = holds(b: b, seq: taken, rows: 4, moment: "round ${round}, staged");
+        if (!why.isEmpty()) { return why; }
+        b.publish();
+        why = holds(b: b, seq: taken, rows: 4, moment: "round ${round}, published");
+        if (!why.isEmpty()) { return why; }
+        // The writer stages the next round before the reader takes this one, into the copy the publish gave it back.
+        b.stageHeader(header: Stamp.make(seq: 1000 + round));
+        bool staged = b.stageRow(index: 0, row: Cell.make(seq: 1000 + round, at: 0));
+        if (round % 3 == 2) {
+            if (!b.take()) { return "round ${round}: a publish was not there to take"; }
+            taken = round;
+        }
+        why = holds(b: b, seq: taken, rows: 4, moment: "round ${round}, the next staged");
+        if (!why.isEmpty()) { return why; }
+        round = round + 1;
+    }
+    return "";
+}
+
+fn string outsideRefused(ref TripleBuffer<Stamp, Cell> b) {
+    if (b.stageRow(index: 4, row: Cell.make(seq: 9, at: 4))) { return "a row past the last of 4 was staged"; }
+    if (b.stageRow(index: -1, row: Cell.make(seq: 9, at: -1))) { return "a row at -1 was staged"; }
+    Optional<Cell> past = b.row(index: 4);
+    if (past.isSome()) { return "a row past the last of 4 was read"; }
+    Optional<Cell> before = b.row(index: -1);
+    if (before.isSome()) { return "a row at -1 was read"; }
+    string why = stageWhole(b: b, seq: 2);
+    if (!why.isEmpty()) { return why; }
+    b.publish();
+    if (!b.take()) { return "a publish was not there to take"; }
+    return holds(b: b, seq: 2, rows: 4, moment: "after refused stages, a whole publish taken");
+}
+
+fn void badCount(ref Tally t) {
+    Result<TripleBuffer<Stamp, Cell>, CapacityError> zero =
+        TripleBuffer::<Stamp, Cell>.withCapacity(rows: 0, header: Stamp.make(seq: 0), row: Cell.make(seq: 0, at: 0));
+    Result<TripleBuffer<Stamp, Cell>, CapacityError> negative =
+        TripleBuffer::<Stamp, Cell>.withCapacity(rows: -1, header: Stamp.make(seq: 0), row: Cell.make(seq: 0, at: 0));
+    bool zeroRefused = match (zero) { case Ok(value: b): false; case Err(error: e): e == CapacityError::BadCapacity; };
+    bool negativeRefused = match (negative) { case Ok(value: b): false; case Err(error: e): e == CapacityError::BadCapacity; };
+    string why = zeroRefused && negativeRefused ? "" : "0 rows refused: ${zeroRefused}, -1 refused: ${negativeRefused}";
+    t.verdict(name: "triple: fewer than one row is refused as BadCapacity", why: why);
+}
+
+// ---- the injected allocator --------------------------------------------------------------------------------------
+
+// Makes a buffer of 16 rows through `a`, publishes once and takes it, and drops it when it returns.
+unsafe fn string useTripleFrom(Counting a) {
+    Result<TripleBuffer<Stamp, Cell, Counting>, CapacityError> made =
+        TripleBuffer::<Stamp, Cell, Counting>.withCapacityAndAllocator(allocator: a, rows: 16, header: Stamp.make(seq: 0),
+                                                                       row: Cell.make(seq: 0, at: 0));
+    return match (give made) {
+        case Ok(value: b): {
+            TripleBuffer<Stamp, Cell, Counting> buffer = give b;
+            buffer.stageHeader(header: Stamp.make(seq: 3));
+            buffer.publish();
+            bool took = buffer.take();
+            Stamp h = buffer.header();
+            return took && h.seq == 3 ? "" : "a publish and a take through it failed";
+        }
+        case Err(error: e): {
+            string m = e.message();
+            return "the buffer was not made: ${m}";
+        }
+    };
+}
+
+unsafe fn void fromTheAllocator(ref Tally t) {
+    InlineArray<int64>#(5) cells = [0; (5)];
+    Counting a = Counting.make(cells: addr(of: cells[0]), room: true);
+    string used = useTripleFrom(a: a);
+    int64 want = 3 * cast<int64>(sizeof(Stamp)) + 3 * 16 * cast<int64>(sizeof(Cell));
+    string why = give used;
+    if (why.isEmpty() && (cells[0] != 2 || cells[1] != want)) {
+        int64 n = cells[0];
+        int64 bytes = cells[1];
+        why = "${n} allocations of ${bytes} bytes, not two of ${want} in all: three headers, then three copies of 16 rows";
+    }
+    if (why.isEmpty() && (cells[2] != 2 || cells[3] != want)) {
+        int64 n = cells[2];
+        int64 bytes = cells[3];
+        why = "${n} frees of ${bytes} bytes after the drop, not two of ${want}";
+    }
+    if (why.isEmpty() && cells[4] != 0) { why = "it reallocated, and its copies never grow"; }
+    t.verdict(name: "triple: its three copies come from the injected allocator, once, and go back to it at the drop", why: why);
+}
+
+// At every budget short of the buffer, the make is OutOfMemory and leaves nothing out, the headers drawn before the rows
+// that did not fit included; at the buffer's bytes it is made.
+unsafe fn void noRoom(ref Tally t) {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    int64 need = 3 * cast<int64>(sizeof(Stamp)) + 3 * 16 * cast<int64>(sizeof(Cell));
+    string why = "";
+    bool sawHeadersOnly = false;
+    int64 budget = 0;
+    while (budget <= need && why.isEmpty()) {
+        cells[0] = 0;
+        cells[1] = 0;
+        cells[2] = 0;
+        cells[3] = budget;
+        {
+            AudioMemory m = countedIn(cells: addr(of: cells[0]));
+            Result<TripleBuffer<Stamp, Cell, AudioMemory>, CapacityError> made =
+                TripleBuffer::<Stamp, Cell, AudioMemory>.withCapacityAndAllocator(allocator: m, rows: 16,
+                                                                                  header: Stamp.make(seq: 0),
+                                                                                  row: Cell.make(seq: 0, at: 0));
+            bool ok = match (made) { case Ok(value: b): true; case Err(error: e): false; };
+            bool outOfMemory = match (made) { case Ok(value: b): false; case Err(error: e): e == CapacityError::OutOfMemory; };
+            if (budget < need && !outOfMemory) { why = "a budget of ${budget} bytes, short of ${need}, was not refused as OutOfMemory"; }
+            if (budget == need && !ok) { why = "a budget of exactly ${need} bytes did not make it"; }
+            if (budget < need && cells[2] == 1) { sawHeadersOnly = true; }
+        }
+        if (why.isEmpty() && cells[0] != 0) {
+            int64 out = cells[0];
+            why = "a budget of ${budget} bytes left ${out} blocks out";
+        }
+        budget = budget + 8;
+    }
+    if (why.isEmpty() && !sawHeadersOnly) { why = "no budget drew the headers and then refused the rows, so that refusal was never seen"; }
+    t.verdict(name: "triple: memory with no room is OutOfMemory at every budget short of it, leaving nothing out", why: why);
+}
+
+// Rows whose three copies no isize can count are OutOfMemory before the allocator is asked, never a trap on the count's
+// overflow: 2^62 rows on a 64-bit target, 2^30 on wasm32.
+unsafe fn void tooManyRows(ref Tally t) {
+    InlineArray<int64>#(5) cells = [0; (5)];
+    Counting a = Counting.make(cells: addr(of: cells[0]), room: true);
+    isize big = 1;
+    isize bits = cast<isize>(sizeof(isize)) * 8 - 2;
+    big = big << bits;
+    Result<TripleBuffer<Stamp, Cell, Counting>, CapacityError> made =
+        TripleBuffer::<Stamp, Cell, Counting>.withCapacityAndAllocator(allocator: a, rows: big, header: Stamp.make(seq: 0),
+                                                                       row: Cell.make(seq: 0, at: 0));
+    bool refused = match (made) { case Ok(value: b): false; case Err(error: e): e == CapacityError::OutOfMemory; };
+    string why = refused ? "" : "rows whose copies no isize can count were not refused as OutOfMemory";
+    if (why.isEmpty() && cells[0] != 0) { why = "the allocator was asked for a count that had overflowed"; }
+    t.verdict(name: "triple: rows whose three copies no isize can count are OutOfMemory, before the allocator is asked",
+              why: why);
+}
+
+// ---- across threads ----------------------------------------------------------------------------------------------
+
+comptime int64 PUBLISHES = 100000;
+comptime int64 ROWS = 256;
+
+// Both sides' state: the buffer, how far the writer has got, and whether the reader has given up on it.
+type resource Across {
+    TripleBuffer<Stamp, Cell> buffer;
+    Atomic<int64> published;
+    Atomic<int32> gaveUp;
+    int64 next = 0;   // the writer's alone
+
+    public ctor make(TripleBuffer<Stamp, Cell> buffer) {
+        this.buffer = give buffer;
+        this.published = Atomic.make(value: 0);
+        this.gaveUp = Atomic.make(value: 0);
+        this.next = 0;
+    }
+
+    // One call of the writer's loop: stages publish `next` whole and publishes it. 0 once the last is published.
+    @noheap public fn int32 publishOne() {
+        if (this.gaveUp.loadExplicit(order: MemoryOrder::Acquire) != 0) { return 0; }
+        this.buffer.stageHeader(header: Stamp.make(seq: this.next));
+        int64 i = 0;
+        while (i < ROWS) {
+            bool staged = this.buffer.stageRow(index: i, row: Cell.make(seq: this.next, at: i));
+            i = i + 1;
+        }
+        this.buffer.publish();
+        this.next = this.next + 1;
+        this.published.storeExplicit(value: this.next, order: MemoryOrder::Release);
+        return this.next >= PUBLISHES ? 0 : 1;
+    }
+
+    public fn bool take() { return this.buffer.take(); }
+
+    public const fn string check(int64 last) {
+        Stamp h = this.buffer.header();
+        if (!h.whole()) { return "a header was torn"; }
+        if (h.seq <= last) { return "a take went from publish ${last} to ${h.seq}, not forward"; }
+        int64 i = 0;
+        while (i < ROWS) {
+            Optional<Cell> got = this.buffer.row(index: i);
+            Cell c = match (got) { case Some(value: v): v; case None: Cell.make(seq: -2, at: -2); };
+            if (c.seq != h.seq || c.at != i) { return "publish ${h.seq} was read with row ${i} of publish ${c.seq}"; }
+            i = i + 1;
+        }
+        return "";
+    }
+
+    public const fn int64 last() { Stamp h = this.buffer.header(); return h.seq; }
+
+    public fn int64 progress() { return this.published.loadExplicit(order: MemoryOrder::Acquire); }
+
+    public fn void giveUp() { this.gaveUp.storeExplicit(value: 1, order: MemoryOrder::Release); }
+}
+
+@noheap @onPanic(recover: 0)
+unsafe fn int32 publishSome(UnsafePtr user) {
+    UnsafePtr<Across> a = cast<UnsafePtr<Across>>(user);
+    return a[0].publishOne();
+}
+
+unsafe fn void acrossThreads(ref Tally t) {
+    string name = "triple: a hundred thousand snapshots of 256 rows published back to back on another thread are each read whole";
+    Result<TripleBuffer<Stamp, Cell>, CapacityError> made =
+        TripleBuffer::<Stamp, Cell>.withCapacity(rows: cast<isize>(ROWS), header: Stamp.make(seq: -1), row: Cell.make(seq: -1, at: -1));
+    match (give made) {
+        case Ok(value: b): {
+            Across a = Across.make(buffer: give b);
+            if (thr_start(cb: publishSome, user: cast<UnsafePtr>(addr(of: a))) != 0) {
+                t.verdict(name: name, why: "no second thread");
+                return;
+            }
+            string why = "";
+            int64 last = -1;
+            int64 takes = 0;
+            int64 start = thr_now_ns();
+            bool done = false;
+            while (!done && why.isEmpty()) {
+                // Whether the writer had finished is read before the take, so a take after it sees the last publish.
+                bool finished = a.progress() >= PUBLISHES;
+                if (a.take()) {
+                    why = a.check(last: last);
+                    last = a.last();
+                    takes = takes + 1;
+                }
+                if (finished) { done = true; }
+                if (thr_now_ns() - start > 20000000000) { why = "the writer had not finished after 20 s"; }
+            }
+            if (!why.isEmpty()) { a.giveUp(); }
+            thr_join();
+            if (why.isEmpty() && last != PUBLISHES - 1) { why = "the last take read publish ${last}, where ${PUBLISHES} were made"; }
+            if (why.isEmpty() && takes < 2) { why = "only ${takes} takes were made, so nothing crossed while the writer ran"; }
+            t.verdict(name: name, why: why);
+        }
+        case Err(error: e): {
+            string m = e.message();
+            t.verdict(name: name, why: "the buffer was not made: ${m}");
+        }
+    };
+}
+
+unsafe fn void tripleTests(ref Tally t) {
+    withTriple(t: t, name: "triple: a fresh buffer reads the header and rows it was made with, with nothing to take", rows: 4,
+               body: freshReadsInitial);
+    withTriple(t: t, name: "triple: a publish is seen only once taken, and a take answers true once a publish", rows: 4,
+               body: seenOnceTaken);
+    withTriple(t: t, name: "triple: of five publishes before a take, the take sees the last", rows: 4, body: lastOfSeveral);
+    withTriple(t: t, name: "triple: what the writer stages never changes the copy the reader holds", rows: 4,
+               body: neverAliased);
+    withTriple(t: t, name: "triple: a row outside its count is refused on both sides", rows: 4, body: outsideRefused);
+    badCount(t: t);
+    fromTheAllocator(t: t);
+    noRoom(t: t);
+    tooManyRows(t: t);
+    acrossThreads(t: t);
+}

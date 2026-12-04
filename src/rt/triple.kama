@@ -1,0 +1,131 @@
+// audio::rt::TripleBuffer, the latest value crossing from one thread to another (decisions 9 and 55): what the audio side
+// rewrites every quantum and the program reads in `update()`, a context's snapshot first, a program's own meters later.
+// It is public for decision 31's reasons for `audio::rt`: a program's own DSP and the packages built on this one's
+// public API report levels the same way.
+//
+// - **Three copies and one atomic index.** A copy is one header and `count` rows. The writer stages its own copy with
+//   plain stores, and `publish()` swaps it into the middle, marked fresh, with one acq_rel swap, keeping the copy it gets
+//   back. The reader's `take()`, when the middle is fresh, swaps its own copy for it, and every read until the next take
+//   is of that copy, in place.
+// - **Never torn, and neither side waits:** no copy is written while the other thread reads it, and each side's call is
+//   one swap. It is the only crossing RESEARCH.md § 16 measured that does both: a sequence count's reader retries, and
+//   starved for 14.8 ms under a writer publishing back to back; a double buffer tears.
+// - **A publish is of the whole copy.** The copy the writer gets back is the one the reader last let go, or the one it
+//   published before that, so what it held is stale: the writer stages every row it means to publish, each time.
+// - **Its copies are drawn at the make** from the allocator it is handed (decision 6), the global heap by default, and
+//   each starts as the header and the row it was made with, so a read before any publish reads them. The writer's and
+//   the reader's indices and the middle's each sit on their own 128-byte line, as `Ring`'s counters do.
+
+import { CapacityError, audio::store::Slots, std::concurrent::Atomic, std::concurrent::MemoryOrder };
+
+export { TripleBuffer };
+
+comptime int64 WHICH = 3;   // the copy an index names: 0, 1 or 2
+comptime int64 FRESH = 4;   // set on the middle's index by a publish, cleared by the take that takes it
+
+type resource TripleBuffer<H: value, R: value, A: Allocator = GlobalAllocator> {
+    Atomic<int64> middle;
+    InlineArray<uint8>#(120) padMiddle;
+    int64 back = 1;    // the writer's alone: the copy it stages
+    InlineArray<uint8>#(120) padBack;
+    int64 front = 0;   // the reader's alone: the copy it reads
+    InlineArray<uint8>#(120) padFront;
+    Slots<H, A> headers;   // three, by copy
+    Slots<R, A> cells;     // three times `rows`, copy after copy
+    int64 rows = 1;
+
+    private ctor adopt(Slots<H, A> headers, Slots<R, A> cells, int64 rows, H header, R row) {
+        this.middle = Atomic.make(value: 2);
+        this.padMiddle = [0; (120)];
+        this.back = 1;
+        this.padBack = [0; (120)];
+        this.front = 0;
+        this.padFront = [0; (120)];
+        this.headers = give headers;
+        this.cells = give cells;
+        this.rows = rows;
+        int64 copy = 0;
+        while (copy < 3) {
+            this.headers[copy] = header;
+            copy = copy + 1;
+        }
+        int64 i = 0;
+        while (i < 3 * rows) {
+            this.cells[i] = row;
+            i = i + 1;
+        }
+    }
+
+    // Three copies of `header` and `rows` rows, each row `row`, on the global heap.
+    public ctor Result<TripleBuffer<H, R, A>, CapacityError> withCapacity(isize rows, H header, R row) when [A: default] {
+        A allocator = A.default();
+        return TripleBuffer::<H, R, A>.withCapacityAndAllocator(allocator: allocator, rows: rows, header: header, row: row);
+    }
+
+    // The same, drawn from `allocator`: the three headers, then the rows. `BadCapacity` for fewer than one row;
+    // `OutOfMemory` when the allocator has no room, or for rows whose three copies no `isize` can count, before it is
+    // asked, giving back what it drew.
+    public ctor Result<TripleBuffer<H, R, A>, CapacityError> withCapacityAndAllocator(A allocator, isize rows, H header,
+                                                                                    R row) {
+        if (rows < 1) { return Result::Err(error: CapacityError::BadCapacity); }
+        if (cast<int64>(rows) > 3074457345618258602) { return Result::Err(error: CapacityError::OutOfMemory); }
+        Optional<isize> all = try cast<isize>(cast<int64>(rows) * 3);
+        isize cellCount = match (all) {
+            case Some(value: n): n;
+            case None: { return Result::Err(error: CapacityError::OutOfMemory); }
+        };
+        Result<Slots<H, A>, CapacityError> h = Slots::<H, A>.take(allocator: allocator, capacity: 3);
+        Slots<H, A> headers = match (give h) {
+            case Ok(value: s): give s;
+            case Err(error: e): { return Result::Err(error: e); }
+        };
+        Result<Slots<R, A>, CapacityError> c = Slots::<R, A>.take(allocator: allocator, capacity: cellCount);
+        Slots<R, A> cells = match (give c) {
+            case Ok(value: s): give s;
+            case Err(error: e): { return Result::Err(error: e); }
+        };
+        return Result::Ok(value: TripleBuffer::<H, R, A>.adopt(headers: give headers, cells: give cells,
+                                                               rows: cast<int64>(rows), header: header, row: row));
+    }
+
+    // ---- the writer's side: it allocates nothing and never waits ----
+
+    // Stages `header` in the writer's copy.
+    @noheap public fn void stageHeader(H header) { this.headers[this.back] = header; }
+
+    // Stages `row` at `index` in the writer's copy. False for an index outside its rows, and then nothing is written.
+    @noheap public fn bool stageRow(int64 index, R row) {
+        if (index < 0 || index >= this.rows) { return false; }
+        this.cells[this.back * this.rows + index] = row;
+        return true;
+    }
+
+    // Makes the writer's copy the freshest, with one swap, and takes back the copy that was in the middle to stage next.
+    @noheap public fn void publish() {
+        int64 old = this.middle.swapExplicit(value: this.back | FRESH, order: MemoryOrder::AcqRel);
+        this.back = old & WHICH;
+    }
+
+    // ---- the reader's side ----
+
+    // Takes the freshest copy published since the last take, answering whether there was one. Until the next take, every
+    // read is of the copy it took, or, with none, of the copy it read before.
+    public fn bool take() {
+        if ((this.middle.loadExplicit(order: MemoryOrder::Relaxed) & FRESH) == 0) { return false; }
+        int64 old = this.middle.swapExplicit(value: this.front, order: MemoryOrder::AcqRel);
+        this.front = old & WHICH;
+        return true;
+    }
+
+    // The header of the copy the reader holds.
+    public const fn H header() { return this.headers[this.front]; }
+
+    // The row at `index` of the copy the reader holds, or none outside its rows.
+    public const fn Optional<R> row(int64 index) {
+        if (index < 0 || index >= this.rows) { return Optional::None; }
+        return Optional::Some(value: this.cells[this.front * this.rows + index]);
+    }
+
+    // The rows a copy holds.
+    public const fn int64 count() { return this.rows; }
+}

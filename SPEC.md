@@ -26,7 +26,7 @@ Decision 31 sets the first cut:
 |---|---|
 | `audio` | the lower tier, Web Audio's graph under Web Audio's names: `AudioMemory`, `BaseAudioContext`, `OfflineAudioContext`, `OfflineAudioContextOptions`, `AudioError`, `AudioNode`, `AudioDestinationNode`, `GainNode`, `ConstantSourceNode`, `ConstantSourceOptions`, `AudioBuffer`, `RenderRequest`, `RenderStatus`; and the device a real-time context is handed (decision 53), `AudioDevice`, `DeviceRender`, `DeviceRequest`, `DeviceFormat`, `DeviceError`, `DeviceState`, `ManualDevice`, `ManualDeviceOptions` |
 | `audio::sound` | the upper tier: sounds, voices, buses, snapshots and emitters. Not made yet |
-| `audio::rt` | the real-time primitives that the engine and a program's own DSP share: `Ring`, `Backlog`, `SlotTable`, `SlotArray`, `CapacityError`, `slotOf`, `generationOf` |
+| `audio::rt` | the real-time primitives that the engine and a program's own DSP share: `Ring`, `Backlog`, `SlotTable`, `SlotArray`, `TripleBuffer`, `CapacityError`, `slotOf`, `generationOf` |
 | `audio::dsp` | the DSP that the engine and a program's own share, public for `audio::rt`'s reasons (the tests program, and the DAW and speech packages, reach only public modules): `RateConverter` and `RateError` |
 | `audio::store` | **internal**: `Slots`, the storage under every declared capacity, taken once from the allocator a part is handed and never grown. std's collections cannot serve, since each traps when its allocator has no room (KAMA_GAPS.md KAUD-7). Its indexer masks a ring's counter at the array, and an index already in the array, as every part kept by slot uses, skips the division |
 | `audio::graph` | **internal**: what a context and its nodes share, `ContextState`, `NodeHold`, `NodeLink`, the commands (`Command` and `NodeKind`), `Connections` and `Samples`; and the audio side, `Engine`, `EngineNode`, a slot's `Output`, the marks of the lifetime walk and the order's search (`Mark`) and the way back's `Event`. The package's own modules import it, and no program can |
@@ -214,6 +214,52 @@ way.
     stranger are refused, changing nothing;
   - each slot names the id it holds a value at, or 0, and a slot past the array or below 0 names 0, with slot 0 held,
     onto which the storage's index would wrap slots 3 and −3 of an array of 3.
+
+## The latest value
+
+**What the audio side rewrites every quantum and the program reads in `update()`** (decisions 9 and 55): a context's
+snapshot first, its playhead and each parameter's value, and later the meters. A read must never mix two quanta, and
+the audio thread must never wait to prevent it.
+
+### `audio::rt::TripleBuffer<H, R, A>`
+
+**Three copies and one atomic index** (decision 55), public for decision 31's reasons for `audio::rt`: a program's own
+DSP, and the packages built on this one's public API, report levels the same way.
+- **A copy is one header, a `value` of type `H`, and `count()` rows of a `value` type `R`.** So one type serves a
+  snapshot of anything: a context's is its playhead and counters, then a row a node.
+- **Making one:** `TripleBuffer::<H, R, A>.withCapacity(rows:, header:, row:)` and
+  `withCapacityAndAllocator(allocator:, rows:, header:, row:)`, each returning `Result<TripleBuffer<H, R, A>,
+  CapacityError>`. Fewer than one row is `BadCapacity`; an allocator with no room is `OutOfMemory`, giving back what it
+  drew, and so are rows whose three copies no `isize` can count, before the allocator is asked. It draws two blocks, the
+  three headers and then the three copies' rows, once, never grown, given back at the drop. Every copy starts as
+  `header` and `rows` copies of `row`, so a read before any publish reads them.
+- **The writer's side, which allocates nothing and never waits:** `stageHeader(header:)` and `stageRow(index:, row:)`
+  write its own copy with plain stores, the row refused with `false` outside the count; `publish()` swaps its copy into
+  the middle, marked fresh, with one acq_rel swap, and keeps the copy it gets back to stage next.
+- **A publish is of the whole copy:** the copy the writer gets back is one the reader let go, or one it published
+  before, so the writer stages every row it means to publish, each time.
+- **The reader's side:** `take()` answers whether a copy was published since the last take, and when one was, swaps its
+  own copy for it with one acq_rel swap. Every read until the next take is of the copy it holds, in place:
+  `header()`, and `row(index:)`, `None` outside the count. Of several publishes before a take, the take sees the last.
+- **Never torn, and neither side waits:** no copy is written while the other side reads it, and each side's call is one
+  swap. The writer's index, the reader's and the middle's each sit on their own 128-byte line, as the ring's counters
+  do. Measured against a sequence count and a double buffer in RESEARCH.md § 16.
+- **Tested** (`tests/src/triple_tests.kama`, the `triple` cases, 10 of them, each seen red against a stub first):
+  - a fresh buffer reads the header and the rows it was made with, with nothing to take;
+  - a publish is seen only once taken, and a take answers true once a publish, then false;
+  - of five publishes before a take, the take sees the last;
+  - over thirty rounds, the reader taking every third, what the writer stages and publishes never changes the copy the
+    reader holds, so every copy passes through every place;
+  - a row outside the count is refused on both sides, and a whole publish is then taken;
+  - fewer than one row is `BadCapacity`;
+  - the copies come from an injected allocator, two blocks, once, the headers' and the rows' bytes exactly, and go back at
+    the drop, never reallocated;
+  - memory with no room is `OutOfMemory` at every budget short of it, leaving nothing out, the headers drawn before the
+    rows that did not fit included;
+  - rows whose copies no `isize` can count, 2^62 natively and 2^30 on wasm32, are `OutOfMemory` before the allocator is
+    asked;
+  - a hundred thousand snapshots of 256 rows published back to back on another thread (a pthread natively, a Wasm
+    Worker on wasm) are each read whole, each take moving forward, the last take reading the last publish.
 
 ## The program's memory
 

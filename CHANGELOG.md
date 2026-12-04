@@ -5,6 +5,9 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- `audio::rt::TripleBuffer<H, R, A>`, the latest value crossing from one thread to another (decision 55): three copies
+  of a header and rows and one atomic index, the writer staging its own copy and publishing it with one swap, the
+  reader taking the freshest with another and reading it in place, never torn and neither side waiting (2026-12-04).
 - `AudioDevice`, the contract of the device a real-time context is handed (decision 53), with `DeviceRequest`,
   `DeviceFormat`, `DeviceRender`, `DeviceError` and `DeviceState`; and `ManualDevice`, a device whose callback a program
   runs with `render(frames:)`, at any count of frames, so a context is tested without hardware (2026-12-03).

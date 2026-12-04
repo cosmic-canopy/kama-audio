@@ -11,7 +11,7 @@
 import { Tally, audio::rt::Ring, audio::rt::Backlog, audio::rt::CapacityError, std::concurrent::Atomic,
          std::concurrent::MemoryOrder };
 
-export { Probe, Crossing, Produce, crossing, COUNT };
+export { Probe, Crossing, Produce, crossing, COUNT, thr_start, thr_join, thr_now_ns, DrainCb };
 
 extern "thr.h";
 

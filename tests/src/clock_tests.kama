@@ -43,13 +43,15 @@ fn string stampedIsTheOsMomentPlusTheDevice() {
     return "";
 }
 
-fn string unstampedIsItsEntryPlusTheOpensLatency() {
+// The first callback is heard at its entry plus the open's latency; the second, entered 1.5 us later against its frames'
+// place (9,187,500 ns at 48 kHz), is placed by its frames from the first's earlier phase.
+fn string unstampedIsItsPlaceFromTheEarliestEntryPlusTheOpensLatency() {
     OutputClock c = OutputClock.make(rate: 48000, heardAfter: 243, entryLatency: 419);
     c.note(frames: 441, entered: 5000, stamped: false, reaches: 999, position: 7);
     string first = heardAs(c: c, frame: 0, at: 8734167, latency: 8729167);
     if (first != "") { return "the first callback: ${first}"; }
     c.note(frames: 441, entered: 9194000, stamped: false, reaches: 999, position: 7);
-    string second = heardAs(c: c, frame: 441, at: 17923167, latency: 8729167);
+    string second = heardAs(c: c, frame: 441, at: 17921667, latency: 8729167);
     if (second != "") { return "the second callback: ${second}"; }
     int64 missed = c.missedFrames();
     if (missed != 0) { return "callbacks with no stamp missed ${missed} frames"; }
@@ -167,11 +169,118 @@ fn string latenciesAreWholeNanoseconds() {
     return "";
 }
 
+// miniaudio's read/write loop (WASAPI, ALSA, PulseAudio and its null device) calls back in bursts: it writes while the
+// OS's buffer has room and waits once it is full, so a burst's callbacks are entered back to back where their frames are
+// a callback apart (RESEARCH.md § 17.1). Simulated here: callbacks of 96 frames (2 ms at 48 kHz), 20 us each, into a
+// buffer of 8 of them (the open's 768 frames, 16 ms) that the device takes 4 at a time at its events, 8 ms apart; the
+// loop waits for the event that makes room, woken up to 3 ms late. After a quarter of a second, every callback's first
+// frame is heard within 1 ms of the same place on its frames' grid, and its latency is the open's.
+fn string unstampedBurstsArePlacedByTheirFrames() {
+    OutputClock c = OutputClock.make(rate: 48000, heardAfter: 0, entryLatency: 768);
+    int64 t = 0;
+    int64 seed = 12345;
+    int64 least = 0;
+    int64 most = 0;
+    bool seen = false;
+    int64 k = 0;
+    while (k < 1000) {
+        c.note(frames: 96, entered: t, stamped: false, reaches: 0, position: 0);
+        int64 off = c.heardAt() - k * 2000000;
+        if (k >= 125) {
+            if (!seen || off < least) { least = off; }
+            if (!seen || off > most) { most = off; }
+            seen = true;
+        }
+        int64 l = c.latency();
+        if (l != 16000000) { return "callback ${k}'s latency was ${l} ns where the open's 16000000 was due"; }
+        // Its write: room while fewer than 8 callbacks' frames are queued, the device having taken 4 at each event.
+        int64 taken = 4 * (t / 8000000 + 1);
+        if (k >= taken + 8) {
+            seed = (seed * 1103515245 + 12345) % 2147483648;
+            t = ((k - 8) / 4) * 8000000 + seed % 3000000;
+        }
+        t = t + 20000;
+        k = k + 1;
+    }
+    int64 spread = most - least;
+    if (spread > 1000000) {
+        return "after 0.25 s, frames were heard from ${least} to ${most} ns off their place on the grid, ${spread} ns apart";
+    }
+    return "";
+}
+
+// A device's start begins a new run, as a stamped callback does: its next callback is heard at its entry plus the open's
+// latency, whatever phase the run before held.
+fn string aRestartOrAStampedCallbackBeginsANewRun() {
+    OutputClock c = OutputClock.make(rate: 48000, heardAfter: 0, entryLatency: 384);
+    int64 k = 0;
+    while (k < 10) {
+        c.note(frames: 96, entered: k * 2000000, stamped: false, reaches: 0, position: 0);
+        k = k + 1;
+    }
+    // 5 ms later than its frames' place: held to the run's phase, 0.
+    c.note(frames: 96, entered: 25000000, stamped: false, reaches: 0, position: 0);
+    string held = heardAs(c: c, frame: 960, at: 28000000, latency: 8000000);
+    if (held != "") { return "a late callback in the run: ${held}"; }
+    c.restart();
+    c.note(frames: 96, entered: 27000000, stamped: false, reaches: 0, position: 0);
+    string restarted = heardAs(c: c, frame: 1056, at: 35000000, latency: 8000000);
+    if (restarted != "") { return "after a restart: ${restarted}"; }
+    c.note(frames: 96, entered: 29000000, stamped: true, reaches: 29000000, position: 0);
+    c.note(frames: 96, entered: 40000000, stamped: false, reaches: 0, position: 0);
+    string afterStamp = heardAs(c: c, frame: 1248, at: 48000000, latency: 8000000);
+    if (afterStamp != "") { return "after a stamped callback: ${afterStamp}"; }
+    return "";
+}
+
+// A run that ran dry for 10 ms: every callback after it is entered 10 ms later against its frames. The earliest phase is
+// the least over four blocks of 62.5 ms, so the first callback after is still placed from the phase before, and once the
+// blocks holding it have gone, every callback is placed from the new phase.
+fn string aRunThatRanDryIsFollowedWithinTheWindow() {
+    OutputClock c = OutputClock.make(rate: 48000, heardAfter: 0, entryLatency: 384);
+    int64 k = 0;
+    while (k < 300) {
+        int64 entered = k < 150 ? k * 2000000 : k * 2000000 + 10000000;
+        c.note(frames: 96, entered: entered, stamped: false, reaches: 0, position: 0);
+        int64 at = c.heardAt();
+        if (k == 150 && at != 308000000) { return "the first callback after it was heard at ${at} ns where 308000000 was due"; }
+        if (k >= 260 && at != entered + 8000000) {
+            return "callback ${k}, 0.2 s after it, was heard at ${at} ns where ${entered} + 8000000 was due";
+        }
+        k = k + 1;
+    }
+    return "";
+}
+
+// A device 200 ppm slower than kama's clock enters each callback 400 ns later against its frames, and one 200 ppm faster
+// 400 ns earlier. The faster one's every callback is the earliest yet, heard at its entry plus the open's latency; the
+// slower one's is placed from a phase at most four blocks old, within 60 us of that. A callback 2 ms late is held to the
+// window's phase: heard a grid step after the one before, not 2 ms more.
+fn string theEarliestPhaseFollowsADeviceSlowerOrFaster() {
+    OutputClock slow = OutputClock.make(rate: 48000, heardAfter: 0, entryLatency: 384);
+    OutputClock fast = OutputClock.make(rate: 48000, heardAfter: 0, entryLatency: 384);
+    int64 k = 0;
+    while (k < 1000) {
+        slow.note(frames: 96, entered: k * 2000400, stamped: false, reaches: 0, position: 0);
+        fast.note(frames: 96, entered: k * 1999600, stamped: false, reaches: 0, position: 0);
+        int64 f = fast.heardAt();
+        if (f != k * 1999600 + 8000000) { return "the faster device's callback ${k} was heard at ${f} ns"; }
+        int64 lag = k * 2000400 + 8000000 - slow.heardAt();
+        if (lag < 0 || lag > 60000) { return "the slower device's callback ${k} was heard ${lag} ns before its entry plus the open's latency"; }
+        k = k + 1;
+    }
+    int64 before = slow.heardAt();
+    slow.note(frames: 96, entered: 2002400000, stamped: false, reaches: 0, position: 0);
+    int64 step = slow.heardAt() - before;
+    if (step < 2000000 || step > 2020000) { return "a callback 2 ms late was heard ${step} ns after the one before"; }
+    return "";
+}
+
 fn void clockTests(ref Tally t) {
     t.verdict(name: "clock: a stamped callback is heard at the OS's moment plus what the device and the stream add",
               why: stampedIsTheOsMomentPlusTheDevice());
-    t.verdict(name: "clock: an unstamped callback is heard at its entry plus the latency read at the open",
-              why: unstampedIsItsEntryPlusTheOpensLatency());
+    t.verdict(name: "clock: an unstamped callback is heard at its frames' place from the earliest entry, plus the open's latency",
+              why: unstampedIsItsPlaceFromTheEarliestEntryPlusTheOpensLatency());
     t.verdict(name: "clock: RESEARCH.md § 17's stall, jumps of 296, 300 and 292 frames, is 888 frames missed",
               why: theStallIsEightHundredEightyEightFrames());
     t.verdict(name: "clock: no step is read across a callback with no stamp",
@@ -183,4 +292,12 @@ fn void clockTests(ref Tally t) {
     t.verdict(name: "clock: a count no int64 holds, or that is not a number, is not read", why: aCountNoInt64HoldsIsNotRead());
     t.verdict(name: "clock: latencies are whole nanoseconds, to the nearest, at a rate of at least 1",
               why: latenciesAreWholeNanoseconds());
+    t.verdict(name: "clock: unstamped callbacks entered in bursts are heard where their frames fall",
+              why: unstampedBurstsArePlacedByTheirFrames());
+    t.verdict(name: "clock: a restart, or a stamped callback, begins a new unstamped run",
+              why: aRestartOrAStampedCallbackBeginsANewRun());
+    t.verdict(name: "clock: a run that ran dry is followed within the window of four blocks of 62.5 ms",
+              why: aRunThatRanDryIsFollowedWithinTheWindow());
+    t.verdict(name: "clock: the earliest phase follows a device slower or faster than kama's clock",
+              why: theEarliestPhaseFollowsADeviceSlowerOrFaster());
 }

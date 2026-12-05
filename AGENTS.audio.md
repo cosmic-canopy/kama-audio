@@ -28,7 +28,7 @@ It is the audio half of kyoten's rule that each engine module is built on a gene
 command protocol's timing (32 and 33), its slots (34 and 35), the program's memory (36), the offline render (37),
 where a node's samples live (38), the first source (39), `AudioParam`'s timeline (40 to 43), a buffer's samples
 (44 and 45), the buffer player's reader and the loop seam's test (46 and 47), how a buffer is written (48), the loop's
-edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53), its rate (54), how its snapshot crosses (55), how it holds its device (56), how its state is learned (57), its output timestamp's form (58), how a device's timestamp and underruns are learned (59), where a native device learns them (60), the gate's real output (61), AUD-30's two parts (62), what the web's page publishes (63) and the gate's browser leg (64),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
+edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53), its rate (54), how its snapshot crosses (55), how it holds its device (56), how its state is learned (57), its output timestamp's form (58), how a device's timestamp and underruns are learned (59), where a native device learns them (60), the gate's real output (61), AUD-30's two parts (62), what the web's page publishes (63), the gate's browser leg (64) and how an unstamped callback is placed (65),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
 This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
@@ -385,11 +385,13 @@ This repository's documents, each to one purpose:
     - a jump no `int64` holds is not read.
 
     The events are the overload listener's atomic count, read at `underruns()`. The frames missed come from the clock.
-    **It has no restart at a start:** CoreAudio's count does not move on while the device is stopped. A stop of 200 ms
-    counts no frame missed, and the first mutation pass could not tell a restart from none, so it was removed. AUD-40
-    adds one, test-first, if another OS's clock needs it.
-  - **(A), the stopgap elsewhere, is the callback's entry plus miniaudio's buffer** (its period times its periods), read
-    at the open. Off CoreAudio it is unmeasured until AUD-40 builds each OS's seam.
+    **The OS's count has no restart at a start:** CoreAudio's count does not move on while the device is stopped. A stop
+    of 200 ms counts no frame missed, and the first mutation pass could not tell a restart from none, so it was removed.
+    AUD-40 adds one, test-first, if another OS's clock needs it. An unstamped run does restart at a start (decision 65).
+  - **(A), the stopgap elsewhere, was the callback's entry plus miniaudio's buffer** (its period times its periods), read
+    at the open. Since decision 65 (2026-12-05), an unstamped callback is placed by its frames from the earliest entry
+    over a quarter of a second, plus that buffer. Off CoreAudio the absolute moment is unmeasured until AUD-40 builds
+    each OS's seam; frames heard at the device's rate are measured (RESEARCH.md § 17.1).
   - **after a reroute, the device answers from its callbacks' entries.** miniaudio disposes its `AudioUnit` and makes a
     new one, and the render notify goes with the old one. Its latencies stay the open's, and its overload listener stays
     on the old device. This holds until decision 17's device-change seams, where re-installing both is the first part.
@@ -2703,6 +2705,42 @@ Those questions stay in kyoten's `audio.md`.
       - **the peers:** emscripten tests its worklet in small programs whose page never blocks, and its Wasm Workers
         under node. WPT runs most webaudio tests offline. Only Tone.js, a JS library with no other runtime, runs
         everything in a browser, and none moves its suite into a worker to get it onto a page.
+
+65. **Decided on 2026-12-05: a callback the OS gives no moment for is placed by its frames, from the earliest entry**
+    (AUD-29, `MiniaudioDevice`; decisions 59 and 60; RESEARCH.md § 17.1).
+    - **The problem.** The Windows box found this package's real-output case failing about one run in three at
+      kyoten's pin, 0.9.1068: frames heard about a WASAPI period (10 ms) off their rate. Its readying handed the cause
+      to the Mac, "with a case that reproduces it before any fix, and never by loosening its bound".
+    - **The cause.** Off CoreAudio, decision 60's stopgap placed a callback at its entry plus the open's buffer. But
+      miniaudio's read/write loop (WASAPI, ALSA, PulseAudio, its null device) writes while the OS's buffer has room and
+      waits once it is full. So its callbacks come in bursts, each entered up to a period early against its frames.
+      The Mac reproduced it on the null device, which runs the same loop: a sawtooth about 12 ms wide, and 6 of 20
+      trials past the ±1 ms bound.
+    - **The owner** was offered three answers:
+      - smoothing the fold now, with AUD-40 later;
+      - AUD-40 now on Windows;
+      - both, AUD-40 sooner.
+
+      The owner took "Smooth now, AUD-40 later (Recommended)".
+    - **The rule:**
+      - each callback's phase is its entry less its first frame's place on the frame grid;
+      - the earliest phase over the last quarter of a second (four blocks of 62.5 ms) places every callback: heard at
+        its place, plus that phase, plus the open's latency, which is also the latency reported;
+      - the burst's last callback, entered with the buffer full, is the earliest, so the open's buffer is assumed for
+        that one callback only;
+      - a run that ran dry, or a device drifting from kama's clock, is followed within the window;
+      - a device's start (`OutputClock.restart()`, which `MiniaudioDevice` calls when it starts a stopped device) and
+        a stamped callback begin a new run.
+    - **Why:**
+      - **measured:** the same 20 null-device trials were −15 to +366 µs from their rate, against −1.8 to +2.3 ms
+        before;
+      - **a delay-locked loop, as JACK's,** follows the sawtooth's mean, which moves with the load. The earliest phase
+        follows the moment the buffer is full, which the scheduler can only delay;
+      - **a gap rule was tried first and dropped:** restarting the run when a callback came later than the reported
+        buffer allowed. The null device reports 8 ms but waits 10 to 13 ms, so it restarted at every burst.
+    - **What replaces it:** AUD-40, the OS's own output clock on Windows (`IAudioClock::GetPosition` with its QPC time)
+      and Linux, in its scheduled place. The rule stays for a backend with no clock: the null device, and a console's
+      package without one.
 
 ## Where the truth is
 

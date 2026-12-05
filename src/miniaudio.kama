@@ -125,7 +125,9 @@ type resource MiniaudioState {
     }
 
     // A start or a stop the seam refuses, before the open, after the close, or by miniaudio, is `InvalidState`.
+    // A stopped device's clock begins a new run at its next callback (decision 65): its thread is quiet until the start.
     public unsafe fn Result<Unit, DeviceError> start() {
+        if (kama_audio_ma_state(at: this.seam.reading()) == 1) { this.clock.restart(); }
         if (kama_audio_ma_start(at: this.seam.place()) != 0) { return Result::Err(error: DeviceError::InvalidState); }
         return Result::Ok(value: Unit::Unit);
     }

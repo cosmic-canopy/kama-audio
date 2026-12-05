@@ -1887,6 +1887,53 @@ frame is heard:
 So the libraries whose work is to say when a frame is heard read the OS's clock, and among the game engines only Godot
 maps its clock to a moment at all, by (A). Decision 60 took (B).
 
+### 17.1 The callback's entry on miniaudio's read/write loop (2026-12-05, decision 65)
+
+**What was found.** The Windows box ran this package's gate on kyoten's pin, 0.9.1068, at its sixty-second session's
+readying. Its real-output case failed about one run in three: 24,480 frames at 48 kHz were heard 518.8 ms apart where
+510 were due, against the case's ±1 ms bound. In ten runs by hand, three failed, each about one device period (480
+frames, 10 ms) off, and seven passed within 0.8 ms. Off CoreAudio, the device's clock was decision 60's stopgap (A): a
+callback's entry plus the latency read at the open, miniaudio's period times its periods.
+
+**Why.** On WASAPI, ALSA and PulseAudio, and on its null device, miniaudio runs one blocking read/write loop. It calls
+the data callback, then `ma_device_write__<backend>` blocks until the OS's buffer has room (on WASAPI, `GetBuffer` fails
+with `AUDCLNT_E_BUFFER_TOO_LARGE` and the loop waits on the event). So it writes while there is room and waits once the
+buffer is full. A callback is entered right after the previous write returns:
+- **within a burst,** at once, though its frames are a callback later;
+- **after the wait,** when the OS has taken a period, late by whatever the scheduler added.
+
+So the entry runs early against the frames by up to the buffer's free room, and late by the wake-up's delay. A
+fixed latency added to it misses by up to a period, which on WASAPI is 10 ms.
+
+**Measured on the Mac** (`.scratch/aud40-entry/`, the null device, which runs the same loop, at 48 kHz with callbacks of
+128 frames; the load average 6 to 100 from kama's own iOS test matrix):
+- **its callbacks come in bursts of four to six,** each entered about a callback (2,665 µs) earlier than the last
+  against the frame grid, then one 10 to 12 ms later. So the entry is a sawtooth about 12 ms wide;
+- **a burst's last callback,** entered with the buffer full, sat at its lowest phase, which over 400 callbacks varied by
+  2.6 ms. That is the alignment of the 128-frame callbacks with the backend's own period;
+- **under the stopgap, in 20 trials,** frames heard over half a second were −1.8 to +2.3 ms from their rate, and 6 missed
+  the case's ±1 ms;
+- **placed by their frames** (below), the same 20 trials were −15 to +366 µs from it.
+
+**The rule decision 65 took:** a callback is placed by its frames.
+- **Its phase** is its entry less its first frame's place on the frame grid.
+- **The earliest phase** over the last quarter of a second, four blocks of 62.5 ms, places every callback: heard at its
+  place on the grid, plus that phase, plus the open's latency. The burst's last callback, entered with the buffer full,
+  is the earliest, and the open's latency is that buffer. This assumes the reported buffer only for that one callback, as
+  the stopgap assumed it for every callback.
+- **What breaks a run:**
+  - a run that ran dry, or a device drifting from kama's clock, moves the earliest phase, and is followed within the
+    window;
+  - a device's start begins a new run, as a stamped callback does.
+
+**What was tried first and dropped:** a gap rule, restarting the run when a callback came later than the open's buffer
+and the last callback's frames could have filled. The null device reports a buffer of 384 frames (8 ms), but its timer
+waits 10 to 13 ms between bursts. So every burst restarted the run, and the trials were still ±2.3 ms off. A rule that
+trusts the reported buffer to find a gap is wrong wherever the report is, so the window took its place.
+
+JACK smooths a callback's clock with a delay-locked loop. A loop of that kind follows the sawtooth's mean, which moves
+with the load. The earliest phase follows the moment the buffer is full, which the scheduler can only delay.
+
 ## 18. The web's device: what a page gives, and to which thread (AUD-29, step 2)
 
 Measured on 2026-12-05 on the Mac (Apple M4, macOS 26.7.3) on the pin, kama 0.9.1056, with emsdk 7.0.0 and the pinned

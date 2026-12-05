@@ -8,8 +8,16 @@
 //   `mSampleTime`; on WASAPI they are `IAudioClock::GetPosition`'s time and position.
 // - **A stamped callback's first frame is heard at the OS's moment plus what the device and the stream add**
 //   (`heardAfter`). Chromium, cubeb, PortAudio and cpal reckon it that way on macOS (RESEARCH.md § 17).
-// - **An unstamped one's is heard at its entry plus the latency read at the open** (`entryLatency`). This is the stopgap
-//   where the OS gives no moment, as Godot's and Firefox's page's are.
+// - **An unstamped one is placed by its frames** (decision 65), the stopgap where the OS gives no moment, as Godot's and
+//   Firefox's page's are. miniaudio's read/write loop (WASAPI, ALSA, PulseAudio, its null device) enters callbacks in
+//   bursts: it writes while the OS's buffer has room, and waits once it is full (RESEARCH.md § 17.1). So a callback's
+//   entry is early against its frames by whatever room was left, and late by whatever the scheduler added. The one
+//   entered with the buffer full is the earliest against its frames, and is heard at its entry plus the latency read at
+//   the open (`entryLatency`, the buffer). So each callback's phase, its entry less its first frame's place on the frame
+//   grid, is read, and the earliest over the last quarter of a second places every callback: heard at its place on the
+//   grid, plus that phase, plus the open's latency. The window is four blocks of 62.5 ms, so a device slower or faster
+//   than kama's clock, or a run that ran dry, is followed within it. A device's start (`restart()`) and a stamped
+//   callback begin a new run. Its latency is the open's.
 // - **A jump in the OS's count past the frames it was given is frames the device missed** (§ 17's stall: 296, 300 and
 //   292 frames, at its three overloads). Only the step between two stamped callbacks in a row is read: a callback with
 //   no stamp begins a new run, and a count that goes back is never a miss. A count the OS gives that no `int64` holds,
@@ -22,6 +30,8 @@ export { OutputClock };
 
 comptime int64 NANOS = 1000000000;   // nanoseconds a second
 comptime float64 MOST_JUMP = 9.0e18;  // under 2^63, so a jump an `int64` holds; past it, or not a number, it is not read
+comptime int64 BLOCK = 62500000;      // the earliest phase is the least over four blocks of this many nanoseconds
+comptime isize BLOCKS = 4;
 
 type value OutputClock {
     int64 rate = 48000;       // the device's frames a second
@@ -35,6 +45,10 @@ type value OutputClock {
     int64 frame = 0;          // the last callback's first frame, of every frame its callbacks were asked for
     int64 at = 0;             // when it is heard, in nanoseconds on kama's monotonic clock
     int64 late = 0;           // from that callback's entry to then, in nanoseconds
+    bool phased = false;      // whether an unstamped run is under way, so its earliest phase is known
+    InlineArray<int64>#(4) least;   // each block's earliest phase: a callback's entry less its first frame's place, in ns
+    isize blocks = 0;         // the blocks the run holds, up to four, the last under way
+    int64 begun = 0;          // when the block under way began, in nanoseconds
 
     // A clock for a device of `rate` frames a second, at least 1, whose first frame of a callback is heard
     // `heardAfter` frames after the OS's moment for it, and `entryLatency` frames after its entry when the OS gives none.
@@ -50,7 +64,15 @@ type value OutputClock {
         this.frame = 0;
         this.at = 0;
         this.late = 0;
+        this.phased = false;
+        this.least = [0; (4)];
+        this.blocks = 0;
+        this.begun = 0;
     }
+
+    // Begins a new unstamped run at the next callback, as a device does at its start: a stop's frames are none of its
+    // callbacks', so the phase before it says nothing of the one after.
+    @noheap public fn void restart() { this.phased = false; }
 
     // A callback of `frames` frames, entered at `entered` nanoseconds. When `stamped`, the OS said its first frame
     // reaches the device at `reaches` nanoseconds, at `position` on its own count of frames.
@@ -64,9 +86,35 @@ type value OutputClock {
             this.running = true;
             this.at = reaches + this.after;
             this.late = this.at - entered;
+            this.phased = false;
         } else {
             this.running = false;
-            this.at = entered + this.entry;
+            int64 place = gridOf(frames: this.asked, rate: this.rate);
+            int64 seen = entered - place;
+            if (!this.phased) {
+                this.least[0] = seen;
+                this.blocks = 1;
+                this.begun = entered;
+                this.phased = true;
+            } else if (entered - this.begun >= BLOCK) {
+                if (this.blocks == BLOCKS) {
+                    isize i = 1;
+                    while (i < BLOCKS) { this.least[i - 1] = this.least[i]; i = i + 1; }
+                    this.blocks = BLOCKS - 1;
+                }
+                this.least[this.blocks] = seen;
+                this.blocks = this.blocks + 1;
+                this.begun = entered;
+            } else if (seen < this.least[this.blocks - 1]) {
+                this.least[this.blocks - 1] = seen;
+            }
+            int64 earliest = this.least[0];
+            isize j = 1;
+            while (j < this.blocks) {
+                if (this.least[j] < earliest) { earliest = this.least[j]; }
+                j = j + 1;
+            }
+            this.at = place + earliest + this.entry;
             this.late = this.entry;
         }
         this.heard = true;
@@ -83,7 +131,7 @@ type value OutputClock {
     // When that frame is heard, in nanoseconds on kama's monotonic clock.
     public const fn int64 heardAt() { return this.at; }
 
-    // From that callback's entry to its first frame heard, in nanoseconds.
+    // From that callback's entry to its first frame heard, in nanoseconds; for an unstamped one, the open's latency.
     public const fn int64 latency() { return this.late; }
 
     // The frames the OS said the device missed.
@@ -95,3 +143,9 @@ type value OutputClock {
 
 // `frames` at `rate` frames a second, in whole nanoseconds, to the nearest.
 fn int64 nanosOf(int64 frames, int64 rate) { return (frames * NANOS + rate / 2) / rate; }
+
+// The place of frame `frames` on a grid of `rate` frames a second from frame 0, in whole nanoseconds, to the nearest:
+// whole seconds apart from the rest, so no count of frames a device plays overflows it.
+fn int64 gridOf(int64 frames, int64 rate) {
+    return (frames / rate) * NANOS + ((frames % rate) * NANOS + rate / 2) / rate;
+}

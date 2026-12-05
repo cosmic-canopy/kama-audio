@@ -1475,8 +1475,10 @@ hand. Built before the context, which is its first user, so the context's own lo
   - **The latencies are read at the open:**
     - heard after the stamp: the device's latency and the stream's;
     - heard after a callback's entry: the buffer, the safety offset, the device's latency and the stream's.
-  - **Every other backend answers from its callbacks' entries,** plus its buffer, and its underruns are unknown. So does
-    a callback that no stamp came before.
+  - **Every other backend answers from its callbacks' entries,** placed by their frames from the earliest entry over a
+    quarter of a second, plus its buffer (decision 65, `OutputClock`), and its underruns are unknown. So does a callback
+    that no stamp came before. A start of a stopped device begins a new run (`OutputClock.restart()`), while its
+    callbacks' thread is quiet.
   - **After a reroute,** miniaudio's new `AudioUnit` carries no render notify. So the device answers from its
     callbacks' entries until decision 17's device-change seams.
 - **The seam is glue only,** private to its one unit:
@@ -1485,8 +1487,9 @@ hand. Built before the context, which is its first user, so the context's own lo
     collide;
   - on Apple, `MA_NO_RUNTIME_LINKING`, with CoreAudio, AudioUnit, AudioToolbox and CoreFoundation as macOS `ldflags`;
   - on Linux, `pthread`, `m` and `dl` linked.
-- **Tested** (`tests/src/miniaudio_tests.kama`, the `miniaudio` cases, 9 of them on the native legs, each seen red
-  against a stub first but the last's, which the mutation pass holds):
+- **Tested** (`tests/src/miniaudio_tests.kama`, the `miniaudio` cases, 10 of them on the native legs, each seen red
+  against a stub first but the running device's drop, which the mutation pass holds, and decision 65's, seen red against
+  the rule before it):
   - a make on the null device draws its four blocks from the program's memory, refused at every budget short of them
     with nothing left out, and gives them back at the drop;
   - it opens at the null device's 48 kHz when 44.1 kHz is asked, with the channels asked (2, and 1) and the period
@@ -1503,6 +1506,9 @@ hand. Built before the context, which is its first user, so the context's own lo
     flushed;
   - the null device's timestamp is unknown until a callback runs. Then a callback entered between the start and the
     read, heard its latency after, frames advancing in time, with one latency throughout; its underruns are unknown;
+  - the null device's frames, which miniaudio's read/write loop calls back in bursts, are heard at its rate to 1 ms over
+    half a second, on three fresh devices, each through a stop of 200 ms and a start (under the rule before decision 65,
+    red in 2 of 3 runs, 1.1 and 1.8 ms off);
   - a real-time `AudioContext` on it runs at 48 kHz, `Running`, its `currentTime` advancing across updates, with an
     output latency;
   - a running device dropped, with no stop and no close, holds four blocks while it runs, gives them all back, and runs
@@ -1545,19 +1551,32 @@ hand. Built before the context, which is its first user, so the context's own lo
   frames, and its entry in nanoseconds on kama's monotonic clock. When `stamped`, the OS said its first frame reaches
   the device at `reaches` nanoseconds, at `position` on its own count of frames.
   - **A stamped callback's first frame is heard at `reaches` plus `heardAfter`,** its latency running from its entry to
-    then. An unstamped one's is heard at its entry plus `entryLatency`.
+    then.
+  - **An unstamped one is placed by its frames** (decision 65; RESEARCH.md § 17.1):
+    - its phase is its entry less its first frame's place on the frame grid (whole seconds apart from the rest, to the
+      nearest nanosecond);
+    - it is heard at that place, plus the earliest phase of its run over the last four blocks of 62.5 ms, plus
+      `entryLatency`, and its latency is `entryLatency`;
+    - a block begins with the first callback 62.5 ms or more after the last block began, and a fifth drops the oldest;
+    - the first unstamped callback, the first after `restart()`, and the first after a stamped one begin a new run;
+    - miniaudio's read/write loop enters callbacks in bursts, and the burst's last, entered with the OS's buffer full,
+      is the earliest, so `entryLatency`, the buffer, places that callback alone;
+    - a run that ran dry, or a device drifting from kama's clock, is followed within the window.
   - **A jump in the OS's count past the frames it was given is frames missed.** It is read only between two stamped
     callbacks in a row, and rounded to whole frames, a step under half a frame being none. A count that goes back is
     never a miss, and the run goes on from it. A jump no `int64` holds (9 × 10^18 frames or more), or one that is not a
     number, is not read.
-  - **A start after a stop begins no new run:** CoreAudio's count does not move on while a device is stopped. A stop of
-    200 ms counts no frame missed.
+  - **A start after a stop begins no new run of the OS's count:** CoreAudio's count does not move on while a device is
+    stopped. A stop of 200 ms counts no frame missed.
+- **`restart()`,** `@noheap`: the next unstamped callback begins a new run. A device calls it when it starts while
+  stopped, on the program's side while its callbacks' thread is quiet, since a stop's frames are none of its callbacks'.
 - **It answers `known()`, `heardFrame()`, `heardAt()`, `latency()`, `missedFrames()` and `askedFrames()`.**
-- **Tested** (`tests/src/clock_tests.kama`, the `clock` cases, 8 of them on every leg, wasm included, each seen red
-  against a stub first):
+- **Tested** (`tests/src/clock_tests.kama`, the `clock` cases, 12 of them on every leg, wasm included, each seen red
+  against a stub first, or for decision 65's, against the rule before it):
   - at 48 kHz, 243 frames after the stamp and 419 after the entry (§ 17's): a callback entered at 1 ms, stamped at
     4.676 ms, is heard at 9.7385 ms, a latency of 8.7385 ms, and the next one's frame is 128;
-  - unstamped, callbacks of 441 frames are heard 8,729,167 ns after their entries, the next one's frame 441, and none
+  - unstamped, a callback of 441 frames entered at 5 µs is heard 8,729,167 ns later, and the next, entered 1.5 µs later
+    against its place, is heard at its place from the first's phase, 17,921,667 ns; the next one's frame is 441, and none
     missed;
   - § 17's stall, the OS's count jumping 296, 300 and 292 frames past callbacks of 128, is 296, 596 and then 888 frames
     missed, of 128,000 asked;
@@ -1565,7 +1584,16 @@ hand. Built before the context, which is its first user, so the context's own lo
   - a count going back from 1,000 to 500 is no miss, and the run goes on from 500 to a jump of 10;
   - steps of 0.4, 0.6, 0.5 and 1.9 frames past are 0, 1, 1 and 2 missed;
   - jumps of 10^300, infinity, not a number and 9.5 × 10^18 are not read, and one of 8.9 × 10^18 is;
-  - one frame at 44.1 kHz is 22,676 ns and two are 45,351, each to the nearest, and a rate of 0 is held as 1.
+  - one frame at 44.1 kHz is 22,676 ns and two are 45,351, each to the nearest, and a rate of 0 is held as 1;
+  - miniaudio's read/write loop simulated: callbacks of 96 frames into a buffer of 8, taken 4 at a time every 8 ms, the
+    loop woken up to 3 ms late. After 0.25 s every callback is heard within 1 ms of one place on its frames' grid, its
+    latency the open's (the rule before it: 8.9 ms apart);
+  - a callback 5 ms late in a run is held to the run's phase, and after `restart()`, or a stamped callback, the next
+    is heard at its entry plus the open's latency;
+  - a run that ran dry for 10 ms keeps its phase at the next callback, and 0.2 s on places every callback from the new
+    one;
+  - a device 200 ppm faster is heard at every entry plus the open's latency, one 200 ppm slower within 60 µs of it, and
+    a callback 2 ms late a grid step after the one before.
 
 ## Rate conversion
 

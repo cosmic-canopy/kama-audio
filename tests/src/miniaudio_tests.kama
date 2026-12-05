@@ -372,6 +372,46 @@ unsafe fn string theNullDevicesClockIsItsEntry() {
     return "";
 }
 
+// The null device runs miniaudio's read/write loop, as WASAPI, ALSA and PulseAudio do, so its callbacks are entered in
+// bursts (RESEARCH.md § 17.1): placed by their frames (decision 65), its frames are heard at its rate within 1 ms over
+// half a second, as the real-output leg holds a device's (where entry-plus-latency missed by up to a period). Three times,
+// each on a fresh device; and across a stop and a start, from the new run's phase.
+unsafe fn string theNullDevicesFramesAreHeardAtItsRate() {
+    int32 trial = 0;
+    while (trial < 3) {
+        Optional<MiniaudioDevice> made = deviceWith(options: nullOptions());
+        MiniaudioDevice d = match (give made) { case Some(value: x): give x; case None: { return "the null device was refused"; } };
+        InlineArray<int64>#(8) cells = [0; (8)];
+        Result<DeviceFormat, DeviceError> opened = openRecording(device: d, request: DeviceRequest.make(channels: 2),
+                                                                 cells: addr(of: cells[0]));
+        DeviceFormat f = match (opened) {
+            case Ok(value: x): x;
+            case Err(error: e): { string n = errorNamed(e: e); return "the open answered ${n}"; }
+        };
+        int32 run = 0;
+        while (run < 2) {
+            Result<Unit, DeviceError> started = d.start();
+            DeviceTimestamp first = heardPast(device: d, beyond: d.timestamp().frame + f.sampleRate / 10, ms: 3000);
+            if (!first.known) { return "trial ${trial}, run ${run}: no frame past 0.1 s was heard within 3 s"; }
+            DeviceTimestamp later = heardPast(device: d, beyond: first.frame + f.sampleRate / 2, ms: 3000);
+            if (!later.known) { return "trial ${trial}, run ${run}: the frames heard did not pass half a second"; }
+            int64 frames = later.frame - first.frame;
+            int64 nanos = later.nanos - first.nanos;
+            int64 due = frames * 1000000000 / f.sampleRate;
+            int64 off = nanos - due;
+            if (off < -1000000 || off > 1000000) {
+                return "trial ${trial}, run ${run}: ${frames} frames at ${f.sampleRate} Hz were heard ${nanos} ns apart, ${off} ns from ${due}";
+            }
+            Result<Unit, DeviceError> stopped = d.stop();
+            sleep(d: Duration.fromMillis(ms: 200));
+            run = run + 1;
+        }
+        d.close();
+        trial = trial + 1;
+    }
+    return "";
+}
+
 unsafe fn string aContextOnItRuns() {
     Optional<MiniaudioDevice> made = deviceWith(options: nullOptions());
     MiniaudioDevice d = match (give made) { case Some(value: x): give x; case None: { return "the null device was refused"; } };
@@ -474,6 +514,8 @@ unsafe fn void miniaudioTests(ref Tally t) {
               why: callbackRunsOnlyWhileStarted());
     t.verdict(name: "miniaudio: the null device's clock is its callbacks' entry, and its underruns unknown",
               why: theNullDevicesClockIsItsEntry());
+    t.verdict(name: "miniaudio: the null device's frames are heard at its rate within 1 ms, across a stop and a start",
+              why: theNullDevicesFramesAreHeardAtItsRate());
     t.verdict(name: "miniaudio: a context on the null device runs, its currentTime advancing across updates",
               why: aContextOnItRuns());
     t.verdict(name: "miniaudio: a running device dropped ends its callbacks and gives back all its memory",

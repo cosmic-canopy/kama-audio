@@ -530,14 +530,20 @@ unsafe fn string realOutputRuns(ref MiniaudioDevice d) {
     // Three callbacks stalled for 6 ms each, over two periods: the OS counts the events and the frames it skipped.
     DeviceTimestamp done = heardPast(device: d, beyond: 1100 * f.period, ms: 10000);
     if (!done.known) { return "the frames heard did not pass 1100 periods within 10 s"; }
+    // Stopped, its clock is still: what it played, less what it missed, is every frame its callbacks were asked for,
+    // the last one's first frame and that callback's frames, read in either order.
+    Result<Unit, DeviceError> halted = d.stop();
     DeviceUnderruns s = d.underruns();
+    DeviceTimestamp last = d.timestamp();
+    int64 lastFrames = cells[4];
     int64 events = s.events - u.events;
     int64 skipped = s.frames - u.frames;
     if (s.known && (events < 1 || skipped < 1 || skipped > 3000)) {
         return "three stalls of 6 ms were ${events} underruns of ${skipped} frames";
     }
-    if (s.known && s.total - s.frames < done.frame) {
-        return "it played ${s.total} frames, ${s.frames} of them missed, by the callbacks' frame ${done.frame}";
+    int64 asked = last.frame + lastFrames;
+    if (s.known && s.total - s.frames != asked) {
+        return "it played ${s.total} frames, ${s.frames} of them missed, where its callbacks were asked for ${asked}";
     }
     int64 latencyMicros = median / 1000;
     println(s: "real-output: ${f.sampleRate} Hz, a period of ${f.period}; a median latency of ${latencyMicros} us, ${apart} ns from the open's ${entryFrames} frames; ${frames} frames heard ${nanos} ns apart, ${off} ns from their rate; across a stop ${u.frames} frames missed; three stalls ${events} underruns of ${skipped} frames");

@@ -351,9 +351,21 @@ This repository's documents, each to one purpose:
       seam's state checks on a start and a stop, and sharpened two cases. Reading it found that fields drop in reverse
       declaration order, so the seam's block moved last, to close the device first by the order alone, and a case drops
       a running device.
+  - on 2026-12-05, **decision 65, a callback the OS gives no moment for placed by its frames** (SPEC.md
+    § `audio::rt::OutputClock` and § `audio::MiniaudioDevice`; RESEARCH.md § 17.1). It fixes the Windows box's
+    real-output failure at 0.9.1068, which was handed to the Mac:
+    - `OutputClock` places an unstamped callback at its frames' place on the grid, plus the earliest phase over four
+      blocks of 62.5 ms, plus the open's latency. Its `restart()` begins a new run, and `MiniaudioDevice`'s start of a
+      stopped device calls it;
+    - 4 `clock` cases on every leg, among them miniaudio's read/write loop simulated, and 1 `miniaudio` case, the null
+      device's frames at its rate across a stop and a start. Each was seen red against the rule before it (the burst
+      case at 8.9 ms apart, the null device's in 2 of 3 runs), or held by the mutation pass;
+    - proved by mutation (SPEC.md § Proved by mutation, An unstamped callback placed by its frames): 15 of 16 caught
+      through the whole gate. The first run caught 14; the grid's rounding to the nearest was then held by a sharpened
+      case, and a block beginning at 62.5 ms or just past it is equivalent.
 
-  432 cases natively and 423 on wasm, debug and release, 3 goldens matched on each leg, and the real-output leg run
-  debug and release.
+  437 cases natively and 427 on wasm, debug and release, 3 goldens matched on each leg, and the real-output leg run
+  debug and release, on 0.9.1068.
 - **Settled while building `MiniaudioDevice`, reported to the owner to object to** (within decisions 14, 17, 36, 53,
   54, 60 and 61):
   - **the vendoring:**
@@ -1033,7 +1045,9 @@ This repository's documents, each to one purpose:
     0. **The start:**
        - pull kyoten;
        - fast-forward `../kama-window`, `../kama-gpu`, `../kama-graphics` and `../kama-image`, which kyoten's workspace
-         names. Clone any that is missing;
+         names, and kyoten's example clones, `examples/games/fps` and `vr`, whose hello cube kyoten's gate draws. Clone
+         any member that is missing. A `kama.lock` that `pkg install` rewrote is set aside once it is seen to be
+         origin's own;
        - run both gates on the pin, the package's with its real-output leg, which writes silence to the default output
          (decision 61);
        - read kama's log on origin's `dev` since `4c2fd7cb` (the pin, `349fde25`, is 0.9.1056).
@@ -1134,8 +1148,10 @@ This repository's documents, each to one purpose:
           - an `AudioContext` made over the device, rendering, its `currentTime` moving, its `getOutputTimestamp()`
             mapped.
 
-          **To measure first:** whether the package's `emSettings` (`AUDIO_WORKLET`, `WASM_WORKERS`) still let the
-          tests program run under node, and how much stack the engine's render takes, which sizes the worklet's stack.
+          **Measured first, on 2026-12-05:** the tests program built with `AUDIO_WORKLET` and `WASM_WORKERS` (through a
+          `kama.local.json`, the package's `emSettings` to be) still runs under node, debug and release: 427 cases, and
+          its 3 goldens matched. **Still to measure:** how much stack the engine's render takes, which sizes the
+          worklet's stack.
        2. **`main` in a worker** (decision 63): the page's JS publishes the context's state, timestamp, latencies and
           `playbackStats` once each animation frame, and once a second while the page is hidden. It writes them through
           a wasm entry run on the page's thread, which stages them into an `audio::rt::TripleBuffer` and publishes;
@@ -1178,7 +1194,27 @@ This repository's documents, each to one purpose:
 
   The synth's oscillators (`synth.kama`) need band-limiting first, since Web Audio's must not alias. Taken code is held
   to this package's rules like any other: test-first, proved by mutation.
-- **The pin is 0.9.1056 (`349fde25`) on both machines.**
+- **The pin is 0.9.1068 (`41baf742`) on both machines.**
+  - The Windows box bumped kyoten's `.kama-version` to it at its sixty-second session's start (2026-12-04, kyoten
+    `66e698b`), at the owner's word ("A bump now it definitely fine"), for 0.9.1061 and 0.9.1062's views split between
+    a `scope`'s children (KY-15). It ran this package's suite on it: 431 cases natively and 423 on wasm, but its
+    real-output case failed about one run in three on Windows, handed to the Mac and fixed by decision 65.
+  - The Mac rebuilt it from a clean clone on 2026-12-05, built with `make -j4` in 4 min 42 s beside kama's own iOS
+    matrix, keeping 0.9.1056 (`349fde25`) in kyoten's `.scratch/kama-pin-0.9.1056`. This package's gate is green on it
+    with no change (432 natively, 423 on wasm, 3 goldens on each leg, the real-output leg debug and release), and
+    with decision 65's fix (437 and 427). kyoten's `tools/test.sh` is green on it on the Mac at kyoten `2cad245`, in 29
+    minutes:
+    - the engine's 1151 cases natively and on wasm, each debug and release;
+    - the frame guard;
+    - the tool's 435, with the hello cube's frames held natively (2) and in Firefox and Chrome for Testing (4);
+    - `kyoten check`;
+    - fps, its 15 lines and its web size held, and vr checked.
+
+    **The first run failed,** because `examples/games/fps` was 3 commits behind its origin (the hello cube). With it
+    current, fps's web-size record had no entry for the Mac's emcc 7.0.0, its entries being the Windows box's 6.0.13.
+    So the Mac's first was written by kyoten's `tools/update-web-size.sh`: 348,596 B, 1,127 B over 6.0.13's on the same
+    kama and game (kyoten-example-fps `f6dfa0a`).
+- **Before it, 0.9.1056 (`349fde25`) on both machines.**
   - The Windows box bumped kyoten's `.kama-version` to it at its sixty-first session's start (2026-12-04, kyoten
     `5978c76`), at the owner's word ("A: Bump now (Recommended)"), for 0.9.1053's inference through a box or a contract,
     which fixes kyoten's KY-72. It ran this package's suite green on it at step 1.4's counts.

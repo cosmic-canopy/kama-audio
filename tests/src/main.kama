@@ -1,15 +1,25 @@
 // @kama/audio's tests, one program (kama's AGENTS.package.md: `tests/` is one program). tools/test.sh builds it debug
 // and release and runs it natively, and builds it for wasm and runs it under node. A failing case prints its name, and
 // the exit status is 1 when any case failed. Nothing here makes a sound: every render is offline, or through a manual
-// device a case drives.
+// device a case drives, or miniaudio's null device, which plays to nothing. Only with KAMA_AUDIO_TESTS set to
+// "real-output" does it open the machine's own output (decision 61), and then it writes silence.
 
 import { core::println, Tally, ringTests, backlogTests, slotsTests, slotArrayTests, nodesTests, commandsTests,
          audioSideTests, connectTests, disconnectTests, renderTests, suspendTests, destinationTests, constantTests, stopTests,
          paramTests, automationTests, bufferTests, bufferSourceTests, mixTests, goldenTests, loopTests, curveTests,
-         rateTests, deviceTests, tripleTests, realtimeTests };
+         rateTests, deviceTests, tripleTests, realtimeTests, clockTests, miniaudioTests, realOutputTests, core::env::envOr };
 
 fn uint8 main() {
     Tally t = Tally.make();
+    // tools/test.sh's real-output leg (decision 61): only the cases on the machine's default output, which write silence.
+    if (envOr(name: "KAMA_AUDIO_TESTS", dflt: "") == "real-output") {
+        realOutputTests(t: t);
+        int32 ran = t.count();
+        int32 bad = t.failed();
+        println(s: "audio tests: ${ran} cases, ${bad} failed");
+        if (bad > 0) { return 1; }
+        return 0;
+    }
     ringTests(t: t);
     backlogTests(t: t);
     slotsTests(t: t);
@@ -36,6 +46,8 @@ fn uint8 main() {
     deviceTests(t: t);
     tripleTests(t: t);
     realtimeTests(t: t);
+    clockTests(t: t);
+    miniaudioTests(t: t);
     println(s: t.goldens());
     int32 runs = t.count();
     int32 failed = t.failed();

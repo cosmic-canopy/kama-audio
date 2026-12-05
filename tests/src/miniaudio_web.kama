@@ -1,0 +1,12 @@
+file @compileFor(ARCH_WASM32);
+
+// miniaudio on the web: nothing to run. MiniaudioDevice is native only (its file is gated `!ARCH_WASM32`), and the web's
+// device is the Wasm Audio Worklet's; these are miniaudio_tests.kama's twins, so main reaches the same names on every leg.
+
+import { Tally, core::println };
+
+export { miniaudioTests, realOutputTests };
+
+unsafe fn void miniaudioTests(ref Tally t) { }
+
+unsafe fn void realOutputTests(ref Tally t) { println(s: "real-output: not on the web"); }

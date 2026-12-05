@@ -1,0 +1,99 @@
+// audio::rt::OutputClock, a native device's output clock, folded on its callback's thread (decision 60): which frame of
+// its callbacks' stream is heard, and when, and the frames the OS says the device missed. It is public for decision 31's
+// reasons for `audio::rt`: a console's package implementing `AudioDevice` over its own OS clock folds it the same way.
+//
+// - **Each callback is noted before it renders,** with its frames and the moment it entered, in nanoseconds on kama's
+//   monotonic clock; and, when the OS said, the moment its first frame reaches the device, on the same clock, with the
+//   OS's own count of frames at that moment. On CoreAudio those are the `AudioTimeStamp`'s `mHostTime` and
+//   `mSampleTime`; on WASAPI they are `IAudioClock::GetPosition`'s time and position.
+// - **A stamped callback's first frame is heard at the OS's moment plus what the device and the stream add**
+//   (`heardAfter`). Chromium, cubeb, PortAudio and cpal reckon it that way on macOS (RESEARCH.md § 17).
+// - **An unstamped one's is heard at its entry plus the latency read at the open** (`entryLatency`). This is the stopgap
+//   where the OS gives no moment, as Godot's and Firefox's page's are.
+// - **A jump in the OS's count past the frames it was given is frames the device missed** (§ 17's stall: 296, 300 and
+//   292 frames, at its three overloads). Only the step between two stamped callbacks in a row is read. A start, or a
+//   callback with no stamp, begins a new run, and a count that goes back is never a miss. A count the OS gives that no
+//   `int64` holds, or that is not a number, is not read.
+// - **It is a plain value,** written on the callback's thread and crossed whole to the program's (decision 55's
+//   `TripleBuffer`), so every read on the program's side sees one callback.
+
+export { OutputClock };
+
+comptime int64 NANOS = 1000000000;   // nanoseconds a second
+comptime float64 MOST_JUMP = 9.0e18;  // under 2^63, so a jump an `int64` holds; past it, or not a number, it is not read
+
+type value OutputClock {
+    int64 rate = 48000;       // the device's frames a second
+    int64 after = 0;          // nanoseconds from the OS's moment for a callback's first frame to its being heard
+    int64 entry = 0;          // nanoseconds from a callback's entry to its first frame heard, where the OS gives no moment
+    int64 asked = 0;          // the frames its callbacks were asked for
+    int64 missed = 0;         // the frames the OS's count skipped
+    bool running = false;     // whether the last callback was stamped, so the next one's step can be read
+    float64 expected = 0;     // where the OS's count should be at the next callback: the last one's plus its frames
+    bool heard = false;       // whether a callback has been noted
+    int64 frame = 0;          // the last callback's first frame, of every frame its callbacks were asked for
+    int64 at = 0;             // when it is heard, in nanoseconds on kama's monotonic clock
+    int64 late = 0;           // from that callback's entry to then, in nanoseconds
+
+    // A clock for a device of `rate` frames a second, at least 1, whose first frame of a callback is heard
+    // `heardAfter` frames after the OS's moment for it, and `entryLatency` frames after its entry when the OS gives none.
+    public ctor make(int64 rate, int64 heardAfter, int64 entryLatency) {
+        this.rate = rate < 1 ? 1 : rate;
+        this.after = nanosOf(frames: heardAfter, rate: this.rate);
+        this.entry = nanosOf(frames: entryLatency, rate: this.rate);
+        this.asked = 0;
+        this.missed = 0;
+        this.running = false;
+        this.expected = 0;
+        this.heard = false;
+        this.frame = 0;
+        this.at = 0;
+        this.late = 0;
+    }
+
+    // A callback of `frames` frames, entered at `entered` nanoseconds. When `stamped`, the OS said its first frame
+    // reaches the device at `reaches` nanoseconds, at `position` on its own count of frames.
+    @noheap public fn void note(int64 frames, int64 entered, bool stamped, int64 reaches, float64 position) {
+        if (stamped) {
+            if (this.running) {
+                float64 jump = position - this.expected;
+                if (jump >= 0.5 && jump < MOST_JUMP) { this.missed = this.missed + cast<int64>(jump + 0.5); }
+            }
+            this.expected = position + cast<float64>(frames);
+            this.running = true;
+            this.at = reaches + this.after;
+            this.late = this.at - entered;
+        } else {
+            this.running = false;
+            this.at = entered + this.entry;
+            this.late = this.entry;
+        }
+        this.heard = true;
+        this.frame = this.asked;
+        this.asked = this.asked + frames;
+    }
+
+    // A start after a stop: the OS's count moves on while the device is stopped, so no step is read across it.
+    @noheap public fn void restart() { this.running = false; }
+
+    // Whether a callback has been noted, so the frame heard and when are known.
+    public const fn bool known() { return this.heard; }
+
+    // The last callback's first frame, of every frame its callbacks were asked for.
+    public const fn int64 heardFrame() { return this.frame; }
+
+    // When that frame is heard, in nanoseconds on kama's monotonic clock.
+    public const fn int64 heardAt() { return this.at; }
+
+    // From that callback's entry to its first frame heard, in nanoseconds.
+    public const fn int64 latency() { return this.late; }
+
+    // The frames the OS said the device missed.
+    public const fn int64 missedFrames() { return this.missed; }
+
+    // The frames its callbacks were asked for.
+    public const fn int64 askedFrames() { return this.asked; }
+}
+
+// `frames` at `rate` frames a second, in whole nanoseconds, to the nearest.
+fn int64 nanosOf(int64 frames, int64 rate) { return (frames * NANOS + rate / 2) / rate; }

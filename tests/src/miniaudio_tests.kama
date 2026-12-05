@@ -1,0 +1,509 @@
+file @compileFor(!ARCH_WASM32);
+
+// miniaudio: audio::MiniaudioDevice, the package's device natively (decisions 17, 53, 60 and 61), on the native legs.
+// - On the null device: a make draws its memory from the program's, once, every part refused in turn with nothing left
+//   out, and gives it back at the drop.
+// - It opens at its own rate whatever is asked, the channels asked and the period it gave; a request it cannot play is
+//   NotSupported and leaves it unopened.
+// - Its calls answer in order: start and stop only while open, a second open and every call after close InvalidState.
+// - Its callback runs only while it is started, with the user pointer it was opened with, the channels asked and
+//   interleaved strides.
+// - The null device's clock is its callbacks' entry: unknown until one runs, then its frames advance on kama's clock,
+//   heard the latency read at the open after it, and its underruns are unknown.
+// - A real-time context on it runs: its currentTime advances across updates.
+// - On macOS, the host clock CoreAudio stamps with is kama's monotonic clock.
+// - The real-output leg (decision 61), run when KAMA_AUDIO_TESTS is "real-output": on the machine's default output,
+//   writing silence, it opens, runs and stops; its frames are heard on kama's clock at its rate, ahead of now; and on
+//   CoreAudio its underruns are counted. It says how many outputs the machine lists, and whether it ran, for
+//   tools/test.sh's guard.
+
+import { Tally, countedIn, core::println, std::time::monotonicNow, std::time::sleep, std::time::Duration,
+         std::memory::Owned, audio::AudioMemory, audio::AudioDevice, audio::boxDevice, audio::AudioContext,
+         audio::AudioContextOptions, audio::AudioContextState, audio::AudioError, audio::DeviceRequest, audio::DeviceFormat,
+         audio::DeviceError, audio::DeviceRender, audio::DeviceState, audio::DeviceTimestamp, audio::DeviceUnderruns,
+         audio::MiniaudioDevice, audio::MiniaudioDeviceOptions };
+
+export { miniaudioTests, realOutputTests, miniaudioOutputsIn };
+
+// The package's seam into a miniaudio device (a `friend` grant in `src/miniaudio.kama`).
+fn int32 miniaudioOutputsIn(ref MiniaudioDevice device) { return device.outputs(); }
+
+// The seam's host clock, as CoreAudio converts its stamps: -1 off Apple.
+extern "kama_audio_miniaudio.h";
+extern fn int64 kama_audio_ma_host_now();
+
+// ---- helpers ----------------------------------------------------------------------------------------------------------
+
+fn string errorNamed(DeviceError e) {
+    return match (e) {
+        case NotSupported: "NotSupported";
+        case InvalidState: "InvalidState";
+        case OutOfMemory: "OutOfMemory";
+    };
+}
+
+fn string stateNamed(DeviceState s) {
+    return match (s) {
+        case Unopened: "Unopened";
+        case Stopped: "Stopped";
+        case Running: "Running";
+        case Closed: "Closed";
+    };
+}
+
+fn string calledAs(const ref Result<Unit, DeviceError> r) {
+    return match (r) {
+        case Ok(value: u): "";
+        case Err(error: e): errorNamed(e: e);
+    };
+}
+
+fn string openedAs(const ref Result<DeviceFormat, DeviceError> r) {
+    return match (r) {
+        case Ok(value: f): "";
+        case Err(error: e): errorNamed(e: e);
+    };
+}
+
+// Writes silence where its strides say, and records what it was handed through its user pointer: 0 calls, 1 channels,
+// 2 frame stride, 3 channel stride, 4 frames. The cells are read only once the device is stopped.
+@noheap unsafe fn void silentRecord(UnsafePtr user, UnsafePtr<float32> output, int32 channels, int64 frameStride,
+                                    int64 channelStride, int64 frames) {
+    UnsafePtr<int64> cells = cast<UnsafePtr<int64>>(user);
+    cells[0] = cells[0] + 1;
+    cells[1] = cast<int64>(channels);
+    cells[2] = frameStride;
+    cells[3] = channelStride;
+    cells[4] = frames;
+    int64 c = 0;
+    while (c < cast<int64>(channels)) {
+        int64 f = 0;
+        while (f < frames) {
+            output[cast<isize>(f * frameStride + c * channelStride)] = 0;
+            f = f + 1;
+        }
+        c = c + 1;
+    }
+}
+
+unsafe fn MiniaudioDeviceOptions nullOptions() {
+    MiniaudioDeviceOptions o = MiniaudioDeviceOptions.make();
+    o.nullOutput = true;
+    return o;
+}
+
+unsafe fn Optional<MiniaudioDevice> deviceWith(MiniaudioDeviceOptions options) {
+    Result<MiniaudioDevice, DeviceError> made = MiniaudioDevice.make(options: options);
+    return match (give made) {
+        case Ok(value: d): Optional::Some(value: give d);
+        case Err(error: e): Optional::None;
+    };
+}
+
+unsafe fn Result<DeviceFormat, DeviceError> openRecording(ref MiniaudioDevice device, DeviceRequest request,
+                                                          UnsafePtr<int64> cells) {
+    DeviceRender render = silentRecord;
+    return device.open(request: request, render: render, user: cast<UnsafePtr>(cells));
+}
+
+// Waits up to `ms` milliseconds for the device to say it heard a frame past `beyond`: what it said, or unknown.
+unsafe fn DeviceTimestamp heardPast(ref MiniaudioDevice device, int64 beyond, int64 ms) {
+    int64 waited = 0;
+    while (waited < ms) {
+        DeviceTimestamp t = device.timestamp();
+        if (t.known && t.frame > beyond) { return t; }
+        sleep(d: Duration.fromMillis(ms: 5));
+        waited = waited + 5;
+    }
+    return DeviceTimestamp.make();
+}
+
+unsafe fn int64 nowNanos() { return cast<int64>(monotonicNow().rawNanos); }
+
+// ---- the null device --------------------------------------------------------------------------------------------------
+
+unsafe fn string drawsItsMemoryOnce() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    UnsafePtr<int64> c = addr(of: cells[0]);
+    int64 budget = 0;
+    int64 refusals = 0;
+    bool made = false;
+    while (!made && budget <= 262144) {
+        cells[0] = 0;
+        cells[1] = 0;
+        cells[2] = 0;
+        cells[3] = budget;
+        {
+            MiniaudioDeviceOptions o = nullOptions();
+            o.memory = countedIn(cells: c);
+            Result<MiniaudioDevice, DeviceError> r = MiniaudioDevice.make(options: o);
+            match (r) {
+                case Ok(value: d): { made = true; }
+                case Err(error: e): {
+                    string n = errorNamed(e: e);
+                    if (n != "OutOfMemory") { return "a budget of ${budget} bytes answered ${n} where OutOfMemory was due"; }
+                    refusals = refusals + 1;
+                }
+            };
+        }
+        int64 blocks = c[0];
+        if (blocks != 0) { return "a budget of ${budget} bytes left ${blocks} blocks out"; }
+        budget = budget + 256;
+    }
+    if (!made) { return "no budget up to 256 KiB made the device"; }
+    if (refusals < 3) { return "only ${refusals} budgets were refused before the make was taken"; }
+    int64 drawn = c[2];
+    if (drawn < 3) { return "the make drew ${drawn} blocks where its seam's, its clock's and its state's were due"; }
+    return "";
+}
+
+unsafe fn string opensAtItsOwnRate() {
+    Optional<MiniaudioDevice> made = deviceWith(options: nullOptions());
+    MiniaudioDevice d = match (give made) { case Some(value: x): give x; case None: { return "the null device was refused"; } };
+    string before = stateNamed(s: d.state());
+    if (before != "Unopened") { return "a fresh device was ${before}"; }
+    InlineArray<int64>#(8) cells = [0; (8)];
+    DeviceRequest request = DeviceRequest.make(channels: 2);
+    request.sampleRate = 44100;
+    request.period = 256;
+    Result<DeviceFormat, DeviceError> r = openRecording(device: d, request: request, cells: addr(of: cells[0]));
+    DeviceFormat f = match (r) {
+        case Ok(value: x): x;
+        case Err(error: e): { string n = errorNamed(e: e); return "the open answered ${n}"; }
+    };
+    if (f.sampleRate != 48000) { return "it opened at ${f.sampleRate} Hz where the null device's own 48000 was due"; }
+    if (f.channels != 2) { return "it opened ${f.channels} channels where 2 were asked"; }
+    if (f.period != 256) { return "it gave a period of ${f.period} where 256 was asked of the null device"; }
+    string after = stateNamed(s: d.state());
+    if (after != "Stopped") { return "an opened device was ${after}"; }
+    DeviceRequest one = DeviceRequest.make(channels: 1);
+    Optional<MiniaudioDevice> other = deviceWith(options: nullOptions());
+    MiniaudioDevice e = match (give other) { case Some(value: x): give x; case None: { return "a second null device was refused"; } };
+    Result<DeviceFormat, DeviceError> mono = openRecording(device: e, request: one, cells: addr(of: cells[0]));
+    DeviceFormat m = match (mono) {
+        case Ok(value: x): x;
+        case Err(error: err): { string n = errorNamed(e: err); return "a mono open answered ${n}"; }
+    };
+    if (m.channels != 1) { return "a mono open gave ${m.channels} channels"; }
+    return "";
+}
+
+unsafe fn string refusesARequest() {
+    Optional<MiniaudioDevice> made = deviceWith(options: nullOptions());
+    MiniaudioDevice d = match (give made) { case Some(value: x): give x; case None: { return "the null device was refused"; } };
+    InlineArray<int64>#(8) cells = [0; (8)];
+    InlineArray<int32>#(6) channels = [0, 33, 2, 2, 2, 2];
+    InlineArray<int64>#(6) periods = [128, 128, 0, 128, 128, 128];
+    InlineArray<int64>#(6) rates = [0, 0, 0, 2999, 768001, -1];
+    isize k = 0;
+    while (k < channels.length()) {
+        DeviceRequest request = DeviceRequest.make(channels: channels[k]);
+        request.period = periods[k];
+        request.sampleRate = rates[k];
+        Result<DeviceFormat, DeviceError> r = openRecording(device: d, request: request, cells: addr(of: cells[0]));
+        string n = openedAs(r: r);
+        if (n != "NotSupported") { return "request ${k} answered '${n}' where NotSupported was due"; }
+        string s = stateNamed(s: d.state());
+        if (s != "Unopened") { return "a refused request ${k} left it ${s}"; }
+        k = k + 1;
+    }
+    InlineArray<int64>#(2) edges = [3000, 768000];
+    isize j = 0;
+    while (j < edges.length()) {
+        Optional<MiniaudioDevice> fresh = deviceWith(options: nullOptions());
+        MiniaudioDevice e = match (give fresh) { case Some(value: x): give x; case None: { return "a null device was refused"; } };
+        DeviceRequest request = DeviceRequest.make(channels: 32);
+        request.sampleRate = edges[j];
+        request.period = 1;
+        Result<DeviceFormat, DeviceError> r = openRecording(device: e, request: request, cells: addr(of: cells[0]));
+        string n = openedAs(r: r);
+        int64 rate = edges[j];
+        if (n != "") { return "32 channels, a period of 1 and a rate of ${rate} answered ${n}"; }
+        j = j + 1;
+    }
+    return "";
+}
+
+unsafe fn string callsInOrder() {
+    Optional<MiniaudioDevice> made = deviceWith(options: nullOptions());
+    MiniaudioDevice d = match (give made) { case Some(value: x): give x; case None: { return "the null device was refused"; } };
+    Result<Unit, DeviceError> early = d.start();
+    string e1 = calledAs(r: early);
+    if (e1 != "InvalidState") { return "a start before the open answered '${e1}'"; }
+    Result<Unit, DeviceError> earlyStop = d.stop();
+    string e2 = calledAs(r: earlyStop);
+    if (e2 != "InvalidState") { return "a stop before the open answered '${e2}'"; }
+    InlineArray<int64>#(8) cells = [0; (8)];
+    Result<DeviceFormat, DeviceError> opened = openRecording(device: d, request: DeviceRequest.make(channels: 2),
+                                                             cells: addr(of: cells[0]));
+    string o1 = openedAs(r: opened);
+    if (o1 != "") { return "the open answered ${o1}"; }
+    Result<DeviceFormat, DeviceError> again = openRecording(device: d, request: DeviceRequest.make(channels: 2),
+                                                            cells: addr(of: cells[0]));
+    string o2 = openedAs(r: again);
+    if (o2 != "InvalidState") { return "a second open answered '${o2}'"; }
+    InlineArray<string>#(4) calls = ["start", "start", "stop", "stop"];
+    InlineArray<string>#(4) states = ["Running", "Running", "Stopped", "Stopped"];
+    isize k = 0;
+    while (k < calls.length()) {
+        Result<Unit, DeviceError> r = calls[k] == "start" ? d.start() : d.stop();
+        string n = calledAs(r: r);
+        string call = copy calls[k];
+        if (n != "") { return "${call} (call ${k}) answered ${n}"; }
+        string s = stateNamed(s: d.state());
+        string due = copy states[k];
+        if (s != due) { return "after ${call} (call ${k}) it was ${s} where ${due} was due"; }
+        k = k + 1;
+    }
+    Result<Unit, DeviceError> running = d.start();
+    d.close();
+    string closed = stateNamed(s: d.state());
+    if (closed != "Closed") { return "a running device closed was ${closed}"; }
+    Result<DeviceFormat, DeviceError> late = openRecording(device: d, request: DeviceRequest.make(channels: 2),
+                                                           cells: addr(of: cells[0]));
+    string l1 = openedAs(r: late);
+    Result<Unit, DeviceError> lateStart = d.start();
+    string l2 = calledAs(r: lateStart);
+    Result<Unit, DeviceError> lateStop = d.stop();
+    string l3 = calledAs(r: lateStop);
+    if (l1 != "InvalidState" || l2 != "InvalidState" || l3 != "InvalidState") {
+        return "after the close an open, a start and a stop answered '${l1}', '${l2}' and '${l3}'";
+    }
+    d.close();
+    string twice = stateNamed(s: d.state());
+    if (twice != "Closed") { return "a second close left it ${twice}"; }
+    Optional<MiniaudioDevice> other = deviceWith(options: nullOptions());
+    MiniaudioDevice u = match (give other) { case Some(value: x): give x; case None: { return "a second null device was refused"; } };
+    u.close();
+    string unopened = stateNamed(s: u.state());
+    Result<DeviceFormat, DeviceError> afterUnopened = openRecording(device: u, request: DeviceRequest.make(channels: 2),
+                                                                    cells: addr(of: cells[0]));
+    string l4 = openedAs(r: afterUnopened);
+    if (unopened != "Closed" || l4 != "InvalidState") {
+        return "an unopened device closed was ${unopened}, and an open after it answered '${l4}'";
+    }
+    return "";
+}
+
+unsafe fn string callbackRunsOnlyWhileStarted() {
+    Optional<MiniaudioDevice> made = deviceWith(options: nullOptions());
+    MiniaudioDevice d = match (give made) { case Some(value: x): give x; case None: { return "the null device was refused"; } };
+    InlineArray<int64>#(8) cells = [0; (8)];
+    DeviceRequest request = DeviceRequest.make(channels: 2);
+    Result<DeviceFormat, DeviceError> opened = openRecording(device: d, request: request, cells: addr(of: cells[0]));
+    string o = openedAs(r: opened);
+    if (o != "") { return "the open answered ${o}"; }
+    sleep(d: Duration.fromMillis(ms: 60));
+    int64 unstarted = cells[0];
+    if (unstarted != 0) { return "an opened device that was never started called its callback ${unstarted} times"; }
+    Result<Unit, DeviceError> started = d.start();
+    DeviceTimestamp t = heardPast(device: d, beyond: 256, ms: 3000);
+    if (!t.known) { return "no callback ran within 3 s of the start"; }
+    Result<Unit, DeviceError> stopped = d.stop();
+    int64 calls = cells[0];
+    int64 channels = cells[1];
+    int64 frameStride = cells[2];
+    int64 channelStride = cells[3];
+    int64 frames = cells[4];
+    if (calls < 2) { return "the callback ran ${calls} times by frame ${t.frame}"; }
+    if (channels != 2 || frameStride != 2 || channelStride != 1) {
+        return "it was handed ${channels} channels, a frame stride of ${frameStride} and a channel stride of ${channelStride}, where 2, 2 and 1 were due";
+    }
+    if (frames < 1) { return "it was asked for ${frames} frames"; }
+    sleep(d: Duration.fromMillis(ms: 60));
+    int64 afterStop = cells[0];
+    if (afterStop != calls) { return "the callback ran ${afterStop} times after a stop at ${calls}"; }
+    Result<Unit, DeviceError> again = d.start();
+    DeviceTimestamp u = heardPast(device: d, beyond: t.frame + 128, ms: 3000);
+    Result<Unit, DeviceError> stoppedAgain = d.stop();
+    if (!u.known) { return "no callback ran within 3 s of a second start"; }
+    int64 resumed = cells[0];
+    if (resumed <= calls) { return "a second start ran no callback"; }
+    return "";
+}
+
+unsafe fn string theNullDevicesClockIsItsEntry() {
+    Optional<MiniaudioDevice> made = deviceWith(options: nullOptions());
+    MiniaudioDevice d = match (give made) { case Some(value: x): give x; case None: { return "the null device was refused"; } };
+    InlineArray<int64>#(8) cells = [0; (8)];
+    Result<DeviceFormat, DeviceError> opened = openRecording(device: d, request: DeviceRequest.make(channels: 2),
+                                                             cells: addr(of: cells[0]));
+    string o = openedAs(r: opened);
+    if (o != "") { return "the open answered ${o}"; }
+    DeviceTimestamp before = d.timestamp();
+    if (before.known) { return "a device that has run no callback knew a frame heard"; }
+    DeviceUnderruns u = d.underruns();
+    if (u.known) { return "the null device said it counts its underruns"; }
+    int64 startedAt = nowNanos();
+    Result<Unit, DeviceError> started = d.start();
+    DeviceTimestamp first = heardPast(device: d, beyond: 0, ms: 3000);
+    if (!first.known) { return "no frame was heard within 3 s of the start"; }
+    int64 readAt = nowNanos();
+    if (first.latency <= 0) { return "its latency was ${first.latency} ns"; }
+    int64 entered = first.nanos - first.latency;
+    if (entered < startedAt || entered > readAt) {
+        return "a callback entered at ${entered} ns, outside the start at ${startedAt} and the read at ${readAt}";
+    }
+    DeviceTimestamp later = heardPast(device: d, beyond: first.frame + 2048, ms: 3000);
+    Result<Unit, DeviceError> stopped = d.stop();
+    if (!later.known) { return "the frames heard did not pass ${first.frame} by 2048 within 3 s"; }
+    if (later.nanos <= first.nanos) { return "frame ${later.frame} was heard at ${later.nanos} ns, no later than frame ${first.frame} at ${first.nanos}"; }
+    if (later.latency != first.latency) { return "its latency moved from ${first.latency} to ${later.latency} ns"; }
+    DeviceUnderruns after = d.underruns();
+    if (after.known) { return "the null device said it counted its underruns once it ran"; }
+    return "";
+}
+
+unsafe fn string aContextOnItRuns() {
+    Optional<MiniaudioDevice> made = deviceWith(options: nullOptions());
+    MiniaudioDevice d = match (give made) { case Some(value: x): give x; case None: { return "the null device was refused"; } };
+    Optional<Owned<AudioDevice, AudioMemory>> boxed = boxDevice(memory: AudioMemory.global(), device: give d);
+    Owned<AudioDevice, AudioMemory> device = match (give boxed) { case Some(value: b): give b; case None: { return "no room to box it"; } };
+    AudioContextOptions options = AudioContextOptions.make();
+    options.nodeCapacity = 8;
+    options.ringCapacity = 64;
+    options.backlogCapacity = 64;
+    options.connectionCapacity = 16;
+    options.eventCapacity = 64;
+    options.bufferCapacity = 4;
+    Result<AudioContext, AudioError> r = AudioContext.make(options: options, device: give device);
+    AudioContext context = match (give r) { case Ok(value: c): give c; case Err(error: e): { return "the context was refused"; } };
+    float32 rate = context.sampleRate();
+    if (rate != 48000) { return "a context on the null device ran at ${rate} Hz where its 48000 was due"; }
+    context.update();
+    float64 first = context.currentTime();
+    int64 waited = 0;
+    float64 later = first;
+    while (waited < 3000 && later < first + 0.05) {
+        sleep(d: Duration.fromMillis(ms: 10));
+        waited = waited + 10;
+        context.update();
+        later = context.currentTime();
+    }
+    if (later < first + 0.05) { return "its currentTime went from ${first} to only ${later} s in 3 s"; }
+    AudioContextState s = context.state();
+    if (s != AudioContextState::Running) { return "a context on a running device was not Running"; }
+    float64 latency = context.outputLatency();
+    if (latency <= 0) { return "its outputLatency was ${latency} s"; }
+    return "";
+}
+
+// On macOS: the host clock CoreAudio stamps with, converted as it converts them, read between two reads of kama's
+// monotonic clock.
+@compileFor(OS_MACOS)
+unsafe fn string hostClockIsKamasClock() {
+    int64 i = 0;
+    while (i < 1000) {
+        int64 before = nowNanos();
+        int64 host = kama_audio_ma_host_now();
+        int64 after = nowNanos();
+        if (host < before || host > after) {
+            return "the host clock read ${host} ns between kama's ${before} and ${after}";
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+@compileFor(OS_MACOS)
+unsafe fn void hostClockCase(ref Tally t) {
+    t.verdict(name: "miniaudio: on macOS the host clock CoreAudio stamps with is kama's monotonic clock",
+              why: hostClockIsKamasClock());
+}
+
+@compileFor(!OS_MACOS)
+unsafe fn void hostClockCase(ref Tally t) { }
+
+unsafe fn void miniaudioTests(ref Tally t) {
+    t.verdict(name: "miniaudio: a make draws its memory once, refused in turn with nothing left out, and gives it back",
+              why: drawsItsMemoryOnce());
+    t.verdict(name: "miniaudio: it opens at its own rate whatever is asked, the channels asked and the period it gave",
+              why: opensAtItsOwnRate());
+    t.verdict(name: "miniaudio: a request it cannot play is NotSupported, and leaves it unopened", why: refusesARequest());
+    t.verdict(name: "miniaudio: its calls answer in order", why: callsInOrder());
+    t.verdict(name: "miniaudio: its callback runs only while started, with its user pointer, the channels and interleaved strides",
+              why: callbackRunsOnlyWhileStarted());
+    t.verdict(name: "miniaudio: the null device's clock is its callbacks' entry, and its underruns unknown",
+              why: theNullDevicesClockIsItsEntry());
+    t.verdict(name: "miniaudio: a context on the null device runs, its currentTime advancing across updates",
+              why: aContextOnItRuns());
+    hostClockCase(t: t);
+}
+
+// ---- the real-output leg (decision 61) --------------------------------------------------------------------------------
+
+// Whether this platform's device reads the OS's own output clock, and so counts its underruns (decision 60).
+@compileFor(OS_MACOS)
+fn bool countsHere() { return true; }
+
+@compileFor(!OS_MACOS)
+fn bool countsHere() { return false; }
+
+unsafe fn string realOutputRuns(ref MiniaudioDevice d) {
+    InlineArray<int64>#(8) cells = [0; (8)];
+    Result<DeviceFormat, DeviceError> opened = openRecording(device: d, request: DeviceRequest.make(channels: 2),
+                                                             cells: addr(of: cells[0]));
+    DeviceFormat f = match (opened) {
+        case Ok(value: x): x;
+        case Err(error: e): { string n = errorNamed(e: e); return "the default output's open answered ${n}"; }
+    };
+    if (f.sampleRate < 3000 || f.sampleRate > 768000) { return "the default output opened at ${f.sampleRate} Hz"; }
+    Result<Unit, DeviceError> started = d.start();
+    string st = calledAs(r: started);
+    if (st != "") { return "its start answered ${st}"; }
+    DeviceTimestamp first = heardPast(device: d, beyond: f.sampleRate / 10, ms: 3000);
+    if (!first.known) { return "no frame past 0.1 s was heard within 3 s of the start"; }
+    string running = stateNamed(s: d.state());
+    if (running != "Running") { return "a started output was ${running}"; }
+    int64 readAt = nowNanos();
+    int64 ahead = first.nanos - readAt;
+    if (ahead < -10000000 || ahead > 100000000) { return "a frame read at ${readAt} ns was heard ${ahead} ns from then"; }
+    if (first.latency <= 0 || first.latency > 100000000) { return "its latency was ${first.latency} ns"; }
+    DeviceTimestamp later = heardPast(device: d, beyond: first.frame + f.sampleRate / 2, ms: 3000);
+    if (!later.known) { return "the frames heard did not pass ${first.frame} by half a second within 3 s"; }
+    int64 frames = later.frame - first.frame;
+    int64 nanos = later.nanos - first.nanos;
+    int64 due = frames * 1000000000 / f.sampleRate;
+    int64 off = nanos - due;
+    if (off < -1000000 || off > 1000000) {
+        return "${frames} frames at ${f.sampleRate} Hz were heard ${nanos} ns apart, ${off} ns from ${due}";
+    }
+    DeviceUnderruns u = d.underruns();
+    int64 latencyMicros = later.latency / 1000;
+    println(s: "real-output: ${f.sampleRate} Hz, a period of ${f.period}, a latency of ${latencyMicros} us; ${frames} frames heard ${nanos} ns apart, ${off} ns from their rate; ${u.events} underruns of ${u.frames} frames counted");
+    bool counts = countsHere();
+    if (u.known != counts) { return "its underruns were known: ${u.known}, where ${counts} was due here"; }
+    if (u.known && (u.total < later.frame || u.events < 0 || u.frames < 0)) {
+        return "it counted ${u.events} underruns of ${u.frames} frames, of ${u.total} played by frame ${later.frame}";
+    }
+    Result<Unit, DeviceError> stopped = d.stop();
+    string sp = calledAs(r: stopped);
+    string after = stateNamed(s: d.state());
+    if (sp != "" || after != "Stopped") { return "its stop answered '${sp}' and left it ${after}"; }
+    int64 calls = cells[0];
+    int64 channels = cells[1];
+    if (calls < 2 || channels != 2) { return "its callback ran ${calls} times with ${channels} channels"; }
+    return "";
+}
+
+// The leg itself: what it says, then its case. Run only when KAMA_AUDIO_TESTS is "real-output", by tools/test.sh.
+unsafe fn void realOutputTests(ref Tally t) {
+    Result<MiniaudioDevice, DeviceError> made = MiniaudioDevice.make(options: MiniaudioDeviceOptions.make());
+    MiniaudioDevice d = match (give made) {
+        case Ok(value: x): give x;
+        case Err(error: e): {
+            println(s: "real-output: no backend could be made, so 0 outputs");
+            println(s: "real-output: skipped, no output");
+            return;
+        }
+    };
+    int32 outputs = miniaudioOutputsIn(device: d);
+    println(s: "real-output: ${outputs} outputs listed");
+    if (outputs == 0) {
+        println(s: "real-output: skipped, no output");
+        return;
+    }
+    t.verdict(name: "real output: the default output opens, runs and stops, heard on kama's clock at its rate, writing silence",
+              why: realOutputRuns(d: d));
+    println(s: "real-output: ran");
+}

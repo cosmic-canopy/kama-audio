@@ -19,5 +19,20 @@
     "dsp": { "visibility": "public" },
     "graph": { "visibility": "internal" },
     "store": { "visibility": "internal" }
-  }
+  },
+  "cincludes": ["csrc"],
+  "csources": [
+    { "path": "csrc/kama_audio_miniaudio.c", "compileFor": ["!ARCH_WASM32"] }
+  ],
+  "ldflags": [
+    { "flag": "-Wl,-framework,CoreAudio", "compileFor": ["OS_MACOS"] },
+    { "flag": "-Wl,-framework,AudioUnit", "compileFor": ["OS_MACOS"] },
+    { "flag": "-Wl,-framework,AudioToolbox", "compileFor": ["OS_MACOS"] },
+    { "flag": "-Wl,-framework,CoreFoundation", "compileFor": ["OS_MACOS"] }
+  ],
+  "link": [
+    { "name": "pthread", "compileFor": ["OS_LINUX"] },
+    { "name": "m", "compileFor": ["OS_LINUX"] },
+    { "name": "dl", "compileFor": ["OS_LINUX"] }
+  ]
 }

@@ -1,0 +1,254 @@
+file @compileFor(!ARCH_WASM32);
+
+// audio::MiniaudioDevice, the package's device natively: miniaudio's device layer (decision 17) through the package's C
+// seam (csrc/kama_audio_miniaudio.c), with the OS's own output clock read beside it (decision 60).
+//
+// - **It implements `AudioDevice`** (decision 53), and a context is handed it boxed (decision 56,
+//   `boxDevice(memory:, device:)`). Its order is the contract's: opened once, started and stopped as often as the program
+//   likes, then closed, and every call after the close is `InvalidState`.
+// - **It plays at the device's own rate,** whatever is asked, as a device in shared mode does (decision 54), so
+//   miniaudio's converter never runs and the context's does. It asks for the period the request names, and answers the
+//   one miniaudio gave.
+// - **The platform's own backends, and the null device only when asked** (`MiniaudioDeviceOptions.nullOutput`). Given no
+//   list, miniaudio falls back to its null backend, which plays to nothing on a timer. So a machine with no output
+//   refuses the open (`NotSupported`) instead. The null device is the seam's smoke test, on any machine.
+// - **Its timestamp and underruns come from the OS's own output clock** (decision 60): on CoreAudio, the `AudioTimeStamp`
+//   read by a render notify on miniaudio's `AudioUnit` and the overload listener. Each callback notes its stamp in the
+//   device's `OutputClock` before it renders, and the clock crosses to the program's `update()` as the latest value
+//   (decision 55's `TripleBuffer`). Every other backend, and a callback no stamp came before, is the callback's entry
+//   plus the latency read at the open, with its underruns unknown. After a reroute, miniaudio's new `AudioUnit` carries
+//   no render notify, so the device answers from its callbacks' entries until decision 17's device-change seams.
+// - **Its memory is the program's** (decision 36): miniaudio's context and device in one block that never moves, since
+//   miniaudio points into them, and the clock's three copies, all drawn at the make. miniaudio's own small allocations
+//   inside its open (its converter's and its device list's) go to the C heap, since miniaudio also makes them on
+//   CoreAudio's thread when it follows a new default device, where the program's memory may not be called.
+// - **It is native only:** the file is gated `!ARCH_WASM32`, and the web's device is the Wasm Audio Worklet's.
+
+import { AudioMemory, AudioDevice, DeviceRender, DeviceRequest, DeviceFormat, DeviceError, DeviceState, DeviceTimestamp,
+         DeviceUnderruns, audio::rt::OutputClock, audio::rt::TripleBuffer, audio::rt::CapacityError,
+         audio::graph::MOST_CHANNELS, std::memory::Shared, std::time::monotonicNow };
+
+export { MiniaudioDevice, MiniaudioDeviceOptions };
+
+comptime int64 LOWEST = 3000;     // Web Audio's range for a sample rate, in whole Hz
+comptime int64 HIGHEST = 768000;
+
+extern "kama_audio_miniaudio.h";
+
+// What the seam's data callback tells the device's clock before each render (the header's `kama_audio_ma_note`).
+@foreignEntry @noheap @noparks fnptr void ClockNote(UnsafePtr user, int64 frames, int32 stamped, int64 at, float64 position,
+                                                    int32 restarted);
+
+extern fn int64 kama_audio_ma_size();
+extern fn int64 kama_audio_ma_align();
+extern fn int32 kama_audio_ma_make(UnsafePtr at, int32 nullOutput);
+extern fn int32 kama_audio_ma_outputs(UnsafePtr at);
+extern fn int32 kama_audio_ma_open(UnsafePtr at, int32 channels, int64 period, DeviceRender render, UnsafePtr user,
+                                   ClockNote note, UnsafePtr noteUser);
+extern fn int64 kama_audio_ma_rate(UnsafeConstPtr<uint8> at);
+extern fn int64 kama_audio_ma_period(UnsafeConstPtr<uint8> at);
+extern fn int64 kama_audio_ma_heard_after(UnsafeConstPtr<uint8> at);
+extern fn int64 kama_audio_ma_entry_latency(UnsafeConstPtr<uint8> at);
+extern fn int32 kama_audio_ma_counts(UnsafeConstPtr<uint8> at);
+extern fn int32 kama_audio_ma_start(UnsafePtr at);
+extern fn int32 kama_audio_ma_stop(UnsafePtr at);
+extern fn void kama_audio_ma_close(UnsafePtr at);
+extern fn int32 kama_audio_ma_state(UnsafeConstPtr<uint8> at);
+extern fn int64 kama_audio_ma_overloads(UnsafeConstPtr<uint8> at);
+
+// A miniaudio device's make: the null device or the platform's own, and the program's memory.
+type value MiniaudioDeviceOptions {
+    public bool nullOutput = false;   // miniaudio's null device, which plays to nothing on a timer: a smoke test's
+    public AudioMemory memory = AudioMemory.global();
+
+    public ctor make() { }
+}
+
+// The block miniaudio's context and device live in, drawn from the program's memory: closed, then given back.
+type resource SeamBlock {
+    UnsafePtr at;
+    AudioMemory memory;
+
+    public unsafe ctor make(UnsafePtr at, AudioMemory memory) {
+        this.at = at;
+        this.memory = memory;
+    }
+
+    public unsafe const fn UnsafePtr place() { return this.at; }
+
+    public unsafe const fn UnsafeConstPtr<uint8> reading() { return cast<UnsafeConstPtr<uint8>>(this.at); }
+
+    unsafe ~SeamBlock() {
+        kama_audio_ma_close(at: this.at);
+        this.memory.deallocate(pointer: this.at, bytes: cast<usize>(kama_audio_ma_size()),
+                               align: cast<usize>(kama_audio_ma_align()));
+    }
+}
+
+// A miniaudio device's state, at one address for its life, since the seam's callbacks are handed it.
+type resource MiniaudioState {
+    SeamBlock seam;
+    TripleBuffer<OutputClock, uint8, AudioMemory> crossing;   // the clock, from the device's thread to the program's
+    OutputClock clock;      // the device's thread's own once it starts; the program's until then
+    bool counts = false;    // whether the OS's own clock is read, so its underruns are known
+
+    public unsafe ctor make(SeamBlock seam, TripleBuffer<OutputClock, uint8, AudioMemory> crossing) {
+        this.seam = give seam;
+        this.crossing = give crossing;
+        this.clock = OutputClock.make(rate: 1, heardAfter: 0, entryLatency: 0);
+        this.counts = false;
+    }
+
+    public unsafe fn Result<DeviceFormat, DeviceError> open(DeviceRequest request, DeviceRender render, UnsafePtr user) {
+        int32 now = kama_audio_ma_state(at: this.seam.reading());
+        if (now != 0) { return Result::Err(error: DeviceError::InvalidState); }
+        if (request.channels < 1 || request.channels > MOST_CHANNELS || request.period < 1
+            || (request.sampleRate != 0 && (request.sampleRate < LOWEST || request.sampleRate > HIGHEST))) {
+            return Result::Err(error: DeviceError::NotSupported);
+        }
+        ClockNote note = noteClock;
+        int32 opened = kama_audio_ma_open(at: this.seam.place(), channels: request.channels, period: request.period,
+                                          render: render, user: user, note: note,
+                                          noteUser: cast<UnsafePtr>(addr(of: this)));
+        if (opened != 0) { return Result::Err(error: DeviceError::NotSupported); }
+        int64 rate = kama_audio_ma_rate(at: this.seam.reading());
+        if (rate < LOWEST || rate > HIGHEST) {
+            kama_audio_ma_close(at: this.seam.place());
+            return Result::Err(error: DeviceError::NotSupported);
+        }
+        this.clock = OutputClock.make(rate: rate, heardAfter: kama_audio_ma_heard_after(at: this.seam.reading()),
+                                      entryLatency: kama_audio_ma_entry_latency(at: this.seam.reading()));
+        this.counts = kama_audio_ma_counts(at: this.seam.reading()) != 0;
+        return Result::Ok(value: DeviceFormat.make(sampleRate: rate, channels: request.channels,
+                                                   period: kama_audio_ma_period(at: this.seam.reading())));
+    }
+
+    public unsafe fn Result<Unit, DeviceError> start() {
+        int32 now = kama_audio_ma_state(at: this.seam.reading());
+        if (now == 0 || now == 3) { return Result::Err(error: DeviceError::InvalidState); }
+        if (kama_audio_ma_start(at: this.seam.place()) != 0) { return Result::Err(error: DeviceError::InvalidState); }
+        return Result::Ok(value: Unit::Unit);
+    }
+
+    public unsafe fn Result<Unit, DeviceError> stop() {
+        int32 now = kama_audio_ma_state(at: this.seam.reading());
+        if (now == 0 || now == 3) { return Result::Err(error: DeviceError::InvalidState); }
+        if (kama_audio_ma_stop(at: this.seam.place()) != 0) { return Result::Err(error: DeviceError::InvalidState); }
+        return Result::Ok(value: Unit::Unit);
+    }
+
+    public unsafe fn void close() { kama_audio_ma_close(at: this.seam.place()); }
+
+    public unsafe const fn DeviceState state() {
+        int32 now = kama_audio_ma_state(at: this.seam.reading());
+        if (now == 1) { return DeviceState::Stopped; }
+        if (now == 2) { return DeviceState::Running; }
+        if (now == 3) { return DeviceState::Closed; }
+        return DeviceState::Unopened;
+    }
+
+    // On the device's thread, before each render: the callback noted in the clock, and the clock published.
+    @noheap public fn void noted(int64 frames, int64 entered, bool stamped, int64 at, float64 position, bool restarted) {
+        if (restarted) { this.clock.restart(); }
+        this.clock.note(frames: frames, entered: entered, stamped: stamped, reaches: at, position: position);
+        this.crossing.stageHeader(header: this.clock);
+        this.crossing.publish();
+    }
+
+    public fn DeviceTimestamp timestamp() {
+        bool took = this.crossing.take();
+        OutputClock c = this.crossing.header();
+        DeviceTimestamp t = DeviceTimestamp.make();
+        if (!c.known()) { return t; }
+        t.known = true;
+        t.frame = c.heardFrame();
+        t.nanos = c.heardAt();
+        t.latency = c.latency();
+        return t;
+    }
+
+    public unsafe fn DeviceUnderruns underruns() {
+        DeviceUnderruns u = DeviceUnderruns.make();
+        if (!this.counts) { return u; }
+        bool took = this.crossing.take();
+        OutputClock c = this.crossing.header();
+        u.known = true;
+        u.events = kama_audio_ma_overloads(at: this.seam.reading());
+        u.frames = c.missedFrames();
+        u.total = c.askedFrames() + c.missedFrames();
+        return u;
+    }
+
+    public unsafe fn int32 outputs() { return kama_audio_ma_outputs(at: this.seam.place()); }
+
+    // The device stopped for good before what its callbacks write goes: its clock and the crossing.
+    unsafe ~MiniaudioState() { kama_audio_ma_close(at: this.seam.place()); }
+}
+
+// The seam's note, on the device's thread: its user pointer is the device's state.
+@noheap unsafe fn void noteClock(UnsafePtr user, int64 frames, int32 stamped, int64 at, float64 position, int32 restarted) {
+    int64 entered = cast<int64>(monotonicNow().rawNanos);
+    UnsafePtr<MiniaudioState> state = cast<UnsafePtr<MiniaudioState>>(user);
+    state[0].noted(frames: frames, entered: entered, stamped: stamped != 0, at: at, position: position,
+                   restarted: restarted != 0);
+}
+
+type resource MiniaudioDevice implements AudioDevice {
+    Shared<MiniaudioState, AudioMemory> inner;
+
+    friend audiotests::miniaudioOutputsIn[outputs];
+
+    private ctor adopt(Shared<MiniaudioState, AudioMemory> inner) { this.inner = give inner; }
+
+    // A device on the platform's own output, or miniaudio's null device when `options.nullOutput`, drawn from
+    // `options.memory`. `NotSupported` when no backend can be made, as on a machine with no output;
+    // `OutOfMemory` when the memory has no room, and then nothing is left drawn.
+    public unsafe ctor Result<MiniaudioDevice, DeviceError> make(MiniaudioDeviceOptions options) {
+        Optional<UnsafePtr> drawn = options.memory.allocate(bytes: cast<usize>(kama_audio_ma_size()),
+                                                            align: cast<usize>(kama_audio_ma_align()));
+        UnsafePtr at = match (drawn) {
+            case Some(value: p): p;
+            case None: { return Result::Err(error: DeviceError::OutOfMemory); }
+        };
+        SeamBlock seam = SeamBlock.make(at: at, memory: options.memory);
+        if (kama_audio_ma_make(at: at, nullOutput: options.nullOutput ? 1 : 0) != 0) {
+            return Result::Err(error: DeviceError::NotSupported);
+        }
+        Result<TripleBuffer<OutputClock, uint8, AudioMemory>, CapacityError> made =
+            TripleBuffer::<OutputClock, uint8, AudioMemory>.withCapacityAndAllocator(
+                allocator: options.memory, rows: 1, header: OutputClock.make(rate: 1, heardAfter: 0, entryLatency: 0),
+                row: 0);
+        TripleBuffer<OutputClock, uint8, AudioMemory> crossing = match (give made) {
+            case Ok(value: c): give c;
+            case Err(error: e): { return Result::Err(error: DeviceError::OutOfMemory); }
+        };
+        Optional<Shared<MiniaudioState, AudioMemory>> state =
+            try new(allocator: options.memory) MiniaudioState.make(seam: give seam, crossing: give crossing);
+        return match (give state) {
+            case Some(value: s): Result::Ok(value: MiniaudioDevice.adopt(inner: give s));
+            case None: Result::Err(error: DeviceError::OutOfMemory);
+        };
+    }
+
+    public unsafe fn Result<DeviceFormat, DeviceError> open(DeviceRequest request, DeviceRender render, UnsafePtr user) {
+        return this.inner.open(request: request, render: render, user: user);
+    }
+
+    public fn Result<Unit, DeviceError> start() { return this.inner.start(); }
+
+    public fn Result<Unit, DeviceError> stop() { return this.inner.stop(); }
+
+    public fn void close() { this.inner.close(); }
+
+    public const fn DeviceState state() { return this.inner.state(); }
+
+    public fn DeviceTimestamp timestamp() { return this.inner.timestamp(); }
+
+    public fn DeviceUnderruns underruns() { return this.inner.underruns(); }
+
+    // ---- the tests' seam ----
+
+    // The playback devices its backend lists, or -1 when it cannot list them: what the gate's real-output leg is guarded
+    // by (decision 61).
+    private fn int32 outputs() { return this.inner.outputs(); }
+}

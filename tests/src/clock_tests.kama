@@ -1,0 +1,187 @@
+// clock: audio::rt::OutputClock, a native device's output clock (decision 60), on every leg.
+// - A stamped callback's first frame is heard at the OS's moment plus what the device and the stream add, and its latency
+//   runs from its entry to then; an unstamped one's is heard at its entry plus the latency read at the open. Its frame is
+//   of every frame its callbacks were asked for.
+// - A jump in the OS's count past the frames it was given is frames missed: RESEARCH.md § 17's stall, 296, 300 and 292
+//   frames, is 888.
+// - No step is read across a start or a callback with no stamp; a count that goes back is never a miss, and the run goes
+//   on from it; a step under half a frame is not a miss, and one of half a frame or more is rounded to whole frames.
+// - A count no `int64` holds, or that is not a number, is not read.
+// - Latencies are whole nanoseconds, to the nearest, at a rate of at least 1.
+
+import { Tally, audio::rt::OutputClock };
+
+export { clockTests };
+
+comptime int64 PERIOD = 128;
+
+// "" when `c` heard frame `frame` at `at` nanoseconds, `latency` after its entry.
+fn string heardAs(const ref OutputClock c, int64 frame, int64 at, int64 latency) {
+    if (!c.known()) { return "nothing was heard"; }
+    int64 f = c.heardFrame();
+    int64 a = c.heardAt();
+    int64 l = c.latency();
+    if (f != frame) { return "frame ${f} was heard where ${frame} was due"; }
+    if (a != at) { return "it was heard at ${a} ns where ${at} was due"; }
+    if (l != latency) { return "its latency was ${l} ns where ${latency} was due"; }
+    return "";
+}
+
+// 243 frames from the OS's moment to the frame heard (the device's 60 and the stream's 183, § 17), and 419 from a
+// callback's entry (with the buffer's 128 and the safety offset's 48), at 48 kHz: 5,062,500 and 8,729,167 ns.
+fn string stampedIsTheOsMomentPlusTheDevice() {
+    OutputClock c = OutputClock.make(rate: 48000, heardAfter: 243, entryLatency: 419);
+    if (c.known()) { return "a fresh clock had heard a frame"; }
+    c.note(frames: PERIOD, entered: 1000000, stamped: true, reaches: 4676000, position: 1000);
+    string first = heardAs(c: c, frame: 0, at: 9738500, latency: 8738500);
+    if (first != "") { return "the first callback: ${first}"; }
+    c.note(frames: PERIOD, entered: 3700000, stamped: true, reaches: 7342667, position: 1128);
+    string second = heardAs(c: c, frame: 128, at: 12405167, latency: 8705167);
+    if (second != "") { return "the second callback: ${second}"; }
+    int64 asked = c.askedFrames();
+    if (asked != 256) { return "its callbacks were asked for ${asked} frames where 256 were"; }
+    return "";
+}
+
+fn string unstampedIsItsEntryPlusTheOpensLatency() {
+    OutputClock c = OutputClock.make(rate: 48000, heardAfter: 243, entryLatency: 419);
+    c.note(frames: 441, entered: 5000, stamped: false, reaches: 999, position: 7);
+    string first = heardAs(c: c, frame: 0, at: 8734167, latency: 8729167);
+    if (first != "") { return "the first callback: ${first}"; }
+    c.note(frames: 441, entered: 9194000, stamped: false, reaches: 999, position: 7);
+    string second = heardAs(c: c, frame: 441, at: 17923167, latency: 8729167);
+    if (second != "") { return "the second callback: ${second}"; }
+    int64 missed = c.missedFrames();
+    if (missed != 0) { return "callbacks with no stamp missed ${missed} frames"; }
+    return "";
+}
+
+// RESEARCH.md § 17's stall: callbacks of 128 frames on the OS's count, which jumps past them by 296, 300 and 292 frames
+// at three of them.
+fn string theStallIsEightHundredEightyEightFrames() {
+    OutputClock c = OutputClock.make(rate: 48000, heardAfter: 243, entryLatency: 419);
+    float64 position = 50000;
+    int64 i = 0;
+    while (i < 1000) {
+        if (i == 300) { position = position + 296; }
+        if (i == 600) { position = position + 300; }
+        if (i == 900) { position = position + 292; }
+        c.note(frames: PERIOD, entered: i * 2666667, stamped: true, reaches: i * 2666667 + 3676000, position: position);
+        int64 missed = c.missedFrames();
+        int64 due = i >= 900 ? 888 : (i >= 600 ? 596 : (i >= 300 ? 296 : 0));
+        if (missed != due) { return "after callback ${i}, ${missed} frames were missed where ${due} were"; }
+        position = position + cast<float64>(PERIOD);
+        i = i + 1;
+    }
+    int64 asked = c.askedFrames();
+    int64 last = c.heardFrame();
+    if (asked != 128000) { return "its callbacks were asked for ${asked} frames where 128000 were"; }
+    if (last != 127872) { return "the last callback's first frame was ${last} where 127872 was due"; }
+    return "";
+}
+
+fn string noStepAcrossAStartOrAnUnstampedCallback() {
+    OutputClock c = OutputClock.make(rate: 48000, heardAfter: 0, entryLatency: 0);
+    c.note(frames: PERIOD, entered: 0, stamped: true, reaches: 0, position: 0);
+    c.restart();
+    c.note(frames: PERIOD, entered: 0, stamped: true, reaches: 0, position: 5000);
+    int64 acrossStart = c.missedFrames();
+    if (acrossStart != 0) { return "a start counted ${acrossStart} frames missed"; }
+    c.note(frames: PERIOD, entered: 0, stamped: false, reaches: 0, position: 0);
+    c.note(frames: PERIOD, entered: 0, stamped: true, reaches: 0, position: 99999);
+    int64 acrossUnstamped = c.missedFrames();
+    if (acrossUnstamped != 0) { return "a callback with no stamp let ${acrossUnstamped} frames count as missed"; }
+    c.note(frames: PERIOD, entered: 0, stamped: true, reaches: 0, position: 100127);
+    int64 inRun = c.missedFrames();
+    if (inRun != 0) { return "a step of exactly the frames given counted ${inRun} missed"; }
+    return "";
+}
+
+fn string aCountGoingBackIsNeverAMiss() {
+    OutputClock c = OutputClock.make(rate: 48000, heardAfter: 0, entryLatency: 0);
+    c.note(frames: PERIOD, entered: 0, stamped: true, reaches: 0, position: 1000);
+    c.note(frames: PERIOD, entered: 0, stamped: true, reaches: 0, position: 500);
+    int64 back = c.missedFrames();
+    if (back != 0) { return "a count that went back counted ${back} frames missed"; }
+    c.note(frames: PERIOD, entered: 0, stamped: true, reaches: 0, position: 628);
+    int64 on = c.missedFrames();
+    if (on != 0) { return "the run from the count that went back counted ${on} frames missed"; }
+    c.note(frames: PERIOD, entered: 0, stamped: true, reaches: 0, position: 766);
+    int64 after = c.missedFrames();
+    if (after != 10) { return "a jump of 10 after the count went back was ${after} frames missed"; }
+    return "";
+}
+
+fn string aStepIsRoundedToWholeFrames() {
+    OutputClock c = OutputClock.make(rate: 48000, heardAfter: 0, entryLatency: 0);
+    c.note(frames: PERIOD, entered: 0, stamped: true, reaches: 0, position: 0);
+    c.note(frames: PERIOD, entered: 0, stamped: true, reaches: 0, position: 128.4);
+    int64 under = c.missedFrames();
+    if (under != 0) { return "a step of 0.4 frames counted ${under} missed"; }
+    c.note(frames: PERIOD, entered: 0, stamped: true, reaches: 0, position: 257);
+    int64 half = c.missedFrames();
+    if (half != 1) { return "a step of 0.6 frames counted ${half} missed where 1 was due"; }
+    c.note(frames: PERIOD, entered: 0, stamped: true, reaches: 0, position: 385.5);
+    int64 exactHalf = c.missedFrames();
+    if (exactHalf != 2) { return "a step of 0.5 frames counted ${exactHalf} missed in all where 2 were due"; }
+    c.note(frames: PERIOD, entered: 0, stamped: true, reaches: 0, position: 515.4);
+    int64 rounded = c.missedFrames();
+    if (rounded != 4) { return "a step of 1.9 frames counted ${rounded} missed in all where 4 were due"; }
+    return "";
+}
+
+fn string aCountNoInt64HoldsIsNotRead() {
+    float64 zero = 0;
+    float64 huge = 1.0e300;
+    InlineArray<float64>#(4) counts = [huge, huge * huge, zero / zero, 9.5e18];
+    isize k = 0;
+    while (k < counts.length()) {
+        OutputClock c = OutputClock.make(rate: 48000, heardAfter: 0, entryLatency: 0);
+        c.note(frames: PERIOD, entered: 0, stamped: true, reaches: 0, position: 0);
+        c.note(frames: PERIOD, entered: 0, stamped: true, reaches: 0, position: counts[k]);
+        int64 missed = c.missedFrames();
+        if (missed != 0) { return "count ${k} was read as ${missed} frames missed"; }
+        k = k + 1;
+    }
+    OutputClock near = OutputClock.make(rate: 48000, heardAfter: 0, entryLatency: 0);
+    near.note(frames: PERIOD, entered: 0, stamped: true, reaches: 0, position: 0);
+    near.note(frames: PERIOD, entered: 0, stamped: true, reaches: 0, position: 8.9e18);
+    int64 big = near.missedFrames();
+    if (big < 8899999999999999000 || big > 8900000000000001000) {
+        return "a jump of 8.9e18 frames, which an int64 holds, was read as ${big}";
+    }
+    return "";
+}
+
+fn string latenciesAreWholeNanoseconds() {
+    OutputClock c = OutputClock.make(rate: 44100, heardAfter: 1, entryLatency: 2);
+    c.note(frames: 1, entered: 0, stamped: true, reaches: 0, position: 0);
+    int64 one = c.heardAt();
+    if (one != 22676) { return "a frame at 44.1 kHz was ${one} ns where 22676 (22675.7, to the nearest) was due"; }
+    c.note(frames: 1, entered: 0, stamped: false, reaches: 0, position: 0);
+    int64 two = c.heardAt();
+    if (two != 45351) { return "two frames at 44.1 kHz were ${two} ns where 45351 (45351.47, to the nearest) was due"; }
+    OutputClock z = OutputClock.make(rate: 0, heardAfter: 1, entryLatency: 0);
+    z.note(frames: 1, entered: 0, stamped: true, reaches: 0, position: 0);
+    int64 second = z.heardAt();
+    if (second != 1000000000) { return "a rate of 0 heard a frame after ${second} ns where a rate of 1's second was due"; }
+    return "";
+}
+
+fn void clockTests(ref Tally t) {
+    t.verdict(name: "clock: a stamped callback is heard at the OS's moment plus what the device and the stream add",
+              why: stampedIsTheOsMomentPlusTheDevice());
+    t.verdict(name: "clock: an unstamped callback is heard at its entry plus the latency read at the open",
+              why: unstampedIsItsEntryPlusTheOpensLatency());
+    t.verdict(name: "clock: RESEARCH.md § 17's stall, jumps of 296, 300 and 292 frames, is 888 frames missed",
+              why: theStallIsEightHundredEightyEightFrames());
+    t.verdict(name: "clock: no step is read across a start or a callback with no stamp",
+              why: noStepAcrossAStartOrAnUnstampedCallback());
+    t.verdict(name: "clock: a count that goes back is never a miss, and the run goes on from it",
+              why: aCountGoingBackIsNeverAMiss());
+    t.verdict(name: "clock: a step under half a frame is no miss, and one of half or more is rounded to whole frames",
+              why: aStepIsRoundedToWholeFrames());
+    t.verdict(name: "clock: a count no int64 holds, or that is not a number, is not read", why: aCountNoInt64HoldsIsNotRead());
+    t.verdict(name: "clock: latencies are whole nanoseconds, to the nearest, at a rate of at least 1",
+              why: latenciesAreWholeNanoseconds());
+}

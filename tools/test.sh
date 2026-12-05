@@ -4,7 +4,9 @@
 #   - `kama check` on the package and on its tests program;
 #   - tools/goldens-agree.sh, which tools/update-goldens.sh refuses by, held to crafted records;
 #   - the tests program (tests/, one program) built debug and release and run natively;
-#   - the tests program built for wasm, debug and release, and run under node.
+#   - the tests program built for wasm, debug and release, and run under node;
+#   - the real-output leg (decision 61): the native builds run again with KAMA_AUDIO_TESTS=real-output, which opens the
+#     machine's default output through MiniaudioDevice and writes silence, held by a guard.
 #
 # Every leg is held to every golden (tests/goldens/<test>.hash, decision 27): it must declare exactly the goldens on disk,
 # and match each. The goldens are never written here. A render that differs from its golden, or has none, fails its leg
@@ -19,7 +21,8 @@
 #
 # Run it from msys2 UCRT64 on Windows (bash -lic, so emcc and node are on PATH for the wasm leg), or any shell
 # elsewhere. Which kama it runs is tools/legs.sh's. Without emcc or node the wasm leg is skipped, and says so. Nothing
-# here makes a sound or takes the focus: every render is offline.
+# here makes a sound the owner hears or takes the focus: every render is offline or on miniaudio's null device, but for
+# the real-output leg, which opens the default output and writes silence to it for a second or two.
 set -euo pipefail
 
 . "$(dirname "$0")/legs.sh"
@@ -135,6 +138,43 @@ for mode in debug release; do
         fi
     else
         echo "skip no emcc or node on PATH (run from an interactive UCRT64 shell on Windows, bash -lic)"
+    fi
+done
+
+# Whether this machine has an output, asked of the OS apart from the program, so a listing that wrongly answered none
+# cannot excuse a skip: on macOS, system_profiler's default output device. Elsewhere the program's own listing decides.
+osHasOutput() {
+    case "$(uname -s)" in
+        Darwin) [ "$(system_profiler SPAudioDataType 2>/dev/null | grep -c 'Default Output Device: Yes')" -gt 0 ] ;;
+        *) return 1 ;;
+    esac
+}
+
+# The real-output leg (decision 61): each native build again, opening the machine's default output and writing silence.
+# It must say it ran wherever an output is listed or the OS has one; a machine with none skips it, and says so.
+for mode in debug release; do
+    step "real output, native, $mode (silence on the default output)"
+    bin="$OUT/native-$mode/audiotests$EXE"
+    log="$OUT/run-real-$mode.log"
+    if [ ! -x "$bin" ]; then
+        echo "FAIL ($mode) no native build to run the real-output leg with"
+        failed=1
+        continue
+    fi
+    set +e
+    KAMA_AUDIO_TESTS=real-output "$bin" 2>&1 | tr -d '\r' | tee "$log"
+    status=${PIPESTATUS[0]}
+    set -e
+    listed="$(sed -n 's/^real-output: \(-*[0-9]*\) outputs listed$/\1/p' "$log")"
+    if [ "$status" != 0 ]; then
+        failed=1
+    elif grep -q '^real-output: ran$' "$log"; then
+        echo "ok   the real-output leg ran, on ${listed} listed output(s) ($mode)"
+    elif grep -q '^real-output: skipped, no output$' "$log" && [ "${listed:-0}" -lt 1 ] && ! osHasOutput; then
+        echo "skip no output here: the leg listed ${listed:-none}, and the OS reports none ($mode)"
+    else
+        echo "FAIL ($mode) the real-output leg did not run, where it listed ${listed:-no} output(s) or the OS reports one"
+        failed=1
     fi
 done
 

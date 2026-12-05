@@ -1584,7 +1584,8 @@ hand. Built before the context, which is its first user, so the context's own lo
   - a count going back from 1,000 to 500 is no miss, and the run goes on from 500 to a jump of 10;
   - steps of 0.4, 0.6, 0.5 and 1.9 frames past are 0, 1, 1 and 2 missed;
   - jumps of 10^300, infinity, not a number and 9.5 × 10^18 are not read, and one of 8.9 × 10^18 is;
-  - one frame at 44.1 kHz is 22,676 ns and two are 45,351, each to the nearest, and a rate of 0 is held as 1;
+  - one frame at 44.1 kHz is 22,676 ns and two are 45,351, each to the nearest, an unstamped frame 1's place there is
+    22,676 ns, and a rate of 0 is held as 1;
   - miniaudio's read/write loop simulated: callbacks of 96 frames into a buffer of 8, taken 4 at a time every 8 ms, the
     loop woken up to 3 ms late. After 0.25 s every callback is heard within 1 ms of one place on its frames' grid, its
     latency the open's (the rule before it: 8.9 ms apart);
@@ -2386,3 +2387,24 @@ cases:
     sanitizer, since none dropped a running device. So the seam's block moved last, to go first and close the device by
     the order alone, and a case drops a running device. Removing both closes hangs the run, in the cases that drop an
     opened device.
+
+### An unstamped callback placed by its frames (decision 65)
+
+**15 of 16 caught** (`.scratch/aud65/mutate.py` over `mutations.txt`, each through the whole gate from a worktree,
+about 90 s each, on 0.9.1068), and the other one equivalent:
+- **Caught:**
+  - a stamped callback no longer ending the run; `restart()` doing nothing;
+  - a new run never begun (a crash, the run's first index out of range);
+  - blocks ten times as long; the oldest block never shifted out; a new block starting from the last one's phase;
+  - a block keeping its latest phase, or the window its latest block's;
+  - only the oldest block read;
+  - each callback placed by its own phase;
+  - the latency taken from the entry;
+  - the grid's whole seconds dropped;
+  - the start not restarting the clock, or restarting it only while running: the null device's rate across a stop is
+    200 ms off.
+- **Caught once the cases were sharpened:** the grid truncated, not rounded to the nearest. Every grid place the cases
+  used was a whole nanosecond, so a `clock` case now places frame 1 at 44.1 kHz at 22,676 ns (22,675.7), red against the
+  truncation.
+- **Equivalent:** a block beginning only past 62.5 ms, not at it. No entry falls on the boundary to the nanosecond, and a
+  window a callback longer changes nothing the clock promises.

@@ -162,6 +162,13 @@ fn string latenciesAreWholeNanoseconds() {
     c.note(frames: 1, entered: 0, stamped: false, reaches: 0, position: 0);
     int64 two = c.heardAt();
     if (two != 45351) { return "two frames at 44.1 kHz were ${two} ns where 45351 (45351.47, to the nearest) was due"; }
+    // An unstamped callback's place on the grid is to the nearest too: frame 1 at 44.1 kHz, its entry later than its
+    // place, is placed from the first's phase at 22,676 ns (22,675.7).
+    OutputClock u = OutputClock.make(rate: 44100, heardAfter: 0, entryLatency: 0);
+    u.note(frames: 1, entered: 0, stamped: false, reaches: 0, position: 0);
+    u.note(frames: 1, entered: 100000, stamped: false, reaches: 0, position: 0);
+    int64 placed = u.heardAt();
+    if (placed != 22676) { return "frame 1 at 44.1 kHz was placed at ${placed} ns where 22676 (22675.7, to the nearest) was due"; }
     OutputClock z = OutputClock.make(rate: 0, heardAfter: 1, entryLatency: 0);
     z.note(frames: 1, entered: 0, stamped: true, reaches: 0, position: 0);
     int64 second = z.heardAt();
@@ -290,7 +297,7 @@ fn void clockTests(ref Tally t) {
     t.verdict(name: "clock: a step under half a frame is no miss, and one of half or more is rounded to whole frames",
               why: aStepIsRoundedToWholeFrames());
     t.verdict(name: "clock: a count no int64 holds, or that is not a number, is not read", why: aCountNoInt64HoldsIsNotRead());
-    t.verdict(name: "clock: latencies are whole nanoseconds, to the nearest, at a rate of at least 1",
+    t.verdict(name: "clock: latencies and a frame's place are whole nanoseconds, to the nearest, at a rate of at least 1",
               why: latenciesAreWholeNanoseconds());
     t.verdict(name: "clock: unstamped callbacks entered in bursts are heard where their frames fall",
               why: unstampedBurstsArePlacedByTheirFrames());

@@ -28,7 +28,7 @@ It is the audio half of kyoten's rule that each engine module is built on a gene
 command protocol's timing (32 and 33), its slots (34 and 35), the program's memory (36), the offline render (37),
 where a node's samples live (38), the first source (39), `AudioParam`'s timeline (40 to 43), a buffer's samples
 (44 and 45), the buffer player's reader and the loop seam's test (46 and 47), how a buffer is written (48), the loop's
-edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53), its rate (54), how its snapshot crosses (55), how it holds its device (56), how its state is learned (57), its output timestamp's form (58), how a device's timestamp and underruns are learned (59), where a native device learns them (60) and the gate's real output (61),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
+edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53), its rate (54), how its snapshot crosses (55), how it holds its device (56), how its state is learned (57), its output timestamp's form (58), how a device's timestamp and underruns are learned (59), where a native device learns them (60), the gate's real output (61) and AUD-30's two parts (62),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
 This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
@@ -2572,6 +2572,34 @@ Those questions stay in kyoten's `audio.md`.
       the leg and says so.
     - **Samples are still tested offline** (decision 17), and the null device stays the seam's smoke test on every
       machine.
+
+62. **Decided on 2026-12-05: AUD-30 is built in two parts, the fps's sounds first** (decision 28's order; asked at the
+    session's start, once the owner saw how many sessions stood between kyoten's fps example and its sound). The owner:
+    "Assuming nothing is dropped and we are only changing priority order that is probably fine with me... I do NOT want
+    to sacrifice quality or features. I'm just excited to get the FPS example as soon as I can." Then: "if there is a
+    good reason for the current audio order I'm fine keeping it." No reason was found, so the split stands.
+    - **The first part is what an fps's sounds need:** sounds and their variations, voices with limits and stealing,
+      buses, and an emitter and a listener with equal-power panning and distance attenuation, on AUD-29's WAV and
+      buffer player. Its check is `examples/sfx` in a first form: one-shots with variations, voices limited and stolen
+      on buses, placed around a listener. kyoten's audio module (KYR-15) binds it for the fps (KYR-65).
+    - **The second part is the rest of the slice, unchanged:**
+      - HRTF (AUD-15 to AUD-18);
+      - the reverbs (AUD-28);
+      - streams (AUD-25, AUD-27);
+      - Vorbis and Opus (AUD-21);
+      - the ladder's other rungs (AUD-23, AUD-24);
+      - Doppler, cones, occlusion, sends, ducking, game parameters and the rest of AUD-30's list.
+
+      AUD-30's Done stays `examples/sfx` with 64 voices placed and a bed streamed.
+    - **Nothing is dropped:** every row keeps its rungs, its test and its budget. Decisions 20 to 26 already shape the
+      first part's API, so each later rung joins as an option on the same sound, voice or emitter. What kyoten binds
+      grows rather than changes.
+    - **Why:**
+      - decision 28's order is by example, and the first part has one;
+      - nothing in the second part changes what the first builds;
+      - kyoten's binding comes sooner, with its question 3 (which phase calls `update()`) and whatever the join finds.
+
+      Which part each feature falls in, row by row, is settled with AUD-30's layout.
 
 ## Where the truth is
 

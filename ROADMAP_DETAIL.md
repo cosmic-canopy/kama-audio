@@ -89,6 +89,18 @@ round a loop near its end, not exact to the sample. Web Audio's `AudioBufferSour
 mixed on buses with a voice limit, and an ambience bed streamed. It is what kyoten's audio module (KYR-15) binds, for
 kyoten's fps example (KYR-65).
 
+- **It is built in two parts** (decision 62, the owner, 2026-12-05):
+  - **first, what an fps's sounds need,** which kyoten's audio module binds for KYR-65:
+    - sounds and their variations;
+    - voices with limits and stealing;
+    - buses;
+    - an emitter and a listener, with equal-power panning and distance attenuation.
+
+    They play on AUD-29's WAV and buffer player.
+  - **then the rest of the list below,** unchanged.
+
+  Nothing is dropped, and the Done below is the second part's. Which part each feature falls in is settled with this
+  slice's layout.
 - **What it builds:**
   - the upper tier: sounds and their variations, sound definitions as data, voices, limits and stealing, virtual voices,
     priority, cooldown, buses, sends, ducking, game parameters and built-in parameters;

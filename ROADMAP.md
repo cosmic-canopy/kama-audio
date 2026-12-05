@@ -30,7 +30,7 @@ that needs each ([§ The parts](#the-parts)).
 
 | id | item | why |
 |---|---|---|
-| AUD-30 | **A game's sounds**: the upper tier's sounds, variations, voices, stealing, buses, sends and ducking; emitters and a listener with panning and HRTF; Vorbis and Opus; the voices' resampling; a streamed bed; the reverbs | [detail](ROADMAP_DETAIL.md#sfx) |
+| AUD-30 | **A game's sounds**: the upper tier's sounds, variations, voices, stealing, buses, sends and ducking; emitters and a listener with panning and HRTF; Vorbis and Opus; the voices' resampling; a streamed bed; the reverbs. In two parts, an fps's sounds first (decision 62) | [detail](ROADMAP_DETAIL.md#sfx) |
 | AUD-31 | **Adaptive music**: a tempo and bar clock, quantized starts, transitions, playlists, layers and stingers, exact seeks, gapless hand-offs, and snapshots | [detail](ROADMAP_DETAIL.md#music) |
 | AUD-32 | **Voice chat**: the microphone with the platform's echo cancellation, a tap to the program, Opus encoded, a source the program feeds, voice activity, and the output as a media stream on the web | [detail](ROADMAP_DETAIL.md#voice) |
 | AUD-33 | **Spatial sound on a standalone headset**: Ambisonics turned by the head's pose, natively on Android and on WebXR | [detail](ROADMAP_DETAIL.md#headset) |

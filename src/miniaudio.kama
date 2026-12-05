@@ -123,16 +123,13 @@ type resource MiniaudioState {
                                                    period: kama_audio_ma_period(at: this.seam.reading())));
     }
 
+    // A start or a stop the seam refuses, before the open, after the close, or by miniaudio, is `InvalidState`.
     public unsafe fn Result<Unit, DeviceError> start() {
-        int32 now = kama_audio_ma_state(at: this.seam.reading());
-        if (now == 0 || now == 3) { return Result::Err(error: DeviceError::InvalidState); }
         if (kama_audio_ma_start(at: this.seam.place()) != 0) { return Result::Err(error: DeviceError::InvalidState); }
         return Result::Ok(value: Unit::Unit);
     }
 
     public unsafe fn Result<Unit, DeviceError> stop() {
-        int32 now = kama_audio_ma_state(at: this.seam.reading());
-        if (now == 0 || now == 3) { return Result::Err(error: DeviceError::InvalidState); }
         if (kama_audio_ma_stop(at: this.seam.place()) != 0) { return Result::Err(error: DeviceError::InvalidState); }
         return Result::Ok(value: Unit::Unit);
     }
@@ -181,6 +178,8 @@ type resource MiniaudioState {
 
     public unsafe fn int32 outputs() { return kama_audio_ma_outputs(at: this.seam.place()); }
 
+    public unsafe const fn int64 entryLatency() { return kama_audio_ma_entry_latency(at: this.seam.reading()); }
+
     // The device stopped for good before what its callbacks write goes: its clock and the crossing.
     unsafe ~MiniaudioState() { kama_audio_ma_close(at: this.seam.place()); }
 }
@@ -197,6 +196,7 @@ type resource MiniaudioDevice implements AudioDevice {
     Shared<MiniaudioState, AudioMemory> inner;
 
     friend audiotests::miniaudioOutputsIn[outputs];
+    friend audiotests::miniaudioEntryLatencyIn[entryLatency];
 
     private ctor adopt(Shared<MiniaudioState, AudioMemory> inner) { this.inner = give inner; }
 
@@ -251,4 +251,8 @@ type resource MiniaudioDevice implements AudioDevice {
     // The playback devices its backend lists, or -1 when it cannot list them: what the gate's real-output leg is guarded
     // by (decision 61).
     private fn int32 outputs() { return this.inner.outputs(); }
+
+    // The frames from a callback's entry to its first frame heard, as the open read them: on CoreAudio the buffer, the
+    // safety offset, and the device's and the stream's latency (RESEARCH.md § 17).
+    private const fn int64 entryLatency() { return this.inner.entryLatency(); }
 }

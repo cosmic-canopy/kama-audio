@@ -208,7 +208,7 @@ int32_t kama_audio_ma_outputs(void *at) {
 int32_t kama_audio_ma_open(void *at, int32_t channels, int64_t period, kama_audio_ma_render render, void *user,
                            kama_audio_ma_note note, void *noteUser) {
     kama_audio_ma *m = (kama_audio_ma *)at;
-    if (!m->made || m->opened || m->closed) { return 1; }
+    if (!m->made || m->opened) { return 1; }
     ma_device_config config = ma_device_config_init(ma_device_type_playback);
     config.playback.format = ma_format_f32;
     config.playback.channels = (ma_uint32)channels;
@@ -250,7 +250,7 @@ int32_t kama_audio_ma_counts(const void *at) { return ((const kama_audio_ma *)at
 
 int32_t kama_audio_ma_start(void *at) {
     kama_audio_ma *m = (kama_audio_ma *)at;
-    if (!m->opened || m->closed) { return 1; }
+    if (!m->opened) { return 1; }
     if (ma_device_get_state(&m->device) == ma_device_state_started) { return 0; }
     atomic_store_explicit(&m->restarted, 1, memory_order_release);
     return ma_device_start(&m->device) == MA_SUCCESS ? 0 : 1;
@@ -258,7 +258,7 @@ int32_t kama_audio_ma_start(void *at) {
 
 int32_t kama_audio_ma_stop(void *at) {
     kama_audio_ma *m = (kama_audio_ma *)at;
-    if (!m->opened || m->closed) { return 1; }
+    if (!m->opened) { return 1; }
     return ma_device_stop(&m->device) == MA_SUCCESS ? 0 : 1;
 }
 

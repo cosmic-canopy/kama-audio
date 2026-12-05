@@ -50,8 +50,9 @@ int64_t kama_audio_ma_entry_latency(const void *at);
 /* 1 when the OS's own clock is read: on CoreAudio, the render notify and the overload listener both installed. */
 int32_t kama_audio_ma_counts(const void *at);
 
-int32_t kama_audio_ma_start(void *at);   /* 0 when running, 1 when refused */
-int32_t kama_audio_ma_stop(void *at);    /* 0 when stopped, 1 when refused */
+/* 0 when running or stopped, 1 when refused: before the open, after the close, or by miniaudio. */
+int32_t kama_audio_ma_start(void *at);
+int32_t kama_audio_ma_stop(void *at);
 
 /* Stops the device for good and lets go of the device and the context. A second call changes nothing. */
 void kama_audio_ma_close(void *at);

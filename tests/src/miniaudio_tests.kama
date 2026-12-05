@@ -7,15 +7,17 @@ file @compileFor(!ARCH_WASM32);
 //   NotSupported and leaves it unopened.
 // - Its calls answer in order: start and stop only while open, a second open and every call after close InvalidState.
 // - Its callback runs only while it is started, with the user pointer it was opened with, the channels asked and
-//   interleaved strides.
+//   interleaved strides, and its floating point is the program's: a denormal is not flushed (decision 14).
 // - The null device's clock is its callbacks' entry: unknown until one runs, then its frames advance on kama's clock,
 //   heard the latency read at the open after it, and its underruns are unknown.
 // - A real-time context on it runs: its currentTime advances across updates.
 // - On macOS, the host clock CoreAudio stamps with is kama's monotonic clock.
-// - The real-output leg (decision 61), run when KAMA_AUDIO_TESTS is "real-output": on the machine's default output,
-//   writing silence, it opens, runs and stops; its frames are heard on kama's clock at its rate, ahead of now; and on
-//   CoreAudio its underruns are counted. It says how many outputs the machine lists, and whether it ran, for
-//   tools/test.sh's guard.
+// - The real-output leg (decision 61), run when KAMA_AUDIO_TESTS is "real-output", on the machine's default output,
+//   writing silence: it opens, runs and stops; its frames are heard on kama's clock at its rate, ahead of now; a stop
+//   and a start miss no frames; and on CoreAudio (decision 60) its median latency is the open's buffer, safety offset,
+//   device's and stream's latency, three callbacks stalled for 6 ms are underruns the OS counts, events and frames, and
+//   a period of 1 frame is answered as the one it gave. It says how many outputs the machine lists, and whether it ran,
+//   for tools/test.sh's guard.
 
 import { Tally, countedIn, core::println, std::time::monotonicNow, std::time::sleep, std::time::Duration,
          std::memory::Owned, audio::AudioMemory, audio::AudioDevice, audio::boxDevice, audio::AudioContext,
@@ -23,10 +25,12 @@ import { Tally, countedIn, core::println, std::time::monotonicNow, std::time::sl
          audio::DeviceError, audio::DeviceRender, audio::DeviceState, audio::DeviceTimestamp, audio::DeviceUnderruns,
          audio::MiniaudioDevice, audio::MiniaudioDeviceOptions };
 
-export { miniaudioTests, realOutputTests, miniaudioOutputsIn };
+export { miniaudioTests, realOutputTests, miniaudioOutputsIn, miniaudioEntryLatencyIn };
 
-// The package's seam into a miniaudio device (a `friend` grant in `src/miniaudio.kama`).
+// The package's seams into a miniaudio device (`friend` grants in `src/miniaudio.kama`).
 fn int32 miniaudioOutputsIn(ref MiniaudioDevice device) { return device.outputs(); }
+
+fn int64 miniaudioEntryLatencyIn(ref MiniaudioDevice device) { return device.entryLatency(); }
 
 // The seam's host clock, as CoreAudio converts its stamps: -1 off Apple.
 extern "kama_audio_miniaudio.h";
@@ -66,7 +70,10 @@ fn string openedAs(const ref Result<DeviceFormat, DeviceError> r) {
 }
 
 // Writes silence where its strides say, and records what it was handed through its user pointer: 0 calls, 1 channels,
-// 2 frame stride, 3 channel stride, 4 frames. The cells are read only once the device is stopped.
+// 2 frame stride, 3 channel stride, 4 frames. 5 is a scale the case sets to 1, and 6 counts the callbacks in which a
+// denormal made from it was flushed to zero: a callback's floating point is the program's (decision 14), so none is.
+// With 7 set, it stalls its 600th, 800th and 1000th callbacks for 6 ms each, as RESEARCH.md § 17's probe stalled.
+// The cells are read only once the device is stopped.
 @noheap unsafe fn void silentRecord(UnsafePtr user, UnsafePtr<float32> output, int32 channels, int64 frameStride,
                                     int64 channelStride, int64 frames) {
     UnsafePtr<int64> cells = cast<UnsafePtr<int64>>(user);
@@ -75,6 +82,8 @@ fn string openedAs(const ref Result<DeviceFormat, DeviceError> r) {
     cells[2] = frameStride;
     cells[3] = channelStride;
     cells[4] = frames;
+    float32 tiny = cast<float32>(cells[5]) * 1.0e-42;
+    if (tiny == 0) { cells[6] = cells[6] + 1; }
     int64 c = 0;
     while (c < cast<int64>(channels)) {
         int64 f = 0;
@@ -83,6 +92,11 @@ fn string openedAs(const ref Result<DeviceFormat, DeviceError> r) {
             f = f + 1;
         }
         c = c + 1;
+    }
+    int64 n = cells[0];
+    if (cells[7] != 0 && (n == 600 || n == 800 || n == 1000)) {
+        uint64 until = monotonicNow().rawNanos + 6000000;
+        while (monotonicNow().rawNanos < until) { }
     }
 }
 
@@ -289,6 +303,7 @@ unsafe fn string callbackRunsOnlyWhileStarted() {
     Optional<MiniaudioDevice> made = deviceWith(options: nullOptions());
     MiniaudioDevice d = match (give made) { case Some(value: x): give x; case None: { return "the null device was refused"; } };
     InlineArray<int64>#(8) cells = [0; (8)];
+    cells[5] = 1;
     DeviceRequest request = DeviceRequest.make(channels: 2);
     Result<DeviceFormat, DeviceError> opened = openRecording(device: d, request: request, cells: addr(of: cells[0]));
     string o = openedAs(r: opened);
@@ -310,6 +325,8 @@ unsafe fn string callbackRunsOnlyWhileStarted() {
         return "it was handed ${channels} channels, a frame stride of ${frameStride} and a channel stride of ${channelStride}, where 2, 2 and 1 were due";
     }
     if (frames < 1) { return "it was asked for ${frames} frames"; }
+    int64 flushed = cells[6];
+    if (flushed != 0) { return "a denormal was flushed to zero in ${flushed} of its ${calls} callbacks"; }
     sleep(d: Duration.fromMillis(ms: 60));
     int64 afterStop = cells[0];
     if (afterStop != calls) { return "the callback ran ${afterStop} times after a stop at ${calls}"; }
@@ -421,7 +438,7 @@ unsafe fn void miniaudioTests(ref Tally t) {
               why: opensAtItsOwnRate());
     t.verdict(name: "miniaudio: a request it cannot play is NotSupported, and leaves it unopened", why: refusesARequest());
     t.verdict(name: "miniaudio: its calls answer in order", why: callsInOrder());
-    t.verdict(name: "miniaudio: its callback runs only while started, with its user pointer, the channels and interleaved strides",
+    t.verdict(name: "miniaudio: its callback runs only while started, with its user pointer, the channels, interleaved strides and the program's floating point",
               why: callbackRunsOnlyWhileStarted());
     t.verdict(name: "miniaudio: the null device's clock is its callbacks' entry, and its underruns unknown",
               why: theNullDevicesClockIsItsEntry());
@@ -432,15 +449,37 @@ unsafe fn void miniaudioTests(ref Tally t) {
 
 // ---- the real-output leg (decision 61) --------------------------------------------------------------------------------
 
-// Whether this platform's device reads the OS's own output clock, and so counts its underruns (decision 60).
+// Whether this platform's device reads the OS's own output clock, and so counts its underruns (decision 60): CoreAudio's.
 @compileFor(OS_MACOS)
 fn bool countsHere() { return true; }
 
 @compileFor(!OS_MACOS)
 fn bool countsHere() { return false; }
 
+// The median of a device's latency across 21 readings 10 ms apart, in nanoseconds.
+unsafe fn int64 medianLatency(ref MiniaudioDevice d) {
+    InlineArray<int64>#(21) seen = [0; (21)];
+    isize k = 0;
+    while (k < seen.length()) {
+        DeviceTimestamp t = d.timestamp();
+        int64 l = t.latency;
+        isize j = k;
+        while (j > 0 && seen[j - 1] > l) {
+            seen[j] = seen[j - 1];
+            j = j - 1;
+        }
+        seen[j] = l;
+        sleep(d: Duration.fromMillis(ms: 10));
+        k = k + 1;
+    }
+    return seen[10];
+}
+
 unsafe fn string realOutputRuns(ref MiniaudioDevice d) {
     InlineArray<int64>#(8) cells = [0; (8)];
+    cells[5] = 1;
+    cells[7] = 1;
+    bool counts = countsHere();
     Result<DeviceFormat, DeviceError> opened = openRecording(device: d, request: DeviceRequest.make(channels: 2),
                                                              cells: addr(of: cells[0]));
     DeviceFormat f = match (opened) {
@@ -459,6 +498,15 @@ unsafe fn string realOutputRuns(ref MiniaudioDevice d) {
     int64 ahead = first.nanos - readAt;
     if (ahead < -10000000 || ahead > 100000000) { return "a frame read at ${readAt} ns was heard ${ahead} ns from then"; }
     if (first.latency <= 0 || first.latency > 100000000) { return "its latency was ${first.latency} ns"; }
+    // On CoreAudio the stamp is the render's own, so the latency from a callback's entry is the open's buffer, safety
+    // offset, and device's and stream's latency, at the median (RESEARCH.md § 17: within 9 us).
+    int64 median = medianLatency(d: d);
+    int64 entryFrames = miniaudioEntryLatencyIn(device: d);
+    int64 opens = entryFrames * 1000000000 / f.sampleRate;
+    int64 apart = median - opens;
+    if (counts && (apart < -500000 || apart > 500000)) {
+        return "its median latency was ${median} ns, ${apart} ns from the open's ${entryFrames} frames, ${opens} ns";
+    }
     DeviceTimestamp later = heardPast(device: d, beyond: first.frame + f.sampleRate / 2, ms: 3000);
     if (!later.known) { return "the frames heard did not pass ${first.frame} by half a second within 3 s"; }
     int64 frames = later.frame - first.frame;
@@ -468,21 +516,52 @@ unsafe fn string realOutputRuns(ref MiniaudioDevice d) {
     if (off < -1000000 || off > 1000000) {
         return "${frames} frames at ${f.sampleRate} Hz were heard ${nanos} ns apart, ${off} ns from ${due}";
     }
+    // A stop and a start: the OS's count moves on while the device is stopped, and none of it is frames missed.
+    Result<Unit, DeviceError> paused = d.stop();
+    sleep(d: Duration.fromMillis(ms: 200));
+    Result<Unit, DeviceError> resumed = d.start();
+    string rs = calledAs(r: resumed);
+    if (rs != "") { return "a start after a stop answered ${rs}"; }
+    DeviceTimestamp back = heardPast(device: d, beyond: later.frame + f.sampleRate / 10, ms: 3000);
+    if (!back.known) { return "no frame was heard within 3 s of a start after a stop"; }
     DeviceUnderruns u = d.underruns();
-    int64 latencyMicros = later.latency / 1000;
-    println(s: "real-output: ${f.sampleRate} Hz, a period of ${f.period}, a latency of ${latencyMicros} us; ${frames} frames heard ${nanos} ns apart, ${off} ns from their rate; ${u.events} underruns of ${u.frames} frames counted");
-    bool counts = countsHere();
     if (u.known != counts) { return "its underruns were known: ${u.known}, where ${counts} was due here"; }
-    if (u.known && (u.total < later.frame || u.events < 0 || u.frames < 0)) {
-        return "it counted ${u.events} underruns of ${u.frames} frames, of ${u.total} played by frame ${later.frame}";
+    if (u.known && u.frames >= 2400) { return "a stop of 200 ms and a start counted ${u.frames} frames missed"; }
+    // Three callbacks stalled for 6 ms each, over two periods: the OS counts the events and the frames it skipped.
+    DeviceTimestamp done = heardPast(device: d, beyond: 1100 * f.period, ms: 10000);
+    if (!done.known) { return "the frames heard did not pass 1100 periods within 10 s"; }
+    DeviceUnderruns s = d.underruns();
+    int64 events = s.events - u.events;
+    int64 skipped = s.frames - u.frames;
+    if (s.known && (events < 1 || skipped < 1 || skipped > 3000)) {
+        return "three stalls of 6 ms were ${events} underruns of ${skipped} frames";
     }
+    if (s.known && s.total - s.frames < done.frame) {
+        return "it played ${s.total} frames, ${s.frames} of them missed, by the callbacks' frame ${done.frame}";
+    }
+    int64 latencyMicros = median / 1000;
+    println(s: "real-output: ${f.sampleRate} Hz, a period of ${f.period}; a median latency of ${latencyMicros} us, ${apart} ns from the open's ${entryFrames} frames; ${frames} frames heard ${nanos} ns apart, ${off} ns from their rate; across a stop ${u.frames} frames missed; three stalls ${events} underruns of ${skipped} frames");
     Result<Unit, DeviceError> stopped = d.stop();
     string sp = calledAs(r: stopped);
     string after = stateNamed(s: d.state());
     if (sp != "" || after != "Stopped") { return "its stop answered '${sp}' and left it ${after}"; }
     int64 calls = cells[0];
     int64 channels = cells[1];
-    if (calls < 2 || channels != 2) { return "its callback ran ${calls} times with ${channels} channels"; }
+    int64 flushed = cells[6];
+    if (calls < 1000 || channels != 2) { return "its callback ran ${calls} times with ${channels} channels"; }
+    if (flushed != 0) { return "a denormal was flushed to zero in ${flushed} of its ${calls} callbacks"; }
+    d.close();
+    // A period the device cannot give, one frame, is answered as the one it gave: on CoreAudio, its least buffer.
+    Optional<MiniaudioDevice> made = deviceWith(options: MiniaudioDeviceOptions.make());
+    MiniaudioDevice small = match (give made) { case Some(value: x): give x; case None: { return "a second device was refused"; } };
+    DeviceRequest one = DeviceRequest.make(channels: 2);
+    one.period = 1;
+    Result<DeviceFormat, DeviceError> tiny = openRecording(device: small, request: one, cells: addr(of: cells[0]));
+    DeviceFormat g = match (tiny) {
+        case Ok(value: x): x;
+        case Err(error: e): { string n = errorNamed(e: e); return "a period of 1 answered ${n}"; }
+    };
+    if (counts && g.period <= 1) { return "CoreAudio was asked a period of 1 frame and answered ${g.period}"; }
     return "";
 }
 
@@ -503,7 +582,7 @@ unsafe fn void realOutputTests(ref Tally t) {
         println(s: "real-output: skipped, no output");
         return;
     }
-    t.verdict(name: "real output: the default output opens, runs and stops, heard on kama's clock at its rate, writing silence",
+    t.verdict(name: "real output: the default output runs, heard on kama's clock at its rate, its underruns the OS's, writing silence",
               why: realOutputRuns(d: d));
     println(s: "real-output: ran");
 }

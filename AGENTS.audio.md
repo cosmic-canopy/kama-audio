@@ -1035,7 +1035,7 @@ This repository's documents, each to one purpose:
        - run both gates on the pin, the package's with its real-output leg, which writes silence to the default output
          (decision 61);
        - read kama's log on origin's `dev` since `06d939bb` (0.9.1063 and the filing of KR-467 to KR-470, still its tip at
-         the end of 2026-12-04; the pin, `2f590b38`, is 0.9.1051).
+         the end of 2026-12-04; the pin, `349fde25`, is 0.9.1056).
 
        **At the third session of 2026-12-04, the range through `06d939bb` was read, and the pin stays.** 0.9.1063 makes a
        long operator chain check in linear time again. `06d939bb` files this package's KAUD-12 to KAUD-15 as KR-468,
@@ -1117,13 +1117,23 @@ This repository's documents, each to one purpose:
 
   The synth's oscillators (`synth.kama`) need band-limiting first, since Web Audio's must not alias. Taken code is held
   to this package's rules like any other: test-first, proved by mutation.
-- **The pin is 0.9.1051 (`2f590b38`) on both machines.**
-  - The Windows box bumped kyoten's `.kama-version` to it on 2026-12-03, at the owner's word, for KR-464
-    (`std::memory::sameObject`, which closes kyoten's KY-71), with nothing to port. The Mac rebuilt it from a clean
-    clone the same day, keeping 0.9.1045 (`9a5ac562`, the pin from 2026-12-02) in kyoten's
-    `.scratch/kama-pin-0.9.1045`, beside 0.9.1033, 0.9.1027, 0.9.1026, 0.9.981, 0.9.978, 0.9.966 and P5 to P9's
-    0.9.945.
-  - This package's gate is green on it with no change: 366 cases on every leg and its 3 goldens matched on each
+- **The pin is 0.9.1056 (`349fde25`) on both machines.**
+  - The Windows box bumped kyoten's `.kama-version` to it at its sixty-first session's start (2026-12-04, kyoten
+    `5978c76`), at the owner's word ("A: Bump now (Recommended)"), for 0.9.1053's inference through a box or a contract,
+    which fixes kyoten's KY-72. It ran this package's suite green on it at step 1.4's counts.
+  - The Mac rebuilt it from a clean clone at the end of its third session of 2026-12-04, keeping 0.9.1051 (`2f590b38`,
+    the pin from 2026-12-03) in kyoten's `.scratch/kama-pin-0.9.1051`, beside 0.9.1045, 0.9.1033, 0.9.1027, 0.9.1026,
+    0.9.981, 0.9.978, 0.9.966 and P5 to P9's 0.9.945. Step 1.5 was built and gated on 0.9.1051, and this package's gate
+    is green on 0.9.1056 with no change: 432 cases natively, 423 on wasm, 3 goldens matched on each leg, and the
+    real-output leg run debug and release. kyoten's `tools/test.sh` is green on it on the Mac at kyoten `e211af1`, in
+    28 minutes under the kama session's load:
+    - the engine's 1151 cases natively and on wasm, each debug and release;
+    - the frame guard;
+    - the tool's 397;
+    - `kyoten check`;
+    - fps natively and on wasm;
+    - vr checked.
+  - On 0.9.1051 the gate was green with no change too: 366 cases on every leg and its 3 goldens matched on each
     (2026-12-03), and at step 1.5 432 natively, 423 on wasm and the real-output leg (2026-12-04). The open gaps reproduce there, each repro run (KAMA_GAPS.md). kyoten's `tools/test.sh` is green on it
     on the Mac (2026-12-03, and again on 2026-12-04 at kyoten `3f1b442`):
     - the engine's 1130 cases natively and on wasm, each debug and release;

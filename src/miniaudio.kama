@@ -84,12 +84,14 @@ type resource SeamBlock {
     }
 }
 
-// A miniaudio device's state, at one address for its life, since the seam's callbacks are handed it.
+// A miniaudio device's state, at one address for its life, since the seam's callbacks are handed it. Fields drop in
+// reverse declaration order, so the seam, declared last, goes first: the device is closed before what its callbacks
+// write goes, and the drop's own close says so.
 type resource MiniaudioState {
-    SeamBlock seam;
     TripleBuffer<OutputClock, uint8, AudioMemory> crossing;   // the clock, from the device's thread to the program's
     OutputClock clock;      // the device's thread's own once it starts; the program's until then
     bool counts = false;    // whether the OS's own clock is read, so its underruns are known
+    SeamBlock seam;
 
     public unsafe ctor make(SeamBlock seam, TripleBuffer<OutputClock, uint8, AudioMemory> crossing) {
         this.seam = give seam;

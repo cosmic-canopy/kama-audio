@@ -11,6 +11,7 @@ file @compileFor(!ARCH_WASM32);
 // - The null device's clock is its callbacks' entry: unknown until one runs, then its frames advance on kama's clock,
 //   heard the latency read at the open after it, and its underruns are unknown.
 // - A real-time context on it runs: its currentTime advances across updates.
+// - A running device dropped, with no stop and no close, ends its callbacks and gives back all its memory.
 // - On macOS, the host clock CoreAudio stamps with is kama's monotonic clock.
 // - The real-output leg (decision 61), run when KAMA_AUDIO_TESTS is "real-output", on the machine's default output,
 //   writing silence: it opens, runs and stops; its frames are heard on kama's clock at its rate, ahead of now; a stop
@@ -407,6 +408,37 @@ unsafe fn string aContextOnItRuns() {
 
 // On macOS: the host clock CoreAudio stamps with, converted as it converts them, read between two reads of kama's
 // monotonic clock.
+// A running device dropped with no stop and no close: its callbacks end before its memory goes, all of it given back.
+unsafe fn string droppedWhileRunning() {
+    InlineArray<int64>#(4) counted = [0; (4)];
+    UnsafePtr<int64> c = addr(of: counted[0]);
+    counted[3] = -1;
+    InlineArray<int64>#(8) cells = [0; (8)];
+    cells[5] = 1;
+    {
+        MiniaudioDeviceOptions o = nullOptions();
+        o.memory = countedIn(cells: c);
+        Optional<MiniaudioDevice> made = deviceWith(options: o);
+        MiniaudioDevice d = match (give made) { case Some(value: x): give x; case None: { return "the null device was refused"; } };
+        Result<DeviceFormat, DeviceError> opened = openRecording(device: d, request: DeviceRequest.make(channels: 2),
+                                                                 cells: addr(of: cells[0]));
+        string o1 = openedAs(r: opened);
+        if (o1 != "") { return "the open answered ${o1}"; }
+        Result<Unit, DeviceError> started = d.start();
+        DeviceTimestamp t = heardPast(device: d, beyond: 512, ms: 3000);
+        if (!t.known) { return "no callback ran within 3 s of the start"; }
+        int64 held = c[0];
+        if (held != 4) { return "a running device held ${held} blocks where four were due"; }
+    }
+    int64 calls = cells[0];
+    sleep(d: Duration.fromMillis(ms: 60));
+    int64 later = cells[0];
+    int64 left = c[0];
+    if (left != 0) { return "a running device dropped left ${left} blocks out"; }
+    if (later != calls) { return "its callback ran ${later} times after the drop, where ${calls} had run by it"; }
+    return "";
+}
+
 @compileFor(OS_MACOS)
 unsafe fn string hostClockIsKamasClock() {
     int64 i = 0;
@@ -444,6 +476,8 @@ unsafe fn void miniaudioTests(ref Tally t) {
               why: theNullDevicesClockIsItsEntry());
     t.verdict(name: "miniaudio: a context on the null device runs, its currentTime advancing across updates",
               why: aContextOnItRuns());
+    t.verdict(name: "miniaudio: a running device dropped ends its callbacks and gives back all its memory",
+              why: droppedWhileRunning());
     hostClockCase(t: t);
 }
 

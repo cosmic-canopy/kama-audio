@@ -68,8 +68,7 @@ typedef struct {
     int32_t fresh;
     int64_t at;
     double position;
-    /* set by a start, taken by the next callback; counted by the overload listener's thread */
-    _Atomic int32_t restarted;
+    /* counted by the overload listener's thread */
     _Atomic int64_t overloads;
 #if defined(__APPLE__)
     AudioUnit unit;
@@ -166,8 +165,7 @@ static void onData(ma_device *device, void *output, const void *input, ma_uint32
     kama_audio_ma *m = (kama_audio_ma *)device->pUserData;
     int32_t stamped = m->fresh;
     m->fresh = 0;
-    int32_t restarted = atomic_exchange_explicit(&m->restarted, 0, memory_order_acquire);
-    m->note(m->noteUser, (int64_t)frames, stamped, m->at, m->position, restarted);
+    m->note(m->noteUser, (int64_t)frames, stamped, m->at, m->position);
     int64_t channels = (int64_t)device->playback.channels;
     m->render(m->user, (float *)output, (int32_t)channels, channels, 1, (int64_t)frames);
     (void)input;
@@ -176,7 +174,6 @@ static void onData(ma_device *device, void *output, const void *input, ma_uint32
 int32_t kama_audio_ma_make(void *at, int32_t nullOutput) {
     kama_audio_ma *m = (kama_audio_ma *)at;
     memset(m, 0, sizeof *m);
-    atomic_init(&m->restarted, 0);
     atomic_init(&m->overloads, 0);
     ma_backend backends[MA_BACKEND_COUNT];
     size_t count = 0;
@@ -248,18 +245,13 @@ int64_t kama_audio_ma_heard_after(const void *at) { return ((const kama_audio_ma
 int64_t kama_audio_ma_entry_latency(const void *at) { return ((const kama_audio_ma *)at)->entryLatency; }
 int32_t kama_audio_ma_counts(const void *at) { return ((const kama_audio_ma *)at)->counts; }
 
+/* miniaudio refuses a device it has not initialized, or has let go of, so no state is checked here. */
 int32_t kama_audio_ma_start(void *at) {
-    kama_audio_ma *m = (kama_audio_ma *)at;
-    if (!m->opened) { return 1; }
-    if (ma_device_get_state(&m->device) == ma_device_state_started) { return 0; }
-    atomic_store_explicit(&m->restarted, 1, memory_order_release);
-    return ma_device_start(&m->device) == MA_SUCCESS ? 0 : 1;
+    return ma_device_start(&((kama_audio_ma *)at)->device) == MA_SUCCESS ? 0 : 1;
 }
 
 int32_t kama_audio_ma_stop(void *at) {
-    kama_audio_ma *m = (kama_audio_ma *)at;
-    if (!m->opened) { return 1; }
-    return ma_device_stop(&m->device) == MA_SUCCESS ? 0 : 1;
+    return ma_device_stop(&((kama_audio_ma *)at)->device) == MA_SUCCESS ? 0 : 1;
 }
 
 void kama_audio_ma_close(void *at) {

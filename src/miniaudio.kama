@@ -36,8 +36,7 @@ comptime int64 HIGHEST = 768000;
 extern "kama_audio_miniaudio.h";
 
 // What the seam's data callback tells the device's clock before each render (the header's `kama_audio_ma_note`).
-@foreignEntry @noheap @noparks fnptr void ClockNote(UnsafePtr user, int64 frames, int32 stamped, int64 at, float64 position,
-                                                    int32 restarted);
+@foreignEntry @noheap @noparks fnptr void ClockNote(UnsafePtr user, int64 frames, int32 stamped, int64 at, float64 position);
 
 extern fn int64 kama_audio_ma_size();
 extern fn int64 kama_audio_ma_align();
@@ -145,8 +144,7 @@ type resource MiniaudioState {
     }
 
     // On the device's thread, before each render: the callback noted in the clock, and the clock published.
-    @noheap public fn void noted(int64 frames, int64 entered, bool stamped, int64 at, float64 position, bool restarted) {
-        if (restarted) { this.clock.restart(); }
+    @noheap public fn void noted(int64 frames, int64 entered, bool stamped, int64 at, float64 position) {
         this.clock.note(frames: frames, entered: entered, stamped: stamped, reaches: at, position: position);
         this.crossing.stageHeader(header: this.clock);
         this.crossing.publish();
@@ -185,11 +183,10 @@ type resource MiniaudioState {
 }
 
 // The seam's note, on the device's thread: its user pointer is the device's state.
-@noheap unsafe fn void noteClock(UnsafePtr user, int64 frames, int32 stamped, int64 at, float64 position, int32 restarted) {
+@noheap unsafe fn void noteClock(UnsafePtr user, int64 frames, int32 stamped, int64 at, float64 position) {
     int64 entered = cast<int64>(monotonicNow().rawNanos);
     UnsafePtr<MiniaudioState> state = cast<UnsafePtr<MiniaudioState>>(user);
-    state[0].noted(frames: frames, entered: entered, stamped: stamped != 0, at: at, position: position,
-                   restarted: restarted != 0);
+    state[0].noted(frames: frames, entered: entered, stamped: stamped != 0, at: at, position: position);
 }
 
 type resource MiniaudioDevice implements AudioDevice {

@@ -4,8 +4,8 @@
 //   of every frame its callbacks were asked for.
 // - A jump in the OS's count past the frames it was given is frames missed: RESEARCH.md § 17's stall, 296, 300 and 292
 //   frames, is 888.
-// - No step is read across a start or a callback with no stamp; a count that goes back is never a miss, and the run goes
-//   on from it; a step under half a frame is not a miss, and one of half a frame or more is rounded to whole frames.
+// - No step is read across a callback with no stamp; a count that goes back is never a miss, and the run goes on from
+//   it; a step under half a frame is not a miss, and one of half a frame or more is rounded to whole frames.
 // - A count no `int64` holds, or that is not a number, is not read.
 // - Latencies are whole nanoseconds, to the nearest, at a rate of at least 1.
 
@@ -80,13 +80,12 @@ fn string theStallIsEightHundredEightyEightFrames() {
     return "";
 }
 
-fn string noStepAcrossAStartOrAnUnstampedCallback() {
+fn string noStepAcrossAnUnstampedCallback() {
     OutputClock c = OutputClock.make(rate: 48000, heardAfter: 0, entryLatency: 0);
     c.note(frames: PERIOD, entered: 0, stamped: true, reaches: 0, position: 0);
-    c.restart();
-    c.note(frames: PERIOD, entered: 0, stamped: true, reaches: 0, position: 5000);
-    int64 acrossStart = c.missedFrames();
-    if (acrossStart != 0) { return "a start counted ${acrossStart} frames missed"; }
+    c.note(frames: PERIOD, entered: 0, stamped: true, reaches: 0, position: 128);
+    int64 exact = c.missedFrames();
+    if (exact != 0) { return "a step of exactly the frames given counted ${exact} missed"; }
     c.note(frames: PERIOD, entered: 0, stamped: false, reaches: 0, position: 0);
     c.note(frames: PERIOD, entered: 0, stamped: true, reaches: 0, position: 99999);
     int64 acrossUnstamped = c.missedFrames();
@@ -175,8 +174,8 @@ fn void clockTests(ref Tally t) {
               why: unstampedIsItsEntryPlusTheOpensLatency());
     t.verdict(name: "clock: RESEARCH.md § 17's stall, jumps of 296, 300 and 292 frames, is 888 frames missed",
               why: theStallIsEightHundredEightyEightFrames());
-    t.verdict(name: "clock: no step is read across a start or a callback with no stamp",
-              why: noStepAcrossAStartOrAnUnstampedCallback());
+    t.verdict(name: "clock: no step is read across a callback with no stamp",
+              why: noStepAcrossAnUnstampedCallback());
     t.verdict(name: "clock: a count that goes back is never a miss, and the run goes on from it",
               why: aCountGoingBackIsNeverAMiss());
     t.verdict(name: "clock: a step under half a frame is no miss, and one of half or more is rounded to whole frames",

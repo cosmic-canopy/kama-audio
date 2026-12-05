@@ -167,7 +167,7 @@ unsafe fn string drawsItsMemoryOnce() {
     if (!made) { return "no budget up to 256 KiB made the device"; }
     if (refusals < 3) { return "only ${refusals} budgets were refused before the make was taken"; }
     int64 drawn = c[2];
-    if (drawn < 3) { return "the make drew ${drawn} blocks where its seam's, its clock's and its state's were due"; }
+    if (drawn != 4) { return "the make drew ${drawn} blocks where four were due: its seam's, its clock's two and its state's"; }
     return "";
 }
 
@@ -531,7 +531,9 @@ unsafe fn string realOutputRuns(ref MiniaudioDevice d) {
     DeviceTimestamp done = heardPast(device: d, beyond: 1100 * f.period, ms: 10000);
     if (!done.known) { return "the frames heard did not pass 1100 periods within 10 s"; }
     // Stopped, its clock is still: what it played, less what it missed, is every frame its callbacks were asked for,
-    // the last one's first frame and that callback's frames, read in either order.
+    // the last one's first frame and that callback's frames, read in either order. It runs on for 50 ms first, so the
+    // clock it stops on is newer than any read before.
+    sleep(d: Duration.fromMillis(ms: 50));
     Result<Unit, DeviceError> halted = d.stop();
     DeviceUnderruns s = d.underruns();
     DeviceTimestamp last = d.timestamp();

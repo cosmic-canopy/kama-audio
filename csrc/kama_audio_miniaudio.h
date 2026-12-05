@@ -15,11 +15,9 @@
 typedef void (*kama_audio_ma_render)(void *user, float *output, int32_t channels, int64_t frameStride,
                                      int64_t channelStride, int64_t frames);
 
-/* What each callback tells the device's clock before it renders: its frames; whether the OS said when its first frame
-   reaches the device (`stamped`), at `at` nanoseconds on the host clock, at `position` on the OS's own count of frames;
-   and whether it is the first callback since a start. */
-typedef void (*kama_audio_ma_note)(void *user, int64_t frames, int32_t stamped, int64_t at, double position,
-                                   int32_t restarted);
+/* What each callback tells the device's clock before it renders: its frames; and whether the OS said when its first
+   frame reaches the device (`stamped`), at `at` nanoseconds on the host clock, at `position` on its own count of frames. */
+typedef void (*kama_audio_ma_note)(void *user, int64_t frames, int32_t stamped, int64_t at, double position);
 
 int64_t kama_audio_ma_size(void);
 int64_t kama_audio_ma_align(void);
@@ -50,7 +48,7 @@ int64_t kama_audio_ma_entry_latency(const void *at);
 /* 1 when the OS's own clock is read: on CoreAudio, the render notify and the overload listener both installed. */
 int32_t kama_audio_ma_counts(const void *at);
 
-/* 0 when running or stopped, 1 when refused: before the open, after the close, or by miniaudio. */
+/* 0 when running or stopped, 1 when miniaudio refuses: before the open, after the close, or on its own account. */
 int32_t kama_audio_ma_start(void *at);
 int32_t kama_audio_ma_stop(void *at);
 

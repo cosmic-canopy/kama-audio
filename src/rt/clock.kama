@@ -11,9 +11,10 @@
 // - **An unstamped one's is heard at its entry plus the latency read at the open** (`entryLatency`). This is the stopgap
 //   where the OS gives no moment, as Godot's and Firefox's page's are.
 // - **A jump in the OS's count past the frames it was given is frames the device missed** (§ 17's stall: 296, 300 and
-//   292 frames, at its three overloads). Only the step between two stamped callbacks in a row is read. A start, or a
-//   callback with no stamp, begins a new run, and a count that goes back is never a miss. A count the OS gives that no
-//   `int64` holds, or that is not a number, is not read.
+//   292 frames, at its three overloads). Only the step between two stamped callbacks in a row is read: a callback with
+//   no stamp begins a new run, and a count that goes back is never a miss. A count the OS gives that no `int64` holds,
+//   or that is not a number, is not read. A start after a stop needs no new run on CoreAudio, whose count does not move
+//   on while the device is stopped (measured: a stop of 200 ms counts no frame missed).
 // - **It is a plain value,** written on the callback's thread and crossed whole to the program's (decision 55's
 //   `TripleBuffer`), so every read on the program's side sees one callback.
 
@@ -72,9 +73,6 @@ type value OutputClock {
         this.frame = this.asked;
         this.asked = this.asked + frames;
     }
-
-    // A start after a stop: the OS's count moves on while the device is stopped, so no step is read across it.
-    @noheap public fn void restart() { this.running = false; }
 
     // Whether a callback has been noted, so the frame heard and when are known.
     public const fn bool known() { return this.heard; }

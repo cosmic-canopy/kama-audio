@@ -1849,6 +1849,15 @@ So:
   or ALSA's. PulseAudio's `pa_stream_get_timing_info` and its underflow callback, and ALSA's `snd_pcm_status` (a
   timestamp on `CLOCK_MONOTONIC` when asked for, its delay, and its xrun state), give the moment and the misses.
 
+**Measured again through the built device** (2026-12-04, `MiniaudioDevice` on miniaudio 0.11.26, the package gate's
+real-output leg, debug and release, four runs, under the kama session's load):
+- **the median latency from a callback's entry to its first frame heard** (21 readings): 8.73 to 8.74 ms, 0.5 to 12.6 µs
+  from the open's 419 frames, as above;
+- **frames heard over half a second:** 0 to 7 µs from their rate;
+- **three callbacks stalled for 6 ms each:** 3 overloads, and the sample time jumping 876 to 888 frames in all;
+- **a stop of 200 ms and a start:** no jump in the sample time. CoreAudio's count does not move on while the device is
+  stopped, so a device reading it needs no new run at a start.
+
 **What the peers do** (read on 2026-12-04 in each one's source at the commit or tag named, or its official documentation,
 when the owner asked whether the OS's clock is what other engines use). The question is where each learns the moment a
 frame is heard:

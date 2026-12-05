@@ -24,9 +24,9 @@ Decision 31 sets the first cut:
 
 | Module | What it holds |
 |---|---|
-| `audio` | the lower tier, Web Audio's graph under Web Audio's names: `AudioMemory`, `BaseAudioContext`, `OfflineAudioContext`, `OfflineAudioContextOptions`, `AudioError`, `AudioNode`, `AudioDestinationNode`, `GainNode`, `ConstantSourceNode`, `ConstantSourceOptions`, `AudioBuffer`, `RenderRequest`, `RenderStatus`; the real-time context, `AudioContext`, `AudioContextOptions` and `AudioContextState`; and the device it is handed (decisions 53 and 56), `AudioDevice`, `boxDevice`, `DeviceRender`, `DeviceRequest`, `DeviceFormat`, `DeviceError`, `DeviceState`, `ManualDevice`, `ManualDeviceOptions` |
+| `audio` | the lower tier, Web Audio's graph under Web Audio's names: `AudioMemory`, `BaseAudioContext`, `OfflineAudioContext`, `OfflineAudioContextOptions`, `AudioError`, `AudioNode`, `AudioDestinationNode`, `GainNode`, `ConstantSourceNode`, `ConstantSourceOptions`, `AudioBuffer`, `RenderRequest`, `RenderStatus`; the real-time context, `AudioContext`, `AudioContextOptions` and `AudioContextState`; and the device it is handed (decisions 53 and 56), `AudioDevice`, `boxDevice`, `DeviceRender`, `DeviceRequest`, `DeviceFormat`, `DeviceError`, `DeviceState`, `ManualDevice`, `ManualDeviceOptions`, and natively `MiniaudioDevice` and `MiniaudioDeviceOptions` |
 | `audio::sound` | the upper tier: sounds, voices, buses, snapshots and emitters. Not made yet |
-| `audio::rt` | the real-time primitives that the engine and a program's own DSP share: `Ring`, `Backlog`, `SlotTable`, `SlotArray`, `TripleBuffer`, `CapacityError`, `slotOf`, `generationOf` |
+| `audio::rt` | the real-time primitives that the engine and a program's own DSP share: `Ring`, `Backlog`, `SlotTable`, `SlotArray`, `TripleBuffer`, `OutputClock`, `CapacityError`, `slotOf`, `generationOf` |
 | `audio::dsp` | the DSP that the engine and a program's own share, public for `audio::rt`'s reasons (the tests program, and the DAW and speech packages, reach only public modules): `RateConverter` and `RateError` |
 | `audio::store` | **internal**: `Slots`, the storage under every declared capacity, taken once from the allocator a part is handed and never grown. std's collections cannot serve, since each traps when its allocator has no room (KAMA_GAPS.md KAUD-7). Its indexer masks a ring's counter at the array, and an index already in the array, as every part kept by slot uses, skips the division |
 | `audio::graph` | **internal**: what a context and its nodes share, `ContextState`, `NodeHold`, `NodeLink`, the commands (`Command` and `NodeKind`), `Connections` and `Samples`; an offline render's own parts, `OfflineRender`; and the audio side, `AudioSide`, which holds the `Engine`, the rings' far ends and the snapshot's writing side, with the `Snapshot` and its `SnapshotRow`s it publishes, the `Feed` a real-time context's device is handed, `EngineNode`, a slot's `Output`, the marks of the lifetime walk and the order's search (`Mark`) and the way back's `Event`. The package's own modules import it, and no program can |
@@ -1425,6 +1425,148 @@ hand. Built before the context, which is its first user, so the context's own lo
     and its frames in all it played. A miss of 0 or -3 frames is refused, and a render it does not run counts nothing;
   - one made not to count answers unknown, and takes no miss.
 
+### `audio::MiniaudioDevice`
+
+- **The package's device natively** (decisions 17 and 53): miniaudio 0.11.26's device layer, vendored pristine in
+  `third_party/miniaudio/` by `tools/vendor-miniaudio.sh`, through the package's C seam, `csrc/kama_audio_miniaudio.c`.
+  Its file is gated `!ARCH_WASM32`, so nothing of it reaches a web build.
+- **`MiniaudioDevice.make(options:)`** from **`MiniaudioDeviceOptions.make()`**, whose fields are `nullOutput`, false by
+  default, and `memory`, the global heap by default:
+  - **the platform's own backends,** every one miniaudio has here but its null one. So a machine with no output refuses
+    the make (`NotSupported`) instead of playing to nothing, as miniaudio would given no list;
+  - **miniaudio's null device when `nullOutput`,** which plays to nothing on a timer: the seam's smoke test, on any
+    machine;
+  - **`OutOfMemory` with no room in the memory,** and then nothing is left drawn.
+- **Its memory is the program's** (decision 36). Four blocks are drawn at the make:
+  - miniaudio's context and device, in one block that never moves, since miniaudio points into them, its size and
+    alignment answered by the seam;
+  - the clock's three copies, in two: their headers and their rows;
+  - the state the handle holds.
+
+  miniaudio's own small allocations inside its open go to the C heap: its converter, and its device list. miniaudio
+  also makes them on CoreAudio's thread when it follows a new default device, where the program's memory may not be
+  called.
+- **It implements `AudioDevice`, and its order is the contract's.** A context is handed it boxed (`boxDevice`). Its drop
+  closes the device before what its callbacks write goes: the state's fields drop in reverse declaration order, and the
+  seam's block is declared last, so it goes first, closing the device, as the state's own drop says too.
+- **It opens at the device's own rate, whatever is asked** (decision 54), as a device in shared mode does, so the
+  context's converter runs and miniaudio's never does. The open asks for:
+  - playback, float32, the channels asked;
+  - the period asked, as a hint (`noFixedSizedCallback`), since the context's feed serves any count. It answers the
+    period miniaudio gave;
+  - miniaudio's low-latency profile.
+
+  A request of no channel, more than 32, no period, or a rate outside 3,000 to 768,000 Hz (other than 0) is
+  `NotSupported`, and leaves it unopened. A device whose rate falls outside that range is refused the same way, and
+  closed.
+- **A start or a stop miniaudio refuses is `InvalidState`:** it refuses a device it has not initialized, or has let go
+  of, so before the open and after the close, and on its own account.
+  `state()` is miniaudio's own state, read from any thread, through a read-only pointer, so it stays `const`.
+- **Its callback is miniaudio's data callback.** It hands the context's render interleaved frames (a frame stride of the
+  channels, a channel stride of 1). It leaves the floating-point state as the program's (`noDisableDenormals`), so a
+  real-time render makes the samples the offline render makes (decision 14).
+- **Its timestamp and underruns come from the OS's own output clock** (decision 60):
+  - **On CoreAudio, a render notify reads the `AudioTimeStamp`** that miniaudio discards. It is
+    `AudioUnitAddRenderNotify` on miniaudio's `AudioUnit`, before each render. `mHostTime` is converted by
+    `AudioConvertHostTimeToNanos`, the clock kama's monotonic clock reads on Apple.
+  - **`kAudioDeviceProcessorOverload`'s listener counts its underrun events.**
+  - **Each callback hands its stamp to the device's `OutputClock` before it renders,** and the clock crosses to the
+    program as the latest value, a `TripleBuffer` taken by `timestamp()` and `underruns()`.
+  - **The latencies are read at the open:**
+    - heard after the stamp: the device's latency and the stream's;
+    - heard after a callback's entry: the buffer, the safety offset, the device's latency and the stream's.
+  - **Every other backend answers from its callbacks' entries,** plus its buffer, and its underruns are unknown. So does
+    a callback that no stamp came before.
+  - **After a reroute,** miniaudio's new `AudioUnit` carries no render notify. So the device answers from its
+    callbacks' entries until decision 17's device-change seams.
+- **The seam is glue only,** private to its one unit:
+  - the device layer's `MA_NO_*` defines, never in `cflags`, which would reach every unit of a consumer's build;
+  - `MA_API static`, so no miniaudio symbol reaches the link, and a program that links its own miniaudio does not
+    collide;
+  - on Apple, `MA_NO_RUNTIME_LINKING`, with CoreAudio, AudioUnit, AudioToolbox and CoreFoundation as macOS `ldflags`;
+  - on Linux, `pthread`, `m` and `dl` linked.
+- **Tested** (`tests/src/miniaudio_tests.kama`, the `miniaudio` cases, 9 of them on the native legs, each seen red
+  against a stub first but the last's, which the mutation pass holds):
+  - a make on the null device draws its four blocks from the program's memory, refused at every budget short of them
+    with nothing left out, and gives them back at the drop;
+  - it opens at the null device's 48 kHz when 44.1 kHz is asked, with the channels asked (2, and 1) and the period
+    miniaudio gave (256 asked), and is stopped;
+  - a request of 0 or 33 channels, no period, or a rate of 2,999, 768,001 or -1 Hz is `NotSupported` and leaves it
+    unopened; 32 channels, a period of 1 and the range's edges are taken;
+  - its calls answer in order:
+    - a start or stop before the open, and a second open, are `InvalidState`;
+    - a start while running and a stop while stopped are taken;
+    - a running device closed is `Closed`, and every call after it is `InvalidState`;
+    - an unopened device closed cannot be opened;
+  - its callback runs only while started, never before the start or after a stop, and again after a second start. It
+    is handed its user pointer, 2 channels, a frame stride of 2 and a channel stride of 1. A denormal made in it is not
+    flushed;
+  - the null device's timestamp is unknown until a callback runs. Then a callback entered between the start and the
+    read, heard its latency after, frames advancing in time, with one latency throughout; its underruns are unknown;
+  - a real-time `AudioContext` on it runs at 48 kHz, `Running`, its `currentTime` advancing across updates, with an
+    output latency;
+  - a running device dropped, with no stop and no close, holds four blocks while it runs, gives them all back, and runs
+    no callback after the drop;
+  - on macOS, the host clock CoreAudio stamps with, converted as it converts them, reads between two reads of kama's
+    monotonic clock, 1,000 times.
+- **The real-output leg** (decision 61): `tools/test.sh` runs each native build again with `KAMA_AUDIO_TESTS` set to
+  `real-output`. That runs only `real output`'s case, on the machine's default output, writing silence:
+  - the default output opens at a rate in the range, runs, and is heard on kama's clock ahead of the read (−10 to
+    100 ms), with a latency up to 100 ms;
+  - over half a second, its frames are heard at its rate to 1 ms;
+  - it runs 50 ms more before each stop it reads its clock after, so a read is of the newest clock;
+  - a stop of 200 ms and a start miss under 2,400 frames;
+  - it stops and is `Stopped`, its callback having run over 1,000 times with 2 channels, no denormal flushed;
+  - on CoreAudio:
+    - its median latency is the open's buffer, safety offset, device's and stream's latency, to 0.5 ms;
+    - three callbacks stalled for 6 ms each are underruns the OS counts, at least one event, and 1 to 3,000 frames;
+    - stopped, what it played, less what it missed, is every frame its callbacks were asked for;
+    - a period of 1 frame is answered as the one CoreAudio gave, more than 1;
+  - elsewhere, its underruns are unknown.
+
+  The leg says how many outputs it lists and whether it ran. The gate fails it if it skipped where it listed an output,
+  or, on macOS, where `system_profiler` reports a default output device; a machine with none skips it and says so.
+  On this Mac (the Mac mini's speakers, 48 kHz, a period of 128, under the kama session's load):
+  - a median latency of 8.73 to 8.74 ms, 0.5 to 11 µs from the open's 419 frames;
+  - frames heard 0 to 7 µs from their rate over half a second;
+  - no frame missed across a stop;
+  - the three stalls counted as 3 underruns of 876 to 888 frames, RESEARCH.md § 17's 888.
+
+### `audio::rt::OutputClock`
+
+- **A native device's output clock, folded on its callback's thread** (decision 60): which frame of its callbacks'
+  stream is heard, and when, and the frames the OS says the device missed. Public for decision 31's reasons for
+  `audio::rt`: a console's package implementing `AudioDevice` over its own OS clock folds it the same way. A plain
+  value, crossed whole to the program's side.
+- **`OutputClock.make(rate:, heardAfter:, entryLatency:)`:** the device's frames a second, at least 1; the frames from
+  the OS's moment for a callback's first frame to its being heard; and the frames from a callback's entry to its first
+  frame heard, for when the OS gives no moment. Both are held in whole nanoseconds, to the nearest.
+- **`note(frames:, entered:, stamped:, reaches:, position:)`,** `@noheap`, once a callback before it renders: its
+  frames, and its entry in nanoseconds on kama's monotonic clock. When `stamped`, the OS said its first frame reaches
+  the device at `reaches` nanoseconds, at `position` on its own count of frames.
+  - **A stamped callback's first frame is heard at `reaches` plus `heardAfter`,** its latency running from its entry to
+    then. An unstamped one's is heard at its entry plus `entryLatency`.
+  - **A jump in the OS's count past the frames it was given is frames missed.** It is read only between two stamped
+    callbacks in a row, and rounded to whole frames, a step under half a frame being none. A count that goes back is
+    never a miss, and the run goes on from it. A jump no `int64` holds (9 × 10^18 frames or more), or one that is not a
+    number, is not read.
+  - **A start after a stop begins no new run:** CoreAudio's count does not move on while a device is stopped. A stop of
+    200 ms counts no frame missed.
+- **It answers `known()`, `heardFrame()`, `heardAt()`, `latency()`, `missedFrames()` and `askedFrames()`.**
+- **Tested** (`tests/src/clock_tests.kama`, the `clock` cases, 8 of them on every leg, wasm included, each seen red
+  against a stub first):
+  - at 48 kHz, 243 frames after the stamp and 419 after the entry (§ 17's): a callback entered at 1 ms, stamped at
+    4.676 ms, is heard at 9.7385 ms, a latency of 8.7385 ms, and the next one's frame is 128;
+  - unstamped, callbacks of 441 frames are heard 8,729,167 ns after their entries, the next one's frame 441, and none
+    missed;
+  - § 17's stall, the OS's count jumping 296, 300 and 292 frames past callbacks of 128, is 296, 596 and then 888 frames
+    missed, of 128,000 asked;
+  - an exact step is no miss, and no step is read across an unstamped callback;
+  - a count going back from 1,000 to 500 is no miss, and the run goes on from 500 to a jump of 10;
+  - steps of 0.4, 0.6, 0.5 and 1.9 frames past are 0, 1, 1 and 2 missed;
+  - jumps of 10^300, infinity, not a number and 9.5 × 10^18 are not read, and one of 8.9 × 10^18 is;
+  - one frame at 44.1 kHz is 22,676 ns and two are 45,351, each to the nearest, and a rate of 0 is held as 1.
+
 ## Rate conversion
 
 **A stream converted between two fixed rates by decision 24's band-limited rung** (decisions 24 and 54): natively, the
@@ -2175,3 +2317,44 @@ first, then the whole gate. They cover:
 **The other 2 are held by review:** the manual device's frame count added with a release store and read with an acquire
 load. Relaxed, either still reads a whole count on one machine, so no case can see it. This is the same as the triple
 buffer's two orders (§ The triple buffer and the real-time context's audio side).
+
+### `MiniaudioDevice`
+
+Each of 100 mutations of step 1.5 runs native debug with its real-output leg first, then the whole gate
+(`.scratch/aud29/mutate_miniaudio.py`). They cover:
+- the clock (`src/rt/clock.kama`);
+- the device (`src/miniaudio.kama`);
+- the C seam (`csrc/kama_audio_miniaudio.c`).
+
+**88 of the 100 turn a case red,** 86 on the native debug leg and its real-output leg, and 2 by the gate's guard alone (a
+listing that answers no output, in kama and in the seam). The first run, of 108, caught 89, and changed the code and the
+cases:
+- the clock's restart at a start went, with the seam's mark and the note's flag. CoreAudio's count does not move on
+  while the device is stopped, so no case could tell a restart from none;
+- the seam's own state checks on a start and a stop went, since miniaudio refuses a device it has not initialized, or
+  has let go of;
+- two cases were sharpened. The make draws exactly four blocks, since the clock's crossing alone draws two. The
+  real-output leg runs 50 ms before its stop, so an `underruns()` that takes no newer clock is seen.
+
+**The other 12 are equivalent on this machine, or held by review:**
+- **Equivalent on CoreAudio, here:**
+  - a render notify after the render as well as before: the next render's PreRender overwrites it before the data
+    callback reads it;
+  - the sample time's validity alone checked: CoreAudio marks both valid;
+  - counting with the render notify alone: here both it and the overload listener install;
+  - a stamp kept past its callback: CoreAudio's interleaved output is one callback a render.
+- **Equivalent on this machine:**
+  - the null device among the platform's: it comes last, after an output this machine has;
+  - fixed-size callbacks: the period miniaudio gives is the 128 the context asks;
+  - denormals flushed: miniaudio's switch does nothing on ARM64. The `miniaudio` callback case catches it on x64.
+- **Held by review:**
+  - the seam's refusal of an open, the device's rate checked after it, and a make with no backend: no machine with an
+    output, and no null device, reaches them;
+  - the stopgap's latency, one period rather than the period times the periods: the null device's figure is
+    unobservable, and it is unmeasured off CoreAudio until AUD-40;
+  - the state's own close before its fields drop: the seam's block closes the device too. Fields drop in reverse
+    declaration order, and the seam's block was declared first, so the first runs had the clock's crossing go before the
+    device closed, with only the state's close in front of it. No case could see that use after free without a
+    sanitizer, since none dropped a running device. So the seam's block moved last, to go first and close the device by
+    the order alone, and a case drops a running device. Removing both closes hangs the run, in the cases that drop an
+    opened device.

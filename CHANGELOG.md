@@ -5,6 +5,18 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- `MiniaudioDevice` and `MiniaudioDeviceOptions`, the package's device natively (decisions 17 and 53): miniaudio
+  0.11.26's device layer, vendored pristine in `third_party/miniaudio/` and compiled through the package's one C seam,
+  its symbols kept out of the link. It plays at the device's own rate on the platform's own backends, or miniaudio's
+  null device when asked, from the program's memory. On CoreAudio its `timestamp()` and `underruns()` come from the OS's
+  own output clock (decision 60): the `AudioTimeStamp`, read by a render notify, and the overload listener. Every other
+  backend answers from its callbacks' entries, with its underruns unknown. Not on the web (2026-12-04).
+- `audio::rt::OutputClock`, a native device's output clock folded on its callback's thread: which frame is heard and
+  when, and the frames the OS skipped (2026-12-04).
+- `AudioDevice.timestamp()` and `underruns()`, `DeviceTimestamp` and `DeviceUnderruns` (decisions 58 and 59), and the
+  real-time context's `getOutputTimestamp()`, `outputLatency()`, `baseLatency()`, `playbackStats()` and
+  `resetLatency()`, Web Audio's. `ManualDevice` is told when a frame is heard and what it missed (2026-12-04).
+
 - `AudioContext.state()`, `suspend()`, `resume()` and `close()` (decision 57): the calls stop, start and close the device
   at once, and `state()`, `AudioContextState`'s `Running`, `Suspended` or `Closed`, is what the device last reported at
   an `update()`, read through `AudioDevice`'s new `state()` member (2026-12-04).

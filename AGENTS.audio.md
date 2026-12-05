@@ -329,8 +329,78 @@ This repository's documents, each to one purpose:
       caught, all on the native debug leg, and the other 2 (the frame count's release store and acquire load) held by
       review. The list sharpened the cases before the run and removed two redundant parts: the timestamp read at the
       make, and `resetLatency()`'s reset of the least and the most.
+  - on 2026-12-04, **step 1.5, `MiniaudioDevice`** (decisions 17, 53, 60 and 61; SPEC.md § `audio::MiniaudioDevice`
+    and § `audio::rt::OutputClock`):
+    - miniaudio 0.11.26 vendored pristine by `tools/vendor-miniaudio.sh`, and the package's C seam,
+      `csrc/kama_audio_miniaudio.c`, its only C source, gated `!ARCH_WASM32`;
+    - `audio::MiniaudioDevice` and `MiniaudioDeviceOptions` (`src/miniaudio.kama`, the file gated `!ARCH_WASM32`), on
+      the platform's own backends or the null device when asked, from the program's memory;
+    - the OS's own output clock on CoreAudio (decision 60): a render notify reads the `AudioTimeStamp`, and the
+      overload listener counts the events. `audio::rt::OutputClock` (`src/rt/clock.kama`) folds each callback's stamp
+      into the frame heard, when, and the frames missed, and crosses to `update()` by a `TripleBuffer`;
+    - 8 `clock` cases on every leg and 9 `miniaudio` cases on the native legs, each seen red against a stub first but
+      the running device's drop, which the mutation pass holds;
+    - the gate's real-output leg (decision 61), on the default output, writing silence, guarded by the program's listing
+      and, on macOS, `system_profiler`. On this Mac it measured:
+      - a median latency of 8.73 ms, 0.5 to 11 µs from the open's 419 frames;
+      - frames heard 0 to 7 µs from their rate over half a second;
+      - three callbacks stalled for 6 ms counted as 3 underruns of 876 to 888 frames, RESEARCH.md § 17's 888;
+    - proved by mutation (SPEC.md § Proved by mutation, `MiniaudioDevice`): 88 of 100 caught, 86 on the native debug
+      leg with its real-output run and 2 by the gate's guard alone. The other 12 are equivalent here (four on CoreAudio,
+      three on this machine) or held by review (five). The first run, 89 of 108, removed the clock's restart and the
+      seam's state checks on a start and a stop, and sharpened two cases. Reading it found that fields drop in reverse
+      declaration order, so the seam's block moved last, to close the device first by the order alone, and a case drops
+      a running device.
 
-  415 cases, green on every leg: native debug and release, wasm debug and release, and 3 goldens matched on each.
+  432 cases natively and 423 on wasm, debug and release, 3 goldens matched on each leg, and the real-output leg run
+  debug and release.
+- **Settled while building `MiniaudioDevice`, reported to the owner to object to** (within decisions 14, 17, 36, 53,
+  54, 60 and 61):
+  - **the vendoring:**
+    - 0.11.26 from the tag's GitHub archive, its hash pinned in `tools/vendor-miniaudio.sh`;
+    - `miniaudio.h`, `miniaudio.c` and the `LICENSE` copied pristine;
+    - `csources` lists the glue alone, which sets the device layer's defines and includes miniaudio's implementation,
+      so the defines never reach a consumer's other units, as `cflags` would.
+  - **`MA_API static`:** no miniaudio symbol reaches the link, so a program that links its own miniaudio does not
+    collide. FFD and the mallow man each link one.
+  - **the null device is a public option, `MiniaudioDeviceOptions.nullOutput`,** documented as a smoke test's. A program
+    could ask for it too, as a headless server might. The platform's list never holds it, so a machine with no output
+    refuses the make.
+  - **its memory:** four blocks from the program's: the seam's (miniaudio's context and device), the clock's three
+    copies (two blocks, their headers and their rows), and the state. miniaudio's own small allocations inside its open go to the C heap: its converter, and its
+    device list. miniaudio also makes them on CoreAudio's thread when it follows a new default device, where the
+    program's memory may not be called.
+  - **the open plays at the device's own rate, whatever is asked** (decision 54), after checking the asked rate is in
+    Web Audio's range. Its settings:
+    - the period asked, as a hint (`noFixedSizedCallback`), capped at 1,048,576 frames for miniaudio's `uint32`;
+    - the low-latency profile;
+    - `noDisableDenormals`, so a real-time render makes the offline render's samples (decision 14). miniaudio flushes
+      denormals on x64 by default, and does nothing on ARM64. What denormals cost the DSP is measured with decision
+      14's waiting row.
+  - **the clock is `audio::rt::OutputClock`, public in `audio::rt`,** for a console's package to fold its own OS clock
+    the same way. It reads in a fixed way:
+    - the OS's count is read only between two stamped callbacks in a row;
+    - a step under half a frame is no miss;
+    - a count going back is no miss;
+    - a jump no `int64` holds is not read.
+
+    The events are the overload listener's atomic count, read at `underruns()`. The frames missed come from the clock.
+    **It has no restart at a start:** CoreAudio's count does not move on while the device is stopped. A stop of 200 ms
+    counts no frame missed, and the first mutation pass could not tell a restart from none, so it was removed. AUD-40
+    adds one, test-first, if another OS's clock needs it.
+  - **(A), the stopgap elsewhere, is the callback's entry plus miniaudio's buffer** (its period times its periods), read
+    at the open. Off CoreAudio it is unmeasured until AUD-40 builds each OS's seam.
+  - **after a reroute, the device answers from its callbacks' entries.** miniaudio disposes its `AudioUnit` and makes a
+    new one, and the render notify goes with the old one. Its latencies stay the open's, and its overload listener stays
+    on the old device. This holds until decision 17's device-change seams, where re-installing both is the first part.
+  - **a start or a stop miniaudio refuses is `InvalidState`.** It refuses a device it has not initialized, or has let go
+    of. Neither the seam nor kama checks the state a second time.
+  - **the files are gated whole** (`file @compileFor(!ARCH_WASM32);`), the device's and its tests', since an import of
+    a gated name is refused on wasm. A web twin, `tests/src/miniaudio_web.kama`, gives `main` the same two entries.
+  - **the real-output leg** runs only its case under `KAMA_AUDIO_TESTS=real-output`. Its three stalls glitch silence,
+    which no one hears.
+  - **unchecked here:** the seam's compile on Windows (WASAPI) and Linux, and its link libraries there. The Windows box
+    runs the package's gate on it first.
 - **Settled while building output timestamps and the underrun count, reported to the owner to object to** (within
   decisions 15, 58 and 59):
   - **the device's frame is mapped at the make, and nothing new crosses in the snapshot.** From the feed's placement
@@ -961,12 +1031,17 @@ This repository's documents, each to one purpose:
     0. **The start:**
        - pull kyoten;
        - fast-forward `../kama-window`, `../kama-gpu`, `../kama-graphics` and `../kama-image`, which kyoten's workspace
-         names since its engine draws through `@kama/graphics`. Clone any that is missing: `../kama-image` was, on
-         2026-12-04;
-       - run both gates on the pin;
-       - read kama's log on origin's `dev` since `cf196e01` (0.9.1062, still its tip at the end of 2026-12-04; the pin,
-         `2f590b38`, is 0.9.1051). At the end of that day kyoten and the four member packages were even with their
-         origins, and no worktree was left.
+         names. Clone any that is missing;
+       - run both gates on the pin, the package's with its real-output leg, which writes silence to the default output
+         (decision 61);
+       - read kama's log on origin's `dev` since `06d939bb` (0.9.1063 and the filing of KR-467 to KR-470, still its tip at
+         the end of 2026-12-04; the pin, `2f590b38`, is 0.9.1051).
+
+       **At the third session of 2026-12-04, the range through `06d939bb` was read, and the pin stays.** 0.9.1063 makes a
+       long operator chain check in linear time again. `06d939bb` files this package's KAUD-12 to KAUD-15 as KR-468,
+       KR-469, KR-467 and KR-470, claimed by the Mac, all open (KAMA_GAPS.md). kyoten's gate was green on the pin at
+       `c5f014e` (the engine's 1130 on every leg, the tool's 350, `kyoten check`, fps and vr), in 22 minutes under the
+       kama session's load.
 
        **At the second session of 2026-12-04, the range from 0.9.1057 to 0.9.1062 was read, and the pin stays:**
        - 0.9.1057 closes KR-460. A store into a place that owns drops what it held, so a bump would let the package
@@ -1002,105 +1077,26 @@ This repository's documents, each to one purpose:
           (polled from the device), asked at the start (§ Built above, SPEC.md § The output timestamp and the playback
           statistics). The device says when its frames are heard, and the context maps them at the make. Nothing new
           crosses in the snapshot;
-       5. **`MiniaudioDevice`** (decision 17), vendored through the C seam: the next step.
-          **Laid out from the code and measured at the end of 2026-12-04, for the session that builds it:**
-          - **What miniaudio gives, and what it does not** (0.11.25, read; 0.11.26, 2026-10-31, the latest, the same
-            here):
-            - one data callback of interleaved frames, `(ma_device*, void* out, const void* in, ma_uint32 frames)`. The
-              glue's C calls the package's `DeviceRender` from it with a frame stride of the channels and a channel
-              stride of 1;
-            - its state, an atomic `ma_device_get_state(const ma_device*)` answers from any thread, and a notification
-              callback: `started`, `stopped`, `rerouted`, `interruption_began` and `_ended`, `unlocked`. So `state()`
-              stays `const`: an `unsafe const fn` calling an extern over a read-only pointer implements the contract's
-              `const fn` (checked on the pin). A stop nobody asked for then shows as decision 57 says;
-            - **no output time and no latency:** it discards CoreAudio's `AudioTimeStamp` (`(void)pTimeStamp` in
-              `ma_on_output__coreaudio`) and reads none of CoreAudio's latency properties;
-            - **no underrun count;**
-            - **no PipeWire backend:** a PipeWire system is reached through its PulseAudio or ALSA backend, so the note
-              here before, PipeWire's `pw_time`, was wrong for miniaudio.
-          - **Measured** (RESEARCH.md § 17, `.scratch/aud29-clock/`), on this Mac's CoreAudio at 128 frames:
-            - **the callback's entry, against one line,** was 3.0 to 3.9 µs off at the median, but 195 to 541 µs at
-              the worst;
-            - **CoreAudio's own `AudioTimeStamp`,** read by a render notify on miniaudio's `AudioUnit` with no change
-              to miniaudio, was 0.3 to 0.9 µs off at the median and 1.2 to 2.8 µs at the worst. Its `mHostTime` is the
-              clock kama reads on Apple, so it converts by the timebase alone, and leads the callback's entry by the
-              buffer and the safety offset (176 frames);
-            - **under a 6 ms stall,** CoreAudio's overload listener fired 3 times, and its sample time jumped at the
-              same callbacks by 296, 300 and 292 frames. So its clock counts an underrun's frames. The callback's
-              entry counts nothing: its frames fall behind the device by what was missed, a step that smoothing cannot
-              tell from jitter.
-          - **Its first question for the owner: where `timestamp()` and `underruns()` come from:**
-            - **(A) the callback's entry, on every backend:** the glue reads kama's clock as the callback starts, and
-              adds the latency the OS reports. That latency is read at the open through a small seam per OS, since
-              miniaudio reads none: 419 frames here, the device's 60, the safety offset's 48, the stream's 183 and the
-              buffer's 128. Its timing is as measured above, with no underruns known natively;
-            - **(B) the OS's own output clock, through decision 17's small seams, with (A) only where a backend has
-              none:**
-              - CoreAudio's `AudioTimeStamp`, from a render notify on `ma_device.coreaudio.audioUnitPlayback`: heard
-                at `mHostTime` plus the device's and the stream's latency. Its sample time's jumps count the frames
-                missed, and the overload listener counts the events;
-              - WASAPI's `IAudioClock::GetPosition`, through `GetService` on `pAudioClientPlayback`: a position at a
-                performance-counter time, the clock kama reads on Windows. Its position passing what was written
-                counts the misses;
-              - on Linux, PulseAudio's `pa_stream_get_timing_info` and its underflow callback, or ALSA's
-                `snd_pcm_status`.
-
-              This is how Chrome's page measured 1.4 µs where Firefox's measured 1.4 ms (§ 7.2). The Windows and
-              Linux seams are read from their documentation only, and are measured on those machines.
-
-            The production answer is (B). (A) is the stopgap, and the fallback (B) keeps.
-          - **Likely its second: whether the gate opens the Mac's real output.** The null device (§ 7.3, bursts every
-            15 ms on a normal thread) smoke-tests the seam, but never reaches a CoreAudio call. The offer:
-            - a short silent leg on the default output, which takes no focus, with a guard that fails the run if it is
-              skipped where an output exists;
-            - or the null device alone, the CoreAudio calls checked by § 17's probe at each bump.
-          - **To settle while building, and report for the owner to object to:**
-            - **the vendoring** (AGENTS.package.md § Vendoring a C library): 0.11.26 through
-              `tools/vendor-miniaudio.sh`, its version, hash and URL, pristine in `third_party/miniaudio/`, with
-              `csources` regenerated;
-            - **the device-layer `#define`s in the one glue file,** never in `cflags`, which reach every unit of a
-              consumer's build. On Apple, `MA_NO_RUNTIME_LINKING`, with the frameworks as gated `ldflags`, one entry
-              each (`-Wl,-framework,CoreAudio`);
-            - **every C source gated `!ARCH_WASM32`,** so nothing reaches the web build;
-            - **the null device only when asked:** given no list, miniaudio falls back to its null backend, which plays
-              to nothing, and FFD's glue (`audio/src/ffd_audio_native.c`, the one thing worth taking from it) compiles
-              it out for that reason. The package keeps it for the gate, but a make lists the platform's own backends,
-              so a machine with no output refuses the open (`NotSupported`) instead of playing to nothing;
-            - **its memory:** an `ma_context` (688 bytes here) and an `ma_device` (3,944), which miniaudio points into,
-              so they never move. They are drawn from the program's memory at the make (decision 36), behind a counted
-              handle as `ManualDevice`'s state is. Their sizes and alignments differ by platform, so the glue answers
-              them and kama never spells them;
-            - **the open:**
-              - at the device's own rate (`sampleRate = 0`), so miniaudio's converter never runs and the package's
-                does (decision 54);
-              - `ma_format_f32`;
-              - `noFixedSizedCallback`, since the feed serves any count and § 17 found one render, one callback, of
-                the same frames;
-            - **the pair's crossing,** from the device's thread to `update()`: the latest value, as decision 55's
-              triple buffer crosses one.
-          - **Later, with decision 17's device-change seams:** on a reroute, miniaudio follows the new default device
-            on CoreAudio and WASAPI, and converts with its own resampler if that device's rate differs. Whether the
-            device reopens there is asked then.
-          - **Its cases, each seen red against a stub first:**
-            - the seam's arithmetic as a function from recorded stamps to `DeviceTimestamp` and `DeviceUnderruns`,
-              with § 17's stall (3 events, 888 frames);
-            - the null device: open at its rate, start, its callbacks reaching the feed, stop, the state after each,
-              close and every call after it, and refused requests;
-            - an `AudioContext` over it whose `currentTime` advances across `update()`s;
-            - the real output, if the owner says so.
+       5. ~~`MiniaudioDevice`~~: built on 2026-12-04, after decisions 60 (the OS's own output clock) and 61 (the gate's
+          silent real-output leg), asked at the start (§ Built above, SPEC.md § `audio::MiniaudioDevice` and
+          § `audio::rt::OutputClock`). The Windows and Linux clock seams are AUD-40, and following a new default device is
+          decision 17's device-change seams.
 
        Decisions 53 and 54 were asked at the end of 2026-12-03, once decisions 11 and 15 to 17, RESEARCH.md § 7.3 and
        § 9.4, and `area4/rt/` had been read; the rest of its questions come as each part comes up.
-    2. Then the web's two routes and the unlock (AUD-7, AUD-10), WAV through dr_wav (AUD-21), and AUD-29's *Done* in
-       ROADMAP_DETAIL.md: `examples/loop` natively and in both pinned browsers, its wasm and render cost measured, and
-       its FEATURES.md rows `built`.
+    2. **The next step: the web's two routes and the unlock** (AUD-7, AUD-10): the Wasm Audio Worklet's device, which
+       answers `timestamp()` and `underruns()` from the page's `getOutputTimestamp()` and `playbackStats` (decision 59),
+       and its two routes (decision 12). Then WAV through dr_wav (AUD-21), and AUD-29's *Done* in ROADMAP_DETAIL.md:
+       `examples/loop` natively and in both pinned browsers, its wasm and render cost measured, and its FEATURES.md rows
+       `built`. Read decisions 7, 12, 13 and 16, RESEARCH.md § 7.1 and § 7.2, and the probes `aud-probe-context`,
+       `aud-probe-routes` and `area4/rt`'s web half first; the step's questions come as each part comes up.
     AUD-1's last forms (an output, an input or a parameter named) come with the first node or connection that needs
     them (decision 52).
   - **A mutation pass takes about 45 s a mutation** through the whole gate on a quiet machine, so a batch of 100 is over
     an hour: run it in the background from a worktree, as `.scratch/aud29/mutate_curve.py` does.
-- **Read first:** § Decided (4, 6, 9, 11, 15 to 17, 24 and 32 to 61 above all), RESEARCH.md § 17 (a native device's
-  output clock) and § 7.3 (miniaudio's device layer from kama), AGENTS.package.md § Vendoring a C library and § The C
-  seam, SPEC.md § The real-time context (with § The output timestamp and the playback statistics), § The device, § Rate
+- **Read first:** § Decided (4, 6, 7, 9, 11, 12, 15 to 17, 24 and 32 to 61 above all), RESEARCH.md § 7.1 and § 7.2 (the
+  web's routes and its output timestamp), § 17 (a native device's output clock) and § 7.3 (miniaudio's device layer
+  from kama), SPEC.md § `audio::MiniaudioDevice` and § `audio::rt::OutputClock`, § The real-time context (with § The output timestamp and the playback statistics), § The device, § Rate
   conversion and § The latest value, then § Contexts and nodes, § The commands, § The audio side and the way back,
   § Connections, § The offline render, § The destination and the render's order, § The render and the first source and
   § Parameters, ROADMAP_DETAIL.md § AUD-29, RESEARCH.md § 11 (the engines' render memory and the layouts timed), § 12 (Web
@@ -1128,7 +1124,7 @@ This repository's documents, each to one purpose:
     `.scratch/kama-pin-0.9.1045`, beside 0.9.1033, 0.9.1027, 0.9.1026, 0.9.981, 0.9.978, 0.9.966 and P5 to P9's
     0.9.945.
   - This package's gate is green on it with no change: 366 cases on every leg and its 3 goldens matched on each
-    (2026-12-03). The open gaps reproduce there, each repro run (KAMA_GAPS.md). kyoten's `tools/test.sh` is green on it
+    (2026-12-03), and at step 1.5 432 natively, 423 on wasm and the real-output leg (2026-12-04). The open gaps reproduce there, each repro run (KAMA_GAPS.md). kyoten's `tools/test.sh` is green on it
     on the Mac (2026-12-03, and again on 2026-12-04 at kyoten `3f1b442`):
     - the engine's 1130 cases natively and on wasm, each debug and release;
     - the frame guard;

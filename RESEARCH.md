@@ -1886,3 +1886,118 @@ frame is heard:
 
 So the libraries whose work is to say when a frame is heard read the OS's clock, and among the game engines only Godot
 maps its clock to a moment at all, by (A). Decision 60 took (B).
+
+## 18. The web's device: what a page gives, and to which thread (AUD-29, step 2)
+
+Measured on 2026-12-05 on the Mac (Apple M4, macOS 26.7.3) on the pin, kama 0.9.1056, with emsdk 7.0.0 and the pinned
+Firefox 160 and Chrome for Testing 157, headless.
+- **The runs.** Each ran under `kama run --target WASM --headless`. Its server isolates a build whose memory is shared,
+  and a headless run lets sound start with no gesture.
+- **The probe.** `.scratch/aud2-web/` (`run.sh`; its rows in `results/`) runs one Wasm Audio Worklet node writing
+  silence. Once a tick, for 240 ticks at up to 60 Hz, the program's thread reads the page's `getOutputTimestamp()`,
+  `outputLatency`, `baseLatency` and `playbackStats`, and kama's clock.
+- **Two builds, each debug and release.** In one, `main` runs on the page (no pthreads). In `spawn/`, the program
+  spawns, so it is built threaded and `main` runs in a worker (`PROXY_TO_PTHREAD`). Debug and release answered alike.
+
+**The gate can run a web device.** Each browser ran both builds, debug and release:
+- the page was cross-origin isolated;
+- the context ran with no gesture;
+- the worklet was called 375 times a second for 128 frames at 48 kHz;
+- `kama run` returned the program's exit status.
+
+**The whole tests program cannot run on a page as it stands.** In Firefox it printed its first case and hung until the
+probe's 400 s bound. `tests/csrc/thr.c`'s `thr_join` spins on the page's thread for a Wasm Worker, and a browser starts
+the worker only once that thread is idle. Under node the worker starts on its own.
+
+**The worklet has no clock of kama's.**
+- Neither browser's `AudioWorkletGlobalScope` has `performance.now()`
+  ([WebAudio/web-audio-api#2527](https://github.com/WebAudio/web-audio-api/issues/2527)).
+- So emscripten's `emscripten_get_now` there is `Date.now` (its `src/lib/libcore.js`), a wall clock in whole
+  milliseconds. Its last reading was 0.7 to 5.1 ms behind kama's clock in the worker build, of which up to 2.7 ms is
+  the reading's own age.
+- The worklet's `currentFrame` is read from the process callback through `EM_ASM`. It was 0 at the first callback in
+  every run.
+
+**kama's clock on the program's thread, against the page's** (in milliseconds; the median, and the extremes where they
+matter):
+
+| `main` runs | kama's `monotonicNow` is | the page's `performance.now()` less it | its `timeOrigin + performance.now()` less it | the page's `emscripten_get_now()` less it |
+|---|---|---|---|---|
+| on the page (no pthreads) | `performance.now()` | 0 (−0.06 to 0.13) | the `timeOrigin`, about 1.8 × 10¹² | 0 to 0.01 (to 0.2) |
+| in a worker (pthreads) | `timeOrigin + performance.now()` | minus the `timeOrigin` | 0.01 to 0.02 (−0.43 to 0.89) | 0.01 to 0.03 (−0.43 to 0.89) |
+
+So emscripten's `emscripten_get_now` is one clock on the page and in its workers. With `AUDIO_WORKLET` it checks for
+`performance.now()` when the program starts, and with pthreads it adds the `timeOrigin`. The page's own
+`emscripten_get_now()`, read with the timestamp, puts its `performanceTime` on kama's clock in either build:
+`(getNow − (performance.now() − performanceTime)) × 10⁶` nanoseconds. The extremes in the worker's row come from the
+proxied call's own spread.
+
+**The page's timestamp:**
+
+| | Firefox 160 | Chrome 157 |
+|---|---|---|
+| `outputLatency` | 11.375 ms, constant | 16 ms, constant |
+| `baseLatency` | 0 | 5.33 ms |
+| the timestamp's age (`performance.now()` less `performanceTime`) | 11.375 ms at every read | 0.02 to 5.4 ms, 2.6 to 3.1 at the median |
+| the worklet's latest `currentFrame` less `contextTime` × rate | 418 frames (8.7 ms) at the median, 930 at the worst | 930 frames (19.4 ms) at the median, 1,187 at the worst |
+| `playbackStats` | none | `underrunEvents` 0, `totalDuration` 3.99 s, `averageLatency` 18.0 ms |
+
+Firefox's `performanceTime` is the read's own moment less its output latency, as § 17's table has it (`performance.now()`
+less a latency cached once). Chrome's moves with each quantum.
+
+**What a read costs the program's thread.** One read takes `getOutputTimestamp()`, three latencies, `playbackStats` and
+the state, and writes them to wasm memory:
+- **on the page:** 0 to 20 µs at the median, 130 to 415 µs at the worst;
+- **from a worker,** through emscripten's synchronous proxy (`__proxy: 'sync'`): 60 to 80 µs at the median, 425 µs to
+  1.8 ms at the worst, on an idle page.
+
+A proxied call waits for the page's thread, so a long task there holds the worker's `update()` for as long as it runs.
+The probe put no load on the page.
+
+### 18.1 What the peers do (read on 2026-12-05)
+
+The owner asked "what do others do?" of both questions the step raised. Each answer below was read from the projects'
+own sources, and line numbers drift.
+
+**Where a worker's game loop learns the output's timing.** An `AudioContext` lives only on the page's thread. Exposing
+one in workers is [WebAudio/web-audio-api#2423](https://github.com/WebAudio/web-audio-api/issues/2423), still open: an
+editor planned to take it up in 2026-07, and an outline was posted on 2026-10-27.
+
+| system | where the context is | how its timing reaches the logic's thread | how often |
+|---|---|---|---|
+| Godot 4's web build (`platform/web/js/libs/library_godot_audio.js`) | the page's thread | the page reads `baseLatency` and `outputLatency` on a `setInterval` and calls into wasm, which stores them; control calls and a sample's position on demand are `__proxy: 'sync'` | every 1 s |
+| cpal (`src/host/audioworklet.rs`), Bevy's through rodio | the page's thread | "outputLatency … is only readable on the main thread, so poll it here and publish it to the worklet via the shared atomic"; the worklet stores its own `currentTime` in an `AtomicU64`; setup through `emscripten_proxy_sync` | latency every 500 ms, the time every quantum |
+| emscripten's OpenAL (`src/lib/libopenal.js`) | the page's thread | 93 functions `__proxy: 'sync'`, among them `alGetSourcef`'s `AL_SEC_OFFSET` from `currentTime` | every call |
+| SDL 3 (`SDL_emscriptenaudio.c`) | the page's thread | `MAIN_THREAD_EM_ASM` for setup and the rate; it reads no timing | once |
+| emscripten's Web Audio (`src/lib/libwebaudio.js`) | the thread that made it | no timing getter and no proxying; its docs offer `AudioParam`s, lock-free atomics and posted functions | none |
+| Construct 3's worker mode | the page side | async `postMessage`, in its lead developer's words "a very complicated (and, as it turned out, bug-prone) postMessage co-ordination system … posting messages adds to latency" (#2423) | not public |
+| Unity 6's web build | the browser, "a custom back end … based on the Web Audio API" | not verified: its `Audio.js` is not public | not verified |
+
+So the page's thread owns the context, and a value the logic's thread reads per frame is written into shared memory by
+the page (Godot, cpal) or by the worklet (cpal's time). Synchronous proxying is used for setup, control and occasional
+on-demand reads, and no peer was found reading timing through it every frame. The pattern its own author calls bug-prone
+is Construct's message bridge.
+
+Two of the peers' findings bear on the device:
+- **`performance.now()` in the worklet** ([#2413](https://github.com/WebAudio/web-audio-api/issues/2413), closed on
+  2026-11-04) ships in Firefox 163 without `timeOrigin`. Emscripten's worklet clock then returns NaN in a pthreads build
+  ([#2715](https://github.com/WebAudio/web-audio-api/issues/2715), open). The pinned Firefox 160 predates it, so the
+  device's audio-thread code must not read kama's clock, and it never needs to.
+- **`playbackStats` updates "only once per second"** (the spec's text), so a read once a frame loses nothing.
+
+**How real-time Web Audio is tested.**
+
+| project | in a browser | its runner, and how sound may start | offline or real time |
+|---|---|---|---|
+| emscripten (`test/test_browser.py`, `test_audio_worklet*`) | small dedicated programs, one a page | `btest_exit`, the status an HTTP hit; Chrome `--autoplay-policy=no-user-gesture-required`, Firefox `media.autoplay.default` 0. Its Firefox job marks the machine soundless, so they only compile: "Audio tests are flaky under firefox headless in CI" (#24205, open) | the page's thread never blocks: it polls with `emscripten_set_timeout_loop`, then `emscripten_force_exit(0)`. Its Wasm Worker tests run under node |
+| WPT `webaudio/` | one page a test file | `wpt run`, headed under xvfb, a dummy pulseaudio sink, the same autoplay switches | of 315 files, by a grep: 59 % `OfflineAudioContext` only, 24 % `AudioContext` only, 4 % both |
+| Tone.js | the whole suite (145 files) | `@web/test-runner`, headless Chrome, `retries: 2` | 70 of 145 files render offline |
+| standardized-audio-context | split by kind: unit on Firefox, integration on Chrome and on node, memory on Chromium | vitest in browser mode, `--mute-audio`, a button clicked to resume | each `AudioWorkletNode` case against both contexts; skipped under node |
+| web-audio-api-rs, node-web-audio-api | none | `cargo test`, the "none" sink: "Our CI runner has no sound card enabled" | — |
+| cpal, Godot | the web build is never run | built only | — |
+
+So a narrow real-time leg is the norm: each case that needs a running context in a program or page of its own, never
+blocking the page's thread, and everything else where it is cheap and deterministic. Tone.js runs everything in a
+browser because a JS library has no other runtime, the position `@kama/gpu` is in. No peer moves its suite into a
+worker to get it onto a page, and none guards against a skipped case: emscripten's audio tests quietly become
+compile-only on a machine with no sound.

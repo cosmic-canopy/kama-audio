@@ -28,7 +28,7 @@ It is the audio half of kyoten's rule that each engine module is built on a gene
 command protocol's timing (32 and 33), its slots (34 and 35), the program's memory (36), the offline render (37),
 where a node's samples live (38), the first source (39), `AudioParam`'s timeline (40 to 43), a buffer's samples
 (44 and 45), the buffer player's reader and the loop seam's test (46 and 47), how a buffer is written (48), the loop's
-edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53), its rate (54), how its snapshot crosses (55), how it holds its device (56), how its state is learned (57), its output timestamp's form (58), how a device's timestamp and underruns are learned (59), where a native device learns them (60), the gate's real output (61) and AUD-30's two parts (62),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
+edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53), its rate (54), how its snapshot crosses (55), how it holds its device (56), how its state is learned (57), its output timestamp's form (58), how a device's timestamp and underruns are learned (59), where a native device learns them (60), the gate's real output (61), AUD-30's two parts (62), what the web's page publishes (63) and the gate's browser leg (64),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
 This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
@@ -1034,8 +1034,17 @@ This repository's documents, each to one purpose:
          names. Clone any that is missing;
        - run both gates on the pin, the package's with its real-output leg, which writes silence to the default output
          (decision 61);
-       - read kama's log on origin's `dev` since `06d939bb` (0.9.1063 and the filing of KR-467 to KR-470, still its tip at
-         the end of 2026-12-04; the pin, `349fde25`, is 0.9.1056).
+       - read kama's log on origin's `dev` since `4c2fd7cb` (the pin, `349fde25`, is 0.9.1056).
+
+       **At the session of 2026-12-05, every repository was even with its origin, the range through `4c2fd7cb` was
+       read, and the pin stays.**
+       - The range brings 0.9.1064 to 0.9.1068: the MSVC ABI's target (KR-462, closed), an installer that counts only
+         the compiler kama runs (KR-471), and KR-472 and KR-473 claimed by the Windows box. None of it closes KAUD-2,
+         KAUD-5, KAUD-12 to KAUD-15 or KR-327.
+       - This package's gate is green on the pin: 432 cases natively and 423 on wasm, debug and release, 3 goldens
+         matched on each leg, and the real-output leg run debug and release.
+       - kyoten's `tools/test.sh` is green on it at `c15e7bc`, in 29 minutes: the engine's 1151 cases on every leg, the
+         frame guard, the tool's 397, `kyoten check`, fps, and vr checked.
 
        **At the third session of 2026-12-04, the range through `06d939bb` was read, and the pin stays.** 0.9.1063 makes a
        long operator chain check in linear time again. `06d939bb` files this package's KAUD-12 to KAUD-15 as KR-468,
@@ -1084,18 +1093,68 @@ This repository's documents, each to one purpose:
 
        Decisions 53 and 54 were asked at the end of 2026-12-03, once decisions 11 and 15 to 17, RESEARCH.md § 7.3 and
        § 9.4, and `area4/rt/` had been read; the rest of its questions come as each part comes up.
-    2. **The next step: the web's two routes and the unlock** (AUD-7, AUD-10): the Wasm Audio Worklet's device, which
-       answers `timestamp()` and `underruns()` from the page's `getOutputTimestamp()` and `playbackStats` (decision 59),
-       and its two routes (decision 12). Then WAV through dr_wav (AUD-21), and AUD-29's *Done* in ROADMAP_DETAIL.md:
-       `examples/loop` natively and in both pinned browsers, its wasm and render cost measured, and its FEATURES.md rows
-       `built`. Read decisions 7, 12, 13 and 16, RESEARCH.md § 7.1 and § 7.2, and the probes `aud-probe-context`,
-       `aud-probe-routes` and `area4/rt`'s web half first; the step's questions come as each part comes up.
+    2. **The next step: the web's two routes and the unlock** (AUD-7, AUD-10), after decisions 63 (the page publishes
+       what only it can read) and 64 (the gate's browser leg runs the web device's cases), asked on 2026-12-05 on
+       RESEARCH.md § 18's measurements and § 18.1's peers. In order, each test-first:
+       1. **`audio::WebAudioDevice` on the shared route, with `main` on the page** (`src/webaudio.kama`, gated
+          `ARCH_WASM32`; its seam `csrc/kama_audio_web.c`, gated the same way, and `js/kama_audio_web.js`):
+          - **`open`** makes the `AudioContext` with the rate asked (0 for the page's own), the latency hint and a
+            `renderSizeHint` for the period asked (decision 15). It starts the worklet's thread on a stack drawn from
+            the program's memory (decision 36). Then it makes the processor and an `AudioWorkletNode` of the channels
+            asked, connected to the destination, and suspends the context, so the device is `Stopped`. It answers the
+            context's rate, the channels, and its quantum (`renderQuantumSize` where Chrome gives one, else 128).
+            The thread, the processor and the node come asynchronously: callbacks begin once they are up;
+          - **`start` and `stop`** resume and suspend the context; `close` closes it;
+          - **`state()`** is the context's: `running` is `Running`, `suspended` and `interrupted` are `Stopped`, and
+            `closed` is `Closed`;
+          - **the callback** is handed the worklet's planar output: a frame stride of 1, and a channel stride of the
+            frames (decision 53);
+          - **`timestamp()`** is read on the page at the call (decision 63):
+            - its frame is `contextTime` times the rate, less the worklet's `currentFrame` at its first callback;
+            - its nanoseconds are `performanceTime` put on kama's clock (RESEARCH.md § 18);
+            - its latency is `outputLatency`;
+          - **`underruns()`** come from `playbackStats` where the page has them (Chrome), and are unknown where it does
+            not (Firefox);
+          - **the gate's browser leg** (decision 64) runs `-- web-device` in each browser `tools/browsers.mjs` names
+            (copied from kyoten's), debug and release. Its cases run on std::app's loop, and its guard fails the leg if
+            one is skipped.
+
+          **Its cases,** each seen red against a stub first:
+          - a refused request: no channel, more channels than the destination has, or a rate outside the range;
+          - the calls out of order: an open twice, a start before the open, every call after the close;
+          - no room in the program's memory, with nothing left drawn;
+          - the callback asked for 128 planar frames of the channels opened, and every frame written;
+          - the states through a stop, a start and a close, and no callback after the close;
+          - the timestamp known once a frame is heard, its frame within a second of the frames asked and its moment
+            within a second of now, its latency the page's;
+          - the underruns known in Chrome and unknown in Firefox, the leg told which browser it runs in, as
+            `@kama/gpu`'s legs are;
+          - an `AudioContext` made over the device, rendering, its `currentTime` moving, its `getOutputTimestamp()`
+            mapped.
+
+          **To measure first:** whether the package's `emSettings` (`AUDIO_WORKLET`, `WASM_WORKERS`) still let the
+          tests program run under node, and how much stack the engine's render takes, which sizes the worklet's stack.
+       2. **`main` in a worker** (decision 63): the page's JS publishes the context's state, timestamp, latencies and
+          `playbackStats` once each animation frame, and once a second while the page is hidden. It writes them through
+          a wasm entry run on the page's thread, which stages them into an `audio::rt::TripleBuffer` and publishes;
+          `update()` takes the latest. `open`, `start`, `stop` and `close` go to the page's thread by emscripten's
+          synchronous proxy. The leg runs again on a build of the tests program whose `main` runs in a worker (a
+          declared flag that spawns).
+       3. **The unlock** (decision 16, AUD-10): the page's one-shot listener on the first gesture, tested in a run
+          without the headless autoplay switch, through `kama run`'s trusted input (kama's KR-378).
+       4. **The page route** (decision 12, AUD-7): the pair, the worklet's own instance of the program, one transferred
+          `ArrayBuffer` a flush, and the template a program copies until KAUD-5.
+
+       Then WAV through dr_wav (AUD-21), and AUD-29's *Done* in ROADMAP_DETAIL.md: `examples/loop` natively and in both
+       pinned browsers, its wasm and render cost measured, and its FEATURES.md rows `built`. Then AUD-30's first part
+       (decision 62), which kyoten's audio module binds for the fps.
     AUD-1's last forms (an output, an input or a parameter named) come with the first node or connection that needs
     them (decision 52).
   - **A mutation pass takes about 45 s a mutation** through the whole gate on a quiet machine, so a batch of 100 is over
     an hour: run it in the background from a worktree, as `.scratch/aud29/mutate_curve.py` does.
-- **Read first:** § Decided (4, 6, 7, 9, 11, 12, 15 to 17, 24 and 32 to 61 above all), RESEARCH.md § 7.1 and § 7.2 (the
-  web's routes and its output timestamp), § 17 (a native device's output clock) and § 7.3 (miniaudio's device layer
+- **Read first:** § Decided (4, 6, 7, 9, 11, 12, 15 to 17, 24 and 32 to 64 above all), RESEARCH.md § 18 (the web's
+  device: what a page gives, to which thread, and what the peers do), § 7.1 and § 7.2 (the web's routes and its output
+  timestamp), § 17 (a native device's output clock) and § 7.3 (miniaudio's device layer
   from kama), SPEC.md § `audio::MiniaudioDevice` and § `audio::rt::OutputClock`, § The real-time context (with § The output timestamp and the playback statistics), § The device, § Rate
   conversion and § The latest value, then § Contexts and nodes, § The commands, § The audio side and the way back,
   § Connections, § The offline render, § The destination and the render's order, § The render and the first source and
@@ -2600,6 +2659,50 @@ Those questions stay in kyoten's `audio.md`.
       - kyoten's binding comes sooner, with its question 3 (which phase calls `update()`) and whatever the join finds.
 
       Which part each feature falls in, row by row, is settled with AUD-30's layout.
+
+63. **Decided on 2026-12-05: on the web, the page publishes what only it can read, and the device reads it without
+    waiting** (AUD-29, the web's device; decisions 15, 55, 57 and 59; RESEARCH.md § 18).
+    - **The problem.** Only the page's thread can read the context's state, its output timestamp, its latencies and
+      its `playbackStats`, since an `AudioContext` lives only there (#2423, open). The worklet has no clock of kama's:
+      there is no `performance.now()` in either pinned browser, and Firefox 163's comes without a `timeOrigin` (#2715).
+      A program's `main` may run in a worker, as kyoten's does. So the context's `update()` needs them from another
+      thread at every frame.
+    - **The owner** asked "Is option 1 the production no hack answer? what do others do?". Told what the peers do
+      (§ 18.1), the owner took it: "Page publishes (Recommended)".
+    - **The answer:**
+      - **where `main` runs on the page,** the device reads them directly at `update()`: 0 to 20 µs measured;
+      - **where it runs in a worker,** the package's page JS reads them once each animation frame, and once a second
+        while the page is hidden. It publishes them into the program's memory through an `audio::rt::TripleBuffer`
+        (decision 55), and `update()` takes the latest without waiting;
+      - **`open`, `start`, `stop` and `close` go to the page's thread through emscripten's synchronous proxy,** as the
+        peers' setup and control calls do. They are rare, and a program waits for them anyway;
+      - **a published pair a frame old is still exact:** it says when a past frame was heard. `performanceTime` is put
+        on kama's clock with the page's `emscripten_get_now()` at the read, which is one clock on the page and in its
+        workers (§ 18);
+      - **the device's audio-thread code never reads kama's clock:** it is `Date.now` there in the pinned browsers,
+        and NaN in Firefox 163's pthreads build.
+    - **Why:**
+      - **measured:** a read through the proxy took 60 to 80 µs at the median and up to 1.8 ms on an idle page, and it
+        waits for as long as a long task holds a busy page;
+      - **the peers:** Godot's web build and cpal publish from the page's thread into shared memory on a timer. Neither
+        they nor SDL 3 nor emscripten's OpenAL reads timing through a proxy every frame; they proxy only setup and
+        control. Construct's message bridge is the one its author calls bug-prone.
+64. **Decided on 2026-12-05: the gate's browser leg runs only the web device's cases** (AUD-29, the web's device;
+    decisions 17 and 61's shape; RESEARCH.md § 18 and § 18.1). The owner asked "what do others do?". Told (§ 18.1), the
+    owner took it: "Device cases only (Recommended)".
+    - **The leg:** `kama run tests/kama.json --target WASM --headless -- web-device`, in each browser
+      `tools/browsers.mjs` names, debug and release. The cases are asynchronous, on std::app's loop, since a browser
+      starts the worklet, as it starts a Wasm Worker, only once the page's thread is idle.
+    - **A guard fails the leg** if a case is skipped, or the leg does not say it ran, as the real-output leg's guard does.
+    - **Every other case stays native and under node.** A flake is reproduced and fixed, never retried: emscripten turned
+      its headless-Firefox audio tests off as flaky (#24205), but the four Firefox runs here were clean.
+    - **Why:**
+      - **measured:** `kama run` ran a Wasm Audio Worklet program in both pinned browsers, isolated, with no gesture,
+        and returned its status. The whole tests program hung on a page, its harness spinning on the page's thread for
+        a Wasm Worker;
+      - **the peers:** emscripten tests its worklet in small programs whose page never blocks, and its Wasm Workers
+        under node. WPT runs most webaudio tests offline. Only Tone.js, a JS library with no other runtime, runs
+        everything in a browser, and none moves its suite into a worker to get it onto a page.
 
 ## Where the truth is
 

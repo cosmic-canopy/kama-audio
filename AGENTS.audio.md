@@ -28,7 +28,7 @@ It is the audio half of kyoten's rule that each engine module is built on a gene
 command protocol's timing (32 and 33), its slots (34 and 35), the program's memory (36), the offline render (37),
 where a node's samples live (38), the first source (39), `AudioParam`'s timeline (40 to 43), a buffer's samples
 (44 and 45), the buffer player's reader and the loop seam's test (46 and 47), how a buffer is written (48), the loop's
-edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53), its rate (54), how its snapshot crosses (55), how it holds its device (56), how its state is learned (57), its output timestamp's form (58) and how a device's timestamp and underruns are learned (59),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
+edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53), its rate (54), how its snapshot crosses (55), how it holds its device (56), how its state is learned (57), its output timestamp's form (58), how a device's timestamp and underruns are learned (59), where a native device learns them (60) and the gate's real output (61),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
 This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
@@ -1098,7 +1098,7 @@ This repository's documents, each to one purpose:
     them (decision 52).
   - **A mutation pass takes about 45 s a mutation** through the whole gate on a quiet machine, so a batch of 100 is over
     an hour: run it in the background from a worktree, as `.scratch/aud29/mutate_curve.py` does.
-- **Read first:** § Decided (4, 6, 9, 11, 15 to 17, 24 and 32 to 59 above all), RESEARCH.md § 17 (a native device's
+- **Read first:** § Decided (4, 6, 9, 11, 15 to 17, 24 and 32 to 61 above all), RESEARCH.md § 17 (a native device's
   output clock) and § 7.3 (miniaudio's device layer from kama), AGENTS.package.md § Vendoring a C library and § The C
   seam, SPEC.md § The real-time context (with § The output timestamp and the playback statistics), § The device, § Rate
   conversion and § The latest value, then § Contexts and nodes, § The commands, § The audio side and the way back,
@@ -2515,6 +2515,57 @@ Those questions stay in kyoten's `audio.md`.
       - It is one path on every leg. Handed to the callback, the web's device would answer unknown, since its worklet
         has no clock, and would poll anyway: two ways to learn one thing.
       - It is decision 57's shape, so the program learns the device's time where it learns its state.
+60. **Decided on 2026-12-04: a native device learns its timestamp and underruns from the OS's own output clock**
+    (AUD-29, `MiniaudioDevice`; decisions 17, 58 and 59). A game lands a footstep on the frame it schedules it for only
+    if the device says when its frames are heard. miniaudio says nothing: it discards CoreAudio's `AudioTimeStamp`
+    (`(void)pTimeStamp`), and it counts no underruns. The owner was offered two sources, measured on this Mac
+    (RESEARCH.md § 17):
+    - **(A) the callback's entry:** kama's clock read as miniaudio's callback starts, plus the latency the OS reports at
+      the open, on every backend;
+    - **(B) the OS's own output clock,** through a small seam per OS, with (A) only where a backend has none.
+
+    The owner asked "Is option B what other engines do?", and was told what their sources show (RESEARCH.md § 17, *What
+    the peers do*):
+    - on macOS, Chromium, cubeb, PortAudio and cpal read `mHostTime` plus the device's and the stream's latency;
+    - on Windows, Chromium and cpal read `IAudioClock::GetPosition` with its QPC time;
+    - Firefox's page and Godot use (A);
+    - Unity, FMOD, miniaudio and Bevy give a count of samples only.
+
+    The owner took (B), the recommendation: "(B) OS clock (Recommended)".
+    - **On CoreAudio, a render notify on miniaudio's `AudioUnit` reads the `AudioTimeStamp`.** It is
+      `AudioUnitAddRenderNotify` on `ma_device.coreaudio.audioUnitPlayback`, with no change to miniaudio. A frame is
+      heard at `mHostTime` plus the device's and the stream's latency, read at the open. `mHostTime` is
+      `mach_absolute_time`, the clock kama's monotonic clock reads on Apple, so it converts by the timebase alone.
+    - **Its underruns are the OS's count:**
+      - the sample time's jumps past the frames rendered are the frames missed;
+      - `kAudioDeviceProcessorOverload`'s listener counts the events.
+
+      So `playbackStats()` is known natively on the Mac.
+    - **Every other backend answers (A) until its own seam is built and measured on its machine:**
+      - WASAPI's `IAudioClock::GetPosition`, through `GetService` on miniaudio's `pAudioClientPlayback`, on the Windows
+        box;
+      - PulseAudio's `pa_stream_get_timing_info` or ALSA's `snd_pcm_status`, on Linux.
+
+      Under (A), its underruns are unknown, as Firefox's are.
+    - **The latency is read once, at the open,** as Chromium reads it. Reading it again on a reroute comes with decision
+      17's device-change seams.
+    - **Why:** it is the production answer.
+      - Measured here, the OS's clock was 0.3 to 0.9 µs off its line at the median and 1.2 to 2.8 µs at the worst. The
+        callback's entry was 3.0 to 3.9 µs and 195 to 541 µs.
+      - It counts an underrun's frames. After each stall, the callback's entry falls behind the speaker by the frames
+        missed, a step that smoothing cannot tell from jitter.
+      - It is how Chrome's page measured 1.4 µs where Firefox's measured 1.4 ms (§ 7.2).
+61. **Decided on 2026-12-04: the gate opens the machine's real output, silently** (AUD-29, `MiniaudioDevice`; decision
+    17's tests). miniaudio's null device plays to nothing on a timer, so a gate that ran it alone would never reach a
+    CoreAudio call. A break in the frameworks' linking, the render notify, the latency reads or the overload listener
+    would pass it. The owner was offered a short silent leg on the default output, or the null device alone with § 17's
+    probe run by hand at each bump, and took the recommendation: "Short silent leg (Recommended)".
+    - **The gate runs the real-output cases natively, debug and release.** They write zeros to the default output for
+      about a second, so nothing is heard, and an output takes no focus.
+    - **A guard fails the run if the leg is skipped where an output exists.** A machine with none, such as CI, skips
+      the leg and says so.
+    - **Samples are still tested offline** (decision 17), and the null device stays the seam's smoke test on every
+      machine.
 
 ## Where the truth is
 

@@ -1848,3 +1848,32 @@ So:
 - **Linux:** miniaudio 0.11.25 and 0.11.26 have no PipeWire backend; a PipeWire system is reached through PulseAudio's
   or ALSA's. PulseAudio's `pa_stream_get_timing_info` and its underflow callback, and ALSA's `snd_pcm_status` (a
   timestamp on `CLOCK_MONOTONIC` when asked for, its delay, and its xrun state), give the moment and the misses.
+
+**What the peers do** (read on 2026-12-04 in each one's source at the commit or tag named, or its official documentation,
+when the owner asked whether the OS's clock is what other engines use). The question is where each learns the moment a
+frame is heard:
+- **(A)** the host's clock read as the callback runs, plus a latency read once;
+- **(B)** the OS's own output clock;
+- **none:** a count of samples rendered, never mapped to a moment.
+
+| | platform | | where |
+|---|---|---|---|
+| Chromium (`b402b1e`) | macOS | B | `media/audio/apple/audio_auhal.cc`, `AUHALStream::GetPlayoutTime`: `mHostTime`, then `+ hardware_latency_`, read once at the open from the unit's, the device's and the stream's latency (`CoreAudioUtilMac::GetHardwareLatency`) |
+| Chromium | Windows | B | `audio_low_latency_output_win.cc`, `RenderAudioFromSource`: `IAudioClock::GetPosition(&device_position, &qpc_position)` |
+| Chromium | Linux | `Now()` with a delay the OS answers each fill | PulseAudio's `pa_stream_get_latency`, ALSA's `snd_pcm_delay` |
+| cubeb-coreaudio-rs (`3f9015c`), Firefox's | macOS | B | `src/backend/mod.rs`, `compute_output_latency`: `mHostTime` less now, plus the device's and the stream's latency |
+| cubeb (`0f20bf7`) | Windows | B, its position only | `cubeb_wasapi.cpp`, `current_stream_delay`: `GetPosition(&pos, NULL)`, the QPC time dropped |
+| Firefox's page (`e3e659a`) | all | A | `AudioContext::GetOutputTimestamp`: `performance.now()` less a latency cached once |
+| PortAudio (`4587471`) | macOS | B | `pa_mac_core.c`, `AudioIOProc`: `outputBufferDacTime` from `mHostTime` plus an offset that property listeners refresh |
+| PortAudio | WASAPI | A | the clock at the callback plus the buffer's padding (`GetCurrentPadding`); no `IAudioClock` |
+| PortAudio | ALSA | B | `snd_pcm_status_get_htstamp` and `_get_delay` |
+| JUCE (`654bdbc`) | macOS, iOS | B, no latency added | `juce_CoreAudio_mac.cpp`: `hostTimeNs` from the IOProc's `mHostTime`; none on WASAPI or ALSA |
+| cpal 0.18.2 | macOS, Windows, ALSA, AAudio | B | `mHostTime` plus the buffer, the device's latency and the safety offset; `IAudioClock::GetPosition` with its QPC time plus `GetStreamLatency`; ALSA's htstamp; AAudio's timestamp |
+| AVAudioEngine, AAudio | Apple, Android | B, in the OS's own API | the render block's "HAL time the audio data renders" and `presentationLatency`; `AAudioStream_getTimestamp` |
+| Godot 4.4 | all | A | `AudioDriver::update_mix_time` reads `get_ticks_usec()` at each mix. The CoreAudio driver never reads the `AudioTimeStamp` it is handed, and its latency there is 0 |
+| Unity 6, FMOD 2.03, miniaudio 0.11.26, RtAudio, SDL 3 | all | none | `dspTime` "based on the actual number of samples the audio system processes"; `getDSPClock` in samples; no timestamp in miniaudio's or SDL's callback |
+| Bevy 0.20.1 | all | none | rodio 0.22.2 drops cpal's timestamp (`build_output_stream(… move \|data, _\| …)`) |
+| Unreal 5 | all | none, from its documentation | its audio render thread's clock; its source was not read. Wwise: not verified |
+
+So the libraries whose work is to say when a frame is heard read the OS's clock, and among the game engines only Godot
+maps its clock to a moment at all, by (A). Decision 60 took (B).

@@ -125,21 +125,18 @@ type contract AudioDevice for resource {
     fn DeviceUnderruns underruns();
 }
 
-// `device` moved into a block drawn from `memory`, behind a box over the contract, as `AudioContext.make` takes its
-// device (decision 56): none when `memory` has no room, and then the device is dropped here. kama boxes a value into a
-// handle over a contract only from the global heap, and a ctor cannot be generic, so this is the one generic step: the
-// device's bytes are moved into the block, and the box drops the device and gives the block back to `memory`.
-unsafe fn Optional<Owned<AudioDevice, AudioMemory>> boxDevice<D: AudioDevice>(AudioMemory memory, D device) {
-    Optional<UnsafePtr> got = memory.allocate(bytes: sizeof(D), align: alignof(D));
-    UnsafePtr raw = match (got) {
-        case Some(value: r): r;
-        case None: { return Optional::None; }
+// `device` boxed in a block drawn from `memory`, behind a box over the contract, as `AudioContext.make` takes its
+// device (decision 56): none when `memory` has no room, and then the device is dropped here. A ctor cannot be generic,
+// so this is the one generic step; the box drops the device and gives the block back to `memory`.
+fn Optional<Owned<AudioDevice, AudioMemory>> boxDevice<D: AudioDevice>(AudioMemory memory, D device) {
+    Optional<Owned<D, AudioMemory>> got = try new(allocator: memory) give device;
+    return match (give got) {
+        case Some(value: typed): {
+            Owned<AudioDevice, AudioMemory> boxed = give typed;
+            := Optional::Some(value: give boxed);
+        }
+        case None: Optional::None;
     };
-    UnsafePtr<D> at = cast<UnsafePtr<D>>(raw);
-    at[0] = give device;
-    Owned<D, AudioMemory> typed = Owned::<D, AudioMemory>.adoptIn(raw: at, allocator: memory);
-    Owned<AudioDevice, AudioMemory> boxed = give typed;
-    return Optional::Some(value: give boxed);
 }
 
 // A manual device's make: its own rate, the most channels it plays, its layout, and the most frames a callback asks for,

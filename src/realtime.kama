@@ -198,7 +198,7 @@ type resource AudioContext implements BaseAudioContext {
             case Ok(value: s): give s;
             case Err(error: e): { device.close(); return Result::Err(error: e); }
         };
-        // The converter, when the device gave another rate: moved into a block of the program's memory, which the feed
+        // The converter, when the device gave another rate: boxed in a block of the program's memory, which the feed
         // names and the context's box drops.
         Optional<Owned<RateConverter, AudioMemory>> converter = Optional::None;
         UnsafePtr<RateConverter> converting = null;
@@ -216,15 +216,12 @@ type resource AudioContext implements BaseAudioContext {
                 }
             };
             reach = rc.reach();
-            Optional<UnsafePtr> block = options.memory.allocate(bytes: sizeof(RateConverter), align: alignof(RateConverter));
-            UnsafePtr raw = match (block) {
-                case Some(value: r): r;
+            Optional<Owned<RateConverter, AudioMemory>> got = try new(allocator: options.memory) give rc;
+            Owned<RateConverter, AudioMemory> boxed = match (give got) {
+                case Some(value: b): give b;
                 case None: { device.close(); return Result::Err(error: AudioError::OutOfMemory); }
             };
-            converting = cast<UnsafePtr<RateConverter>>(raw);
-            converting[0] = give rc;
-            Owned<RateConverter, AudioMemory> boxed = Owned::<RateConverter, AudioMemory>.adoptIn(raw: converting,
-                                                                                                allocator: options.memory);
+            converting = addr(of: boxed.derefMut());
             converter = Optional::Some(value: give boxed);
         }
         feed.place(audio: state.audioSide(), converter: converting, most: format.period);

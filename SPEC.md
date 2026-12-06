@@ -1396,8 +1396,8 @@ hand. Built before the context, which is its first user, so the context's own lo
 - **A counted handle,** `Copyable` with a bare hand-off that moves: `copy d` is the same device, so a test keeps one copy
   to drive while a context holds another. Its frames and the block that shares them are drawn at the make from the
   program's memory (decision 36), and go back at the last drop.
-- **Tested** (`tests/src/device_tests.kama`, the `device` cases, 17 of them, each seen red against a stub first but the
-  unknown device's, which the mutation pass holds):
+- **Tested** (`tests/src/device_tests.kama`, the `device` cases, 18 of them, each seen red against a stub first but the
+  unknown device's, which the mutation pass holds, and `boxDevice`'s, written after it, seen red against two mutations):
   - a make refuses a rate outside the range, no channel, 33 channels and no frame as `NotSupported`, and takes each edge;
   - memory with no room is `OutOfMemory` at every budget short of the device, leaving nothing out, and so are 2^62
     frames of one and two channels and 2^58 of 32, without asking the memory;
@@ -1418,6 +1418,9 @@ hand. Built before the context, which is its first user, so the context's own lo
   - a callback that writes a channel on odd calls only leaves it NaN on the even ones, in either layout;
   - opened through one copy, started through another and rendered through a third, each sees one device; it draws two
     blocks, at least its frames' 4,096 bytes, the copies' drops give none back, and the last drop gives back both;
+  - `boxDevice` boxes it in one block of the program's memory, the same device behind the box as a copy kept outside it,
+    and the box's drop gives back that block and the device's two; with no room it answers `None` and drops the device,
+    nothing left out of either memory;
   - a `RateConverter` from 44.1 kHz pulled in the callback of a 48 kHz device, 441 frames a render, writes the same
     samples interleaved and planar, bit for bit, and each channel's constant after its first frames;
   - its timestamp is unknown and zero until it is told, then what it was last told, through any copy;
@@ -1667,16 +1670,15 @@ front of it, the converter when the rates differ, and the snapshot the program r
   defaults, `nodeCapacity`, `ringCapacity`, `backlogCapacity`, `connectionCapacity`, `channelCapacity`, `eventCapacity`
   and `bufferCapacity`; and `memory`, the global heap by default.
 - **Its device is any `AudioDevice`, boxed in the program's memory** (decision 56): `device` is an
-  `Owned<AudioDevice, AudioMemory>`, which **`boxDevice(memory:, device:)`** makes from any implementation, moving it into
-  a block of `memory` and answering `None`, the device dropped, with no room. kama boxes a value into a handle over a
-  contract only from the global heap, and a ctor cannot be generic, so this is the one generic step. One `AudioContext`
-  type serves every device: its `open`, `start`, `stop` and `close` go through the contract's table, and the render
-  through the callback's pointer.
+  `Owned<AudioDevice, AudioMemory>`, which **`boxDevice(memory:, device:)`** makes from any implementation, boxing it in
+  a block of `memory` (`try new(allocator:) give`) and answering `None`, the device dropped, with no room. A ctor cannot
+  be generic, so this is the one generic step. One `AudioContext` type serves every device: its `open`, `start`, `stop`
+  and `close` go through the contract's table, and the render through the callback's pointer.
 - **A make opens the device and starts it,** running from the make, as a context allowed to start is (decision 16): it
   asks for the context's channels, the rate asked (0 for the device's own) and a quantum's period. The device's callback
   is the context's `Feed`, drawn first, since a callback is fixed at the open and the rate the device gives is known only
   then. The state is drawn at the rate asked, or the device's, and, when the device gave another, a converter
-  (`RateConverter`, its rates whole, pulled at most the device's period at a time) moved into a block of the memory; the
+  (`RateConverter`, its rates whole, pulled at most the device's period at a time) boxed in a block of the memory; the
   feed is filled in, and the device started.
 - **What a make takes:** the feed's block, the state's thirty-two parts (the offline context's, less the offline
   render's), and with a converter its three parts and its block: thirty-three or thirty-seven allocations.

@@ -15,8 +15,8 @@
 
 import { Tally, countedIn, std::collections::FixedArray, audio::AudioMemory, audio::AudioDevice, audio::DeviceRequest,
          audio::DeviceFormat, audio::DeviceError, audio::DeviceState, audio::DeviceTimestamp,
-         audio::DeviceUnderruns, audio::ManualDevice, audio::ManualDeviceOptions,
-         audio::dsp::RateConverter, audio::dsp::RateError };
+         audio::DeviceUnderruns, audio::ManualDevice, audio::ManualDeviceOptions, audio::boxDevice,
+         audio::dsp::RateConverter, audio::dsp::RateError, std::memory::Owned };
 
 export { deviceTests };
 
@@ -578,6 +578,55 @@ unsafe fn string copiesAreOneDevice() {
     return "";
 }
 
+// A manual device of 2 channels and 256 frames, drawn from the counted memory behind `cells`.
+unsafe fn Optional<ManualDevice> countedDevice(UnsafePtr<int64> cells) {
+    ManualDeviceOptions o = optionsOf(rate: 48000, channels: 2, interleaved: true, most: 256);
+    o.memory = countedIn(cells: cells);
+    return deviceOf(options: o);
+}
+
+// `boxDevice` (decision 56): with room, the device boxed in one block of the program's memory, the same device behind
+// the box, and the block given back at the box's drop with the device's own; with none, none, and the device dropped
+// there, nothing left out of either memory.
+unsafe fn string boxesInTheProgramsMemory() {
+    InlineArray<int64>#(4) dev = [0; (4)];
+    InlineArray<int64>#(4) box = [0; (4)];
+    dev[3] = -1;
+    box[3] = -1;
+    InlineArray<int64>#(8) cells = [0; (8)];
+    {
+        Optional<ManualDevice> made = countedDevice(cells: addr(of: dev[0]));
+        ManualDevice d = match (give made) { case Some(value: x): give x; case None: { return "the device was refused"; } };
+        ManualDevice kept = copy d;
+        Optional<Owned<AudioDevice, AudioMemory>> boxed = boxDevice(memory: countedIn(cells: addr(of: box[0])),
+                                                                    device: give d);
+        Owned<AudioDevice, AudioMemory> b = match (give boxed) {
+            case Some(value: x): give x;
+            case None: { return "with room, it answered none"; }
+        };
+        if (box[0] != 1) { return "the box drew ${box[0]} blocks of the program's memory where 1 was due"; }
+        string got = openedAs(r: b.open(request: DeviceRequest.make(channels: 2), render: record,
+                                        user: cast<UnsafePtr>(addr(of: cells[0]))));
+        if (got != "") { return "the open through the box answered '${got}'"; }
+        string s = stateNamed(s: kept.state());
+        if (s != "Stopped") { return "a device opened through its box was ${s} through a copy kept outside it"; }
+    }
+    if (box[0] != 0 || box[1] != 0) { return "the box's drop left ${box[0]} blocks and ${box[1]} bytes out"; }
+    if (dev[0] != 0 || dev[1] != 0) { return "the box's drop left the device's ${dev[0]} blocks and ${dev[1]} bytes out"; }
+    box[3] = 0;
+    {
+        Optional<ManualDevice> made = countedDevice(cells: addr(of: dev[0]));
+        ManualDevice d = match (give made) { case Some(value: x): give x; case None: { return "the device was refused"; } };
+        Optional<Owned<AudioDevice, AudioMemory>> boxed = boxDevice(memory: countedIn(cells: addr(of: box[0])),
+                                                                    device: give d);
+        bool none = match (boxed) { case Some(value: x): false; case None: true; };
+        if (!none) { return "with no room, it answered a box"; }
+        if (dev[0] != 0) { return "with no room, the device was not dropped: ${dev[0]} of its blocks are out"; }
+        if (box[0] != 0 || box[1] != 0) { return "with no room, ${box[0]} blocks and ${box[1]} bytes were left out"; }
+    }
+    return "";
+}
+
 // ---- with the rate converter --------------------------------------------------------------------------------------
 
 // The frames `d` left, planar into `out` from `at`, rows of `n`.
@@ -750,6 +799,8 @@ fn void deviceTests(ref Tally t) {
     t.verdict(name: "device: a render runs at any count of frames up to its most", why: anyCountUpToItsMost());
     t.verdict(name: "device: before each callback its frames are NaNs", why: poisonBeforeEachCallback());
     t.verdict(name: "device: its copies are one device, its memory back at the last drop", why: copiesAreOneDevice());
+    t.verdict(name: "device: boxDevice boxes it in the program's memory, and with no room answers none and drops it",
+              why: boxesInTheProgramsMemory());
     t.verdict(name: "device: a rate converter pulled in its callback writes the same samples in either layout",
               why: converterInEitherLayout());
     t.verdict(name: "device: it answers when a frame was heard only as told, through any copy", why: toldWhenHeard());

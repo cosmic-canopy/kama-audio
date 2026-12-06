@@ -216,7 +216,7 @@ unsafe fn string noRoom() {
     if (refusals < 2) { return "only ${refusals} budgets were refused before the make was taken"; }
     // 2^62 frames of 2 channels pass an int64; of 1 channel, the bytes pass a usize (or an isize, on wasm32).
     InlineArray<int32>#(3) lanes = [2, 1, 32];
-    InlineArray<int64>#(3) mosts = [4611686018427387904i64, 4611686018427387904i64, 288230376151711744i64];
+    InlineArray<int64>#(3) mosts = [4611686018427387904, 4611686018427387904, 288230376151711744];
     isize k = 0;
     while (k < lanes.length()) {
         cells[0] = 0;

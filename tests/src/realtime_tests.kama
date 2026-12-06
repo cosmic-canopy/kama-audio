@@ -621,7 +621,7 @@ type resource ScriptedDevice implements AudioDevice {
             case Err(error: e): { return Result::Err(error: e); }
         };
         if (this.script.primeAtOpen) {
-            InlineArray<uint32>#(256) frames = [4294967295ui32; (256)];   // NaNs: an array literal takes a suffix (KAUD-14)
+            InlineArray<uint32>#(256) frames = [4294967295; (256)];   // NaNs: every bit set
             render(user: user, output: cast<UnsafePtr<float32>>(addr(of: frames[0])), channels: 2, frameStride: 2,
                    channelStride: 1, frames: 128);
             bool silent = true;

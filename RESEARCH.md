@@ -2106,3 +2106,74 @@ Testing 157, headless, debug builds, each step timed on the page with `performan
 So the device keeps the context registered until its start has ended, asks for the processor after a close too, and is
 `Closed`, its block free to go, only once the close has resolved and the start has ended (SPEC.md
 § `audio::WebAudioDevice`).
+
+### 18.3 `main` in a worker: the worklet's thread record, and what sits below its stack (measured on 2026-12-06)
+
+Measured on the Mac (Apple M4, macOS 26.7.3) on kama 0.9.1073 with emsdk 7.0.0, in the pinned Firefox 160 and Chrome for
+Testing 157, headless, building step 2.2: the tests program built with `--define MAIN_IN_WORKER`, which spawns, so kama
+builds it with `-pthread -sPROXY_TO_PTHREAD` and its `main` runs in a worker.
+
+**In a build with pthreads, the worklet's stack can never be given back.** emscripten's
+`emscripten_start_wasm_audio_worklet_thread_async` (`system/lib/wasm_worker/audio_worklet.c`) calls
+`_emscripten_init_pthread` (`library_wasm_worker.c`) on the stack it is handed. That puts a `struct pthread` and its TSD
+slots at the stack's low end and links the record into musl's thread list after the calling thread's:
+
+```c
+new->next = self->next;
+new->prev = self;
+new->next->prev = new;
+new->prev->next = new;
+```
+
+musl unlinks a record only when its thread exits, or when `pthread_create` fails (`pthread_create.c`). A worklet does
+neither, and `emscripten_destroy_audio_context` only suspends. So the record stays in the list after the context has
+closed, for the program's life:
+- **what the device saw:** the web device gave its block back once the page's close had resolved (decision 66). The next
+  worklet's start then wrote `new->next->prev = new` into the record in the freed block. The case that poisons a block
+  given back saw 4 bytes written there after a later device's worklet started, in both browsers, and never with `main`
+  on the page. Before the case was written, an `AudioContext` made over a later device read its `before` field as
+  812,752, an address beside the blocks, where the device's frames are counted;
+- **reuse does not help:** a second worklet started on the same block writes a fresh record over the linked one and
+  links it again, after the calling thread's, which is the record itself when it was the last linked, so the list loops;
+- **the peers:** emscripten's own tests and examples start the worklet on `uint8_t wasmAudioWorkletStack[4096]`, a static
+  array, as `test/webaudio/audioworklet.c` does; miniaudio keeps its stack forever (§ 18.2).
+
+So decision 69: in a build with pthreads, the device keeps its block for good.
+
+**What sits below the stack the render gets** (the stack left below the seam's first callback, read with
+`emscripten_stack_get_current()` less `emscripten_stack_get_end()`, for 2 channels of 128 frames and a reserve of 65,536
+bytes, the block sized as decision 68 first had it):
+
+| build | `main` on the page | `main` in a worker (pthreads) |
+|---|---|---|
+| debug | 65,392 | 64,736 |
+| release | 65,488 | 64,832 |
+
+- **On every build**, `_emscripten_wasm_worker_initialize` (`wasm_worker_initialize.S`) puts the worker's TLS at the low
+  end, `(__tls_size + 15) & -16` bytes, and the seam's own `process` callback takes a frame of its own: 48 bytes in a
+  release build, 144 in a debug one.
+- **With pthreads**, the thread record and its TSD slots take 656 bytes more.
+
+Decision 68's sizing left these to the reserve. The open now adds the TLS (`__builtin_wasm_tls_size()`), 1 KiB for the
+thread record in a build with pthreads, and 256 bytes for the callback's frame, and a case holds the stack left at the
+first callback to the whole reserve.
+
+**The draft of the issue for emscripten** (decision 69; the owner files it):
+
+> **Title:** An audio worklet's pthread record is never unlinked, so its stack can never be freed in a `-pthread` build
+>
+> In a build with `-pthread` and `-sAUDIO_WORKLET`, `emscripten_start_wasm_audio_worklet_thread_async` calls
+> `_emscripten_init_pthread`, which places a `struct pthread` (and the TSD slots) at the low end of the stack the caller
+> hands it and links it into the thread list (`new->next->prev = new; new->prev->next = new;`). Nothing ever unlinks
+> it: the worklet's thread never exits, and `emscripten_destroy_audio_context` only suspends the context. So once the
+> `AudioContext` has been closed (and its `close()` promise resolved), the stack's memory still cannot be freed: the
+> next audio worklet started links its record after the main thread's and writes `prev` into the old record, inside the
+> freed memory. A program that opens and closes contexts must leak each worklet's stack, or corrupt its heap.
+>
+> **To reproduce:** with `-pthread -sAUDIO_WORKLET -sWASM_WORKERS`, start a worklet on a `malloc`ed stack, close the
+> context and await the promise, `free` the stack, fill it with a known pattern, then start a second context's worklet
+> and read the freed bytes: 4 bytes of them (on wasm32) now hold the new record's address.
+>
+> **Asked:** unlink the worklet's record when its context is destroyed or closed, or offer a call that ends a worklet's
+> thread (unlinking its record), after which its stack may be freed. Until then, a note in the Wasm Audio Worklets docs
+> that the stack must outlive the program in a `-pthread` build.

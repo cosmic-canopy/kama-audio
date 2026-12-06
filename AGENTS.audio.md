@@ -28,7 +28,7 @@ It is the audio half of kyoten's rule that each engine module is built on a gene
 command protocol's timing (32 and 33), its slots (34 and 35), the program's memory (36), the offline render (37),
 where a node's samples live (38), the first source (39), `AudioParam`'s timeline (40 to 43), a buffer's samples
 (44 and 45), the buffer player's reader and the loop seam's test (46 and 47), how a buffer is written (48), the loop's
-edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53), its rate (54), how its snapshot crosses (55), how it holds its device (56), how its state is learned (57), its output timestamp's form (58), how a device's timestamp and underruns are learned (59), where a native device learns them (60), the gate's real output (61), AUD-30's two parts (62), what the web's page publishes (63), the gate's browser leg (64), how an unstamped callback is placed (65), a web close and the worklet's stack (66), `latencyHint`'s place (67) and the worklet's stack's size (68),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
+edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53), its rate (54), how its snapshot crosses (55), how it holds its device (56), how its state is learned (57), its output timestamp's form (58), how a device's timestamp and underruns are learned (59), where a native device learns them (60), the gate's real output (61), AUD-30's two parts (62), what the web's page publishes (63), the gate's browser leg (64), how an unstamped callback is placed (65), a web close and the worklet's stack (66), `latencyHint`'s place (67), the worklet's stack's size (68) and its stack in a pthreads build (69),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
 This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
@@ -2863,7 +2863,9 @@ Those questions stay in kyoten's `audio.md`.
         the callback names may go as soon as `close()` returns, as natively;
       - **the stack and the flag live in one block of the program's memory,** given back at the device's drop once the
         page's close has resolved (`state()` is `Closed`), as a Web Audio program awaits `close()`;
-      - **a device dropped before that keeps its block**, so no late call can ever write into memory given back.
+      - **a device dropped before that keeps its block**, so no late call can ever write into memory given back;
+      - **in a build with pthreads it keeps its block always** (decision 69, 2026-12-06), since emscripten links the
+        worklet's thread record from it into the program's thread list for good.
     - **Why:** it is the only answer that gives the memory back and never lets a late call touch it. The guard costs
       one atomic load a quantum. The block kept by a hasty drop is what miniaudio keeps always.
 67. **Decided on 2026-12-06: `latencyHint` is a member of `AudioContextOptions`, as in Web Audio** (AUD-29 step 2.1;
@@ -2899,6 +2901,36 @@ Those questions stay in kyoten's `audio.md`.
         debug depth.
     - **Why:** the frames' share grows with channels and the quantum, so a fixed size is either wasted on stereo or
       short at 32 channels; the render's share is the program's to raise when its own DSP needs more.
+    - **Measured again on 2026-12-06, at step 2.2** (RESEARCH.md § 18.3): emscripten also keeps the worker's TLS at the
+      stack's low end, and in a build with pthreads the worklet thread's record and its TSD slots (656 bytes on emsdk
+      7.0.0), and the seam's own callback takes a frame. So the render had 48 to 800 bytes less than its reserve. The
+      open now sizes for them too, and a case holds the stack left below the first callback to the whole reserve.
+69. **Decided on 2026-12-06: in a build with pthreads, the worklet's stack is the program's for good** (AUD-29 step 2.2,
+    `main` in a worker; amends decision 66; RESEARCH.md § 18.3).
+    - **The problem.** In a build with pthreads, as a program whose `main` runs in a worker is, emscripten's worklet
+      start (`_emscripten_init_pthread`) puts a thread record of about 700 bytes at the low end of the stack the device
+      hands it, inside the device's block, and links it into the program's thread list. Nothing unlinks it: musl does
+      so only when a thread exits or its create fails, and a worklet does neither, the context's close included. So a
+      block given back once the page's close resolved (decision 66) is still in the list, and the next worklet's start
+      writes a list pointer into whatever reused it. A test saw 4 bytes written into a block given back, in both
+      browsers, and an `AudioContext` field over it was overwritten with an address. Reusing a kept block for the next
+      context links its record in twice, which loops the list.
+    - **The peers:** emscripten's own Wasm Audio Worklet tests and examples start the worklet on a static array, which
+      lives as long as the program; miniaudio keeps its 128 KiB stack forever on every build; cpal never frees its
+      worklet callback.
+    - **The owner** asked "is option 1 the production answer?". Told that, with emscripten as it is, nobody frees the
+      stack and in a pthreads build it cannot be freed without splicing the record out through emscripten's private
+      internals, the owner took "Keep + report (Recommended)".
+    - **The rule:**
+      - **in a build with pthreads, a device whose worklet's start was asked for keeps its block for the program's
+        life:** its drop never gives it back. It costs one block per context the program opens, about 66 KiB at the
+        defaults; a game opens one, and Web Audio's `setSinkId` moves the output with no new context;
+      - **a build without pthreads gives it back as decision 66 says;**
+      - **the issue goes to emscripten** (an audio worklet's thread record is never unlinked, so its stack can never be
+        freed), filed by the owner from the draft in RESEARCH.md § 18.3. Once emscripten unlinks it, or gives a call
+        that ends a worklet's thread, the device gives the block back there too.
+    - **Why:** it is what emscripten's own model assumes, and the only answer that relies on nothing private. Splicing
+      the record out would hold only until an emscripten upgrade moved its fields.
 
 ## Where the truth is
 

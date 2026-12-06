@@ -1,0 +1,180 @@
+// js/kama_audio_web.js — @kama/audio's page half of the web device, audio::WebAudioDevice (decisions 12, 15, 53, 63, 66
+// to 68): the page's AudioContext, and the Wasm Audio Worklet's thread, processor and node, on the shared route. The C
+// seam (csrc/kama_audio_web.c) calls these; nothing else does.
+//
+// - **Built for the shared route only with -sAUDIO_WORKLET,** which the program sets, never the package (decision 12,
+//   KAUD-5: emSettings take no gate). Without it every call answers that it cannot, so the device's open is
+//   NotSupported, and nothing here reaches emscripten's worklet functions, which exist only with it.
+// - **Every argument is an int32, a double or a pointer:** an int64 reaches JS as a BigInt, so the seam converts.
+// - **Every browser name is quoted,** so Closure keeps it in a release build (tools/closure-names.mjs holds it).
+// - **`main` runs on the page** (step 2.1): each call runs where it is made. `main` in a worker (step 2.2) proxies them.
+
+addToLibrary({
+#if AUDIO_WORKLET
+  kama_audio_webjs_supported: () => 1,
+
+  // Makes the page's AudioContext, suspended at once, and registers it: `rate` 0 for the page's own, `hint` 0 to 2 for
+  // Web Audio's latency categories and 3 for `seconds`, `period` as its renderSizeHint (a request only: a browser that
+  // refuses it is asked again without it), and `channels` set on its destination. Writes its rate, its quantum
+  // (renderQuantumSize where the browser gives one, else 128) and its destination's most channels as doubles at `out`.
+  // Answers its handle, 0 when the page refuses the rate or the hint, or -1 when the destination has fewer channels.
+  kama_audio_webjs_make__deps: ['$emscriptenRegisterAudioObject', '$HEAPF64'],
+  kama_audio_webjs_make: (rate, hint, seconds, period, channels, out) => {
+    var categories = ['interactive', 'balanced', 'playback'];
+    var options = {'latencyHint': categories[hint]};
+    if (hint == 3) options['latencyHint'] = seconds;
+    if (rate > 0) options['sampleRate'] = rate;
+    var context;
+    try {
+      context = new AudioContext(Object.assign({'renderSizeHint': period}, options));
+    } catch (e) {
+      try { context = new AudioContext(options); } catch (e2) { return 0; }
+    }
+    var o = out >> 3;
+    var most = context['destination']['maxChannelCount'];
+    HEAPF64[o] = context['sampleRate'];
+    HEAPF64[o + 1] = context['renderQuantumSize'] || 128;
+    HEAPF64[o + 2] = most;
+    if (channels > most) {
+      context['close']()['catch'](() => {});
+      return -1;
+    }
+    context['destination']['channelCount'] = channels;
+    context['suspend']()['catch'](() => {});
+    context['kamaAudioHint'] = options['latencyHint'];
+    return emscriptenRegisterAudioObject(context);
+  },
+
+  // The latencyHint a context was made with, for the tests: its category's index (0 to 2), or 3 and the seconds, as
+  // doubles at `out`; -1 for no context.
+  kama_audio_webjs_hint__deps: ['$emAudio', '$HEAPF64'],
+  kama_audio_webjs_hint: (context, out) => {
+    var c = emAudio[context];
+    var o = out >> 3;
+    HEAPF64[o] = -1;
+    HEAPF64[o + 1] = 0;
+    if (!c) return;
+    var h = c['kamaAudioHint'];
+    if (typeof h == 'number') {
+      HEAPF64[o] = 3;
+      HEAPF64[o + 1] = h;
+    } else {
+      HEAPF64[o] = ['interactive', 'balanced', 'playback'].indexOf(h);
+    }
+  },
+
+  // Closes and forgets a context that never ran: an open refused after the context was made.
+  kama_audio_webjs_forget__deps: ['$emAudio'],
+  kama_audio_webjs_forget: (context) => {
+    var c = emAudio[context];
+    if (!c) return;
+    delete emAudio[context];
+    c['close']()['catch'](() => {});
+  },
+
+  // The worklet's thread on its stack, then its processor and node: emscripten's, each asynchronous, each calling back
+  // on this thread.
+  kama_audio_webjs_begin__deps: ['emscripten_start_wasm_audio_worklet_thread_async'],
+  kama_audio_webjs_begin: (context, stack, bytes, started, block) => {
+    _emscripten_start_wasm_audio_worklet_thread_async(context, stack, bytes, started, block);
+  },
+  kama_audio_webjs_processor__deps: ['emscripten_create_wasm_audio_worklet_processor_async'],
+  kama_audio_webjs_processor: (context, options, created, block) => {
+    _emscripten_create_wasm_audio_worklet_processor_async(context, options, created, block);
+  },
+  kama_audio_webjs_node__deps: ['emscripten_create_wasm_audio_worklet_node', 'emscripten_audio_node_connect'],
+  kama_audio_webjs_node: (context, name, options, process, block) => {
+    var node = _emscripten_create_wasm_audio_worklet_node(context, name, options, process, block);
+    _emscripten_audio_node_connect(node, context, 0, 0);
+    return node;
+  },
+
+  kama_audio_webjs_resume__deps: ['$emAudio'],
+  kama_audio_webjs_resume: (context) => {
+    var c = emAudio[context];
+    if (c) c['resume']()['catch'](() => {});
+  },
+  kama_audio_webjs_suspend__deps: ['$emAudio'],
+  kama_audio_webjs_suspend: (context) => {
+    var c = emAudio[context];
+    if (c) c['suspend']()['catch'](() => {});
+  },
+
+  // Closes the context and calls `settle(block)` once the page has (decision 66). The context stays registered: the start's
+  // steps reach it through emscripten's table until they end, and the seam releases it then.
+  kama_audio_webjs_close__deps: ['$emAudio'],
+  kama_audio_webjs_close: (context, settle, block) => {
+    var c = emAudio[context];
+    var done = () => { {{{ makeDynCall('vp', 'settle') }}}(block); };
+    if (!c) { done(); return; }
+    c['close']().then(done, done);
+  },
+
+  // Forgets a closed context and its node, once its start has ended too.
+  kama_audio_webjs_release__deps: ['$emAudio'],
+  kama_audio_webjs_release: (context, node) => {
+    delete emAudio[context];
+    if (node) delete emAudio[node];
+  },
+
+  // The context's state: 0 suspended or interrupted, 1 running, 2 closed or gone.
+  kama_audio_webjs_state__deps: ['$emAudio'],
+  kama_audio_webjs_state: (context) => {
+    var c = emAudio[context];
+    if (!c) return 2;
+    var s = c['state'];
+    return s == 'running' ? 1 : s == 'closed' ? 2 : 0;
+  },
+
+  // What only the page can read of when a frame is heard (decision 63), as doubles at `out`: the output timestamp's
+  // contextTime and performanceTime, the page's performance.now() and emscripten_get_now() read with it, outputLatency,
+  // and the sample rate; the rate -1 for no context.
+  kama_audio_webjs_timestamp__deps: ['$emAudio', '$HEAPF64', 'emscripten_get_now'],
+  kama_audio_webjs_timestamp: (context, out) => {
+    var c = emAudio[context];
+    var o = out >> 3;
+    for (var i = 0; i < 6; i++) HEAPF64[o + i] = 0;
+    HEAPF64[o + 5] = -1;
+    if (!c) return;
+    var t = c['getOutputTimestamp']();
+    HEAPF64[o] = t['contextTime'] || 0;
+    HEAPF64[o + 1] = t['performanceTime'] || 0;
+    HEAPF64[o + 2] = performance['now']();
+    HEAPF64[o + 3] = _emscripten_get_now();
+    HEAPF64[o + 4] = c['outputLatency'] || 0;
+    HEAPF64[o + 5] = c['sampleRate'];
+  },
+
+  // Web Audio 1.1's playbackStats where the page has them (decision 15), as doubles at `out`: 1 when it has them, then
+  // underrunEvents, underrunDuration and totalDuration in seconds, and the sample rate.
+  kama_audio_webjs_stats__deps: ['$emAudio', '$HEAPF64'],
+  kama_audio_webjs_stats: (context, out) => {
+    var c = emAudio[context];
+    var o = out >> 3;
+    for (var i = 0; i < 5; i++) HEAPF64[o + i] = 0;
+    if (!c) return;
+    var s = c['playbackStats'];
+    if (!s) return;
+    HEAPF64[o] = 1;
+    HEAPF64[o + 1] = s['underrunEvents'];
+    HEAPF64[o + 2] = s['underrunDuration'];
+    HEAPF64[o + 3] = s['totalDuration'];
+    HEAPF64[o + 4] = c['sampleRate'];
+  },
+#else
+  kama_audio_webjs_supported: () => 0,
+  kama_audio_webjs_make: (rate, hint, seconds, period, channels, out) => 0,
+  kama_audio_webjs_hint: (context, out) => {},
+  kama_audio_webjs_forget: (context) => {},
+  kama_audio_webjs_begin: (context, stack, bytes, started, block) => {},
+  kama_audio_webjs_processor: (context, options, created, block) => {},
+  kama_audio_webjs_node: (context, name, options, process, block) => 0,
+  kama_audio_webjs_resume: (context) => {},
+  kama_audio_webjs_suspend: (context) => {},
+  kama_audio_webjs_close: (context, settle, block) => {},
+  kama_audio_webjs_release: (context, node) => {},
+  kama_audio_webjs_state: (context) => 2,
+  kama_audio_webjs_timestamp: (context, out) => {},
+  kama_audio_webjs_stats: (context, out) => {},
+#endif
+});

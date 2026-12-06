@@ -6,7 +6,10 @@
 #   - the tests program (tests/, one program) built debug and release and run natively;
 #   - the tests program built for wasm, debug and release, and run under node;
 #   - the real-output leg (decision 61): the native builds run again with KAMA_AUDIO_TESTS=real-output, which opens the
-#     machine's default output through MiniaudioDevice and writes silence, held by a guard.
+#     machine's default output through MiniaudioDevice and writes silence, held by a guard;
+#   - the page JS's names held to the release build (tools/closure-names.mjs);
+#   - the browser leg (decision 64): the web device's cases alone, in each browser tools/browsers.mjs names, debug and
+#     release, held to every case they name.
 #
 # Every leg is held to every golden (tests/goldens/<test>.hash, decision 27): it must declare exactly the goldens on disk,
 # and match each. The goldens are never written here. A render that differs from its golden, or has none, fails its leg
@@ -176,6 +179,61 @@ for mode in debug release; do
         echo "FAIL ($mode) the real-output leg did not run, where it listed ${listed:-no} output(s) or the OS reports one"
         failed=1
     fi
+done
+
+# The page JS held to the release build (kyoten's rendering.md § Decided, 2026-11-17): every name js/kama_audio_web.js
+# hands the browser must survive Closure.
+step "the page JS's names, held to the release build (tools/closure-names.mjs)"
+if [ -f "$OUT/wasm-release/audiotests.js" ] && command -v node >/dev/null 2>&1; then
+    node tools/closure-names.mjs js/kama_audio_web.js "$OUT/wasm-release/audiotests.js" || failed=1
+else
+    echo "skip no release build for the web, or no node"
+fi
+
+# The browser leg (decision 64): the web device's cases alone, `-- web-device <kind>`, in each browser tools/browsers.mjs
+# names, debug and release, under `kama run --headless`, which isolates a build whose memory is shared and lets a
+# context start with no gesture. `kama run` has no time limit, so each run is bounded (perl's alarm: macOS has no
+# `timeout`). A run must say it ran the build it names, and pass every case webdevice_tests.kama names, so a case
+# skipped fails the leg.
+bounded() { perl -e 'alarm shift; exec @ARGV' 300 "$@"; }
+webCases="$(grep -o '"web device: [^"]*"' tests/src/webdevice_tests.kama | sort -u | wc -l | tr -d ' ')"
+for mode in debug release; do
+    step "the web device's cases, $mode, in each browser (kama run --headless -- web-device)"
+    if ! haveWasm; then
+        echo "skip no emcc or node on PATH"
+        continue
+    fi
+    if ! browsers="$(node tools/browsers.mjs run 2>/dev/null)"; then
+        echo "skip no browser for kama run (Firefox or Chrome for Testing pinned under ~/browsers, Edge or Chrome installed, or KAMA_BROWSER)"
+        continue
+    fi
+    flag=""
+    [ "$mode" = release ] && flag="--release"
+    while IFS= read -r browser; do
+        kind="$(node tools/browsers.mjs kind "$browser" | tr -d '\r')"
+        flags=()
+        while IFS= read -r f; do [ -n "$f" ] && flags+=("$f"); done < <(node tools/browsers.mjs flags "$browser" | tr -d '\r')
+        log="$OUT/run-web-$kind-$mode.log"
+        echo "-- kama run, $browser, $mode${flags[*]:+ ${flags[*]}} -- web-device $kind"
+        set +e
+        KAMA_BROWSER="$browser" bounded "$KAMA" run tests/kama.json $flag --target WASM --headless ${flags[@]+"${flags[@]}"} \
+            -- web-device "$kind" 2>&1 | tr -d '\r' | tee "$log"
+        status=${PIPESTATUS[0]}
+        set -e
+        passed="$(grep -c '^ok   web device: ' "$log" || true)"
+        if [ "$status" != 0 ]; then
+            echo "FAIL the web device's cases in $kind, $mode: the run's status was $status"
+            failed=1
+        elif ! grep -q "^web-device: ran, $mode, in $kind\$" "$log"; then
+            echo "FAIL the web device's cases in $kind, $mode: the run never said it ran a $mode build in $kind"
+            failed=1
+        elif [ "$passed" != "$webCases" ] || ! grep -q "^web-device: $webCases cases, 0 failed\$" "$log"; then
+            echo "FAIL the web device's cases in $kind, $mode: $passed of the $webCases cases webdevice_tests.kama names passed"
+            failed=1
+        else
+            echo "ok   the web device's $webCases cases in $kind, $mode"
+        fi
+    done <<< "$browsers"
 done
 
 echo

@@ -10,7 +10,7 @@
   "assets": "goldens",
   "cincludes": ["csrc"],
   "csources": ["csrc/thr.c", "csrc/heap.c"],
-  "emSettings": { "WASM_WORKERS": 1 },
+  "emSettings": { "WASM_WORKERS": 1, "AUDIO_WORKLET": 1 },
   "modules": {
     ".": { "visibility": "internal" }
   },

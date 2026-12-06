@@ -22,8 +22,10 @@
   },
   "cincludes": ["csrc"],
   "csources": [
-    { "path": "csrc/kama_audio_miniaudio.c", "compileFor": ["!ARCH_WASM32"] }
+    { "path": "csrc/kama_audio_miniaudio.c", "compileFor": ["!ARCH_WASM32"] },
+    { "path": "csrc/kama_audio_web.c", "compileFor": ["ARCH_WASM32"] }
   ],
+  "jsLibraries": ["js/kama_audio_web.js"],
   "ldflags": [
     { "flag": "-Wl,-framework,CoreAudio", "compileFor": ["OS_MACOS"] },
     { "flag": "-Wl,-framework,AudioUnit", "compileFor": ["OS_MACOS"] },

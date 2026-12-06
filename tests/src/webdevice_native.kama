@@ -1,0 +1,13 @@
+file @compileFor(!ARCH_WASM32);
+
+// The web device's cases run only in a browser (webdevice_tests.kama); this is their twin natively, so main reaches the
+// same name on every leg.
+
+import { core::println };
+
+export { webDeviceRun };
+
+unsafe fn uint8 webDeviceRun(string browser) {
+    println(s: "web-device: the web's only, not this target's");
+    return 1;
+}

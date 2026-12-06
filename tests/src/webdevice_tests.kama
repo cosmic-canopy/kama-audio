@@ -1,0 +1,693 @@
+file @compileFor(ARCH_WASM32);
+
+// web-device: audio::WebAudioDevice in a browser, the gate's browser leg (decision 64). tools/test.sh runs
+// `kama run tests/kama.json --target WASM --headless -- web-device <kind>` in each browser tools/browsers.mjs names,
+// debug and release, `<kind>` the browser's (firefox, chrome-for-testing, edge or chrome), as @kama/gpu's legs are told.
+// - **The cases run on std::app's loop,** a step a tick, each within its own deadline: a browser starts the worklet's
+//   thread, as it starts a Wasm Worker, only once the page's thread is idle.
+// - **The program prints `web-device: <n> cases, <m> failed`** and quits with 1 when any failed. tools/test.sh holds
+//   the cases that passed to the cases this file names, so a case skipped fails the leg.
+// - **Nothing here makes a sound:** every callback writes silence.
+
+import { Tally, countedIn, core::println, std::app::App, std::app::Lifecycle, std::app::Pace, std::app::run,
+         std::app::quit, std::memory::Owned, std::concurrent::Atomic, std::concurrent::MemoryOrder,
+         std::time::monotonicNow, audio::AudioMemory, audio::AudioDevice, audio::boxDevice, audio::WebAudioDevice,
+         audio::WebAudioDeviceOptions, audio::DeviceRequest, audio::DeviceFormat, audio::DeviceError, audio::DeviceState,
+         audio::DeviceTimestamp, audio::DeviceUnderruns, audio::LatencyHint, audio::AudioContext,
+         audio::AudioContextOptions, audio::AudioContextState, audio::AudioTimestamp, audio::AudioError };
+
+export { webDeviceRun, webBlockBytesIn, webDestinationChannelsIn, webHintGivenIn };
+
+// The package's seams into a web device (`friend` grants in `src/webaudio.kama`).
+fn int64 webBlockBytesIn(ref WebAudioDevice device) { return device.blockBytes(); }
+
+fn int64 webDestinationChannelsIn(ref WebAudioDevice device) { return device.destinationChannels(); }
+
+unsafe fn Optional<LatencyHint> webHintGivenIn(ref WebAudioDevice device) { return device.hintGiven(); }
+
+comptime int64 MS = 1000000;
+comptime int64 LIMIT = 8000;   // a case's deadline, in milliseconds
+comptime int64 RESERVE = 65536;
+
+fn int64 nowNs() { return cast<int64>(monotonicNow().rawNanos); }
+
+// ---- helpers ----------------------------------------------------------------------------------------------------------
+
+fn string stateNamed(DeviceState s) {
+    return match (s) {
+        case Unopened: "Unopened";
+        case Stopped: "Stopped";
+        case Running: "Running";
+        case Closed: "Closed";
+    };
+}
+
+fn string errorNamed(DeviceError e) {
+    return match (e) {
+        case NotSupported: "NotSupported";
+        case InvalidState: "InvalidState";
+        case OutOfMemory: "OutOfMemory";
+    };
+}
+
+// "" when taken, or the error's name.
+fn string calledAs(const ref Result<Unit, DeviceError> r) {
+    return match (r) {
+        case Ok(value: u): "";
+        case Err(error: e): errorNamed(e: e);
+    };
+}
+
+fn string openedAs(const ref Result<DeviceFormat, DeviceError> r) {
+    return match (r) {
+        case Ok(value: f): "";
+        case Err(error: e): errorNamed(e: e);
+    };
+}
+
+// A web device drawing from `memory`, keeping `reserve` bytes of its worklet's stack for the render.
+unsafe fn Optional<WebAudioDevice> webDevice(AudioMemory memory, int64 reserve) {
+    WebAudioDeviceOptions o = WebAudioDeviceOptions.make();
+    o.memory = memory;
+    o.renderReserve = reserve;
+    Result<WebAudioDevice, DeviceError> made = WebAudioDevice.make(options: o);
+    return match (give made) {
+        case Ok(value: d): Optional::Some(value: give d);
+        case Err(error: e): Optional::None;
+    };
+}
+
+// What the worklet's callbacks saw, written on the worklet's thread and read on the page's.
+type resource Recorder {
+    Atomic<int64> calls;
+    Atomic<int64> channels;
+    Atomic<int64> frameStride;
+    Atomic<int64> channelStride;
+    Atomic<int64> frames;
+    Atomic<int64> asked;
+
+    public ctor make() {
+        this.calls = Atomic.make(value: 0);
+        this.channels = Atomic.make(value: 0);
+        this.frameStride = Atomic.make(value: 0);
+        this.channelStride = Atomic.make(value: 0);
+        this.frames = Atomic.make(value: 0);
+        this.asked = Atomic.make(value: 0);
+    }
+
+    @noheap public fn void saw(int32 lanes, int64 frameStep, int64 channelStep, int64 count) {
+        this.channels.storeExplicit(value: cast<int64>(lanes), order: MemoryOrder::Relaxed);
+        this.frameStride.storeExplicit(value: frameStep, order: MemoryOrder::Relaxed);
+        this.channelStride.storeExplicit(value: channelStep, order: MemoryOrder::Relaxed);
+        this.frames.storeExplicit(value: count, order: MemoryOrder::Relaxed);
+        int64 sum = this.asked.loadExplicit(order: MemoryOrder::Relaxed) + count;
+        this.asked.storeExplicit(value: sum, order: MemoryOrder::Release);
+        int64 n = this.calls.loadExplicit(order: MemoryOrder::Relaxed) + 1;
+        this.calls.storeExplicit(value: n, order: MemoryOrder::Release);
+    }
+
+    public fn int64 callbacks() { return this.calls.loadExplicit(order: MemoryOrder::Acquire); }
+
+    public fn int64 framesAsked() { return this.asked.loadExplicit(order: MemoryOrder::Acquire); }
+
+    // What the last callback was handed: "<channels> channels of <frames> frames, strides <frame> and <channel>".
+    public fn string last() {
+        int64 n = this.callbacks();
+        int64 c = this.channels.loadExplicit(order: MemoryOrder::Relaxed);
+        int64 f = this.frames.loadExplicit(order: MemoryOrder::Relaxed);
+        int64 fs = this.frameStride.loadExplicit(order: MemoryOrder::Relaxed);
+        int64 cs = this.channelStride.loadExplicit(order: MemoryOrder::Relaxed);
+        return "${c} channels of ${f} frames, strides ${fs} and ${cs}";
+    }
+}
+
+// The worklet's callback: silence where the strides say, and what it was handed noted.
+@noheap unsafe fn void silence(UnsafePtr user, UnsafePtr<float32> output, int32 channels, int64 frameStride,
+                               int64 channelStride, int64 frames) {
+    int64 c = 0;
+    while (c < cast<int64>(channels)) {
+        int64 f = 0;
+        while (f < frames) {
+            output[cast<isize>(f * frameStride + c * channelStride)] = 0;
+            f = f + 1;
+        }
+        c = c + 1;
+    }
+    UnsafePtr<Recorder> r = cast<UnsafePtr<Recorder>>(user);
+    r[0].saw(lanes: channels, frameStep: frameStride, channelStep: channelStride, count: frames);
+}
+
+// ---- the cases --------------------------------------------------------------------------------------------------------
+
+type resource WebCases implements App {
+    Tally tally;
+    string browser = "";
+    int32 index = 0;         // the case running
+    int32 stage = 0;         // its step
+    int64 began = 0;         // when the case began, in nanoseconds on kama's clock
+    int64 mark = 0;          // a case's own moment or count
+    int64 seen = 0;
+    int32 round = 0;
+    string fault = "";
+    Optional<WebAudioDevice> device = Optional::None;
+    Optional<WebAudioDevice> other = Optional::None;
+    Optional<AudioContext> context = Optional::None;
+    DeviceFormat format;
+    InlineArray<int64>#(4) cells;    // the counted memory's: blocks out, bytes out, allocations, the budget
+    Recorder rec;
+
+    public ctor make(string browser) {
+        this.tally = Tally.make();
+        this.browser = give browser;
+        this.format = DeviceFormat.make(sampleRate: 0, channels: 0, period: 0);
+        this.cells = [0; (4)];
+        this.rec = Recorder.make();
+    }
+
+    fn void next() {
+        this.index = this.index + 1;
+        this.stage = 0;
+        this.began = nowNs();
+        this.fault = "";
+        this.round = 0;
+    }
+
+    fn bool late() { return nowNs() - this.began > LIMIT * MS; }
+
+    unsafe fn AudioMemory counted() {
+        return countedIn(cells: addr(of: this.cells[0]));
+    }
+
+    fn void countFrom(int64 budget) {
+        this.cells[0] = 0;
+        this.cells[1] = 0;
+        this.cells[2] = 0;
+        this.cells[3] = budget;
+    }
+
+    // The device's state, Unopened for none.
+    unsafe fn DeviceState deviceState() {
+        return match (this.device) {
+            case Some(value: d): d.state();
+            case None: DeviceState::Unopened;
+        };
+    }
+
+    // ---- 0: a request it cannot play ----
+    unsafe fn void refused() {
+        string why = "";
+        string name = "web device: a request it cannot play, or more channels than the page's destination, is NotSupported and leaves it unopened";
+        Optional<WebAudioDevice> made = webDevice(memory: AudioMemory.global(), reserve: RESERVE);
+        WebAudioDevice d = match (give made) {
+            case Some(value: x): give x;
+            case None: { this.tally.verdict(name: name, why: "no device"); this.next(); return; }
+        };
+        DeviceRequest none = DeviceRequest.make(channels: 0);
+        DeviceRequest many = DeviceRequest.make(channels: 33);
+        DeviceRequest low = DeviceRequest.make(channels: 2);
+        low.sampleRate = 2999;
+        DeviceRequest high = DeviceRequest.make(channels: 2);
+        high.sampleRate = 768001;
+        DeviceRequest still = DeviceRequest.make(channels: 2);
+        still.period = 0;
+        DeviceRequest endless = DeviceRequest.make(channels: 2);
+        float64 inf = 1.0 / 0.0;
+        endless.latencyHint = LatencyHint::Seconds(seconds: inf);
+        string got = openedAs(r: d.open(request: none, render: silence, user: null));
+        if (why.isEmpty() && got != "NotSupported") { why = "no channel: '${got}'"; }
+        got = openedAs(r: d.open(request: many, render: silence, user: null));
+        if (why.isEmpty() && got != "NotSupported") { why = "33 channels: '${got}'"; }
+        got = openedAs(r: d.open(request: low, render: silence, user: null));
+        if (why.isEmpty() && got != "NotSupported") { why = "2,999 Hz: '${got}'"; }
+        got = openedAs(r: d.open(request: high, render: silence, user: null));
+        if (why.isEmpty() && got != "NotSupported") { why = "768,001 Hz: '${got}'"; }
+        got = openedAs(r: d.open(request: still, render: silence, user: null));
+        if (why.isEmpty() && got != "NotSupported") { why = "a period of 0: '${got}'"; }
+        got = openedAs(r: d.open(request: endless, render: silence, user: null));
+        if (why.isEmpty() && got != "NotSupported") { why = "a latency of +infinity seconds: '${got}'"; }
+        // More channels than the page's destination takes: refused, and the context it made forgotten.
+        DeviceRequest wide = DeviceRequest.make(channels: 32);
+        got = openedAs(r: d.open(request: wide, render: silence, user: null));
+        int64 most = webDestinationChannelsIn(device: d);
+        if (why.isEmpty() && most < 1) { why = "the open read no destination's channels"; }
+        if (why.isEmpty() && most < 32 && got != "NotSupported") { why = "32 channels on a destination of ${most}: '${got}'"; }
+        if (why.isEmpty() && most >= 32) { why = "the destination takes ${most} channels, so none is too many here"; }
+        string s = stateNamed(s: d.state());
+        if (why.isEmpty() && s != "Unopened") { why = "after the refusals it was ${s}"; }
+        int64 drawn = webBlockBytesIn(device: d);
+        if (why.isEmpty() && drawn != 0) { why = "a refused open drew ${drawn} bytes"; }
+        this.tally.verdict(name: name, why: why);
+        this.next();
+    }
+
+    // ---- 1: its calls in order ----
+    unsafe fn void inOrder() {
+        if (this.stage == 0) {
+            Optional<WebAudioDevice> made = webDevice(memory: AudioMemory.global(), reserve: RESERVE);
+            WebAudioDevice d = match (give made) { case Some(value: x): give x; case None: { this.tally.verdict(name: "web device: its calls answer in order, and every call after the close is InvalidState", why: "no device"); this.next(); return; } };
+            string got = calledAs(r: d.start());
+            if (got != "InvalidState") { this.fault = "a start before the open: '${got}'"; }
+            got = calledAs(r: d.stop());
+            if (this.fault.isEmpty() && got != "InvalidState") { this.fault = "a stop before the open: '${got}'"; }
+            got = openedAs(r: d.open(request: DeviceRequest.make(channels: 2), render: silence, user: cast<UnsafePtr>(addr(of: this.rec))));
+            if (this.fault.isEmpty() && got != "") { this.fault = "the open: '${got}'"; }
+            got = openedAs(r: d.open(request: DeviceRequest.make(channels: 2), render: silence, user: null));
+            if (this.fault.isEmpty() && got != "InvalidState") { this.fault = "a second open: '${got}'"; }
+            d.close();
+            got = calledAs(r: d.start());
+            if (this.fault.isEmpty() && got != "InvalidState") { this.fault = "a start after the close: '${got}'"; }
+            got = calledAs(r: d.stop());
+            if (this.fault.isEmpty() && got != "InvalidState") { this.fault = "a stop after the close: '${got}'"; }
+            got = openedAs(r: d.open(request: DeviceRequest.make(channels: 2), render: silence, user: null));
+            if (this.fault.isEmpty() && got != "InvalidState") { this.fault = "an open after the close: '${got}'"; }
+            d.close();
+            // Closed before it was opened: Closed at once, and never opened.
+            Optional<WebAudioDevice> early = webDevice(memory: AudioMemory.global(), reserve: RESERVE);
+            match (early) {
+                case Some(value: e): {
+                    e.close();
+                    string se = stateNamed(s: e.state());
+                    if (this.fault.isEmpty() && se != "Closed") { this.fault = "a device closed before its open was ${se}"; }
+                    got = openedAs(r: e.open(request: DeviceRequest.make(channels: 2), render: silence, user: null));
+                    if (this.fault.isEmpty() && got != "InvalidState") { this.fault = "an open of a device closed before it: '${got}'"; }
+                }
+                case None: { }
+            };
+            this.device = Optional::Some(value: give d);
+            this.stage = 1;
+            return;
+        }
+        // The page's close resolves later: then it is Closed.
+        string s = stateNamed(s: this.deviceState());
+        if (s == "Closed" || this.late()) {
+            if (this.fault.isEmpty() && s != "Closed") { this.fault = "the page's close did not resolve: ${s}"; }
+            this.tally.verdict(name: "web device: its calls answer in order, and every call after the close is InvalidState", why: this.fault);
+            this.device = Optional::None;
+            this.next();
+        }
+    }
+
+    // ---- 2: no room in the program's memory ----
+    unsafe fn void noRoom() {
+        string why = "";
+        Optional<WebAudioDevice> negative = webDevice(memory: AudioMemory.global(), reserve: -1);
+        bool refused = match (negative) { case Some(value: x): false; case None: true; };
+        if (!refused) { why = "a negative render reserve was taken"; }
+        this.countFrom(budget: 1024);
+        {
+            Optional<WebAudioDevice> made = webDevice(memory: this.counted(), reserve: RESERVE);
+            match (made) {
+                case Some(value: d): {
+                    string got = openedAs(r: d.open(request: DeviceRequest.make(channels: 2), render: silence, user: null));
+                    if (why.isEmpty() && got != "OutOfMemory") { why = "an open with 1,024 bytes of room answered '${got}'"; }
+                    string s = stateNamed(s: d.state());
+                    if (why.isEmpty() && s != "Unopened") { why = "after it the device was ${s}"; }
+                }
+                case None: { if (why.isEmpty()) { why = "no device"; } }
+            };
+        }
+        int64 blocks = this.cells[0];
+        if (why.isEmpty() && blocks != 0) { why = "${blocks} blocks were left out"; }
+        this.tally.verdict(name: "web device: no room in the program's memory is OutOfMemory, nothing left drawn, and a negative reserve is refused",
+                     why: why);
+        this.next();
+    }
+
+    // ---- 3: the stack, sized at the open ----
+    unsafe fn void sized() {
+        if (this.stage == 0) {
+            this.countFrom(budget: -1);
+            Optional<WebAudioDevice> one = webDevice(memory: this.counted(), reserve: RESERVE);
+            Optional<WebAudioDevice> two = webDevice(memory: this.counted(), reserve: 0);
+            match (one) {
+                case Some(value: d): {
+                    string got = openedAs(r: d.open(request: DeviceRequest.make(channels: 1), render: silence, user: null));
+                    if (got != "") { this.fault = "the open of one channel: '${got}'"; }
+                }
+                case None: { this.fault = "no device"; }
+            };
+            match (two) {
+                case Some(value: d): {
+                    Result<DeviceFormat, DeviceError> r = d.open(request: DeviceRequest.make(channels: 2), render: silence, user: null);
+                    match (r) {
+                        case Ok(value: f): { this.format = f; }
+                        case Err(error: e): { if (this.fault.isEmpty()) { string n = errorNamed(e: e); this.fault = "the open of two channels: '${n}'"; } }
+                    };
+                }
+                case None: { this.fault = "no device"; }
+            };
+            if (this.fault.isEmpty()) {
+                int64 withReserve = match (one) { case Some(value: d): webBlockBytesIn(device: d); case None: 0; };
+                int64 without = match (two) { case Some(value: d): webBlockBytesIn(device: d); case None: 0; };
+                int64 quantum = this.format.period;
+                int64 frames = 2 * quantum * 4;
+                int64 drawn = this.cells[1];
+                if (drawn != withReserve + without) { this.fault = "the memory gave ${drawn} bytes where the blocks are ${withReserve} and ${without}"; }
+                // Two channels and no reserve: the frames, the struct and the control block, aligned.
+                if (this.fault.isEmpty() && (without < frames || without > frames + 256)) { this.fault = "two channels of ${quantum} frames and no reserve drew ${without} bytes, where ${frames} and the control are due"; }
+                // One channel with the reserve: one channel's frames less, the reserve more.
+                int64 diff = withReserve - without;
+                int64 due = RESERVE - quantum * 4;
+                if (this.fault.isEmpty() && diff != due) { this.fault = "one channel and a reserve of ${RESERVE} drew ${withReserve} bytes, ${diff} more than two and none, where ${due} more was due"; }
+            }
+            match (one) { case Some(value: d): { d.close(); } case None: { } };
+            match (two) { case Some(value: d): { d.close(); } case None: { } };
+            this.device = give one;
+            this.other = give two;
+            this.stage = 1;
+            return;
+        }
+        DeviceState a = this.deviceState();
+        DeviceState b = match (this.other) { case Some(value: d): d.state(); case None: DeviceState::Unopened; };
+        bool both = a == DeviceState::Closed && b == DeviceState::Closed;
+        if (both || this.late()) {
+            if (this.fault.isEmpty() && !both) { this.fault = "the page's closes did not resolve"; }
+            this.device = Optional::None;
+            this.other = Optional::None;
+            int64 blocks = this.cells[0];
+            if (this.fault.isEmpty() && blocks != 0) { this.fault = "dropped once closed, ${blocks} blocks were left out"; }
+            this.tally.verdict(name: "web device: the worklet's stack is sized at the open, from the channels, the quantum and the reserve, and given back at a drop once closed",
+                         why: this.fault);
+            this.next();
+        }
+    }
+
+    // ---- 4: the latencyHint reaches the page's context ----
+    unsafe fn void hinted() {
+        LatencyHint asked = LatencyHint::Interactive;
+        if (this.round == 1) { asked = LatencyHint::Balanced; }
+        if (this.round == 2) { asked = LatencyHint::Playback; }
+        if (this.round == 3) { asked = LatencyHint::Seconds(seconds: 0.08); }
+        if (this.stage == 0) {
+            Optional<WebAudioDevice> made = webDevice(memory: AudioMemory.global(), reserve: RESERVE);
+            match (made) {
+                case Some(value: d): {
+                    DeviceRequest r = DeviceRequest.make(channels: 2);
+                    r.latencyHint = asked;
+                    string got = openedAs(r: d.open(request: r, render: silence, user: null));
+                    if (got != "" && this.fault.isEmpty()) { this.fault = "round ${this.round}: the open answered '${got}'"; }
+                    Optional<LatencyHint> given = webHintGivenIn(device: d);
+                    string want = hintNamed(h: asked);
+                    string have = match (given) { case Some(value: h): hintNamed(h: h); case None: "none"; };
+                    if (this.fault.isEmpty() && have != want) { this.fault = "asked for ${want}, the page's context was made with ${have}"; }
+                    d.close();
+                }
+                case None: { this.fault = "no device"; }
+            };
+            this.device = give made;
+            this.stage = 1;
+            return;
+        }
+        if (this.deviceState() == DeviceState::Closed || this.late()) {
+            this.device = Optional::None;
+            this.round = this.round + 1;
+            this.stage = 0;
+            if (this.round == 4 || this.late()) {
+                this.tally.verdict(name: "web device: the request's latencyHint is the one the page's context is made with", why: this.fault);
+                this.next();
+            }
+        }
+    }
+
+    // ---- 5 to 7: the callback, the states, and the stack given back ----
+    unsafe fn void plays() {
+        if (this.stage == 0) {
+            this.countFrom(budget: -1);
+            Optional<WebAudioDevice> made = webDevice(memory: this.counted(), reserve: RESERVE);
+            match (made) {
+                case Some(value: d): {
+                    Result<DeviceFormat, DeviceError> r = d.open(request: DeviceRequest.make(channels: 2), render: silence,
+                                                                 user: cast<UnsafePtr>(addr(of: this.rec)));
+                    match (r) {
+                        case Ok(value: f): { this.format = f; }
+                        case Err(error: e): { string n = errorNamed(e: e); this.fault = "the open: '${n}'"; }
+                    };
+                    string s = calledAs(r: d.start());
+                    if (this.fault.isEmpty() && s != "") { this.fault = "the start: '${s}'"; }
+                }
+                case None: { this.fault = "no device"; }
+            };
+            this.device = give made;
+            this.mark = this.rec.callbacks();
+            this.stage = 1;
+            return;
+        }
+        if (this.stage == 1) {
+            // Running, and calling back.
+            int64 calls = this.rec.callbacks();
+            bool running = this.deviceState() == DeviceState::Running;
+            if (this.fault.isEmpty() && !(running && calls > this.mark + 3) && !this.late()) { return; }
+            if (this.fault.isEmpty() && !running) { string s = stateNamed(s: this.deviceState()); this.fault = "started, it was ${s}"; }
+            if (this.fault.isEmpty() && calls <= this.mark + 3) { this.fault = "started, it was called back ${calls} times"; }
+            string handed = this.rec.last();
+            int64 q = this.format.period;
+            string want = "2 channels of ${q} frames, strides 1 and ${q}";
+            string why = copy this.fault;
+            if (why.isEmpty() && handed != want) { why = "the callback was handed ${handed}, where ${want} were due"; }
+            if (why.isEmpty() && q != 128) { why = "the context's quantum is ${q}, where the renderSizeHint asked 128"; }
+            this.tally.verdict(name: "web device: the callback is handed the quantum's frames, planar, of the channels opened", why: why);
+            match (this.device) { case Some(value: d): { string s = calledAs(r: d.stop()); if (this.fault.isEmpty() && s != "") { this.fault = "the stop: '${s}'"; } } case None: { } };
+            this.began = nowNs();
+            this.stage = 2;
+            return;
+        }
+        if (this.stage == 2) {
+            // Stopped, and quiet: its count still for 300 ms.
+            if (this.deviceState() != DeviceState::Stopped && !this.late()) { return; }
+            if (this.fault.isEmpty() && this.deviceState() != DeviceState::Stopped) { string s = stateNamed(s: this.deviceState()); this.fault = "stopped, it was ${s}"; }
+            this.mark = this.rec.callbacks();
+            this.seen = nowNs();
+            this.stage = 3;
+            return;
+        }
+        if (this.stage == 3) {
+            if (nowNs() - this.seen < 300 * MS) { return; }
+            int64 calls = this.rec.callbacks();
+            if (this.fault.isEmpty() && calls > this.mark + 1) { int64 more = calls - this.mark; this.fault = "stopped, it was called back ${more} more times in 300 ms"; }
+            match (this.device) { case Some(value: d): { string s = calledAs(r: d.start()); if (this.fault.isEmpty() && s != "") { this.fault = "the second start: '${s}'"; } } case None: { } };
+            this.mark = this.rec.callbacks();
+            this.began = nowNs();
+            this.stage = 4;
+            return;
+        }
+        if (this.stage == 4) {
+            int64 calls = this.rec.callbacks();
+            bool running = this.deviceState() == DeviceState::Running;
+            if (!(running && calls > this.mark + 3) && !this.late()) { return; }
+            if (this.fault.isEmpty() && !(running && calls > this.mark + 3)) { this.fault = "started again, it was not called back"; }
+            match (this.device) { case Some(value: d): { d.close(); } case None: { } };
+            this.mark = this.rec.callbacks();
+            this.seen = nowNs();
+            this.began = nowNs();
+            this.stage = 5;
+            return;
+        }
+        if (this.stage == 5) {
+            // Closed: no render once close() returned, and Closed once the page's close resolved.
+            int64 calls = this.rec.callbacks();
+            if (this.fault.isEmpty() && calls != this.mark) { int64 more = calls - this.mark; this.fault = "after close() returned it rendered ${more} more times"; }
+            bool closed = this.deviceState() == DeviceState::Closed;
+            if ((!closed || nowNs() - this.seen < 300 * MS) && !this.late()) { return; }
+            if (this.fault.isEmpty() && !closed) { string s = stateNamed(s: this.deviceState()); this.fault = "after the close it stayed ${s}"; }
+            this.tally.verdict(name: "web device: it runs only while started, stops when stopped, and renders nothing once close() returns, then Closed",
+                         why: this.fault);
+            int64 before = this.cells[0];
+            this.device = Optional::None;
+            int64 after = this.cells[0];
+            string why = "";
+            if (before != 1) { why = "while open it held ${before} blocks of the program's memory, where its 1 was due"; }
+            if (why.isEmpty() && after != 0) { why = "dropped once Closed, it left ${after} blocks out"; }
+            this.tally.verdict(name: "web device: dropped once the page's close resolved, it gives its block back", why: why);
+            this.next();
+        }
+    }
+
+    // ---- 8: a drop before the page's close resolved keeps the block ----
+    unsafe fn void hasty() {
+        string why = "";
+        this.countFrom(budget: -1);
+        {
+            Optional<WebAudioDevice> made = webDevice(memory: this.counted(), reserve: RESERVE);
+            match (made) {
+                case Some(value: d): {
+                    string got = openedAs(r: d.open(request: DeviceRequest.make(channels: 2), render: silence, user: null));
+                    if (got != "") { why = "the open: '${got}'"; }
+                }
+                case None: { why = "no device"; }
+            };
+        }
+        int64 blocks = this.cells[0];
+        if (why.isEmpty() && blocks != 1) { why = "dropped before its close resolved, it left ${blocks} blocks out where it keeps its 1"; }
+        this.tally.verdict(name: "web device: dropped before the page's close resolved, it keeps its block", why: why);
+        this.next();
+    }
+
+    // ---- 9 and 10: the timestamp and the underruns ----
+    unsafe fn void heard() {
+        if (this.stage == 0) {
+            Optional<WebAudioDevice> made = webDevice(memory: AudioMemory.global(), reserve: RESERVE);
+            match (made) {
+                case Some(value: d): {
+                    Result<DeviceFormat, DeviceError> r = d.open(request: DeviceRequest.make(channels: 2), render: silence,
+                                                                 user: cast<UnsafePtr>(addr(of: this.rec)));
+                    match (r) {
+                        case Ok(value: f): { this.format = f; }
+                        case Err(error: e): { string n = errorNamed(e: e); this.fault = "the open: '${n}'"; }
+                    };
+                    DeviceTimestamp t = d.timestamp();
+                    if (this.fault.isEmpty() && t.known) { this.fault = "known before a frame was heard"; }
+                    string s = calledAs(r: d.start());
+                    if (this.fault.isEmpty() && s != "") { this.fault = "the start: '${s}'"; }
+                }
+                case None: { this.fault = "no device"; }
+            };
+            this.device = give made;
+            this.mark = this.rec.framesAsked();
+            this.stage = 1;
+            return;
+        }
+        if (this.stage == 1) {
+            DeviceTimestamp t = match (this.device) { case Some(value: d): d.timestamp(); case None: DeviceTimestamp.make(); };
+            if (!t.known && !this.late()) { return; }
+            int64 asked = this.rec.framesAsked();
+            int64 now = nowNs();
+            string why = copy this.fault;
+            if (why.isEmpty() && !t.known) { why = "no timestamp known in ${LIMIT} ms"; }
+            int64 rate = this.format.sampleRate;
+            int64 frame = t.frame;
+            int64 at = t.nanos;
+            int64 latency = t.latency;
+            if (why.isEmpty() && (frame < 0 || frame > asked || frame < asked - rate)) { why = "frame ${frame} heard of ${asked} asked for, not within a second before them"; }
+            if (why.isEmpty() && (at > now + 1000 * MS || at < now - 1000 * MS)) { int64 off = at - now; why = "heard ${off} ns from now"; }
+            if (why.isEmpty() && (latency < 0 || latency > 1000 * MS)) { why = "a latency of ${latency} ns"; }
+            this.tally.verdict(name: "web device: its timestamp is known once a frame is heard, within a second of the frames asked and of now", why: why);
+            DeviceUnderruns u = match (this.device) { case Some(value: d): d.underruns(); case None: DeviceUnderruns.make(); };
+            string uwhy = copy this.fault;
+            bool firefox = this.browser == "firefox";
+            if (uwhy.isEmpty() && firefox && u.known) { uwhy = "known in Firefox, which has no playbackStats"; }
+            if (uwhy.isEmpty() && !firefox && !u.known) { uwhy = "unknown in ${this.browser}, which has playbackStats"; }
+            if (uwhy.isEmpty() && u.known && (u.total < 1 || u.events < 0 || u.frames < 0 || u.frames > u.total)) {
+                int64 e = u.events;
+                int64 f = u.frames;
+                int64 tot = u.total;
+                uwhy = "playback statistics of ${e} events, ${f} frames missed of ${tot}";
+            }
+            this.tally.verdict(name: "web device: its underruns are known where the page has playbackStats, and unknown in Firefox", why: uwhy);
+            match (this.device) { case Some(value: d): { d.close(); } case None: { } };
+            this.began = nowNs();
+            this.stage = 2;
+            return;
+        }
+        if (this.deviceState() == DeviceState::Closed || this.late()) {
+            this.device = Optional::None;
+            this.next();
+        }
+    }
+
+    // ---- 11: an AudioContext over the device ----
+    unsafe fn void overContext() {
+        if (this.stage == 0) {
+            Optional<WebAudioDevice> made = webDevice(memory: AudioMemory.global(), reserve: RESERVE);
+            WebAudioDevice d = match (give made) {
+                case Some(value: x): give x;
+                case None: { this.tally.verdict(name: "web device: an AudioContext over it renders, its currentTime moving and its output timestamp mapped", why: "no device"); this.next(); return; }
+            };
+            Optional<Owned<AudioDevice, AudioMemory>> boxed = boxDevice(memory: AudioMemory.global(), device: give d);
+            Owned<AudioDevice, AudioMemory> b = match (give boxed) {
+                case Some(value: x): give x;
+                case None: { this.tally.verdict(name: "web device: an AudioContext over it renders, its currentTime moving and its output timestamp mapped", why: "not boxed"); this.next(); return; }
+            };
+            AudioContextOptions o = AudioContextOptions.make();
+            o.nodeCapacity = 8;
+            o.ringCapacity = 64;
+            o.backlogCapacity = 64;
+            o.connectionCapacity = 16;
+            o.eventCapacity = 64;
+            o.bufferCapacity = 4;
+            Result<AudioContext, AudioError> c = AudioContext.make(options: o, device: give b);
+            match (give c) {
+                case Ok(value: x): { this.context = Optional::Some(value: give x); }
+                case Err(error: e): { this.fault = "the context was not made"; }
+            };
+            this.stage = 1;
+            return;
+        }
+        if (this.stage == 1) {
+            float64 time = 0.0;
+            AudioTimestamp ts = AudioTimestamp.make();
+            match (this.context) {
+                case Some(value: c): {
+                    c.update();
+                    time = c.currentTime();
+                    ts = c.getOutputTimestamp();
+                }
+                case None: { }
+            };
+            bool moving = time > 0.25 && ts.contextTime > 0.0 && ts.performanceTime > 0.0;
+            if (!moving && this.fault.isEmpty() && !this.late()) { return; }
+            string why = copy this.fault;
+            float64 ct = ts.contextTime;
+            float64 pt = ts.performanceTime;
+            if (why.isEmpty() && !moving) { why = "after ${LIMIT} ms its currentTime was ${time} s, its output timestamp ${ct} s at ${pt} ms"; }
+            if (why.isEmpty() && ct > time) { why = "its output timestamp's ${ct} s is ahead of its currentTime's ${time} s"; }
+            float64 nowMs = cast<float64>(nowNs()) / 1000000.0;
+            if (why.isEmpty() && (pt > nowMs + 1000.0 || pt < nowMs - 1000.0)) { why = "its output timestamp is heard at ${pt} ms where now is ${nowMs} ms"; }
+            this.tally.verdict(name: "web device: an AudioContext over it renders, its currentTime moving and its output timestamp mapped", why: why);
+            match (this.context) { case Some(value: c): { Result<Unit, AudioError> r = c.close(); } case None: { } };
+            this.began = nowNs();
+            this.stage = 2;
+            return;
+        }
+        AudioContextState s = AudioContextState::Suspended;
+        match (this.context) { case Some(value: c): { c.update(); s = c.state(); } case None: { s = AudioContextState::Closed; } };
+        if (s == AudioContextState::Closed || this.late()) {
+            this.context = Optional::None;
+            this.next();
+        }
+    }
+
+    public unsafe fn bool tick() {
+        if (this.index == 0) { this.refused(); }
+        else if (this.index == 1) { this.inOrder(); }
+        else if (this.index == 2) { this.noRoom(); }
+        else if (this.index == 3) { this.sized(); }
+        else if (this.index == 4) { this.hinted(); }
+        else if (this.index == 5) { this.plays(); }
+        else if (this.index == 6) { this.hasty(); }
+        else if (this.index == 7) { this.heard(); }
+        else if (this.index == 8) { this.overContext(); }
+        else {
+            int32 ran = this.tally.count();
+            int32 bad = this.tally.failed();
+            println(s: "web-device: ${ran} cases, ${bad} failed");
+            if (bad > 0) { quit(code: 1); } else { quit(code: 0); }
+            return false;
+        }
+        return true;
+    }
+
+    public fn void lifecycle(Lifecycle event) { }
+}
+
+fn string hintNamed(LatencyHint h) {
+    return match (h) {
+        case Interactive: "interactive";
+        case Balanced: "balanced";
+        case Playback: "playback";
+        case Seconds(seconds: s): "${s} s";
+    };
+}
+
+// What this program was built as, printed first, so the gate holds each leg to the build it names.
+@compileFor(RELEASE)
+fn string buildKind() { return "release"; }
+@compileFor(DEBUG)
+fn string buildKind() { return "debug"; }
+
+// The web device's cases, on std::app's loop: they end the program, with 1 when any failed.
+unsafe fn uint8 webDeviceRun(string browser) {
+    string built = buildKind();
+    println(s: "web-device: ran, ${built}, in ${browser}");
+    run(app: new WebCases.make(browser: give browser), pace: Pace::AtMost(hz: 100.0));
+    return 0;
+}

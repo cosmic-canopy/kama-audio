@@ -2,14 +2,41 @@
 // and release and runs it natively, and builds it for wasm and runs it under node. A failing case prints its name, and
 // the exit status is 1 when any case failed. Nothing here makes a sound: every render is offline, or through a manual
 // device a case drives, or miniaudio's null device, which plays to nothing. Only with KAMA_AUDIO_TESTS set to
-// "real-output" does it open the machine's own output (decision 61), and then it writes silence.
+// "real-output" does it open the machine's own output (decision 61), and then it writes silence. Given `web-device`
+// and the browser's kind as its arguments, it runs only the web device's cases, in a browser (decision 64).
 
 import { core::println, Tally, ringTests, backlogTests, slotsTests, slotArrayTests, nodesTests, commandsTests,
          audioSideTests, connectTests, disconnectTests, renderTests, suspendTests, destinationTests, constantTests, stopTests,
          paramTests, automationTests, bufferTests, bufferSourceTests, mixTests, goldenTests, loopTests, curveTests,
-         rateTests, deviceTests, tripleTests, realtimeTests, clockTests, miniaudioTests, realOutputTests, core::env::envOr };
+         rateTests, deviceTests, tripleTests, realtimeTests, clockTests, miniaudioTests, realOutputTests, webDeviceRun,
+         core::env::envOr, core::env::args, core::env::Args };
+
+// The browser's kind after `web-device` among the program's arguments, or none when it was not given.
+unsafe fn Optional<string> webDeviceAsked() {
+    Args a = args();
+    int32 i = 0;
+    while (i < a.count()) {
+        Optional<string> one = a.get(at: i);
+        bool found = match (one) { case Some(value: s): s == "web-device"; case None: false; };
+        if (found) {
+            Optional<string> kind = a.get(at: i + 1);
+            return match (kind) {
+                case Some(value: k): Optional::Some(value: copy k);
+                case None: Optional::Some(value: "unknown");
+            };
+        }
+        i = i + 1;
+    }
+    return Optional::None;
+}
 
 fn uint8 main() {
+    // tools/test.sh's browser leg (decision 64): only the web device's cases, which end the program themselves.
+    Optional<string> browser = webDeviceAsked();
+    match (browser) {
+        case Some(value: b): { return webDeviceRun(browser: copy b); }
+        case None: { }
+    };
     Tally t = Tally.make();
     // tools/test.sh's real-output leg (decision 61): only the cases on the machine's default output, which write silence.
     if (envOr(name: "KAMA_AUDIO_TESTS", dflt: "") == "real-output") {

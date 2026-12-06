@@ -1050,7 +1050,18 @@ This repository's documents, each to one purpose:
          origin's own;
        - run both gates on the pin, the package's with its real-output leg, which writes silence to the default output
          (decision 61);
-       - read kama's log on origin's `dev` since `4c2fd7cb` (the pin, `349fde25`, is 0.9.1056).
+       - read kama's log on origin's `dev` since `9ec728e5` (the pin, `07679969`, is 0.9.1073).
+
+       **At the session of 2026-12-06, every repository was even with its origin, and the range through `9ec728e5` was
+       read: 0.9.1069 to 0.9.1073 close KR-467 to KR-470, this package's KAUD-14, KAUD-12, KAUD-13 and KAUD-15, so the
+       pin moved to 0.9.1073 at the owner's word ("Bump now (Recommended)"; kyoten `bf804c8`).**
+       - Both gates were green on 0.9.1068 first: this package's (437 natively, 427 on wasm), and kyoten's at `8ca5310`
+         in 42 minutes, fps 469 B under its 7.0.0 entry, which the empty world's frame makes smaller on emcc 7.0.0 and
+         larger on 6.0.13 (kyoten-example-fps `d301e2a`, the entry lowered with that reason).
+       - On 0.9.1073 with nothing else changed: this package's gate (437 and 427), kyoten's in 40 minutes (the engine's
+         1151 on every leg, the tool's 471, fps unchanged), and kama-jolt's. Then the four workarounds went (`fc304f5`,
+         `b4f20d0`, `fde07a3`, KAUD-13 having no site here), each removal gated, and both floors are 0.9.1073.
+       - kama-jolt's JOLT-8 was the Windows box's item for the Mac, done on its new scene (kama-jolt `9806a4e`).
 
        **At the session of 2026-12-05, every repository was even with its origin, the range through `4c2fd7cb` was
        read, and the pin stays.**
@@ -1206,7 +1217,10 @@ This repository's documents, each to one purpose:
 
   The synth's oscillators (`synth.kama`) need band-limiting first, since Web Audio's must not alias. Taken code is held
   to this package's rules like any other: test-first, proved by mutation.
-- **The pin is 0.9.1068 (`41baf742`) on both machines.**
+- **The pin is 0.9.1073 (`07679969`, the v0.9.1073 tag), bumped on the Mac on 2026-12-06** (kyoten `bf804c8`), at
+  the owner's word, for KR-467 to KR-470, this package's four open gaps. Built from a clean clone with `make -j4` in
+  56 s; 0.9.1068 is kept in kyoten's `.scratch/kama-pin-0.9.1068`. The Windows box rebuilds it at its next start.
+- **Before it, 0.9.1068 (`41baf742`) on both machines.**
   - The Windows box bumped kyoten's `.kama-version` to it at its sixty-second session's start (2026-12-04, kyoten
     `66e698b`), at the owner's word ("A bump now it definitely fine"), for 0.9.1061 and 0.9.1062's views split between
     a `scope`'s children (KY-15). It ran this package's suite on it: 431 cases natively and 423 on wasm, but its

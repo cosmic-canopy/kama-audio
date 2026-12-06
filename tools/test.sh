@@ -195,7 +195,23 @@ fi
 # context start with no gesture. `kama run` has no time limit, so each run is bounded (perl's alarm: macOS has no
 # `timeout`). A run must say it ran the build it names, and pass every case webdevice_tests.kama names, so a case
 # skipped fails the leg.
-bounded() { perl -e 'alarm shift; exec @ARGV' 300 "$@"; }
+#
+# The run gets a process group of its own, and the bound ends the whole group, TERM first. `kama run` closes its browser
+# on TERM, INT and HUP, but the alarm's own ALRM, or a KILL, ends it outright and leaves the browser behind, and a page
+# that hung (a case stuck, a mutation's hang) then spins a core until someone finds it. Two headless Chrome for Testing
+# pages from step 2.1's mutation pass were found doing that an hour on (2026-12-06), and a page made to hang, bounded the
+# old way, left its browser again; bounded this way, none.
+bounded() {
+    perl -e '
+        my $secs = shift;
+        my $pid = fork() // die "bounded: fork: $!\n";
+        if ($pid == 0) { setpgrp(0, 0); exec @ARGV or die "bounded: exec: $!\n"; }
+        $SIG{ALRM} = sub { kill "TERM", -$pid; sleep 2; kill "KILL", -$pid; waitpid($pid, 0); exit 142; };
+        alarm $secs;
+        waitpid($pid, 0);
+        exit(($? & 127) ? 128 + ($? & 127) : $? >> 8);
+    ' 300 "$@"
+}
 webCases="$(grep -o '"web device: [^"]*"' tests/src/webdevice_tests.kama | sort -u | wc -l | tr -d ' ')"
 for mode in debug release; do
     step "the web device's cases, $mode, in each browser (kama run --headless -- web-device)"

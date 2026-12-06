@@ -28,7 +28,8 @@ import { Tally, named, takes, refuses, countedIn, bufferOf, readyOf, stereoRampO
          audio::AudioPlaybackStats, audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioBuffer,
          audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, audio::ConstantSourceNode,
          audio::ConstantSourceOptions, audio::AudioDestinationNode, audio::BaseAudioContext, audio::GainNode,
-         audio::RenderRequest, audio::DeviceRequest, audio::DeviceRender, audio::dsp::RateConverter, audio::dsp::RateError };
+         audio::RenderRequest, audio::DeviceRequest, audio::DeviceRender, audio::LatencyHint, audio::dsp::RateConverter,
+         audio::dsp::RateError };
 
 export { realtimeTests, realtimeRowsHeldIn, realtimeAudioHeldIn, realtimeFormatIn };
 
@@ -1354,6 +1355,77 @@ unsafe fn string noStatsWhereTheDeviceCannotCount() {
     return timestampIs(context: context, contextTime: 64.0 / 48000.0, performanceTime: 1.0, moment: "its frame 64 heard");
 }
 
+// ---- the latency hint (decision 67) ------------------------------------------------------------------------------------
+
+// The latencyHint a context made with `options` handed a fresh manual device, as the device was opened with: "seconds"
+// with `seconds` set for a latency in seconds, or why the make was refused, the device's state after it.
+unsafe fn string hintHanded(AudioContextOptions options, ref float64 seconds) {
+    Optional<ManualDevice> m = manualOf(rate: 48000, keeps: false, interleaved: true);
+    ManualDevice device = match (give m) { case Some(value: d): give d; case None: { return "no device"; } };
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: options);
+    bool refused = false;
+    string why = "";
+    match (give made) {
+        case Ok(value: c): { }
+        case Err(error: e): { refused = true; why = named(e: e); }
+    };
+    if (refused) {
+        string s = stateNamed(s: device.state());
+        return "refused as ${why}, the device ${s}";
+    }
+    DeviceRequest r = device.openedWith();
+    return match (r.latencyHint) {
+        case Interactive: "interactive";
+        case Balanced: "balanced";
+        case Playback: "playback";
+        case Seconds(seconds: s): { seconds = s; := "seconds"; }
+    };
+}
+
+// The context hands its device the latencyHint asked, Web Audio's `"interactive"` by default, a latency in seconds as
+// asked, a negative one too, since Web Audio's user agent clamps it.
+unsafe fn string handsTheLatencyHint() {
+    AudioContextOptions o = optionsAt(rate: 48000, memory: AudioMemory.global());
+    float64 s = 0;
+    string got = hintHanded(options: o, seconds: s);
+    if (got != "interactive") { return "by default the device was handed '${got}' where interactive was due"; }
+    o.latencyHint = LatencyHint::Playback;
+    got = hintHanded(options: o, seconds: s);
+    if (got != "playback") { return "asked for playback, the device was handed '${got}'"; }
+    o.latencyHint = LatencyHint::Balanced;
+    got = hintHanded(options: o, seconds: s);
+    if (got != "balanced") { return "asked for balanced, the device was handed '${got}'"; }
+    o.latencyHint = LatencyHint::Interactive;
+    got = hintHanded(options: o, seconds: s);
+    if (got != "interactive") { return "asked for interactive, the device was handed '${got}'"; }
+    o.latencyHint = LatencyHint::Seconds(seconds: 0.05);
+    got = hintHanded(options: o, seconds: s);
+    if (got != "seconds" || s != 0.05) { return "asked for 0.05 s, the device was handed '${got}' (${s} s)"; }
+    o.latencyHint = LatencyHint::Seconds(seconds: -1.0);
+    got = hintHanded(options: o, seconds: s);
+    if (got != "seconds" || s != -1.0) { return "asked for -1 s, the device was handed '${got}' (${s} s)"; }
+    return "";
+}
+
+// A latency in seconds that is NaN or infinite is NotSupported, Web Audio's IDL TypeError folded in as for a rate, and
+// the device is never opened.
+unsafe fn string refusesAHintNotFinite() {
+    AudioContextOptions o = optionsAt(rate: 48000, memory: AudioMemory.global());
+    float64 s = 0;
+    float64 nan = 0.0 / 0.0;
+    float64 inf = 1.0 / 0.0;
+    o.latencyHint = LatencyHint::Seconds(seconds: nan);
+    string got = hintHanded(options: o, seconds: s);
+    if (got != "refused as NotSupported, the device Unopened") { return "a latency of NaN seconds: ${got}"; }
+    o.latencyHint = LatencyHint::Seconds(seconds: inf);
+    got = hintHanded(options: o, seconds: s);
+    if (got != "refused as NotSupported, the device Unopened") { return "a latency of +infinity seconds: ${got}"; }
+    o.latencyHint = LatencyHint::Seconds(seconds: -inf);
+    got = hintHanded(options: o, seconds: s);
+    if (got != "refused as NotSupported, the device Unopened") { return "a latency of -infinity seconds: ${got}"; }
+    return "";
+}
+
 unsafe fn void realtimeTests(ref Tally t) {
     t.verdict(name: "realtime: a make opens the device at the context's channels, a quantum and the device's rate, and starts it",
               why: opensAndStarts());
@@ -1417,4 +1489,8 @@ unsafe fn void realtimeTests(ref Tally t) {
               why: playbackStatsFromTheDevice());
     t.verdict(name: "realtime: a device that cannot count what it misses gives no playback statistics", why: noStatsWhereTheDeviceCannotCount());
     t.verdict(name: "realtime: a timestamp the device does not know is none, whatever its fields hold", why: anUnknownTimestampIsNone());
+    t.verdict(name: "realtime: the context hands its device the latencyHint asked, interactive by default",
+              why: handsTheLatencyHint());
+    t.verdict(name: "realtime: a latencyHint of seconds not finite is NotSupported, the device never opened",
+              why: refusesAHintNotFinite());
 }

@@ -24,7 +24,7 @@ Decision 31 sets the first cut:
 
 | Module | What it holds |
 |---|---|
-| `audio` | the lower tier, Web Audio's graph under Web Audio's names: `AudioMemory`, `BaseAudioContext`, `OfflineAudioContext`, `OfflineAudioContextOptions`, `AudioError`, `AudioNode`, `AudioDestinationNode`, `GainNode`, `ConstantSourceNode`, `ConstantSourceOptions`, `AudioBuffer`, `RenderRequest`, `RenderStatus`; the real-time context, `AudioContext`, `AudioContextOptions` and `AudioContextState`; and the device it is handed (decisions 53 and 56), `AudioDevice`, `boxDevice`, `DeviceRender`, `DeviceRequest`, `DeviceFormat`, `DeviceError`, `DeviceState`, `ManualDevice`, `ManualDeviceOptions`, and natively `MiniaudioDevice` and `MiniaudioDeviceOptions` |
+| `audio` | the lower tier, Web Audio's graph under Web Audio's names: `AudioMemory`, `BaseAudioContext`, `OfflineAudioContext`, `OfflineAudioContextOptions`, `AudioError`, `AudioNode`, `AudioDestinationNode`, `GainNode`, `ConstantSourceNode`, `ConstantSourceOptions`, `AudioBuffer`, `RenderRequest`, `RenderStatus`; the real-time context, `AudioContext`, `AudioContextOptions` and `AudioContextState`; and the device it is handed (decisions 53 and 56), `AudioDevice`, `boxDevice`, `DeviceRender`, `DeviceRequest`, `LatencyHint`, `DeviceFormat`, `DeviceError`, `DeviceState`, `ManualDevice`, `ManualDeviceOptions`, and natively `MiniaudioDevice` and `MiniaudioDeviceOptions` |
 | `audio::sound` | the upper tier: sounds, voices, buses, snapshots and emitters. Not made yet |
 | `audio::rt` | the real-time primitives that the engine and a program's own DSP share: `Ring`, `Backlog`, `SlotTable`, `SlotArray`, `TripleBuffer`, `OutputClock`, `CapacityError`, `slotOf`, `generationOf` |
 | `audio::dsp` | the DSP that the engine and a program's own share, public for `audio::rt`'s reasons (the tests program, and the DAW and speech packages, reach only public modules): `RateConverter` and `RateError` |
@@ -1337,10 +1337,14 @@ hand. Built before the context, which is its first user, so the context's own lo
   start while running and a stop while stopped are taken and change nothing.
 - **`close()`** stops it for good: every call after it is `InvalidState`, and a second close changes nothing.
 - **`DeviceRequest.make(channels:)`** is what a program asks for: `channels`, `sampleRate` in whole hertz, 0 by default
-  for the device's own (miniaudio's convention), and `period`, the frames a callback is asked for, 128 by default, the
-  engine's block (decision 15). A request only: **`DeviceFormat`** is what the device gave, its `sampleRate`, `channels`
+  for the device's own (miniaudio's convention), `period`, the frames a callback is asked for, 128 by default, the
+  engine's block (decision 15), and `latencyHint` (decision 67). A request only: **`DeviceFormat`** is what the device gave, its `sampleRate`, `channels`
   and `period`. A device may keep its own rate whatever is asked, as one in shared mode does, and the context converts
   (decision 54).
+- **`LatencyHint`** is Web Audio's `latencyHint` (decision 67): `Interactive`, `Balanced` or `Playback`, its
+  `AudioContextLatencyCategory`, or `Seconds(seconds:)`, `Interactive` by default. A device hands it on where its
+  platform takes one, as the web's `AudioContext` does. Natively the period asked is the latency, so `MiniaudioDevice`
+  takes the request's period whatever the hint, as Firefox ignores it.
 - **`DeviceRender`** is the callback's type, `@foreignEntry @noheap @noparks`: a device runs it on a thread kama did not
   create, and it neither allocates nor waits (decision 11). It is handed the user pointer, `output`, `channels`,
   `frameStride`, `channelStride` and `frames`, and writes channel c's frame f at
@@ -1384,7 +1388,8 @@ hand. Built before the context, which is its first user, so the context's own lo
   1 and a channel stride of the frames asked,** so the stride changes call to call, as a worklet's would.
 - **Before each callback its frames are NaNs,** so a frame the callback leaves is seen: `sampleAt(channel:, frame:)`
   reads what the last callback left, `None` outside the channels and frames it was handed. `callbacks()` counts the
-  callbacks run, and `state()` is its `DeviceState`.
+  callbacks run, `openedWith()` is the request it was opened with (before the open, one of its own channels with every
+  default), and `state()` is its `DeviceState`.
 - **It is told what a real device learns** (decision 59):
   - **`hears(frame:, at:, latency:)`** sets what `timestamp()` answers until it is told again: that frame of its
     callbacks' stream is heard at `at` nanoseconds, with that latency;
@@ -1668,7 +1673,8 @@ front of it, the converter when the rates differ, and the snapshot the program r
   whose fields are `numberOfChannels`, the destination's channels and the device's asked for, 2 by default;
   `sampleRate`, in hertz, 0 by default for the device's own (decision 54); the offline context's capacities with their
   defaults, `nodeCapacity`, `ringCapacity`, `backlogCapacity`, `connectionCapacity`, `channelCapacity`, `eventCapacity`
-  and `bufferCapacity`; and `memory`, the global heap by default.
+  and `bufferCapacity`; `latencyHint`, Web Audio's, `Interactive` by default, handed to the device in its request
+  (decision 67); and `memory`, the global heap by default.
 - **Its device is any `AudioDevice`, boxed in the program's memory** (decision 56): `device` is an
   `Owned<AudioDevice, AudioMemory>`, which **`boxDevice(memory:, device:)`** makes from any implementation, boxing it in
   a block of `memory` (`try new(allocator:) give`) and answering `None`, the device dropped, with no room. A ctor cannot
@@ -1683,8 +1689,9 @@ front of it, the converter when the rates differ, and the snapshot the program r
 - **What a make takes:** the feed's block, the state's thirty-two parts (the offline context's, less the offline
   render's), and with a converter its three parts and its block: thirty-three or thirty-seven allocations.
 - **What a make answers instead:** `NotSupported` for channels outside 1 to 32, a node's channels outside 1 to 32, a
-  capacity below one, a rate outside 3,000 to 768,000 Hz or not whole, a request the device cannot play, or a device that gives other
-  channels than asked; `OutOfMemory` when the memory has no room, with nothing left drawn; the device's own refusals as
+  capacity below one, a rate outside 3,000 to 768,000 Hz or not whole, a `latencyHint` in seconds that is not finite (Web
+  Audio's IDL `TypeError`, folded in as for a rate; a negative one is handed on, the user agent's to clamp), a request
+  the device cannot play, or a device that gives other channels than asked; `OutOfMemory` when the memory has no room, with nothing left drawn; the device's own refusals as
   theirs. A refusal before the open leaves the device unopened; after it, the device is closed. Either way it is dropped.
 - **`update()`,** the program's once a frame (decisions 9, 10, 57 and 59) does these in order:
   1. the flush;
@@ -1783,12 +1790,13 @@ front of it, the converter when the rates differ, and the snapshot the program r
   quantum: a 128-frame callback on an empty graph took 2.5 to 3.0 µs natively and 3.4 to 4.1 µs on wasm as built, and
   0.6 to 1.1 and 1.6 to 2.1 with the rows' loop cut, at a load average of 6 to 10 (`.scratch/aud29-rtcost/`). An offline context takes the same snapshot at the end of each update, so both contexts read parameters
   one way.
-- **Tested** (`tests/src/realtime_tests.kama`, the `realtime` cases, 34 of them):
+- **Tested** (`tests/src/realtime_tests.kama`, the `realtime` cases, 36 of them):
   - the first 15, each seen red against a stub first except the two of memory with no room;
   - six written for the mutations (§ Proved by mutation);
   - the states' four, each seen red against a stub first;
   - the timestamps' and statistics' nine, each seen red against a stub first except the stale timestamp's, written
-    for the mutations.
+    for the mutations;
+  - the latency hint's two (decision 67), each seen red against a stub first, a context's make not handing it on.
 
   What they show:
   - a make opens the device at the context's channels, a quantum's period and the device's own rate, 44.1 kHz, starts
@@ -1846,7 +1854,10 @@ front of it, the converter when the rates differ, and the snapshot the program r
     - after `resetLatency()` the latencies read 0 until an update, then 7 ms alone;
   - a device that cannot count what it misses gives no statistics, its timestamp still read;
   - a timestamp the device says it does not know is none, whatever its fields hold: no frame, no latency, and no
-    latency counted.
+    latency counted;
+  - the context hands its device the `latencyHint` asked, `Interactive` by default, `Balanced` and `Playback` as asked,
+    and a latency of 0.05 s and of −1 s as asked;
+  - a latency of NaN, +∞ or −∞ seconds is `NotSupported`, and the device is never opened.
 - **The order on each side is held by review and by that last case:** the audio side's publish of the snapshot before
   the reports, and `update()`'s read of the reports before the snapshot, can be seen wrong only by the other thread
   running between the two, so no case can force it. A parameter's value never depends on it, since a row names its

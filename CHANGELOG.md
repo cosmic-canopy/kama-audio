@@ -5,6 +5,12 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- `AudioContextOptions.latencyHint`, Web Audio's, and `LatencyHint` (decision 67): `Interactive` by default,
+  `Balanced`, `Playback`, or `Seconds(seconds:)`, handed to the device in `DeviceRequest.latencyHint`; a latency in
+  seconds that is not finite is `NotSupported`. `ManualDevice.openedWith()` answers the request it was opened with
+  (2026-12-06).
+- `boxDevice` is no longer `unsafe`: it boxes the device with `try new(allocator:) give`, as `AudioContext.make` now
+  boxes its converter, kama 0.9.1073 being the floor (2026-12-06).
 - `MiniaudioDevice` and `MiniaudioDeviceOptions`, the package's device natively (decisions 17 and 53): miniaudio
   0.11.26's device layer, vendored pristine in `third_party/miniaudio/` and compiled through the package's one C seam,
   its symbols kept out of the link. It plays at the device's own rate on the platform's own backends, or miniaudio's

@@ -19,7 +19,7 @@
 import { audio::graph::ContextState, audio::graph::ContextKey, audio::graph::Feed, audio::graph::renderFeed,
          audio::graph::Snapshot, audio::graph::stateFrom, audio::graph::MOST_CHANNELS, audio::graph::QUANTUM,
          audio::dsp::RateConverter, audio::dsp::RateError, AudioMemory, AudioError, BaseAudioContext, AudioDestinationNode, AudioDevice,
-         DeviceRequest, DeviceFormat, DeviceError, DeviceState, DeviceTimestamp, DeviceUnderruns,
+         DeviceRequest, LatencyHint, DeviceFormat, DeviceError, DeviceState, DeviceTimestamp, DeviceUnderruns,
          std::memory::Shared, std::memory::Owned };
 
 export { AudioContext, AudioContextOptions, AudioContextState, AudioTimestamp, AudioPlaybackStats };
@@ -38,6 +38,7 @@ type value AudioContextOptions {
     public int32 channelCapacity = 2;        // the most channels a node carries, or numberOfChannels when more (decision 38)
     public isize eventCapacity = 4096;       // the automation events every parameter holds at once (decision 40)
     public isize bufferCapacity = 1024;      // the buffers its sources play and the curves its parameters hold (decisions 44 and 51)
+    public LatencyHint latencyHint = LatencyHint::Interactive;   // Web Audio's, handed to the device (decision 67)
     public AudioMemory memory = AudioMemory.global();
 
     public ctor make() { }
@@ -69,6 +70,15 @@ type value AudioPlaybackStats {
     public float64 maximumLatency = 0;
 
     public ctor make() { }
+}
+
+// Whether a latencyHint can be handed on: a latency in seconds must be finite, as Web Audio's IDL `double` is (for NaN
+// and either infinity, `s - s` is NaN). A negative one is the user agent's to clamp.
+fn bool hintSupported(LatencyHint hint) {
+    return match (hint) {
+        case Seconds(seconds: s): s - s == 0.0;
+        case _: true;
+    };
 }
 
 // A device's state as the context's.
@@ -167,7 +177,7 @@ type resource AudioContext implements BaseAudioContext {
         if (!rateOk || options.numberOfChannels < 1 || options.numberOfChannels > MOST_CHANNELS || options.nodeCapacity < 1
             || options.ringCapacity < 1 || options.backlogCapacity < 1 || options.connectionCapacity < 1
             || options.channelCapacity < 1 || options.channelCapacity > MOST_CHANNELS || options.eventCapacity < 1
-            || options.bufferCapacity < 1) {
+            || options.bufferCapacity < 1 || !hintSupported(hint: options.latencyHint)) {
             return Result::Err(error: AudioError::NotSupported);
         }
         Optional<Owned<Feed, AudioMemory>> fed = try new(allocator: options.memory) Feed.make();
@@ -178,6 +188,7 @@ type resource AudioContext implements BaseAudioContext {
         DeviceRequest request = DeviceRequest.make(channels: options.numberOfChannels);
         request.sampleRate = cast<int64>(asked);
         request.period = QUANTUM;
+        request.latencyHint = options.latencyHint;
         Result<DeviceFormat, DeviceError> opened = device.open(request: request, render: renderFeed,
                                                                user: cast<UnsafePtr>(feed.where()));
         DeviceFormat format = match (opened) {

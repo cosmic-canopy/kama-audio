@@ -25,7 +25,7 @@
 import { AudioMemory, audio::store::Slots, audio::rt::CapacityError, audio::graph::MOST_CHANNELS, std::memory::Shared,
          std::memory::Owned, std::concurrent::Atomic, std::concurrent::MemoryOrder };
 
-export { AudioDevice, DeviceRender, DeviceRequest, DeviceFormat, DeviceError, DeviceState, DeviceTimestamp,
+export { AudioDevice, DeviceRender, DeviceRequest, LatencyHint, DeviceFormat, DeviceError, DeviceState, DeviceTimestamp,
          DeviceUnderruns, ManualDevice, ManualDeviceOptions, boxDevice };
 
 comptime int64 LOWEST_RATE = 3000;     // Web Audio's range for a sample rate, in whole Hz
@@ -50,11 +50,17 @@ type enum DeviceError implements Error {
     }
 }
 
+// Web Audio's `latencyHint` (decision 67): one of its three `AudioContextLatencyCategory`s, or the latency asked for in
+// seconds. A device hands it on where its platform takes one, as the web's `AudioContext` does; natively the period
+// asked is the latency, as Firefox ignores the hint.
+type enum LatencyHint { Interactive, Balanced, Playback, Seconds(float64 seconds); }
+
 // What a program asks a device for. A request only: the device answers what it gave, as a `DeviceFormat`.
 type value DeviceRequest {
     public int64 sampleRate = 0;   // in whole Hz; 0 for the device's own
     public int32 channels = 2;
     public int64 period = 128;     // the frames a callback is asked for: the engine's block by default (decision 15)
+    public LatencyHint latencyHint = LatencyHint::Interactive;   // Web Audio's, handed on where the platform takes it
 
     public ctor make(int32 channels) { this.channels = channels; }
 }
@@ -176,6 +182,7 @@ type resource ManualState {
     int64 events = 0;        // the misses it was told of, and their frames, on the thread that reads them
     int64 missed = 0;
     Atomic<int64> asked;     // the frames its callbacks were asked for: added by the thread that renders, read by any
+    DeviceRequest request;   // the request it was opened with
 
     public unsafe ctor make(Slots<float32, AudioMemory> frames, ManualDeviceOptions options) {
         this.frames = give frames;
@@ -195,6 +202,7 @@ type resource ManualState {
         this.events = 0;
         this.missed = 0;
         this.asked = Atomic.make(value: 0);
+        this.request = DeviceRequest.make(channels: options.channels);
     }
 
     public unsafe fn Result<DeviceFormat, DeviceError> open(DeviceRequest request, DeviceRender render, UnsafePtr user) {
@@ -208,6 +216,7 @@ type resource ManualState {
         this.callback = render;
         this.user = user;
         this.opened = request.channels;
+        this.request = request;
         this.now = DeviceState::Stopped;
         return Result::Ok(value: DeviceFormat.make(sampleRate: rate, channels: request.channels, period: period));
     }
@@ -260,6 +269,8 @@ type resource ManualState {
     }
 
     public const fn int64 callbacks() { return this.calls; }
+
+    public const fn DeviceRequest openedWith() { return this.request; }
 
     public const fn DeviceState state() { return this.now; }
 
@@ -349,6 +360,9 @@ type resource ManualDevice implements AudioDevice, Copyable<This>(bare: give) {
 
     // The callbacks it has run.
     public const fn int64 callbacks() { return this.inner.callbacks(); }
+
+    // The request it was opened with, as asked: before the open, a request of its own channels with every default.
+    public const fn DeviceRequest openedWith() { return this.inner.openedWith(); }
 
     public const fn DeviceState state() { return this.inner.state(); }
 

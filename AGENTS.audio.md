@@ -1105,12 +1105,21 @@ This repository's documents, each to one purpose:
     0. **The start:**
        - pull kyoten;
        - fast-forward `../kama-window`, `../kama-gpu`, `../kama-graphics` and `../kama-image`, which kyoten's workspace
-         names, and kyoten's example clones, `examples/games/fps` and `vr`, whose hello cube kyoten's gate draws. Clone
-         any member that is missing. A `kama.lock` that `pkg install` rewrote is set aside once it is seen to be
-         origin's own;
+         names, `../kama-jolt`, and kyoten's example clones, `examples/games/fps` and `vr`, whose hello cube kyoten's
+         gate draws. Clone any member that is missing. A `kama.lock` that `pkg install` rewrote is set aside once it is
+         seen to be origin's own. kama-registry's session works in the package trees on this machine too: a commit or an
+         edit there that is not on its origin is its own, left alone;
        - run both gates on the pin, the package's with its real-output leg, which writes silence to the default output
-         (decision 61);
-       - read kama's log on origin's `dev` since `9ec728e5` (the pin, `07679969`, is 0.9.1073).
+         (decision 61), and its browser leg, which runs the web device's cases headless in the pinned Firefox and Chrome
+         for Testing;
+       - read kama's log on origin's `dev` since `cb850c32` (the pin, `07679969`, is 0.9.1073).
+
+       **Readied at the end of the session of 2026-12-06** (the owner: "get things ready for the next session"): every
+       repository was even with its origin and clean, and the range from `9ec728e5` through `cb850c32` was read, so the
+       pin stays. It brings 0.9.1074 to 0.9.1076: a source file of any name (KR-473 to KR-475), a program's build mark
+       and name table for the debugger (KR-472), and a Windows DLL's name (KR-476); and it files KR-477 to KR-482, the
+       Windows box's, among them kyoten's KY-74 and KY-73 and kama-jolt's KJOLT-1 (KR-478 to KR-480). None of it closes
+       KAUD-2 or KAUD-5, or KR-327.
 
        **At the session of 2026-12-06, every repository was even with its origin, and the range through `9ec728e5` was
        read: 0.9.1069 to 0.9.1073 close KR-467 to KR-470, this package's KAUD-14, KAUD-12, KAUD-13 and KAUD-15, so the
@@ -1192,6 +1201,20 @@ This repository's documents, each to one purpose:
           `update()` takes the latest. `open`, `start`, `stop` and `close` go to the page's thread by emscripten's
           synchronous proxy. The leg runs again on a build of the tests program whose `main` runs in a worker (a
           declared flag that spawns).
+
+          **What step 2.1 found that this step needs** (SPEC.md § `audio::WebAudioDevice`, RESEARCH.md § 18.2):
+          - **Every page call is the package's JS's, `kama_audio_webjs_*`,** and each reads emscripten's table, so in a
+            worker each is proxied to the page's thread or reads the published copy. The start's three steps and the
+            close's resolution already call back on the page's thread, since the context is made there; the guard is
+            atomics alone, so a close's guard can raise and wait on the worker before the page's close is proxied.
+          - **The stack's size again, in a pthreads build:** emscripten's worklet start then carves the worklet's
+            pthread struct out of the stack's low end (`_emscripten_init_pthread`, in its
+            `system/lib/wasm_worker/audio_worklet.c`), so decision 68's sizing is measured again on that build before
+            the leg is held to it.
+          - **Two of the pass's survivors become visible here:** the timestamp's moment taken as the page's own
+            `performanceTime` is kama's clock only with `main` on the page, so the worker leg's "no later than now and
+            within a second" holds it; and the first frame's subtraction, if a case lets the context render before the
+            node is up.
        3. **The unlock** (decision 16, AUD-10): the page's one-shot listener on the first gesture, tested in a run
           without the headless autoplay switch, through `kama run`'s trusted input (kama's KR-378).
        4. **The page route** (decision 12, AUD-7): the pair, the worklet's own instance of the program, one transferred
@@ -1204,10 +1227,11 @@ This repository's documents, each to one purpose:
     them (decision 52).
   - **A mutation pass takes about 45 s a mutation** through the whole gate on a quiet machine, so a batch of 100 is over
     an hour: run it in the background from a worktree, as `.scratch/aud29/mutate_curve.py` does.
-- **Read first:** § Decided (4, 6, 7, 9, 11, 12, 15 to 17, 24 and 32 to 64 above all), RESEARCH.md § 18 (the web's
-  device: what a page gives, to which thread, and what the peers do), § 7.1 and § 7.2 (the web's routes and its output
-  timestamp), § 17 (a native device's output clock) and § 7.3 (miniaudio's device layer
-  from kama), SPEC.md § `audio::MiniaudioDevice` and § `audio::rt::OutputClock`, § The real-time context (with § The output timestamp and the playback statistics), § The device, § Rate
+- **Read first:** § Decided (4, 6, 7, 9, 11, 12, 15 to 17, 24 and 32 to 68 above all), RESEARCH.md § 18 (the web's
+  device: what a page gives, to which thread, and what the peers do, with § 18.2, the worklet's stack and a close),
+  § 7.1 and § 7.2 (the web's routes and its output timestamp), § 17 (a native device's output clock) and § 7.3
+  (miniaudio's device layer from kama), SPEC.md § `audio::WebAudioDevice` (and its mutation pass's survivors in
+  § Proved by mutation), `audio::MiniaudioDevice` and § `audio::rt::OutputClock`, § The real-time context (with § The output timestamp and the playback statistics), § The device, § Rate
   conversion and § The latest value, then § Contexts and nodes, § The commands, § The audio side and the way back,
   § Connections, § The offline render, § The destination and the render's order, § The render and the first source and
   § Parameters, ROADMAP_DETAIL.md § AUD-29, RESEARCH.md § 11 (the engines' render memory and the layouts timed), § 12 (Web

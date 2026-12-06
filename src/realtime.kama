@@ -19,7 +19,7 @@
 import { audio::graph::ContextState, audio::graph::ContextKey, audio::graph::Feed, audio::graph::renderFeed,
          audio::graph::Snapshot, audio::graph::stateFrom, audio::graph::MOST_CHANNELS, audio::graph::QUANTUM,
          audio::dsp::RateConverter, audio::dsp::RateError, AudioMemory, AudioError, BaseAudioContext, AudioDestinationNode, AudioDevice,
-         DeviceRequest, DeviceFormat, DeviceRender, DeviceError, DeviceState, DeviceTimestamp, DeviceUnderruns,
+         DeviceRequest, DeviceFormat, DeviceError, DeviceState, DeviceTimestamp, DeviceUnderruns,
          std::memory::Shared, std::memory::Owned };
 
 export { AudioContext, AudioContextOptions, AudioContextState, AudioTimestamp, AudioPlaybackStats };
@@ -178,9 +178,7 @@ type resource AudioContext implements BaseAudioContext {
         DeviceRequest request = DeviceRequest.make(channels: options.numberOfChannels);
         request.sampleRate = cast<int64>(asked);
         request.period = QUANTUM;
-        // A callback is bound to a typed local before it crosses a contract's member (KAMA_GAPS.md KAUD-12).
-        DeviceRender render = renderFeed;
-        Result<DeviceFormat, DeviceError> opened = device.open(request: request, render: render,
+        Result<DeviceFormat, DeviceError> opened = device.open(request: request, render: renderFeed,
                                                                user: cast<UnsafePtr>(feed.where()));
         DeviceFormat format = match (opened) {
             case Ok(value: f): f;

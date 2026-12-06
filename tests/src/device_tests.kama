@@ -14,7 +14,7 @@
 //   callbacks were asked for and each miss it is told of, or nothing, as unknown, when it cannot count them.
 
 import { Tally, countedIn, std::collections::FixedArray, audio::AudioMemory, audio::AudioDevice, audio::DeviceRequest,
-         audio::DeviceFormat, audio::DeviceError, audio::DeviceRender, audio::DeviceState, audio::DeviceTimestamp,
+         audio::DeviceFormat, audio::DeviceError, audio::DeviceState, audio::DeviceTimestamp,
          audio::DeviceUnderruns, audio::ManualDevice, audio::ManualDeviceOptions,
          audio::dsp::RateConverter, audio::dsp::RateError };
 
@@ -126,8 +126,7 @@ fn Optional<ManualDevice> deviceOf(ManualDeviceOptions options) {
 // Opens any device through the contract, its callback `record` writing into `cells`.
 unsafe fn Result<DeviceFormat, DeviceError> openRecording<D: AudioDevice>(ref D device, DeviceRequest request,
                                                                            UnsafePtr<int64> cells) {
-    DeviceRender render = record;
-    return device.open(request: request, render: render, user: cast<UnsafePtr>(cells));
+    return device.open(request: request, render: record, user: cast<UnsafePtr>(cells));
 }
 
 // "" when the last callback left channel c's frame f at c * 1000 + f for every channel below `channels` and frame below

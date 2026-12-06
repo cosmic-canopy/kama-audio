@@ -23,7 +23,7 @@ file @compileFor(!ARCH_WASM32);
 import { Tally, countedIn, core::println, std::time::monotonicNow, std::time::sleep, std::time::Duration,
          std::memory::Owned, audio::AudioMemory, audio::AudioDevice, audio::boxDevice, audio::AudioContext,
          audio::AudioContextOptions, audio::AudioContextState, audio::AudioError, audio::DeviceRequest, audio::DeviceFormat,
-         audio::DeviceError, audio::DeviceRender, audio::DeviceState, audio::DeviceTimestamp, audio::DeviceUnderruns,
+         audio::DeviceError, audio::DeviceState, audio::DeviceTimestamp, audio::DeviceUnderruns,
          audio::MiniaudioDevice, audio::MiniaudioDeviceOptions };
 
 export { miniaudioTests, realOutputTests, miniaudioOutputsIn, miniaudioEntryLatencyIn };
@@ -117,8 +117,7 @@ unsafe fn Optional<MiniaudioDevice> deviceWith(MiniaudioDeviceOptions options) {
 
 unsafe fn Result<DeviceFormat, DeviceError> openRecording(ref MiniaudioDevice device, DeviceRequest request,
                                                           UnsafePtr<int64> cells) {
-    DeviceRender render = silentRecord;
-    return device.open(request: request, render: render, user: cast<UnsafePtr>(cells));
+    return device.open(request: request, render: silentRecord, user: cast<UnsafePtr>(cells));
 }
 
 // Waits up to `ms` milliseconds for the device to say it heard a frame past `beyond`: what it said, or unknown.

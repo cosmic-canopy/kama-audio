@@ -2048,3 +2048,43 @@ blocking the page's thread, and everything else where it is cheap and determinis
 browser because a JS library has no other runtime, the position `@kama/gpu` is in. No peer moves its suite into a
 worker to get it onto a page, and none guards against a skipped case: emscripten's audio tests quietly become
 compile-only on a machine with no sound.
+
+### 18.2 The worklet thread's stack: what fills it, and when it may go (measured and read on 2026-12-06)
+
+Measured on the Mac (Apple M4, macOS 26.7.3) on kama 0.9.1073 with emsdk 7.0.0, in `.scratch/aud29-stack/`.
+
+**What emscripten puts on it every quantum** (its `src/audio_worklet.js`, 7.0.0): before it calls the program's
+callback, the processor `stackAlloc`s each input's and output's `AudioSampleFrame` and every channel's frames (`channels
+× quantum × 4` bytes), copies the inputs in, calls the callback, copies the outputs back, and `stackRestore`s. So a node
+with no input and one output of 2 channels at 128 frames takes 1 KiB of frames, and 32 channels at 512 take 64 KiB. Its
+own check of the size runs only under `ASSERTIONS`.
+
+**What the engine's render takes on it.** The probe paints the stack below its own frame, renders one quantum through
+an `AudioContext` over a planar `ManualDevice`, as the worklet hands its frames, and reads the deepest byte written; the
+most over 400 quanta. Its graph: a looping stereo buffer source at a playback rate of 1.25, through a gain with a ramp
+and a target, and a constant source, into the destination. "Convert" is the same graph with the device keeping 44.1 kHz
+under a 48 kHz context, so the converter runs too. A calibration call writing 8,192 bytes of its own stack read as 7,936
+to 7,967, so each figure below is about 250 bytes short.
+
+| leg | plain | convert |
+|---|---|---|
+| wasm, debug | 3,024 B | 2,928 B |
+| wasm, release | 200 B | 200 B |
+| native, debug | 4,323 B | 4,083 B |
+| native, release | 1,183 B | 1,215 B |
+
+On wasm only what LLVM cannot keep in locals goes on this stack, so a release render barely touches it. A program's own
+processors (decision 11) and later nodes (a convolver's FFT, HRTF) add their own.
+
+**When it may go.** A close cannot wait for the audio thread: `AudioContext.close()` resolves later, and until then the
+browser may still call the processor, which writes to the stack before the program's callback runs. emscripten's
+`emscripten_destroy_audio_context` only suspends. The peers:
+- **miniaudio 0.11.26** (`miniaudio.h`, its Web Audio backend with `MA_ENABLE_AUDIO_WORKLETS`) draws a 128 KiB stack
+  (`MA_AUDIO_WORKLETS_THREAD_STACK_SIZE`) and never frees it: "Web Audio teardown does not wait for all stack users to
+  stop. Retain this allocation after handing it to Emscripten, including when initialization fails." Its uninit
+  disconnects the node and destroys the context, with no guard on its callback;
+- **cpal** (`src/host/audioworklet.rs`, read on 2026-12-06 at its default branch) hands the user's callback to the
+  worklet as a leaked box, never freed, with no flag; its stream's drop calls `close()` without awaiting it and never
+  disconnects the node. The worklet instance's stack is wasm-bindgen's, and nothing in cpal frees it.
+
+Decisions 66 and 68 follow from this.

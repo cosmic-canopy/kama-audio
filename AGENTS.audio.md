@@ -28,7 +28,7 @@ It is the audio half of kyoten's rule that each engine module is built on a gene
 command protocol's timing (32 and 33), its slots (34 and 35), the program's memory (36), the offline render (37),
 where a node's samples live (38), the first source (39), `AudioParam`'s timeline (40 to 43), a buffer's samples
 (44 and 45), the buffer player's reader and the loop seam's test (46 and 47), how a buffer is written (48), the loop's
-edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53), its rate (54), how its snapshot crosses (55), how it holds its device (56), how its state is learned (57), its output timestamp's form (58), how a device's timestamp and underruns are learned (59), where a native device learns them (60), the gate's real output (61), AUD-30's two parts (62), what the web's page publishes (63), the gate's browser leg (64) and how an unstamped callback is placed (65),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
+edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53), its rate (54), how its snapshot crosses (55), how it holds its device (56), how its state is learned (57), its output timestamp's form (58), how a device's timestamp and underruns are learned (59), where a native device learns them (60), the gate's real output (61), AUD-30's two parts (62), what the web's page publishes (63), the gate's browser leg (64), how an unstamped callback is placed (65), a web close and the worklet's stack (66), `latencyHint`'s place (67) and the worklet's stack's size (68),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
 This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
@@ -1114,13 +1114,19 @@ This repository's documents, each to one purpose:
        RESEARCH.md § 18's measurements and § 18.1's peers. In order, each test-first:
        1. **`audio::WebAudioDevice` on the shared route, with `main` on the page** (`src/webaudio.kama`, gated
           `ARCH_WASM32`; its seam `csrc/kama_audio_web.c`, gated the same way, and `js/kama_audio_web.js`):
-          - **`open`** makes the `AudioContext` with the rate asked (0 for the page's own), the latency hint and a
-            `renderSizeHint` for the period asked (decision 15). It starts the worklet's thread on a stack drawn from
-            the program's memory (decision 36). Then it makes the processor and an `AudioWorkletNode` of the channels
-            asked, connected to the destination, and suspends the context, so the device is `Stopped`. It answers the
-            context's rate, the channels, and its quantum (`renderQuantumSize` where Chrome gives one, else 128).
-            The thread, the processor and the node come asynchronously: callbacks begin once they are up;
-          - **`start` and `stop`** resume and suspend the context; `close` closes it;
+          - **`open`** makes the `AudioContext` with the rate asked (0 for the page's own), the request's `latencyHint`
+            (decision 67: `AudioContextOptions.latencyHint`, carried in `DeviceRequest`) and a `renderSizeHint` for the
+            period asked (decision 15). It starts the worklet's thread on a stack drawn from the program's memory
+            (decision 36), sized once the quantum is known: channels × quantum × 4 for emscripten's frames and their
+            structs, plus the options' render reserve, 64 KiB by default (decision 68). Then it makes the processor and
+            an `AudioWorkletNode` of the channels asked, connected to the destination, and suspends the context, so the
+            device is `Stopped`. It answers the context's rate, the channels, and its quantum (`renderQuantumSize`
+            where Chrome gives one, else 128). The thread, the processor and the node come asynchronously: callbacks
+            begin once they are up;
+          - **`start` and `stop`** resume and suspend the context; `close` closes it, and first raises the flag the
+            callback reads and waits for a callback already running, so no render follows its return (decision 66);
+          - **the drop** gives the stack's block back once the page's close has resolved, and keeps it otherwise
+            (decision 66);
           - **`state()`** is the context's: `running` is `Running`, `suspended` and `interrupted` are `Stopped`, and
             `closed` is `Closed`;
           - **the callback** is handed the worklet's planar output: a frame stride of 1, and a channel stride of the
@@ -1140,7 +1146,10 @@ This repository's documents, each to one purpose:
           - the calls out of order: an open twice, a start before the open, every call after the close;
           - no room in the program's memory, with nothing left drawn;
           - the callback asked for 128 planar frames of the channels opened, and every frame written;
-          - the states through a stop, a start and a close, and no callback after the close;
+          - the states through a stop, a start and a close, and no render after the close returns;
+          - the stack sized from the channels and the quantum plus the reserve, and given back at the drop once the
+            close has resolved, kept by a drop before it;
+          - the request's `latencyHint` reaching the page's context;
           - the timestamp known once a frame is heard, its frame within a second of the frames asked and its moment
             within a second of now, its latency the page's;
           - the underruns known in Chrome and unknown in Firefox, the leg told which browser it runs in, as
@@ -1149,9 +1158,12 @@ This repository's documents, each to one purpose:
             mapped.
 
           **Measured first, on 2026-12-05:** the tests program built with `AUDIO_WORKLET` and `WASM_WORKERS` (through a
-          `kama.local.json`, the package's `emSettings` to be) still runs under node, debug and release: 427 cases, and
-          its 3 goldens matched. **Still to measure:** how much stack the engine's render takes, which sizes the
-          worklet's stack.
+          `kama.local.json`) still runs under node, debug and release: 427 cases, and its 3 goldens matched. **The
+          program sets them, never the package** (decision 12, KAUD-5): `emSettings` take no gate, so a package that
+          set `WASM_WORKERS` would make every consumer's memory shared and close the page route; the seam compiles its
+          shared route under `__EMSCRIPTEN_WASM_WORKERS__` and answers `NotSupported` otherwise. So the tests program's
+          manifest sets both. **Measured on 2026-12-06:** the render's depth on the worklet's kind of stack, about
+          3.3 KB debug and 0.5 KB release on wasm (RESEARCH.md § 18.2), and decisions 66 to 68 asked on it.
        2. **`main` in a worker** (decision 63): the page's JS publishes the context's state, timestamp, latencies and
           `playbackStats` once each animation frame, and once a second while the page is hidden. It writes them through
           a wasm entry run on the page's thread, which stages them into an `audio::rt::TripleBuffer` and publishes;
@@ -2777,6 +2789,65 @@ Those questions stay in kyoten's `audio.md`.
     - **What replaces it:** AUD-40, the OS's own output clock on Windows (`IAudioClock::GetPosition` with its QPC time)
       and Linux, in its scheduled place. The rule stays for a backend with no clock: the null device, and a console's
       package without one.
+66. **Decided on 2026-12-06: on the web, a close stops the render at once, and the worklet's stack goes back once the
+    page's close has resolved** (AUD-29 step 2.1, `WebAudioDevice`; decisions 36, 53 and 56).
+    - **The problem.** On the web, a close cannot wait for the audio thread. `AudioContext.close()` resolves later, and
+      until then the browser may call the worklet again. Each call, emscripten's processor (`audio_worklet.js`) first
+      writes that quantum's output frames and their structs onto the worklet thread's stack (`stackAlloc`), which the
+      device draws from the program's memory. Then it calls the device's callback, which renders through the `Feed` the
+      `AudioContext` owns. Freeing either while a call can still come would let that call write into, or read,
+      someone else's memory. Natively, `ma_device_uninit` blocks until its thread stops, so the question never arose.
+    - **The peers:**
+      - miniaudio 0.11.26 keeps its 128 KiB worklet stack forever: "Web Audio teardown does not wait for all stack
+        users to stop. Retain this allocation after handing it to Emscripten";
+      - cpal hands the user's callback to the worklet and never frees it, with no guard; its drop calls `close()`
+        without awaiting it, and never disconnects the node;
+      - emscripten's own `emscripten_destroy_audio_context` only suspends.
+    - **The owner** was offered three answers, each with the same guard: the stack back once closed, the stack kept, or
+      stacks from a pool in the C seam's static memory. The owner took "Guard, back once closed (Recommended)".
+    - **The rule:**
+      - **`close()` raises a flag the worklet's callback reads, and waits for a callback already running,** at most one
+        render, spinning on the calling thread;
+      - **a later call writes silence and never calls the render,** so the `Feed`, the audio side and everything else
+        the callback names may go as soon as `close()` returns, as natively;
+      - **the stack and the flag live in one block of the program's memory,** given back at the device's drop once the
+        page's close has resolved (`state()` is `Closed`), as a Web Audio program awaits `close()`;
+      - **a device dropped before that keeps its block**, so no late call can ever write into memory given back.
+    - **Why:** it is the only answer that gives the memory back and never lets a late call touch it. The guard costs
+      one atomic load a quantum. The block kept by a hasty drop is what miniaudio keeps always.
+67. **Decided on 2026-12-06: `latencyHint` is a member of `AudioContextOptions`, as in Web Audio** (AUD-29 step 2.1;
+    decision 15; RESEARCH.md § 7.2).
+    - **The problem.** A web `AudioContext` takes a `latencyHint` (`"interactive"`, `"balanced"`, `"playback"`, or
+      seconds). In Chrome it moves output latency from about 17 to 33 ms, and Firefox ignores it. Nothing in the
+      package carried it: `AudioContextOptions` had no such field, and the `DeviceRequest` a context hands its device
+      carries only a rate, channels and a period.
+    - **The owner** was offered two answers: Web Audio's name in Web Audio's place, or a field of the web device's own
+      options. The owner took "On AudioContextOptions (Recommended)".
+    - **The rule:**
+      - `AudioContextOptions.latencyHint`, `"interactive"` by default, carried to the device in `DeviceRequest`;
+      - the web device hands it to the page's `AudioContext`;
+      - `MiniaudioDevice` keeps the period it asks for, as Firefox ignores the hint; a native mapping (miniaudio's
+        conservative profile for `"playback"`, say) is a later row, measured when built.
+    - **Why:** one setting reaches every platform, under the name and in the place a Web Audio program already uses.
+68. **Decided on 2026-12-06: the worklet's stack is sized at the open** (AUD-29 step 2.1; decisions 36 and 66;
+    RESEARCH.md § 18.2).
+    - **The problem.** Each quantum, the worklet thread's stack holds two things:
+      - emscripten's copy of the output frames: channels × quantum × 4 bytes, 1 KiB for stereo at 128 frames and 64 KiB
+        for 32 channels at 512;
+      - the engine's render, measured on wasm at about 3.3 KB debug and 0.5 KB release for the first slice's graph, the
+        converter included (`.scratch/aud29-stack/`).
+
+      A program's own processors (decision 11) will add theirs. emscripten gives any thread 64 KiB by default, and
+      miniaudio gives its worklet 128 KiB.
+    - **The owner** was offered three answers: sized at the open, one fixed 128 KiB, or one fixed 64 KiB. The owner
+      took "Sized at open (Recommended)".
+    - **The rule:**
+      - the open sizes it once the context's quantum is known: channels × quantum × 4 for emscripten's frames and
+        their structs;
+      - plus a reserve for the render, a field of the web device's options, 64 KiB by default, about 20 times today's
+        debug depth.
+    - **Why:** the frames' share grows with channels and the quantum, so a fixed size is either wasted on stereo or
+      short at 32 channels; the render's share is the program's to raise when its own DSP needs more.
 
 ## Where the truth is
 

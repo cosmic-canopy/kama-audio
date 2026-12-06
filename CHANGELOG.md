@@ -5,6 +5,14 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- `WebAudioDevice` and `WebAudioDeviceOptions`, the package's device on the web (decisions 12, 53 and 63 to 68): the
+  page's `AudioContext` and the Wasm Audio Worklet on the shared route, `main` on the page, its worklet's stack drawn
+  from the program's memory and sized at the open, a close that stops the render at once, the block given back once
+  the page's close and the worklet's start have ended, and the output timestamp and `playbackStats` read on the page. A
+  program asks for the shared route with `AUDIO_WORKLET` and `WASM_WORKERS` in its own manifest; without them it links,
+  and every open is `NotSupported` (2026-12-06).
+- `AudioContext.update()` reads the device before the audio side's snapshot, so the output timestamp never runs ahead
+  of `currentTime` when the program's thread pauses between the two reads (2026-12-06).
 - `AudioContextOptions.latencyHint`, Web Audio's, and `LatencyHint` (decision 67): `Interactive` by default,
   `Balanced`, `Playback`, or `Seconds(seconds:)`, handed to the device in `DeviceRequest.latencyHint`; a latency in
   seconds that is not finite is `NotSupported`. `ManualDevice.openedWith()` answers the request it was opened with

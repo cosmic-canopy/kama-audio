@@ -2088,3 +2088,21 @@ browser may still call the processor, which writes to the stack before the progr
   disconnects the node. The worklet instance's stack is wasm-bindgen's, and nothing in cpal frees it.
 
 Decisions 66 and 68 follow from this.
+
+**A context closed while its worklet starts** (measured the same day, building the device, Firefox 160 and Chrome for
+Testing 157, headless, debug builds, each step timed on the page with `performance.now()`):
+- emscripten's start is three steps, each calling back on the page: `addModule` resolves, and emscripten posts the boot
+  to the worklet and calls back (`started`); the program asks for the processor, whose registration the worklet
+  answers (`created`); then the node. The worklet runs the boot when it reads that message, writing its thread's TLS
+  and stack into the block, so `started` alone does not say the boot is done; `created` does, since a port's messages
+  come in order;
+- **Chrome** refuses the start of a context closed meanwhile: `started` comes back failed within 0.1 ms of the close;
+- **Firefox** runs it: the page's close resolves first, then `started` succeeds 15 to 40 ms later, and the worklet
+  answers the processor 2 to 7 ms after that, having booted on the stack. Freeing the block once the close resolved
+  would have let that boot write into memory given back. And asking for the processor after emscripten's table had
+  forgotten the context threw inside emscripten's `addModule` handler, which called back a second time, failed, and
+  the run went no further.
+
+So the device keeps the context registered until its start has ended, asks for the processor after a close too, and is
+`Closed`, its block free to go, only once the close has resolved and the start has ended (SPEC.md
+§ `audio::WebAudioDevice`).

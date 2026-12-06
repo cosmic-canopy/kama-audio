@@ -39,6 +39,7 @@ extern "kama_audio_web.h";
 
 extern fn int32 kama_audio_web_supported();
 extern fn int64 kama_audio_web_block_bytes(int32 channels, int64 quantum, int64 reserve);
+extern fn int64 kama_audio_web_control_bytes();
 extern fn int32 kama_audio_web_make(int64 rate, int32 hint, float64 seconds, int64 period, int32 channels,
                                     UnsafePtr<int64> out);
 extern fn void kama_audio_web_forget(int32 context);
@@ -93,6 +94,7 @@ type resource WebAudioDevice implements AudioDevice {
     friend audiotests::webDestinationChannelsIn[destinationChannels];
     friend audiotests::webHintGivenIn[hintGiven];
     friend audiotests::webGuardIn[guardOnly];
+    friend audiotests::webControlBytesIn[controlBytes];
 
     private unsafe ctor adopt(WebAudioDeviceOptions options) {
         this.memory = options.memory;
@@ -207,6 +209,9 @@ type resource WebAudioDevice implements AudioDevice {
 
     // The bytes the open drew for the worklet's control block and stack, 0 before.
     private const fn int64 blockBytes() { return this.bytes; }
+
+    // The control block's bytes at the block's base, before the worklet's stack.
+    private unsafe const fn int64 controlBytes() { return kama_audio_web_control_bytes(); }
 
     // The most channels the page's destination took, as the last open read it, 0 before.
     private const fn int64 destinationChannels() { return this.destination; }

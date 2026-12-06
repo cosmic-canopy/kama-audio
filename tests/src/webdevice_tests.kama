@@ -16,7 +16,7 @@ import { Tally, countedIn, core::println, std::app::App, std::app::Lifecycle, st
          audio::DeviceTimestamp, audio::DeviceUnderruns, audio::LatencyHint, audio::AudioContext,
          audio::AudioContextOptions, audio::AudioContextState, audio::AudioTimestamp, audio::AudioError };
 
-export { webDeviceRun, webBlockBytesIn, webDestinationChannelsIn, webHintGivenIn, webGuardIn };
+export { webDeviceRun, webBlockBytesIn, webDestinationChannelsIn, webHintGivenIn, webGuardIn, webControlBytesIn };
 
 // The package's seams into a web device (`friend` grants in `src/webaudio.kama`).
 fn int64 webBlockBytesIn(ref WebAudioDevice device) { return device.blockBytes(); }
@@ -26,6 +26,8 @@ fn int64 webDestinationChannelsIn(ref WebAudioDevice device) { return device.des
 unsafe fn Optional<LatencyHint> webHintGivenIn(ref WebAudioDevice device) { return device.hintGiven(); }
 
 unsafe fn void webGuardIn(ref WebAudioDevice device) { device.guardOnly(); }
+
+unsafe fn int64 webControlBytesIn(ref WebAudioDevice device) { return device.controlBytes(); }
 
 comptime int64 MS = 1000000;
 comptime int64 LIMIT = 8000;   // a case's deadline, in milliseconds
@@ -484,8 +486,12 @@ type resource WebCases implements App {
                 int64 frames = 2 * quantum * 4;
                 int64 drawn = this.kept.bytesDrawn();
                 if (drawn != withReserve + without) { this.fault = "the memory gave ${drawn} bytes where the blocks are ${withReserve} and ${without}"; }
-                // Two channels and no reserve: the frames, the struct and the control block, aligned.
-                if (this.fault.isEmpty() && (without < frames || without > frames + 256)) { this.fault = "two channels of ${quantum} frames and no reserve drew ${without} bytes, where ${frames} and the control are due"; }
+                // Two channels and no reserve: the control block, then a stack holding the frames and their struct.
+                int64 control = match (two) { case Some(value: d): webControlBytesIn(device: d); case None: 0; };
+                int64 stack = without - control;
+                if (this.fault.isEmpty() && (control < 16 || stack < frames + 12 || stack > frames + 64)) {
+                    this.fault = "two channels of ${quantum} frames and no reserve drew ${without} bytes, a control block of ${control} and a stack of ${stack}, where the stack holds the frames' ${frames} and their struct";
+                }
                 // One channel with the reserve: one channel's frames less, the reserve more.
                 int64 diff = withReserve - without;
                 int64 due = RESERVE - quantum * 4;
@@ -644,6 +650,9 @@ type resource WebCases implements App {
             if (this.fault.isEmpty() && !(running && calls > this.mark + 3)) { this.fault = "started again, it was not called back"; }
             match (this.device) { case Some(value: d): { d.close(); } case None: { } };
             this.mark = this.rec.callbacks();
+            // Once close() returns it renders nothing, so it is stopped, though the page's context may still run.
+            string closing = stateNamed(s: this.deviceState());
+            if (this.fault.isEmpty() && closing != "Stopped" && closing != "Closed") { this.fault = "once close() returned it was ${closing}"; }
             this.seen = nowNs();
             this.began = nowNs();
             this.stage = 5;
@@ -727,7 +736,8 @@ type resource WebCases implements App {
             int64 at = t.nanos;
             int64 latency = t.latency;
             if (why.isEmpty() && (frame < 0 || frame > asked || frame < asked - rate)) { why = "frame ${frame} heard of ${asked} asked for, not within a second before them"; }
-            if (why.isEmpty() && (at > now + 1000 * MS || at < now - 1000 * MS)) { int64 off = at - now; why = "heard ${off} ns from now"; }
+            // A frame heard is heard by now: its moment is no later than now, and within a second before it.
+            if (why.isEmpty() && (at > now || at < now - 1000 * MS)) { int64 off = at - now; why = "heard ${off} ns from now"; }
             // The page's outputLatency: 11.375 ms in Firefox 160 and 16 ms in Chrome 157, constant (RESEARCH.md § 18).
             if (why.isEmpty() && (latency < 1 * MS || latency > 1000 * MS)) { why = "a latency of ${latency} ns"; }
             this.tally.verdict(name: "web device: its timestamp is known once a frame is heard, within a second of the frames asked and of now", why: why);

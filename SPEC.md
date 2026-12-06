@@ -24,7 +24,7 @@ Decision 31 sets the first cut:
 
 | Module | What it holds |
 |---|---|
-| `audio` | the lower tier, Web Audio's graph under Web Audio's names: `AudioMemory`, `BaseAudioContext`, `OfflineAudioContext`, `OfflineAudioContextOptions`, `AudioError`, `AudioNode`, `AudioDestinationNode`, `GainNode`, `ConstantSourceNode`, `ConstantSourceOptions`, `AudioBuffer`, `RenderRequest`, `RenderStatus`; the real-time context, `AudioContext`, `AudioContextOptions` and `AudioContextState`; and the device it is handed (decisions 53 and 56), `AudioDevice`, `boxDevice`, `DeviceRender`, `DeviceRequest`, `LatencyHint`, `DeviceFormat`, `DeviceError`, `DeviceState`, `ManualDevice`, `ManualDeviceOptions`, and natively `MiniaudioDevice` and `MiniaudioDeviceOptions` |
+| `audio` | the lower tier, Web Audio's graph under Web Audio's names: `AudioMemory`, `BaseAudioContext`, `OfflineAudioContext`, `OfflineAudioContextOptions`, `AudioError`, `AudioNode`, `AudioDestinationNode`, `GainNode`, `ConstantSourceNode`, `ConstantSourceOptions`, `AudioBuffer`, `RenderRequest`, `RenderStatus`; the real-time context, `AudioContext`, `AudioContextOptions` and `AudioContextState`; and the device it is handed (decisions 53 and 56), `AudioDevice`, `boxDevice`, `DeviceRender`, `DeviceRequest`, `LatencyHint`, `DeviceFormat`, `DeviceError`, `DeviceState`, `ManualDevice`, `ManualDeviceOptions`, natively `MiniaudioDevice` and `MiniaudioDeviceOptions`, and on the web `WebAudioDevice` and `WebAudioDeviceOptions` |
 | `audio::sound` | the upper tier: sounds, voices, buses, snapshots and emitters. Not made yet |
 | `audio::rt` | the real-time primitives that the engine and a program's own DSP share: `Ring`, `Backlog`, `SlotTable`, `SlotArray`, `TripleBuffer`, `OutputClock`, `CapacityError`, `slotOf`, `generationOf` |
 | `audio::dsp` | the DSP that the engine and a program's own share, public for `audio::rt`'s reasons (the tests program, and the DAW and speech packages, reach only public modules): `RateConverter` and `RateError` |
@@ -1546,6 +1546,94 @@ hand. Built before the context, which is its first user, so the context's own lo
   - no frame missed across a stop;
   - the three stalls counted as 3 underruns of 876 to 888 frames, RESEARCH.md § 17's 888.
 
+### `audio::WebAudioDevice`
+
+- **The package's device on the web** (decisions 12, 17 and 53): the page's `AudioContext` and emscripten's Wasm Audio
+  Worklet, through the package's C seam, `csrc/kama_audio_web.c`, and its page JS, `js/kama_audio_web.js`. Its file is
+  gated `ARCH_WASM32`.
+- **The shared route, `main` on the page** (decision 12, AUD-29 step 2.1):
+  - one build whose memory is shared, which the program asks for with `"AUDIO_WORKLET": 1` and `"WASM_WORKERS": 1` in
+    its own manifest's `emSettings`, never the package's (KAUD-5: `emSettings` take no gate);
+  - every page-side call goes through the package's JS, built `#if AUDIO_WORKLET`, since emscripten's worklet functions
+    exist only then. So a program built without it links, and its every open is `NotSupported`;
+  - `main` in a worker (step 2.2) and the page route (step 2.4) are not built yet.
+- **`WebAudioDevice.make(options:)`** from **`WebAudioDeviceOptions.make()`**, whose fields are `renderReserve`, the
+  bytes of the worklet's stack kept for the render, 64 KiB by default (decision 68), and `memory`, the global heap by
+  default. A negative reserve is `NotSupported`. Nothing is drawn at the make.
+- **It implements `AudioDevice`, and its order is the contract's.** A context is handed it boxed (`boxDevice`).
+- **The open:**
+  - **a request of no channel, more than 32, no period, a rate outside 3,000 to 768,000 Hz (other than 0), or a
+    latency in seconds that is not finite is `NotSupported`,** and leaves it unopened;
+  - **it makes the page's `AudioContext`,** suspended at once, at the rate asked (none for the page's own), the
+    request's `latencyHint` (decision 67) and its period as `renderSizeHint`, asked again without the hint where a
+    browser refuses it, with the channels asked set on its destination. A rate the page refuses is `NotSupported`, and
+    so are more channels than the destination's `maxChannelCount`, the context closed;
+  - **it draws one block of the program's memory** (decision 36), 16-aligned: a control block, then the worklet
+    thread's stack, sized for the context's quantum (decision 68): emscripten's copy of each quantum's frames
+    (`channels × quantum × 4` bytes) and its one output's `AudioSampleFrame`, 16-aligned, then the reserve. With no
+    room it is `OutOfMemory`, the context closed and nothing drawn;
+  - **it answers the context's rate, the channels, and its quantum,** `renderQuantumSize` where the browser gives one,
+    else 128: 128 in both pinned browsers;
+  - **then the worklet's thread, its processor and a node of the channels asked, connected to the destination,** each
+    asynchronously, so callbacks begin once they are up.
+- **`start()` and `stop()` resume and suspend the page's context,** `InvalidState` before the open or after the close.
+- **Its callback is the worklet's process:** handed the node's one output, planar, a frame stride of 1 and a channel
+  stride of the quantum (decision 53).
+- **A close stops the render at once** (decision 66):
+  - it raises a flag at the block's base and waits for a callback already rendering, so no render follows its return.
+    A callback marks itself inside before it reads the flag, and the close raises the flag before it reads the mark,
+    both sequentially consistent; a later callback writes nothing, which the browser plays as silence;
+  - then it closes the page's context, which resolves later. A second close changes nothing.
+- **`state()` is the page's,** a context suspended or interrupted `Stopped`, while it is open:
+  - **after a close it is `Stopped` until nothing of the worklet can touch the block,** then `Closed`: the page's close
+    has resolved and the worklet's start has ended. The worklet's answer to the processor ends the start, since its
+    messages come in order after its boot, which writes to the stack; so the processor is asked for once the thread
+    has started, after a close too. Chrome refuses a start for a context closed meanwhile, and Firefox runs it,
+    booting on the stack 5 to 15 ms after the close resolved (RESEARCH.md § 18.2);
+  - **a start that failed is `Closed`,** since the device can never play; a device closed before its open is too.
+- **The drop** closes it if the program did not, then gives the block back once `state()` would read `Closed`, and
+  keeps it otherwise (decision 66): a drop before then never risks a late write into memory given back.
+- **`timestamp()` is read on the page at the call** (decision 63):
+  - its frame is the output timestamp's `contextTime` times the rate, less the worklet's `currentFrame` at its first
+    callback;
+  - its moment is `performanceTime` on kama's clock, the page's `emscripten_get_now()` read with it less the
+    timestamp's age (RESEARCH.md § 18);
+  - its latency is the page's `outputLatency`;
+  - it is unknown until a callback has run and the page says a frame was heard, and after the close.
+- **`underruns()` are Web Audio 1.1's `playbackStats`** where the page has them (Chrome): their events, and their
+  durations at the context's rate as frames; unknown where it has none (Firefox).
+- **The tests' seams** (`friend`s): the block's bytes, the destination's channels as the last open read them, the
+  latency hint the page's context was made with, and the guard alone, the page's context still running.
+- **Tested** (`tests/src/webdevice_tests.kama`, the `web device` cases, 13 of them) in the gate's browser leg (decision
+  64): `kama run tests/kama.json --target WASM --headless -- web-device <kind>`, in each browser `tools/browsers.mjs`
+  names, debug and release, on std::app's loop, each case within 8 s, the run held to the 13 names the file has. The
+  first 12 were seen red against a stub first, the tests program built without `AUDIO_WORKLET` so that every open was
+  `NotSupported`; the guard's case was written for the mutations the first pass missed. Each case shows:
+  - a request of no channel, 33 channels, 2,999 Hz, 768,001 Hz, a period of 0 or a latency of +∞ seconds, and 32
+    channels on a destination that takes fewer, are `NotSupported`; it stays unopened, and drew nothing;
+  - a start and a stop before the open, a second open, and every call after the close are `InvalidState`; a device
+    closed before its open is `Closed` and cannot be opened; the closed device reads `Closed` once the page's close
+    resolved;
+  - 1,024 bytes of room is `OutOfMemory`, nothing left drawn, and a negative reserve is refused;
+  - one channel with the reserve draws `reserve − quantum × 4` bytes more than two channels with none, which draw a
+    control block and a stack holding their frames and its struct; both drawn from the memory; and closed during their start, then dropped once
+    `Closed`, they give every block back, and half a second later nothing has written into them: the memory poisons a
+    block given back and never reuses it, so a worklet booting onto a stack given back would be seen;
+  - the request's `latencyHint`, each category and 0.08 s, is the one the page's context is made with;
+  - the callback is handed the quantum's frames, 128, planar, of the 2 channels opened;
+  - opened and not started it is `Stopped` and silent for 300 ms; started it is `Running` and calls back; stopped it is
+    `Stopped` and calls back at most once more in 300 ms; started again it calls back; once `close()` returns it is
+    `Stopped` and renders nothing for 300 ms, then reads `Closed`;
+  - dropped once the page's close resolved it gives its block back, and dropped at once it keeps it;
+  - its guard alone, a callback held mid-render, returns only once that callback has ended, and no callback ends after
+    it for 300 ms, the page's context still running;
+  - its timestamp is unknown before a frame is heard, then known: its frame within a second before the frames asked,
+    its moment no later than now and within a second before it, and its latency 1 ms to 1 s;
+  - its underruns are known in Chrome for Testing and unknown in Firefox, the leg told which browser it runs in, with
+    no more frames missed than played;
+  - an `AudioContext` made over it renders: its `currentTime` past 0.25 s, and its output timestamp after 0 s, no later
+    than its `currentTime`, and heard within a second of now.
+
 ### `audio::rt::OutputClock`
 
 - **A native device's output clock, folded on its callback's thread** (decision 60): which frame of its callbacks'
@@ -1695,10 +1783,13 @@ front of it, the converter when the rates differ, and the snapshot the program r
   theirs. A refusal before the open leaves the device unopened; after it, the device is closed. Either way it is dropped.
 - **`update()`,** the program's once a frame (decisions 9, 10, 57 and 59) does these in order:
   1. the flush;
-  2. the way back read;
-  3. the freshest snapshot taken;
-  4. each parameter's timeline dropping what the snapshot's playhead has passed;
-  5. the device's state, timestamp and underruns read, its latency counted when it knows it.
+  2. the device's state, timestamp and underruns read, its latency counted when it knows it;
+  3. the way back read;
+  4. the freshest snapshot taken;
+  5. each parameter's timeline dropping what the snapshot's playhead has passed.
+
+  The device is read before the snapshot, so a frame it says is heard has been rendered by the snapshot read after it,
+  and the output timestamp never runs ahead of `currentTime`, however long the program's thread pauses between the two.
 - **Its states** (decision 57), **`audio::AudioContextState`**, Web Audio's: `Running`, `Suspended` or `Closed`.
   **`state()`** is what the device last reported at an update, through the contract's `state()`: so a stop, a start or a
   close nobody asked of the context, an interruption or a lost device, shows as one the program asked for does. It is
@@ -1790,13 +1881,15 @@ front of it, the converter when the rates differ, and the snapshot the program r
   quantum: a 128-frame callback on an empty graph took 2.5 to 3.0 µs natively and 3.4 to 4.1 µs on wasm as built, and
   0.6 to 1.1 and 1.6 to 2.1 with the rows' loop cut, at a load average of 6 to 10 (`.scratch/aud29-rtcost/`). An offline context takes the same snapshot at the end of each update, so both contexts read parameters
   one way.
-- **Tested** (`tests/src/realtime_tests.kama`, the `realtime` cases, 36 of them):
+- **Tested** (`tests/src/realtime_tests.kama`, the `realtime` cases, 37 of them):
   - the first 15, each seen red against a stub first except the two of memory with no room;
   - six written for the mutations (§ Proved by mutation);
   - the states' four, each seen red against a stub first;
   - the timestamps' and statistics' nine, each seen red against a stub first except the stale timestamp's, written
     for the mutations;
-  - the latency hint's two (decision 67), each seen red against a stub first, a context's make not handing it on.
+  - the latency hint's two (decision 67), each seen red against a stub first, a context's make not handing it on;
+  - the reads' order's one, seen red against the order before it: found in Chrome, where a context's output timestamp
+    once read 0.2819 s against its `currentTime`'s 0.256 s.
 
   What they show:
   - a make opens the device at the context's channels, a quantum's period and the device's own rate, 44.1 kHz, starts
@@ -1857,7 +1950,9 @@ front of it, the converter when the rates differ, and the snapshot the program r
     latency counted;
   - the context hands its device the `latencyHint` asked, `Interactive` by default, `Balanced` and `Playback` as asked,
     and a latency of 0.05 s and of −1 s as asked;
-  - a latency of NaN, +∞ or −∞ seconds is `NotSupported`, and the device is never opened.
+  - a latency of NaN, +∞ or −∞ seconds is `NotSupported`, and the device is never opened;
+  - a device whose thread renders 20 quanta while its timestamp is read, then says a frame a quantum behind the frames
+    asked is heard, leaves the output timestamp's `contextTime` no later than `currentTime`.
 - **The order on each side is held by review and by that last case:** the audio side's publish of the snapshot before
   the reports, and `update()`'s read of the reports before the snapshot, can be seen wrong only by the other thread
   running between the two, so no case can force it. A parameter's value never depends on it, since a row names its
@@ -2421,3 +2516,46 @@ about 90 s each, on 0.9.1068), and the other one equivalent:
   truncation.
 - **Equivalent:** a block beginning only past 62.5 ms, not at it. No entry falls on the boundary to the nanosecond, and a
   window a callback longer changes nothing the clock promises.
+
+### `WebAudioDevice`, and the session's other changes (2026-12-06)
+
+**37 of 49 caught** for the web device (`.scratch/aud29/mutate_web.py`, from a worktree, each mutation's web device
+cases run in the pinned Chrome for Testing, then in the pinned Firefox when every case passed there, debug builds,
+about a minute each, on 0.9.1073), and the other 12 shown equivalent, out of the cases' reach, or held by review:
+- **Caught:** the guard's flag, its check in the callback, and its wait; a state read `Closed` with the start pending,
+  stopped read as running, suspended as running, and a device closed before its open read `Unopened`; the block with no
+  reserve, no frames, the reserve ignored, and given back unsettled or never; the strides swapped and the first frame
+  never noted; the timestamp known before any callback or never, and its latency in microseconds; the underruns always
+  known, never, or their total in seconds; the context not suspended at the open, any channels taken, a hint's seconds
+  dropped, a resume that suspends and a suspend that resumes; a negative reserve, a period of 0, a second open, a start
+  after the close and a stop before the open taken; no room answered `NotSupported`; the destination's channels not
+  read; the program's close not marked; and a hint in seconds made `Playback`.
+- **Caught once the cases were sharpened** (the first run, 33 of 48, before them): a closing device read as the page's
+  (now held `Stopped` once `close()` returns); no control block in the block's size (the stack after it now holds the
+  frames and their struct); the timestamp's age added, not taken (its moment is now no later than now). The first run of
+  all, on the cases before the guard's, had missed the guard's check and its wait, which the guard's own case now holds,
+  and a start not ended by the worklet's answer, for which the stack's case now draws from a memory that never reuses a
+  block. One mutation kama refused, unreachable code, was rewritten as a changed value and is caught.
+- **Equivalent with what the cases do:** a second close closing again (the page's close rejects, and the release runs
+  twice, harmlessly); a node made after a close (it never renders, and goes with the context); no `renderSizeHint` (the
+  128 asked is the default); the destination's channels not set (the 2 asked is the default); and the timestamp's moment
+  taken as the page's own, which with `main` on the page is kama's clock (RESEARCH.md § 18): step 2.2's worker build will
+  tell them apart.
+- **Unreachable here:** a failed processor not marked failed (no browser fails one), and the page's own closed state
+  taken as closed (no browser closes a context on its own here).
+- **Out of the cases' reach, held by review:**
+  - no processor asked for after a close, which lets Firefox's late boot write into a stack given back: the boot runs
+    within a few milliseconds of `started` (RESEARCH.md § 18.2), before the case's next tick can drop the device, so the
+    window the mutation opens is shorter than a tick;
+  - `settled` not waiting for the start's end: `state()` already waits for it, so no drop that follows `Closed` differs;
+  - the context and the node never released from emscripten's table, and a refused open's context never forgotten:
+    neither is visible to a case;
+  - the first frame not subtracted: the node is up before the context resumes, so the first callback's `currentFrame`
+    is a few quanta at most here, inside the timestamp's bounds.
+
+**The other changes:**
+- `AudioContext.update()` reading the device before the snapshot: its `realtime` case is red on the order before it.
+- `latencyHint`'s two `realtime` cases were each seen red against a stub; every hint but seconds refused turns red it and
+  35 others.
+- `boxDevice` boxed from the global heap, or answering none with room, and the converter boxed from the global heap, or
+  the feed handed none: each red (the `device` case for `boxDevice`, the make's allocation count, four converter cases).

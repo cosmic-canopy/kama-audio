@@ -363,9 +363,69 @@ This repository's documents, each to one purpose:
     - proved by mutation (SPEC.md § Proved by mutation, An unstamped callback placed by its frames): 15 of 16 caught
       through the whole gate. The first run caught 14; the grid's rounding to the nearest was then held by a sharpened
       case, and a block beginning at 62.5 ms or just past it is equivalent.
+  - on 2026-12-06, **the pin's four closed gaps, their workarounds gone** (kama 0.9.1073; KAMA_GAPS.md, Retired): a
+    callback crosses a contract's member as written (KAUD-12, `fc304f5`), array literals take no suffix (KAUD-14,
+    `b4f20d0`), and `boxDevice`, no longer `unsafe`, and the context's converter box with `try new(allocator:) give`
+    (KAUD-15, `fde07a3`), with a `device` case for `boxDevice`'s no-room branch, which no case had held, proved by two
+    mutations. KAUD-13 had no site here. Both floors are 0.9.1073.
+  - on 2026-12-06, **decision 67, `latencyHint`** (SPEC.md § The device and § `audio::AudioContext`):
+    `AudioContextOptions.latencyHint` and `LatencyHint`, handed to the device in `DeviceRequest.latencyHint`, a latency
+    in seconds not finite `NotSupported`, and `ManualDevice.openedWith()`; 2 `realtime` cases, each seen red against a
+    stub first (`792b5b7`).
+  - on 2026-12-06, **step 2.1, `WebAudioDevice` on the shared route, `main` on the page** (decisions 12, 53, 63, 64
+    and 66 to 68; SPEC.md § `audio::WebAudioDevice`; RESEARCH.md § 18.2):
+    - `audio::WebAudioDevice` and `WebAudioDeviceOptions` (`src/webaudio.kama`, gated `ARCH_WASM32`), its C seam
+      (`csrc/kama_audio_web.c`) and its page JS (`js/kama_audio_web.js`, in the manifest's `jsLibraries`);
+    - the worklet's stack measured first (`.scratch/aud29-stack/`, RESEARCH.md § 18.2), and decisions 66 to 68 asked on
+      it;
+    - 12 `web device` cases (`tests/src/webdevice_tests.kama`), run by the gate's browser leg (decision 64) in Firefox
+      160 and Chrome for Testing 157, debug and release, each seen red against a stub first: the tests program built
+      without `AUDIO_WORKLET`, so every open was `NotSupported`. The first real run found a closed-during-start device
+      red in Firefox, whose worklet still boots on the stack after the close resolved (RESEARCH.md § 18.2): the seam
+      now ends a start only on the worklet's answer;
+    - `tools/browsers.mjs` (kyoten's, with this package's flags) and `tools/closure-names.mjs` (@kama/window's), the
+      page JS's names held to the release build;
+    - the mutation pass's first run missed the guard (the page's own close stops the render as soon) and a start not
+      ended by the worklet's answer (a write into freed memory no case saw), so a 13th case holds the guard alone, a
+      callback held mid-render, through a friend seam, and the stack's case draws from a memory that poisons a block
+      given back and never reuses it (`2eb3e3e`);
+    - **found by the gate's Chrome debug leg, once: `AudioContext.update()` read the snapshot before the device,** so a
+      pause of the program's thread between the two let the output timestamp run ahead of `currentTime` (0.2819 s
+      against 0.256 s). Not reproduced in the browser by stalls or by starts and stops; reproduced natively by a
+      scripted device that renders 20 quanta while its timestamp is read, and fixed by reading the device first
+      (`2eb3e3e`);
+    - proved by mutation (SPEC.md § Proved by mutation, `WebAudioDevice`): 37 of 49 caught, each in Chrome for
+      Testing or Firefox, the other 12 shown equivalent (five), unreachable here (two), or held by review (five). The
+      first run, 33 of 48, sharpened three cases: a device is `Stopped` once `close()` returns, the stack after the
+      control block holds the frames, and a frame's moment is no later than now.
 
-  437 cases natively and 427 on wasm, debug and release, 3 goldens matched on each leg, and the real-output leg run
-  debug and release, on 0.9.1068.
+  441 cases natively and 431 on wasm, debug and release, 3 goldens matched on each leg, the real-output leg run debug
+  and release, and the 13 web device cases in Firefox 160 and Chrome for Testing 157, debug and release, on 0.9.1073.
+- **Settled while building `WebAudioDevice`, reported to the owner to object to** (within decisions 12, 15, 36, 53, 63
+  and 66 to 68):
+  - **the program sets `AUDIO_WORKLET` and `WASM_WORKERS`, never the package** (decision 12, KAUD-5): `emSettings` take
+    no gate, so a package that set them would make every consumer's memory shared and close the page route. Every
+    page-side call goes through the package's JS, built `#if AUDIO_WORKLET`, since emscripten's worklet functions
+    exist only then and `__EMSCRIPTEN_WASM_WORKERS__` does not say it: a program built without it links, and its every
+    open is `NotSupported` (the stub run showed both);
+  - **the page's context is the package's JS's own,** registered in emscripten's table, since emscripten's maker takes
+    a latency category only, never seconds. It is suspended at once, so the device opens `Stopped`;
+  - **`renderSizeHint` is the period asked, and a browser that refuses it is asked again without it,** a request only
+    (decision 15). Both pinned browsers gave 128;
+  - **more channels than the destination's `maxChannelCount` are `NotSupported`,** and the destination's
+    `channelCount` is set to the channels asked;
+  - **the block is drawn at the open, not the make,** once the quantum is known; the make draws nothing and refuses
+    only a negative reserve. An open with no room is `OutOfMemory`, the context closed;
+  - **`state()` is `Closed` only once the page's close has resolved and the worklet's start has ended,** and a closing
+    device is `Stopped` until then. Decision 66 said "once the page's close has resolved"; Firefox showed that is not
+    enough, so `Closed` waits for the worklet's answer too, and a program that drops on `Closed` gets its block back.
+    A start that failed is `Closed`;
+  - **the processor is asked for after a close too,** so the worklet's answer ends the start, and the context stays in
+    emscripten's table until then;
+  - **a callback after the close returns false,** so emscripten copies nothing back and the browser plays silence;
+  - **the timestamp's frame is counted from the worklet's `currentFrame` at its first callback,** read in the worklet
+    once; it is unknown until then, and after the close;
+  - **underruns' frames and totals are `playbackStats`' durations at the context's rate,** rounded.
 - **Settled while building `MiniaudioDevice`, reported to the owner to object to** (within decisions 14, 17, 36, 53,
   54, 60 and 61):
   - **the vendoring:**
@@ -1123,61 +1183,12 @@ This repository's documents, each to one purpose:
     2. **The next step: the web's two routes and the unlock** (AUD-7, AUD-10), after decisions 63 (the page publishes
        what only it can read) and 64 (the gate's browser leg runs the web device's cases), asked on 2026-12-05 on
        RESEARCH.md § 18's measurements and § 18.1's peers. In order, each test-first:
-       1. **`audio::WebAudioDevice` on the shared route, with `main` on the page** (`src/webaudio.kama`, gated
-          `ARCH_WASM32`; its seam `csrc/kama_audio_web.c`, gated the same way, and `js/kama_audio_web.js`):
-          - **`open`** makes the `AudioContext` with the rate asked (0 for the page's own), the request's `latencyHint`
-            (decision 67: `AudioContextOptions.latencyHint`, carried in `DeviceRequest`) and a `renderSizeHint` for the
-            period asked (decision 15). It starts the worklet's thread on a stack drawn from the program's memory
-            (decision 36), sized once the quantum is known: channels × quantum × 4 for emscripten's frames and their
-            structs, plus the options' render reserve, 64 KiB by default (decision 68). Then it makes the processor and
-            an `AudioWorkletNode` of the channels asked, connected to the destination, and suspends the context, so the
-            device is `Stopped`. It answers the context's rate, the channels, and its quantum (`renderQuantumSize`
-            where Chrome gives one, else 128). The thread, the processor and the node come asynchronously: callbacks
-            begin once they are up;
-          - **`start` and `stop`** resume and suspend the context; `close` closes it, and first raises the flag the
-            callback reads and waits for a callback already running, so no render follows its return (decision 66);
-          - **the drop** gives the stack's block back once the page's close has resolved, and keeps it otherwise
-            (decision 66);
-          - **`state()`** is the context's: `running` is `Running`, `suspended` and `interrupted` are `Stopped`, and
-            `closed` is `Closed`;
-          - **the callback** is handed the worklet's planar output: a frame stride of 1, and a channel stride of the
-            frames (decision 53);
-          - **`timestamp()`** is read on the page at the call (decision 63):
-            - its frame is `contextTime` times the rate, less the worklet's `currentFrame` at its first callback;
-            - its nanoseconds are `performanceTime` put on kama's clock (RESEARCH.md § 18);
-            - its latency is `outputLatency`;
-          - **`underruns()`** come from `playbackStats` where the page has them (Chrome), and are unknown where it does
-            not (Firefox);
-          - **the gate's browser leg** (decision 64) runs `-- web-device` in each browser `tools/browsers.mjs` names
-            (copied from kyoten's), debug and release. Its cases run on std::app's loop, and its guard fails the leg if
-            one is skipped.
-
-          **Its cases,** each seen red against a stub first:
-          - a refused request: no channel, more channels than the destination has, or a rate outside the range;
-          - the calls out of order: an open twice, a start before the open, every call after the close;
-          - no room in the program's memory, with nothing left drawn;
-          - the callback asked for 128 planar frames of the channels opened, and every frame written;
-          - the states through a stop, a start and a close, and no render after the close returns;
-          - the stack sized from the channels and the quantum plus the reserve, and given back at the drop once the
-            close has resolved, kept by a drop before it;
-          - the request's `latencyHint` reaching the page's context;
-          - the timestamp known once a frame is heard, its frame within a second of the frames asked and its moment
-            within a second of now, its latency the page's;
-          - the underruns known in Chrome and unknown in Firefox, the leg told which browser it runs in, as
-            `@kama/gpu`'s legs are;
-          - an `AudioContext` made over the device, rendering, its `currentTime` moving, its `getOutputTimestamp()`
-            mapped.
-
-          **Measured first, on 2026-12-05:** the tests program built with `AUDIO_WORKLET` and `WASM_WORKERS` (through a
-          `kama.local.json`) still runs under node, debug and release: 427 cases, and its 3 goldens matched. **The
-          program sets them, never the package** (decision 12, KAUD-5): `emSettings` take no gate, so a package that
-          set `WASM_WORKERS` would make every consumer's memory shared and close the page route; the seam compiles its
-          shared route under `__EMSCRIPTEN_WASM_WORKERS__` and answers `NotSupported` otherwise. So the tests program's
-          manifest sets both. **Measured on 2026-12-06:** the render's depth on the worklet's kind of stack, about
-          3.3 KB debug and 0.5 KB release on wasm (RESEARCH.md § 18.2), and decisions 66 to 68 asked on it.
-       2. **`main` in a worker** (decision 63): the page's JS publishes the context's state, timestamp, latencies and
-          `playbackStats` once each animation frame, and once a second while the page is hidden. It writes them through
-          a wasm entry run on the page's thread, which stages them into an `audio::rt::TripleBuffer` and publishes;
+       1. ~~`audio::WebAudioDevice` on the shared route, with `main` on the page~~: built on 2026-12-06, after
+          decisions 66 to 68, asked on the worklet's stack measured first (§ Built above, SPEC.md
+          § `audio::WebAudioDevice`, RESEARCH.md § 18.2). Its 13 cases run in the gate's browser leg.
+       2. **`main` in a worker, next** (decision 63): the page's JS publishes the context's state, timestamp, latencies
+          and `playbackStats` once each animation frame, and once a second while the page is hidden. It writes them
+          through a wasm entry run on the page's thread, which stages them into an `audio::rt::TripleBuffer` and publishes;
           `update()` takes the latest. `open`, `start`, `stop` and `close` go to the page's thread by emscripten's
           synchronous proxy. The leg runs again on a build of the tests program whose `main` runs in a worker (a
           declared flag that spawns).
@@ -1332,6 +1343,8 @@ This repository's documents, each to one purpose:
     `CHROME_EXTRA`, `FF_EXTRA_PREFS` and `RUN_PATH` add flags, prefs, and the page and its query;
   - `serve.mjs` serves a page, isolated or not, and collects its printed rows;
   - a trusted click comes from `@kama/window`'s `tools/webtest.mjs`, as `aud-probe-context/act/` uses it;
+  - **`kama run` relays the program's own output, never the page's console:** a diagnostic printed from the page or the
+    seam goes through emscripten's `out()` (`EM_ASM({ out('…'); })`), or it is lost (2026-12-06);
   - KR-387 (0.9.943) lets `kama run --headless` start sound. But `kama run` serves one artifact, so the two-build web
     route still needs this harness (KAUD-5).
   - A manifest's paths may not leave the project with `..` (link a folder in instead), and `ldflags` paths resolve

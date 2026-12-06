@@ -41,7 +41,8 @@ extern void kama_audio_webjs_stats(int32_t context, double *out);
 
 /* The control block, at the base of the worklet's block; its stack follows it. */
 typedef struct control {
-    int32_t closing;   /* raised by a close: no render after it */
+    int32_t closing;   /* raised by a close, the guard: no render after it */
+    int32_t asked;     /* the program's close was made */
     int32_t inside;    /* a callback is between its mark and its render's end */
     int32_t pending;   /* the start's asynchronous steps not yet done */
     int32_t closed;    /* the page's close has resolved */
@@ -136,6 +137,7 @@ void kama_audio_web_start(int32_t context, void *block, int64_t bytes, int32_t c
                           void *user) {
     control *c = (control *)block;
     c->closing = 0;
+    c->asked = 0;
     c->inside = 0;
     c->pending = 1;
     c->closed = 0;
@@ -160,10 +162,16 @@ static void settle(void *block) {
     if (!__atomic_load_n(&c->pending, __ATOMIC_SEQ_CST)) kama_audio_webjs_release(c->context, c->node);
 }
 
+void kama_audio_web_guard(void *block) {
+    control *c = (control *)block;
+    __atomic_store_n(&c->closing, 1, __ATOMIC_SEQ_CST);
+    while (__atomic_load_n(&c->inside, __ATOMIC_SEQ_CST)) { }
+}
+
 void kama_audio_web_close(int32_t context, void *block) {
     control *c = (control *)block;
-    if (__atomic_exchange_n(&c->closing, 1, __ATOMIC_SEQ_CST)) return;
-    while (__atomic_load_n(&c->inside, __ATOMIC_SEQ_CST)) { }
+    if (__atomic_exchange_n(&c->asked, 1, __ATOMIC_SEQ_CST)) return;
+    kama_audio_web_guard(block);
     kama_audio_webjs_close(context, settle, block);
 }
 

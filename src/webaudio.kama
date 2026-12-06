@@ -46,6 +46,7 @@ extern fn void kama_audio_web_start(int32 context, UnsafePtr block, int64 bytes,
                                     UnsafePtr user);
 extern fn void kama_audio_web_resume(int32 context);
 extern fn void kama_audio_web_suspend(int32 context);
+extern fn void kama_audio_web_guard(UnsafePtr block);
 extern fn void kama_audio_web_close(int32 context, UnsafePtr block);
 extern fn int32 kama_audio_web_state(int32 context, UnsafeConstPtr<uint8> block);
 extern fn int32 kama_audio_web_settled(UnsafeConstPtr<uint8> block);
@@ -91,6 +92,7 @@ type resource WebAudioDevice implements AudioDevice {
     friend audiotests::webBlockBytesIn[blockBytes];
     friend audiotests::webDestinationChannelsIn[destinationChannels];
     friend audiotests::webHintGivenIn[hintGiven];
+    friend audiotests::webGuardIn[guardOnly];
 
     private unsafe ctor adopt(WebAudioDeviceOptions options) {
         this.memory = options.memory;
@@ -220,6 +222,11 @@ type resource WebAudioDevice implements AudioDevice {
         if (kind == 2.0) { return Optional::Some(value: LatencyHint::Playback); }
         if (kind == 3.0) { return Optional::Some(value: LatencyHint::Seconds(seconds: got[1])); }
         return Optional::None;
+    }
+
+    // The close's guard alone, the page's context still running: no render follows its return (decision 66).
+    private unsafe fn void guardOnly() {
+        if (this.context != 0) { kama_audio_web_guard(block: this.block); }
     }
 
     // Closed first if the program did not; the block goes back only once nothing of the worklet can touch it.

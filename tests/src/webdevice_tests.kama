@@ -16,7 +16,7 @@ import { Tally, countedIn, core::println, std::app::App, std::app::Lifecycle, st
          audio::DeviceTimestamp, audio::DeviceUnderruns, audio::LatencyHint, audio::AudioContext,
          audio::AudioContextOptions, audio::AudioContextState, audio::AudioTimestamp, audio::AudioError };
 
-export { webDeviceRun, webBlockBytesIn, webDestinationChannelsIn, webHintGivenIn };
+export { webDeviceRun, webBlockBytesIn, webDestinationChannelsIn, webHintGivenIn, webGuardIn };
 
 // The package's seams into a web device (`friend` grants in `src/webaudio.kama`).
 fn int64 webBlockBytesIn(ref WebAudioDevice device) { return device.blockBytes(); }
@@ -25,9 +25,12 @@ fn int64 webDestinationChannelsIn(ref WebAudioDevice device) { return device.des
 
 unsafe fn Optional<LatencyHint> webHintGivenIn(ref WebAudioDevice device) { return device.hintGiven(); }
 
+unsafe fn void webGuardIn(ref WebAudioDevice device) { device.guardOnly(); }
+
 comptime int64 MS = 1000000;
 comptime int64 LIMIT = 8000;   // a case's deadline, in milliseconds
 comptime int64 RESERVE = 65536;
+comptime int64 HOLD_CAP = 20000000;   // the most a held callback spins, so a guard that waits is never stuck
 
 fn int64 nowNs() { return cast<int64>(monotonicNow().rawNanos); }
 
@@ -121,6 +124,133 @@ type resource Recorder {
     }
 }
 
+// A memory that never reuses a block: one given back is poisoned and kept, so a write into it after it was given back,
+// as a worklet's late boot onto its stack would make, is seen (`intact()`). It keeps 16; past them it frees.
+comptime int64 POISON_BYTE = 165;   // 0xA5
+
+type resource Quarantine {
+    InlineArray<int64>#(16) at;
+    InlineArray<int64>#(16) size;
+    int64 kept = 0;
+    int64 out = 0;      // blocks out now
+    int64 bytes = 0;    // bytes drawn, in all
+
+    public ctor make() {
+        this.at = [0; (16)];
+        this.size = [0; (16)];
+    }
+
+    public unsafe fn Optional<UnsafePtr> take(usize count, usize align) {
+        Optional<UnsafePtr> got = GlobalAllocator.make().allocate(bytes: count, align: align);
+        match (got) {
+            case Some(value: p): {
+                this.out = this.out + 1;
+                this.bytes = this.bytes + cast<int64>(count);
+            }
+            case None: { }
+        };
+        return got;
+    }
+
+    public unsafe fn void giveBack(UnsafePtr pointer, usize count, usize align) {
+        this.out = this.out - 1;
+        UnsafePtr<uint8> b = cast<UnsafePtr<uint8>>(pointer);
+        usize i = 0;
+        while (i < count) {
+            b[cast<isize>(i)] = cast<uint8>(POISON_BYTE);
+            i = i + 1;
+        }
+        if (this.kept < 16) {
+            this.at[cast<isize>(this.kept)] = cast<int64>(cast<usize>(pointer));
+            this.size[cast<isize>(this.kept)] = cast<int64>(count);
+            this.kept = this.kept + 1;
+        } else {
+            GlobalAllocator.make().deallocate(pointer: pointer, bytes: count, align: align);
+        }
+    }
+
+    public const fn int64 blocksOut() { return this.out; }
+
+    public const fn int64 bytesDrawn() { return this.bytes; }
+
+    // The bytes written into the blocks given back since they were, 0 when every one is still poison.
+    public unsafe fn int64 written() {
+        int64 dirty = 0;
+        int64 k = 0;
+        while (k < this.kept) {
+            UnsafePtr<uint8> b = cast<UnsafePtr<uint8>>(cast<UnsafePtr>(cast<usize>(this.at[cast<isize>(k)])));
+            int64 i = 0;
+            while (i < this.size[cast<isize>(k)]) {
+                if (b[cast<isize>(i)] != cast<uint8>(POISON_BYTE)) { dirty = dirty + 1; }
+                i = i + 1;
+            }
+            k = k + 1;
+        }
+        return dirty;
+    }
+}
+
+unsafe fn Optional<UnsafePtr> quarantineAllocate(UnsafePtr user, usize bytes, usize align) {
+    UnsafePtr<Quarantine> q = cast<UnsafePtr<Quarantine>>(user);
+    return q[0].take(count: bytes, align: align);
+}
+
+unsafe fn Optional<UnsafePtr> quarantineReallocate(UnsafePtr user, UnsafePtr pointer, usize bytes, usize newBytes,
+                                                   usize align) {
+    return Optional::None;
+}
+
+unsafe fn void quarantineDeallocate(UnsafePtr user, UnsafePtr pointer, usize bytes, usize align) {
+    UnsafePtr<Quarantine> q = cast<UnsafePtr<Quarantine>>(user);
+    q[0].giveBack(pointer: pointer, count: bytes, align: align);
+}
+
+// A callback the test can hold mid-render: while `hold` is set it spins, up to HOLD_CAP turns, saying so in `holding`,
+// and it counts itself only once it ends, as a render's end, so a guard that returns before it has ended is seen.
+type resource HeldRecorder {
+    Atomic<int64> calls;
+    Atomic<int32> hold;
+    Atomic<int32> holding;
+
+    public ctor make() {
+        this.calls = Atomic.make(value: 0);
+        this.hold = Atomic.make(value: 0);
+        this.holding = Atomic.make(value: 0);
+    }
+
+    @noheap public fn void rendered() {
+        if (this.hold.loadExplicit(order: MemoryOrder::Acquire) != 0) {
+            this.holding.storeExplicit(value: 1, order: MemoryOrder::Release);
+            int64 i = 0;
+            while (i < HOLD_CAP && this.hold.loadExplicit(order: MemoryOrder::Acquire) != 0) { i = i + 1; }
+            this.holding.storeExplicit(value: 0, order: MemoryOrder::Release);
+        }
+        int64 n = this.calls.loadExplicit(order: MemoryOrder::Relaxed) + 1;
+        this.calls.storeExplicit(value: n, order: MemoryOrder::Release);
+    }
+
+    public fn int64 callbacks() { return this.calls.loadExplicit(order: MemoryOrder::Acquire); }
+
+    public fn bool isHolding() { return this.holding.loadExplicit(order: MemoryOrder::Acquire) != 0; }
+
+    public fn void setHold(bool on) { this.hold.storeExplicit(value: on ? 1 : 0, order: MemoryOrder::Release); }
+}
+
+@noheap unsafe fn void heldCallback(UnsafePtr user, UnsafePtr<float32> output, int32 channels, int64 frameStride,
+                                    int64 channelStride, int64 frames) {
+    int64 c = 0;
+    while (c < cast<int64>(channels)) {
+        int64 f = 0;
+        while (f < frames) {
+            output[cast<isize>(f * frameStride + c * channelStride)] = 0;
+            f = f + 1;
+        }
+        c = c + 1;
+    }
+    UnsafePtr<HeldRecorder> r = cast<UnsafePtr<HeldRecorder>>(user);
+    r[0].rendered();
+}
+
 // The worklet's callback: silence where the strides say, and what it was handed noted.
 @noheap unsafe fn void silence(UnsafePtr user, UnsafePtr<float32> output, int32 channels, int64 frameStride,
                                int64 channelStride, int64 frames) {
@@ -149,12 +279,15 @@ type resource WebCases implements App {
     int64 seen = 0;
     int32 round = 0;
     string fault = "";
+    string quiet = "";       // what the device did between its open and its start, if anything
     Optional<WebAudioDevice> device = Optional::None;
     Optional<WebAudioDevice> other = Optional::None;
     Optional<AudioContext> context = Optional::None;
     DeviceFormat format;
     InlineArray<int64>#(4) cells;    // the counted memory's: blocks out, bytes out, allocations, the budget
     Recorder rec;
+    HeldRecorder held;
+    Quarantine kept;
 
     public ctor make(string browser) {
         this.tally = Tally.make();
@@ -162,6 +295,13 @@ type resource WebCases implements App {
         this.format = DeviceFormat.make(sampleRate: 0, channels: 0, period: 0);
         this.cells = [0; (4)];
         this.rec = Recorder.make();
+        this.held = HeldRecorder.make();
+        this.kept = Quarantine.make();
+    }
+
+    unsafe fn AudioMemory quarantined() {
+        return AudioMemory.make(user: cast<UnsafePtr>(addr(of: this.kept)), allocate: quarantineAllocate,
+                                reallocate: quarantineReallocate, deallocate: quarantineDeallocate);
     }
 
     fn void next() {
@@ -316,9 +456,10 @@ type resource WebCases implements App {
     // ---- 3: the stack, sized at the open ----
     unsafe fn void sized() {
         if (this.stage == 0) {
-            this.countFrom(budget: -1);
-            Optional<WebAudioDevice> one = webDevice(memory: this.counted(), reserve: RESERVE);
-            Optional<WebAudioDevice> two = webDevice(memory: this.counted(), reserve: 0);
+            // From a memory that never reuses a block: both are closed while their worklets start, and a worklet that
+            // boots after the drop gave its stack back would write into poison (RESEARCH.md § 18.2).
+            Optional<WebAudioDevice> one = webDevice(memory: this.quarantined(), reserve: RESERVE);
+            Optional<WebAudioDevice> two = webDevice(memory: this.quarantined(), reserve: 0);
             match (one) {
                 case Some(value: d): {
                     string got = openedAs(r: d.open(request: DeviceRequest.make(channels: 1), render: silence, user: null));
@@ -341,7 +482,7 @@ type resource WebCases implements App {
                 int64 without = match (two) { case Some(value: d): webBlockBytesIn(device: d); case None: 0; };
                 int64 quantum = this.format.period;
                 int64 frames = 2 * quantum * 4;
-                int64 drawn = this.cells[1];
+                int64 drawn = this.kept.bytesDrawn();
                 if (drawn != withReserve + without) { this.fault = "the memory gave ${drawn} bytes where the blocks are ${withReserve} and ${without}"; }
                 // Two channels and no reserve: the frames, the struct and the control block, aligned.
                 if (this.fault.isEmpty() && (without < frames || without > frames + 256)) { this.fault = "two channels of ${quantum} frames and no reserve drew ${without} bytes, where ${frames} and the control are due"; }
@@ -357,15 +498,24 @@ type resource WebCases implements App {
             this.stage = 1;
             return;
         }
-        DeviceState a = this.deviceState();
-        DeviceState b = match (this.other) { case Some(value: d): d.state(); case None: DeviceState::Unopened; };
-        bool both = a == DeviceState::Closed && b == DeviceState::Closed;
-        if (both || this.late()) {
+        if (this.stage == 1) {
+            DeviceState a = this.deviceState();
+            DeviceState b = match (this.other) { case Some(value: d): d.state(); case None: DeviceState::Unopened; };
+            bool both = a == DeviceState::Closed && b == DeviceState::Closed;
+            if (!both && !this.late()) { return; }
             if (this.fault.isEmpty() && !both) { this.fault = "the page's closes did not resolve"; }
             this.device = Optional::None;
             this.other = Optional::None;
-            int64 blocks = this.cells[0];
+            int64 blocks = this.kept.blocksOut();
             if (this.fault.isEmpty() && blocks != 0) { this.fault = "dropped once closed, ${blocks} blocks were left out"; }
+            this.seen = nowNs();
+            this.stage = 2;
+            return;
+        }
+        // Half a second after the drop, nothing has written into the blocks given back.
+        if (nowNs() - this.seen >= 500 * MS) {
+            int64 dirty = this.kept.written();
+            if (this.fault.isEmpty() && dirty != 0) { this.fault = "${dirty} bytes were written into the blocks after they were given back"; }
             this.tally.verdict(name: "web device: the worklet's stack is sized at the open, from the channels, the quantum and the reserve, and given back at a drop once closed",
                          why: this.fault);
             this.next();
@@ -422,13 +572,30 @@ type resource WebCases implements App {
                         case Ok(value: f): { this.format = f; }
                         case Err(error: e): { string n = errorNamed(e: e); this.fault = "the open: '${n}'"; }
                     };
-                    string s = calledAs(r: d.start());
-                    if (this.fault.isEmpty() && s != "") { this.fault = "the start: '${s}'"; }
                 }
                 case None: { this.fault = "no device"; }
             };
             this.device = give made;
+            this.seen = nowNs();
+            this.stage = 6;
+            return;
+        }
+        if (this.stage == 6) {
+            // Opened and not started: stopped, and silent, while its thread, processor and node come up.
+            if (nowNs() - this.seen < 300 * MS) { return; }
+            int64 calls = this.rec.callbacks();
+            string s = stateNamed(s: this.deviceState());
+            if (s != "Stopped") { this.quiet = "opened and not started, it was ${s}"; }
+            if (this.quiet.isEmpty() && calls != 0) { this.quiet = "opened and not started, it was called back ${calls} times"; }
+            match (this.device) {
+                case Some(value: d): {
+                    string st = calledAs(r: d.start());
+                    if (this.fault.isEmpty() && st != "") { this.fault = "the start: '${st}'"; }
+                }
+                case None: { }
+            };
             this.mark = this.rec.callbacks();
+            this.began = nowNs();
             this.stage = 1;
             return;
         }
@@ -489,8 +656,10 @@ type resource WebCases implements App {
             bool closed = this.deviceState() == DeviceState::Closed;
             if ((!closed || nowNs() - this.seen < 300 * MS) && !this.late()) { return; }
             if (this.fault.isEmpty() && !closed) { string s = stateNamed(s: this.deviceState()); this.fault = "after the close it stayed ${s}"; }
+            string states = copy this.quiet;
+            if (states.isEmpty()) { states = copy this.fault; }
             this.tally.verdict(name: "web device: it runs only while started, stops when stopped, and renders nothing once close() returns, then Closed",
-                         why: this.fault);
+                               why: states);
             int64 before = this.cells[0];
             this.device = Optional::None;
             int64 after = this.cells[0];
@@ -559,7 +728,8 @@ type resource WebCases implements App {
             int64 latency = t.latency;
             if (why.isEmpty() && (frame < 0 || frame > asked || frame < asked - rate)) { why = "frame ${frame} heard of ${asked} asked for, not within a second before them"; }
             if (why.isEmpty() && (at > now + 1000 * MS || at < now - 1000 * MS)) { int64 off = at - now; why = "heard ${off} ns from now"; }
-            if (why.isEmpty() && (latency < 0 || latency > 1000 * MS)) { why = "a latency of ${latency} ns"; }
+            // The page's outputLatency: 11.375 ms in Firefox 160 and 16 ms in Chrome 157, constant (RESEARCH.md § 18).
+            if (why.isEmpty() && (latency < 1 * MS || latency > 1000 * MS)) { why = "a latency of ${latency} ns"; }
             this.tally.verdict(name: "web device: its timestamp is known once a frame is heard, within a second of the frames asked and of now", why: why);
             DeviceUnderruns u = match (this.device) { case Some(value: d): d.underruns(); case None: DeviceUnderruns.make(); };
             string uwhy = copy this.fault;
@@ -584,7 +754,65 @@ type resource WebCases implements App {
         }
     }
 
-    // ---- 11: an AudioContext over the device ----
+    // ---- 11: the guard alone, the page's context still running (decision 66) ----
+    unsafe fn void guarded() {
+        string name = "web device: its guard stops the render at once, waiting for a callback rendering, the page's context still running";
+        if (this.stage == 0) {
+            Optional<WebAudioDevice> made = webDevice(memory: AudioMemory.global(), reserve: RESERVE);
+            match (made) {
+                case Some(value: d): {
+                    string got = openedAs(r: d.open(request: DeviceRequest.make(channels: 2), render: heldCallback,
+                                                    user: cast<UnsafePtr>(addr(of: this.held))));
+                    if (got != "") { this.fault = "the open: '${got}'"; }
+                    string s = calledAs(r: d.start());
+                    if (this.fault.isEmpty() && s != "") { this.fault = "the start: '${s}'"; }
+                }
+                case None: { this.fault = "no device"; }
+            };
+            this.device = give made;
+            this.stage = 1;
+            return;
+        }
+        if (this.stage == 1) {
+            // Running, then every callback held mid-render.
+            bool running = this.deviceState() == DeviceState::Running && this.held.callbacks() > 3;
+            if (!running && this.fault.isEmpty() && !this.late()) { return; }
+            if (this.fault.isEmpty() && !running) { this.fault = "it never ran"; }
+            this.held.setHold(on: true);
+            this.stage = 2;
+            return;
+        }
+        if (this.stage == 2) {
+            // A callback is held: the guard must wait for it, which ends only at its cap, since the hold is still set.
+            if (!this.held.isHolding() && this.fault.isEmpty() && !this.late()) { return; }
+            if (this.fault.isEmpty() && !this.held.isHolding()) { this.fault = "no callback was held"; }
+            match (this.device) { case Some(value: d): { webGuardIn(device: d); } case None: { } };
+            this.mark = this.held.callbacks();
+            this.held.setHold(on: false);
+            this.seen = nowNs();
+            this.stage = 3;
+            return;
+        }
+        if (this.stage == 3) {
+            if (nowNs() - this.seen < 300 * MS) { return; }
+            int64 calls = this.held.callbacks();
+            if (this.fault.isEmpty() && calls != this.mark) {
+                int64 more = calls - this.mark;
+                this.fault = "after the guard returned, ${more} more callbacks ended";
+            }
+            match (this.device) { case Some(value: d): { d.close(); } case None: { } };
+            this.began = nowNs();
+            this.stage = 4;
+            return;
+        }
+        if (this.deviceState() == DeviceState::Closed || this.late()) {
+            this.device = Optional::None;
+            this.tally.verdict(name: name, why: this.fault);
+            this.next();
+        }
+    }
+
+    // ---- 12: an AudioContext over the device ----
     unsafe fn void overContext() {
         if (this.stage == 0) {
             Optional<WebAudioDevice> made = webDevice(memory: AudioMemory.global(), reserve: RESERVE);
@@ -655,7 +883,8 @@ type resource WebCases implements App {
         else if (this.index == 5) { this.plays(); }
         else if (this.index == 6) { this.hasty(); }
         else if (this.index == 7) { this.heard(); }
-        else if (this.index == 8) { this.overContext(); }
+        else if (this.index == 8) { this.guarded(); }
+        else if (this.index == 9) { this.overContext(); }
         else {
             int32 ran = this.tally.count();
             int32 bad = this.tally.failed();

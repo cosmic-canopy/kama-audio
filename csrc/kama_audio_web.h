@@ -39,6 +39,10 @@ void kama_audio_web_start(int32_t context, void *block, int64_t bytes, int32_t c
 void kama_audio_web_resume(int32_t context);
 void kama_audio_web_suspend(int32_t context);
 
+/* Raises the guard and waits for a callback already rendering: no render follows its return (decision 66). The close's
+   first half, and the tests' seam that holds the guard alone, the page's context still running. */
+void kama_audio_web_guard(void *block);
+
 /* Raises the guard, waits for a callback already rendering, then closes the page's context: no render follows its
    return (decision 66). A second close changes nothing. */
 void kama_audio_web_close(int32_t context, void *block);

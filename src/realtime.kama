@@ -258,7 +258,8 @@ type resource AudioContext implements BaseAudioContext {
     // read, its latency counted when it knows it.
     public fn void update() {
         isize sent = this.graph.flush();
-        this.graph.settle();
+        // The device before the snapshot: a frame it says is heard has been rendered by the snapshot read after it, so
+        // the output timestamp never runs ahead of currentTime, however long the program's thread pauses between them.
         this.current = contextStateOf(s: this.device.state());
         this.heard = this.device.timestamp();
         this.missed = this.device.underruns();
@@ -269,6 +270,7 @@ type resource AudioContext implements BaseAudioContext {
             this.latencySum = this.latencySum + l;
             this.latencies = this.latencies + 1;
         }
+        this.graph.settle();
     }
 
     // Web Audio's `state` (decision 57): `Running`, `Suspended` or `Closed`, as the device last reported at an update.

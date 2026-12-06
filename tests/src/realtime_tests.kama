@@ -586,6 +586,9 @@ type value Script {
     public int32 refuseStop = 0;       // its stop refused, the same way
     public bool primeAtOpen = false;   // it runs the callback once at its open, before any start
     public bool staleTimestamp = false;   // it answers a timestamp it does not know, its fields left from another
+    public int32 runOnAtTimestamp = 0;    // quanta its thread renders while timestamp() is read, then a frame heard a
+                                          // quantum behind the frames asked: its thread running on while the program's
+                                          // thread pauses between two reads of an update
 
     public ctor make() { }
 }
@@ -657,6 +660,16 @@ type resource ScriptedDevice implements AudioDevice {
     public const fn DeviceState state() { return this.inner.state(); }
 
     public fn DeviceTimestamp timestamp() {
+        if (this.script.runOnAtTimestamp > 0) {
+            int32 q = 0;
+            while (q < this.script.runOnAtTimestamp) {
+                bool ran = this.inner.render(frames: 128);
+                q = q + 1;
+            }
+            DeviceUnderruns u = this.inner.underruns();
+            this.inner.hears(frame: u.total - 128, at: 9000000, latency: 1000000);
+            return this.inner.timestamp();
+        }
         if (!this.script.staleTimestamp) { return this.inner.timestamp(); }
         DeviceTimestamp stale = DeviceTimestamp.make();
         stale.frame = 500;
@@ -1355,6 +1368,35 @@ unsafe fn string noStatsWhereTheDeviceCannotCount() {
     return timestampIs(context: context, contextTime: 64.0 / 48000.0, performanceTime: 1.0, moment: "its frame 64 heard");
 }
 
+// The output timestamp never runs ahead of currentTime: an update reads the device first and the audio side's snapshot
+// after it, so a frame the device says is heard has been rendered by the snapshot read next. Here the device's thread runs
+// on for 20 quanta while its timestamp is read, as it does while the program's thread pauses between an update's reads,
+// then says a frame a quantum behind the frames asked is heard. Found in Chrome debug, where a context's timestamp was
+// 0.2819 s against its currentTime's 0.256 s.
+unsafe fn string timestampNeverAhead() {
+    Optional<ManualDevice> md = manualOf(rate: 48000, keeps: false, interleaved: true);
+    ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    Script script = Script.make();
+    script.runOnAtTimestamp = 20;
+    InlineArray<int64>#(1) report = [0; (1)];
+    Result<AudioContext, AudioError> made = scriptedContext(device: device, script: script, report: addr(of: report[0]),
+                                                            options: optionsAt(rate: 0, memory: AudioMemory.global()));
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was ${n}"; }
+    };
+    bool ran = device.render(frames: 128) && device.render(frames: 128);
+    if (!ran) { return "the device did not render"; }
+    context.update();
+    context.update();
+    float64 time = context.currentTime();
+    AudioTimestamp ts = context.getOutputTimestamp();
+    float64 heard = ts.contextTime;
+    if (heard <= 0.0) { return "no frame heard: ${heard} s"; }
+    if (heard > time) { return "its output timestamp's ${heard} s is ahead of its currentTime's ${time} s"; }
+    return "";
+}
+
 // ---- the latency hint (decision 67) ------------------------------------------------------------------------------------
 
 // The latencyHint a context made with `options` handed a fresh manual device, as the device was opened with: "seconds"
@@ -1489,6 +1531,8 @@ unsafe fn void realtimeTests(ref Tally t) {
               why: playbackStatsFromTheDevice());
     t.verdict(name: "realtime: a device that cannot count what it misses gives no playback statistics", why: noStatsWhereTheDeviceCannotCount());
     t.verdict(name: "realtime: a timestamp the device does not know is none, whatever its fields hold", why: anUnknownTimestampIsNone());
+    t.verdict(name: "realtime: the output timestamp never runs ahead of currentTime, however far the device runs on between an update's reads",
+              why: timestampNeverAhead());
     t.verdict(name: "realtime: the context hands its device the latencyHint asked, interactive by default",
               why: handsTheLatencyHint());
     t.verdict(name: "realtime: a latencyHint of seconds not finite is NotSupported, the device never opened",

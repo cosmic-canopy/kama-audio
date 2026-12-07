@@ -1142,7 +1142,23 @@ This repository's documents, each to one purpose:
        - run both gates on the pin, the package's with its real-output leg, which writes silence to the default output
          (decision 61), and its browser leg, which runs the web device's cases headless in the pinned Firefox and Chrome
          for Testing;
-       - read kama's log on origin's `dev` since `eb229b92` (the pin, `07679969`, is 0.9.1073).
+       - read kama's log on origin's `dev` since `3204a93d` (the pin, `07679969`, is 0.9.1073).
+
+       **Readied at the owner's word on 2026-12-07** ("Can you get things ready for the next session"; "best to continue
+       on with kyoten audio work"): every repository even with its origin and clean (kama's own clone holds its
+       session's work, ahead 4 and behind 1, left alone), and no browser left running. The range through `3204a93d` was
+       read: 0.9.1081 and 0.9.1082 close KR-479, kyoten's KY-73, so a web build's JS names its data file by the name the
+       page fetches, never by the folder it was built in. Neither closes KAUD-2, KAUD-5 or KR-327, so the pin stays here;
+       a bump for KY-73 is kyoten's, the owner's call. Two requests to emscripten are drafted and kept on this Mac outside
+       the repository, in `.scratch/emscripten/`, deferred by the owner ("We can come back to these later"):
+       - **a Wasm Worker's or a worklet's stack, released in a `-pthread` build** (decision 69, RESEARCH.md § 18.3):
+         `request-release-worker-stack.md`, with its tested repro in `repro/` (`build.sh`, `harness/run.mjs`, the
+         results' log);
+       - **the worklet's start calling a throwing success callback again, with `success` false:**
+         `request-callback-called-twice.md`, likely a comment on emscripten's open #21178. Its repro is still to write,
+         as the draft says.
+
+       The next session goes on with step 2.2's open Firefox stall, then step 2.3, below.
 
        **Readied again at the end of the second session of 2026-12-06** (the owner: "get things ready for the next
        session"): every repository even with its origin and clean (kama's own clone holds a local commit of its session,

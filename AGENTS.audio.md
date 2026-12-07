@@ -1142,7 +1142,19 @@ This repository's documents, each to one purpose:
        - run both gates on the pin, the package's with its real-output leg, which writes silence to the default output
          (decision 61), and its browser leg, which runs the web device's cases headless in the pinned Firefox and Chrome
          for Testing;
-       - read kama's log on origin's `dev` since `cb850c32` (the pin, `07679969`, is 0.9.1073).
+       - read kama's log on origin's `dev` since `ea6fc8fd` (the pin, `07679969`, is 0.9.1073).
+
+       **At the second session of 2026-12-06, every repository was even with its origin and clean, and both gates were
+       green on the pin:** this package's (441 natively, 431 on wasm, the 13 web cases in both browsers, debug and
+       release), and kyoten's at `bf804c8` in 47.5 minutes beside this session's work (the engine's 1151 on every leg,
+       the tool's 471). kama's `dev` had not moved past `cb850c32` then; by the session's end it was at `ea6fc8fd`,
+       0.9.1077 to 0.9.1079: KR-477 (a generic's type argument inferred from another file's type), KR-478 (a file that
+       imports a name and declares one of the same name, refused at the import: kyoten's KY-74) and KR-480 (a folder of
+       the program's own headers no longer shadowing the C library's: kama-jolt's KJOLT-1). All three are the Windows
+       box's; none closes KAUD-2, KAUD-5 or KR-327, so the pin stays here unless the owner asks for a bump.
+       Two headless Chrome for Testing pages left by step 2.1's mutation pass were found spinning a core each (pids
+       39640 and 48172, parent `launchd`); stopping them was not allowed from this session, so they are the owner's to
+       end. The gate's bound now ends a run's process group, so it leaves none.
 
        **Readied at the end of the session of 2026-12-06** (the owner: "get things ready for the next session"): every
        repository was even with its origin and clean, and the range from `9ec728e5` through `cb850c32` was read, so the

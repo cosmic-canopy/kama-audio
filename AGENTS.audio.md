@@ -28,7 +28,7 @@ It is the audio half of kyoten's rule that each engine module is built on a gene
 command protocol's timing (32 and 33), its slots (34 and 35), the program's memory (36), the offline render (37),
 where a node's samples live (38), the first source (39), `AudioParam`'s timeline (40 to 43), a buffer's samples
 (44 and 45), the buffer player's reader and the loop seam's test (46 and 47), how a buffer is written (48), the loop's
-edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53), its rate (54), how its snapshot crosses (55), how it holds its device (56), how its state is learned (57), its output timestamp's form (58), how a device's timestamp and underruns are learned (59), where a native device learns them (60), the gate's real output (61), AUD-30's two parts (62), what the web's page publishes (63), the gate's browser leg (64), how an unstamped callback is placed (65), a web close and the worklet's stack (66), `latencyHint`'s place (67), the worklet's stack's size (68) and its stack in a pthreads build (69),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
+edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53), its rate (54), how its snapshot crosses (55), how it holds its device (56), how its state is learned (57), its output timestamp's form (58), how a device's timestamp and underruns are learned (59), where a native device learns them (60), the gate's real output (61), AUD-30's two parts (62), what the web's page publishes (63), the gate's browser leg (64), how an unstamped callback is placed (65), a web close and the worklet's stack (66), `latencyHint`'s place (67), the worklet's stack's size (68), its stack in a pthreads build (69) and which devices the unlock resumes (70),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
 This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
@@ -1304,10 +1304,9 @@ This repository's documents, each to one purpose:
             - a `resume()` left pending before the click stays pending after it, in both browsers;
             - the listener's `resume()` inside the handler runs a context, started or never started;
             - a later `resume()` runs too (sticky activation).
-          - **The likely question for the start:** whether the listener resumes only a device the program has started
-            (the recommendation: a program that has not started its device asked for no sound, so the device records
-            the start's wish in the control block, which `start()` and `stop()` already pass through), or any.
-            Decision 57's state is polled either way, so `state()` shows `Running` once the gesture lands.
+          - **Decided (70, 2026-12-07):** the listener resumes only a device the program has started. `start()`
+            records the wish in the control block and `stop()` clears it. Decision 57's state is polled, so `state()`
+            shows `Running` once the gesture lands.
           - **A run that needs a gesture:** `kama run --headless` lets a page start sound with none, but kama applies a
             program's browser flags after its own and the later one wins (its `docs/targets.md`, *Order*), so the case's
             run puts the policy back:
@@ -1324,8 +1323,9 @@ This repository's documents, each to one purpose:
             cases wait for kama.
           - **The cases** run in a third browser-leg run per browser and mode, the gesture's (the others keep the
             autoplay switch, so the 13 never wait on a click): started with no gesture it stays `Stopped` and calls
-            nothing back; one trusted click and it runs; a device not started stays suspended through a click; and both
-            placements, since the listener is added from a worker by the proxy.
+            nothing back; one trusted click and it runs; a device not started stays suspended through a click. With
+            `main` on the page now; with `main` in a worker once KAUD-16 is fixed (the owner, 2026-12-07: "Page now,
+            worker later"), the listener being added from a worker by the proxy.
        4. **The page route** (decision 12, AUD-7): the pair, the worklet's own instance of the program, one transferred
           `ArrayBuffer` a flush, and the template a program copies until KAUD-5.
 
@@ -1336,7 +1336,7 @@ This repository's documents, each to one purpose:
     them (decision 52).
   - **A mutation pass takes about 45 s a mutation** through the whole gate on a quiet machine, so a batch of 100 is over
     an hour: run it in the background from a worktree, as `.scratch/aud29/mutate_curve.py` does.
-- **Read first:** § Decided (4, 6, 7, 9, 11, 12, 15 to 17, 24 and 32 to 69 above all), RESEARCH.md § 18 (the web's
+- **Read first:** § Decided (4, 6, 7, 9, 11, 12, 15 to 17, 24 and 32 to 70 above all), RESEARCH.md § 18 (the web's
   device: what a page gives, to which thread, and what the peers do, with § 18.2, the worklet's stack and a close, and
   § 18.3, `main` in a worker and the thread record emscripten links from the stack), § 7.2 (the gesture, for step 2.3),
   § 7.1 (the web's routes and its output timestamp), § 17 (a native device's output clock) and § 7.3
@@ -3042,6 +3042,27 @@ Those questions stay in kyoten's `audio.md`.
         there too.
     - **Why:** it is what emscripten's own model assumes, and the only answer that relies on nothing private. Splicing
       the record out would hold only until an emscripten upgrade moved its fields.
+
+70. **Decided on 2026-12-07: the unlock resumes only a device the program has started** (AUD-29 step 2.3, AUD-10;
+    decisions 16 and 57; RESEARCH.md § 7.2).
+    - **The problem.** A browser keeps a page's sound suspended until the user's first click, key or touch. Measured in
+      Chrome for Testing 157 and Firefox 160 under `kama run` with the rule put back and a trusted click, a `resume()`
+      the device asked for before that click stays pending after it. Only a `resume()` called inside the click's own
+      handler starts the sound, and once one has, a later `resume()` runs too (sticky activation). So the page JS
+      adds a one-shot listener to the document (`pointerdown`, `keydown`, `touchend`) that calls `resume()` inside the
+      handler. Such a `resume()` runs any context, whether the program started its device or not.
+    - **The owner** took "Only started ones (Rec.)".
+    - **The rule:**
+      - **the listener resumes only the devices the program has started.** `start()` records the wish in the device's
+        control block, and `stop()` clears it; the listener reads it at the gesture;
+      - **a device opened and not started stays `Stopped` and silent through the click,** and calls nothing back, as
+        the device promises before any gesture;
+      - **`state()` shows `Running` once the gesture lands,** polled as decision 57 says.
+    - **Why:** it is Web Audio's meaning: the gesture only lets a start the page asked for happen. Resuming every open
+      device would start calling the render of one the program never started.
+    - **The worker placement's gesture cases wait for KAUD-16** (the owner, the same day: "Page now, worker later"):
+      kama's runner makes no trusted input for `main` in a worker. The unlock is the same in both placements, since its
+      listener is on the page either way.
 
 ## Where the truth is
 

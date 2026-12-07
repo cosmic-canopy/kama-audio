@@ -16,7 +16,8 @@ import { Tally, countedIn, core::println, std::app::App, std::app::Lifecycle, st
          audio::DeviceTimestamp, audio::DeviceUnderruns, audio::LatencyHint, audio::AudioContext,
          audio::AudioContextOptions, audio::AudioContextState, audio::AudioTimestamp, audio::AudioError };
 
-export { webDeviceRun, webBlockBytesIn, webDestinationChannelsIn, webHintGivenIn, webGuardIn, webControlBytesIn };
+export { webDeviceRun, webBlockBytesIn, webDestinationChannelsIn, webHintGivenIn, webGuardIn, webControlBytesIn,
+         webStackRoomIn, webPublishedIn };
 
 // The package's seams into a web device (`friend` grants in `src/webaudio.kama`).
 fn int64 webBlockBytesIn(ref WebAudioDevice device) { return device.blockBytes(); }
@@ -29,9 +30,18 @@ unsafe fn void webGuardIn(ref WebAudioDevice device) { device.guardOnly(); }
 
 unsafe fn int64 webControlBytesIn(ref WebAudioDevice device) { return device.controlBytes(); }
 
+unsafe fn int64 webStackRoomIn(ref WebAudioDevice device) { return device.stackRoom(); }
+
+// What the open drew for the page's published copy, where `main` runs in a worker: its bytes, or its blocks with
+// `blocks`. None on the page.
+unsafe fn int64 webPublishedIn(ref WebAudioDevice device, bool blocks) {
+    return blocks ? device.publishedBlocks() : device.publishedBytes();
+}
+
 comptime int64 MS = 1000000;
 comptime int64 LIMIT = 8000;   // a case's deadline, in milliseconds
 comptime int64 RESERVE = 65536;
+comptime int64 BELOW = 1536;   // the most the open may draw beyond the frames, their struct and the reserve
 comptime int64 HOLD_CAP = 20000000;   // the most a held callback spins, so a guard that waits is never stuck
 
 fn int64 nowNs() { return cast<int64>(monotonicNow().rawNanos); }
@@ -484,13 +494,18 @@ type resource WebCases implements App {
                 int64 without = match (two) { case Some(value: d): webBlockBytesIn(device: d); case None: 0; };
                 int64 quantum = this.format.period;
                 int64 frames = 2 * quantum * 4;
+                // Where `main` runs in a worker, each also drew the page's published copy.
+                int64 published = match (one) { case Some(value: d): webPublishedIn(device: d, blocks: false); case None: 0; }
+                                  + match (two) { case Some(value: d): webPublishedIn(device: d, blocks: false); case None: 0; };
                 int64 drawn = this.kept.bytesDrawn();
-                if (drawn != withReserve + without) { this.fault = "the memory gave ${drawn} bytes where the blocks are ${withReserve} and ${without}"; }
-                // Two channels and no reserve: the control block, then a stack holding the frames and their struct.
+                if (drawn != withReserve + without + published) { this.fault = "the memory gave ${drawn} bytes where the blocks are ${withReserve} and ${without}, and the published copies ${published}"; }
+                // Two channels and no reserve: the control block, then a stack holding the frames, their struct, and what
+                // emscripten keeps below them (the worker's TLS, and with pthreads the thread's record; RESEARCH.md
+                // § 18.3), at most 1.5 KiB.
                 int64 control = match (two) { case Some(value: d): webControlBytesIn(device: d); case None: 0; };
                 int64 stack = without - control;
-                if (this.fault.isEmpty() && (control < 16 || stack < frames + 12 || stack > frames + 64)) {
-                    this.fault = "two channels of ${quantum} frames and no reserve drew ${without} bytes, a control block of ${control} and a stack of ${stack}, where the stack holds the frames' ${frames} and their struct";
+                if (this.fault.isEmpty() && (control < 16 || stack < frames + 12 || stack > frames + 64 + BELOW)) {
+                    this.fault = "two channels of ${quantum} frames and no reserve drew ${without} bytes, a control block of ${control} and a stack of ${stack}, where the stack holds the frames' ${frames}, their struct and what emscripten keeps below them";
                 }
                 // One channel with the reserve: one channel's frames less, the reserve more.
                 int64 diff = withReserve - without;
@@ -512,20 +527,58 @@ type resource WebCases implements App {
             if (this.fault.isEmpty() && !both) { this.fault = "the page's closes did not resolve"; }
             this.device = Optional::None;
             this.other = Optional::None;
+            // Given back, but kept for good in a threaded build (decision 69).
             int64 blocks = this.kept.blocksOut();
-            if (this.fault.isEmpty() && blocks != 0) { this.fault = "dropped once closed, ${blocks} blocks were left out"; }
+            int64 due = threadedBuild() ? 2 : 0;
+            if (this.fault.isEmpty() && blocks != due) { this.fault = "dropped once closed, ${blocks} blocks were left out, where ${due} were due"; }
             this.seen = nowNs();
             this.stage = 2;
             return;
         }
-        // Half a second after the drop, nothing has written into the blocks given back.
-        if (nowNs() - this.seen >= 500 * MS) {
+        // Half a second after the drop, another worklet starts and calls back, then nothing has written into the blocks
+        // given back. In a build with pthreads, emscripten links each worklet's thread into the program's thread list
+        // from the low end of its stack, and the next start writes into the one before it (its
+        // `_emscripten_init_pthread`), so a block given back while still linked would be written here.
+        if (this.stage == 2) {
+            if (nowNs() - this.seen < 500 * MS) { return; }
+            Optional<WebAudioDevice> later = webDevice(memory: AudioMemory.global(), reserve: RESERVE);
+            match (later) {
+                case Some(value: d): {
+                    string got = openedAs(r: d.open(request: DeviceRequest.make(channels: 2), render: silence,
+                                                    user: cast<UnsafePtr>(addr(of: this.rec))));
+                    if (this.fault.isEmpty() && got != "") { this.fault = "the later open: '${got}'"; }
+                    string ran = calledAs(r: d.start());
+                    if (this.fault.isEmpty() && ran != "") { this.fault = "the later start: '${ran}'"; }
+                }
+                case None: { if (this.fault.isEmpty()) { this.fault = "no later device"; } }
+            };
+            this.device = give later;
+            this.stage = 3;
+            return;
+        }
+        if (this.stage == 3) {
+            int64 room = match (this.device) { case Some(value: d): webStackRoomIn(device: d); case None: -1; };
+            if (room < 0 && !this.late()) { return; }
+            if (this.fault.isEmpty() && room < 0) { this.fault = "the later device's worklet never called back"; }
+            // The whole reserve is the render's (decision 68): the stack left below the first callback holds it, and the
+            // open drew no more than 1.5 KiB beyond it.
+            if (this.fault.isEmpty() && (room < RESERVE || room > RESERVE + BELOW)) {
+                this.fault = "the stack left below the first callback was ${room} bytes, where the reserve is ${RESERVE}";
+            }
             int64 dirty = this.kept.written();
             if (this.fault.isEmpty() && dirty != 0) { this.fault = "${dirty} bytes were written into the blocks after they were given back"; }
-            this.tally.verdict(name: "web device: the worklet's stack is sized at the open, from the channels, the quantum and the reserve, and given back at a drop once closed",
-                         why: this.fault);
-            this.next();
+            match (this.device) { case Some(value: d): { d.close(); } case None: { } };
+            this.stage = 4;
+            return;
         }
+        // The later device dropped once its close resolved, as every case leaves its devices, and the recorder it
+        // noted into made afresh for the next case.
+        if (this.deviceState() != DeviceState::Closed && !this.late()) { return; }
+        this.device = Optional::None;
+        this.rec = Recorder.make();
+        this.tally.verdict(name: "web device: the worklet's stack is sized at the open for the frames and the whole reserve, and given back at a drop once closed, never in a threaded build",
+                           why: this.fault);
+        this.next();
     }
 
     // ---- 4: the latencyHint reaches the page's context ----
@@ -670,12 +723,14 @@ type resource WebCases implements App {
             this.tally.verdict(name: "web device: it runs only while started, stops when stopped, and renders nothing once close() returns, then Closed",
                                why: states);
             int64 before = this.cells[0];
+            int64 due = 1 + match (this.device) { case Some(value: d): webPublishedIn(device: d, blocks: true); case None: 0; };
             this.device = Optional::None;
             int64 after = this.cells[0];
             string why = "";
-            if (before != 1) { why = "while open it held ${before} blocks of the program's memory, where its 1 was due"; }
-            if (why.isEmpty() && after != 0) { why = "dropped once Closed, it left ${after} blocks out"; }
-            this.tally.verdict(name: "web device: dropped once the page's close resolved, it gives its block back", why: why);
+            if (before != due) { why = "while open it held ${before} blocks of the program's memory, where its ${due} were due"; }
+            int64 keeps = threadedBuild() ? 1 : 0;
+            if (why.isEmpty() && after != keeps) { why = "dropped once Closed, it left ${after} blocks out, where ${keeps} were due"; }
+            this.tally.verdict(name: "web device: dropped once the page's close resolved, it gives its block back, but keeps it for good in a threaded build", why: why);
             this.next();
         }
     }
@@ -923,10 +978,34 @@ fn string buildKind() { return "release"; }
 @compileFor(DEBUG)
 fn string buildKind() { return "debug"; }
 
+// The worker build, `--define MAIN_IN_WORKER` (decision 63's second case, `main` in a worker, as kyoten's will run): a
+// program that spawns is built threaded, so its `main` runs in a worker (`PROXY_TO_PTHREAD`). The spawn is all it is for.
+@compileFor(MAIN_IN_WORKER)
+fn void spawned() { }
+@compileFor(MAIN_IN_WORKER)
+fn void threaded() { scope { spawn spawned(); } }
+@compileFor(!MAIN_IN_WORKER)
+fn void threaded() { }
+
+// Whether this build is threaded, as this program knows it: in one, the device keeps its worklet's stack for good
+// (decision 69), since emscripten links the worklet's thread record from it into the thread list.
+@compileFor(MAIN_IN_WORKER)
+fn bool threadedBuild() { return true; }
+@compileFor(!MAIN_IN_WORKER)
+fn bool threadedBuild() { return false; }
+
+extern "emscripten/threading.h";
+extern fn bool emscripten_is_main_browser_thread();
+
+// Where `main` runs, printed with the build, so the gate holds each leg to the placement it names.
+unsafe fn string placement() { return emscripten_is_main_browser_thread() ? "main on the page" : "main in a worker"; }
+
 // The web device's cases, on std::app's loop: they end the program, with 1 when any failed.
 unsafe fn uint8 webDeviceRun(string browser) {
+    threaded();
     string built = buildKind();
-    println(s: "web-device: ran, ${built}, in ${browser}");
+    string where = placement();
+    println(s: "web-device: ran, ${built}, in ${browser}, ${where}");
     run(app: new WebCases.make(browser: give browser), pace: Pace::AtMost(hz: 100.0));
     return 0;
 }

@@ -1556,7 +1556,22 @@ hand. Built before the context, which is its first user, so the context's own lo
     its own manifest's `emSettings`, never the package's (KAUD-5: `emSettings` take no gate);
   - every page-side call goes through the package's JS, built `#if AUDIO_WORKLET`, since emscripten's worklet functions
     exist only then. So a program built without it links, and its every open is `NotSupported`;
-  - `main` in a worker (step 2.2) and the page route (step 2.4) are not built yet.
+  - the page route (step 2.4) is not built yet.
+- **`main` on the page or in a worker** (decision 63, AUD-29 step 2.2). A program that spawns is built threaded, and
+  its `main` runs in a worker (`PROXY_TO_PTHREAD`), as kyoten's will. The device learns which at the open
+  (`emscripten_is_main_browser_thread()` in a build with pthreads; always the page without them):
+  - **every call that acts on the page** (the open's make, the worklet's start and its node, `start`, `stop`, the
+    close, and the tests' hint) **goes there through emscripten's synchronous proxy** (`__proxy: 'sync'` in the page
+    JS). A call made on the page runs at once, and one made from the worker waits for it;
+  - **what only the page can read is published, never proxied:** opened from a worker, the device draws a
+    `TripleBuffer` of the page's readings (its timestamp and underruns, one copy) at the open, boxed in the program's
+    memory, and the page JS reads the page once each animation frame, and once a second while the page is hidden. Each
+    read stores the page's state in the control block and publishes the timestamp and underruns through the device's
+    `@foreignEntry` publish, on the page's thread. `state()`, `timestamp()` and `underruns()` take the latest without
+    waiting, so a reading may be a frame old, and still exact: it says when a past frame was heard;
+  - **once the page's close has resolved, the page publishes the readings, unknown, a last time and stops;** the drop
+    ends the publishing at once, synchronously, before the copy goes, so no publish ever writes into memory given back;
+  - **opened on the page, it draws no copy and reads the page at the call,** as in step 2.1.
 - **`WebAudioDevice.make(options:)`** from **`WebAudioDeviceOptions.make()`**, whose fields are `renderReserve`, the
   bytes of the worklet's stack kept for the render, 64 KiB by default (decision 68), and `memory`, the global heap by
   default. A negative reserve is `NotSupported`. Nothing is drawn at the make.
@@ -1570,8 +1585,12 @@ hand. Built before the context, which is its first user, so the context's own lo
     so are more channels than the destination's `maxChannelCount`, the context closed;
   - **it draws one block of the program's memory** (decision 36), 16-aligned: a control block, then the worklet
     thread's stack, sized for the context's quantum (decision 68): emscripten's copy of each quantum's frames
-    (`channels × quantum × 4` bytes) and its one output's `AudioSampleFrame`, 16-aligned, then the reserve. With no
-    room it is `OutOfMemory`, the context closed and nothing drawn;
+    (`channels × quantum × 4` bytes) and its one output's `AudioSampleFrame`, 16-aligned, then the reserve, then what
+    sits below the render's stack (RESEARCH.md § 18.3): the worker's TLS (`__builtin_wasm_tls_size()`, 16-aligned), in a
+    build with pthreads 1 KiB for the worklet thread's record and its TSD slots (656 bytes on emsdk 7.0.0), and 256
+    bytes for the seam's own callback's frame, so the whole reserve is the render's. With no room it is `OutOfMemory`,
+    the context closed and nothing drawn. Opened from a worker, it also draws the page's published copy: three headers
+    and three rows, and the box over them;
   - **it answers the context's rate, the channels, and its quantum,** `renderQuantumSize` where the browser gives one,
     else 128: 128 in both pinned browsers;
   - **then the worklet's thread, its processor and a node of the channels asked, connected to the destination,** each
@@ -1592,8 +1611,12 @@ hand. Built before the context, which is its first user, so the context's own lo
     booting on the stack 5 to 15 ms after the close resolved (RESEARCH.md § 18.2);
   - **a start that failed is `Closed`,** since the device can never play; a device closed before its open is too.
 - **The drop** closes it if the program did not, then gives the block back once `state()` would read `Closed`, and
-  keeps it otherwise (decision 66): a drop before then never risks a late write into memory given back.
-- **`timestamp()` is read on the page at the call** (decision 63):
+  keeps it otherwise (decision 66): a drop before then never risks a late write into memory given back. Whether it was
+  is read straight after the close, before the page is waited on again; then the page's publishing ends.
+- **In a build with pthreads the block is kept for good** (decision 69): emscripten's worklet start links the worklet
+  thread's record from the stack's low end into the program's thread list and never unlinks it, so the next worklet's
+  start would write into a block given back. One block for each device opened, for the program's life.
+- **`timestamp()` is the page's** (decision 63), read at the call on the page, or the latest the page published:
   - its frame is the output timestamp's `contextTime` times the rate, less the worklet's `currentFrame` at its first
     callback;
   - its moment is `performanceTime` on kama's clock, the page's `emscripten_get_now()` read with it less the
@@ -1603,10 +1626,14 @@ hand. Built before the context, which is its first user, so the context's own lo
 - **`underruns()` are Web Audio 1.1's `playbackStats`** where the page has them (Chrome): their events, and their
   durations at the context's rate as frames; unknown where it has none (Firefox).
 - **The tests' seams** (`friend`s): the block's bytes, the destination's channels as the last open read them, the
-  latency hint the page's context was made with, and the guard alone, the page's context still running.
+  latency hint the page's context was made with, the guard alone, the page's context still running, the stack left
+  below the worklet's first callback, and what the open drew for the page's published copy, in bytes and blocks.
 - **Tested** (`tests/src/webdevice_tests.kama`, the `web device` cases, 13 of them) in the gate's browser leg (decision
   64): `kama run tests/kama.json --target WASM --headless -- web-device <kind>`, in each browser `tools/browsers.mjs`
-  names, debug and release, on std::app's loop, each case within 8 s, the run held to the 13 names the file has. The
+  names, debug and release, each with `main` on the page and in a worker (`--define MAIN_IN_WORKER`, a build that
+  spawns), on std::app's loop, each case within 8 s, the run held to the 13 names the file has and to the build and
+  placement it says it ran. With `main` in a worker, all 13 were seen red first, every open `NotSupported`, since the
+  worker has no `AudioContext`. The
   first 12 were seen red against a stub first, the tests program built without `AUDIO_WORKLET` so that every open was
   `NotSupported`; the guard's case was written for the mutations the first pass missed. Each case shows:
   - a request of no channel, 33 channels, 2,999 Hz, 768,001 Hz, a period of 0 or a latency of +∞ seconds, and 32
@@ -1616,15 +1643,20 @@ hand. Built before the context, which is its first user, so the context's own lo
     resolved;
   - 1,024 bytes of room is `OutOfMemory`, nothing left drawn, and a negative reserve is refused;
   - one channel with the reserve draws `reserve − quantum × 4` bytes more than two channels with none, which draw a
-    control block and a stack holding their frames and its struct; both drawn from the memory; and closed during their start, then dropped once
-    `Closed`, they give every block back, and half a second later nothing has written into them: the memory poisons a
-    block given back and never reuses it, so a worklet booting onto a stack given back would be seen;
+    control block and a stack holding their frames, its struct and what emscripten keeps below them, at most 1.5 KiB;
+    both drawn from the memory, with the published copies opened from a worker; and closed during their start, then
+    dropped once `Closed`, they give every block back, but keep both in a threaded build (decision 69), and once
+    another device's worklet has started and called back, half a second later, nothing has written into the blocks
+    given back: the memory poisons a block given back and never reuses it, so a worklet booting onto a stack given
+    back, or a later worklet linking its thread after one, would be seen. That later device's stack, below its first
+    callback, holds the whole reserve and at most 1.5 KiB more;
   - the request's `latencyHint`, each category and 0.08 s, is the one the page's context is made with;
   - the callback is handed the quantum's frames, 128, planar, of the 2 channels opened;
   - opened and not started it is `Stopped` and silent for 300 ms; started it is `Running` and calls back; stopped it is
     `Stopped` and calls back at most once more in 300 ms; started again it calls back; once `close()` returns it is
     `Stopped` and renders nothing for 300 ms, then reads `Closed`;
-  - dropped once the page's close resolved it gives its block back, and dropped at once it keeps it;
+  - dropped once the page's close resolved it gives its block back, but keeps it in a threaded build, and dropped at
+    once it keeps it;
   - its guard alone, a callback held mid-render, returns only once that callback has ended, and no callback ends after
     it for 300 ms, the page's context still running;
   - its timestamp is unknown before a frame is heard, then known: its frame within a second before the frames asked,

@@ -8,26 +8,33 @@ file @compileFor(ARCH_WASM32);
 //   after the close is `InvalidState`.
 // - **The shared route, `main` on the page** (decision 12, step 2.1): one build whose memory is shared, which the
 //   program asks for with `AUDIO_WORKLET` and `WASM_WORKERS` in its own manifest, never the package's (KAUD-5). A
-//   program built without them links, and every open is `NotSupported`. `main` in a worker is step 2.2, and the page
-//   route, for a page that cannot be isolated, step 2.4.
+//   program built without them links, and every open is `NotSupported`. `main` runs on the page or in a worker (step
+//   2.2, below); the page route, for a page that cannot be isolated, is step 2.4.
 // - **The open makes the page's context, suspended,** at the rate asked (0 for the page's own), the request's
 //   `latencyHint` (decision 67) and its period as `renderSizeHint` (decision 15), with the channels asked on its
 //   destination. It answers the context's rate, the channels, and its quantum. The worklet's thread, its processor and
 //   its node come asynchronously, so callbacks begin once they are up.
 // - **The worklet's stack is drawn from the program's memory at the open,** sized for the context's quantum:
-//   emscripten's copy of each quantum's frames, plus the options' render reserve (decision 68). A control block at its
+//   emscripten's copy of each quantum's frames, plus the options' render reserve, whole (decision 68), plus what
+//   emscripten keeps below the render's stack (RESEARCH.md § 18.3). A control block at its
 //   base holds the close's guard (decision 66).
 // - **A close stops the render at once:** it raises the guard and waits for a callback already rendering, so nothing
 //   the callback names is touched once it returns. The page's close resolves later; until then `state()` is the page's.
 // - **The drop gives the block back once the page's close has resolved** (`state()` reads `Closed`), as a Web Audio
 //   program awaits `close()`; a device dropped before then keeps its block, since a late call of the worklet could
-//   still write to its stack (decision 66).
-// - **`timestamp()` and `underruns()` are read on the page at the call** (decision 63, `main` on the page): the output
-//   timestamp put on kama's clock, and Web Audio 1.1's `playbackStats` where the page has them (Chrome), unknown where it
-//   does not (Firefox).
+//   still write to its stack (decision 66). In a build with pthreads it keeps it always: emscripten links the worklet
+//   thread's record from the stack into the program's thread list and never unlinks it (decision 69).
+// - **`timestamp()` and `underruns()` are the page's** (decision 63): the output timestamp put on kama's clock, and Web
+//   Audio 1.1's `playbackStats` where the page has them (Chrome), unknown where it does not (Firefox).
+//   - **With `main` on the page** they are read there at the call, and so is `state()`.
+//   - **With `main` in a worker** (step 2.2) the page publishes them once each animation frame, and once a second while
+//     it is hidden: its state into the control block, and its timestamp and underruns into a `TripleBuffer` drawn at the
+//     open, whose latest copy the program's thread takes without waiting. Every call that acts on the page (the open,
+//     `start`, `stop`, `close`) goes there through emscripten's synchronous proxy.
 
 import { AudioMemory, AudioDevice, DeviceRender, DeviceRequest, LatencyHint, DeviceFormat, DeviceError, DeviceState,
-         DeviceTimestamp, DeviceUnderruns, audio::graph::MOST_CHANNELS };
+         DeviceTimestamp, DeviceUnderruns, audio::graph::MOST_CHANNELS, audio::rt::TripleBuffer, audio::rt::CapacityError,
+         std::memory::Owned };
 
 export { WebAudioDevice, WebAudioDeviceOptions };
 
@@ -37,20 +44,30 @@ comptime usize ALIGN = 16;        // emscripten's worklet stack is 16-aligned
 
 extern "kama_audio_web.h";
 
+// What the page publishes where `main` runs in a worker (decision 63), on the page's thread: the seam's
+// `kama_audio_web_publish`, handed the device's crossing.
+@foreignEntry @noheap @noparks fnptr void PagePublish(UnsafePtr reading, int64 known, int64 frame, int64 nanos,
+                                                     int64 latency, int64 statsKnown, int64 events, int64 frames,
+                                                     int64 total);
+
 extern fn int32 kama_audio_web_supported();
+extern fn int32 kama_audio_web_on_page();
 extern fn int64 kama_audio_web_block_bytes(int32 channels, int64 quantum, int64 reserve);
 extern fn int64 kama_audio_web_control_bytes();
 extern fn int32 kama_audio_web_make(int64 rate, int32 hint, float64 seconds, int64 period, int32 channels,
                                     UnsafePtr<int64> out);
 extern fn void kama_audio_web_forget(int32 context);
 extern fn void kama_audio_web_start(int32 context, UnsafePtr block, int64 bytes, int32 channels, DeviceRender render,
-                                    UnsafePtr user);
+                                    UnsafePtr user, PagePublish publish, UnsafePtr reading);
+extern fn void kama_audio_web_unwatch(UnsafePtr block);
+extern fn int64 kama_audio_web_room(UnsafeConstPtr<uint8> block);
 extern fn void kama_audio_web_resume(int32 context);
 extern fn void kama_audio_web_suspend(int32 context);
 extern fn void kama_audio_web_guard(UnsafePtr block);
 extern fn void kama_audio_web_close(int32 context, UnsafePtr block);
 extern fn int32 kama_audio_web_state(int32 context, UnsafeConstPtr<uint8> block);
 extern fn int32 kama_audio_web_settled(UnsafeConstPtr<uint8> block);
+extern fn int32 kama_audio_web_keeps();
 extern fn void kama_audio_web_timestamp(int32 context, UnsafeConstPtr<uint8> block, UnsafePtr<int64> out);
 extern fn void kama_audio_web_underruns(int32 context, UnsafePtr<int64> out);
 extern fn void kama_audio_web_hint(int32 context, UnsafePtr<float64> out);
@@ -81,6 +98,36 @@ fn float64 hintSeconds(LatencyHint hint) {
     };
 }
 
+// The latest of what the page publishes where `main` runs in a worker (decision 63): its timestamp and its underruns, as
+// one copy, so a reading is never half of one and half of the next.
+type value PageReading {
+    public DeviceTimestamp heard;
+    public DeviceUnderruns missed;
+
+    public ctor make() {
+        this.heard = DeviceTimestamp.make();
+        this.missed = DeviceUnderruns.make();
+    }
+}
+
+// The seam's publish, on the page's thread: `reading` is the device's crossing, staged and published whole.
+@noheap unsafe fn void publishReading(UnsafePtr reading, int64 known, int64 frame, int64 nanos, int64 latency,
+                                      int64 statsKnown, int64 events, int64 frames, int64 total) {
+    PageReading r = PageReading.make();
+    r.heard.known = known != 0;
+    r.heard.frame = frame;
+    r.heard.nanos = nanos;
+    r.heard.latency = latency;
+    r.missed.known = statsKnown != 0;
+    r.missed.events = events;
+    r.missed.frames = frames;
+    r.missed.total = total;
+    UnsafePtr<TripleBuffer<PageReading, uint8, AudioMemory>> crossing =
+        cast<UnsafePtr<TripleBuffer<PageReading, uint8, AudioMemory>>>(reading);
+    crossing[0].stageHeader(header: r);
+    crossing[0].publish();
+}
+
 type resource WebAudioDevice implements AudioDevice {
     AudioMemory memory;
     int64 reserve = 65536;
@@ -89,12 +136,17 @@ type resource WebAudioDevice implements AudioDevice {
     int64 bytes = 0;
     bool closing = false;        // closed by the program: every call after is InvalidState
     int64 destination = 0;       // the most channels the page's destination took, as the last open read it
+    // Where `main` runs in a worker: what the page publishes, drawn at the open, and the program's thread's way to it.
+    Optional<Owned<TripleBuffer<PageReading, uint8, AudioMemory>, AudioMemory>> crossing;
+    UnsafePtr<TripleBuffer<PageReading, uint8, AudioMemory>> latest = null;
 
     friend audiotests::webBlockBytesIn[blockBytes];
     friend audiotests::webDestinationChannelsIn[destinationChannels];
     friend audiotests::webHintGivenIn[hintGiven];
     friend audiotests::webGuardIn[guardOnly];
     friend audiotests::webControlBytesIn[controlBytes];
+    friend audiotests::webStackRoomIn[stackRoom];
+    friend audiotests::webPublishedIn[publishedBytes, publishedBlocks];
 
     private unsafe ctor adopt(WebAudioDeviceOptions options) {
         this.memory = options.memory;
@@ -104,6 +156,8 @@ type resource WebAudioDevice implements AudioDevice {
         this.bytes = 0;
         this.closing = false;
         this.destination = 0;
+        this.crossing = Optional::None;
+        this.latest = null;
     }
 
     // A device on the page's own output, its worklet's stack to be drawn from `options.memory` at the open.
@@ -142,12 +196,41 @@ type resource WebAudioDevice implements AudioDevice {
                 return Result::Err(error: DeviceError::OutOfMemory);
             }
         };
+        UnsafePtr reading = null;
+        if (kama_audio_web_on_page() == 0 && !this.drawCrossing()) {
+            this.memory.deallocate(pointer: at, bytes: cast<usize>(size), align: ALIGN);
+            kama_audio_web_forget(context: made);
+            return Result::Err(error: DeviceError::OutOfMemory);
+        }
+        if (this.latest != null) { reading = cast<UnsafePtr>(this.latest); }
         this.context = made;
         this.block = at;
         this.bytes = size;
+        PagePublish publish = publishReading;
         kama_audio_web_start(context: made, block: at, bytes: size, channels: request.channels, render: render,
-                             user: user);
+                             user: user, publish: publish, reading: reading);
         return Result::Ok(value: DeviceFormat.make(sampleRate: rate, channels: request.channels, period: quantum));
+    }
+
+    // Where `main` runs in a worker: the copies the page publishes into, boxed in the program's memory so they never move
+    // while the page writes. False with nothing drawn when the memory has no room.
+    private unsafe fn bool drawCrossing() {
+        Result<TripleBuffer<PageReading, uint8, AudioMemory>, CapacityError> made =
+            TripleBuffer::<PageReading, uint8, AudioMemory>.withCapacityAndAllocator(allocator: this.memory, rows: 1,
+                                                                                     header: PageReading.make(), row: 0);
+        TripleBuffer<PageReading, uint8, AudioMemory> copies = match (give made) {
+            case Ok(value: c): give c;
+            case Err(error: e): { return false; }
+        };
+        Optional<Owned<TripleBuffer<PageReading, uint8, AudioMemory>, AudioMemory>> boxed =
+            try new(allocator: this.memory) give copies;
+        Owned<TripleBuffer<PageReading, uint8, AudioMemory>, AudioMemory> held = match (give boxed) {
+            case Some(value: b): give b;
+            case None: { return false; }
+        };
+        this.latest = addr(of: held.derefMut());
+        this.crossing = Optional::Some(value: give held);
+        return true;
     }
 
     public unsafe fn Result<Unit, DeviceError> start() {
@@ -181,6 +264,10 @@ type resource WebAudioDevice implements AudioDevice {
     public unsafe fn DeviceTimestamp timestamp() {
         DeviceTimestamp t = DeviceTimestamp.make();
         if (this.context == 0) { return t; }
+        if (this.latest != null) {
+            bool fresh = this.latest[0].take();
+            return this.latest[0].header().heard;
+        }
         InlineArray<int64>#(4) got = [0; (4)];
         kama_audio_web_timestamp(context: this.context, block: cast<UnsafeConstPtr<uint8>>(this.block),
                                  out: addr(of: got[0]));
@@ -195,6 +282,10 @@ type resource WebAudioDevice implements AudioDevice {
     public unsafe fn DeviceUnderruns underruns() {
         DeviceUnderruns u = DeviceUnderruns.make();
         if (this.context == 0) { return u; }
+        if (this.latest != null) {
+            bool fresh = this.latest[0].take();
+            return this.latest[0].header().missed;
+        }
         InlineArray<int64>#(4) got = [0; (4)];
         kama_audio_web_underruns(context: this.context, out: addr(of: got[0]));
         if (got[0] == 0) { return u; }
@@ -229,17 +320,36 @@ type resource WebAudioDevice implements AudioDevice {
         return Optional::None;
     }
 
+    // What the open drew for the page's published copy, where `main` runs in a worker: its three headers and three rows,
+    // and the box over them, in bytes and in blocks; none on the page.
+    private unsafe const fn int64 publishedBytes() {
+        if (this.latest == null) { return 0; }
+        return cast<int64>(3 * sizeof(PageReading) + 3 * sizeof(uint8) + sizeof(TripleBuffer<PageReading, uint8, AudioMemory>));
+    }
+
+    private unsafe const fn int64 publishedBlocks() { return this.latest == null ? 0 : 3; }
+
+    // The stack left below the worklet's first callback, in bytes, or -1 before it (decision 68).
+    private unsafe const fn int64 stackRoom() {
+        if (this.context == 0) { return -1; }
+        return kama_audio_web_room(block: cast<UnsafeConstPtr<uint8>>(this.block));
+    }
+
     // The close's guard alone, the page's context still running: no render follows its return (decision 66).
     private unsafe fn void guardOnly() {
         if (this.context != 0) { kama_audio_web_guard(block: this.block); }
     }
 
-    // Closed first if the program did not; the block goes back only once nothing of the worklet can touch it.
+    // Closed first if the program did not; the block goes back only once nothing of the worklet can touch it, which is
+    // read straight after the close, before the page is waited on again, and never in a build with pthreads, where
+    // emscripten's thread list keeps a record in it for good (decision 69). Then the page's publishing ends, so the
+    // crossing can go with the fields.
     unsafe ~WebAudioDevice() {
         if (this.context == 0) { return; }
         kama_audio_web_close(context: this.context, block: this.block);
-        if (kama_audio_web_settled(block: cast<UnsafeConstPtr<uint8>>(this.block)) != 0) {
-            this.memory.deallocate(pointer: this.block, bytes: cast<usize>(this.bytes), align: ALIGN);
-        }
+        bool settled = kama_audio_web_settled(block: cast<UnsafeConstPtr<uint8>>(this.block)) != 0
+                       && kama_audio_web_keeps() == 0;
+        kama_audio_web_unwatch(block: this.block);
+        if (settled) { this.memory.deallocate(pointer: this.block, bytes: cast<usize>(this.bytes), align: ALIGN); }
     }
 }

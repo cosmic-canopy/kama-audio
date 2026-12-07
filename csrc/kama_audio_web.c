@@ -9,10 +9,19 @@
    asked for once the thread started, a close or not, and the worklet's answer (`created`) ends the start: its messages
    come in order, so the boot is done. Firefox starts a thread for a context closed meanwhile, and Chrome refuses it.
    The context stays registered until its close has resolved and its start has ended, since the start's steps reach
-   it through emscripten's table. */
+   it through emscripten's table.
+
+   Where `main` runs in a worker (decision 63), the page JS proxies every call that acts on the page, and the page
+   publishes what only it can read: once each animation frame, and once a second while the page is hidden, `tick` reads
+   the context's state into the control block and hands its timestamp and underruns to the device's `publish`, which
+   crosses them to the program's thread as the latest value. */
 #include "kama_audio_web.h"
 #include <emscripten/webaudio.h>
 #include <emscripten/em_asm.h>
+#include <emscripten/stack.h>
+#ifdef __EMSCRIPTEN_PTHREADS__
+#include <emscripten/threading.h>
+#endif
 #include <math.h>
 #include <stdbool.h>
 
@@ -36,6 +45,8 @@ extern void kama_audio_webjs_release(int32_t context, int32_t node);
 extern int32_t kama_audio_webjs_state(int32_t context);
 extern void kama_audio_webjs_timestamp(int32_t context, double *out);
 extern void kama_audio_webjs_stats(int32_t context, double *out);
+extern void kama_audio_webjs_watch(int32_t (*tick)(void *), void *block);
+extern void kama_audio_webjs_unwatch(void *block);
 
 #define PROCESSOR "kama-audio"
 
@@ -50,14 +61,41 @@ typedef struct control {
     int32_t channels;
     int32_t context;
     int32_t node;
+    int32_t worker;    /* opened off the page: the page publishes what only it can read (decision 63) */
+    int32_t page;      /* where `worker`, the page's state as it last published it: 0 stopped, 1 running, 2 closed */
     int64_t first;     /* the worklet's currentFrame at its first callback, -1 before */
+    int64_t room;      /* the stack left below the worklet's first callback, in bytes, -1 before */
     kama_audio_web_render render;
     void *user;
+    kama_audio_web_publish publish;
+    void *reading;
 } control;
 
 #define ALIGN16(n) (((n) + 15) & ~(int64_t)15)
 
+/* What sits below the stack the render gets (decision 68, measured again in RESEARCH.md § 18.3): the worker's TLS, which
+   _emscripten_wasm_worker_initialize puts at the stack's low end; in a build with pthreads, the worklet thread's record
+   and its TSD slots, which _emscripten_init_pthread puts below that (656 bytes on emsdk 7.0.0); and the frame of the
+   seam's own `process` (48 bytes in a release build, 144 in a debug one). A case holds the stack left below the first
+   callback to the whole reserve, so a record that grows shows there. */
+#ifdef __EMSCRIPTEN_PTHREADS__
+#define THREAD_RECORD 1024
+#else
+#define THREAD_RECORD 0
+#endif
+#define CALLBACK_FRAME 256
+
+static int64_t below(void) { return ALIGN16((int64_t)__builtin_wasm_tls_size()) + THREAD_RECORD + CALLBACK_FRAME; }
+
 int32_t kama_audio_web_supported(void) { return kama_audio_webjs_supported(); }
+
+int32_t kama_audio_web_on_page(void) {
+#ifdef __EMSCRIPTEN_PTHREADS__
+    return emscripten_is_main_browser_thread() ? 1 : 0;
+#else
+    return 1;   /* with no pthreads, `main` runs on the page */
+#endif
+}
 
 int64_t kama_audio_web_control_bytes(void) { return ALIGN16((int64_t)sizeof(control)); }
 
@@ -65,7 +103,7 @@ int64_t kama_audio_web_block_bytes(int32_t channels, int64_t quantum, int64_t re
     if (channels < 1 || quantum < 1 || reserve < 0) return -1;
     /* emscripten's processor: one output's AudioSampleFrame, then its frames, 16-aligned (its audio_worklet.js). */
     int64_t frames = (int64_t)channels * quantum * (int64_t)sizeof(float);
-    int64_t stack = ALIGN16((int64_t)sizeof(AudioSampleFrame) + frames + 15) + ALIGN16(reserve);
+    int64_t stack = ALIGN16((int64_t)sizeof(AudioSampleFrame) + frames + 15) + ALIGN16(reserve) + below();
     int64_t total = kama_audio_web_control_bytes() + stack;
     return total > 0x7fffffff ? -1 : total;   /* emscripten takes the stack's size as 32 bits */
 }
@@ -92,6 +130,8 @@ static bool process(int numInputs, const AudioSampleFrame *inputs, int numOutput
         return false;   /* emscripten copies nothing back: the browser's own silence */
     }
     if (__atomic_load_n(&c->first, __ATOMIC_RELAXED) < 0) {
+        int64_t room = (int64_t)emscripten_stack_get_current() - (int64_t)emscripten_stack_get_end();
+        __atomic_store_n(&c->room, room, __ATOMIC_RELAXED);
         double frame = EM_ASM_DOUBLE({ return globalThis['currentFrame']; });
         __atomic_store_n(&c->first, (int64_t)frame, __ATOMIC_RELEASE);
     }
@@ -133,8 +173,10 @@ static void started(EMSCRIPTEN_WEBAUDIO_T context, bool ok, void *block) {
     ended(c);
 }
 
+static int32_t tick(void *block);
+
 void kama_audio_web_start(int32_t context, void *block, int64_t bytes, int32_t channels, kama_audio_web_render render,
-                          void *user) {
+                          void *user, kama_audio_web_publish publish, void *reading) {
     control *c = (control *)block;
     c->closing = 0;
     c->asked = 0;
@@ -145,11 +187,17 @@ void kama_audio_web_start(int32_t context, void *block, int64_t bytes, int32_t c
     c->channels = channels;
     c->context = context;
     c->node = 0;
+    c->worker = reading ? 1 : 0;
+    c->page = 0;
     c->first = -1;
+    c->room = -1;
     c->render = render;
     c->user = user;
+    c->publish = publish;
+    c->reading = reading;
     int64_t head = kama_audio_web_control_bytes();
     kama_audio_webjs_begin(context, (char *)block + head, (int32_t)(bytes - head), started, block);
+    if (reading) kama_audio_webjs_watch(tick, block);
 }
 
 void kama_audio_web_resume(int32_t context) { kama_audio_webjs_resume(context); }
@@ -182,8 +230,17 @@ int32_t kama_audio_web_state(int32_t context, const void *block) {
     if (__atomic_load_n(&c->closed, __ATOMIC_SEQ_CST)) return __atomic_load_n(&c->pending, __ATOMIC_SEQ_CST) ? 0 : 2;
     if (__atomic_load_n(&c->failed, __ATOMIC_SEQ_CST)) return 2;
     if (__atomic_load_n(&c->closing, __ATOMIC_SEQ_CST)) return 0;
-    int32_t s = kama_audio_webjs_state(context);
+    int32_t s = __atomic_load_n(&c->worker, __ATOMIC_RELAXED) ? __atomic_load_n(&c->page, __ATOMIC_ACQUIRE)
+                                                               : kama_audio_webjs_state(context);
     return s == 2 ? 0 : s;
+}
+
+int32_t kama_audio_web_keeps(void) {
+#ifdef __EMSCRIPTEN_PTHREADS__
+    return 1;
+#else
+    return 0;
+#endif
 }
 
 int32_t kama_audio_web_settled(const void *block) {
@@ -191,8 +248,9 @@ int32_t kama_audio_web_settled(const void *block) {
     return __atomic_load_n(&c->closed, __ATOMIC_SEQ_CST) && !__atomic_load_n(&c->pending, __ATOMIC_SEQ_CST);
 }
 
-void kama_audio_web_timestamp(int32_t context, const void *block, int64_t *out) {
-    const control *c = (const control *)block;
+/* What the page reads of when a frame is heard, on the page's thread: the direct read where `main` runs there, and the
+   publisher's otherwise. */
+static void heard(int32_t context, const control *c, int64_t *out) {
     out[0] = 0;
     out[1] = 0;
     out[2] = 0;
@@ -212,6 +270,10 @@ void kama_audio_web_timestamp(int32_t context, const void *block, int64_t *out) 
     out[3] = (int64_t)llround(page[4] * 1e9);
 }
 
+void kama_audio_web_timestamp(int32_t context, const void *block, int64_t *out) {
+    heard(context, (const control *)block, out);
+}
+
 void kama_audio_web_underruns(int32_t context, int64_t *out) {
     double stats[5] = { 0, 0, 0, 0, 0 };
     kama_audio_webjs_stats(context, stats);
@@ -219,6 +281,31 @@ void kama_audio_web_underruns(int32_t context, int64_t *out) {
     out[1] = (int64_t)llround(stats[1]);
     out[2] = (int64_t)llround(stats[2] * stats[4]);
     out[3] = (int64_t)llround(stats[3] * stats[4]);
+}
+
+/* The publisher's tick, on the page's thread (decision 63): the page's state into the control block, then its timestamp
+   and underruns to the device's `publish`. Once the page's close has resolved it publishes them, unknown, one last time
+   and answers 0, which ends the watch. */
+static int32_t tick(void *block) {
+    control *c = (control *)block;
+    int32_t closed = __atomic_load_n(&c->closed, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&c->page, closed ? 2 : kama_audio_webjs_state(c->context), __ATOMIC_RELEASE);
+    int64_t t[4];
+    int64_t u[4];
+    heard(c->context, c, t);
+    kama_audio_web_underruns(c->context, u);
+    c->publish(c->reading, t[0], t[1], t[2], t[3], u[0], u[1], u[2], u[3]);
+    return closed ? 0 : 1;
+}
+
+void kama_audio_web_unwatch(void *block) {
+    const control *c = (const control *)block;
+    if (__atomic_load_n(&c->worker, __ATOMIC_RELAXED)) kama_audio_webjs_unwatch(block);
+}
+
+int64_t kama_audio_web_room(const void *block) {
+    const control *c = (const control *)block;
+    return __atomic_load_n(&c->first, __ATOMIC_ACQUIRE) < 0 ? -1 : __atomic_load_n(&c->room, __ATOMIC_RELAXED);
 }
 
 void kama_audio_web_hint(int32_t context, double *out) { kama_audio_webjs_hint(context, out); }

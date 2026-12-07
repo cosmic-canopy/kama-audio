@@ -13,12 +13,23 @@
 typedef void (*kama_audio_web_render)(void *user, float *output, int32_t channels, int64_t frameStride,
                                       int64_t channelStride, int64_t frames);
 
+/* What the page publishes where `main` runs in a worker (decision 63), handed `reading` on the page's thread: the
+   timestamp as kama_audio_web_timestamp writes it (known, frame, nanos, latency), then the underruns as
+   kama_audio_web_underruns writes them (known, events, frames, total). */
+typedef void (*kama_audio_web_publish)(void *reading, int64_t known, int64_t frame, int64_t nanos, int64_t latency,
+                                       int64_t statsKnown, int64_t events, int64_t frames, int64_t total);
+
 /* 1 when the program was built for the shared route (-sAUDIO_WORKLET); 0 and every open refused otherwise. */
 int32_t kama_audio_web_supported(void);
 
+/* 1 when called on the page's thread, as every call is in a build without pthreads; 0 in a worker, `main`'s where it
+   runs there (decision 63). */
+int32_t kama_audio_web_on_page(void);
+
 /* The block a device draws for the worklet: the control block's bytes, a multiple of 16, then the stack's for
    `channels` channels of `quantum` frames and a render reserve of `reserve` bytes: emscripten's copy of the frames and
-   their structs, each quantum, below the render's own (decision 68), a multiple of 16. -1 when it would not fit. */
+   their structs, each quantum, below the render's own (decision 68), and what emscripten and the seam keep below the
+   render (RESEARCH.md § 18.3), a multiple of 16. -1 when it would not fit. */
 int64_t kama_audio_web_block_bytes(int32_t channels, int64_t quantum, int64_t reserve);
 int64_t kama_audio_web_control_bytes(void);
 
@@ -32,9 +43,12 @@ int32_t kama_audio_web_make(int64_t rate, int32_t hint, double seconds, int64_t 
 void kama_audio_web_forget(int32_t context);
 
 /* Starts the worklet's thread on `block` (`bytes` long), then its processor and a node of `channels` channels to the
-   destination, each asynchronously; once the node is up, each quantum calls `render` with `user`, unless closed. */
+   destination, each asynchronously; once the node is up, each quantum calls `render` with `user`, unless closed. Given
+   `reading`, for a device opened off the page, the page calls `publish` with it once each animation frame (once a
+   second while hidden) until its close has resolved, and the device's state is the page's as it last published; with
+   `reading` NULL, on the page, nothing is published and every read is made at the call. */
 void kama_audio_web_start(int32_t context, void *block, int64_t bytes, int32_t channels, kama_audio_web_render render,
-                          void *user);
+                          void *user, kama_audio_web_publish publish, void *reading);
 
 void kama_audio_web_resume(int32_t context);
 void kama_audio_web_suspend(int32_t context);
@@ -53,6 +67,10 @@ int32_t kama_audio_web_state(int32_t context, const void *block);
 
 /* 1 once the page's close has resolved and the start's steps are done: no call of the worklet can touch the block. */
 int32_t kama_audio_web_settled(const void *block);
+/* 1 in a build with pthreads, where a block whose worklet's start was asked for is the program's for good (decision 69):
+   emscripten links the worklet thread's record from the block's stack into the program's thread list and never unlinks
+   it, so the next worklet's start would write into the block given back. 0 elsewhere. */
+int32_t kama_audio_web_keeps(void);
 
 /* When a frame is heard (decision 63), at `out`: known (0 or 1), the frame of the callbacks' stream, when in nanoseconds
    on kama's monotonic clock, and the output latency in nanoseconds. */
@@ -62,6 +80,11 @@ void kama_audio_web_timestamp(int32_t context, const void *block, int64_t *out);
    events, the frames missed and the frames played, the missed among them. */
 void kama_audio_web_underruns(int32_t context, int64_t *out);
 
+/* Ends the page's publishing for `block`: once it returns, `publish` is not called again. Nothing for a device opened on
+   the page. */
+void kama_audio_web_unwatch(void *block);
+/* For the tests: the stack left below the worklet's first callback, in bytes, -1 before it (decision 68). */
+int64_t kama_audio_web_room(const void *block);
 /* For the tests: the latencyHint the page's context was made with, at `out` as doubles: 0 to 2 for a category, or 3
    and the seconds; -1 for none. */
 void kama_audio_web_hint(int32_t context, double *out);

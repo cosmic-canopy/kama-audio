@@ -11,6 +11,7 @@
   "cincludes": ["csrc"],
   "csources": ["csrc/thr.c", "csrc/heap.c"],
   "emSettings": { "WASM_WORKERS": 1, "AUDIO_WORKLET": 1 },
+  "flags": { "MAIN_IN_WORKER": {} },
   "modules": {
     ".": { "visibility": "internal" }
   },

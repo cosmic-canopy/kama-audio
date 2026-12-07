@@ -9,7 +9,7 @@
 #     machine's default output through MiniaudioDevice and writes silence, held by a guard;
 #   - the page JS's names held to the release build (tools/closure-names.mjs);
 #   - the browser leg (decision 64): the web device's cases alone, in each browser tools/browsers.mjs names, debug and
-#     release, held to every case they name.
+#     release, each with `main` on the page and in a worker (decision 63), held to every case they name.
 #
 # Every leg is held to every golden (tests/goldens/<test>.hash, decision 27): it must declare exactly the goldens on disk,
 # and match each. The goldens are never written here. A render that differs from its golden, or has none, fails its leg
@@ -191,10 +191,10 @@ else
 fi
 
 # The browser leg (decision 64): the web device's cases alone, `-- web-device <kind>`, in each browser tools/browsers.mjs
-# names, debug and release, under `kama run --headless`, which isolates a build whose memory is shared and lets a
-# context start with no gesture. `kama run` has no time limit, so each run is bounded (perl's alarm: macOS has no
-# `timeout`). A run must say it ran the build it names, and pass every case webdevice_tests.kama names, so a case
-# skipped fails the leg.
+# names, debug and release, each with `main` on the page and in a worker (decision 63), under `kama run --headless`,
+# which isolates a build whose memory is shared and lets a context start with no gesture. `kama run` has no time limit,
+# so each run is bounded (perl's alarm: macOS has no `timeout`). A run must say it ran the build and the placement it
+# names, and pass every case webdevice_tests.kama names, so a case skipped fails the leg.
 #
 # The run gets a process group of its own, and the bound ends the whole group, TERM first. `kama run` closes its browser
 # on TERM, INT and HUP, but the alarm's own ALRM, or a KILL, ends it outright and leaves the browser behind, and a page
@@ -229,26 +229,32 @@ for mode in debug release; do
         kind="$(node tools/browsers.mjs kind "$browser" | tr -d '\r')"
         flags=()
         while IFS= read -r f; do [ -n "$f" ] && flags+=("$f"); done < <(node tools/browsers.mjs flags "$browser" | tr -d '\r')
-        log="$OUT/run-web-$kind-$mode.log"
-        echo "-- kama run, $browser, $mode${flags[*]:+ ${flags[*]}} -- web-device $kind"
-        set +e
-        KAMA_BROWSER="$browser" bounded "$KAMA" run tests/kama.json $flag --target WASM --headless ${flags[@]+"${flags[@]}"} \
-            -- web-device "$kind" 2>&1 | tr -d '\r' | tee "$log"
-        status=${PIPESTATUS[0]}
-        set -e
-        passed="$(grep -c '^ok   web device: ' "$log" || true)"
-        if [ "$status" != 0 ]; then
-            echo "FAIL the web device's cases in $kind, $mode: the run's status was $status"
-            failed=1
-        elif ! grep -q "^web-device: ran, $mode, in $kind\$" "$log"; then
-            echo "FAIL the web device's cases in $kind, $mode: the run never said it ran a $mode build in $kind"
-            failed=1
-        elif [ "$passed" != "$webCases" ] || ! grep -q "^web-device: $webCases cases, 0 failed\$" "$log"; then
-            echo "FAIL the web device's cases in $kind, $mode: $passed of the $webCases cases webdevice_tests.kama names passed"
-            failed=1
-        else
-            echo "ok   the web device's $webCases cases in $kind, $mode"
-        fi
+        # Both of decision 63's placements: `main` on the page, and in a worker, a build that spawns (MAIN_IN_WORKER).
+        for where in page worker; do
+            define=()
+            placed="main on the page"
+            if [ "$where" = worker ]; then define=(--define MAIN_IN_WORKER); placed="main in a worker"; fi
+            log="$OUT/run-web-$kind-$mode-$where.log"
+            echo "-- kama run, $browser, $mode, $placed${flags[*]:+ ${flags[*]}} -- web-device $kind"
+            set +e
+            KAMA_BROWSER="$browser" bounded "$KAMA" run tests/kama.json $flag ${define[@]+"${define[@]}"} --target WASM \
+                --headless ${flags[@]+"${flags[@]}"} -- web-device "$kind" 2>&1 | tr -d '\r' | tee "$log"
+            status=${PIPESTATUS[0]}
+            set -e
+            passed="$(grep -c '^ok   web device: ' "$log" || true)"
+            if [ "$status" != 0 ]; then
+                echo "FAIL the web device's cases in $kind, $mode, $placed: the run's status was $status"
+                failed=1
+            elif ! grep -q "^web-device: ran, $mode, in $kind, $placed\$" "$log"; then
+                echo "FAIL the web device's cases in $kind, $mode: the run never said it ran a $mode build in $kind, $placed"
+                failed=1
+            elif [ "$passed" != "$webCases" ] || ! grep -q "^web-device: $webCases cases, 0 failed\$" "$log"; then
+                echo "FAIL the web device's cases in $kind, $mode, $placed: $passed of the $webCases cases webdevice_tests.kama names passed"
+                failed=1
+            else
+                echo "ok   the web device's $webCases cases in $kind, $mode, $placed"
+            fi
+        done
     done <<< "$browsers"
 done
 

@@ -1637,14 +1637,18 @@ hand. Built before the context, which is its first user, so the context's own lo
   first 12 were seen red against a stub first, the tests program built without `AUDIO_WORKLET` so that every open was
   `NotSupported`; the guard's case was written for the mutations the first pass missed. Each case shows:
   - a request of no channel, 33 channels, 2,999 Hz, 768,001 Hz, a period of 0 or a latency of +∞ seconds, and 32
-    channels on a destination that takes fewer, are `NotSupported`; it stays unopened, and drew nothing;
+    channels on a destination that takes fewer, are `NotSupported`; it stays unopened, drew nothing, and left none of
+    the page's audio objects (a seam counts emscripten's table, contexts and nodes);
   - a start and a stop before the open, a second open, and every call after the close are `InvalidState`; a device
     closed before its open is `Closed` and cannot be opened; the closed device reads `Closed` once the page's close
-    resolved;
-  - 1,024 bytes of room is `OutOfMemory`, nothing left drawn, and a negative reserve is refused;
+    resolved, and by then the page has forgotten its context and its node;
+  - 1,024 bytes of room is `OutOfMemory`, nothing left drawn or on the page, and a negative reserve is refused; in a
+    threaded build, room for the block and none for the published copy is `OutOfMemory` too, the block given back;
   - one channel with the reserve draws `reserve − quantum × 4` bytes more than two channels with none, which draw a
     control block and a stack holding their frames, its struct and what emscripten keeps below them, at most 1.5 KiB;
-    both drawn from the memory, with the published copies opened from a worker; and closed during their start, then
+    both drawn from the memory, with a published copy each opened from a worker and none on the page; and the tests
+    program carries 4 KiB of thread-locals of its own (`tests/csrc/thr.h`), as a program's C library may, which the
+    stack is sized for too; and closed during their start, then
     dropped once `Closed`, they give every block back, but keep both in a threaded build (decision 69), and once
     another device's worklet has started and called back, half a second later, nothing has written into the blocks
     given back: the memory poisons a block given back and never reuses it, so a worklet booting onto a stack given
@@ -1656,13 +1660,14 @@ hand. Built before the context, which is its first user, so the context's own lo
     `Stopped` and calls back at most once more in 300 ms; started again it calls back; once `close()` returns it is
     `Stopped` and renders nothing for 300 ms, then reads `Closed`;
   - dropped once the page's close resolved it gives its block back, but keeps it in a threaded build, and dropped at
-    once it keeps it;
+    once it keeps it, and 300 ms on nothing has written into what it gave back, from a memory that poisons it: in a
+    worker, the published copy, which a publishing not ended by the drop would write into at its next frame;
   - its guard alone, a callback held mid-render, returns only once that callback has ended, and no callback ends after
     it for 300 ms, the page's context still running;
   - its timestamp is unknown before a frame is heard, then known: its frame within a second before the frames asked,
     its moment no later than now and within a second before it, and its latency 1 ms to 1 s;
   - its underruns are known in Chrome for Testing and unknown in Firefox, the leg told which browser it runs in, with
-    no more frames missed than played;
+    no more frames missed than played, and so are a running device's read alone, no timestamp read before them;
   - an `AudioContext` made over it renders: its `currentTime` past 0.25 s, and its output timestamp after 0 s, no later
     than its `currentTime`, and heard within a second of now.
 

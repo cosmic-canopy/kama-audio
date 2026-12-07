@@ -175,6 +175,12 @@ addToLibrary({
     HEAPF64[o + 4] = c['sampleRate'];
   },
 
+  // For the tests: the audio objects the page has registered in emscripten's table, contexts and nodes, so a case sees
+  // each go once its device is done with it.
+  kama_audio_webjs_objects__proxy: 'sync',
+  kama_audio_webjs_objects__deps: ['$emAudio'],
+  kama_audio_webjs_objects: () => Object.keys(emAudio).length,
+
   // `main` in a worker (decision 63): the page reads what only it can, once each animation frame and once a second while
   // the page is hidden, and hands it to `tick(block)`, the seam's entry, which publishes it for the program's thread.
   // `tick` answers 0 once the page's close has resolved, having published its last reading, and the watch ends. Its
@@ -238,5 +244,6 @@ addToLibrary({
   kama_audio_webjs_stats: (context, out) => {},
   kama_audio_webjs_watch: (tick, block) => {},
   kama_audio_webjs_unwatch: (block) => {},
+  kama_audio_webjs_objects: () => 0,
 #endif
 });

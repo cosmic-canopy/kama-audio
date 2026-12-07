@@ -47,6 +47,7 @@ extern void kama_audio_webjs_timestamp(int32_t context, double *out);
 extern void kama_audio_webjs_stats(int32_t context, double *out);
 extern void kama_audio_webjs_watch(int32_t (*tick)(void *), void *block);
 extern void kama_audio_webjs_unwatch(void *block);
+extern int32_t kama_audio_webjs_objects(void);
 
 #define PROCESSOR "kama-audio"
 
@@ -285,11 +286,12 @@ void kama_audio_web_underruns(int32_t context, int64_t *out) {
 
 /* The publisher's tick, on the page's thread (decision 63): the page's state into the control block, then its timestamp
    and underruns to the device's `publish`. Once the page's close has resolved it publishes them, unknown, one last time
-   and answers 0, which ends the watch. */
+   and answers 0, which ends the watch; the state needs nothing then, since kama_audio_web_state answers from `closed`
+   before it reads `page`. */
 static int32_t tick(void *block) {
     control *c = (control *)block;
     int32_t closed = __atomic_load_n(&c->closed, __ATOMIC_SEQ_CST);
-    __atomic_store_n(&c->page, closed ? 2 : kama_audio_webjs_state(c->context), __ATOMIC_RELEASE);
+    __atomic_store_n(&c->page, kama_audio_webjs_state(c->context), __ATOMIC_RELEASE);
     int64_t t[4];
     int64_t u[4];
     heard(c->context, c, t);
@@ -309,3 +311,5 @@ int64_t kama_audio_web_room(const void *block) {
 }
 
 void kama_audio_web_hint(int32_t context, double *out) { kama_audio_webjs_hint(context, out); }
+
+int32_t kama_audio_web_objects(void) { return kama_audio_webjs_objects(); }

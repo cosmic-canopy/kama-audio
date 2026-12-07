@@ -1,4 +1,6 @@
 #include "thr.h"
+static _Thread_local unsigned char g_tls[4096];
+int32_t thr_tls_touch(void) { g_tls[0]++; return g_tls[0] + g_tls[4095]; }
 static thr_cb g_cb;
 static void *g_user;
 static int32_t g_done;

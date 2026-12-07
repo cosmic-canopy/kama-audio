@@ -85,6 +85,8 @@ void kama_audio_web_underruns(int32_t context, int64_t *out);
 void kama_audio_web_unwatch(void *block);
 /* For the tests: the stack left below the worklet's first callback, in bytes, -1 before it (decision 68). */
 int64_t kama_audio_web_room(const void *block);
+/* For the tests: the audio objects the page has registered, contexts and nodes; 0 in a build without -sAUDIO_WORKLET. */
+int32_t kama_audio_web_objects(void);
 /* For the tests: the latencyHint the page's context was made with, at `out` as doubles: 0 to 2 for a category, or 3
    and the seconds; -1 for none. */
 void kama_audio_web_hint(int32_t context, double *out);

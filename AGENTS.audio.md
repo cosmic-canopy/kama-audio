@@ -1142,7 +1142,14 @@ This repository's documents, each to one purpose:
        - run both gates on the pin, the package's with its real-output leg, which writes silence to the default output
          (decision 61), and its browser leg, which runs the web device's cases headless in the pinned Firefox and Chrome
          for Testing;
-       - read kama's log on origin's `dev` since `ea6fc8fd` (the pin, `07679969`, is 0.9.1073).
+       - read kama's log on origin's `dev` since `eb229b92` (the pin, `07679969`, is 0.9.1073).
+
+       **Readied again at the end of the second session of 2026-12-06** (the owner: "get things ready for the next
+       session"): every repository even with its origin and clean (kama's own clone holds a local commit of its session,
+       `ca71c1be`, not on origin, left alone). The range through `eb229b92` was read: 0.9.1080 (KR-481, a query at a
+       dependency's file answered in its consumer's scope) and KR-479's brief (a web build's JS naming its data file by
+       the build's path, kyoten's KY-73), awaiting the kama owner's rulings. Neither closes KAUD-2, KAUD-5 or KR-327, so
+       the pin stays. The two orphaned browsers below were ended at the owner's word, their profiles removed.
 
        **At the second session of 2026-12-06, every repository was even with its origin and clean, and both gates were
        green on the pin:** this package's (441 natively, 431 on wasm, the 13 web cases in both browsers, debug and
@@ -1153,8 +1160,8 @@ This repository's documents, each to one purpose:
        the program's own headers no longer shadowing the C library's: kama-jolt's KJOLT-1). All three are the Windows
        box's; none closes KAUD-2, KAUD-5 or KR-327, so the pin stays here unless the owner asks for a bump.
        Two headless Chrome for Testing pages left by step 2.1's mutation pass were found spinning a core each (pids
-       39640 and 48172, parent `launchd`); stopping them was not allowed from this session, so they are the owner's to
-       end. The gate's bound now ends a run's process group, so it leaves none.
+       39640 and 48172, parent `launchd`); the owner had them ended at the readying. The gate's bound now ends a run's
+       process group, so it leaves none.
 
        **Readied at the end of the session of 2026-12-06** (the owner: "get things ready for the next session"): every
        repository was even with its origin and clean, and the range from `9ec728e5` through `cb850c32` was read, so the

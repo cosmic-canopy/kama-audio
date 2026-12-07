@@ -2158,9 +2158,23 @@ Decision 68's sizing left these to the reserve. The open now adds the TLS (`__bu
 thread record in a build with pthreads, and 256 bytes for the callback's frame, and a case holds the stack left at the
 first callback to the whole reserve.
 
+**A standalone C repro confirmed it outside the package** (2026-12-06, emsdk 7.0.0, the pinned Chrome for Testing
+157 and Firefox 160, headless, `-O0` and `-O2`; the programs are kept outside the repository with the request):
+- **an Audio Worklet and a plain Wasm Worker alike:** a worklet started on a heap stack whose context's `close()` had
+  resolved, or a Wasm Worker terminated after its work, and the stack then refilled as the allocator's next user
+  would. Without `-pthread`, the next start changed none of its bytes. With `-pthread`, the next start wrote 4 bytes,
+  the old record's `prev` at offset 8, holding the new record's address;
+- **the list is walked, not only written:** musl's `pthread_key_delete` zeroes the key's slot in every record on the
+  list, following each `next`. With the old stack refilled, it followed the old record into the pattern and trapped
+  (`memory access out of bounds` in Chrome, `index out of bounds` in Firefox). With the stack kept untouched, as
+  decision 69 keeps it, it returned in both, so the kept record is harmless to the list's walks;
+- **emscripten's start calls its callback twice when the callback throws:** it calls the success callback inside the
+  start's promise, whose `catch` calls the same callback again with `success` false. Our callback does not throw.
+
 **Upstream** (decision 69): emscripten's `main` had not changed this as of 2026-12-06, and its tracker held no report
-of it. A feature request, kept outside the repository, is the owner's to file: a way to retire a worklet's thread
-record once its context is closed, or a note that in a `-pthread` build the stack must outlive the program.
+of it. A request, kept outside the repository with the repro, is the owner's to file: remove a Wasm Worker's or a
+worklet's record when it is terminated or its context closed, or document that in a `-pthread` build the stack must
+outlive the program.
 
 **Open: Firefox, `main` in a worker, sometimes runs no context after two were closed during their start** (seen twice on
 2026-12-06, in about 48 runs of the worker build in Firefox 160, debug and release; never in Chrome for Testing or with

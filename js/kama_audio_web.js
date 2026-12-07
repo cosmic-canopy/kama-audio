@@ -22,7 +22,7 @@ addToLibrary({
   // (renderQuantumSize where the browser gives one, else 128) and its destination's most channels as doubles at `out`.
   // Answers its handle, 0 when the page refuses the rate or the hint, or -1 when the destination has fewer channels.
   kama_audio_webjs_make__proxy: 'sync',
-  kama_audio_webjs_make__deps: ['$emscriptenRegisterAudioObject', '$HEAPF64'],
+  kama_audio_webjs_make__deps: ['$emscriptenRegisterAudioObject', '$HEAPF64', '$kamaAudioContexts'],
   kama_audio_webjs_make: (rate, hint, seconds, period, channels, out) => {
     var categories = ['interactive', 'balanced', 'playback'];
     var options = {'latencyHint': categories[hint]};
@@ -46,6 +46,7 @@ addToLibrary({
     context['destination']['channelCount'] = channels;
     context['suspend']()['catch'](() => {});
     context['kamaAudioHint'] = options['latencyHint'];
+    kamaAudioContexts.push(context);
     return emscriptenRegisterAudioObject(context);
   },
 
@@ -75,6 +76,7 @@ addToLibrary({
     var c = emAudio[context];
     if (!c) return;
     delete emAudio[context];
+    c['kamaAudioClosed'] = true;
     c['close']()['catch'](() => {});
   },
 
@@ -119,6 +121,7 @@ addToLibrary({
     var c = emAudio[context];
     var done = () => { {{{ makeDynCall('vp', 'settle') }}}(block); };
     if (!c) { done(); return; }
+    c['kamaAudioClosed'] = true;
     c['close']().then(done, done);
   },
 
@@ -180,6 +183,19 @@ addToLibrary({
   kama_audio_webjs_objects__proxy: 'sync',
   kama_audio_webjs_objects__deps: ['$emAudio'],
   kama_audio_webjs_objects: () => Object.keys(emAudio).length,
+
+  // For the tests: the page's contexts this package made whose close was never asked of the page. emscripten's table
+  // forgets a context at its release, which runs once the device's close settled even where that close never reached
+  // the page's own context, so this is what shows a close or a forget that did not reach it.
+  $kamaAudioContexts: [],
+  kama_audio_webjs_contexts__proxy: 'sync',
+  kama_audio_webjs_contexts__deps: ['$kamaAudioContexts'],
+  kama_audio_webjs_contexts: () => {
+    for (var i = kamaAudioContexts.length - 1; i >= 0; i--) {
+      if (kamaAudioContexts[i]['kamaAudioClosed']) kamaAudioContexts.splice(i, 1);
+    }
+    return kamaAudioContexts.length;
+  },
 
   // `main` in a worker (decision 63): the page reads what only it can, once each animation frame and once a second while
   // the page is hidden, and hands it to `tick(block)`, the seam's entry, which publishes it for the program's thread.
@@ -245,5 +261,6 @@ addToLibrary({
   kama_audio_webjs_watch: (tick, block) => {},
   kama_audio_webjs_unwatch: (block) => {},
   kama_audio_webjs_objects: () => 0,
+  kama_audio_webjs_contexts: () => 0,
 #endif
 });

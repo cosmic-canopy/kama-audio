@@ -62,6 +62,7 @@ extern fn void kama_audio_web_start(int32 context, UnsafePtr block, int64 bytes,
 extern fn void kama_audio_web_unwatch(UnsafePtr block);
 extern fn int64 kama_audio_web_room(UnsafeConstPtr<uint8> block);
 extern fn int32 kama_audio_web_objects();
+extern fn int32 kama_audio_web_contexts();
 extern fn void kama_audio_web_resume(int32 context);
 extern fn void kama_audio_web_suspend(int32 context);
 extern fn void kama_audio_web_guard(UnsafePtr block);
@@ -148,7 +149,7 @@ type resource WebAudioDevice implements AudioDevice {
     friend audiotests::webControlBytesIn[controlBytes];
     friend audiotests::webStackRoomIn[stackRoom];
     friend audiotests::webPublishedIn[publishedBytes, publishedBlocks];
-    friend audiotests::webPageObjectsIn[pageObjects];
+    friend audiotests::webPageObjectsIn[pageObjects, pageContexts];
 
     private unsafe ctor adopt(WebAudioDeviceOptions options) {
         this.memory = options.memory;
@@ -334,6 +335,10 @@ type resource WebAudioDevice implements AudioDevice {
     // The audio objects the page has registered, every device's contexts and nodes: each goes once its device is done
     // with it, and a refused open leaves none.
     private unsafe const fn int64 pageObjects() { return cast<int64>(kama_audio_web_objects()); }
+
+    // The page's contexts the package made whose close was never asked of the page: a refused open's and a closed
+    // device's are not among them.
+    private unsafe const fn int64 pageContexts() { return cast<int64>(kama_audio_web_contexts()); }
 
     // The stack left below the worklet's first callback, in bytes, or -1 before it (decision 68).
     private unsafe const fn int64 stackRoom() {

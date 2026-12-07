@@ -48,6 +48,7 @@ extern void kama_audio_webjs_stats(int32_t context, double *out);
 extern void kama_audio_webjs_watch(int32_t (*tick)(void *), void *block);
 extern void kama_audio_webjs_unwatch(void *block);
 extern int32_t kama_audio_webjs_objects(void);
+extern int32_t kama_audio_webjs_contexts(void);
 
 #define PROCESSOR "kama-audio"
 
@@ -313,3 +314,5 @@ int64_t kama_audio_web_room(const void *block) {
 void kama_audio_web_hint(int32_t context, double *out) { kama_audio_webjs_hint(context, out); }
 
 int32_t kama_audio_web_objects(void) { return kama_audio_webjs_objects(); }
+
+int32_t kama_audio_web_contexts(void) { return kama_audio_webjs_contexts(); }

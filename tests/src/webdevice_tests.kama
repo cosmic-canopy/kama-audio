@@ -32,7 +32,9 @@ unsafe fn int64 webControlBytesIn(ref WebAudioDevice device) { return device.con
 
 unsafe fn int64 webStackRoomIn(ref WebAudioDevice device) { return device.stackRoom(); }
 
-unsafe fn int64 webPageObjectsIn(ref WebAudioDevice device) { return device.pageObjects(); }
+// The page's audio objects in emscripten's table, contexts and nodes, and the page's contexts no close reached, as one
+// count each a case holds: the table's times 1,000, plus the contexts.
+unsafe fn int64 webPageObjectsIn(ref WebAudioDevice device) { return device.pageObjects() * 1000 + device.pageContexts(); }
 
 // What the open drew for the page's published copy, where `main` runs in a worker: its bytes, or its blocks with
 // `blocks`. None on the page.
@@ -292,7 +294,8 @@ type resource WebCases implements App {
     int64 began = 0;         // when the case began, in nanoseconds on kama's clock
     int64 mark = 0;          // a case's own moment or count
     int64 seen = 0;
-    bool statsAlone = false;  // the running case's underruns, read with no timestamp read before, were known
+    bool statsAlone = false;
+    int64 objectsAt = 0;      // the page's audio objects when a case began  // the running case's underruns, read with no timestamp read before, were known
     int32 round = 0;
     string fault = "";
     string quiet = "";       // what the device did between its open and its start, if anything
@@ -395,7 +398,7 @@ type resource WebCases implements App {
         if (why.isEmpty() && drawn != 0) { why = "a refused open drew ${drawn} bytes"; }
         // The context made for the open the destination refused is closed and forgotten on the page.
         int64 left = webPageObjectsIn(device: d) - objects;
-        if (why.isEmpty() && left != 0) { why = "the refused opens left ${left} of the page's audio objects"; }
+        if (why.isEmpty() && left != 0) { why = "the refused opens left ${left} of the page's audio objects (its table's entries times 1,000, plus its contexts no close reached)"; }
         this.tally.verdict(name: name, why: why);
         this.next();
     }
@@ -444,7 +447,7 @@ type resource WebCases implements App {
             if (this.fault.isEmpty() && s != "Closed") { this.fault = "the page's close did not resolve: ${s}"; }
             // Closed, its context and its node are gone from the page's table.
             int64 left = match (this.device) { case Some(value: d): webPageObjectsIn(device: d); case None: 0; } - this.mark;
-            if (this.fault.isEmpty() && left != 0) { this.fault = "once Closed, it left ${left} of the page's audio objects"; }
+            if (this.fault.isEmpty() && left != 0) { this.fault = "once Closed, it left ${left} of the page's audio objects (its table's entries times 1,000, plus its contexts no close reached)"; }
             this.tally.verdict(name: "web device: its calls answer in order, every call after the close is InvalidState, and once Closed the page forgets its context", why: this.fault);
             this.device = Optional::None;
             this.next();
@@ -468,7 +471,7 @@ type resource WebCases implements App {
                     string s = stateNamed(s: d.state());
                     if (why.isEmpty() && s != "Unopened") { why = "after it the device was ${s}"; }
                     int64 left = webPageObjectsIn(device: d) - objects;
-                    if (why.isEmpty() && left != 0) { why = "the open refused for room left ${left} of the page's audio objects"; }
+                    if (why.isEmpty() && left != 0) { why = "the open refused for room left ${left} of the page's audio objects (its table's entries times 1,000, plus its contexts no close reached)"; }
                 }
                 case None: { if (why.isEmpty()) { why = "no device"; } }
             };
@@ -489,6 +492,7 @@ type resource WebCases implements App {
             Optional<WebAudioDevice> two = webDevice(memory: this.quarantined(), reserve: 0);
             match (one) {
                 case Some(value: d): {
+                    this.objectsAt = webPageObjectsIn(device: d);
                     string got = openedAs(r: d.open(request: DeviceRequest.make(channels: 1), render: silence, user: null));
                     if (got != "") { this.fault = "the open of one channel: '${got}'"; }
                 }
@@ -545,6 +549,10 @@ type resource WebCases implements App {
             bool both = a == DeviceState::Closed && b == DeviceState::Closed;
             if (!both && !this.late()) { return; }
             if (this.fault.isEmpty() && !both) { this.fault = "the page's closes did not resolve"; }
+            // Closed during their starts, both contexts closed and forgotten by the page, whichever of the close and the
+            // start ended last (in Firefox the start ends after the close resolved).
+            int64 left = match (this.device) { case Some(value: d): webPageObjectsIn(device: d); case None: 0; } - this.objectsAt;
+            if (this.fault.isEmpty() && left != 0) { this.fault = "closed during their starts, they left ${left} of the page's audio objects (its table's entries times 1,000, plus its contexts no close reached)"; }
             this.device = Optional::None;
             this.other = Optional::None;
             // Given back, but kept for good in a threaded build (decision 69).
@@ -574,7 +582,7 @@ type resource WebCases implements App {
                             string got = openedAs(r: d.open(request: DeviceRequest.make(channels: 1), render: silence, user: null));
                             if (this.fault.isEmpty() && got != "OutOfMemory") { this.fault = "room for the block alone answered '${got}'"; }
                             int64 left = webPageObjectsIn(device: d) - objects;
-                            if (this.fault.isEmpty() && left != 0) { this.fault = "room for the block alone left ${left} of the page's audio objects"; }
+                            if (this.fault.isEmpty() && left != 0) { this.fault = "room for the block alone left ${left} of the page's audio objects (its table's entries times 1,000, plus its contexts no close reached)"; }
                         }
                         case None: { if (this.fault.isEmpty()) { this.fault = "no tight device"; } }
                     };

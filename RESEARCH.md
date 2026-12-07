@@ -2177,3 +2177,14 @@ first callback to the whole reserve.
 > **Asked:** unlink the worklet's record when its context is destroyed or closed, or offer a call that ends a worklet's
 > thread (unlinking its record), after which its stack may be freed. Until then, a note in the Wasm Audio Worklets docs
 > that the stack must outlive the program in a `-pthread` build.
+
+**Open: Firefox, `main` in a worker, sometimes runs no context after two were closed during their start** (seen twice on
+2026-12-06, in about 48 runs of the worker build in Firefox 160, debug and release; never in Chrome for Testing or with
+`main` on the page). Both times the sizing case's two devices, closed while their worklets started, were followed by a
+later device whose worklet never called back, and from there no context in the run ever ran: every later device read
+`Stopped` after its start (the page's `suspended`), and an `AudioContext`'s `currentTime` stayed 0 for 8 s. Both came
+inside a heavier run (the gate, the mutation pass); 31 runs of the worker build alone passed. The gate's log of the
+second is kept in `.scratch/aud29/ffstall-2026-12-06.log`. § 18.2 found that Firefox still runs the worklet's start
+for a context closed meanwhile, booting it 15 to 40 ms after the close resolved; in a build with pthreads that boot
+also sets up the worklet's thread state, so a late boot is the first place to look.
+

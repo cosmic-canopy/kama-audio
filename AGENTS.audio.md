@@ -401,6 +401,36 @@ This repository's documents, each to one purpose:
 
   441 cases natively and 431 on wasm, debug and release, 3 goldens matched on each leg, the real-output leg run debug
   and release, and the 13 web device cases in Firefox 160 and Chrome for Testing 157, debug and release, on 0.9.1073.
+  - on 2026-12-06, the second session that day, **step 2.2, `main` in a worker** (decisions 63, 68 and 69; SPEC.md
+    § `audio::WebAudioDevice`; RESEARCH.md § 18.3):
+    - the gate's browser leg runs the 13 cases with `main` on the page and in a worker, a tests build that spawns
+      (`--define MAIN_IN_WORKER`, so kama builds it with `-pthread` and `PROXY_TO_PTHREAD`), each run held to the
+      placement it prints; in the worker build all 13 were red first, every open `NotSupported`;
+    - every page JS call that acts on the page is `__proxy: 'sync'`; what only the page can read is published, never
+      proxied: opened from a worker, the device draws a `TripleBuffer` of the page's readings at the open, and the page
+      JS's watch publishes once each animation frame (once a second while hidden) through the device's
+      `@foreignEntry` publish, until the close resolves or the drop ends it synchronously;
+    - **found on the way, decision 69:** in a build with pthreads emscripten links the worklet thread's record from the
+      stack's low end into the thread list and never unlinks it, so a block given back was written by the next
+      worklet's start (4 bytes in a poisoned block, in both browsers; an `AudioContext` field read as an address). The
+      device keeps its block for good there, the owner's choice ("Keep + report (Recommended)"), and the issue for
+      emscripten is drafted in RESEARCH.md § 18.3 for the owner to file;
+    - **decision 68 measured again:** the render had 48 to 800 bytes less than its reserve (TLS, the thread record, the
+      callback's frame); the open now sizes for them, and a case holds the stack left below the first callback to the
+      whole reserve;
+    - the gate's bound ends a run's whole process group (`2cd6aaa`): two headless Chrome for Testing pages left by step
+      2.1's mutation pass were found spinning a core each an hour on, since perl's ALRM ends `kama run` without its
+      browser (`kama run` closes it on TERM, INT and HUP). They were left running: stopping them was not allowed here,
+      so they are the owner's to end;
+    - proved by mutation (SPEC.md § Proved by mutation): 43 of 54 caught, the other 11 shown equivalent (eight), out of
+      a headless page's reach (two) or held by review (one). The first run, 35 of 55, sharpened six things: seams count
+      the page's audio objects and its contexts no close reached, the tests program carries 4 KiB of thread-locals of
+      its own, the page draws no published copy and a worker's refused copy is `OutOfMemory`, a hasty drop draws from
+      the poisoning memory, and a running device's underruns are read alone.
+
+  441 cases natively and 431 on wasm, debug and release, 3 goldens matched on each leg, the real-output leg run debug
+  and release, and the 13 web device cases in Firefox 160 and Chrome for Testing 157, debug and release, each with
+  `main` on the page and in a worker, on 0.9.1073.
 - **Settled while building `WebAudioDevice`, reported to the owner to object to** (within decisions 12, 15, 36, 53, 63
   and 66 to 68):
   - **the program sets `AUDIO_WORKLET` and `WASM_WORKERS`, never the package** (decision 12, KAUD-5): `emSettings` take
@@ -1195,28 +1225,43 @@ This repository's documents, each to one purpose:
        1. ~~`audio::WebAudioDevice` on the shared route, with `main` on the page~~: built on 2026-12-06, after
           decisions 66 to 68, asked on the worklet's stack measured first (§ Built above, SPEC.md
           § `audio::WebAudioDevice`, RESEARCH.md § 18.2). Its 13 cases run in the gate's browser leg.
-       2. **`main` in a worker, next** (decision 63): the page's JS publishes the context's state, timestamp, latencies
-          and `playbackStats` once each animation frame, and once a second while the page is hidden. It writes them
-          through a wasm entry run on the page's thread, which stages them into an `audio::rt::TripleBuffer` and publishes;
-          `update()` takes the latest. `open`, `start`, `stop` and `close` go to the page's thread by emscripten's
-          synchronous proxy. The leg runs again on a build of the tests program whose `main` runs in a worker (a
-          declared flag that spawns).
+       2. ~~`main` in a worker~~: built on 2026-12-06, the second session that day, with decision 69 asked on the way
+          (§ Built above, SPEC.md § `audio::WebAudioDevice`, RESEARCH.md § 18.3). The gate's browser leg runs the 13
+          cases with `main` on the page and in a worker.
 
-          **What step 2.1 found that this step needs** (SPEC.md § `audio::WebAudioDevice`, RESEARCH.md § 18.2):
-          - **Every page call is the package's JS's, `kama_audio_webjs_*`,** and each reads emscripten's table, so in a
-            worker each is proxied to the page's thread or reads the published copy. The start's three steps and the
-            close's resolution already call back on the page's thread, since the context is made there; the guard is
-            atomics alone, so a close's guard can raise and wait on the worker before the page's close is proxied.
-          - **The stack's size again, in a pthreads build:** emscripten's worklet start then carves the worklet's
-            pthread struct out of the stack's low end (`_emscripten_init_pthread`, in its
-            `system/lib/wasm_worker/audio_worklet.c`), so decision 68's sizing is measured again on that build before
-            the leg is held to it.
-          - **Two of the pass's survivors become visible here:** the timestamp's moment taken as the page's own
-            `performanceTime` is kama's clock only with `main` on the page, so the worker leg's "no later than now and
-            within a second" holds it; and the first frame's subtraction, if a case lets the context render before the
-            node is up.
-       3. **The unlock** (decision 16, AUD-10): the page's one-shot listener on the first gesture, tested in a run
+          **Open, first next session, before step 2.3: Firefox's worker leg sometimes runs no context after the sizing
+          case** (RESEARCH.md § 18.3, the end; seen twice in about 48 Firefox worker runs, each inside the gate or the
+          mutation pass; the log in `.scratch/aud29/ffstall-2026-12-06.log`). The gate fails when it happens, as it
+          should. Make it reproduce first (the gate's own load, or the sizing case run alone many times), then look at
+          Firefox's late boot of a closed context's worklet in a pthreads build (§ 18.2): what it does on the worklet's
+          thread, and whether a later context's `resume()` waits on it. A test that reproduces it comes before any fix.
+       3. **The unlock, next** (decision 16, AUD-10): the page's one-shot listener on the first gesture, tested in a run
           without the headless autoplay switch, through `kama run`'s trusted input (kama's KR-378).
+
+          **Laid out at the end of step 2.2** (read, not built):
+          - **The listener is the page JS's,** added at the open on the page's thread (proxied there from a worker, as
+            the make is): one `pointerdown`, `keydown` or `touchend` listener on the document, `once`, that calls the
+            context's `resume()` inside the handler, so Safari's rule is met too.
+          - **Measure first, in both pinned browsers, with the gesture rule restored (below):** whether a `resume()`
+            left pending completes by itself after a click, as RESEARCH.md § 7.2 found Chrome's does, and whether a
+            context can be resumed by the listener when the program never started its device.
+          - **The likely question for the start:** whether the listener resumes only a device the program has started
+            (the recommendation: a program that has not started its device asked for no sound, so the device records
+            the start's wish in the control block, which `start()` and `stop()` already pass through), or any.
+            Decision 57's state is polled either way, so `state()` shows `Running` once the gesture lands.
+          - **A run that needs a gesture:** `kama run --headless` lets a page start sound with none, but kama applies a
+            program's browser flags after its own and the later one wins (its `docs/targets.md`, *Order*), so the case's
+            run puts the policy back: `--chromium-arg --autoplay-policy=user-gesture-required`, and in Firefox
+            `--firefox-pref media.autoplay.default=1` (blocked) and `--firefox-pref media.autoplay.block-webaudio=true`.
+            Measure first that a context stays `suspended` there with no gesture and runs after one.
+          - **The gesture:** `std::app::runner::input(steps:)` (KR-378, built in kama 0.9.967, "the consumer's proof
+            owed"): a `Press` and `Release` of `Pointer::Mouse` on the page, made by `kama run`'s runner as trusted
+            input, over a pipe on Chromium and BiDi on Firefox. This package would be one of its first consumers, so a
+            gap goes to KAMA_GAPS.md with its repro.
+          - **The cases** run in a third browser-leg run per browser and mode, the gesture's (the others keep the
+            autoplay switch, so the 13 never wait on a click): started with no gesture it stays `Stopped` and calls
+            nothing back; one trusted click and it runs; a device not started stays suspended through a click; and both
+            placements, since the listener is added from a worker by the proxy.
        4. **The page route** (decision 12, AUD-7): the pair, the worklet's own instance of the program, one transferred
           `ArrayBuffer` a flush, and the template a program copies until KAUD-5.
 
@@ -1227,9 +1272,10 @@ This repository's documents, each to one purpose:
     them (decision 52).
   - **A mutation pass takes about 45 s a mutation** through the whole gate on a quiet machine, so a batch of 100 is over
     an hour: run it in the background from a worktree, as `.scratch/aud29/mutate_curve.py` does.
-- **Read first:** § Decided (4, 6, 7, 9, 11, 12, 15 to 17, 24 and 32 to 68 above all), RESEARCH.md § 18 (the web's
-  device: what a page gives, to which thread, and what the peers do, with § 18.2, the worklet's stack and a close),
-  § 7.1 and § 7.2 (the web's routes and its output timestamp), § 17 (a native device's output clock) and § 7.3
+- **Read first:** § Decided (4, 6, 7, 9, 11, 12, 15 to 17, 24 and 32 to 69 above all), RESEARCH.md § 18 (the web's
+  device: what a page gives, to which thread, and what the peers do, with § 18.2, the worklet's stack and a close, and
+  § 18.3, `main` in a worker and the thread record emscripten links from the stack), § 7.2 (the gesture, for step 2.3),
+  § 7.1 (the web's routes and its output timestamp), § 17 (a native device's output clock) and § 7.3
   (miniaudio's device layer from kama), SPEC.md § `audio::WebAudioDevice` (and its mutation pass's survivors in
   § Proved by mutation), `audio::MiniaudioDevice` and § `audio::rt::OutputClock`, § The real-time context (with § The output timestamp and the playback statistics), § The device, § Rate
   conversion and § The latest value, then § Contexts and nodes, § The commands, § The audio side and the way back,

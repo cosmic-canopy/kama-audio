@@ -1638,10 +1638,11 @@ hand. Built before the context, which is its first user, so the context's own lo
   `NotSupported`; the guard's case was written for the mutations the first pass missed. Each case shows:
   - a request of no channel, 33 channels, 2,999 Hz, 768,001 Hz, a period of 0 or a latency of +∞ seconds, and 32
     channels on a destination that takes fewer, are `NotSupported`; it stays unopened, drew nothing, and left none of
-    the page's audio objects (a seam counts emscripten's table, contexts and nodes);
+    the page's audio objects (seams count emscripten's table, contexts and nodes, and the page's contexts the package
+    made that no close reached);
   - a start and a stop before the open, a second open, and every call after the close are `InvalidState`; a device
     closed before its open is `Closed` and cannot be opened; the closed device reads `Closed` once the page's close
-    resolved, and by then the page has forgotten its context and its node;
+    resolved, and by then the page has closed its context and forgotten it and its node;
   - 1,024 bytes of room is `OutOfMemory`, nothing left drawn or on the page, and a negative reserve is refused; in a
     threaded build, room for the block and none for the published copy is `OutOfMemory` too, the block given back;
   - one channel with the reserve draws `reserve − quantum × 4` bytes more than two channels with none, which draw a
@@ -2596,3 +2597,42 @@ about a minute each, on 0.9.1073), and the other 12 shown equivalent, out of the
   35 others.
 - `boxDevice` boxed from the global heap, or answering none with room, and the converter boxed from the global heap, or
   the feed handed none: each red (the `device` case for `boxDevice`, the make's allocation count, four converter cases).
+
+### `WebAudioDevice` with `main` in a worker (2026-12-06)
+
+**43 of 54 caught** for step 2.2 (`.scratch/aud29/mutate_worker.py`, from a worktree, each mutation's web device
+cases run in the worker build first, in the pinned Chrome for Testing and then Firefox, then in the page build in each,
+debug builds, on 0.9.1073), and the other 11 shown equivalent, out of a headless page's reach, or held by review:
+- **Caught:** a device never treated as opened from a worker, no watch, the published state never read, never stored,
+  a watch that ends at once, the underruns published unknown, no unwatch in the seam or the device, the stack's room
+  never noted; the block without the thread record, the callback's frame, the TLS or any of them; the block given back
+  with pthreads, or kept without; a worker taken for the page; the timestamp's moment taken as the page's own, step
+  2.1's survivor, which a worker's clock tells apart; the make, the hint, the forget, the worklet's start, the resume,
+  the suspend, the close, the watch and the unwatch not proxied; a published copy drawn on the page, or none in a
+  worker, or a refused copy taken, or keeping the block; a reading not taken, or the page read from a worker, for the
+  timestamp and for the underruns; nothing published, or the frame, the moment, the latency, the total or the
+  underruns' knowledge dropped; a drop that ignores the build's keep; and the published bytes not counted.
+- **Caught once the cases were sharpened** (the first run, 35 of 55, before them; the second, 43 of 54): the forget not
+  proxied, which left the page's context running (a seam counts emscripten's table); the close not proxied, which the
+  table did not show, since its release runs once the device's close settles on the worker at once (a second seam
+  counts the page's contexts the package made that no close reached); the TLS left out of the
+  block (the tests program now carries 4 KiB of thread-locals of its own); a copy drawn on the page, a refused copy
+  taken or keeping the block; the page JS's unwatch doing nothing (a hasty drop now draws from the poisoning memory);
+  and the underruns read with no take of their own (a running device's are now read alone).
+- **Equivalent with what the cases do:** a watch that never ends, or ignores a tick's end (it publishes the readings,
+  unknown, until the drop ends it); the first tick a frame later; a frame not cancelled at a stop (the `on` flag already
+  refuses it); `processor`, `node` and `release` not proxied (each is called only on the page's thread, from the
+  start's and the close's callbacks); and the settled state read after the unwatch (in a build with pthreads the block
+  is kept anyway, decision 69, and on the page the unwatch waits on nothing). The store of a closed page's state as 2
+  was found never read, and taken out.
+- **Out of a headless page's reach, held by review:** the page hidden (no listener, or ticking only by animation frame):
+  a headless page is never hidden. The second run counted the listener's removal as caught, by one Firefox worker run
+  that failed several cases at once, its reasons cut off by the script; it did not recur in 2 runs of the mutation and
+  15 of the unmutated worker build, debug and release, and the script now prints a run's reasons whole.
+- **Step 2.1's review items, run again on the seams** (`.scratch/aud29/mutate_web.py`): a refused open's context never
+  forgotten is now caught; the context and node never released at the start's end is still out of reach, since in both
+  pinned browsers the start now ends before the close resolves, so the close's settling releases them (the sizing case
+  now holds that release).
+- **Held by review, as at step 2.1:** the first frame not subtracted. The worker leg does not tell it apart either: the
+  node is up within a few quanta of the context's start, so the first callback's `currentFrame` stays inside the
+  timestamp's bounds, and no case can delay the worklet's start.

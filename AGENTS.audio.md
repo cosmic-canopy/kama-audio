@@ -1299,22 +1299,29 @@ This repository's documents, each to one purpose:
           - **The listener is the page JS's,** added at the open on the page's thread (proxied there from a worker, as
             the make is): one `pointerdown`, `keydown` or `touchend` listener on the document, `once`, that calls the
             context's `resume()` inside the handler, so Safari's rule is met too.
-          - **Measure first, in both pinned browsers, with the gesture rule restored (below):** whether a `resume()`
-            left pending completes by itself after a click, as RESEARCH.md § 7.2 found Chrome's does, and whether a
-            context can be resumed by the listener when the program never started its device.
+          - **Measured on 2026-12-07, in both pinned browsers, with the gesture rule put back** (RESEARCH.md § 7.2,
+            `.scratch/aud-probe-gesture/`):
+            - a `resume()` left pending before the click stays pending after it, in both browsers;
+            - the listener's `resume()` inside the handler runs a context, started or never started;
+            - a later `resume()` runs too (sticky activation).
           - **The likely question for the start:** whether the listener resumes only a device the program has started
             (the recommendation: a program that has not started its device asked for no sound, so the device records
             the start's wish in the control block, which `start()` and `stop()` already pass through), or any.
             Decision 57's state is polled either way, so `state()` shows `Running` once the gesture lands.
           - **A run that needs a gesture:** `kama run --headless` lets a page start sound with none, but kama applies a
             program's browser flags after its own and the later one wins (its `docs/targets.md`, *Order*), so the case's
-            run puts the policy back: `--chromium-arg --autoplay-policy=user-gesture-required`, and in Firefox
-            `--firefox-pref media.autoplay.default=1` (blocked) and `--firefox-pref media.autoplay.block-webaudio=true`.
-            Measure first that a context stays `suspended` there with no gesture and runs after one.
+            run puts the policy back:
+            - Chromium: `--chromium-arg --autoplay-policy=document-user-activation-required`, its default. Its
+              `user-gesture-required` lets a top-level page's context run with no gesture, measured on 2026-12-07.
+            - Firefox: `--firefox-pref media.autoplay.default=1` (blocked) and
+              `--firefox-pref media.autoplay.block-webaudio=true`.
+
+            Both measured: a context stays `suspended` with no gesture.
           - **The gesture:** `std::app::runner::input(steps:)` (KR-378, built in kama 0.9.967, "the consumer's proof
             owed"): a `Press` and `Release` of `Pointer::Mouse` on the page, made by `kama run`'s runner as trusted
-            input, over a pipe on Chromium and BiDi on Firefox. This package would be one of its first consumers, so a
-            gap goes to KAMA_GAPS.md with its repro.
+            input, over a pipe on Chromium and BiDi on Firefox. It makes the click with `main` on the page. **With
+            `main` in a worker it answers `NoRunner`** (KAUD-16, filed 2026-12-07 with its repro), so that placement's
+            cases wait for kama.
           - **The cases** run in a third browser-leg run per browser and mode, the gesture's (the others keep the
             autoplay switch, so the 13 never wait on a click): started with no gesture it stays `Stopped` and calls
             nothing back; one trusted click and it runs; a device not started stays suspended through a click; and both

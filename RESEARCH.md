@@ -534,6 +534,24 @@ pinned browsers, headless. Nothing was audible: every device and worklet got zer
   - A context made after the click starts `running`.
   - So Chrome holds the gesture for the page (sticky activation). Safari's rule is not measured: it has no headless
     mode, so it waits for the owner.
+- **Measured again on 2026-12-07, for AUD-10** (`.scratch/aud-probe-gesture/`): under `kama run --headless` with the
+  gesture rule put back and one trusted click from the runner (KR-378), in Chrome for Testing 157 and Firefox 160. Five
+  contexts were made as the web device makes one, suspended at once. The two browsers answered alike:
+  - **Putting the rule back:**
+    - Firefox: `--firefox-pref media.autoplay.default=1 --firefox-pref media.autoplay.block-webaudio=true`.
+    - Chromium: `--chromium-arg --autoplay-policy=document-user-activation-required`, its default.
+    - Each comes after kama's own switch and overrides it.
+    - Chromium's `user-gesture-required` does not hold a top-level page's `AudioContext`. A context resumed with no
+      gesture ran under it, and under it and kama's switch in either order. That was measured with Chrome for Testing
+      started directly, kama aside.
+  - **No gesture:** every context stays `suspended`, and its `resume()` pending.
+  - **A `resume()` left pending before the click stays pending after it.** The context the program started before the
+    click stays `suspended`.
+  - **A `resume()` called inside the click's handler runs the context,** by a one-shot listener on the document, capture
+    phase, `pointerdown`, `keydown` and `touchend`. It does so whether the program had started the context or never had.
+  - **Sticky activation:** a context made 1 s after the click and resumed runs, and so does one first resumed 6.5 s
+    after it. `navigator.userActivation` reads active after the click, then has-been-active.
+  - **With `main` in a worker, the runner makes no input** (KAUD-16), so that placement waits.
 
 ### 7.3 miniaudio's device layer from kama, on CoreAudio (`.scratch/aud-probe-device/`)
 

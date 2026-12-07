@@ -1144,6 +1144,16 @@ This repository's documents, each to one purpose:
          for Testing;
        - read kama's log on origin's `dev` since `3204a93d` (the pin, `07679969`, is 0.9.1073).
 
+       **At the session of 2026-12-07, every repository was even with its origin and clean, kama's `dev` was still at
+       `3204a93d`, and both gates were green on the pin:**
+       - this package's gate, in 4.5 minutes: 441 natively, 431 on wasm, 3 goldens on each leg, the real-output leg, and
+         the 13 web cases in both browsers, debug and release, on the page and in a worker;
+       - kyoten's gate at `380f99f`, in 38 minutes: the engine's 1151 on every leg, the tool's 471, `kyoten check`, fps's
+         15 lines and 348,127 B, and vr checked.
+
+       Then step 2.2's stall was chased: not reproduced in 262 runs, then caught by the gate armed for it, and found to be
+       Firefox losing a page's first audio stream (below).
+
        **Readied at the owner's word on 2026-12-07** ("Can you get things ready for the next session"; "best to continue
        on with kyoten audio work"): every repository even with its origin and clean (kama's own clone holds its
        session's work, ahead 4 and behind 1, left alone), and no browser left running. The range through `3204a93d` was
@@ -1266,12 +1276,22 @@ This repository's documents, each to one purpose:
           (§ Built above, SPEC.md § `audio::WebAudioDevice`, RESEARCH.md § 18.3). The gate's browser leg runs the 13
           cases with `main` on the page and in a worker.
 
-          **Open, first next session, before step 2.3: Firefox's worker leg sometimes runs no context after the sizing
-          case** (RESEARCH.md § 18.3, the end; seen twice in about 48 Firefox worker runs, each inside the gate or the
-          mutation pass; the log in `.scratch/aud29/ffstall-2026-12-06.log`). The gate fails when it happens, as it
-          should. Make it reproduce first (the gate's own load, or the sizing case run alone many times), then look at
-          Firefox's late boot of a closed context's worklet in a pthreads build (§ 18.2): what it does on the worklet's
-          thread, and whether a later context's `resume()` waits on it. A test that reproduces it comes before any fix.
+          **Firefox's stall, found: Firefox loses a page's first audio stream** (2026-12-07; RESEARCH.md § 18.3, the end).
+          - **Not reproduced** in 262 runs that day (`.scratch/aud29/ffstall_loop.sh`), so the owner chose "Record + arm
+            gate". A browser-leg run that fails keeps its evidence in `tests/out/evidence/`: what `tools/stall-watch.sh`
+            took at its first failed case, and Firefox's graph log.
+          - **The armed gate caught it on its first run.** Its evidence is kept in `.scratch/aud29/ffstall-2026-12-07/`,
+            with coreaudiod's log.
+          - **What happened:** Firefox's AudioIPC server started the page's first stream and stopped it 36 ms later. The
+            page heard neither, so its graph never left its fallback clock, and no context in the page ran. Not the
+            sizing case, which is only the first case that needs sound, and not the package's code.
+          - **No small repro yet:** 150 fresh Firefox launches from plain JS all ran (`.scratch/aud29-ffstall/`).
+          - **The owner's calls:**
+            - "Name it, stay red": `tools/firefox-stall.sh` names the fault on a failed Firefox run, and the gate still
+              fails, so run it again;
+            - "Roadmap row: measure": AUD-41, whether making the page's contexts anew recovers a player's page.
+          - **The report to Mozilla** is drafted outside the repository, in `.scratch/firefox/`, waiting for a repro. It
+            is the owner's to file.
        3. **The unlock, next** (decision 16, AUD-10): the page's one-shot listener on the first gesture, tested in a run
           without the headless autoplay switch, through `kama run`'s trusted input (kama's KR-378).
 

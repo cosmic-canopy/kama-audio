@@ -247,6 +247,26 @@ owner foresees that it will (decision 17):
 
 No program sees the change.
 
+<a id="lost-stream"></a>
+## AUD-41: a page whose first stream Firefox lost
+
+The owner, 2026-12-07, "Roadmap row: measure (Recommended)", once the armed browser leg caught the fault (RESEARCH.md
+§ 18.3, the end).
+- **What a player meets.** Firefox renders all of a page's contexts at one rate through one stream from the AudioIPC
+  server in its main process. Once in a few hundred runs, the server starts the page's first stream and stops it, and
+  the page hears neither. No context in the page ever runs, and `WebAudioDevice.state()` stays `Stopped` for the page's
+  life: silence, with nothing reported.
+- **Measure first:**
+  - **How to make it happen on purpose,** since it came 3 times in about 310 runs. For example, ending the server's
+    stream under the page.
+  - **Whether making the page's contexts anew recovers it.** Firefox keeps one graph per window, rate and output device,
+    and retires it only once the page holds no track on it (`MediaTrackGraphImpl::RemoveTrack`), so every context the
+    page holds may have to go first, a closed one whose worklet still holds it among them.
+  - **How soon a start that never runs can be told** from a page still waiting for its first gesture (AUD-10), which
+    looks the same from the program's side: started, `suspended`, no callback.
+- **Then decide:** whether the device detects it and remakes its context, or reports it as an error the program sees.
+  Either way it binds kyoten's audio module, which a game in Firefox reaches through this device.
+
 <a id="publish"></a>
 ## AUD-39: the first publish
 

@@ -2176,13 +2176,68 @@ of it. A request, kept outside the repository with the repro, is the owner's to 
 worklet's record when it is terminated or its context closed, or document that in a `-pthread` build the stack must
 outlive the program.
 
-**Open: Firefox, `main` in a worker, sometimes runs no context after two were closed during their start** (seen twice on
-2026-12-06, in about 48 runs of the worker build in Firefox 160, debug and release; never in Chrome for Testing or with
-`main` on the page). Both times the sizing case's two devices, closed while their worklets started, were followed by a
-later device whose worklet never called back, and from there no context in the run ever ran: every later device read
-`Stopped` after its start (the page's `suspended`), and an `AudioContext`'s `currentTime` stayed 0 for 8 s. Both came
-inside a heavier run (the gate, the mutation pass); 31 runs of the worker build alone passed. The gate's log of the
-second is kept in `.scratch/aud29/ffstall-2026-12-06.log`. § 18.2 found that Firefox still runs the worklet's start
-for a context closed meanwhile, booting it 15 to 40 ms after the close resolved; in a build with pthreads that boot
-also sets up the worklet's thread state, so a late boot is the first place to look.
+**Firefox loses a page's first audio stream, once in a few hundred runs** (seen on 2026-12-06 and 2026-12-07, Firefox
+160 on the Mac, macOS 26.7.3, the pin; never in Chrome for Testing).
+
+**What it looked like:**
+- **The symptom:** in the web device's cases, every case that needs sound fails, from the sizing case on. A later
+  device's worklet never calls back, every device reads `Stopped` after its start (the page's `suspended`), and an
+  `AudioContext`'s `currentTime` stays 0 for 8 s.
+- **The count:** seen twice on 2026-12-06 in about 48 runs with `main` in a worker, inside the gate or the mutation
+  pass. The gate's log of the second is `.scratch/aud29/ffstall-2026-12-06.log`.
+- **None in 262 runs on 2026-12-07** of the gate's own worker leg (`.scratch/aud29/ffstall_loop.sh`, debug and release
+  in turn):
+  - 20 alone;
+  - 100 beside kyoten's whole gate (a mean load of 5.6 on 10 cores);
+  - 36 with every core held busy (loads of 35 to 67);
+  - 40 beside two headless Chrome for Testing pages playing and spinning, as step 2.1's leftovers did on 2026-12-06;
+  - 2 × 32 with two runs at once, from two trees;
+  - the 2 of the gate.
+- **Then the gate, armed that day (below), caught it on its first run:** Firefox, debug, `main` in a worker, 12:17.
+  Its evidence is kept in `.scratch/aud29/ffstall-2026-12-07/`.
+
+**What the evidence showed.** Firefox plays a page's sound through an AudioIPC server in its main process, and the
+page's graph runs on a fallback clock until the stream's first callback arrives:
+- **The page's graph log** (MOZ_LOG `MediaTrackGraph`): the page's first `AudioCallbackDriver` was made and "started",
+  and its fallback clock never stopped. There was no "Switching to new driver", no "Fallback driver has stopped", and no
+  `State:` line for the stream. A healthy run logs those within milliseconds of the start, and all 260 healthy runs'
+  logs of the day hold them. No other `AudioCallbackDriver` was ever made in the page.
+- **coreaudiod's log** (the unified log): Firefox's main process selected the built-in speaker and started the page's
+  stream at 12:17:30.833 (`_StartIO succeeded`). 36 ms later another thread of the same process set its play state to
+  `Stopped`, and the stream's I/O context stopped. The thread that started it is Firefox's `AudioIPC Server RPC`; the one
+  that stopped it was gone by the time of the sample.
+- **The samples, taken while the later cases waited:**
+  - in the page's process: the graph's threads blocked on condition variables (`MediaTrackGrph`, the fallback clock,
+    on a timed wait; `GraphRunner` idle between iterations), and AudioIPC's client threads idle;
+  - in the main process: the AudioIPC server's threads idle, and no CoreAudio I/O thread at all.
+
+  Nothing spun.
+
+So the server started the page's first stream and stopped it, and the page heard neither a callback nor a state change.
+Its graph stayed on the fallback clock for good, and a context's `resume()` waits for the audio driver.
+
+**Why every later context waited:** `MediaTrackGraphImpl::GetInstance` (`dom/media/MediaTrackGraph.cpp`,
+mozilla-central, read on 2026-12-07) keeps one graph per window, sample rate and output device. A page's contexts at one
+rate share it, and so share that one stream: no later context in the page could run. A graph is retired only once the
+page holds no track on it (`RemoveTrack`). Its worklets run on the graph's rendering thread
+(`AudioWorkletImpl::SendControlMessage`, `WorkletNodeEngine::ProcessBlocksOnPorts`).
+
+**It is not the sizing case:**
+- The first three cases need no sound, so the sizing case is only the first to notice. 2026-12-06's log agrees: cases 1
+  to 3 passed, and every case that needs sound failed.
+- The two devices closed while their worklets started, and the late boots (§ 18.2), were a coincidence of order.
+- It is not the package's code: the seam's `process` waits on nothing, and the stream was lost below the page.
+
+**Not reproduced from plain JS.** A fresh headless Firefox for each run, its page making its first streams as the cases
+do, ran 150 of 150 (`.scratch/aud29-ffstall/js/first.html`, `first_loop.sh`). So there is no minimal repro yet. The
+page doing the sizing case's steps ran 240 iterations in a few browsers, alone and with every core busy.
+
+**How it is handled** (the owner, 2026-12-07):
+- **The gate names it and stays red** ("Name it, stay red"). A browser-leg run that fails keeps its evidence in
+  `tests/out/evidence/` ("Record + arm gate"): what `tools/stall-watch.sh` took at its first failed case, and Firefox's
+  graph log. A failed Firefox run whose graph log shows a driver started and its fallback never stopped is named
+  Firefox's own fault (`tools/firefox-stall.sh`), and still fails.
+- **A report to Mozilla is drafted outside the repository**, the owner's to file once it has a repro.
+- **A player could meet it too:** a page whose first stream Firefox lost plays nothing for its life, and the device just
+  reads `Stopped`. AUD-41 measures whether making the page's contexts anew recovers it ("Roadmap row: measure").
 

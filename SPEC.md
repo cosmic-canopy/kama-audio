@@ -1632,7 +1632,14 @@ hand. Built before the context, which is its first user, so the context's own lo
   64): `kama run tests/kama.json --target WASM --headless -- web-device <kind>`, in each browser `tools/browsers.mjs`
   names, debug and release, each with `main` on the page and in a worker (`--define MAIN_IN_WORKER`, a build that
   spawns), on std::app's loop, each case within 8 s, the run held to the 13 names the file has and to the build and
-  placement it says it ran. With `main` in a worker, all 13 were seen red first, every open `NotSupported`, since the
+  placement it says it ran. A run that fails keeps its evidence in `tests/out/evidence/web-<kind>-<mode>-<where>/`, and
+  one that passes leaves none: what `tools/stall-watch.sh` took at its first failed case (the run's processes, their
+  threads and their CPU, and on macOS a sample of each, while the later cases wait out their seconds), and in Firefox its
+  audio graph's log (`MOZ_LOG` `MediaTrackGraph` at Debug); the watcher is held to 3 crafted runs in `tools/test.sh`.
+  A failed Firefox run whose page's graph log shows an audio driver started and its fallback clock never stopped is
+  named Firefox's own fault, its lost first stream (RESEARCH.md § 18.3), by `tools/firefox-stall.sh`, held to 6 crafted
+  logs, and it still fails.
+  With `main` in a worker, all 13 were seen red first, every open `NotSupported`, since the
   worker has no `AudioContext`. The
   first 12 were seen red against a stub first, the tests program built without `AUDIO_WORKLET` so that every open was
   `NotSupported`; the guard's case was written for the mutations the first pass missed. Each case shows:
@@ -2636,3 +2643,47 @@ debug builds, on 0.9.1073), and the other 11 shown equivalent, out of a headless
 - **Held by review, as at step 2.1:** the first frame not subtracted. The worker leg does not tell it apart either: the
   node is up within a few quanta of the context's start, so the first callback's `currentFrame` stays inside the
   timestamp's bounds, and no case can delay the worklet's start.
+
+### A browser leg's evidence (2026-12-07)
+
+`tools/stall-watch.sh`'s 3 crafted runs in `tools/test.sh` (a process group of two `sleep`s standing for a browser)
+were seen red first with no watcher, each ending 2. Then 9 mutations of the watcher, one at a time
+(`.scratch/aud29/mutate_watch.py`, the crafted step alone in `.scratch/aud29/watch_step.sh`), each restored byte for byte.
+**9 of 9 caught, after two sharpenings.** The mutations:
+- no samples;
+- no thread listings;
+- no process listing;
+- the gate's end mark ignored, caught by a hang;
+- a capture at the end mark too;
+- the last failed line kept rather than the first;
+- silence where the group has gone;
+- the group's children listed rather than the group;
+- the samples not waited for.
+
+**The sharpenings:**
+- **The samples not waited for was missed at first.** The case looked 4 s after the failure, by which time the samples
+  had finished. A failing case now lists what the watcher left the moment it ends.
+- **The leg's log was not live.** The leg's first end-to-end run, in Firefox, with the seam's callback made to report
+  nothing (the stall's stand-in), kept the run's first failure and Firefox's graph log, but found the run's group gone.
+  The leg's `tr -d '\r'` held the run's lines until the run ended, as a filter writing to a pipe fills a block first.
+  - The leg now passes them through `live`, a line at a time.
+  - The crafted runs now write their lines the same way, from a writer that holds the pipe for 4 s and ends the group as
+    it ends.
+  - With `tr` in `live`'s place, the first case fails.
+
+**Run again with `live`, the leg's evidence was taken in time.** At the first failed case, the watcher took the run's 12
+Firefox processes, their threads and a sample of each while the later cases waited. The samples name Firefox's
+`GraphRunner`, `AudioIPC` and `CubebOperation` threads. The graph's log was kept beside them.
+
+**`tools/firefox-stall.sh`'s 6 crafted logs** (lines as Firefox writes them, from the stall of 2026-12-07) were seen red
+first with no script. Then 7 mutations (`.scratch/aud29/mutate_stall.py`, the crafted step alone in
+`.scratch/aud29/stall_step.sh`), each restored byte for byte. **7 of 7 caught.** The mutations:
+- any log read, not only the page's;
+- a driver that never started counted;
+- a fallback that stopped counted;
+- always naming it;
+- giving up at the first log that is not the page's;
+- reading the main process's log alone;
+- naming nothing.
+
+On the real logs it named the stall and passed a healthy run.

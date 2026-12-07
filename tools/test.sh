@@ -8,8 +8,10 @@
 #   - the real-output leg (decision 61): the native builds run again with KAMA_AUDIO_TESTS=real-output, which opens the
 #     machine's default output through MiniaudioDevice and writes silence, held by a guard;
 #   - the page JS's names held to the release build (tools/closure-names.mjs);
+#   - tools/stall-watch.sh, held to crafted runs, and tools/firefox-stall.sh, to crafted graph logs;
 #   - the browser leg (decision 64): the web device's cases alone, in each browser tools/browsers.mjs names, debug and
-#     release, each with `main` on the page and in a worker (decision 63), held to every case they name.
+#     release, each with `main` on the page and in a worker (decision 63), held to every case they name; a run that fails
+#     keeps its evidence (tools/stall-watch.sh, and Firefox's audio graph log) in tests/out/evidence/.
 #
 # Every leg is held to every golden (tests/goldens/<test>.hash, decision 27): it must declare exactly the goldens on disk,
 # and match each. The goldens are never written here. A render that differs from its golden, or has none, fails its leg
@@ -83,6 +85,107 @@ agreeCase "a line naming no golden's file is refused" \
     $'a line names "../x", not a golden\nexit 1' "$ran" '' "native-debug ../x $a64\n"
 agreeCase "a line whose hash is not 64 lowercase hex digits is refused" \
     $'loop: native-debug printed "abc", not a hash\nexit 1' "$ran" '' 'native-debug loop abc\n'
+
+# A run's output on its way to its log, carriage returns dropped, passed on a line at a time, so the log is live for
+# tools/stall-watch.sh while the run goes on. `tr -d '\r'` held it until the run ended, as a filter writing to a pipe
+# fills a block first, and a run's few lines never fill one: the watcher then saw the first failure with the browser gone.
+live() { perl -pe 'BEGIN { $| = 1 } s/\r//g'; }
+
+step "a browser leg's failure keeps its evidence (tools/stall-watch.sh, on crafted runs)"
+# Each case: a crafted run, a process group of two `sleep`s standing for a browser, and the watcher beside it, bounded.
+# The run's lines reach its log as a leg's do, through `live` and `tee` from a writer that holds the pipe for 4 s, and the
+# group ends when the writer does, as a browser ends with its run, so a log that is not live is read with the group gone.
+# What it must leave depends on what this machine can list: on macOS every process, its threads and a sample of each; on
+# Linux the processes and their threads; elsewhere only when it saw the failure.
+watched="$OUT/watched"
+watchCase() {   # <name> <lines for the log> <whether the group is gone before the FAIL line>
+    local name="$1" lines="$2" gone="$3" dir="$watched/ev" log="$watched/run.log" group pids want got watcher writer
+    rm -rf "$watched"
+    mkdir -p "$dir"
+    : > "$log"
+    group="$(perl -e 'my $p = fork() // die; if ($p == 0) { setpgrp(0, 0); open STDOUT, ">", "/dev/null"; exec "sh", "-c", "sleep 30 & sleep 30"; } print $p;')"
+    echo "$group" > "$dir/group"
+    sleep 0.5
+    pids="$(pgrep -g "$group" 2>/dev/null | sort | tr '\n' ' ' || true)"
+    if [ "$gone" = gone ]; then kill -KILL -- "-$group" 2>/dev/null || true; sleep 0.3; fi
+    perl -e 'alarm 20; exec @ARGV or die "stall-watch: $!\n"' tools/stall-watch.sh "$log" "$dir/group" "$dir" &
+    watcher=$!
+    sleep 0.5
+    { printf '%b' "$lines"; sleep 4; kill -KILL -- "-$group" 2>/dev/null || true; } | live | tee "$log" > /dev/null &
+    writer=$!
+    # A failure ends the watcher by itself, once what it took is written, so what it leaves is listed the moment it ends;
+    # only a run with none needs the gate's end mark.
+    got=0
+    case "$lines" in
+        *FAIL*) wait "$watcher" || got=$?; ls "$dir" > "$watched/at-end"; wait "$writer" || true ;;
+        *) wait "$writer" || true; touch "$dir/end"; wait "$watcher" || got=$? ;;
+    esac
+    kill -KILL -- "-$group" 2>/dev/null || true
+    if [ "$got" != 0 ]; then echo "FAIL stall-watch: $name: it ended $got"; failed=1; return; fi
+    got=""
+    case "$lines" in
+        *FAIL*)
+            grep -q "^seen .* FAIL web device: stuck$" "$dir/seen.txt" 2>/dev/null || got="it recorded no seen.txt naming the first FAIL line"
+            if [ -z "$got" ] && [ "$gone" != gone ] && command -v pgrep >/dev/null 2>&1; then
+                for p in $pids; do
+                    grep -q "^ *$p " "$dir/processes.txt" 2>/dev/null || got="processes.txt lists no $p"
+                    [ -s "$dir/threads-$p.txt" ] || got="${got:-no threads-$p.txt}"
+                    if [ "$(uname -s)" = Darwin ]; then
+                        grep -qx "sample-$p.txt" "$watched/at-end" || got="${got:-no sample-$p.txt when it ended}"
+                        grep -q "^Analysis of sampling" "$dir/sample-$p.txt" 2>/dev/null || got="${got:-no sample-$p.txt}"
+                    fi
+                done
+                [ -n "$pids" ] || got="the crafted group had no processes"
+            fi
+            if [ -z "$got" ] && [ "$gone" = gone ] && command -v pgrep >/dev/null 2>&1; then
+                grep -q "^the run's group had gone" "$dir/seen.txt" 2>/dev/null || got="seen.txt does not say the group had gone"
+            fi ;;
+        *)
+            want="end group"
+            got="$(ls "$dir" | sort | tr '\n' ' ' | sed 's/ $//')"
+            [ "$got" = "$want" ] && got="" || got="it left '$got', where only '$want' was due" ;;
+    esac
+    if [ -z "$got" ]; then echo "ok   stall-watch: $name"; else echo "FAIL stall-watch: $name: $got"; failed=1; fi
+}
+watchCase "a run whose first case fails while its browser lives keeps its processes, their threads and their samples" \
+    'ok   web device: one\nFAIL web device: stuck\nFAIL web device: later\n' lives
+watchCase "a run that fails after its browser has gone records when, and that it had gone" \
+    'FAIL web device: stuck\n' gone
+watchCase "a run with no failure leaves nothing" 'ok   web device: one\nweb-device: 1 cases, 0 failed\n' lives
+rm -rf "$watched"
+
+step "a failed Firefox run that is Firefox's own fault is named (tools/firefox-stall.sh, on crafted graph logs)"
+# Each case: an evidence folder holding crafted graph logs, lines as Firefox writes them (MOZ_LOG's MediaTrackGraph), and
+# what firefox-stall.sh must answer: its exit status, and whether it names the fault.
+stallCase() {   # <name> <want: 0 named, 1 not> then pairs of <file> <lines>
+    local name="$1" want="$2" dir="$OUT/stalled" got said
+    shift 2
+    rm -rf "$dir"
+    mkdir -p "$dir"
+    while [ "$#" -ge 2 ]; do printf '%b' "$2" > "$dir/$1"; shift 2; done
+    got=0
+    said="$(tools/firefox-stall.sh "$dir" 2>&1)" || got=$?
+    if [ "$got" != "$want" ]; then
+        echo "FAIL firefox-stall: $name: it answered $got ('$said'), where $want was due"; failed=1
+    elif [ "$want" = 0 ] && ! printf '%s' "$said" | grep -q "^Firefox's own fault: the page's audio driver started and never called back"; then
+        echo "FAIL firefox-stall: $name: it said '$said'"; failed=1
+    elif [ "$want" = 1 ] && [ -n "$said" ]; then
+        echo "FAIL firefox-stall: $name: it said '$said', where nothing was due"; failed=1
+    else
+        echo "ok   firefox-stall: $name"
+    fi
+}
+up='2026-12-07 18:17:30.767186 UTC - [Child 7712: Main Thread]: D/MediaTrackGraph Starting up MediaTrackGraph 0x105dc1c00 for window 0x300000002\n'
+began='2026-12-07 18:17:30.838404 UTC - [Child 7712: CubebOperation #1]: D/MediaTrackGraph 0x105dc1c20: AudioCallbackDriver started.\n'
+fell='2026-12-07 18:17:30.840000 UTC - [Child 7712: AudioIPC Client Callback]: D/MediaTrackGraph 0x105dc1c20: AudioCallbackDriver 0x105bac0a0 Fallback driver has stopped.\n'
+stallCase "a page whose audio driver started and never called back is named" 0 graph.child-6.moz_log "$up$began"
+stallCase "a page whose driver started and called back is not" 1 graph.child-6.moz_log "$up$began$fell"
+stallCase "a page whose driver never started is not: another fault" 1 graph.child-6.moz_log "$up"
+stallCase "a log with no page's graph in it is not, though a driver started there" 1 graph.child-2.moz_log "$began"
+stallCase "the page's log is found among the run's others" 0 graph.moz_log '' graph.child-1.moz_log '' \
+    graph.child-6.moz_log "$up$began"
+stallCase "a run with no graph log, another browser's, is not" 1
+rm -rf "$OUT/stalled"
 
 # A leg is held to every golden on disk: the run's last word must count exactly that many declared and matched, and none
 # printed, so a run that skipped one, or a golden no case declares any more, fails.
@@ -200,12 +303,21 @@ fi
 # on TERM, INT and HUP, but the alarm's own ALRM, or a KILL, ends it outright and leaves the browser behind, and a page
 # that hung (a case stuck, a mutation's hang) then spins a core until someone finds it. Two headless Chrome for Testing
 # pages from step 2.1's mutation pass were found doing that an hour on (2026-12-06), and a page made to hang, bounded the
-# old way, left its browser again; bounded this way, none.
+# old way, left its browser again; bounded this way, none. Given BOUNDED_GROUP, it writes the group's id there.
+#
+# A run that fails keeps its evidence in $OUT/evidence/web-<kind>-<mode>-<where>/, and one that passes leaves none:
+# tools/stall-watch.sh runs beside each run and, at its first failed case, lists the run's processes and their threads
+# and, on macOS, samples each, while the run's later cases wait out their seconds; and a Firefox run writes its audio
+# graph's log there (MOZ_LOG's MediaTrackGraph, at Debug: each graph, its tracks and its drivers' switches). That is how
+# Firefox losing a page's first audio stream was found (RESEARCH.md § 18.3, the end): seen twice on 2026-12-06, in none of
+# 262 runs on 2026-12-07, then caught by this on its first run. A failed Firefox run whose graph log shows it is named
+# Firefox's own fault (tools/firefox-stall.sh), and still fails.
 bounded() {
     perl -e '
         my $secs = shift;
         my $pid = fork() // die "bounded: fork: $!\n";
         if ($pid == 0) { setpgrp(0, 0); exec @ARGV or die "bounded: exec: $!\n"; }
+        if (my $f = $ENV{BOUNDED_GROUP}) { open(my $h, ">", $f) or die "bounded: $f: $!\n"; print $h "$pid\n"; close $h; }
         $SIG{ALRM} = sub { kill "TERM", -$pid; sleep 2; kill "KILL", -$pid; waitpid($pid, 0); exit 142; };
         alarm $secs;
         waitpid($pid, 0);
@@ -213,6 +325,7 @@ bounded() {
     ' 300 "$@"
 }
 webCases="$(grep -o '"web device: [^"]*"' tests/src/webdevice_tests.kama | sort -u | wc -l | tr -d ' ')"
+rm -rf "$OUT/evidence"
 for mode in debug release; do
     step "the web device's cases, $mode, in each browser (kama run --headless -- web-device)"
     if ! haveWasm; then
@@ -235,24 +348,44 @@ for mode in debug release; do
             placed="main on the page"
             if [ "$where" = worker ]; then define=(--define MAIN_IN_WORKER); placed="main in a worker"; fi
             log="$OUT/run-web-$kind-$mode-$where.log"
+            ev="$OUT/evidence/web-$kind-$mode-$where"
+            rm -rf "$ev"
+            mkdir -p "$ev"
+            : > "$log"
+            tools/stall-watch.sh "$log" "$ev/group" "$ev" &
+            watcher=$!
+            mozLog=""
+            [ "$kind" = firefox ] && mozLog="timestamp,MediaTrackGraph:4"
             echo "-- kama run, $browser, $mode, $placed${flags[*]:+ ${flags[*]}} -- web-device $kind"
             set +e
-            KAMA_BROWSER="$browser" bounded "$KAMA" run tests/kama.json $flag ${define[@]+"${define[@]}"} --target WASM \
-                --headless ${flags[@]+"${flags[@]}"} -- web-device "$kind" 2>&1 | tr -d '\r' | tee "$log"
+            KAMA_BROWSER="$browser" BOUNDED_GROUP="$ev/group" MOZ_LOG="$mozLog" MOZ_LOG_FILE="$ev/graph" \
+                bounded "$KAMA" run tests/kama.json $flag ${define[@]+"${define[@]}"} --target WASM \
+                --headless ${flags[@]+"${flags[@]}"} -- web-device "$kind" 2>&1 | live | tee "$log"
             status=${PIPESTATUS[0]}
             set -e
+            touch "$ev/end"
+            wait "$watcher" || true
             passed="$(grep -c '^ok   web device: ' "$log" || true)"
+            bad=1
             if [ "$status" != 0 ]; then
                 echo "FAIL the web device's cases in $kind, $mode, $placed: the run's status was $status"
-                failed=1
             elif ! grep -q "^web-device: ran, $mode, in $kind, $placed\$" "$log"; then
                 echo "FAIL the web device's cases in $kind, $mode: the run never said it ran a $mode build in $kind, $placed"
-                failed=1
             elif [ "$passed" != "$webCases" ] || ! grep -q "^web-device: $webCases cases, 0 failed\$" "$log"; then
                 echo "FAIL the web device's cases in $kind, $mode, $placed: $passed of the $webCases cases webdevice_tests.kama names passed"
-                failed=1
             else
                 echo "ok   the web device's $webCases cases in $kind, $mode, $placed"
+                bad=0
+            fi
+            if [ "$bad" = 1 ]; then
+                failed=1
+                # Firefox's own fault, named and still a failure (tools/firefox-stall.sh; the owner, 2026-12-07).
+                if [ "$kind" = firefox ] && why="$(tools/firefox-stall.sh "$ev")"; then
+                    echo "     $why: run the gate again"
+                fi
+                echo "     its evidence is kept in $ev (what stall-watch.sh took at the first failed case; Firefox's graph log)"
+            else
+                rm -rf "$ev"
             fi
         done
     done <<< "$browsers"

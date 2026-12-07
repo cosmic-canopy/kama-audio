@@ -2158,25 +2158,9 @@ Decision 68's sizing left these to the reserve. The open now adds the TLS (`__bu
 thread record in a build with pthreads, and 256 bytes for the callback's frame, and a case holds the stack left at the
 first callback to the whole reserve.
 
-**The draft of the issue for emscripten** (decision 69; the owner files it):
-
-> **Title:** An audio worklet's pthread record is never unlinked, so its stack can never be freed in a `-pthread` build
->
-> In a build with `-pthread` and `-sAUDIO_WORKLET`, `emscripten_start_wasm_audio_worklet_thread_async` calls
-> `_emscripten_init_pthread`, which places a `struct pthread` (and the TSD slots) at the low end of the stack the caller
-> hands it and links it into the thread list (`new->next->prev = new; new->prev->next = new;`). Nothing ever unlinks
-> it: the worklet's thread never exits, and `emscripten_destroy_audio_context` only suspends the context. So once the
-> `AudioContext` has been closed (and its `close()` promise resolved), the stack's memory still cannot be freed: the
-> next audio worklet started links its record after the main thread's and writes `prev` into the old record, inside the
-> freed memory. A program that opens and closes contexts must leak each worklet's stack, or corrupt its heap.
->
-> **To reproduce:** with `-pthread -sAUDIO_WORKLET -sWASM_WORKERS`, start a worklet on a `malloc`ed stack, close the
-> context and await the promise, `free` the stack, fill it with a known pattern, then start a second context's worklet
-> and read the freed bytes: 4 bytes of them (on wasm32) now hold the new record's address.
->
-> **Asked:** unlink the worklet's record when its context is destroyed or closed, or offer a call that ends a worklet's
-> thread (unlinking its record), after which its stack may be freed. Until then, a note in the Wasm Audio Worklets docs
-> that the stack must outlive the program in a `-pthread` build.
+**Upstream** (decision 69): emscripten's `main` had not changed this as of 2026-12-06, and its tracker held no report
+of it. A feature request, kept outside the repository, is the owner's to file: a way to retire a worklet's thread
+record once its context is closed, or a note that in a `-pthread` build the stack must outlive the program.
 
 **Open: Firefox, `main` in a worker, sometimes runs no context after two were closed during their start** (seen twice on
 2026-12-06, in about 48 runs of the worker build in Firefox 160, debug and release; never in Chrome for Testing or with

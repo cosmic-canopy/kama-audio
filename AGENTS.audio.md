@@ -2991,9 +2991,10 @@ Those questions stay in kyoten's `audio.md`.
         life:** its drop never gives it back. It costs one block per context the program opens, about 66 KiB at the
         defaults; a game opens one, and Web Audio's `setSinkId` moves the output with no new context;
       - **a build without pthreads gives it back as decision 66 says;**
-      - **the issue goes to emscripten** (an audio worklet's thread record is never unlinked, so its stack can never be
-        freed), filed by the owner from the draft in RESEARCH.md § 18.3. Once emscripten unlinks it, or gives a call
-        that ends a worklet's thread, the device gives the block back there too.
+      - **a feature request goes to emscripten** (a way to retire a worklet's thread record once its context is
+        closed, or a note that in a `-pthread` build its stack must outlive the program), filed by the owner from a draft
+        kept outside the repository (RESEARCH.md § 18.3). Once emscripten gives that way, the device gives the block back
+        there too.
     - **Why:** it is what emscripten's own model assumes, and the only answer that relies on nothing private. Splicing
       the record out would hold only until an emscripten upgrade moved its fields.
 

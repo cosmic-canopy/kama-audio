@@ -1155,8 +1155,10 @@ This repository's documents, each to one purpose:
          `request-release-worker-stack.md`, with its tested repro in `repro/` (`build.sh`, `harness/run.mjs`, the
          results' log);
        - **the worklet's start calling a throwing success callback again, with `success` false:**
-         `request-callback-called-twice.md`, likely a comment on emscripten's open #21178. Its repro is still to write,
-         as the draft says.
+         `request-callback-called-twice.md`, a comment on emscripten's open #21178 (the owner, 2026-12-07), another
+         developer's issue on the same promise chain: the start drops the error it failed with. #24031 answered it in
+         part, a fixed message in a debug build; nothing there covers the second call. Its repro is still to write, as
+         the draft says.
 
        The next session goes on with step 2.2's open Firefox stall, then step 2.3, below.
 

@@ -63,8 +63,8 @@ extern fn void kama_audio_web_unwatch(UnsafePtr block);
 extern fn int64 kama_audio_web_room(UnsafeConstPtr<uint8> block);
 extern fn int32 kama_audio_web_objects();
 extern fn int32 kama_audio_web_contexts();
-extern fn void kama_audio_web_resume(int32 context);
-extern fn void kama_audio_web_suspend(int32 context);
+extern fn void kama_audio_web_resume(int32 context, UnsafePtr block);
+extern fn void kama_audio_web_suspend(int32 context, UnsafePtr block);
 extern fn void kama_audio_web_guard(UnsafePtr block);
 extern fn void kama_audio_web_close(int32 context, UnsafePtr block);
 extern fn int32 kama_audio_web_state(int32 context, UnsafeConstPtr<uint8> block);
@@ -238,13 +238,13 @@ type resource WebAudioDevice implements AudioDevice {
 
     public unsafe fn Result<Unit, DeviceError> start() {
         if (this.context == 0 || this.closing) { return Result::Err(error: DeviceError::InvalidState); }
-        kama_audio_web_resume(context: this.context);
+        kama_audio_web_resume(context: this.context, block: this.block);
         return Result::Ok(value: Unit::Unit);
     }
 
     public unsafe fn Result<Unit, DeviceError> stop() {
         if (this.context == 0 || this.closing) { return Result::Err(error: DeviceError::InvalidState); }
-        kama_audio_web_suspend(context: this.context);
+        kama_audio_web_suspend(context: this.context, block: this.block);
         return Result::Ok(value: Unit::Unit);
     }
 

@@ -1596,6 +1596,14 @@ hand. Built before the context, which is its first user, so the context's own lo
   - **then the worklet's thread, its processor and a node of the channels asked, connected to the destination,** each
     asynchronously, so callbacks begin once they are up.
 - **`start()` and `stop()` resume and suspend the page's context,** `InvalidState` before the open or after the close.
+  Each records the program's wish in the control block (decision 70).
+- **The first gesture's unlock** (decision 70, AUD-10, AUD-29 step 2.3). A browser keeps a page's sound suspended until
+  the user's first gesture, and a `resume()` asked for before it stays pending after it (RESEARCH.md § 7.2):
+  - **the open adds a one-shot listener to the document,** in the capture phase, for the first `pointerdown`, `keydown`
+    or `touchend`. Inside the handler it resumes the page's context if the device is started then and not closed;
+  - **a device opened and not started, or started and stopped, stays `Stopped` and silent through the gesture;**
+  - **after the page's first gesture a start resumes on its own,** since the page keeps its activation;
+  - **the close removes the listener.**
 - **Its callback is the worklet's process:** handed the node's one output, planar, a frame stride of 1 and a channel
   stride of the quantum (decision 53).
 - **A close stops the render at once** (decision 66):
@@ -1632,7 +1640,7 @@ hand. Built before the context, which is its first user, so the context's own lo
   64): `kama run tests/kama.json --target WASM --headless -- web-device <kind>`, in each browser `tools/browsers.mjs`
   names, debug and release, each with `main` on the page and in a worker (`--define MAIN_IN_WORKER`, a build that
   spawns), on std::app's loop, each case within 8 s, the run held to the 13 names the file has and to the build and
-  placement it says it ran. A run that fails keeps its evidence in `tests/out/evidence/web-<kind>-<mode>-<where>/`, and
+  placement it says it ran. A run that fails keeps its evidence in `tests/out/evidence/web-<kind>-<mode>-<device or gesture>-<where>/`, and
   one that passes leaves none: what `tools/stall-watch.sh` took at its first failed case (the run's processes, their
   threads and their CPU, and on macOS a sample of each, while the later cases wait out their seconds), and in Firefox its
   audio graph's log (`MOZ_LOG` `MediaTrackGraph` at Debug); the watcher is held to 3 crafted runs in `tools/test.sh`.
@@ -1678,6 +1686,23 @@ hand. Built before the context, which is its first user, so the context's own lo
     no more frames missed than played, and so are a running device's read alone, no timestamp read before them;
   - an `AudioContext` made over it renders: its `currentTime` past 0.25 s, and its output timestamp after 0 s, no later
     than its `currentTime`, and heard within a second of now.
+- **The gesture's cases** (`tests/src/webgesture_tests.kama`, the `web gesture` cases, 5 of them) run in the leg's
+  third run, `-- web-gesture <kind>`, debug and release in each browser. They run with `main` on the page: with `main`
+  in a worker the runner makes no input (KAUD-16), so that placement waits.
+  - **The run puts the browser's own rule back** after kama's headless switch: Chromium's
+    `--autoplay-policy=document-user-activation-required`, and Firefox's `media.autoplay.default=1` and
+    `media.autoplay.block-webaudio=true`.
+  - **One sequence, as a page has one first gesture:** three devices are opened; one is started, one started and
+    stopped, one left alone; then one trusted click from `kama run`'s runner (std::app::runner, KR-378).
+  - **Seen red first:** with no listener, the device started before the click stayed `Stopped` after it, with no
+    callback.
+
+  Each shows:
+  - started before any gesture, a device stays `Stopped` and calls nothing back for 1 s;
+  - one trusted click runs it: `Running`, and calling back;
+  - a device opened and not started stays `Stopped` and silent through the click;
+  - a device started and stopped before the click stays `Stopped` and silent through it;
+  - started after the click, a device runs with no further gesture.
 
 ### `audio::rt::OutputClock`
 
@@ -2687,3 +2712,27 @@ first with no script. Then 7 mutations (`.scratch/aud29/mutate_stall.py`, the cr
 - naming nothing.
 
 On the real logs it named the stall and passed a healthy run.
+
+### The first gesture's unlock (2026-12-07)
+
+`.scratch/aud29/mutate_gesture.py`: 11 mutations of the seam and the page JS, one at a time, each run through the gesture
+run alone (`-- web-gesture <kind>`, debug, `main` on the page), in Firefox then Chrome for Testing, every file restored
+byte for byte. **8 of 10 caught, the other 2 shown equivalent, after one case was sharpened and one check removed.**
+- **Caught:**
+  - the listener resumes every device;
+  - it reads the wrong word;
+  - no listener added;
+  - a start records no wish;
+  - a stop leaves the wish;
+  - the wish starts set;
+  - keys only, no pointer;
+  - the bubbling phase. This one was missed at first, the test page stopping nothing; the page now stops `pointerdown`'s
+    propagation at the body, as a game's input may, so only a capturing listener hears it.
+- **Removed:** the handler's check that the context is not closed. Its mutation was missed because a close marks the
+  context closed and removes the listener in one synchronous call, so the listener never runs for a closed context. The
+  check is gone.
+- **Equivalent:**
+  - **a close that leaves the listener:** the listener then reads a cleared wish, or resumes a closed context, which
+    rejects; it only keeps the context reachable;
+  - **a listener kept after the first gesture:** a later gesture resumes only a started device, which the page's
+    activation has already let run.

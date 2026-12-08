@@ -106,6 +106,28 @@ addToLibrary({
     var c = emAudio[context];
     if (c) c['resume']()['catch'](() => {});
   },
+  // The first gesture's unlock (decision 70): a one-shot listener on the document, in the capture phase, for the first
+  // pointerdown, keydown or touchend. A resume() asked for before the page's first gesture stays pending after it in
+  // Chrome and Firefox (RESEARCH.md § 7.2); one called inside the gesture's handler starts the context, and after it a
+  // later resume() does too. So the handler resumes the context if its device is started then, as the control block's
+  // `wanted` (its address) says. A close removes the listener, in the same synchronous call that marks it closed, so it
+  // never runs for a closed context. It is in the capture phase, so a page that stops a gesture's propagation (a game's
+  // own input) still unlocks.
+  kama_audio_webjs_unlock__proxy: 'sync',
+  kama_audio_webjs_unlock__deps: ['$emAudio', '$HEAP32'],
+  kama_audio_webjs_unlock: (context, wanted) => {
+    var c = emAudio[context];
+    if (!c) return;
+    var types = ['pointerdown', 'keydown', 'touchend'];
+    var off = () => types.forEach((t) => document['removeEventListener'](t, on, true));
+    var on = () => {
+      off();
+      if (Atomics.load(HEAP32, wanted >> 2)) c['resume']()['catch'](() => {});
+    };
+    types.forEach((t) => document['addEventListener'](t, on, true));
+    c['kamaAudioUnlock'] = off;
+  },
+
   kama_audio_webjs_suspend__proxy: 'sync',
   kama_audio_webjs_suspend__deps: ['$emAudio'],
   kama_audio_webjs_suspend: (context) => {
@@ -122,6 +144,7 @@ addToLibrary({
     var done = () => { {{{ makeDynCall('vp', 'settle') }}}(block); };
     if (!c) { done(); return; }
     c['kamaAudioClosed'] = true;
+    if (c['kamaAudioUnlock']) c['kamaAudioUnlock']();
     c['close']().then(done, done);
   },
 
@@ -252,6 +275,7 @@ addToLibrary({
   kama_audio_webjs_processor: (context, options, created, block) => {},
   kama_audio_webjs_node: (context, name, options, process, block) => 0,
   kama_audio_webjs_resume: (context) => {},
+  kama_audio_webjs_unlock: (context, wanted) => {},
   kama_audio_webjs_suspend: (context) => {},
   kama_audio_webjs_close: (context, settle, block) => {},
   kama_audio_webjs_release: (context, node) => {},

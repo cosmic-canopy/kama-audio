@@ -428,9 +428,26 @@ This repository's documents, each to one purpose:
       its own, the page draws no published copy and a worker's refused copy is `OutOfMemory`, a hasty drop draws from
       the poisoning memory, and a running device's underruns are read alone.
 
+  - on 2026-12-07, **step 2.3, the first gesture's unlock, `main` on the page** (decision 70, AUD-10; SPEC.md
+    § `audio::WebAudioDevice`; RESEARCH.md § 7.2):
+    - measured first in both pinned browsers under `kama run` with the rule put back and a trusted click
+      (`.scratch/aud-probe-gesture/`): a `resume()` asked for before the first gesture stays pending after it, and one
+      inside the handler runs a context, started or not;
+    - `start()` and `stop()` record the program's wish in the control block; the open adds a one-shot capturing listener
+      for the first `pointerdown`, `keydown` or `touchend`, which resumes the context only if the device is started
+      then; the close removes it;
+    - 5 `web gesture` cases (`tests/src/webgesture_tests.kama`) in the leg's third run, `-- web-gesture <kind>`, debug and
+      release in each browser, with the browser's own rule put back. The click case was seen red first. The worker
+      placement's cases wait for KAUD-16;
+    - proved by mutation (SPEC.md § Proved by mutation): 8 of 10 caught, 2 equivalent, after the page was made to stop
+      the gesture's propagation and a redundant check went;
+    - **found on the way:** the Firefox stall of step 2.2 is Firefox losing a page's first audio stream (RESEARCH.md
+      § 18.3). The leg now keeps a failed run's evidence (`tools/stall-watch.sh`), and names that fault
+      (`tools/firefox-stall.sh`) while staying red. AUD-41 measures a player's recovery.
+
   441 cases natively and 431 on wasm, debug and release, 3 goldens matched on each leg, the real-output leg run debug
-  and release, and the 13 web device cases in Firefox 160 and Chrome for Testing 157, debug and release, each with
-  `main` on the page and in a worker, on 0.9.1073.
+  and release, the 13 web device cases in Firefox 160 and Chrome for Testing 157, debug and release, each with `main`
+  on the page and in a worker, and the 5 gesture cases with `main` on the page, on 0.9.1073.
 - **Settled while building `WebAudioDevice`, reported to the owner to object to** (within decisions 12, 15, 36, 53, 63
   and 66 to 68):
   - **the program sets `AUDIO_WORKLET` and `WASM_WORKERS`, never the package** (decision 12, KAUD-5): `emSettings` take
@@ -1292,8 +1309,10 @@ This repository's documents, each to one purpose:
             - "Roadmap row: measure": AUD-41, whether making the page's contexts anew recovers a player's page.
           - **The report to Mozilla** is drafted outside the repository, in `.scratch/firefox/`, waiting for a repro. It
             is the owner's to file.
-       3. **The unlock, next** (decision 16, AUD-10): the page's one-shot listener on the first gesture, tested in a run
-          without the headless autoplay switch, through `kama run`'s trusted input (kama's KR-378).
+       3. ~~The unlock~~ (decision 16, AUD-10): built on 2026-12-07 with `main` on the page (§ Built above, decision 70).
+          **What is left of it:** its gesture cases with `main` in a worker, once kama fixes KAUD-16. The page's
+          propagation stopper is `emscripten_run_script`, which runs where `main` does, so those cases will need it
+          proxied to the page.
 
           **Laid out at the end of step 2.2** (read, not built):
           - **The listener is the page JS's,** added at the open on the page's thread (proxied there from a worker, as

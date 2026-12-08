@@ -3,21 +3,23 @@
 // the exit status is 1 when any case failed. Nothing here makes a sound: every render is offline, or through a manual
 // device a case drives, or miniaudio's null device, which plays to nothing. Only with KAMA_AUDIO_TESTS set to
 // "real-output" does it open the machine's own output (decision 61), and then it writes silence. Given `web-device`
-// and the browser's kind as its arguments, it runs only the web device's cases, in a browser (decision 64).
+// and the browser's kind as its arguments, it runs only the web device's cases, in a browser (decision 64); given
+// `web-gesture`, only its first gesture's unlock (decision 70), which needs `kama run`'s trusted input.
 
 import { core::println, Tally, ringTests, backlogTests, slotsTests, slotArrayTests, nodesTests, commandsTests,
          audioSideTests, connectTests, disconnectTests, renderTests, suspendTests, destinationTests, constantTests, stopTests,
          paramTests, automationTests, bufferTests, bufferSourceTests, mixTests, goldenTests, loopTests, curveTests,
          rateTests, deviceTests, tripleTests, realtimeTests, clockTests, miniaudioTests, realOutputTests, webDeviceRun,
-         core::env::envOr, core::env::args, core::env::Args };
+         webGestureRun, core::env::envOr, core::env::args, core::env::Args };
 
-// The browser's kind after `web-device` among the program's arguments, or none when it was not given.
-unsafe fn Optional<string> webDeviceAsked() {
+// The browser's kind after `which` (`web-device` or `web-gesture`) among the program's arguments, or none when it was
+// not given.
+unsafe fn Optional<string> browserAsked(const ref string which) {
     Args a = args();
     int32 i = 0;
     while (i < a.count()) {
         Optional<string> one = a.get(at: i);
-        bool found = match (one) { case Some(value: s): s == "web-device"; case None: false; };
+        bool found = match (one) { case Some(value: s): s == which; case None: false; };
         if (found) {
             Optional<string> kind = a.get(at: i + 1);
             return match (kind) {
@@ -32,9 +34,15 @@ unsafe fn Optional<string> webDeviceAsked() {
 
 fn uint8 main() {
     // tools/test.sh's browser leg (decision 64): only the web device's cases, which end the program themselves.
-    Optional<string> browser = webDeviceAsked();
+    Optional<string> browser = browserAsked(which: "web-device");
     match (browser) {
         case Some(value: b): { return webDeviceRun(browser: copy b); }
+        case None: { }
+    };
+    // Its gesture run (decision 70): only the first gesture's unlock, its cases ending the program themselves.
+    Optional<string> gestured = browserAsked(which: "web-gesture");
+    match (gestured) {
+        case Some(value: b): { return webGestureRun(browser: copy b); }
         case None: { }
     };
     Tally t = Tally.make();

@@ -43,15 +43,21 @@ int32_t kama_audio_web_make(int64_t rate, int32_t hint, double seconds, int64_t 
 void kama_audio_web_forget(int32_t context);
 
 /* Starts the worklet's thread on `block` (`bytes` long), then its processor and a node of `channels` channels to the
-   destination, each asynchronously; once the node is up, each quantum calls `render` with `user`, unless closed. Given
+   destination, each asynchronously; once the node is up, each quantum calls `render` with `user`, unless closed. It
+   adds the page's one-shot listener for the first gesture, which resumes the context if the device was started then
+   (decision 70). Given
    `reading`, for a device opened off the page, the page calls `publish` with it once each animation frame (once a
    second while hidden) until its close has resolved, and the device's state is the page's as it last published; with
    `reading` NULL, on the page, nothing is published and every read is made at the call. */
 void kama_audio_web_start(int32_t context, void *block, int64_t bytes, int32_t channels, kama_audio_web_render render,
                           void *user, kama_audio_web_publish publish, void *reading);
 
-void kama_audio_web_resume(int32_t context);
-void kama_audio_web_suspend(int32_t context);
+/* The device's start and stop. Each records the program's wish in the control block (decision 70), which the page's
+   one-shot listener reads at the first gesture, and asks the page's context to resume or suspend. A resume asked for
+   before the page's first gesture stays pending after it (RESEARCH.md § 7.2), so that listener resumes a started
+   device's context inside the gesture's handler. */
+void kama_audio_web_resume(int32_t context, void *block);
+void kama_audio_web_suspend(int32_t context, void *block);
 
 /* Raises the guard and waits for a callback already rendering: no render follows its return (decision 66). The close's
    first half, and the tests' seam that holds the guard alone, the page's context still running. */

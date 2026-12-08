@@ -1,13 +1,18 @@
 file @compileFor(!ARCH_WASM32);
 
-// The web device's cases run only in a browser (webdevice_tests.kama); this is their twin natively, so main reaches the
-// same name on every leg.
+// The web device's cases and its gesture's run only in a browser (webdevice_tests.kama, webgesture_tests.kama); these
+// are their twins natively, so main reaches the same names on every leg.
 
 import { core::println };
 
-export { webDeviceRun };
+export { webDeviceRun, webGestureRun };
 
 unsafe fn uint8 webDeviceRun(string browser) {
     println(s: "web-device: the web's only, not this target's");
+    return 1;
+}
+
+unsafe fn uint8 webGestureRun(string browser) {
+    println(s: "web-gesture: the web's only, not this target's");
     return 1;
 }

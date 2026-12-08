@@ -17,7 +17,8 @@ import { Tally, countedIn, core::println, std::app::App, std::app::Lifecycle, st
          audio::AudioContextOptions, audio::AudioContextState, audio::AudioTimestamp, audio::AudioError };
 
 export { webDeviceRun, webBlockBytesIn, webDestinationChannelsIn, webHintGivenIn, webGuardIn, webControlBytesIn,
-         webStackRoomIn, webPublishedIn, webPageObjectsIn };
+         webStackRoomIn, webPublishedIn, webPageObjectsIn, Recorder, silence, webDevice, stateNamed, calledAs, openedAs,
+         buildKind, placement };
 
 // The package's seams into a web device (`friend` grants in `src/webaudio.kama`).
 fn int64 webBlockBytesIn(ref WebAudioDevice device) { return device.blockBytes(); }

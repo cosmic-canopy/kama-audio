@@ -39,6 +39,7 @@ extern int32_t kama_audio_webjs_node(int32_t context, const char *name,
                                      const EmscriptenAudioWorkletNodeCreateOptions *options,
                                      EmscriptenWorkletNodeProcessCallback process, void *block);
 extern void kama_audio_webjs_resume(int32_t context);
+extern void kama_audio_webjs_unlock(int32_t context, const int32_t *wanted);
 extern void kama_audio_webjs_suspend(int32_t context);
 extern void kama_audio_webjs_close(int32_t context, void (*settle)(void *), void *block);
 extern void kama_audio_webjs_release(int32_t context, int32_t node);
@@ -60,6 +61,8 @@ typedef struct control {
     int32_t pending;   /* the start's asynchronous steps not yet done */
     int32_t closed;    /* the page's close has resolved */
     int32_t failed;    /* a start's step failed: the device can never play */
+    int32_t wanted;    /* the program started the device and has not stopped it: the first gesture's listener reads it
+                          (decision 70) */
     int32_t channels;
     int32_t context;
     int32_t node;
@@ -186,6 +189,7 @@ void kama_audio_web_start(int32_t context, void *block, int64_t bytes, int32_t c
     c->pending = 1;
     c->closed = 0;
     c->failed = 0;
+    c->wanted = 0;
     c->channels = channels;
     c->context = context;
     c->node = 0;
@@ -199,12 +203,19 @@ void kama_audio_web_start(int32_t context, void *block, int64_t bytes, int32_t c
     c->reading = reading;
     int64_t head = kama_audio_web_control_bytes();
     kama_audio_webjs_begin(context, (char *)block + head, (int32_t)(bytes - head), started, block);
+    kama_audio_webjs_unlock(context, &c->wanted);
     if (reading) kama_audio_webjs_watch(tick, block);
 }
 
-void kama_audio_web_resume(int32_t context) { kama_audio_webjs_resume(context); }
+void kama_audio_web_resume(int32_t context, void *block) {
+    __atomic_store_n(&((control *)block)->wanted, 1, __ATOMIC_SEQ_CST);
+    kama_audio_webjs_resume(context);
+}
 
-void kama_audio_web_suspend(int32_t context) { kama_audio_webjs_suspend(context); }
+void kama_audio_web_suspend(int32_t context, void *block) {
+    __atomic_store_n(&((control *)block)->wanted, 0, __ATOMIC_SEQ_CST);
+    kama_audio_webjs_suspend(context);
+}
 
 static void settle(void *block) {
     control *c = (control *)block;

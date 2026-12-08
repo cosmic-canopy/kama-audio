@@ -10,7 +10,8 @@
 #   - the page JS's names held to the release build (tools/closure-names.mjs);
 #   - tools/stall-watch.sh, held to crafted runs, and tools/firefox-stall.sh, to crafted graph logs;
 #   - the browser leg (decision 64): the web device's cases alone, in each browser tools/browsers.mjs names, debug and
-#     release, each with `main` on the page and in a worker (decision 63), held to every case they name; a run that fails
+#     release, each with `main` on the page and in a worker (decision 63), and its first gesture's unlock (decision 70)
+#     with `main` on the page and the browser's own rule put back, held to every case they name; a run that fails
 #     keeps its evidence (tools/stall-watch.sh, and Firefox's audio graph log) in tests/out/evidence/.
 #
 # Every leg is held to every golden (tests/goldens/<test>.hash, decision 27): it must declare exactly the goldens on disk,
@@ -324,10 +325,14 @@ bounded() {
         exit(($? & 127) ? 128 + ($? & 127) : $? >> 8);
     ' 300 "$@"
 }
+# The leg's runs: the web device's cases with `main` on the page and in a worker (decision 63), and its gesture's
+# (decision 70) with `main` on the page, where kama's runner makes the trusted click; with `main` in a worker it makes
+# none (KAUD-16), so that run waits. Each is held to every case its file names.
 webCases="$(grep -o '"web device: [^"]*"' tests/src/webdevice_tests.kama | sort -u | wc -l | tr -d ' ')"
+gestureCases="$(grep -o '"web gesture: [^"]*"' tests/src/webgesture_tests.kama | sort -u | wc -l | tr -d ' ')"
 rm -rf "$OUT/evidence"
 for mode in debug release; do
-    step "the web device's cases, $mode, in each browser (kama run --headless -- web-device)"
+    step "the web device's cases and its gesture's, $mode, in each browser (kama run --headless -- web-device, web-gesture)"
     if ! haveWasm; then
         echo "skip no emcc or node on PATH"
         continue
@@ -342,13 +347,30 @@ for mode in debug release; do
         kind="$(node tools/browsers.mjs kind "$browser" | tr -d '\r')"
         flags=()
         while IFS= read -r f; do [ -n "$f" ] && flags+=("$f"); done < <(node tools/browsers.mjs flags "$browser" | tr -d '\r')
-        # Both of decision 63's placements: `main` on the page, and in a worker, a build that spawns (MAIN_IN_WORKER).
-        for where in page worker; do
+        for run in device:page device:worker gesture:page; do
+            what="${run%%:*}"
+            where="${run##*:}"
             define=()
             placed="main on the page"
             if [ "$where" = worker ]; then define=(--define MAIN_IN_WORKER); placed="main in a worker"; fi
-            log="$OUT/run-web-$kind-$mode-$where.log"
-            ev="$OUT/evidence/web-$kind-$mode-$where"
+            # The gesture's run puts the browser's own rule back after kama's headless switch, which lets a page start
+            # sound with none (RESEARCH.md § 7.2): Chromium's default, document-user-activation-required (its
+            # user-gesture-required lets a top-level page's context run), and Firefox's two prefs.
+            rule=()
+            cases="$webCases"
+            if [ "$what" = gesture ]; then
+                cases="$gestureCases"
+                if [ "$kind" = firefox ]; then
+                    rule=(--firefox-pref media.autoplay.default=1 --firefox-pref media.autoplay.block-webaudio=true)
+                else
+                    rule=(--chromium-arg --autoplay-policy=document-user-activation-required)
+                fi
+            fi
+            name="web-$what"
+            said="the web device's cases"
+            [ "$what" = gesture ] && said="the web device's gesture cases"
+            log="$OUT/run-web-$kind-$mode-$what-$where.log"
+            ev="$OUT/evidence/web-$kind-$mode-$what-$where"
             rm -rf "$ev"
             mkdir -p "$ev"
             : > "$log"
@@ -356,25 +378,25 @@ for mode in debug release; do
             watcher=$!
             mozLog=""
             [ "$kind" = firefox ] && mozLog="timestamp,MediaTrackGraph:4"
-            echo "-- kama run, $browser, $mode, $placed${flags[*]:+ ${flags[*]}} -- web-device $kind"
+            echo "-- kama run, $browser, $mode, $placed${flags[*]:+ ${flags[*]}}${rule[*]:+ ${rule[*]}} -- $name $kind"
             set +e
             KAMA_BROWSER="$browser" BOUNDED_GROUP="$ev/group" MOZ_LOG="$mozLog" MOZ_LOG_FILE="$ev/graph" \
                 bounded "$KAMA" run tests/kama.json $flag ${define[@]+"${define[@]}"} --target WASM \
-                --headless ${flags[@]+"${flags[@]}"} -- web-device "$kind" 2>&1 | live | tee "$log"
+                --headless ${flags[@]+"${flags[@]}"} ${rule[@]+"${rule[@]}"} -- "$name" "$kind" 2>&1 | live | tee "$log"
             status=${PIPESTATUS[0]}
             set -e
             touch "$ev/end"
             wait "$watcher" || true
-            passed="$(grep -c '^ok   web device: ' "$log" || true)"
+            passed="$(grep -c "^ok   web $what: " "$log" || true)"
             bad=1
             if [ "$status" != 0 ]; then
-                echo "FAIL the web device's cases in $kind, $mode, $placed: the run's status was $status"
-            elif ! grep -q "^web-device: ran, $mode, in $kind, $placed\$" "$log"; then
-                echo "FAIL the web device's cases in $kind, $mode: the run never said it ran a $mode build in $kind, $placed"
-            elif [ "$passed" != "$webCases" ] || ! grep -q "^web-device: $webCases cases, 0 failed\$" "$log"; then
-                echo "FAIL the web device's cases in $kind, $mode, $placed: $passed of the $webCases cases webdevice_tests.kama names passed"
+                echo "FAIL $said in $kind, $mode, $placed: the run's status was $status"
+            elif ! grep -q "^$name: ran, $mode, in $kind, $placed\$" "$log"; then
+                echo "FAIL $said in $kind, $mode: the run never said it ran a $mode build in $kind, $placed"
+            elif [ "$passed" != "$cases" ] || ! grep -q "^$name: $cases cases, 0 failed\$" "$log"; then
+                echo "FAIL $said in $kind, $mode, $placed: $passed of the $cases cases its file names passed"
             else
-                echo "ok   the web device's $webCases cases in $kind, $mode, $placed"
+                echo "ok   $said, $cases, in $kind, $mode, $placed"
                 bad=0
             fi
             if [ "$bad" = 1 ]; then

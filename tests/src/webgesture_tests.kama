@@ -1,0 +1,229 @@
+file @compileFor(ARCH_WASM32);
+
+// web-gesture: the web device's first-gesture unlock (decision 70, AUD-10), the gate's gesture run. tools/test.sh runs
+// `kama run tests/kama.json --target WASM --headless -- web-gesture <kind>` in each browser tools/browsers.mjs names,
+// debug and release, with the browser's own gesture rule put back after kama's headless switch (RESEARCH.md § 7.2).
+// - **A page has one first gesture,** so the cases are one sequence: three devices opened, one started, one started
+//   and stopped, one left alone; read with no gesture; one trusted click from `kama run`'s runner (std::app::runner,
+//   KR-378); read again; then the one left alone started.
+// - **The page stops the gesture's propagation** before it reaches the document, as a game's own input handler may.
+// - **`main` on the page only:** with `main` in a worker the runner makes no input (KAUD-16), so that placement waits
+//   (the owner, 2026-12-07: "Page now, worker later").
+// - **The program prints `web-gesture: <n> cases, <m> failed`** and quits with 1 when any failed. tools/test.sh holds
+//   the cases that passed to the cases this file names.
+// - **Nothing here makes a sound:** every callback writes silence.
+
+import { Tally, core::println, std::app::App, std::app::Lifecycle, std::app::Pace, std::app::run, std::app::quit,
+         std::app::runner::input, std::app::runner::Step, std::app::runner::Pointer, std::app::runner::Button,
+         std::app::runner::Request, std::app::runner::RequestStatus, std::app::runner::RunnerError,
+         std::collections::DynamicArray, std::memory::Owned, std::time::monotonicNow, audio::AudioMemory,
+         audio::WebAudioDevice, audio::DeviceRequest, audio::DeviceState, Recorder, silence, webDevice, stateNamed,
+         calledAs, openedAs, buildKind, placement };
+
+export { webGestureRun };
+
+extern "emscripten.h";
+extern fn void emscripten_run_script(UnsafeConstPtr<cchar> script);
+
+comptime int64 GESTURE_MS = 1000000;
+comptime int64 QUIET = 1000;      // how long each device is watched with no gesture, and through the click, in ms
+comptime int64 GESTURE_LIMIT = 8000;   // the most a device is waited on to run, in ms
+
+fn int64 gestureNow() { return cast<int64>(monotonicNow().rawNanos); }
+
+unsafe fn DeviceState stateOf(const ref Optional<WebAudioDevice> device) {
+    return match (device) { case Some(value: d): d.state(); case None: DeviceState::Unopened; };
+}
+
+// "" when `device` is Stopped and `heard` saw no callback, or what it was.
+unsafe fn string silentWhy(const ref Optional<WebAudioDevice> device, ref Recorder heard) {
+    DeviceState s = stateOf(device: device);
+    int64 calls = heard.callbacks();
+    if (s == DeviceState::Stopped && calls == 0) { return ""; }
+    string named = stateNamed(s: s);
+    return "${named}, with ${calls} callbacks";
+}
+
+unsafe fn bool runs(const ref Optional<WebAudioDevice> device, ref Recorder heard) {
+    return stateOf(device: device) == DeviceState::Running && heard.callbacks() > 0;
+}
+
+type resource GestureCases implements App {
+    Tally tally;
+    string browser = "";
+    int32 stage = 0;
+    int64 at = 0;
+    string fault = "";
+    Optional<WebAudioDevice> started = Optional::None;   // started before the click
+    Optional<WebAudioDevice> halted = Optional::None;    // started and stopped before the click
+    Optional<WebAudioDevice> idle = Optional::None;      // opened, and started only after the click
+    Optional<Request> click = Optional::None;
+    Recorder heardStarted;
+    Recorder heardHalted;
+    Recorder heardIdle;
+
+    public ctor make(string browser) {
+        this.tally = Tally.make();
+        this.browser = give browser;
+        this.heardStarted = Recorder.make();
+        this.heardHalted = Recorder.make();
+        this.heardIdle = Recorder.make();
+    }
+
+    fn int64 since() { return (gestureNow() - this.at) / GESTURE_MS; }
+
+    // A device of two channels, opened onto `heard`, or none with the fault said.
+    unsafe fn Optional<WebAudioDevice> opened(UnsafePtr heard, const ref string which) {
+        Optional<WebAudioDevice> made = webDevice(memory: AudioMemory.global(), reserve: 65536);
+        match (made) {
+            case Some(value: d): {
+                string got = openedAs(r: d.open(request: DeviceRequest.make(channels: 2), render: silence, user: heard));
+                if (this.fault.isEmpty() && got != "") { this.fault = "the open of ${which}: '${got}'"; }
+            }
+            case None: { if (this.fault.isEmpty()) { this.fault = "no device for ${which}"; } }
+        };
+        return give made;
+    }
+
+    public unsafe fn bool tick() {
+        // ---- 0: three devices opened; one started, one started and stopped, one left alone ----
+        if (this.stage == 0) {
+            // The page's own handler stops the gesture's propagation, as a game's input may: the unlock must hear it
+            // all the same.
+            string stopper = "document.body.addEventListener('pointerdown', function (e) { e.stopPropagation(); });";
+            emscripten_run_script(script: stopper.cstr());
+            this.started = this.opened(heard: cast<UnsafePtr>(addr(of: this.heardStarted)), which: "the started device");
+            this.halted = this.opened(heard: cast<UnsafePtr>(addr(of: this.heardHalted)), which: "the stopped device");
+            this.idle = this.opened(heard: cast<UnsafePtr>(addr(of: this.heardIdle)), which: "the idle device");
+            match (this.started) {
+                case Some(value: d): {
+                    string ran = calledAs(r: d.start());
+                    if (this.fault.isEmpty() && ran != "") { this.fault = "the start: '${ran}'"; }
+                }
+                case None: { }
+            };
+            match (this.halted) {
+                case Some(value: d): {
+                    string ran = calledAs(r: d.start());
+                    string held = calledAs(r: d.stop());
+                    if (this.fault.isEmpty() && (ran != "" || held != "")) { this.fault = "the start and stop: '${ran}', '${held}'"; }
+                }
+                case None: { }
+            };
+            this.at = gestureNow();
+            this.stage = 1;
+            return true;
+        }
+        // ---- 1: with no gesture, every one stays Stopped and silent; then one trusted click ----
+        if (this.stage == 1) {
+            if (this.since() < QUIET) { return true; }
+            string why = copy this.fault;
+            if (why.isEmpty()) { why = silentWhy(device: this.started, heard: this.heardStarted); }
+            this.tally.verdict(name: "web gesture: started before any gesture, a device stays Stopped and calls nothing back",
+                               why: why);
+            DynamicArray<Step> steps = DynamicArray.empty();
+            steps.add(item: Step::Move(pointer: Pointer::Mouse, x: 20.0, y: 20.0));
+            steps.add(item: Step::Press(pointer: Pointer::Mouse, button: Button::Left));
+            steps.add(item: Step::Release(pointer: Pointer::Mouse, button: Button::Left));
+            Result<Request, RunnerError> asked = input(steps: steps);
+            match (give asked) {
+                case Ok(value: r): { this.click = Optional::Some(value: give r); }
+                case Err(error: e): { if (this.fault.isEmpty()) { this.fault = "no runner made the click"; } }
+            };
+            this.at = gestureNow();
+            this.stage = 2;
+            return true;
+        }
+        // ---- 2: the click made ----
+        if (this.stage == 2) {
+            RequestStatus st = match (this.click) {
+                case Some(value: r): r.status();
+                case None: RequestStatus::Refused(reason: "no request");
+            };
+            match (st) {
+                case Pending: { if (this.since() < GESTURE_LIMIT) { return true; } if (this.fault.isEmpty()) { this.fault = "the click was never made"; } }
+                case Done: { }
+                case Refused(reason: why): { if (this.fault.isEmpty()) { this.fault = "the click was refused: ${why}"; } }
+            };
+            this.at = gestureNow();
+            this.stage = 3;
+            return true;
+        }
+        // ---- 3: the started device runs; the stopped one and the one left alone stay Stopped and silent ----
+        if (this.stage == 3) {
+            bool ran = runs(device: this.started, heard: this.heardStarted);
+            if ((!ran || this.since() < QUIET) && this.since() < GESTURE_LIMIT) { return true; }
+            string why = copy this.fault;
+            if (why.isEmpty() && !ran) {
+                DeviceState s = stateOf(device: this.started);
+                string named = stateNamed(s: s);
+                int64 calls = this.heardStarted.callbacks();
+                why = "after the click it was ${named}, with ${calls} callbacks";
+            }
+            this.tally.verdict(name: "web gesture: one trusted click runs a device started before it, Running and calling back",
+                               why: why);
+            string idleWhy = copy this.fault;
+            if (idleWhy.isEmpty()) { idleWhy = silentWhy(device: this.idle, heard: this.heardIdle); }
+            this.tally.verdict(name: "web gesture: a device opened and not started stays Stopped and silent through the click",
+                               why: idleWhy);
+            string haltedWhy = copy this.fault;
+            if (haltedWhy.isEmpty()) { haltedWhy = silentWhy(device: this.halted, heard: this.heardHalted); }
+            this.tally.verdict(name: "web gesture: a device started and stopped before the click stays Stopped and silent through it",
+                               why: haltedWhy);
+            match (this.idle) {
+                case Some(value: d): {
+                    string got = calledAs(r: d.start());
+                    if (this.fault.isEmpty() && got != "") { this.fault = "the later start: '${got}'"; }
+                }
+                case None: { }
+            };
+            this.at = gestureNow();
+            this.stage = 4;
+            return true;
+        }
+        // ---- 4: started after the click, a device runs: the page keeps its gesture ----
+        if (this.stage == 4) {
+            bool ran = runs(device: this.idle, heard: this.heardIdle);
+            if (!ran && this.since() < GESTURE_LIMIT) { return true; }
+            string why = copy this.fault;
+            if (why.isEmpty() && !ran) {
+                DeviceState s = stateOf(device: this.idle);
+                string named = stateNamed(s: s);
+                why = "started after the click it was ${named}";
+            }
+            this.tally.verdict(name: "web gesture: started after the click, a device runs with no further gesture (the page keeps its activation)",
+                               why: why);
+            match (this.started) { case Some(value: d): { d.close(); } case None: { } };
+            match (this.halted) { case Some(value: d): { d.close(); } case None: { } };
+            match (this.idle) { case Some(value: d): { d.close(); } case None: { } };
+            this.at = gestureNow();
+            this.stage = 5;
+            return true;
+        }
+        // ---- 5: every device dropped once its close resolved ----
+        bool closed = stateOf(device: this.started) == DeviceState::Closed
+                      && stateOf(device: this.halted) == DeviceState::Closed
+                      && stateOf(device: this.idle) == DeviceState::Closed;
+        if (!closed && this.since() < GESTURE_LIMIT) { return true; }
+        this.started = Optional::None;
+        this.halted = Optional::None;
+        this.idle = Optional::None;
+        this.click = Optional::None;
+        int32 ran = this.tally.count();
+        int32 bad = this.tally.failed();
+        println(s: "web-gesture: ${ran} cases, ${bad} failed");
+        if (bad > 0) { quit(code: 1); } else { quit(code: 0); }
+        return false;
+    }
+
+    public fn void lifecycle(Lifecycle event) { }
+}
+
+// The gesture's cases, on std::app's loop: they end the program, with 1 when any failed.
+unsafe fn uint8 webGestureRun(string browser) {
+    string built = buildKind();
+    string where = placement();
+    println(s: "web-gesture: ran, ${built}, in ${browser}, ${where}");
+    run(app: new GestureCases.make(browser: give browser), pace: Pace::AtMost(hz: 100.0));
+    return 0;
+}

@@ -325,6 +325,26 @@ bounded() {
         exit(($? & 127) ? 128 + ($? & 127) : $? >> 8);
     ' 300 "$@"
 }
+# The browsers the leg names (tools/browsers.mjs): KAMA_BROWSERS_INSTALLED=0 leaves Edge and Chrome as installed out,
+# since they run as a player's, on a real GPU, which a hosted runner has none of (kyoten's web-and-native.md § Decided,
+# 2026-12-08); the pinned browsers stay. Held with nothing pinned: it names none.
+step "the browsers the leg names (tools/browsers.mjs)"
+if command -v node >/dev/null 2>&1; then
+    mkdir -p tests/out/browsers-none
+    said="$(KAMA_BROWSERS_INSTALLED=0 KAMA_BROWSERS=tests/out/browsers-none node tools/browsers.mjs run 2>/dev/null; echo "exit $?")"
+    if [ "$said" = "exit 3" ]; then
+        echo "ok   browsers: KAMA_BROWSERS_INSTALLED=0 names no browser as installed, so with none pinned it names none"
+    else
+        echo "FAIL browsers: KAMA_BROWSERS_INSTALLED=0 with none pinned said '$said', where 'exit 3'"
+        failed=1
+    fi
+    if [ "${KAMA_BROWSERS_INSTALLED:-}" = 0 ]; then
+        echo "skip Edge and Chrome as installed: KAMA_BROWSERS_INSTALLED=0, a runner with no GPU (kyoten's web-and-native.md § Decided, 2026-12-08)"
+    fi
+else
+    echo "skip no node on PATH"
+fi
+
 # The leg's runs: the web device's cases with `main` on the page and in a worker (decision 63), and its gesture's
 # (decision 70) with `main` on the page, where kama's runner makes the trusted click; with `main` in a worker it makes
 # none (KAUD-16), so that run waits. Each is held to every case its file names.

@@ -3150,3 +3150,12 @@ kyoten builds with its own pinned kama (`../kyoten/.kama-version` names the comm
 says how to make the pin from a clean clone, with the Mac's steps). Run it as `../kyoten/tools/kama`. A web build needs
 emscripten's `emcc`. The probes in `.scratch/aud-probe-*/` each run with their `run.sh`, headless and muted, in the
 pinned browsers in `~/browsers`.
+
+**CI runs the gate** (`.github/workflows/ci.yml`) on GitHub's hosted runners, Linux, Windows and macOS, on `main`'s
+newest commit, a newer push cancelling the run before it, and a change to docs alone, but the roadmap and `FEATURES.md`,
+running nothing. It builds the kama `.kama-version` pins, and no other, cached by its commit: kyoten's pin today, moved
+with it. The pinned browsers are fetched by `tools/fetch-browsers.sh` (kyoten's), and Edge and Chrome as installed are
+left out (`KAMA_BROWSERS_INSTALLED=0`), since a hosted runner runs no browser as a player's. A runner with no audio
+output skips the real-output leg, and says so (decision 61). Each FAIL line is an annotation carrying the output after
+it (`.github/annotate.awk`, kyoten's). A bump is a commit of its own, made with the gate green on the new compiler, that
+moves the pin and raises every manifest's `"kama"` minimum to it (kyoten's web-and-native.md § Decided, 2026-12-08).

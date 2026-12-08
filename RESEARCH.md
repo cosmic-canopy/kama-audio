@@ -2259,3 +2259,89 @@ page doing the sizing case's steps ran 240 iterations in a few browsers, alone a
 - **A player could meet it too:** a page whose first stream Firefox lost plays nothing for its life, and the device just
   reads `Stopped`. AUD-41 measures whether making the page's contexts anew recovers it ("Roadmap row: measure").
 
+
+### 18.4 The page route: the way back, a buffer's copy, and the instance's build (measured on 2026-12-08)
+
+Measured on the Mac (Apple M4, macOS 26.7.3) with emsdk 7.0.0 and the pinned Firefox 160 and Chrome for Testing 157,
+headless, on a page that is not isolated (`crossOriginIsolated` false, `SharedArrayBuffer` undefined), for decisions 71
+to 75.
+
+**The way back's cadence** (`.scratch/aud-page/cost/`, `run.sh`; its rows in `results/`). A stand-in for the far side,
+in C, built `ENVIRONMENT=worklet` and `SINGLE_FILE`: the package's snapshot shape (a 56-byte header and a 16-byte row
+for each of 1,024 slots, decision 55), 8 rows changed each quantum, an event of 24 bytes every 40 quanta. The program's
+frame is a 60 Hz timer on the page that flushes 72 bytes, transferred, and reads the newest snapshot; a busy page spends
+12 ms and 20,000 allocations of each frame. Each mode ran 5 s idle and 5 s busy. The age is the frames the page's
+context has rendered past the quantum the newest snapshot was taken at, in quanta.
+
+| the far side posts | the age, Chrome (median, p99): idle, busy | Firefox: idle, busy | bytes a second | Chrome's underruns |
+|---|---|---|---|---|
+| every quantum, every row | 1, 2; 5, 7 | 1, 4; 1, 17 | 6.2 MB | 0 |
+| every quantum, every row, in buffers the page hands back | 1, 2; 5, 7 | 1, 32; 1, 3 | 6.2 MB | 0 |
+| every quantum, the rows that changed | 1, 1; 5, 7 | 1, 13; 1, 5 | 84 KB | 0 |
+| once a flush, on request | 6, 8; 6, 14 | 6, 18; 2, 8 | about 1 MB | 0 |
+
+- **What a post costs the audio thread** (2,000 in one handler, timed by `Date.now`): every row 6 µs in Chrome and 8 µs
+  in Firefox, transferred, 17.5 and 16.5 µs structured-cloned; the rows that changed 2.5 and 3.5 µs. A quantum is
+  2,667 µs at 48 kHz.
+- **The page's side:** 1 to 2.4 ms a second in Chrome's handler at 375 posts a second, under 1 ms in Firefox.
+- **Handing buffers back** made the worklet allocate 9 to 68 new ones in 5 s, against about 1,880.
+- **Headless Chrome held `requestAnimationFrame` near 15 Hz** once a node posted, where Firefox kept 60, so the
+  probe's frame is a timer. A player's visible page is not headless; not chased further.
+
+**A buffer's copy into the far side** (the same probe): a transferred `ArrayBuffer` copied into the instance's heap in
+`port.onmessage`, which runs on the audio thread between quanta, the heap grown from 16 MB as needed.
+
+| copied | Chrome | Firefox |
+|---|---|---|
+| 1 MB | 0 ms | 1 ms |
+| 10 MB | 2 to 4 ms, no underrun | 1 to 4 ms |
+| 100 MB | 9 to 35 ms, 5 underruns in one run | 29 to 34 ms |
+| 200 MB | 23 to 40 ms, 3 to 7 underruns | 22 to 84 ms |
+
+A copy into freshly grown memory is the slow one (0.35 ms a MB); into memory already grown, about 0.1. Firefox counts
+no underruns.
+
+**The instance's build and its serving** (`.scratch/aud-page/serve/`, `run.sh`). A library standing in for the
+package (`pagelib`): `@linkName` entry points, its own `EXPORTED_FUNCTIONS` and page JS. A program with `select.TARGET`s
+`WEB_PAGE` (its assets the instance's folder), `WEB_SHARED`, and `WEB_WORKLET` (`ENVIRONMENT` `worklet`,
+`SINGLE_FILE`, `MODULARIZE`, `EXPORT_ES6`, `EXPORT_NAME`, `INVOKE_RUN` 0, and once more with `WASM_ASYNC_COMPILATION`
+0). The instance is built first; then `kama run --target WEB_PAGE --headless` in each browser, debug and release: the
+page reads the instance from its build's files, appends the processor's source, loads the result by `addModule` from a
+Blob URL, makes a node, and posts one flush of 64 bytes whose sum the far side answers.
+
+- **All eight runs passed,** unisolated: the far side answered 2080, its instance ready 1 to 11 ms after its processor
+  was made, no quantum before it. It is 11 KB at release and 317 KB in debug.
+- **The entry points were reachable by their fixed names alone** (`_pagelib_far_version`, `_pagelib_far_sum`), from
+  the package's own list, which unions with kama's and the program's. The shared build linked with it too.
+- **Three faults on the way, each a rule now:**
+  - **a dependency's `EXPORTED_FUNCTIONS` stops the consumer's `main`.** emcc exports `_main` by default only while no
+    list is given, and kama adds none to the union: the build warns (`-Wunused-main`), succeeds, and the program never
+    starts. So the package's list names `_main`. KAUD-17, with its repro;
+  - **the instance must be read as bytes.** emsdk 7's `SINGLE_FILE` embeds the wasm as a raw byte string, NULs
+    included, and emscripten's UTF-8 reader stops at the first: the module arrived cut mid-string;
+  - **the instance carries none of the program's page code.** emscripten's HTML5 library, which `std::app` brings,
+    runs `var specialHTMLTargets = [0, document, window]` as it loads, and the worklet has no `document`. The program
+    keeps its `main` out of the worklet's build with a flag of its own.
+- **`WASM_ASYNC_COMPILATION` 0 changed nothing:** the factory still answers a promise, so the far side queues what
+  arrives before it is ready.
+
+### 18.5 What the peers do without shared memory (read on 2026-12-08)
+
+Each read at its source, on its default branch that day: Elementary `main` (`60e7234`), faustwasm `master`
+(`f9e6865`), Godot `master` (`a87a55f`), Web Audio Modules 2 (`sdk` `d425ee7`, `sdk-parammgr` `c176175`), Csound
+`develop` (`af9c7fc`, `wasm-wasi/browser`), and Superpowered's npm package 2.8.2 (its wasm is closed; its JS glue
+read). Line numbers drift.
+
+| | calls in | the way back | a buffer's samples | with shared memory |
+|---|---|---|---|---|
+| Elementary (`web-renderer`) | one batch a `render()`, cloned, a request each, unbounded | polled by the page every 16 ms; one batch of events, its arrays transferred; a meter keeps its latest | cloned, then copied into wasm twice in one handler (`Main.cpp`, `AudioBufferResource.h`) | none |
+| Faust (`FaustAudioWorkletProcessor`) | one message a call, a timed queue unbounded | every 6th block, one message a bargraph, full values | decoded on the page, passed at the node's make, copied in the constructor | sensors only |
+| Godot 4 (`audio.worklet.js`) | the mixer never runs in the worklet | no threads: one read and chunk round trip a quantum, mixed on the page | played as Web Audio buffers; a position worklet posts every quantum | a ring the worklet reads |
+| WAM 2 | one message an event, acknowledged when processed | one message an event; the parameter manager posts every parameter every quantum | none defined | a ring of 1,024 events, polled every 100 ms |
+| Csound (single-thread worklet) | one request and reply a call (Comlink over the port) | on request; logs and state on a second port | kept in a JS file system, copied when Csound reads it | a ring, in its worker mode |
+| Superpowered | `postMessage` | `postMessage`, at the app's cadence | decoded in a Worker, transferred twice, copied whole | decoded straight into shared memory |
+
+So a calls-in message a call or a batch is the norm, and none bounds it; the way back is pushed at a block cadence or
+polled, full values each time, and nobody hands buffers back; a buffer is copied whole on the audio thread, and none
+paces it or speaks of a glitch. Where the page has shared memory, WAM, Superpowered, Csound's worker mode and Godot's
+threaded build use it, behind the same API.

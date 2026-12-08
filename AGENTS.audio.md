@@ -28,7 +28,7 @@ It is the audio half of kyoten's rule that each engine module is built on a gene
 command protocol's timing (32 and 33), its slots (34 and 35), the program's memory (36), the offline render (37),
 where a node's samples live (38), the first source (39), `AudioParam`'s timeline (40 to 43), a buffer's samples
 (44 and 45), the buffer player's reader and the loop seam's test (46 and 47), how a buffer is written (48), the loop's
-edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53), its rate (54), how its snapshot crosses (55), how it holds its device (56), how its state is learned (57), its output timestamp's form (58), how a device's timestamp and underruns are learned (59), where a native device learns them (60), the gate's real output (61), AUD-30's two parts (62), what the web's page publishes (63), the gate's browser leg (64), how an unstamped callback is placed (65), a web close and the worklet's stack (66), `latencyHint`'s place (67), the worklet's stack's size (68), its stack in a pthreads build (69) and which devices the unlock resumes (70),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
+edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53), its rate (54), how its snapshot crosses (55), how it holds its device (56), how its state is learned (57), its output timestamp's form (58), how a device's timestamp and underruns are learned (59), where a native device learns them (60), the gate's real output (61), AUD-30's two parts (62), what the web's page publishes (63), the gate's browser leg (64), how an unstamped callback is placed (65), a web close and the worklet's stack (66), `latencyHint`'s place (67), the worklet's stack's size (68), its stack in a pthreads build (69), which devices the unlock resumes (70), and the page route's link (71), way back (72), buffers (73), instance (74) and gate leg (75),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
 This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
@@ -1160,7 +1160,29 @@ This repository's documents, each to one purpose:
          (decision 61), and its browser leg, which runs the web device's cases and its gesture's headless in the pinned
          Firefox and Chrome for Testing. A failed browser run keeps its evidence in `tests/out/evidence/`, and a Firefox
          run that lost its first stream is named so (RESEARCH.md § 18.3): run the gate again;
-       - read kama's log on origin's `dev` since `1df29114` (the pin, `07679969`, is 0.9.1073).
+       - read kama's log on origin's `dev` since `25b5daac` (the pin, `30480394`, is 0.9.1085);
+       - kyoten records the sibling repositories' commits its gate builds in its `.siblings`
+         (`tools/siblings.sh check`); fast-forward each clean checkout to its origin.
+
+       **At the session of 2026-12-08** (the owner: "lets start the next session"):
+       - **kama's range through `25b5daac` was read** (0.9.1089 to 0.9.1091: zig's `-mcpu=baseline` on Linux, KR-466;
+         `spawn job(stack:)` and `parallel_for (…, stack:)`, KR-3's decision 8; queries in a `parallel_for` body; KR-459's
+         `@disjoint` rulings; and KAUD-16 filed as KR-484, claimed by kama's Mac session). None closes KAUD-2, KAUD-5 or
+         KAUD-16.
+       - **This package's gate was green on 0.9.1073** at the start, in 6.5 minutes: 441 natively, 431 on wasm, 3
+         goldens on each leg, the real-output leg, the 13 web cases in both browsers with `main` on the page and in a
+         worker, and the 5 gesture cases, debug and release.
+       - **Then the Windows box's pushes arrived:** kyoten's pin moved to 0.9.1085 (`30480394`, kyoten `bb621f4`), and
+         this package gained CI on three hosted runners, its own `.kama-version` at 0.9.1085 and its floors raised to it
+         (`3d64480`). The pin was rebuilt here from a clean clone (61 s, `make -j4`), 0.9.1073 kept in kyoten's
+         `.scratch/kama-pin-0.9.1073`. KAUD-2 and KAUD-17 reproduce on it.
+       - **kyoten's gate failed here at `fcaed5b`** (9.5 minutes): the `kyoten` tool's `loaderKama` had a 38,352-byte frame,
+         over kyoten's 32 KiB guard, which is off on Windows; the Windows box had split it that morning (`7e3784e`) from
+         the same finding in its new CI. Asked what the guard is, why 32 KiB and what others do, the owner chose a 64 KiB
+         guard with the web's stack pinned at 256 KiB, and asked kama for KR-336, the computed stack bound (kyoten's
+         components.md § Decided, 2026-12-08).
+       - **Step 2.4's questions were measured and asked** (RESEARCH.md § 18.4 and § 18.5): decisions 71 to 75.
+
 
        **Readied at the owner's word at the end of the session of 2026-12-07** ("get things ready for the next
        session"): every repository even with its origin and clean, after fast-forwarding the Windows box's pushes
@@ -1358,8 +1380,20 @@ This repository's documents, each to one purpose:
             nothing back; one trusted click and it runs; a device not started stays suspended through a click. With
             `main` on the page now; with `main` in a worker once KAUD-16 is fixed (the owner, 2026-12-07: "Page now,
             worker later"), the listener being added from a worker by the proxy.
-       4. **The page route** (decision 12, AUD-7): the pair, the worklet's own instance of the program, one transferred
-          `ArrayBuffer` a flush, and the template a program copies until KAUD-5.
+       4. **The page route** (decisions 12 and 71 to 75, AUD-7), decided on 2026-12-08 on RESEARCH.md § 18.4's
+          measurements and § 18.5's peers. In order, each test-first, each proved by mutation:
+          1. **the seam** (decision 71): the context's link to its audio side as a contract, today's `AudioSide` its
+             in-place end, with no change of behaviour: the gate's 441 and 431 cases hold it;
+          2. **the by-message end and the far side's driver,** natively and under node through a fake port, a far
+             `AudioSide` in memory of its own: a flush as one byte buffer, its room the capacity less what was sent and
+             not drained; the far side's post after every quantum, its events, header and changed rows, in buffers handed
+             back (decision 72); an install's samples in the flush, copied at most 1 MiB a quantum, the flush whole once
+             they have landed, a refused copy reported (decision 73); the same samples as in place, the `loop-exact`
+             golden's graph among them;
+          3. **the web** (decisions 74 and 75): `WebAudioDevice` choosing its end by the build; the page JS's node and
+             port, its worklet module's URL an option; the package's `@linkName` entry points and its `EXPORTED_FUNCTIONS`,
+             `_main` named (KAUD-17); the processor's source appended to the instance at load; the template; and the
+             gate's page-route run under `kama run`, the tests' worklet build packed as an asset of their page build.
 
        Then WAV through dr_wav (AUD-21), and AUD-29's *Done* in ROADMAP_DETAIL.md: `examples/loop` natively and in both
        pinned browsers, its wasm and render cost measured, and its FEATURES.md rows `built`. Then AUD-30's first part
@@ -3095,6 +3129,89 @@ Those questions stay in kyoten's `audio.md`.
     - **The worker placement's gesture cases wait for KAUD-16** (the owner, the same day: "Page now, worker later"):
       kama's runner makes no trusted input for `main` in a worker. The unlock is the same in both placements, since its
       listener is on the page either way.
+71. **Decided on 2026-12-08: one `AudioContext`, its link to its audio side either in place or by message** (AUD-29
+    step 2.4, AUD-7; decisions 7, 12, 53 and 56; RESEARCH.md § 18.4 and § 18.5).
+    - **The problem.** A browser gives a page shared memory only when its server sends COOP and COEP. Without them, as
+      on cosmic-forge's page and every single-threaded web build (friendly-fire-department's today), the audio thread
+      cannot see the program's memory, where the audio side lives (`ContextState`, reached by the device through one
+      pointer). So the engine runs as its own instance in the worklet, and the program's calls, the way back and a
+      buffer's samples must cross the node's `MessagePort`.
+    - **The owner,** asked in plain terms after "I don't really understand the problem or solution", and told the
+      peers read at their source: "It sounds like your recommendations are the best bet" (decisions 71 to 74), having
+      checked the shape first: a program ships the shared build, the unshared one, or both with a loader that picks.
+    - **The answer:** the context drives its audio side through one seam with two ends:
+      - **in place,** today's `AudioSide` in the state's block: natively, on the shared route and offline;
+      - **by message,** on the page route: a flush's staged commands become one byte buffer the device posts, and the
+        far side's drained count, its events and its snapshot come back as bytes read in `update()`. The room a flush
+        sees is the ring's capacity less what was sent and not yet drained, so decision 8 holds: nothing is dropped and
+        nothing blocks.
+      - **The device says at the open which end it carries.** A fake port drives a far `AudioSide` in the same
+        process, so the route is tested natively and under node.
+    - **Why:** a program's code is the same on every page (decision 56). WAM 2, Csound's worker mode and Superpowered
+      each keep one API over a shared ring where the page allows it and the port where it does not; Elementary, Faust
+      and Csound's default mode run their engine as its own instance in the worklet over the port alone. Rejected: a
+      context type for the page route, which every program would pick by where it runs, and no peer has.
+72. **Decided on 2026-12-08: on the page route, the far side posts after every quantum its events, its header and the
+    rows that changed, in buffers the page hands back** (AUD-29 step 2.4, AUD-3; decisions 9 and 55; RESEARCH.md
+    § 18.4 and § 18.5).
+    - **Measured** unisolated in both pinned browsers, a 1,024-row snapshot (16 KB): a post after every quantum costs the
+      worklet 2.5 to 3.5 µs with the changed rows alone and 6 to 8 µs whole, about 0.3 % of a quantum, with no underrun
+      idle or with a busy page. The snapshot is 1 quantum old at the program's frame on an idle page (5 on a busy
+      Chrome page), against 6 when the far side answers once a flush.
+    - **The answer:** after each quantum, one transferred buffer: the events the quantum reported, the snapshot's
+      header and each row that changed since the last post. The page keeps the whole snapshot and applies the
+      changes, as a `MessagePort` delivers every message, in order. The page hands each buffer back with its next
+      flush, so the worklet makes a new one only when none has come back (about 10 against 375 a second, measured).
+      - **The event ring's guarantee holds:** the far side drains its ring into every post, and the page side keeps
+        what arrives until `update()` polls it, which a slot's freeing bounds as on the shared route (decision 9).
+    - **Why:** 84 KB a second with 8 parameters moving, against 6.2 MB whole, and it grows with what changes rather than
+      the capacity: a DAW's 16,384 rows would be about 100 MB a second whole. The peers push at a block cadence (Faust
+      every 6 quanta; Godot's no-threads build and WAM's parameter manager every quantum) or poll every 16 ms
+      (Elementary), full values each time, and none hands buffers back. Rejected: the whole snapshot each quantum, and
+      once a flush on request, 6 quanta stale.
+73. **Decided on 2026-12-08: on the page route, a buffer's samples ride in the flush, their copy into the far side is
+    paced, and the flush lands whole once they have** (AUD-29 step 2.4, AUD-2; decisions 33, 44 and 45; RESEARCH.md
+    § 18.4 and § 18.5).
+    - **Measured:** a copy into the worklet's instance of 10 MB in one message took 1 to 4 ms with no underrun; 100 MB
+      took 34 ms and Chrome counted 5 underruns; 200 MB, 3 to 7 (heap growth included).
+    - **The answer:**
+      - an install's samples travel in the flush's one transferred buffer, at an offset in place of the address;
+      - the far side copies at most a declared budget each quantum, 1 MiB by default (0.1 to 0.4 ms measured), before
+        the quantum's render, and applies the flush whole once its copies have landed, so decision 33 holds: a large
+        buffer delays its own flush, never a quantum, and a later flush waits behind it, in order;
+      - a copy the instance cannot make is refused, and the refusal comes back on the way back;
+      - a write that goes to a copy (decision 45) sends the new copy, and a buffer let go is freed there (`Forget`).
+    - **Why:** the peers copy a whole buffer at once on the audio thread (Elementary twice, Superpowered and Faust once)
+      and say nothing of glitches; the measurement shows the glitch they leave. Rejected: a copy whole on arrival.
+74. **Decided on 2026-12-08: the worklet's instance is the program built again, its page code kept out, from a
+    template the package documents until KAUD-5** (AUD-29 step 2.4, AUD-7; decisions 12 and 13; RESEARCH.md § 18.4).
+    - **Measured** (`.scratch/aud-page/serve/`): a library exports its own entry points to the worklet's instance under
+      fixed names (`@linkName` and its own `EXPORTED_FUNCTIONS`, which unions with the program's), so the template
+      lists no mangled name. Two things the program must keep:
+      - the package's list names `_main`, or the consumer's `main` never runs on the web, the build only warning
+        (KAUD-17, filed: on the pin and on kama's `dev`);
+      - the worklet's build carries none of the program's page code: emscripten's HTML5 library, which `std::app`
+        brings, names `document` as it loads, and the instance throws.
+    - **The owner,** asked "So there is a kama gap and we need to work around it?", was told yes: KAUD-5, kama building
+      no second artifact, and KAUD-17; then decision 71's answer.
+    - **The answer:** the program's own second build, a `select.TARGET` with six `emSettings` scalars (`ENVIRONMENT`
+      `worklet`, `SINGLE_FILE`, `MODULARIZE`, `EXPORT_ES6`, `EXPORT_NAME`, `INVOKE_RUN` 0) and a flag of the program's
+      own that keeps its `main` and page code out. The package's processor source is appended to the instance's at load.
+      The template goes when kama builds the second artifact (KAUD-5's ask).
+    - **Why:** decision 13 holds: a program's own processors are built in the worklet from their options, as Elementary,
+      Faust and Csound ship their own code into it. Rejected: a worklet the package builds, with none of the program's
+      code, where a program's processors could never run.
+75. **Decided on 2026-12-08: the gate runs the page route under `kama run`, the worklet's instance packed as an asset of
+    the page's build** (AUD-29 step 2.4; decision 64; RESEARCH.md § 18.4). The owner took "Under kama run (Rec.)".
+    - **Measured:** the instance built first, packed as an asset of the page's build, read from the build's files as
+      bytes, the processor's source appended, and handed to `addModule` as a Blob URL ran under
+      `kama run --target WEB_PAGE --headless` in Firefox 160 and Chrome for Testing 157, debug and release, unisolated
+      (`kama run` serves a build without shared memory unisolated). Read as bytes, since emsdk 7's `SINGLE_FILE` embeds
+      the wasm as a raw byte string, NULs included, and a UTF-8 read stops at the first.
+    - **The answer:** the device takes its worklet module's URL as an option: a player's page gives a file beside it,
+      and the tests the packed copy. The leg's runs, flags, bound and guards are decision 64's.
+    - **Why:** one runner for every browser case. Rejected: a server and launcher of the gate's own, the driver pattern
+      retired for `@kama/gpu`. It goes when kama serves a second file (KAUD-5's ask).
 
 ## Where the truth is
 

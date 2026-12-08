@@ -1151,15 +1151,28 @@ This repository's documents, each to one purpose:
     finishes `AudioParam`'s timeline (2026-12-02). What is left, in order:
     0. **The start:**
        - pull kyoten;
-       - fast-forward `../kama-window`, `../kama-gpu`, `../kama-graphics` and `../kama-image`, which kyoten's workspace
-         names, `../kama-jolt`, and kyoten's example clones, `examples/games/fps` and `vr`, whose hello cube kyoten's
-         gate draws. Clone any member that is missing. A `kama.lock` that `pkg install` rewrote is set aside once it is
+       - fast-forward `../kama-window`, `../kama-gpu`, `../kama-graphics` and `../kama-jolt`, which kyoten's workspace
+         names (`@kama/image` comes from the registry since 2026-12-07, `../kama-image` no longer a member), and kyoten's
+         example clones, `examples/games/fps` and `vr`, whose hello cube kyoten's gate draws. Clone any member that is missing. A `kama.lock` that `pkg install` rewrote is set aside once it is
          seen to be origin's own. kama-registry's session works in the package trees on this machine too: a commit or an
          edit there that is not on its origin is its own, left alone;
        - run both gates on the pin, the package's with its real-output leg, which writes silence to the default output
-         (decision 61), and its browser leg, which runs the web device's cases headless in the pinned Firefox and Chrome
-         for Testing;
-       - read kama's log on origin's `dev` since `3204a93d` (the pin, `07679969`, is 0.9.1073).
+         (decision 61), and its browser leg, which runs the web device's cases and its gesture's headless in the pinned
+         Firefox and Chrome for Testing. A failed browser run keeps its evidence in `tests/out/evidence/`, and a Firefox
+         run that lost its first stream is named so (RESEARCH.md § 18.3): run the gate again;
+       - read kama's log on origin's `dev` since `1df29114` (the pin, `07679969`, is 0.9.1073).
+
+       **Readied at the owner's word at the end of the session of 2026-12-07** ("get things ready for the next
+       session"): every repository even with its origin and clean, after fast-forwarding the Windows box's pushes
+       (`../kama-graphics`, `../kama-jolt`, `../kama-imagediff`, and the fps and vr clones). kama's own clone holds its
+       session's 7 local commits, left alone, and no browser was left running. The range through `1df29114` was read:
+       - 0.9.1083 to 0.9.1088: derived facts no `--define` may set, a flag gated on the C compiler's family (KR-483),
+         `kama query --impl` and its schema 2 (KR-482), pointer-width and byte-order gates, and a flag that implies others;
+       - KR-384, KR-385 and KR-463 claimed by the Windows box.
+
+       None touches the runner's glue (KAUD-16), `@noheap` (KAUD-2) or KR-327 (KAUD-5), so the pin stays. KAUD-16 is the
+       owner's to relay to kama. **The next session goes on with step 2.4, the page route (below).** The worker
+       placement's gesture cases wait for KAUD-16, and AUD-41 (a page whose first stream Firefox lost) waits its turn.
 
        **At the session of 2026-12-07, every repository was even with its origin and clean, kama's `dev` was still at
        `3204a93d`, and both gates were green on the pin:**

@@ -1209,7 +1209,7 @@ This repository's documents, each to one purpose:
          (decision 61), and its browser leg, which runs the web device's cases and its gesture's headless in the pinned
          Firefox and Chrome for Testing. A failed browser run keeps its evidence in `tests/out/evidence/`, and a Firefox
          run that lost its first stream is named so (RESEARCH.md § 18.3): run the gate again;
-       - read kama's log on origin's `dev` since `a664c29b` (the pin, `30480394`, is 0.9.1085);
+       - read kama's log on origin's `dev` since `7adb6bdb` (the pin, `a664c29b`, is 0.9.1103);
        - kyoten records the sibling repositories' commits its gate builds in its `.siblings`
          (`tools/siblings.sh check`); fast-forward each clean checkout to its origin.
 

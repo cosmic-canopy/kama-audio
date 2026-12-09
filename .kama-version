@@ -6,5 +6,7 @@
 #   KAMA=../kyoten/.kama-pin/kama.exe tools/test.sh
 #
 # 2026-12-08: first pin, 0.9.1085 (30480394), kyoten's, on which the gate was green in kyoten's sixty-sixth session.
-KAMA_VERSION=0.9.1085
-KAMA_BUILD=g30480394
+# 2026-12-09: 0.9.1103 (a664c29b), kyoten's since its 035772a, built on the Mac from a clean clone; it carries KR-484,
+# which fixes KAUD-16.
+KAMA_VERSION=0.9.1103
+KAMA_BUILD=ga664c29b

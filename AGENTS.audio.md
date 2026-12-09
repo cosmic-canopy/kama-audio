@@ -1160,9 +1160,19 @@ This repository's documents, each to one purpose:
          (decision 61), and its browser leg, which runs the web device's cases and its gesture's headless in the pinned
          Firefox and Chrome for Testing. A failed browser run keeps its evidence in `tests/out/evidence/`, and a Firefox
          run that lost its first stream is named so (RESEARCH.md § 18.3): run the gate again;
-       - read kama's log on origin's `dev` since `25b5daac` (the pin, `30480394`, is 0.9.1085);
+       - read kama's log on origin's `dev` since `30eaefdf` (the pin, `30480394`, is 0.9.1085);
        - kyoten records the sibling repositories' commits its gate builds in its `.siblings`
          (`tools/siblings.sh check`); fast-forward each clean checkout to its origin.
+
+       **Readied at the owner's word at the end of the session of 2026-12-08** (asked to continue into step 2.4's second
+       part or ready the next session: "what do you recommend? do you have the context to continue now?", and told the
+       second part is best begun fresh from its layout): every repository even with its origin and clean, kyoten's
+       `.siblings` moved to fps's 7.0.4 record (kyoten `50550a3`), the seam's worktree removed, and no browser left
+       running. The range through `30eaefdf` was read: KR-463's Xbox target, its `WIN32` family flag and a package's
+       platform hooks, `IoErrorKind::Unsupported`, KR-485 filed (kama's CI on Windows), and `check-em-settings` reading
+       emsdk 7.0.4's settings. None closes KAUD-2, KAUD-5, KAUD-16 or KAUD-17. **Since 2026-12-08 every machine pushes
+       after each commit** (kyoten's FIRST-SLICE, three machines). **The next session goes on with step 2.4's second
+       part, from its layout below,** test-first; the stack-sizing case's failure beside kyoten's gate stays open.
 
        **At the session of 2026-12-08** (the owner: "lets start the next session"):
        - **kama's range through `25b5daac` was read** (0.9.1089 to 0.9.1091: zig's `-mcpu=baseline` on Linux, KR-466;

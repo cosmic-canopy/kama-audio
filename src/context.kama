@@ -130,7 +130,7 @@ type resource OfflineAudioContext implements BaseAudioContext {
                       backlogCapacity: options.backlogCapacity, connectionCapacity: options.connectionCapacity,
                       channels: options.numberOfChannels, channelCapacity: options.channelCapacity,
                       eventCapacity: options.eventCapacity, bufferCapacity: options.bufferCapacity,
-                      sampleRate: options.sampleRate);
+                      sampleRate: options.sampleRate, port: Optional::None);
         Shared<ContextState, AudioMemory> s = match (give state) {
             case Ok(value: st): give st;
             case Err(error: e): { return Result::Err(error: e); }

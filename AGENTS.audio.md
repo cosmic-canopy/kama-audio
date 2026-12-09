@@ -28,7 +28,7 @@ It is the audio half of kyoten's rule that each engine module is built on a gene
 command protocol's timing (32 and 33), its slots (34 and 35), the program's memory (36), the offline render (37),
 where a node's samples live (38), the first source (39), `AudioParam`'s timeline (40 to 43), a buffer's samples
 (44 and 45), the buffer player's reader and the loop seam's test (46 and 47), how a buffer is written (48), the loop's
-edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53), its rate (54), how its snapshot crosses (55), how it holds its device (56), how its state is learned (57), its output timestamp's form (58), how a device's timestamp and underruns are learned (59), where a native device learns them (60), the gate's real output (61), AUD-30's two parts (62), what the web's page publishes (63), the gate's browser leg (64), how an unstamped callback is placed (65), a web close and the worklet's stack (66), `latencyHint`'s place (67), the worklet's stack's size (68), its stack in a pthreads build (69), which devices the unlock resumes (70), and the page route's link (71), way back (72), buffers (73), instance (74) and gate leg (75),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
+edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53), its rate (54), how its snapshot crosses (55), how it holds its device (56), how its state is learned (57), its output timestamp's form (58), how a device's timestamp and underruns are learned (59), where a native device learns them (60), the gate's real output (61), AUD-30's two parts (62), what the web's page publishes (63), the gate's browser leg (64), how an unstamped callback is placed (65), a web close and the worklet's stack (66), `latencyHint`'s place (67), the worklet's stack's size (68), its stack in a pthreads build (69), which devices the unlock resumes (70), and the page route's link (71), way back (72), buffers (73), instance (74), gate leg (75) and a copy refused (76),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
 This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
@@ -444,6 +444,31 @@ This repository's documents, each to one purpose:
     - **found on the way:** the Firefox stall of step 2.2 is Firefox losing a page's first audio stream (RESEARCH.md
       § 18.3). The leg now keeps a failed run's evidence (`tools/stall-watch.sh`), and names that fault
       (`tools/firefox-stall.sh`) while staying red. AUD-41 measures a player's recovery.
+
+  - on 2026-12-08, **step 2.4's first part, the seam** (decision 71): `audio::graph::Link`, the context's link to its
+    audio side, an enum held by value in the state, its end in place; no change of behaviour.
+  - on 2026-12-08, the second session that day, **step 2.4's second part, the page route by message** (decisions 71 to
+    73 and 76; SPEC.md § The page route by message), natively and under node through `ManualDevice`'s in-process port:
+    - `audio::PagePort` and `PageSegment`, the page's half of a device's port, a user pointer and two functions;
+      `AudioDevice.pagePort()`, none on every device but `ManualDevice` made `byMessage`;
+    - the by-message end, `audio::graph::Posted`: an outbox ring standing for the far side's, so a flush's room is the
+      capacity less what is in flight; one message a flush, an install's address crossing as null and its samples
+      appended; every post read at the top of the update's settling; `audio::rt::Ring.stagedAt(k:)`;
+    - the far side, `audio::graph::Far`, an ordinary `AudioSide` from the open's options in memory of its own: arrivals
+      copied in and a block drawn an install, the copy paced at `AudioContextOptions.copyBudget` (1 MiB) a quantum, a
+      flush landing whole and in order, the post after every quantum of what it drained, its reports, the header and
+      the rows that changed, a block given back by the quantum that applied its forgetting, and a copy it has no room
+      for refused at its landing (decision 76, asked; the per-buffer report is AUD-42);
+    - the messages' bytes (`src/graph/wire.kama`); the route chosen at the make, a page route at another rate than the
+      context's `NotSupported`; `ManualDevice`'s page route, `renderFar(frames:)`, `farQuanta()` and `farRows()`;
+    - 17 `by message` cases (`tests/src/bymessage_tests.kama`), five of them the realtime cases run by message, each
+      checking its route, and the `loop-exact` golden's graph played by message as offline, bit for bit; each seen red
+      against a stub that left every context in place, but three written after the first build;
+    - proved by mutation (SPEC.md § Proved by mutation): 44 of the 44 that can be reached, after two cases were
+      sharpened; two more are unreachable, the offline context's reads;
+    - **found on the way:** a slot holding no node staged its parameters' state, memory nothing had written for a slot
+      never used. In place a row with no node says nothing, so nobody saw it; by message the far side posted those rows
+      as changed, on wasm, and natively on the tests' poisoned memory. Such a slot now stages the empty row.
 
   441 cases natively and 431 on wasm, debug and release, 3 goldens matched on each leg, the real-output leg run debug
   and release, the 13 web device cases in Firefox 160 and Chrome for Testing 157, debug and release, each with `main`
@@ -1164,6 +1189,14 @@ This repository's documents, each to one purpose:
        - kyoten records the sibling repositories' commits its gate builds in its `.siblings`
          (`tools/siblings.sh check`); fast-forward each clean checkout to its origin.
 
+       **At the second session of 2026-12-08** (the owner: "lets start the next session"): every repository even with
+       its origin and with kyoten's `.siblings`, kama's `dev` still at `30eaefdf` (nothing to read), the pin 0.9.1085, and
+       no browser left running. kyoten's gate was green at `c96ce2f` in 59 minutes beside this session's builds (the
+       engine's 1,197 cases on every leg, the tool's 646, Jolt's 31, fps and the hello cube natively and in both
+       browsers). Then step 2.4's second part was built (§ Built above), and decision 76 asked on the way. **The next
+       session goes on with step 2.4's third part, the web** (below), test-first, and AUD-42's report when the owner
+       takes its shape.
+
        **Readied at the owner's word at the end of the session of 2026-12-08** (asked to continue into step 2.4's second
        part or ready the next session: "what do you recommend? do you have the context to continue now?", and told the
        second part is best begun fresh from its layout): every repository even with its origin and clean, kyoten's
@@ -1409,18 +1442,31 @@ This repository's documents, each to one purpose:
           measurements and § 18.5's peers. In order, each test-first, each proved by mutation:
           1. **the seam** (decision 71): the context's link to its audio side as a contract, today's `AudioSide` its
              in-place end, with no change of behaviour: the gate's 441 and 431 cases hold it;
-          2. **the by-message end and the far side's driver,** natively and under node through a fake port, a far
-             `AudioSide` in memory of its own: a flush as one byte buffer, its room the capacity less what was sent and
-             not drained; the far side's post after every quantum, its events, header and changed rows, in buffers handed
-             back (decision 72); an install's samples in the flush, copied at most 1 MiB a quantum, the flush whole once
-             they have landed, a refused copy reported (decision 73); the same samples as in place, the `loop-exact`
-             golden's graph among them;
+          2. ~~**the by-message end and the far side's driver**~~: built on 2026-12-08, the second session that day (§ Built
+             above, SPEC.md § The page route by message), natively and under node through `ManualDevice`'s in-process
+             port, the `loop-exact` golden's graph played by message as offline, bit for bit. Where it departs from the
+             layout below:
+             - **the device's port is a value,** a user pointer and functions as `AudioMemory` is, not a boxed contract,
+               so `pagePort()` draws nothing; the far side's port, `FarPort`, likewise;
+             - **the outbox is a ring standing for the far side's,** a command popped only once a post says it was
+               drained, so the backlog stages into it as in place and its room is exact; `Ring.stagedAt(k:)` reads what
+               was staged, to post it;
+             - **an install's address crosses as null,** meaningless on the far side, so a far side that failed to point
+               it at its block faults rather than reads the page's memory in a fake's one process;
+             - **`ManualDevice`'s far side runs by `renderFar(frames:)`,** not `render`: the far side's thread draws and
+               frees its blocks (decision 73), so its driver is not `@noheap`, and `render` keeps the guarantee the
+               threaded realtime case proves;
+             - **a flush sees what was drained as of the last update:** posts are read at the top of the settling, after
+               the device, as laid out, so the output timestamp never runs ahead of `currentTime`;
+             - **the buffers handed back are the page's JS's** (decision 72): the fake makes no pool of them, so part 3's
+               cases count them;
+             - **a refused copy is refused at its landing and counted** (decision 76), the per-buffer report AUD-42;
           3. **the web** (decisions 74 and 75): `WebAudioDevice` choosing its end by the build; the page JS's node and
              port, its worklet module's URL an option; the package's `@linkName` entry points and its `EXPORTED_FUNCTIONS`,
              `_main` named (KAUD-17); the processor's source appended to the instance at load; the template; and the
              gate's page-route run under `kama run`, the tests' worklet build packed as an asset of their page build.
 
-          **Laid out on 2026-12-08** (read, not built, but the seam):
+          **Laid out on 2026-12-08** (as read before part 2 was built; its departures are above):
           - **The seam is built** (part 1, 2026-12-08): `audio::graph::Link` (`src/graph/link.kama`), an enum held by
             value in `ContextState`, its one end so far `InPlace(AudioSide)`, carrying the crossing's eight calls
             (`stageFrom`, `room`, `stage`, `publish`, `nextEvent`, `takeSnapshot`, `snapshot`, `rowAt`); every read of the
@@ -3261,6 +3307,18 @@ Those questions stay in kyoten's `audio.md`.
       and the tests the packed copy. The leg's runs, flags, bound and guards are decision 64's.
     - **Why:** one runner for every browser case. Rejected: a server and launcher of the gate's own, the driver pattern
       retired for `@kama/gpu`. It goes when kama serves a second file (KAUD-5's ask).
+76. **Decided on 2026-12-08: on the page route, a buffer whose block the far side has no room for is refused at its
+    landing, as a floor, and a report of it per buffer follows** (AUD-29 step 2.4, AUD-42; decisions 6, 34 and 73).
+    - **The problem.** The far side draws a block for each install's samples as its flush arrives (decision 73), from
+      the worklet instance's own memory, which can be out of room.
+    - **The floor, built:** the install is refused at its landing, as the engine refuses any command it cannot apply
+      (decision 34), and counted with the snapshot's refusals on the way back. Each later command naming that buffer is
+      refused there too, so its sources play silence. Nothing else is held back, and nothing is left drawn.
+    - **The owner,** asked "Is option 1 the production answer?", was told not alone: a program cannot see the refusal,
+      whose count only a test reads, while engines such as FMOD and Wwise report a load that failed to the program, per
+      sound or bank. They took "Floor now, report next (Rec.)": AUD-42 names the buffer on the way back and gives the
+      program a read, its shape decided once those engines' error surfaces and Web Audio's are read at their source.
+    - **Rejected:** the device lost, the context reading `Closed`, which stops every sound for one buffer.
 
 ## Where the truth is
 

@@ -110,6 +110,9 @@ type resource AudioSide {
         }
     }
 
+    // The context's channels: the destination's, the channels of its block.
+    public const fn int32 channelsOut() { return this.engine.channels(); }
+
     // The destination's block of the last quantum, `channels()` channels of QUANTUM frames: what the converter is fed.
     @noheap public unsafe fn UnsafeConstPtr<float32> outputBlock() { return this.engine.outputBlock(); }
 

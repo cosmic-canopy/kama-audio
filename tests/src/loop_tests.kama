@@ -13,7 +13,8 @@ import { Tally, golden, bufferOf, bufferSourceIn, readyOf, takes, timeOf, audio:
          audio::AudioBufferSourceOptions, audio::AudioDestinationNode, audio::AudioParam, audio::GainNode,
          audio::RenderRequest, std::collections::FixedArray, std::collections::View };
 
-export { loopTests };
+export { loopTests, samplesOf, holding, loopOf, framesOf, wholeLoop, LOOP_FRAMES, START, RENDER_FRAMES, RAMP_FRAMES,
+         RAMP_FROM };
 
 comptime int64 LOOP_FRAMES = 96000;        // 2 s at 48 kHz
 comptime int64 START = 37;                 // the source's first frame: 2 s is 750 quanta, so a start at 0 puts every seam on a quantum's edge

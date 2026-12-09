@@ -1,0 +1,501 @@
+// audio::graph::Far, the far side of the page route (decisions 71 to 73; AUD-29 step 2.4's second part): an ordinary
+// audio side, drawn from memory of its own, driven by messages, as the worklet's instance runs it on a page that cannot
+// be isolated; and audio::graph::FarPort, its half of the port.
+//
+// - **It is made from the open's options,** as the context drew its own audio side, so the two agree on every capacity.
+// - **A flush arrives whole and lands whole.** Its commands are copied in on arrival, being small, and a block is drawn
+//   for each install's samples, which stay in the message until copied. Each quantum it first copies at most its budget
+//   of samples, oldest first, then lands every flush whose copies are done, in order, an install pointed at its block:
+//   so a large buffer delays its own flush and those behind it, never a quantum (decision 73).
+// - **Then the quantum, then the post** (decision 72): what it has drained, the quantum's reports, the snapshot's header
+//   and each row that changed since its last post. "Drained" counts every command it took off a flush, applied or
+//   refused, so the page's room comes back for each.
+// - **A block is given back once the quantum that applied its buffer's forgetting has run;** a buffer whose block could
+//   not be drawn is refused at its landing, and counted in the header's refusals with the engine's, so each later
+//   command naming it is refused there as a command naming a buffer the engine does not hold is.
+// - **Nothing an honest page sends is refused for room:** the page's room keeps what is in flight within the ring's
+//   capacity, the far side's arrivals and its ring together. What would overflow is refused and counted, never a trap.
+// - **Its port's three functions:** copy floats of an arrived message's samples into a block, let a landed message go,
+//   and post bytes back to the page.
+
+import { audio::AudioMemory, audio::AudioError, audio::rt::Ring, audio::rt::TripleBuffer, audio::rt::CapacityError,
+         audio::rt::slotOf, audio::store::Slots, std::collections::FixedArray, std::memory::AllocError,
+         std::memory::replace, AudioSide, Command, Engine, Event, Snapshot, SnapshotRow, engineFrom, QUANTUM,
+         FIRST_GENERATION_ID, FarOptions, FLUSH, POST_HEAD, putAt, getAt, flushBytes, postBytes };
+
+export { Far, FarPort, FarCopyFn, FarReleaseFn, FarPostFn };
+
+// Copies `floats` floats of message `message`'s samples, from float `at` of them, into `into`.
+fnptr void FarCopyFn(UnsafePtr user, int64 message, int64 at, UnsafePtr<float32> into, int64 floats);
+// Message `message` has landed: its samples are copied, and the port may let it go.
+fnptr void FarReleaseFn(UnsafePtr user, int64 message);
+// Posts `count` bytes at `bytes` back to the page.
+fnptr void FarPostFn(UnsafePtr user, UnsafeConstPtr<uint8> bytes, isize count);
+
+type value FarPort {
+    UnsafePtr user;
+    FarCopyFn onCopy;
+    FarReleaseFn onRelease;
+    FarPostFn onPost;
+
+    public unsafe ctor make(UnsafePtr user, FarCopyFn copyFn, FarReleaseFn release, FarPostFn post) {
+        this.user = user;
+        this.onCopy = copyFn;
+        this.onRelease = release;
+        this.onPost = post;
+    }
+
+    public unsafe fn void copyInto(int64 message, int64 at, UnsafePtr<float32> into, int64 floats) {
+        this.onCopy(user: this.user, message: message, at: at, into: into, floats: floats);
+    }
+
+    public unsafe fn void release(int64 message) { this.onRelease(user: this.user, message: message); }
+
+    public unsafe fn void post(UnsafeConstPtr<uint8> bytes, isize count) { this.onPost(user: this.user, bytes: bytes, count: count); }
+}
+
+// A flush arrived and not landed: its message, its commands taken, and its installs among them.
+type value Arrived {
+    public int64 message = 0;
+    public int64 commands = 0;
+    public int64 installs = 0;
+
+    public ctor make(int64 message, int64 commands, int64 installs) {
+        this.message = message;
+        this.commands = commands;
+        this.installs = installs;
+    }
+}
+
+// An install's samples on their way in: from float `at` of its message's samples, `floats` of them, `copied` so far,
+// into a block when one was drawn.
+type value Copying {
+    public int64 message = 0;
+    public int64 at = 0;
+    public int64 floats = 0;
+    public int64 copied = 0;
+    public bool held = false;
+
+    public ctor make(int64 message, int64 at, int64 floats, bool held) {
+        this.message = message;
+        this.at = at;
+        this.floats = floats;
+        this.copied = 0;
+        this.held = held;
+    }
+
+    public const fn bool done() { return !this.held || this.copied >= this.floats; }
+}
+
+type resource Far {
+    AudioSide side;
+    AudioMemory memory;
+    int64 nodes = 1;         // the snapshot's rows
+    int64 capacity = 1;      // the ring's: the most commands in flight
+    int64 bufferSlots = 1;
+    int64 budget = 1;        // the floats copied a quantum
+    Slots<int64, AudioMemory> arrival;    // a flush's bytes, as its port copies one in
+    Slots<Command, AudioMemory> pending;  // the commands arrived and not landed, in order
+    int64 pendingFront = 0;
+    int64 pendingBack = 0;
+    Slots<Arrived, AudioMemory> flushes;  // the flushes arrived and not landed, in order
+    int64 flushFront = 0;
+    int64 flushBack = 0;
+    Slots<Copying, AudioMemory> copies;   // the installs arrived and not landed, in order
+    int64 copyFront = 0;
+    int64 copyBack = 0;
+    FixedArray<Optional<Slots<float32, AudioMemory>>, AudioMemory> copying;   // each one's block, by its place
+    FixedArray<Optional<Slots<float32, AudioMemory>>, AudioMemory> live;      // a landed buffer's block, by its slot
+    Slots<int64, AudioMemory> liveIds;    // the buffer each slot's block is, or 0
+    FixedArray<Optional<Slots<float32, AudioMemory>>, AudioMemory> retiring;  // blocks forgotten this quantum
+    int64 retired = 0;
+    Slots<SnapshotRow, AudioMemory> posted;   // the rows as the last post left them
+    Slots<int64, AudioMemory> outgoing;       // a post's bytes
+    int64 drained = 0;
+    int64 refusedHere = 0;
+    int64 quanta = 0;
+    int64 served = 128;
+    int64 lastRows = 0;
+
+    private ctor adopt(AudioSide side, AudioMemory memory, FarOptions options, Slots<int64, AudioMemory> arrival,
+                       Slots<Command, AudioMemory> pending, Slots<Arrived, AudioMemory> flushes,
+                       Slots<Copying, AudioMemory> copies,
+                       FixedArray<Optional<Slots<float32, AudioMemory>>, AudioMemory> copying,
+                       FixedArray<Optional<Slots<float32, AudioMemory>>, AudioMemory> live,
+                       Slots<int64, AudioMemory> liveIds,
+                       FixedArray<Optional<Slots<float32, AudioMemory>>, AudioMemory> retiring,
+                       Slots<SnapshotRow, AudioMemory> posted, Slots<int64, AudioMemory> outgoing) {
+        this.side = give side;
+        this.memory = memory;
+        this.nodes = options.nodeCapacity;
+        this.capacity = options.ringCapacity;
+        this.bufferSlots = options.bufferCapacity;
+        this.budget = options.copyBudget / 4;
+        this.arrival = give arrival;
+        this.pending = give pending;
+        this.flushes = give flushes;
+        this.copies = give copies;
+        this.copying = give copying;
+        this.live = give live;
+        this.liveIds = give liveIds;
+        this.retiring = give retiring;
+        this.posted = give posted;
+        this.outgoing = give outgoing;
+        this.drained = 0;
+        this.refusedHere = 0;
+        this.quanta = 0;
+        this.served = QUANTUM;
+        this.lastRows = 0;
+        int64 slot = 0;
+        while (slot < this.nodes) {
+            this.posted[slot] = SnapshotRow.make(id: 0, first: 0, second: 0);
+            slot = slot + 1;
+        }
+        slot = 0;
+        while (slot < this.bufferSlots) {
+            this.liveIds[slot] = 0;
+            slot = slot + 1;
+        }
+    }
+
+    // The far side `options` describe, drawn from `memory`: `NotSupported` for options no context makes, and
+    // `OutOfMemory` when the memory has no room, with nothing left drawn.
+    public ctor Result<Far, AudioError> make(FarOptions options, AudioMemory memory) {
+        if (options.nodeCapacity < 1 || options.nodeCapacity >= FIRST_GENERATION_ID || options.ringCapacity < 1
+            || options.connectionCapacity < 1 || options.eventCapacity < 1 || options.bufferCapacity < 1
+            || options.bufferCapacity > FIRST_GENERATION_ID || options.channels < 1 || options.channelCapacity < 1
+            || options.copyBudget < 4 || !(options.sampleRate > 0)) {
+            return Result::Err(error: AudioError::NotSupported);
+        }
+        isize rows = cast<isize>(options.nodeCapacity);
+        isize ring = cast<isize>(options.ringCapacity);
+        isize buffers = cast<isize>(options.bufferCapacity);
+        isize slots = rows + 1;
+        int64 destination = FIRST_GENERATION_ID + options.nodeCapacity;
+        int32 widest = options.channelCapacity > options.channels ? options.channelCapacity : options.channels;
+        Result<Engine, AudioError> made = engineFrom(memory: memory, slots: slots,
+                                                     connectionCapacity: cast<isize>(options.connectionCapacity),
+                                                     channels: options.channels, capacity: widest,
+                                                     destination: destination, events: cast<isize>(options.eventCapacity),
+                                                     buffers: buffers, sampleRate: options.sampleRate);
+        Engine engine = match (give made) {
+            case Ok(value: e): give e;
+            case Err(error: e): { return Result::Err(error: e); }
+        };
+        Result<Ring<Command, AudioMemory>, CapacityError> ringed =
+            Ring::<Command, AudioMemory>.withCapacityAndAllocator(allocator: memory, capacity: ring);
+        Ring<Command, AudioMemory> commands = match (give ringed) {
+            case Ok(value: r): give r;
+            case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
+        };
+        Result<Ring<Event, AudioMemory>, CapacityError> back =
+            Ring::<Event, AudioMemory>.withCapacityAndAllocator(allocator: memory, capacity: rows * 2 + buffers);
+        Ring<Event, AudioMemory> events = match (give back) {
+            case Ok(value: r): give r;
+            case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
+        };
+        Result<TripleBuffer<Snapshot, SnapshotRow, AudioMemory>, CapacityError> copied =
+            TripleBuffer::<Snapshot, SnapshotRow, AudioMemory>.withCapacityAndAllocator(allocator: memory, rows: rows,
+                                                                                        header: Snapshot.make(),
+                                                                                        row: SnapshotRow.make(id: 0, first: 0, second: 0));
+        TripleBuffer<Snapshot, SnapshotRow, AudioMemory> snapshots = match (give copied) {
+            case Ok(value: c): give c;
+            case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
+        };
+        AudioSide side = AudioSide.make(engine: give engine, commands: give commands, events: give events,
+                                        snapshots: give snapshots);
+        Result<Slots<int64, AudioMemory>, CapacityError> arrived =
+            Slots::<int64, AudioMemory>.take(allocator: memory, capacity: cast<isize>(flushBytes(ringCapacity: options.ringCapacity) / 8));
+        Slots<int64, AudioMemory> arrival = match (give arrived) {
+            case Ok(value: s): give s;
+            case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
+        };
+        Result<Slots<Command, AudioMemory>, CapacityError> waiting = Slots::<Command, AudioMemory>.take(allocator: memory, capacity: ring);
+        Slots<Command, AudioMemory> pending = match (give waiting) {
+            case Ok(value: s): give s;
+            case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
+        };
+        Result<Slots<Arrived, AudioMemory>, CapacityError> queued = Slots::<Arrived, AudioMemory>.take(allocator: memory, capacity: ring);
+        Slots<Arrived, AudioMemory> flushes = match (give queued) {
+            case Ok(value: s): give s;
+            case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
+        };
+        Result<Slots<Copying, AudioMemory>, CapacityError> listed = Slots::<Copying, AudioMemory>.take(allocator: memory, capacity: ring);
+        Slots<Copying, AudioMemory> copies = match (give listed) {
+            case Ok(value: s): give s;
+            case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
+        };
+        Result<FixedArray<Optional<Slots<float32, AudioMemory>>, AudioMemory>, AllocError> blocks =
+            FixedArray::<Optional<Slots<float32, AudioMemory>>, AudioMemory>.tryWithAllocator(allocator: memory, size: ring);
+        FixedArray<Optional<Slots<float32, AudioMemory>>, AudioMemory> copying = match (give blocks) {
+            case Ok(value: b): give b;
+            case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
+        };
+        Result<FixedArray<Optional<Slots<float32, AudioMemory>>, AudioMemory>, AllocError> held =
+            FixedArray::<Optional<Slots<float32, AudioMemory>>, AudioMemory>.tryWithAllocator(allocator: memory, size: buffers);
+        FixedArray<Optional<Slots<float32, AudioMemory>>, AudioMemory> live = match (give held) {
+            case Ok(value: b): give b;
+            case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
+        };
+        Result<Slots<int64, AudioMemory>, CapacityError> named = Slots::<int64, AudioMemory>.take(allocator: memory, capacity: buffers);
+        Slots<int64, AudioMemory> liveIds = match (give named) {
+            case Ok(value: s): give s;
+            case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
+        };
+        Result<FixedArray<Optional<Slots<float32, AudioMemory>>, AudioMemory>, AllocError> going =
+            FixedArray::<Optional<Slots<float32, AudioMemory>>, AudioMemory>.tryWithAllocator(allocator: memory, size: buffers);
+        FixedArray<Optional<Slots<float32, AudioMemory>>, AudioMemory> retiring = match (give going) {
+            case Ok(value: b): give b;
+            case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
+        };
+        Result<Slots<SnapshotRow, AudioMemory>, CapacityError> last = Slots::<SnapshotRow, AudioMemory>.take(allocator: memory, capacity: rows);
+        Slots<SnapshotRow, AudioMemory> posted = match (give last) {
+            case Ok(value: s): give s;
+            case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
+        };
+        int64 reports = options.nodeCapacity * 2 + options.bufferCapacity;
+        Result<Slots<int64, AudioMemory>, CapacityError> out =
+            Slots::<int64, AudioMemory>.take(allocator: memory,
+                                             capacity: cast<isize>(postBytes(nodeCapacity: options.nodeCapacity, reportCapacity: reports) / 8));
+        Slots<int64, AudioMemory> outgoing = match (give out) {
+            case Ok(value: s): give s;
+            case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
+        };
+        return Result::Ok(value: Far.adopt(side: give side, memory: memory, options: options, arrival: give arrival,
+                                           pending: give pending, flushes: give flushes, copies: give copies,
+                                           copying: give copying, live: give live, liveIds: give liveIds,
+                                           retiring: give retiring, posted: give posted, outgoing: give outgoing));
+    }
+
+    // Where its port copies a flush's bytes, and how many it has room for, before `arrive`.
+    public unsafe fn UnsafePtr<uint8> arrivalAt() { return cast<UnsafePtr<uint8>>(this.arrival.firstMut()); }
+
+    public const fn int64 arrivalBytes() { return this.arrival.count() * 8; }
+
+    // Takes the flush whose `bytes` bytes its port copied to `arrivalAt()`, message `message`: its commands copied in and
+    // a block drawn for each install's samples. False when it took nothing, and then its port lets the message go.
+    public unsafe fn bool arrive(int64 message, int64 bytes) {
+        UnsafeConstPtr<uint8> b = cast<UnsafeConstPtr<uint8>>(this.arrival.first());
+        if (bytes < 16 || bytes > this.arrivalBytes() || getAt::<int64>(bytes: b, at: 0) != FLUSH) { return false; }
+        int64 size = cast<int64>(sizeof(Command));
+        int64 count = getAt::<int64>(bytes: b, at: 8);
+        if (count < 0 || count > (bytes - 16) / size) { return false; }
+        int64 taken = 0;
+        int64 installs = 0;
+        int64 at = 0;   // where the next install's samples start, among the message's
+        int64 k = 0;
+        while (k < count) {
+            Command c = getAt::<Command>(bytes: b, at: 16 + k * size);
+            int64 floats = match (c) {
+                case Install(buffer: id, samples: p, frames: f, channels: n, rate: r): f > 0 && n > 0 ? f * cast<int64>(n) : 0;
+                case _: -1;
+            };
+            bool install = floats >= 0;
+            bool room = this.pendingBack - this.pendingFront < this.capacity && this.flushBack - this.flushFront < this.capacity;
+            if (!room) {
+                this.refusedHere = this.refusedHere + 1;
+                this.drained = this.drained + 1;
+            } else {
+                this.pending[this.pendingBack] = c;
+                this.pendingBack = this.pendingBack + 1;
+                taken = taken + 1;
+                if (install) {
+                    Optional<Slots<float32, AudioMemory>> block = Optional::None;
+                    if (floats > 0) {
+                        Result<Slots<float32, AudioMemory>, CapacityError> drawn =
+                            Slots::<float32, AudioMemory>.take(allocator: this.memory, capacity: cast<isize>(floats));
+                        block = match (give drawn) {
+                            case Ok(value: s): Optional::Some(value: give s);
+                            case Err(error: e): Optional::None;
+                        };
+                    }
+                    this.copies[this.copyBack] = Copying.make(message: message, at: at, floats: floats, held: block.isSome());
+                    this.copying[cast<isize>(this.copyBack % this.capacity)] = give block;
+                    this.copyBack = this.copyBack + 1;
+                    installs = installs + 1;
+                }
+            }
+            if (install) { at = at + floats; }
+            k = k + 1;
+        }
+        if (taken == 0) { return false; }
+        this.flushes[this.flushBack] = Arrived.make(message: message, commands: taken, installs: installs);
+        this.flushBack = this.flushBack + 1;
+        return true;
+    }
+
+    // A callback at the context's rate, as `AudioSide.fill` writes it, each quantum it needs run as `step` runs it. Not
+    // `@noheap`: the far side's one thread is the worklet's, which also takes its messages and draws their blocks
+    // (decision 73), and its port's calls are the page JS's; the quantum inside it, the engine's, is `@noheap` still.
+    public unsafe fn void fill(UnsafePtr<float32> output, int32 channels, int64 frameStride, int64 channelStride,
+                                       int64 frames, FarPort port) {
+        int32 have = this.side.channelsOut();
+        int64 done = 0;
+        while (done < frames) {
+            if (this.served >= QUANTUM) {
+                this.step(port: port);
+                this.served = 0;
+            }
+            int64 n = QUANTUM - this.served < frames - done ? QUANTUM - this.served : frames - done;
+            UnsafeConstPtr<float32> block = this.side.outputBlock();
+            int32 c = 0;
+            while (c < channels) {
+                int64 f = 0;
+                while (f < n) {
+                    float32 v = 0;
+                    if (c < have) { v = block[cast<isize>(cast<int64>(c) * QUANTUM + this.served + f)]; }
+                    output[cast<isize>((done + f) * frameStride + cast<int64>(c) * channelStride)] = v;
+                    f = f + 1;
+                }
+                c = c + 1;
+            }
+            this.served = this.served + n;
+            done = done + n;
+        }
+    }
+
+    // One quantum: the copies at most the budget, the landings, the quantum, the blocks it let go given back, the post.
+    unsafe fn void step(FarPort port) {
+        int64 left = this.budget;
+        int64 k = this.copyFront;
+        while (left > 0 && k < this.copyBack) {
+            Copying c = this.copies[k];
+            if (!c.done()) {
+                int64 n = c.floats - c.copied < left ? c.floats - c.copied : left;
+                UnsafePtr<float32> into = match (this.copying[cast<isize>(k % this.capacity)]) {
+                    case Some(value: s): s.firstMut();
+                    case None: null;
+                };
+                port.copyInto(message: c.message, at: c.at + c.copied, into: addr(of: into[cast<isize>(c.copied)]), floats: n);
+                c.copied = c.copied + n;
+                this.copies[k] = c;
+                left = left - n;
+            }
+            k = k + 1;
+        }
+        bool more = true;
+        while (more && this.flushFront < this.flushBack) {
+            Arrived f = this.flushes[this.flushFront];
+            int64 j = 0;
+            while (more && j < f.installs) {
+                Copying c = this.copies[this.copyFront + j];
+                more = c.done();
+                j = j + 1;
+            }
+            if (more) {
+                int64 n = 0;
+                while (n < f.commands) {
+                    Command c = this.pending[this.pendingFront];
+                    this.pendingFront = this.pendingFront + 1;
+                    this.land(command: c);
+                    n = n + 1;
+                }
+                port.release(message: f.message);
+                this.flushFront = this.flushFront + 1;
+            }
+        }
+        this.side.publish();
+        isize applied = this.side.quantum();
+        this.drained = this.drained + cast<int64>(applied);
+        this.quanta = this.quanta + 1;
+        while (this.retired > 0) {
+            this.retired = this.retired - 1;
+            Optional<Slots<float32, AudioMemory>> none = Optional::None;
+            this.retiring[cast<isize>(this.retired)] = give none;
+        }
+        this.post(port: port);
+    }
+
+    // Lands one command into the audio side's ring: an install pointed at its block, a forgetting retiring its block.
+    unsafe fn void land(Command command) {
+        Command staged = command;
+        bool refused = false;
+        match (command) {
+            case Install(buffer: id, samples: p, frames: f, channels: n, rate: r): {
+                isize place = cast<isize>(this.copyFront % this.capacity);
+                Optional<Slots<float32, AudioMemory>> none = Optional::None;
+                Optional<Slots<float32, AudioMemory>> block = replace(place: this.copying[place], with: give none);
+                this.copyFront = this.copyFront + 1;
+                int64 slot = slotOf(id: id);
+                bool free = slot >= 0 && slot < this.bufferSlots && this.liveIds[slot] == 0;
+                if (!block.isSome() || !free) {
+                    refused = true;
+                    Optional<Slots<float32, AudioMemory>> dropped = give block;
+                } else {
+                    UnsafeConstPtr<float32> first = match (block) { case Some(value: s): s.first(); case None: null; };
+                    this.live[cast<isize>(slot)] = give block;
+                    this.liveIds[slot] = id;
+                    staged = Command::Install(buffer: id, samples: first, frames: f, channels: n, rate: r);
+                }
+            }
+            case Forget(buffer: id): {
+                int64 slot = slotOf(id: id);
+                if (slot >= 0 && slot < this.bufferSlots && this.liveIds[slot] == id && this.retired < this.bufferSlots) {
+                    Optional<Slots<float32, AudioMemory>> none = Optional::None;
+                    Optional<Slots<float32, AudioMemory>> gone = replace(place: this.live[cast<isize>(slot)], with: give none);
+                    this.liveIds[slot] = 0;
+                    this.retiring[cast<isize>(this.retired)] = give gone;
+                    this.retired = this.retired + 1;
+                }
+            }
+            case _: { }
+        };
+        if (refused || !this.side.stage(command: staged)) {
+            this.refusedHere = this.refusedHere + 1;
+            this.drained = this.drained + 1;
+        }
+    }
+
+    // The post: what it has drained, the quantum's reports, the header, and each row that changed since the last post.
+    unsafe fn void post(FarPort port) {
+        UnsafePtr<uint8> out = cast<UnsafePtr<uint8>>(this.outgoing.firstMut());
+        int64 at = POST_HEAD + cast<int64>(sizeof(Snapshot));
+        int64 events = 0;
+        bool more = true;
+        while (more) {
+            Optional<Event> e = this.side.nextEvent();
+            match (e) {
+                case Some(value: v): {
+                    putAt::<Event>(bytes: out, at: at, item: v);
+                    at = at + cast<int64>(sizeof(Event));
+                    events = events + 1;
+                }
+                case None: { more = false; }
+            };
+        }
+        bool fresh = this.side.takeSnapshot();
+        Snapshot head = this.side.snapshot();
+        head.refused = head.refused + this.refusedHere;
+        int64 rows = 0;
+        int64 slot = 0;
+        while (slot < this.nodes) {
+            Optional<SnapshotRow> now = this.side.rowAt(slot: slot);
+            match (now) {
+                case Some(value: r): {
+                    SnapshotRow was = this.posted[slot];
+                    if (r.id != was.id || bitcast<uint32>(r.first) != bitcast<uint32>(was.first)
+                        || bitcast<uint32>(r.second) != bitcast<uint32>(was.second)) {
+                        putAt::<int64>(bytes: out, at: at, item: slot);
+                        putAt::<SnapshotRow>(bytes: out, at: at + 8, item: r);
+                        at = at + 8 + cast<int64>(sizeof(SnapshotRow));
+                        this.posted[slot] = r;
+                        rows = rows + 1;
+                    }
+                }
+                case None: { }
+            };
+            slot = slot + 1;
+        }
+        putAt::<int64>(bytes: out, at: 0, item: this.drained);
+        putAt::<int64>(bytes: out, at: 8, item: events);
+        putAt::<int64>(bytes: out, at: 16, item: rows);
+        putAt::<Snapshot>(bytes: out, at: POST_HEAD, item: head);
+        this.lastRows = rows;
+        port.post(bytes: cast<UnsafeConstPtr<uint8>>(out), count: cast<isize>(at));
+    }
+
+    // The quanta it has rendered, and the rows its last post carried.
+    public const fn int64 rendered() { return this.quanta; }
+
+    public const fn int64 rowsPosted() { return this.lastRows; }
+}

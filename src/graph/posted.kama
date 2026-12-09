@@ -1,0 +1,172 @@
+// audio::graph::Posted, the by-message end of a context's link (decisions 71 to 73; AUD-29 step 2.4's second part): the
+// page's side of the crossing when the audio side is the far side's, the worklet's own instance, reached by messages.
+//
+// - **Its outbox is a ring standing for the far side's.** A command waits there from its staging until a post says the
+//   far side drained it, so the room a flush sees is the ring's capacity less what was sent and not drained, and less
+//   what is staged (decision 8): nothing that crosses is refused for room there. The backlog stages into it as into the
+//   ring in place.
+// - **`publish` posts what was staged since the last as one message,** each install's samples appended by the port
+//   (decision 73), and posts nothing when nothing was staged.
+// - **`receive` reads every post that came back, in order** (decision 72): the drained count pops the outbox; each
+//   report waits in the inbox until the update's poll reads it, which a row's freeing bounds as on the shared route
+//   (decision 9); and the header and each row that changed go into the snapshot kept here, which a take answers fresh
+//   once a post has come since the last.
+
+import { audio::AudioMemory, audio::PagePort, audio::PageSegment, audio::rt::Ring, audio::rt::Backlog,
+         audio::store::Slots, Command, Event, Snapshot, SnapshotRow, FarOptions, OPEN, FLUSH, POST_HEAD, putAt, getAt,
+         openBytes };
+
+export { Posted };
+
+type resource Posted {
+    PagePort port;
+    Ring<Command, AudioMemory> outbox;          // what was staged and sent and not yet drained
+    Slots<int64, AudioMemory> head;             // a flush's bytes, or the open's
+    Slots<PageSegment, AudioMemory> segments;   // each install of a flush: its samples
+    Slots<int64, AudioMemory> incoming;         // a post's bytes, as the port copies one in
+    Ring<Event, AudioMemory> inbox;             // the reports read, until the update's poll
+    Slots<SnapshotRow, AudioMemory> rows;       // the snapshot kept: a row a slot
+    Snapshot header;
+    int64 staged = 0;     // commands staged since the last publish
+    int64 sent = 0;       // commands posted
+    int64 drained = 0;    // of them, those the far side's last post said it drained
+    bool fresh = false;   // a post has come since the last take
+
+    public unsafe ctor make(PagePort port, Ring<Command, AudioMemory> outbox, Slots<int64, AudioMemory> head,
+                            Slots<PageSegment, AudioMemory> segments, Slots<int64, AudioMemory> incoming,
+                            Ring<Event, AudioMemory> inbox, Slots<SnapshotRow, AudioMemory> rows) {
+        this.port = port;
+        this.outbox = give outbox;
+        this.head = give head;
+        this.segments = give segments;
+        this.incoming = give incoming;
+        this.inbox = give inbox;
+        this.rows = give rows;
+        this.header = Snapshot.make();
+        this.staged = 0;
+        this.sent = 0;
+        this.drained = 0;
+        this.fresh = false;
+        int64 slot = 0;
+        int64 count = this.rows.count();
+        while (slot < count) {
+            this.rows[slot] = SnapshotRow.make(id: 0, first: 0, second: 0);
+            slot = slot + 1;
+        }
+    }
+
+    // Posts the open: `options`, what the far side draws its audio side with.
+    public unsafe fn void open(FarOptions options) {
+        UnsafePtr<uint8> bytes = cast<UnsafePtr<uint8>>(this.head.firstMut());
+        putAt::<int64>(bytes: bytes, at: 0, item: OPEN);
+        putAt::<FarOptions>(bytes: bytes, at: 8, item: options);
+        this.port.post(head: cast<UnsafeConstPtr<uint8>>(bytes), bytes: cast<isize>(openBytes()), segments: this.segments.first(),
+                       count: 0);
+    }
+
+    // ---- the crossing's calls ----
+
+    public fn isize stageFrom(ref Backlog<Command, AudioMemory> backlog) {
+        isize moved = backlog.stageInto(ring: this.outbox);
+        this.staged = this.staged + cast<int64>(moved);
+        return moved;
+    }
+
+    public fn isize room() { return this.outbox.room(); }
+
+    public fn bool stage(Command command) {
+        if (!this.outbox.stage(item: command)) { return false; }
+        this.staged = this.staged + 1;
+        return true;
+    }
+
+    public unsafe fn void publish() {
+        if (this.staged == 0) { return; }
+        UnsafePtr<uint8> bytes = cast<UnsafePtr<uint8>>(this.head.firstMut());
+        int64 size = cast<int64>(sizeof(Command));
+        int64 installs = 0;
+        int64 k = 0;
+        while (k < this.staged) {
+            // An install's address is the page's, which means nothing on the far side: it crosses as null, its samples
+            // appended by the port, and the far side points it at its own copy.
+            Command c = this.outbox.stagedAt(k: k);
+            Command crossing = c;
+            match (c) {
+                case Install(buffer: b, samples: p, frames: f, channels: n, rate: r): {
+                    this.segments[installs] = PageSegment.make(samples: p, floats: f * cast<int64>(n));
+                    installs = installs + 1;
+                    crossing = Command::Install(buffer: b, samples: null, frames: f, channels: n, rate: r);
+                }
+                case _: { }
+            };
+            putAt::<Command>(bytes: bytes, at: 16 + k * size, item: crossing);
+            k = k + 1;
+        }
+        putAt::<int64>(bytes: bytes, at: 0, item: FLUSH);
+        putAt::<int64>(bytes: bytes, at: 8, item: this.staged);
+        this.outbox.publish();
+        this.port.post(head: cast<UnsafeConstPtr<uint8>>(bytes), bytes: cast<isize>(16 + this.staged * size),
+                       segments: this.segments.first(), count: cast<isize>(installs));
+        this.sent = this.sent + this.staged;
+        this.staged = 0;
+    }
+
+    // Reads every post that came back, in order.
+    public unsafe fn void receive() {
+        UnsafePtr<uint8> into = cast<UnsafePtr<uint8>>(this.incoming.firstMut());
+        isize capacity = cast<isize>(this.incoming.count() * 8);
+        bool more = true;
+        while (more) {
+            isize got = this.port.receive(into: into, capacity: capacity);
+            if (got <= 0) {
+                more = false;
+            } else {
+                this.apply(bytes: cast<UnsafeConstPtr<uint8>>(into));
+            }
+        }
+    }
+
+    unsafe fn void apply(UnsafeConstPtr<uint8> bytes) {
+        int64 drainedNow = getAt::<int64>(bytes: bytes, at: 0);
+        int64 events = getAt::<int64>(bytes: bytes, at: 8);
+        int64 changed = getAt::<int64>(bytes: bytes, at: 16);
+        this.header = getAt::<Snapshot>(bytes: bytes, at: POST_HEAD);
+        int64 at = POST_HEAD + cast<int64>(sizeof(Snapshot));
+        int64 i = 0;
+        while (i < events) {
+            bool kept = this.inbox.push(item: getAt::<Event>(bytes: bytes, at: at));
+            at = at + cast<int64>(sizeof(Event));
+            i = i + 1;
+        }
+        i = 0;
+        int64 count = this.rows.count();
+        while (i < changed) {
+            int64 slot = getAt::<int64>(bytes: bytes, at: at);
+            if (slot >= 0 && slot < count) { this.rows[slot] = getAt::<SnapshotRow>(bytes: bytes, at: at + 8); }
+            at = at + 8 + cast<int64>(sizeof(SnapshotRow));
+            i = i + 1;
+        }
+        bool more = true;
+        while (more && this.drained < drainedNow) {
+            Optional<Command> gone = this.outbox.pop();
+            more = gone.isSome();
+            if (more) { this.drained = this.drained + 1; }
+        }
+        this.fresh = true;
+    }
+
+    public fn Optional<Event> nextEvent() { return this.inbox.pop(); }
+
+    public fn bool takeSnapshot() {
+        bool was = this.fresh;
+        this.fresh = false;
+        return was;
+    }
+
+    public const fn Snapshot snapshot() { return this.header; }
+
+    public const fn Optional<SnapshotRow> rowAt(int64 slot) {
+        if (slot < 0 || slot >= this.rows.count()) { return Optional::None; }
+        return Optional::Some(value: this.rows[slot]);
+    }
+}

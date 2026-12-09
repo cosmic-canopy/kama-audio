@@ -1367,6 +1367,8 @@ hand. Built before the context, which is its first user, so the context's own lo
   - a manual one as it is told.
 - **Neither is `const`:** a device that learns them on its callback's thread reads them through a crossing, whose
   reading side moves (an atomic's load, a triple buffer's take).
+- **`pagePort()`** answers the port it carries on a page that cannot be isolated, or none (decision 71): with one, the
+  context's audio side is the far side's, reached by messages over it (§ The page route by message).
 - **`DeviceError`** is `NotSupported`, `InvalidState` or `OutOfMemory`; **`DeviceState`** is `Unopened`, `Stopped`,
   `Running` or `Closed`.
 
@@ -1398,6 +1400,8 @@ hand. Built before the context, which is its first user, so the context's own lo
 
   Both are told on the thread that reads them. It counts every frame its callbacks were asked for through an atomic
   that the rendering thread adds to, so `underruns()`' `total` can be read from any thread.
+- **On the page route** (`byMessage`), it carries a port and a far side, run by `renderFar(frames:)` (§ The page route by
+  message), and `render` answers false.
 - **A counted handle,** `Copyable` with a bare hand-off that moves: `copy d` is the same device, so a test keeps one copy
   to drive while a context holds another. Its frames and the block that shares them are drawn at the make from the
   program's memory (decision 36), and go back at the last drop.
@@ -1832,7 +1836,8 @@ front of it, the converter when the rates differ, and the snapshot the program r
   `sampleRate`, in hertz, 0 by default for the device's own (decision 54); the offline context's capacities with their
   defaults, `nodeCapacity`, `ringCapacity`, `backlogCapacity`, `connectionCapacity`, `channelCapacity`, `eventCapacity`
   and `bufferCapacity`; `latencyHint`, Web Audio's, `Interactive` by default, handed to the device in its request
-  (decision 67); and `memory`, the global heap by default.
+  (decision 67); `copyBudget`, on the page route the bytes of a buffer's samples the far side copies a quantum, 1 MiB
+  by default (decision 73); and `memory`, the global heap by default.
 - **Its device is any `AudioDevice`, boxed in the program's memory** (decision 56): `device` is an
   `Owned<AudioDevice, AudioMemory>`, which **`boxDevice(memory:, device:)`** makes from any implementation, boxing it in
   a block of `memory` (`try new(allocator:) give`) and answering `None`, the device dropped, with no room. A ctor cannot
@@ -1944,7 +1949,9 @@ front of it, the converter when the rates differ, and the snapshot the program r
 - **The header** is the frames rendered, the playhead, and the counts a test reads: the nodes the audio side holds, the
   commands it refused and applied late, the quanta it down-mixed, and the automation events and buffers it holds.
 - **A row** is the id of the node its slot holds, 0 for none, beside its two parameters' values at the quantum's first
-  frame. A parameter's `value()` is the row's when the row holds that node, and the snapshot's quantum is at or after
+  frame. A slot holding no node stages the empty row, its values 0, never its parameters' state, which nothing has
+  written for a slot never used: found on wasm, where the far side posted such rows as changed, then natively on the
+  tests' poisoned memory. A parameter's `value()` is the row's when the row holds that node, and the snapshot's quantum is at or after
   the node's last `setValue`; otherwise what `setValue` set.
 - **What it costs:** 16 bytes a row, three copies, so 48 bytes a node row (§ Parameters' bytes), 48 KiB at the default
   1,024 rows. Staging its rows costs about 2 µs a quantum at 1,024 rows, natively and on wasm, under 0.1% of a 2.67 ms
@@ -2027,6 +2034,126 @@ front of it, the converter when the rates differ, and the snapshot the program r
   the reports, and `update()`'s read of the reports before the snapshot, can be seen wrong only by the other thread
   running between the two, so no case can force it. A parameter's value never depends on it, since a row names its
   node's generation.
+
+## The page route by message
+
+**On a page that cannot be isolated, the context's audio side is the far side's, the worklet's own instance, reached by
+messages over the node's port** (decisions 71 to 73 and 76; AUD-29 step 2.4's second part). The route is built and run
+natively and under node through `ManualDevice`'s in-process port. Its web end, the page's and the processor's JS, is
+step 2.4's third part.
+
+### `audio::PagePort`
+
+- **The page's half of the port a device carries,** a user pointer and two functions, as `AudioMemory` and a device's
+  callback are: `PagePort.make(user:, post:, receive:)`, of types `PagePostFn` and `PageReceiveFn`.
+- **`post(head:, bytes:, segments:, count:)`** sends one message: `bytes` bytes at `head`, then each **`PageSegment`**'s
+  `floats` floats at its `samples`, in order, appended. So a page's JS copies each install's samples once, straight into
+  the message it transfers (decision 73).
+- **`receive(into:, capacity:)`** copies the next post that came back into `into`, at most `capacity` bytes, and answers
+  its bytes, or 0 when none has come.
+- **`AudioDevice.pagePort()`** answers it, or none. `MiniaudioDevice` answers none, and so does `WebAudioDevice` until
+  the third part.
+
+### The route at the make
+
+- **A device that answers a port puts the context's audio side on its far side** (decision 71). The make draws the
+  by-message end in place of the engine and the snapshot's copies, and posts the open: the far side's options, its rate,
+  channels, capacities and copy budget.
+- **The far side runs at the device's rate,** as a page's `AudioContext` is made at the rate asked, so there is no
+  converter on the route: a page route giving another rate than the context's is `NotSupported`, the device closed.
+- **`copyBudget`** under one sample's 4 bytes is `NotSupported`.
+- **What it draws** beside the state's parts and the feed: the command ring and the way back's, which stand for the
+  outbox and the inbox, then four parts, the flush's bytes (or the open's), a flush's installs, a post's bytes, and a
+  row a slot of the snapshot kept.
+
+### The by-message end, `audio::graph::Posted`
+
+- **Its outbox is a ring standing for the far side's.** A command waits there from its staging until a post says the far
+  side drained it, so the room a flush sees is the ring's capacity less what was sent and not drained, and less what is
+  staged: nothing that crosses is refused for room on the far side (decision 8). The backlog stages into it as into the
+  ring in place; `audio::rt::Ring.stagedAt(k:)` reads what was staged, to post it.
+- **A flush posts what it staged since the last as one message,** and nothing when nothing was staged. An install's
+  address is the page's, which means nothing on the far side: it crosses as null, its samples appended by the port.
+- **Every post that came back is read at the top of the update's settling, in order,** after the device is read, so a
+  frame the device says is heard has been rendered by the snapshot read after it, as in place:
+  - the drained count pops the outbox, so a flush sees what was drained as of the last update;
+  - each report waits in the inbox for the update's poll, which a row's freeing bounds, as on the shared route
+    (decision 9);
+  - the header and each row that changed go into the snapshot kept there.
+- **The audio side's counts a test reads** (the nodes held, the commands refused and applied late, the quanta
+  down-mixed, the events and buffers held) are the header's, as the last update took it.
+
+### The far side, `audio::graph::Far`
+
+- **An ordinary `AudioSide`, made from the open's options in memory of its own,** so the two sides agree on every
+  capacity.
+- **A flush arrives whole:** its commands are copied in, and a block is drawn for each install's samples, which stay in
+  the message until copied. What would overflow its arrivals is refused and counted, never a trap; an honest page's
+  room keeps it from happening.
+- **Each quantum, in order** (decision 73):
+  1. it copies at most its budget of samples, oldest first;
+  2. it lands every flush whose copies are done, in order, an install pointed at its block, so a large buffer delays its
+     own flush and those behind it, never a quantum;
+  3. it renders the quantum;
+  4. it gives back each block whose buffer's forgetting the quantum applied;
+  5. it posts what it has drained, the quantum's reports, the snapshot's header, and each row that changed since its
+     last post, beside its slot (decision 72). "Drained" counts every command taken off a flush, applied or refused, so
+     the page's room comes back for each.
+- **A buffer whose block could not be drawn is refused at its landing** and counted with the header's refusals
+  (decision 76): each later command naming it is refused there too, its sources silent. A report of it per buffer
+  follows (AUD-42).
+- **Its port, `FarPort`,** is a user pointer and three functions: copy floats of an arrived message's samples into a
+  block, let a landed message go, and post bytes back. Its one thread is the worklet's, which takes its messages and
+  draws their blocks too, so its driver is not `@noheap`; the quantum inside it, the engine's, is.
+
+### The messages
+
+- **Values cross as their bytes** (`src/graph/wire.kama`): the far side is the same program built again (decision 74),
+  so a command, a report, the header and a row have one layout on both sides, each stored whole at an offset that is a
+  multiple of 8.
+- **The open** is `OPEN` and the far side's options; **a flush** is `FLUSH`, its count and its commands, each install's
+  `frames * channels` floats following in order; **a post** is the drained count, the counts of its reports and rows, the
+  header, the reports, then each row that changed as its slot and the row.
+
+### `ManualDevice`'s page route
+
+- **`ManualDeviceOptions.byMessage`** makes a device carry a port, and **`farMemory`** is its far side's memory, the
+  global heap by default. Its messages each way are drawn from its `memory`; one with no room loses the device, which
+  reads `Closed` at the next update, as any lost device does.
+- **`renderFar(frames:)`** runs its far side once, as a worklet's `process` runs its instance: what the page posted is
+  delivered first, in order, the open making the far side, then the far side fills the frames, its posts left for the
+  next update. It answers whether it ran, as `render` does. `render` answers false on the page route and `renderFar` on
+  any other, so `render` stays the call a no-heap thread makes (the threaded realtime case drives it under `@noheap`).
+- **`farQuanta()`** is the quanta its far side has rendered, and **`farRows()`** the rows its last post carried.
+
+### Tested
+
+`tests/src/bymessage_tests.kama`, the `by message` cases, 17 of them, each seen red against a stub that left every
+context in place first, but the refused copy's, the two installs' and the `loop-exact` graph's, written after the first
+build and proved by mutation (§ Proved by mutation):
+- the make posts the far side its options, made at the device's first callback from its own memory, nothing rendered
+  before and a quantum a callback of 128 after, and every block of it given back once the context and the device go;
+- the `loop-exact` golden's graph, 2 s of noise looped whole through a ramping gain from frame 37, plays by message as
+  the offline render does, bit for bit, all its 768,037 frames, 441 a callback;
+- the realtime cases run by message, each checking its route: the device plays the offline render's samples, its buffer
+  crossing in the flush, at 128, 441 and changing counts in either layout; a destination nothing feeds plays silence;
+  the playhead is the quanta the far side rendered; a parameter's value is the far side's snapshot's; a node made in a
+  row the snapshot holds another in reads its own;
+- with a ring of 2, three makes cross two at a time, the third once a post said the first two were drained, and nothing
+  is refused; with a ring of 3, a post read just after a flush sent more pops only what it says was drained, so six
+  makes all arrive unrefused;
+- a source's end and a node's freeing read as in place, each route run;
+- with a budget of 512 bytes, a buffer of 384 floats lands at the third quantum, and a constant made in the next flush
+  with it: the first two quanta silent, the third and fourth exactly the constant's 1,000 and the buffer's frames;
+- two installs in one flush each play their own samples;
+- a buffer's 1,024-byte block on the far side is given back by the quantum that applied its forgetting;
+- the far side posts only the rows that changed, its memory poisoned: a gain's make one, a quantum changing nothing
+  none, each of two value sets one, and a buffer source's `detune`, its second parameter, set at a quantum of its own;
+- a buffer the far side has no room for is refused at its landing, its source silent and the far side holding what it
+  held before, counted with the refusals, the install and the cue naming it; on a ring of 3, a constant made after it
+  plays at once, so its refusal gave back its room;
+- a budget under a sample, and a page route keeping 44.1 kHz under a 48 kHz context, are `NotSupported`, the device
+  closed.
 
 ## The goldens
 
@@ -2736,3 +2863,22 @@ byte for byte. **8 of 10 caught, the other 2 shown equivalent, after one case wa
     rejects; it only keeps the context reachable;
   - **a listener kept after the first gesture:** a later gesture resumes only a started device, which the page's
     activation has already let run.
+
+### The page route by message (2026-12-08)
+
+Each mutation runs through the native debug leg, build and run, about 30 s (`.scratch/aud-page/mutate_bymessage.py`, from
+a worktree): the page route's cases are logic, and the gate's other legs run the same cases. Each file is restored byte
+for byte after each. 46 mutations, of the by-message end, the far side, the ring's staged read, the state's route, the
+engine's empty row, the context's make, the link and the manual device's fake port:
+- **the first pass caught 42.** Two of the misses sharpened two cases: a post read just after a flush sent more must pop
+  only what it says was drained (the room case's second phase, a ring of 3, six makes, none refused), and a node's
+  second parameter's change must be posted (a buffer source's `detune`, set at a quantum of its own). Both were caught
+  on the rerun.
+- **two are unreachable,** so equivalent: `ContextState`'s by-message reads of the nodes held and the commands refused,
+  there for the match. Only the offline context calls those reads, and it is always in place; the real-time context
+  reads the snapshot's header itself.
+
+So 44 of the 44 that can be reached are caught. Before the pass, a redundant guard in the far side's copy loop went, an
+install's address was made to cross as null, so a far side that failed to point it at its block faults rather than
+read the page's memory in one process, and the refused copy's case moved to a ring of 3 with an exact count.
+

@@ -1,0 +1,56 @@
+// audio::PagePort, the page's half of the port a device carries on a page that cannot be isolated (decisions 71 to 73;
+// AUD-29 step 2.4's second part), and audio::PageSegment, an install's samples a flush carries.
+//
+// - **Why a port:** a browser shares a page's memory with its audio thread only when the page is isolated (COOP and
+//   COEP). Without it, the audio side runs as its own instance in the worklet, the program built again (decision 74),
+//   and the context reaches it only by messages over the node's port: its commands go out as bytes, and the way back
+//   and the snapshot come back as bytes (decision 72).
+// - **The device says which end it carries** (decision 71): `AudioDevice.pagePort()` answers its port, or none for a
+//   device whose callback runs in the program's own memory, natively and on an isolated page.
+// - **A user pointer and two functions,** as `AudioMemory` and a device's render callback are: the web's device posts
+//   through the node's `MessagePort` in its JS, and `ManualDevice`'s page route through an in-process fake a test drives.
+// - **`post` sends one message,** the flush's `bytes` at `head`, then each segment's floats in order, appended: the
+//   page's JS copies each install's samples once, straight into the message it transfers (decision 73). It takes the
+//   message whole; the context posts nothing more until its next flush.
+// - **`receive` copies the next post that came back into `into`,** at most `capacity` bytes, and answers its bytes, or 0
+//   when none has come. A post is never empty, and never more than the context sized its buffer for.
+
+export { PagePort, PageSegment, PagePostFn, PageReceiveFn };
+
+// One install's samples, appended to the flush that carries it: where they are, and how many floats.
+type value PageSegment {
+    public UnsafeConstPtr<float32> samples = null;
+    public int64 floats = 0;
+
+    public unsafe ctor make(UnsafeConstPtr<float32> samples, int64 floats) {
+        this.samples = samples;
+        this.floats = floats;
+    }
+}
+
+// Posts `bytes` bytes at `head`, then the `count` segments' floats at `segments` in order, as one message.
+fnptr void PagePostFn(UnsafePtr user, UnsafeConstPtr<uint8> head, isize bytes, UnsafeConstPtr<PageSegment> segments,
+                      isize count);
+// Copies the next post into `into`, at most `capacity` bytes: its bytes, or 0 when none has come.
+fnptr isize PageReceiveFn(UnsafePtr user, UnsafePtr<uint8> into, isize capacity);
+
+type value PagePort {
+    UnsafePtr user;
+    PagePostFn onPost;
+    PageReceiveFn onReceive;
+
+    // A port whose `user` is handed back to each function, and must outlive every context made on its device.
+    public unsafe ctor make(UnsafePtr user, PagePostFn post, PageReceiveFn receive) {
+        this.user = user;
+        this.onPost = post;
+        this.onReceive = receive;
+    }
+
+    public unsafe fn void post(UnsafeConstPtr<uint8> head, isize bytes, UnsafeConstPtr<PageSegment> segments, isize count) {
+        this.onPost(user: this.user, head: head, bytes: bytes, segments: segments, count: count);
+    }
+
+    public unsafe fn isize receive(UnsafePtr<uint8> into, isize capacity) {
+        return this.onReceive(user: this.user, into: into, capacity: capacity);
+    }
+}

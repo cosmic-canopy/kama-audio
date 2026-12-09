@@ -32,7 +32,7 @@ file @compileFor(ARCH_WASM32);
 //     open, whose latest copy the program's thread takes without waiting. Every call that acts on the page (the open,
 //     `start`, `stop`, `close`) goes there through emscripten's synchronous proxy.
 
-import { AudioMemory, AudioDevice, DeviceRender, DeviceRequest, LatencyHint, DeviceFormat, DeviceError, DeviceState,
+import { AudioMemory, AudioDevice, PagePort, DeviceRender, DeviceRequest, LatencyHint, DeviceFormat, DeviceError, DeviceState,
          DeviceTimestamp, DeviceUnderruns, audio::graph::MOST_CHANNELS, audio::rt::TripleBuffer, audio::rt::CapacityError,
          std::memory::Owned };
 
@@ -281,6 +281,10 @@ type resource WebAudioDevice implements AudioDevice {
         t.latency = got[3];
         return t;
     }
+
+    // None until the page route's web end is built (AUD-29 step 2.4's third part): its callback reaches the context's
+    // audio side in the program's memory, on an isolated page (decision 71).
+    public fn Optional<PagePort> pagePort() { return Optional::None; }
 
     public unsafe fn DeviceUnderruns underruns() {
         DeviceUnderruns u = DeviceUnderruns.make();

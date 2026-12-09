@@ -9,7 +9,7 @@
 import { core::println, Tally, ringTests, backlogTests, slotsTests, slotArrayTests, nodesTests, commandsTests,
          audioSideTests, connectTests, disconnectTests, renderTests, suspendTests, destinationTests, constantTests, stopTests,
          paramTests, automationTests, bufferTests, bufferSourceTests, mixTests, goldenTests, loopTests, curveTests,
-         rateTests, deviceTests, tripleTests, realtimeTests, clockTests, miniaudioTests, realOutputTests, webDeviceRun,
+         rateTests, deviceTests, tripleTests, realtimeTests, byMessageTests, clockTests, miniaudioTests, realOutputTests, webDeviceRun,
          webGestureRun, core::env::envOr, core::env::args, core::env::Args };
 
 // The browser's kind after `which` (`web-device` or `web-gesture`) among the program's arguments, or none when it was
@@ -81,6 +81,7 @@ fn uint8 main() {
     deviceTests(t: t);
     tripleTests(t: t);
     realtimeTests(t: t);
+    byMessageTests(t: t);
     clockTests(t: t);
     miniaudioTests(t: t);
     println(s: t.goldens());

@@ -22,7 +22,8 @@
 //   program's (decision 36), and before each callback its frames are poison, each sample a NaN, so a frame the callback
 //   did not write is seen.
 
-import { AudioMemory, audio::store::Slots, audio::rt::CapacityError, audio::graph::MOST_CHANNELS, std::memory::Shared,
+import { AudioMemory, AudioError, PagePort, PageSegment, audio::graph::Far, audio::graph::FarPort, audio::graph::FarOptions,
+         audio::graph::OPEN, audio::graph::getAt, std::collections::Deque, std::memory::AllocError, audio::store::Slots, audio::rt::CapacityError, audio::graph::MOST_CHANNELS, std::memory::Shared,
          std::memory::Owned, std::concurrent::Atomic, std::concurrent::MemoryOrder };
 
 export { AudioDevice, DeviceRender, DeviceRequest, LatencyHint, DeviceFormat, DeviceError, DeviceState, DeviceTimestamp,
@@ -129,6 +130,11 @@ type contract AudioDevice for resource {
 
     // What it has missed of what it played, or not known where it cannot count it (decision 59); not `const`, the same way.
     fn DeviceUnderruns underruns();
+
+    // The port it carries on a page that cannot be isolated, or none (decision 71): with one, the context's audio side is
+    // the far side's, reached by messages over it, and the device's callback never runs the context's; with none, the
+    // callback reaches the audio side in the program's own memory. Asked once, after the open.
+    fn Optional<PagePort> pagePort();
 }
 
 // `device` boxed in a block drawn from `memory`, behind a box over the contract, as `AudioContext.make` takes its
@@ -155,6 +161,11 @@ type value ManualDeviceOptions {
     public int64 mostFrames = 4096;     // the most frames a callback asks for
     public bool countsUnderruns = true; // whether it can count what it misses, as a page in Firefox cannot
     public AudioMemory memory = AudioMemory.global();
+    // The page route (decision 71): the device carries a port, and its far side, an audio side in memory of its own,
+    // which a callback renders as a worklet's instance does. Its messages are delivered at the next callback and the
+    // next update, on the one thread a test drives both from, as a page and its worklet share no memory.
+    public bool byMessage = false;
+    public AudioMemory farMemory = AudioMemory.global();   // the far side's: the worklet instance's own memory
 
     public ctor make() { }
 }
@@ -162,6 +173,74 @@ type value ManualDeviceOptions {
 // Does nothing: what a manual device holds before it is opened.
 @noheap unsafe fn void unopened(UnsafePtr user, UnsafePtr<float32> output, int32 channels, int64 frameStride,
                                 int64 channelStride, int64 frames) { }
+
+// A message the page posted on a manual device's page route: its number, its bytes, and its installs' samples appended.
+type resource PageMessage {
+    int64 seq = 0;
+    Slots<int64, AudioMemory> head;
+    int64 size = 0;
+    Optional<Slots<float32, AudioMemory>> samples;
+
+    public ctor make(int64 number, Slots<int64, AudioMemory> head, int64 bytes, Optional<Slots<float32, AudioMemory>> samples) {
+        this.seq = number;
+        this.head = give head;
+        this.size = bytes;
+        this.samples = give samples;
+    }
+
+    public const fn int64 number() { return this.seq; }
+
+    public const fn int64 bytes() { return this.size; }
+
+    public unsafe const fn UnsafeConstPtr<uint8> headAt() { return cast<UnsafeConstPtr<uint8>>(this.head.first()); }
+
+    // Its samples, or null when it carries none.
+    public unsafe const fn UnsafeConstPtr<float32> samplesAt() {
+        return match (this.samples) { case Some(value: s): s.first(); case None: null; };
+    }
+}
+
+// A post the far side made back: its bytes.
+type resource FarMessage {
+    Slots<int64, AudioMemory> body;
+    int64 size = 0;
+
+    public ctor make(Slots<int64, AudioMemory> body, int64 bytes) {
+        this.body = give body;
+        this.size = bytes;
+    }
+
+    public const fn int64 bytes() { return this.size; }
+
+    public unsafe const fn UnsafeConstPtr<uint8> bodyAt() { return cast<UnsafeConstPtr<uint8>>(this.body.first()); }
+}
+
+// The page's port of a manual device, and its far side's: each to the device's state.
+unsafe fn void manualPagePost(UnsafePtr user, UnsafeConstPtr<uint8> head, isize bytes, UnsafeConstPtr<PageSegment> segments,
+                              isize count) {
+    UnsafePtr<ManualState> state = cast<UnsafePtr<ManualState>>(user);
+    state[0].pagePosted(head: head, bytes: bytes, segments: segments, count: count);
+}
+
+unsafe fn isize manualPageReceive(UnsafePtr user, UnsafePtr<uint8> into, isize capacity) {
+    UnsafePtr<ManualState> state = cast<UnsafePtr<ManualState>>(user);
+    return state[0].pageReceive(into: into, capacity: capacity);
+}
+
+unsafe fn void manualFarCopy(UnsafePtr user, int64 message, int64 at, UnsafePtr<float32> into, int64 floats) {
+    UnsafePtr<ManualState> state = cast<UnsafePtr<ManualState>>(user);
+    state[0].farCopy(message: message, at: at, into: into, floats: floats);
+}
+
+unsafe fn void manualFarRelease(UnsafePtr user, int64 message) {
+    UnsafePtr<ManualState> state = cast<UnsafePtr<ManualState>>(user);
+    state[0].farRelease(message: message);
+}
+
+unsafe fn void manualFarPost(UnsafePtr user, UnsafeConstPtr<uint8> bytes, isize count) {
+    UnsafePtr<ManualState> state = cast<UnsafePtr<ManualState>>(user);
+    state[0].farPosted(bytes: bytes, count: count);
+}
 
 // A manual device's state, which every copy of its handle shares.
 type resource ManualState {
@@ -183,6 +262,15 @@ type resource ManualState {
     int64 missed = 0;
     Atomic<int64> asked;     // the frames its callbacks were asked for: added by the thread that renders, read by any
     DeviceRequest request;   // the request it was opened with
+    // The page route (decision 71): the far side, made from the open, and the messages each way, drawn from `memory`.
+    bool paged = false;
+    AudioMemory memory;
+    AudioMemory farMemory;
+    Optional<Far> far;
+    Deque<PageMessage, AudioMemory> toFar;     // posted by the page, delivered at the next callback
+    Deque<PageMessage, AudioMemory> arrived;   // delivered, until the far side lands them
+    Deque<FarMessage, AudioMemory> toPage;     // posted by the far side, received at the next update
+    int64 messages = 0;
 
     public unsafe ctor make(Slots<float32, AudioMemory> frames, ManualDeviceOptions options) {
         this.frames = give frames;
@@ -203,6 +291,179 @@ type resource ManualState {
         this.missed = 0;
         this.asked = Atomic.make(value: 0);
         this.request = DeviceRequest.make(channels: options.channels);
+        this.paged = options.byMessage;
+        this.memory = options.memory;
+        this.farMemory = options.farMemory;
+        this.far = Optional::None;
+        this.toFar = Deque::<PageMessage, AudioMemory>.withAllocator(allocator: options.memory);
+        this.arrived = Deque::<PageMessage, AudioMemory>.withAllocator(allocator: options.memory);
+        this.toPage = Deque::<FarMessage, AudioMemory>.withAllocator(allocator: options.memory);
+        this.messages = 0;
+    }
+
+    // ---- the page route's fake port: a message with no room loses the device, which then reads closed ----
+
+    public unsafe fn Optional<PagePort> pagePort() {
+        if (!this.paged) { return Optional::None; }
+        return Optional::Some(value: PagePort.make(user: cast<UnsafePtr>(addr(of: this)), post: manualPagePost,
+                                                   receive: manualPageReceive));
+    }
+
+    // A copy of `bytes` bytes at `from`, in a block of the device's memory, or none when it has no room.
+    unsafe fn Optional<Slots<int64, AudioMemory>> copied(UnsafeConstPtr<uint8> from, int64 bytes) {
+        int64 words = bytes < 8 ? 1 : (bytes + 7) / 8;
+        Result<Slots<int64, AudioMemory>, CapacityError> took = Slots::<int64, AudioMemory>.take(allocator: this.memory,
+                                                                                                capacity: cast<isize>(words));
+        Slots<int64, AudioMemory> block = match (give took) {
+            case Ok(value: b): give b;
+            case Err(error: e): { return Optional::None; }
+        };
+        UnsafePtr<uint8> to = cast<UnsafePtr<uint8>>(block.firstMut());
+        int64 i = 0;
+        while (i < bytes) {
+            to[cast<isize>(i)] = from[cast<isize>(i)];
+            i = i + 1;
+        }
+        return Optional::Some(value: give block);
+    }
+
+    public unsafe fn void pagePosted(UnsafeConstPtr<uint8> head, isize bytes, UnsafeConstPtr<PageSegment> segments, isize count) {
+        if (this.now == DeviceState::Closed) { return; }
+        Optional<Slots<int64, AudioMemory>> kept = this.copied(from: head, bytes: cast<int64>(bytes));
+        Slots<int64, AudioMemory> body = match (give kept) {
+            case Some(value: b): give b;
+            case None: { this.now = DeviceState::Closed; return; }
+        };
+        int64 floats = 0;
+        isize k = 0;
+        while (k < count) {
+            floats = floats + segments[k].floats;
+            k = k + 1;
+        }
+        Optional<Slots<float32, AudioMemory>> samples = Optional::None;
+        if (floats > 0) {
+            Result<Slots<float32, AudioMemory>, CapacityError> took =
+                Slots::<float32, AudioMemory>.take(allocator: this.memory, capacity: cast<isize>(floats));
+            Slots<float32, AudioMemory> all = match (give took) {
+                case Ok(value: b): give b;
+                case Err(error: e): { this.now = DeviceState::Closed; return; }
+            };
+            UnsafePtr<float32> to = all.firstMut();
+            int64 at = 0;
+            k = 0;
+            while (k < count) {
+                PageSegment one = segments[k];
+                int64 i = 0;
+                while (i < one.floats) {
+                    to[cast<isize>(at + i)] = one.samples[cast<isize>(i)];
+                    i = i + 1;
+                }
+                at = at + one.floats;
+                k = k + 1;
+            }
+            samples = Optional::Some(value: give all);
+        }
+        this.messages = this.messages + 1;
+        Result<Unit, AllocError> room = this.toFar.tryReserve(n: this.toFar.length() + 1);
+        if (!room.isOk()) { this.now = DeviceState::Closed; return; }
+        this.toFar.pushBack(item: PageMessage.make(number: this.messages, head: give body, bytes: cast<int64>(bytes),
+                                                   samples: give samples));
+    }
+
+    public unsafe fn isize pageReceive(UnsafePtr<uint8> into, isize capacity) {
+        Optional<FarMessage> next = this.toPage.popFront();
+        return match (give next) {
+            case Some(value: m): {
+                UnsafeConstPtr<uint8> from = m.bodyAt();
+                int64 n = m.bytes() < cast<int64>(capacity) ? m.bytes() : cast<int64>(capacity);
+                int64 i = 0;
+                while (i < n) {
+                    into[cast<isize>(i)] = from[cast<isize>(i)];
+                    i = i + 1;
+                }
+                := cast<isize>(n);
+            }
+            case None: 0;
+        };
+    }
+
+    public unsafe fn void farCopy(int64 message, int64 at, UnsafePtr<float32> into, int64 floats) {
+        isize k = 0;
+        isize count = this.arrived.length();
+        while (k < count) {
+            if (this.arrived[k].number() == message) {
+                UnsafeConstPtr<float32> from = this.arrived[k].samplesAt();
+                if (from == null) { return; }
+                int64 i = 0;
+                while (i < floats) {
+                    into[cast<isize>(i)] = from[cast<isize>(at + i)];
+                    i = i + 1;
+                }
+                return;
+            }
+            k = k + 1;
+        }
+    }
+
+    public unsafe fn void farRelease(int64 message) {
+        if (this.arrived.length() > 0 && this.arrived[0].number() == message) {
+            Optional<PageMessage> gone = this.arrived.popFront();
+        }
+    }
+
+    public unsafe fn void farPosted(UnsafeConstPtr<uint8> bytes, isize count) {
+        Optional<Slots<int64, AudioMemory>> kept = this.copied(from: bytes, bytes: cast<int64>(count));
+        Slots<int64, AudioMemory> body = match (give kept) {
+            case Some(value: b): give b;
+            case None: { this.now = DeviceState::Closed; return; }
+        };
+        Result<Unit, AllocError> room = this.toPage.tryReserve(n: this.toPage.length() + 1);
+        if (!room.isOk()) { this.now = DeviceState::Closed; return; }
+        this.toPage.pushBack(item: FarMessage.make(body: give body, bytes: cast<int64>(count)));
+    }
+
+    // Delivers what the page posted to the far side, in order: the open makes it, from the far side's own memory, and a
+    // flush is copied in. A far side its memory has no room for loses the device.
+    unsafe fn void deliver() {
+        bool more = true;
+        while (more) {
+            Optional<PageMessage> next = this.toFar.popFront();
+            match (give next) {
+                case Some(value: m): {
+                    UnsafeConstPtr<uint8> b = m.headAt();
+                    if (getAt::<int64>(bytes: b, at: 0) == OPEN) {
+                        Result<Far, AudioError> made = Far.make(options: getAt::<FarOptions>(bytes: b, at: 8), memory: this.farMemory);
+                        match (give made) {
+                            case Ok(value: f): { this.far = Optional::Some(value: give f); }
+                            case Err(error: e): { this.now = DeviceState::Closed; }
+                        };
+                        PageMessage done = give m;
+                    } else {
+                        bool took = match (this.far) {
+                            case Some(value: f): {
+                                UnsafePtr<uint8> to = f.arrivalAt();
+                                int64 n = m.bytes() < f.arrivalBytes() ? m.bytes() : f.arrivalBytes();
+                                int64 i = 0;
+                                while (i < n) {
+                                    to[cast<isize>(i)] = b[cast<isize>(i)];
+                                    i = i + 1;
+                                }
+                                := f.arrive(message: m.number(), bytes: m.bytes());
+                            }
+                            case None: false;
+                        };
+                        Result<Unit, AllocError> room = this.arrived.tryReserve(n: this.arrived.length() + 1);
+                        if (took && room.isOk()) {
+                            this.arrived.pushBack(item: give m);
+                        } else {
+                            if (took) { this.now = DeviceState::Closed; }
+                            PageMessage dropped = give m;
+                        }
+                    }
+                }
+                case None: { more = false; }
+            };
+        }
     }
 
     public unsafe fn Result<DeviceFormat, DeviceError> open(DeviceRequest request, DeviceRender render, UnsafePtr user) {
@@ -239,8 +500,10 @@ type resource ManualState {
 
     public fn void close() { this.now = DeviceState::Closed; }
 
-    public unsafe fn bool render(int64 frames) {
-        if (this.now != DeviceState::Running || frames < 1 || frames > this.most) { return false; }
+    // The poisoned frames a callback of `frames` writes, or null when the device is not running or `frames` is outside 1
+    // to its most.
+    unsafe fn UnsafePtr<float32> poisoned(int64 frames) {
+        if (this.now != DeviceState::Running || frames < 1 || frames > this.most) { return null; }
         int64 samples = frames * cast<int64>(this.opened);
         UnsafePtr<float32> out = this.frames.firstMut();
         UnsafePtr<uint32> bits = cast<UnsafePtr<uint32>>(out);
@@ -249,14 +512,56 @@ type resource ManualState {
             bits[cast<isize>(i)] = POISON;
             i = i + 1;
         }
-        int64 frameStride = this.interleaved ? cast<int64>(this.opened) : 1;
-        int64 channelStride = this.interleaved ? 1 : frames;
-        this.callback(user: this.user, output: out, channels: this.opened, frameStride: frameStride,
-                      channelStride: channelStride, frames: frames);
+        return out;
+    }
+
+    // A callback of `frames` done: what `sampleAt`, `callbacks` and the underruns read.
+    fn void served(int64 frames) {
         this.last = frames;
         this.calls = this.calls + 1;
         int64 sum = this.asked.loadExplicit(order: MemoryOrder::Relaxed) + frames;
         this.asked.storeExplicit(value: sum, order: MemoryOrder::Release);
+    }
+
+    public unsafe fn bool render(int64 frames) {
+        if (this.paged) { return false; }
+        UnsafePtr<float32> out = this.poisoned(frames: frames);
+        if (out == null) { return false; }
+        int64 frameStride = this.interleaved ? cast<int64>(this.opened) : 1;
+        int64 channelStride = this.interleaved ? 1 : frames;
+        this.callback(user: this.user, output: out, channels: this.opened, frameStride: frameStride,
+                      channelStride: channelStride, frames: frames);
+        this.served(frames: frames);
+        return true;
+    }
+
+    public unsafe fn bool renderFar(int64 frames) {
+        if (!this.paged) { return false; }
+        UnsafePtr<float32> out = this.poisoned(frames: frames);
+        if (out == null) { return false; }
+        this.deliver();
+        if (this.now == DeviceState::Closed) { return false; }
+        int64 frameStride = this.interleaved ? cast<int64>(this.opened) : 1;
+        int64 channelStride = this.interleaved ? 1 : frames;
+        FarPort port = FarPort.make(user: cast<UnsafePtr>(addr(of: this)), copyFn: manualFarCopy, release: manualFarRelease,
+                                    post: manualFarPost);
+        bool rendered = match (this.far) {
+            case Some(value: f): {
+                f.fill(output: out, channels: this.opened, frameStride: frameStride, channelStride: channelStride,
+                       frames: frames, port: port);
+                := true;
+            }
+            case None: false;
+        };
+        if (!rendered) {
+            int64 samples = frames * cast<int64>(this.opened);
+            int64 i = 0;
+            while (i < samples) {
+                out[cast<isize>(i)] = 0;
+                i = i + 1;
+            }
+        }
+        this.served(frames: frames);
         return true;
     }
 
@@ -289,6 +594,10 @@ type resource ManualState {
     }
 
     public fn DeviceTimestamp timestamp() { return this.heard; }
+
+    public const fn int64 farQuanta() { return match (this.far) { case Some(value: f): f.rendered(); case None: 0; }; }
+
+    public const fn int64 farRows() { return match (this.far) { case Some(value: f): f.rowsPosted(); case None: 0; }; }
 
     public fn DeviceUnderruns underruns() {
         DeviceUnderruns u = DeviceUnderruns.make();
@@ -350,8 +659,15 @@ type resource ManualDevice implements AudioDevice, Copyable<This>(bare: give) {
 
     // Runs the callback once for `frames` frames, on the caller's thread, as a device's thread would: true when it ran.
     // It runs only while started, and for 1 to the most frames a callback asks for; before it, every sample of those
-    // frames is a NaN.
+    // frames is a NaN. On the page route there is no callback of the context's to run, and it answers false.
     public fn bool render(int64 frames) { return this.inner.render(frames: frames); }
+
+    // On the page route, runs its far side once for `frames` frames, as a worklet's `process` runs its instance: what the
+    // page posted delivered first, in order, then the far side's quanta, their posts left for the next update. True when
+    // it ran: only on the page route, while started, and for 1 to the most frames a callback asks for, every sample of
+    // them a NaN before. Not on a thread with a no-heap guarantee: the far side's one thread draws a buffer's block as it
+    // arrives and gives it back once let go (decision 73).
+    public fn bool renderFar(int64 frames) { return this.inner.renderFar(frames: frames); }
 
     // The sample the last callback left at `channel` and `frame`, or none outside the channels and frames it wrote.
     public const fn Optional<float32> sampleAt(int32 channel, int64 frame) {
@@ -381,4 +697,13 @@ type resource ManualDevice implements AudioDevice, Copyable<This>(bare: give) {
     // Tells it that it ran dry for `frames` frames, as a real device learns it: true when taken, false for no frame or on a
     // device made not to count what it misses. Told on the thread that reads it.
     public fn bool misses(int64 frames) { return this.inner.misses(frames: frames); }
+
+    // Its port on the page route, or none (`ManualDeviceOptions.byMessage`).
+    public unsafe fn Optional<PagePort> pagePort() { return this.inner.pagePort(); }
+
+    // The quanta its far side has rendered on the page route: 0 before its first callback, and on any other route.
+    public const fn int64 farQuanta() { return this.inner.farQuanta(); }
+
+    // The snapshot's rows its far side's last post carried: those that changed since the post before (decision 72).
+    public const fn int64 farRows() { return this.inner.farRows(); }
 }

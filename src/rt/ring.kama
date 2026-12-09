@@ -100,6 +100,13 @@ type resource Ring<T: value, A: Allocator = GlobalAllocator> {
         return true;
     }
 
+    // The producer's side: the item staged `k`th since the last publish, 0 the first. What a page's flush reads to post
+    // what it staged (decision 71), where its ring stands for the far side's: `k` must be below what is staged.
+    public fn T stagedAt(int64 k) {
+        int64 h = this.head.loadExplicit(order: MemoryOrder::Relaxed);
+        return this.slots[h + k];
+    }
+
     // Makes everything staged visible to the consumer, with one release store.
     public fn void publish() {
         if (this.staged == 0) { return; }

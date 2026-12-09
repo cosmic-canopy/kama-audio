@@ -1,0 +1,59 @@
+// The page route's messages (decisions 71 to 73; AUD-29 step 2.4's second part): what the page posts its far side and
+// what the far side posts back, as bytes.
+//
+// - **Values cross as their bytes.** The far side is the same program built again for the worklet (decision 74), by the
+//   same compiler for the same target, so a command, a report, the snapshot's header and a row have one layout on
+//   both sides, and each is stored and read whole at an offset that is a multiple of 8, as each is 8-aligned.
+// - **The open:** `OPEN`, then the far side's options: what it draws its audio side with.
+// - **A flush:** `FLUSH`, the count of its commands, then the commands. Each install's samples follow the bytes, in the
+//   order of its installs, `frames * channels` floats each: the port appends them, so the address an install carries
+//   is the page's and means nothing on the far side, which points it at its own copy.
+// - **A post:** what the far side has drained, the counts of its reports and rows, the snapshot's header, the reports,
+//   then each row that changed as its slot and the row.
+
+import { Command, Event, Snapshot, SnapshotRow };
+
+export { FarOptions, OPEN, FLUSH, putAt, getAt, openBytes, flushBytes, postBytes, POST_HEAD };
+
+comptime int64 OPEN = 1;
+comptime int64 FLUSH = 2;
+comptime int64 POST_HEAD = 24;   // a post's drained count, its reports' count and its rows' count, before the header
+
+// What the far side draws its audio side with, as the context drew it: carried by the open.
+type value FarOptions {
+    public float32 sampleRate = 0;
+    public int32 channels = 2;
+    public int32 channelCapacity = 2;
+    public int64 nodeCapacity = 1;
+    public int64 ringCapacity = 1;
+    public int64 connectionCapacity = 1;
+    public int64 eventCapacity = 1;
+    public int64 bufferCapacity = 1;
+    public int64 copyBudget = 4;   // in bytes, at least one sample's
+
+    public ctor make() { }
+}
+
+// Stores `item` at byte `at` of `bytes`, 8-aligned.
+unsafe fn void putAt<T: value>(UnsafePtr<uint8> bytes, int64 at, T item) {
+    UnsafePtr<T> p = cast<UnsafePtr<T>>(addr(of: bytes[cast<isize>(at)]));
+    p[0] = item;
+}
+
+// Reads the value stored at byte `at` of `bytes`, 8-aligned.
+unsafe fn T getAt<T: value>(UnsafeConstPtr<uint8> bytes, int64 at) {
+    UnsafeConstPtr<T> p = cast<UnsafeConstPtr<T>>(addr(of: bytes[cast<isize>(at)]));
+    return p[0];
+}
+
+// An open's bytes.
+fn int64 openBytes() { return 8 + cast<int64>(sizeof(FarOptions)); }
+
+// The most bytes a flush of a ring of `ringCapacity` takes, its samples left out.
+fn int64 flushBytes(int64 ringCapacity) { return 16 + ringCapacity * cast<int64>(sizeof(Command)); }
+
+// The most bytes a post takes: every report the way back holds, and every row.
+fn int64 postBytes(int64 nodeCapacity, int64 reportCapacity) {
+    return POST_HEAD + cast<int64>(sizeof(Snapshot)) + reportCapacity * cast<int64>(sizeof(Event))
+           + nodeCapacity * (8 + cast<int64>(sizeof(SnapshotRow)));
+}

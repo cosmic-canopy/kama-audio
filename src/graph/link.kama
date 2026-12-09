@@ -4,44 +4,79 @@
 // - **In place:** the audio side in the context's own state, one block that never moves. A device's callback reaches it
 //   through one pointer on the device's thread, and an offline render runs it on the program's: natively, on a page
 //   that is isolated, and offline.
-// - **By message:** on a page that cannot be isolated, the audio side is the worklet's own instance, and the crossing's
-//   calls are messages over the node's port (decisions 71 to 73; AUD-29 step 2.4's second part).
+// - **By message:** on a page that cannot be isolated, the audio side is the worklet's own instance, the far side, and
+//   the crossing's calls are messages over the node's port (decisions 71 to 73): `Posted`. Its posts are read at the top
+//   of each update's settling, after the device's, so a frame the device says is heard has been rendered by the snapshot
+//   read after it, as in place.
 // - **It is held by value in the context's state,** so it is drawn with the state and nothing more, and its end is
 //   changed in place through a borrowing match. Every read of the audio side's own state but the crossing's (an offline
 //   render's block, the tests' seams) is the in-place end's, reached by the state's match.
 
-import { audio::AudioMemory, audio::rt::Backlog, AudioSide, Command, Event, Snapshot, SnapshotRow };
+import { audio::AudioMemory, audio::rt::Backlog, AudioSide, Posted, Command, Event, Snapshot, SnapshotRow };
 
 export { Link };
 
 type enum Link {
-    InPlace(AudioSide side);
+    InPlace(AudioSide side),
+    ByMessage(Posted posted);
 
     // Stages what `backlog` holds that the crossing has room for, in order: answers how many.
     public fn isize stageFrom(ref Backlog<Command, AudioMemory> backlog) {
-        return match (this) { case InPlace(side: s): s.stageFrom(backlog: backlog); };
+        return match (this) {
+            case InPlace(side: s): s.stageFrom(backlog: backlog);
+            case ByMessage(posted: p): p.stageFrom(backlog: backlog);
+        };
     }
 
     // How many more commands the crossing can stage now.
-    public fn isize room() { return match (this) { case InPlace(side: s): s.room(); }; }
+    public fn isize room() {
+        return match (this) { case InPlace(side: s): s.room(); case ByMessage(posted: p): p.room(); };
+    }
 
     // Stages `command` behind what is staged: false with no room, and then nothing is written.
-    public fn bool stage(Command command) { return match (this) { case InPlace(side: s): s.stage(command: command); }; }
+    public fn bool stage(Command command) {
+        return match (this) {
+            case InPlace(side: s): s.stage(command: command);
+            case ByMessage(posted: p): p.stage(command: command);
+        };
+    }
 
-    // Publishes every command staged, at once.
-    public fn void publish() { match (this) { case InPlace(side: s): { s.publish(); } }; }
+    // Publishes every command staged, at once: by message, posted as one flush.
+    public unsafe fn void publish() {
+        match (this) { case InPlace(side: s): { s.publish(); } case ByMessage(posted: p): { p.publish(); } };
+    }
+
+    // Reads what came back from the audio side since the last: by message, every post, in order; in place, nothing, as
+    // the audio side's ends are read where they are.
+    public unsafe fn void receive() {
+        match (this) { case InPlace(side: s): { } case ByMessage(posted: p): { p.receive(); } };
+    }
 
     // The next report on the way back, or none.
-    public fn Optional<Event> nextEvent() { return match (this) { case InPlace(side: s): s.nextEvent(); }; }
+    public fn Optional<Event> nextEvent() {
+        return match (this) { case InPlace(side: s): s.nextEvent(); case ByMessage(posted: p): p.nextEvent(); };
+    }
 
     // Takes the freshest snapshot since the last take, answering whether there was one.
-    public fn bool takeSnapshot() { return match (this) { case InPlace(side: s): s.takeSnapshot(); }; }
+    public fn bool takeSnapshot() {
+        return match (this) { case InPlace(side: s): s.takeSnapshot(); case ByMessage(posted: p): p.takeSnapshot(); };
+    }
 
     // The snapshot taken: the playhead and the counts.
-    public const fn Snapshot snapshot() { return match (this) { case InPlace(side: s): s.snapshot(); }; }
+    public const fn Snapshot snapshot() {
+        return match (this) { case InPlace(side: s): s.snapshot(); case ByMessage(posted: p): p.snapshot(); };
+    }
 
     // The snapshot's row of `slot`, or none past the slots.
     public const fn Optional<SnapshotRow> rowAt(int64 slot) {
-        return match (this) { case InPlace(side: s): s.rowAt(slot: slot); };
+        return match (this) {
+            case InPlace(side: s): s.rowAt(slot: slot);
+            case ByMessage(posted: p): p.rowAt(slot: slot);
+        };
+    }
+
+    // Whether the audio side is the far side's.
+    public const fn bool byMessage() {
+        return match (this) { case InPlace(side: s): false; case ByMessage(posted: p): true; };
     }
 }

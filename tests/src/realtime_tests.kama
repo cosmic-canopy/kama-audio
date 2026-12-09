@@ -28,10 +28,12 @@ import { Tally, named, takes, refuses, countedIn, bufferOf, readyOf, stereoRampO
          audio::AudioPlaybackStats, audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioBuffer,
          audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, audio::ConstantSourceNode,
          audio::ConstantSourceOptions, audio::AudioDestinationNode, audio::BaseAudioContext, audio::GainNode,
-         audio::RenderRequest, audio::DeviceRequest, audio::DeviceRender, audio::LatencyHint, audio::dsp::RateConverter,
+         audio::RenderRequest, audio::PagePort, audio::DeviceRequest, audio::DeviceRender, audio::LatencyHint, audio::dsp::RateConverter,
          audio::dsp::RateError };
 
-export { realtimeTests, realtimeRowsHeldIn, realtimeAudioHeldIn, realtimeFormatIn };
+export { realtimeTests, realtimeRowsHeldIn, realtimeAudioHeldIn, realtimeFormatIn, realtimeByMessageIn, realtimeRefusedIn,
+         routeIs, routedOf, playOn, optionsAt, contextOn, playsAsOffline,
+         playheadAtUpdate, valueFromTheSnapshot, rowReusedReadsItsOwn, silentDestination, countsOf, playInto, sampleOf };
 
 // The package's seams into a real-time context (`friend` grants in `src/realtime.kama`).
 fn isize realtimeRowsHeldIn(ref AudioContext context) { return context.rowsHeld(); }
@@ -39,6 +41,20 @@ fn isize realtimeRowsHeldIn(ref AudioContext context) { return context.rowsHeld(
 fn int64 realtimeAudioHeldIn(ref AudioContext context) { return context.audioHeld(); }
 
 fn DeviceFormat realtimeFormatIn(ref AudioContext context) { return context.deviceFormat(); }
+
+fn bool realtimeByMessageIn(ref AudioContext context) { return context.byMessage(); }
+
+fn int64 realtimeRefusedIn(ref AudioContext context) { return context.refused(); }
+
+// Runs `device` once for `frames` frames on its route: its callback in place, its far side on the page route.
+fn bool playOn(ref ManualDevice device, int64 frames) { return device.render(frames: frames) || device.renderFar(frames: frames); }
+
+// "" when `context` reaches its audio side by message exactly when `byMessage`, or what is wrong.
+fn string routeIs(ref AudioContext context, bool byMessage) {
+    bool by = realtimeByMessageIn(context: context);
+    if (by == byMessage) { return ""; }
+    return byMessage ? "the context's audio side is not the far side's" : "the context's audio side is the far side's";
+}
 
 comptime int64 RAMP = 3000;   // the stereo ramp's frames: left k + 1, right k + 1,000
 
@@ -59,6 +75,19 @@ fn Optional<ManualDevice> manualOf(int64 rate, bool keeps, bool interleaved) {
     o.sampleRate = rate;
     o.keepsRate = keeps;
     o.interleaved = interleaved;
+    Result<ManualDevice, DeviceError> made = ManualDevice.make(options: o);
+    return match (give made) {
+        case Ok(value: d): Optional::Some(value: give d);
+        case Err(error: e): Optional::None;
+    };
+}
+
+// A manual device of two channels at its own 48 kHz, `interleaved` or planar, carrying the page route when `byMessage`
+// (decision 71), its far side drawn from the global heap.
+fn Optional<ManualDevice> routedOf(bool interleaved, bool byMessage) {
+    ManualDeviceOptions o = ManualDeviceOptions.make();
+    o.interleaved = interleaved;
+    o.byMessage = byMessage;
     Result<ManualDevice, DeviceError> made = ManualDevice.make(options: o);
     return match (give made) {
         case Ok(value: d): Optional::Some(value: give d);
@@ -140,7 +169,7 @@ fn string playInto(ref ManualDevice device, const ref DynamicArray<int64> counts
         int64 n = counts[next];
         next = (next + 1) % counts.length();
         if (n > total - played) { n = total - played; }
-        if (!device.render(frames: n)) { return "the device did not run its callback for ${n} frames at frame ${played}"; }
+        if (!playOn(device: device, frames: n)) { return "the device did not run its callback for ${n} frames at frame ${played}"; }
         int64 f = 0;
         while (f < n) {
             Optional<float32> l = device.sampleAt(channel: 0, frame: f);
@@ -187,14 +216,16 @@ fn DynamicArray<int64> countsOf(int64 a, int64 b, int64 c, int64 d, int64 e, int
 
 // The ramp played at 48 kHz through a 48 kHz device of `interleaved` layout, `counts` frames a callback round and round
 // for `total` frames, against the offline render's.
-unsafe fn string playsAsOffline(bool interleaved, const ref DynamicArray<int64> counts, int64 total) {
-    Optional<ManualDevice> md = manualOf(rate: 48000, keeps: false, interleaved: interleaved);
+unsafe fn string playsAsOffline(bool interleaved, const ref DynamicArray<int64> counts, int64 total, bool byMessage) {
+    Optional<ManualDevice> md = routedOf(interleaved: interleaved, byMessage: byMessage);
     ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
     Result<AudioContext, AudioError> made = contextOn(device: device, options: optionsAt(rate: 0, memory: AudioMemory.global()));
     AudioContext context = match (give made) {
         case Ok(value: c): give c;
         case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
     };
+    string route = routeIs(context: context, byMessage: byMessage);
+    if (!route.isEmpty()) { return route; }
     Optional<AudioBufferSourceNode> s = rampIn(context: context);
     if (s.isNone()) { return "the ramp was refused"; }
     context.update();
@@ -341,29 +372,31 @@ unsafe fn string convertsAtPeriod(bool interleaved, int64 period) {
 
 // update() takes the snapshot: the playhead is the quanta the device has had rendered, read only at an update, and a
 // callback served from the last quantum's rest renders no new one.
-unsafe fn string playheadAtUpdate() {
-    Optional<ManualDevice> md = manualOf(rate: 48000, keeps: false, interleaved: true);
+unsafe fn string playheadAtUpdate(bool byMessage) {
+    Optional<ManualDevice> md = routedOf(interleaved: true, byMessage: byMessage);
     ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
     Result<AudioContext, AudioError> made = contextOn(device: device, options: optionsAt(rate: 0, memory: AudioMemory.global()));
     AudioContext context = match (give made) {
         case Ok(value: c): give c;
         case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
     };
+    string route = routeIs(context: context, byMessage: byMessage);
+    if (!route.isEmpty()) { return route; }
     context.update();
     float64 t = context.currentTime();
     if (t != 0) { return "before any callback the playhead is ${t} s"; }
-    if (!device.render(frames: 200)) { return "the device did not run"; }
+    if (!playOn(device: device, frames: 200)) { return "the device did not run"; }
     t = context.currentTime();
     if (t != 0) { return "the playhead moved to ${t} s before an update"; }
     context.update();
     t = context.currentTime();
     float64 want = 256.0 / 48000.0;
     if (t != want) { return "after 200 frames asked, the playhead is ${t} s, not two quanta's ${want}"; }
-    if (!device.render(frames: 56)) { return "the device did not run"; }
+    if (!playOn(device: device, frames: 56)) { return "the device did not run"; }
     context.update();
     t = context.currentTime();
     if (t != want) { return "56 frames more, served from the last quantum's rest, moved the playhead to ${t} s"; }
-    if (!device.render(frames: 1)) { return "the device did not run"; }
+    if (!playOn(device: device, frames: 1)) { return "the device did not run"; }
     context.update();
     t = context.currentTime();
     want = 384.0 / 48000.0;
@@ -372,14 +405,16 @@ unsafe fn string playheadAtUpdate() {
 
 // A parameter's value is the snapshot's at its quantum's first frame: a constant's offset set at each quantum's start
 // reads the quantum the snapshot is of, at each update.
-unsafe fn string valueFromTheSnapshot() {
-    Optional<ManualDevice> md = manualOf(rate: 48000, keeps: false, interleaved: false);
+unsafe fn string valueFromTheSnapshot(bool byMessage) {
+    Optional<ManualDevice> md = routedOf(interleaved: false, byMessage: byMessage);
     ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
     Result<AudioContext, AudioError> made = contextOn(device: device, options: optionsAt(rate: 0, memory: AudioMemory.global()));
     AudioContext context = match (give made) {
         case Ok(value: c): give c;
         case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
     };
+    string route = routeIs(context: context, byMessage: byMessage);
+    if (!route.isEmpty()) { return route; }
     ConstantSourceOptions co = ConstantSourceOptions.make();
     co.offset = 0.5;
     Result<ConstantSourceNode, AudioError> mc = ConstantSourceNode.make(context: context, options: co);
@@ -397,7 +432,7 @@ unsafe fn string valueFromTheSnapshot() {
     int64 asked = 0;
     while (asked < 16) {
         int64 n = asked % 3 == 0 ? 300 : 70;
-        if (!device.render(frames: n)) { return "the device did not run"; }
+        if (!playOn(device: device, frames: n)) { return "the device did not run"; }
         context.update();
         float64 t = context.currentTime();
         int64 rendered = cast<int64>(t * 48000.0 + 0.5);
@@ -411,8 +446,8 @@ unsafe fn string valueFromTheSnapshot() {
 }
 
 // A node made in a row the snapshot still holds another node in reads its own value until a quantum has made it.
-unsafe fn string rowReusedReadsItsOwn() {
-    Optional<ManualDevice> md = manualOf(rate: 48000, keeps: false, interleaved: true);
+unsafe fn string rowReusedReadsItsOwn(bool byMessage) {
+    Optional<ManualDevice> md = routedOf(interleaved: true, byMessage: byMessage);
     ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
     AudioContextOptions o = optionsAt(rate: 0, memory: AudioMemory.global());
     o.nodeCapacity = 1;
@@ -421,20 +456,22 @@ unsafe fn string rowReusedReadsItsOwn() {
         case Ok(value: c): give c;
         case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
     };
+    string route = routeIs(context: context, byMessage: byMessage);
+    if (!route.isEmpty()) { return route; }
     {
         ConstantSourceOptions first = ConstantSourceOptions.make();
         first.offset = 5;
         Result<ConstantSourceNode, AudioError> ma = ConstantSourceNode.make(context: context, options: first);
         ConstantSourceNode a = match (give ma) { case Ok(value: n): give n; case Err(error: e): { return "the first constant was refused"; } };
         context.update();
-        if (!device.render(frames: 128)) { return "the device did not run"; }
+        if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
         context.update();
         float32 va = a.offset().value();
         if (va != 5) { return "the first constant reads ${va}, not 5"; }
     }
     // Its release goes at the next update, the audio side frees it in the next quantum, and the update after reads it.
     context.update();
-    if (!device.render(frames: 128)) { return "the device did not run"; }
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
     context.update();
     isize rows = realtimeRowsHeldIn(context: context);
     if (rows != 0) { return "the first constant's row was not given back: ${rows} held"; }
@@ -445,7 +482,7 @@ unsafe fn string rowReusedReadsItsOwn() {
     float32 vb = b.offset().value();
     if (vb != 7) { return "a node made in the row the snapshot holds the first in reads ${vb}, not its own 7"; }
     context.update();
-    if (!device.render(frames: 128)) { return "the device did not run"; }
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
     context.update();
     vb = b.offset().value();
     return vb == 7 ? "" : "once rendered, the second constant reads ${vb}, not 7";
@@ -547,16 +584,18 @@ unsafe fn string noRoom(bool converting) {
 
 // A destination nothing feeds plays silence on both channels, from memory that hands out poison, so a block that was
 // never written reads as NaNs: its block is cleared before the device reads it.
-unsafe fn string silentDestination(bool interleaved) {
+unsafe fn string silentDestination(bool interleaved, bool byMessage) {
     InlineArray<int64>#(4) cells = [0; (4)];
     cells[3] = -1;
-    Optional<ManualDevice> md = manualOf(rate: 48000, keeps: false, interleaved: interleaved);
+    Optional<ManualDevice> md = routedOf(interleaved: interleaved, byMessage: byMessage);
     ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
     Result<AudioContext, AudioError> made = contextOn(device: device, options: optionsAt(rate: 0, memory: countedIn(cells: addr(of: cells[0]))));
     AudioContext context = match (give made) {
         case Ok(value: c): give c;
         case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
     };
+    string route = routeIs(context: context, byMessage: byMessage);
+    if (!route.isEmpty()) { return route; }
     context.update();
     DynamicArray<int64> counts = countsOf(a: 441, b: 0, c: 0, d: 0, e: 0, f: 0);
     DynamicArray<float32> left = DynamicArray::<float32>.withCapacity(capacity: 882);
@@ -679,6 +718,8 @@ type resource ScriptedDevice implements AudioDevice {
     }
 
     public fn DeviceUnderruns underruns() { return this.inner.underruns(); }
+
+    public fn Optional<PagePort> pagePort() { return Optional::None; }
 }
 
 // A context made with `options` on a scripted device over a copy of `device`, boxed in the global heap.
@@ -1475,13 +1516,13 @@ unsafe fn void realtimeTests(ref Tally t) {
     DynamicArray<int64> odd = countsOf(a: 441, b: 0, c: 0, d: 0, e: 0, f: 0);
     DynamicArray<int64> changing = countsOf(a: 127, b: 1, c: 1, d: 129, e: 4096, f: 255);
     t.verdict(name: "realtime: at 128 frames a callback, interleaved, the device plays the offline render's samples",
-              why: playsAsOffline(interleaved: true, counts: quantum, total: 2560));
+              why: playsAsOffline(interleaved: true, counts: quantum, total: 2560, byMessage: false));
     t.verdict(name: "realtime: at 128 frames a callback, planar, the device plays the offline render's samples",
-              why: playsAsOffline(interleaved: false, counts: quantum, total: 2560));
+              why: playsAsOffline(interleaved: false, counts: quantum, total: 2560, byMessage: false));
     t.verdict(name: "realtime: at 441 frames a callback, in either layout, the device plays the offline render's samples",
-              why: playsAsOffline(interleaved: true, counts: odd, total: 2646) + playsAsOffline(interleaved: false, counts: odd, total: 2646));
+              why: playsAsOffline(interleaved: true, counts: odd, total: 2646, byMessage: false) + playsAsOffline(interleaved: false, counts: odd, total: 2646, byMessage: false));
     t.verdict(name: "realtime: at counts changing call to call, 1 to 4,096, a call ending a frame short of a quantum, in either layout, the device plays the offline render's samples",
-              why: playsAsOffline(interleaved: true, counts: changing, total: 4900) + playsAsOffline(interleaved: false, counts: changing, total: 4900));
+              why: playsAsOffline(interleaved: true, counts: changing, total: 4900, byMessage: false) + playsAsOffline(interleaved: false, counts: changing, total: 4900, byMessage: false));
     t.verdict(name: "realtime: a rate asked that the device gives runs with no converter, as offline at that rate",
               why: askedRateGiven());
     t.verdict(name: "realtime: a device keeping 44.1 kHz under a 48 kHz context plays the converter's samples, interleaved",
@@ -1493,10 +1534,10 @@ unsafe fn void realtimeTests(ref Tally t) {
     t.verdict(name: "realtime: a device giving 512 frames a period plays the converter's samples pulled up to 441 at a time",
               why: convertsAtPeriod(interleaved: false, period: 512));
     t.verdict(name: "realtime: a destination nothing feeds plays silence, never what its block held, in either layout",
-              why: silentDestination(interleaved: true) + silentDestination(interleaved: false));
-    t.verdict(name: "realtime: the playhead is the quanta rendered, read at an update", why: playheadAtUpdate());
-    t.verdict(name: "realtime: a parameter's value is the snapshot's, at its quantum's first frame", why: valueFromTheSnapshot());
-    t.verdict(name: "realtime: a node made in a row the snapshot holds another in reads its own value", why: rowReusedReadsItsOwn());
+              why: silentDestination(interleaved: true, byMessage: false) + silentDestination(interleaved: false, byMessage: false));
+    t.verdict(name: "realtime: the playhead is the quanta rendered, read at an update", why: playheadAtUpdate(byMessage: false));
+    t.verdict(name: "realtime: a parameter's value is the snapshot's, at its quantum's first frame", why: valueFromTheSnapshot(byMessage: false));
+    t.verdict(name: "realtime: a node made in a row the snapshot holds another in reads its own value", why: rowReusedReadsItsOwn(byMessage: false));
     t.verdict(name: "realtime: a make refuses a rate or channels outside Web Audio's ranges, and a request the device cannot play",
               why: refusals());
     t.verdict(name: "realtime: a device giving other channels than asked is NotSupported, and a refused open or start answers its own name, the device closed",

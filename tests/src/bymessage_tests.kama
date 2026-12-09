@@ -1,0 +1,607 @@
+// by message: a real-time context whose device carries a page port (decisions 71 to 73; AUD-29 step 2.4's second
+// part), as on a page that cannot be isolated, where the audio side is the worklet's own instance and the context
+// reaches it only by messages.
+// - The make posts the far side its options, and the far side is an ordinary audio side, drawn from memory of its own.
+// - Each flush posts its commands as their bytes, an install's samples appended; the far side posts after every quantum
+//   what it drained, its events, its snapshot's header and the rows that changed. The device plays what the same graph
+//   plays in place, bit for bit, and the playhead, a parameter's value, an end and a freeing read the same.
+// - A flush's room is the ring's capacity less what was sent and not drained, as the last update read it, so nothing
+//   crossing is ever refused for room (decision 8).
+// - A buffer's samples are copied into the far side at most the budget a quantum, and a flush lands whole once they
+//   have, the flushes behind it after it (decision 73). A buffer's block there is freed once the quantum that applied
+//   its forgetting has run.
+// `ManualDevice`'s page route delivers the page's messages at its next callback and the far side's at the next update,
+// on the test's one thread.
+
+import { Tally, named, takes, countedIn, routeIs, routedOf, playOn, optionsAt, contextOn, playsAsOffline, playheadAtUpdate,
+         valueFromTheSnapshot, rowReusedReadsItsOwn, silentDestination, countsOf, realtimeAudioHeldIn, realtimeRefusedIn,
+         realtimeRowsHeldIn, bufferOf, std::collections::DynamicArray, audio::AudioMemory, audio::AudioError,
+         audio::AudioContext, audio::AudioContextOptions, audio::ManualDevice, audio::ManualDeviceOptions,
+         audio::DeviceError, audio::DeviceState, audio::AudioBuffer, audio::AudioBufferSourceNode,
+         audio::AudioBufferSourceOptions, audio::ConstantSourceNode, audio::ConstantSourceOptions,
+         audio::AudioDestinationNode, audio::GainNode, audio::AudioParam, std::collections::FixedArray, samplesOf, holding,
+         loopOf, framesOf, wholeLoop, timeOf, LOOP_FRAMES, START, RENDER_FRAMES, RAMP_FRAMES, RAMP_FROM };
+
+export { byMessageTests };
+
+// ---- helpers ----------------------------------------------------------------------------------------------------------
+
+// A by-message manual device of two channels at 48 kHz, its far side drawn from `far`.
+fn Optional<ManualDevice> pagedIn(AudioMemory far) {
+    ManualDeviceOptions o = ManualDeviceOptions.make();
+    o.byMessage = true;
+    o.farMemory = far;
+    Result<ManualDevice, DeviceError> made = ManualDevice.make(options: o);
+    return match (give made) {
+        case Ok(value: d): Optional::Some(value: give d);
+        case Err(error: e): Optional::None;
+    };
+}
+
+// "" when every sample of the device's last callback, on both channels, is 0, or the first that is not.
+fn string silentLast(ref ManualDevice device, int64 frames, const ref string when) {
+    int64 f = 0;
+    while (f < frames) {
+        Optional<float32> l = device.sampleAt(channel: 0, frame: f);
+        Optional<float32> r = device.sampleAt(channel: 1, frame: f);
+        float32 lv = match (l) { case Some(value: v): v; case None: -1; };
+        float32 rv = match (r) { case Some(value: v): v; case None: -1; };
+        if (bitcast<uint32>(lv) != 0 || bitcast<uint32>(rv) != 0) { return "${when}, frame ${f} played ${lv}, ${rv} where silence was due"; }
+        f = f + 1;
+    }
+    return "";
+}
+
+// "" when frame f of the device's last callback plays `first + f * step` on both channels, for its first `frames`.
+fn string playsLine(ref ManualDevice device, int64 frames, float32 first, float32 step, const ref string when) {
+    int64 f = 0;
+    while (f < frames) {
+        float32 want = first + cast<float32>(f) * step;
+        Optional<float32> l = device.sampleAt(channel: 0, frame: f);
+        Optional<float32> r = device.sampleAt(channel: 1, frame: f);
+        float32 lv = match (l) { case Some(value: v): v; case None: -1; };
+        float32 rv = match (r) { case Some(value: v): v; case None: -1; };
+        if (lv != want || rv != want) { return "${when}, frame ${f} played ${lv}, ${rv}, not ${want}"; }
+        f = f + 1;
+    }
+    return "";
+}
+
+// A mono buffer of `frames` frames at 48 kHz, frame k holding `scale` * (k + 1), or none.
+unsafe fn Optional<AudioBuffer> scaledRampOf(int64 frames, float32 scale) {
+    Optional<AudioBuffer> made = bufferOf(channels: 1, length: frames, rate: 48000);
+    AudioBuffer b = match (give made) { case Some(value: x): give x; case None: { return Optional::None; } };
+    DynamicArray<float32> ramp = DynamicArray::<float32>.withCapacity(capacity: cast<isize>(frames));
+    int64 k = 0;
+    while (k < frames) {
+        ramp.add(item: scale * cast<float32>(k + 1));
+        k = k + 1;
+    }
+    bool copied = true;
+    borrow ramp.view() as v {
+        Result<Unit, AudioError> r = b.copyToChannel(source: v, channelNumber: 0, bufferOffset: 0);
+        copied = match (r) { case Ok(value: u): true; case Err(error: e): false; };
+    }
+    if (!copied) { return Optional::None; }
+    return Optional::Some(value: give b);
+}
+
+// A mono buffer of `frames` frames at 48 kHz, frame k holding k + 1, or none.
+unsafe fn Optional<AudioBuffer> monoRampOf(int64 frames) {
+    Optional<AudioBuffer> made = bufferOf(channels: 1, length: frames, rate: 48000);
+    AudioBuffer b = match (give made) { case Some(value: x): give x; case None: { return Optional::None; } };
+    DynamicArray<float32> ramp = DynamicArray::<float32>.withCapacity(capacity: cast<isize>(frames));
+    int64 k = 0;
+    while (k < frames) {
+        ramp.add(item: cast<float32>(k + 1));
+        k = k + 1;
+    }
+    bool copied = true;
+    borrow ramp.view() as v {
+        Result<Unit, AudioError> r = b.copyToChannel(source: v, channelNumber: 0, bufferOffset: 0);
+        copied = match (r) { case Ok(value: u): true; case Err(error: e): false; };
+    }
+    if (!copied) { return Optional::None; }
+    return Optional::Some(value: give b);
+}
+
+// ---- the cases --------------------------------------------------------------------------------------------------------
+
+// The make posts the far side's options, and the device's first callback makes it from them, in its own memory: nothing
+// rendered before, a quantum a callback of 128 after. Every block of it is given back once the context and the device
+// are gone.
+unsafe fn string opensTheFarSide() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    {
+        Optional<ManualDevice> md = pagedIn(far: countedIn(cells: addr(of: cells[0])));
+        ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+        Result<AudioContext, AudioError> made = contextOn(device: device, options: optionsAt(rate: 0, memory: AudioMemory.global()));
+        AudioContext context = match (give made) {
+            case Ok(value: c): give c;
+            case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+        };
+        string route = routeIs(context: context, byMessage: true);
+        if (!route.isEmpty()) { return route; }
+        if (device.farQuanta() != 0 || cells[0] != 0) { return "the far side rendered or drew memory before the device's first callback"; }
+        if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+        int64 q = device.farQuanta();
+        if (q != 1) { return "a callback of 128 frames rendered ${q} quanta on the far side, not 1"; }
+        if (cells[0] == 0) { return "the far side drew nothing from its own memory"; }
+        if (!playOn(device: device, frames: 300)) { return "the device did not run"; }
+        q = device.farQuanta();
+        if (q != 4) { return "300 frames more rendered the far side to ${q} quanta, not 4"; }
+    }
+    int64 left = cells[0];
+    return left == 0 ? "" : "${left} blocks of the far side's memory were left out after the context and the device went";
+}
+
+// A flush's room counts what was sent and not yet drained: with a ring of 2, three makes cross two at a time, the third
+// only once a post has said the first two were drained, and nothing is refused on the far side.
+unsafe fn string roomInFlight() {
+    Optional<ManualDevice> md = routedOf(interleaved: true, byMessage: true);
+    ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    AudioContextOptions o = optionsAt(rate: 0, memory: AudioMemory.global());
+    o.ringCapacity = 2;
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: o);
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    string route = routeIs(context: context, byMessage: true);
+    if (!route.isEmpty()) { return route; }
+    Result<GainNode, AudioError> ma = GainNode.make(context: context);
+    Result<GainNode, AudioError> mb = GainNode.make(context: context);
+    Result<GainNode, AudioError> mc = GainNode.make(context: context);
+    if (!ma.isOk() || !mb.isOk() || !mc.isOk()) { return "a gain was refused"; }
+    context.update();
+    context.update();
+    context.update();
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+    context.update();
+    int64 held = realtimeAudioHeldIn(context: context);
+    int64 refused = realtimeRefusedIn(context: context);
+    if (held != 2 || refused != 0) {
+        return "three updates before a quantum left the far side holding ${held} nodes with ${refused} refused, not 2 with none";
+    }
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+    context.update();
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+    context.update();
+    held = realtimeAudioHeldIn(context: context);
+    refused = realtimeRefusedIn(context: context);
+    if (held != 3 || refused != 0) { return "the third make left the far side holding ${held} nodes with ${refused} refused, not 3 with none"; }
+    return postBehindASend();
+}
+
+// A post read just after a flush sent more pops only what it says was drained: on a ring of 3, two makes drained, then
+// a flush that sends one of four more before that post is read leaves room for two, not three, so the far side never
+// holds more than the ring, and all six arrive unrefused.
+unsafe fn string postBehindASend() {
+    Optional<ManualDevice> md = routedOf(interleaved: true, byMessage: true);
+    ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    AudioContextOptions o = optionsAt(rate: 0, memory: AudioMemory.global());
+    o.ringCapacity = 3;
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: o);
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    Result<GainNode, AudioError> m1 = GainNode.make(context: context);
+    Result<GainNode, AudioError> m2 = GainNode.make(context: context);
+    context.update();
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+    Result<GainNode, AudioError> m3 = GainNode.make(context: context);
+    Result<GainNode, AudioError> m4 = GainNode.make(context: context);
+    Result<GainNode, AudioError> m5 = GainNode.make(context: context);
+    Result<GainNode, AudioError> m6 = GainNode.make(context: context);
+    if (!m1.isOk() || !m2.isOk() || !m3.isOk() || !m4.isOk() || !m5.isOk() || !m6.isOk()) { return "a gain was refused"; }
+    context.update();
+    context.update();
+    int64 round = 0;
+    while (round < 3) {
+        if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+        context.update();
+        round = round + 1;
+    }
+    int64 held = realtimeAudioHeldIn(context: context);
+    int64 refused = realtimeRefusedIn(context: context);
+    return held == 6 && refused == 0 ? "" : "six makes left the far side holding ${held} nodes with ${refused} refused, not 6 with none";
+}
+
+// A source's end and a node's freeing come back on the way back: a constant stopped at its second quantum's end reads
+// ended at the update after it, and once dropped its row comes back at the update after the quantum that freed it, by
+// message as in place.
+unsafe fn string endsAndFrees(bool byMessage) {
+    Optional<ManualDevice> md = routedOf(interleaved: true, byMessage: byMessage);
+    ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: optionsAt(rate: 0, memory: AudioMemory.global()));
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    string route = routeIs(context: context, byMessage: byMessage);
+    if (!route.isEmpty()) { return route; }
+    {
+        Result<ConstantSourceNode, AudioError> mc = ConstantSourceNode.make(context: context, options: ConstantSourceOptions.make());
+        ConstantSourceNode c = match (give mc) { case Ok(value: n): give n; case Err(error: e): { return "the constant was refused"; } };
+        AudioDestinationNode d = context.destination();
+        string why = takes(r: c.connect(destination: d), what: "the connect");
+        if (why.isEmpty()) { why = takes(r: c.start(when: 0), what: "the start"); }
+        if (why.isEmpty()) { why = takes(r: c.stop(when: 256.0 / 48000.0), what: "the stop"); }
+        if (!why.isEmpty()) { return why; }
+        context.update();
+        if (!playOn(device: device, frames: 384)) { return "the device did not run"; }
+        if (c.ended()) { return "the constant read ended before an update"; }
+        context.update();
+        if (!c.ended()) { return "the constant did not read ended at the update after its end"; }
+    }
+    isize rows = realtimeRowsHeldIn(context: context);
+    if (rows != 1) { return "with the constant dropped and not yet freed, ${rows} rows were held, not 1"; }
+    context.update();
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+    context.update();
+    rows = realtimeRowsHeldIn(context: context);
+    return rows == 0 ? "" : "the dropped constant's row did not come back: ${rows} held";
+}
+
+// A buffer's samples are copied at most the budget a quantum, and its flush lands whole once they have, the flush behind
+// it after it: with 512 bytes a quantum, a buffer of 384 floats lands at the third quantum, and so does a constant made
+// in the next flush, so the first two quanta are silent, and the third plays both.
+unsafe fn string pacedCopy() {
+    Optional<ManualDevice> md = routedOf(interleaved: true, byMessage: true);
+    ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    AudioContextOptions o = optionsAt(rate: 0, memory: AudioMemory.global());
+    o.copyBudget = 512;
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: o);
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    string route = routeIs(context: context, byMessage: true);
+    if (!route.isEmpty()) { return route; }
+    Optional<AudioBuffer> ramp = monoRampOf(frames: 384);
+    AudioBuffer b = match (give ramp) { case Some(value: x): give x; case None: { return "the buffer was refused"; } };
+    Result<AudioBufferSourceNode, AudioError> ms = AudioBufferSourceNode.make(context: context, options: AudioBufferSourceOptions.make());
+    AudioBufferSourceNode s = match (give ms) { case Ok(value: n): give n; case Err(error: e): { return "the source was refused"; } };
+    AudioDestinationNode d = context.destination();
+    Optional<float64> none = Optional::None;
+    string why = takes(r: s.setBuffer(buffer: give b), what: "the set");
+    if (why.isEmpty()) { why = takes(r: s.connect(destination: d), what: "the source's connect"); }
+    if (why.isEmpty()) { why = takes(r: s.start(when: 0, offset: 0, duration: none), what: "the source's start"); }
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    ConstantSourceOptions co = ConstantSourceOptions.make();
+    co.offset = 1000;
+    Result<ConstantSourceNode, AudioError> mc = ConstantSourceNode.make(context: context, options: co);
+    ConstantSourceNode c = match (give mc) { case Ok(value: n): give n; case Err(error: e): { return "the constant was refused"; } };
+    why = takes(r: c.connect(destination: d), what: "the constant's connect");
+    if (why.isEmpty()) { why = takes(r: c.start(when: 0), what: "the constant's start"); }
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+    why = silentLast(device: device, frames: 128, when: "with a third of the buffer copied");
+    if (!why.isEmpty()) { return why; }
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+    why = silentLast(device: device, frames: 128, when: "with two thirds of the buffer copied");
+    if (!why.isEmpty()) { return why; }
+    // Started late, at the quantum it lands in, the buffer plays from its first frame there.
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+    why = playsLine(device: device, frames: 128, first: 1001, step: 1, when: "the quantum the buffer landed in");
+    if (!why.isEmpty()) { return why; }
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+    return playsLine(device: device, frames: 128, first: 1129, step: 1, when: "the quantum after");
+}
+
+// Two installs in one flush each play their own samples: the far side finds each one's after the one before it.
+unsafe fn string twoInstalls() {
+    Optional<ManualDevice> md = routedOf(interleaved: false, byMessage: true);
+    ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: optionsAt(rate: 0, memory: AudioMemory.global()));
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    string route = routeIs(context: context, byMessage: true);
+    if (!route.isEmpty()) { return route; }
+    Optional<AudioBuffer> ones = scaledRampOf(frames: 256, scale: 1);
+    Optional<AudioBuffer> thousands = scaledRampOf(frames: 256, scale: 1000);
+    AudioBuffer a = match (give ones) { case Some(value: x): give x; case None: { return "the first buffer was refused"; } };
+    AudioBuffer b = match (give thousands) { case Some(value: x): give x; case None: { return "the second buffer was refused"; } };
+    Result<AudioBufferSourceNode, AudioError> ma = AudioBufferSourceNode.make(context: context, options: AudioBufferSourceOptions.make());
+    Result<AudioBufferSourceNode, AudioError> mb = AudioBufferSourceNode.make(context: context, options: AudioBufferSourceOptions.make());
+    AudioBufferSourceNode sa = match (give ma) { case Ok(value: n): give n; case Err(error: e): { return "the first source was refused"; } };
+    AudioBufferSourceNode sb = match (give mb) { case Ok(value: n): give n; case Err(error: e): { return "the second source was refused"; } };
+    AudioDestinationNode d = context.destination();
+    Optional<float64> none = Optional::None;
+    string why = takes(r: sa.setBuffer(buffer: give a), what: "the first set")
+                 + takes(r: sb.setBuffer(buffer: give b), what: "the second set");
+    if (why.isEmpty()) { why = takes(r: sa.connect(destination: d), what: "the first connect"); }
+    if (why.isEmpty()) { why = takes(r: sb.connect(destination: d), what: "the second connect"); }
+    if (why.isEmpty()) { why = takes(r: sa.start(when: 0, offset: 0, duration: none), what: "the first start"); }
+    if (why.isEmpty()) { why = takes(r: sb.start(when: 0, offset: 0, duration: none), what: "the second start"); }
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+    why = playsLine(device: device, frames: 128, first: 1001, step: 1001, when: "both buffers playing");
+    if (!why.isEmpty()) { return why; }
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+    return playsLine(device: device, frames: 128, first: 1001 * 129, step: 1001, when: "their second quantum");
+}
+
+// A buffer's block on the far side is given back once the quantum that applied its forgetting has run: a mono buffer of
+// 256 frames played to its end, read ended, its forgetting flushed, and the next quantum gives back its 1,024 bytes.
+unsafe fn string blockFreed() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    Optional<ManualDevice> md = pagedIn(far: countedIn(cells: addr(of: cells[0])));
+    ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: optionsAt(rate: 0, memory: AudioMemory.global()));
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    string route = routeIs(context: context, byMessage: true);
+    if (!route.isEmpty()) { return route; }
+    Optional<AudioBuffer> ramp = monoRampOf(frames: 256);
+    AudioBuffer b = match (give ramp) { case Some(value: x): give x; case None: { return "the buffer was refused"; } };
+    Result<AudioBufferSourceNode, AudioError> ms = AudioBufferSourceNode.make(context: context, options: AudioBufferSourceOptions.make());
+    AudioBufferSourceNode s = match (give ms) { case Ok(value: n): give n; case Err(error: e): { return "the source was refused"; } };
+    AudioDestinationNode d = context.destination();
+    Optional<float64> none = Optional::None;
+    string why = takes(r: s.setBuffer(buffer: give b), what: "the set");
+    if (why.isEmpty()) { why = takes(r: s.connect(destination: d), what: "the connect"); }
+    if (why.isEmpty()) { why = takes(r: s.start(when: 0, offset: 0, duration: none), what: "the start"); }
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+    int64 withBlock = cells[1];
+    if (!playOn(device: device, frames: 256)) { return "the device did not run"; }
+    context.update();
+    if (!s.ended()) { return "the source did not read ended at the update after its end"; }
+    context.update();
+    if (cells[1] != withBlock) { int64 n = cells[1]; return "the far side held ${n} bytes before its forgetting landed, not ${withBlock}"; }
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+    int64 after = cells[1];
+    return after == withBlock - 1024 ? "" : "the quantum that applied the buffer's forgetting left the far side ${after} bytes, not ${withBlock} less its 1,024";
+}
+
+// The far side posts only the rows that changed since its last post (decision 72): a gain's make changes its row once,
+// a value set at each of two quanta changes it at each, and a quantum that changes nothing posts none. Its memory is
+// poisoned as the tests' allocator hands it out, so a row staged from what no node wrote would differ, and be posted.
+unsafe fn string changedRows() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    Optional<ManualDevice> md = pagedIn(far: countedIn(cells: addr(of: cells[0])));
+    ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: optionsAt(rate: 0, memory: AudioMemory.global()));
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    string route = routeIs(context: context, byMessage: true);
+    if (!route.isEmpty()) { return route; }
+    Result<GainNode, AudioError> mg = GainNode.make(context: context);
+    GainNode g = match (give mg) { case Ok(value: n): give n; case Err(error: e): { return "the gain was refused"; } };
+    context.update();
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+    int64 rows = device.farRows();
+    if (rows != 1) { return "the quantum that made the gain posted ${rows} rows, not 1"; }
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+    rows = device.farRows();
+    if (rows != 0) { return "a quantum that changed nothing posted ${rows} rows"; }
+    string why = takes(r: g.gain().setValueAtTime(value: 0.5, startTime: 256.0 / 48000.0), what: "the first set");
+    if (why.isEmpty()) { why = takes(r: g.gain().setValueAtTime(value: 0.25, startTime: 384.0 / 48000.0), what: "the second set"); }
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+    rows = device.farRows();
+    if (rows != 1) { return "the quantum the first set lands in posted ${rows} rows, not 1"; }
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+    rows = device.farRows();
+    if (rows != 1) { return "the quantum the second set lands in posted ${rows} rows, not 1"; }
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+    rows = device.farRows();
+    if (rows != 0) { return "a quantum after the sets posted ${rows} rows"; }
+    context.update();
+    float32 v = g.gain().value();
+    if (v != 0.25) { return "the gain reads ${v} once its rows came back, not 0.25"; }
+    // A node's second parameter: a buffer source's detune, set at a quantum of its own.
+    Result<AudioBufferSourceNode, AudioError> ms = AudioBufferSourceNode.make(context: context, options: AudioBufferSourceOptions.make());
+    AudioBufferSourceNode s = match (give ms) { case Ok(value: n): give n; case Err(error: e): { return "the source was refused"; } };
+    context.update();
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+    rows = device.farRows();
+    if (rows != 1) { return "the quantum that made the source posted ${rows} rows, not 1"; }
+    float64 at = context.currentTime() + 256.0 / 48000.0;
+    why = takes(r: s.detune().setValueAtTime(value: 100, startTime: at), what: "the detune's set");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+    rows = device.farRows();
+    if (rows != 0) { return "a quantum before the detune's set posted ${rows} rows"; }
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+    rows = device.farRows();
+    if (rows != 1) { return "the quantum the detune's set lands in posted ${rows} rows, not 1"; }
+    context.update();
+    float32 detune = s.detune().value();
+    return detune == 100 ? "" : "the detune reads ${detune} once its row came back, not 100";
+}
+
+// A budget under one sample is refused, and so is a device on the page route whose rate is not the context's: the far
+// side runs at its device's rate, as a page's AudioContext is made at the rate asked.
+unsafe fn string refusals() {
+    Optional<ManualDevice> md = routedOf(interleaved: true, byMessage: true);
+    ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    AudioContextOptions o = optionsAt(rate: 0, memory: AudioMemory.global());
+    o.copyBudget = 3;
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: o);
+    string n = match (made) { case Ok(value: c): "taken"; case Err(error: e): named(e: e); };
+    if (n != "NotSupported") { return "a budget of 3 bytes was ${n}, not NotSupported"; }
+    ManualDeviceOptions k = ManualDeviceOptions.make();
+    k.byMessage = true;
+    k.sampleRate = 44100;
+    k.keepsRate = true;
+    Result<ManualDevice, DeviceError> mk = ManualDevice.make(options: k);
+    ManualDevice keeper = match (give mk) { case Ok(value: d): give d; case Err(error: e): { return "the keeping device was refused"; } };
+    Result<AudioContext, AudioError> other = contextOn(device: keeper, options: optionsAt(rate: 48000, memory: AudioMemory.global()));
+    n = match (other) { case Ok(value: c): "taken"; case Err(error: e): named(e: e); };
+    if (n != "NotSupported") { return "a context at 48 kHz on a page route keeping 44.1 kHz was ${n}, not NotSupported"; }
+    DeviceState s = keeper.state();
+    return s == DeviceState::Closed ? "" : "the refused make did not close the device";
+}
+
+// A buffer whose block the far side has no room for is refused at its landing, and counted with the refusals on the way
+// back (decision 73): its source plays silence, the far side gives back what it drew, and a constant made after it plays.
+unsafe fn string refusedCopy() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    Optional<ManualDevice> md = pagedIn(far: countedIn(cells: addr(of: cells[0])));
+    ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    AudioContextOptions o = optionsAt(rate: 0, memory: AudioMemory.global());
+    o.ringCapacity = 3;
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: o);
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    string route = routeIs(context: context, byMessage: true);
+    if (!route.isEmpty()) { return route; }
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+    int64 drawn = cells[1];
+    cells[3] = drawn + 1024;   // room for a quarter of the buffer's 4,096 bytes
+    Optional<AudioBuffer> ramp = monoRampOf(frames: 1024);
+    AudioBuffer b = match (give ramp) { case Some(value: x): give x; case None: { return "the buffer was refused"; } };
+    Result<AudioBufferSourceNode, AudioError> ms = AudioBufferSourceNode.make(context: context, options: AudioBufferSourceOptions.make());
+    AudioBufferSourceNode s = match (give ms) { case Ok(value: n): give n; case Err(error: e): { return "the source was refused"; } };
+    AudioDestinationNode d = context.destination();
+    Optional<float64> none = Optional::None;
+    string why = takes(r: s.setBuffer(buffer: give b), what: "the set");
+    if (why.isEmpty()) { why = takes(r: s.connect(destination: d), what: "the connect"); }
+    if (why.isEmpty()) { why = takes(r: s.start(when: 0, offset: 0, duration: none), what: "the start"); }
+    if (!why.isEmpty()) { return why; }
+    // The source's five commands cross three at a time: its make, its connect and the install, then the cue and the start.
+    int64 round = 0;
+    while (round < 3) {
+        context.update();
+        if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+        why = silentLast(device: device, frames: 128, when: "with the buffer refused");
+        if (!why.isEmpty()) { return why; }
+        round = round + 1;
+    }
+    if (cells[1] != drawn) { int64 n = cells[1]; return "the far side held ${n} bytes after the refusal, not the ${drawn} it held before"; }
+    context.update();
+    int64 refused = realtimeRefusedIn(context: context);
+    if (refused != 2) { return "${refused} commands were counted refused, not the install the far side had no room for and the cue naming it"; }
+    ConstantSourceOptions co = ConstantSourceOptions.make();
+    co.offset = 0.5;
+    Result<ConstantSourceNode, AudioError> mc = ConstantSourceNode.make(context: context, options: co);
+    ConstantSourceNode c = match (give mc) { case Ok(value: n): give n; case Err(error: e): { return "the constant was refused"; } };
+    why = takes(r: c.connect(destination: d), what: "the constant's connect");
+    if (why.isEmpty()) { why = takes(r: c.start(when: 0), what: "the constant's start"); }
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+    Optional<float32> l = device.sampleAt(channel: 0, frame: 0);
+    float32 lv = match (l) { case Some(value: v): v; case None: -1; };
+    return lv == 0.5 ? "" : "a constant made after the refusal played ${lv}, not 0.5";
+}
+
+// The loop-exact golden's graph plays by message as offline, bit for bit: 2 s of noise looped whole through a ramping
+// gain from frame 37, for all its 768,037 frames, its 384,000 bytes of samples crossing in the first flush, 441 frames a
+// callback and an update every 16.
+unsafe fn string loopExactByMessage() {
+    FixedArray<float32> noise = samplesOf(frames: LOOP_FRAMES, ones: false);
+    Optional<AudioBuffer> madeOut = loopOf(samples: noise, options: wholeLoop(), frames: RENDER_FRAMES);
+    AudioBuffer o = match (give madeOut) { case Some(value: x): give x; case None: { return "the offline render was refused"; } };
+    FixedArray<float32> want = framesOf(b: o);
+    Optional<ManualDevice> md = routedOf(interleaved: true, byMessage: true);
+    ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    AudioContextOptions opts = optionsAt(rate: 0, memory: AudioMemory.global());
+    opts.numberOfChannels = 1;
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: opts);
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    string route = routeIs(context: context, byMessage: true);
+    if (!route.isEmpty()) { return route; }
+    Optional<AudioBuffer> held = holding(samples: noise);
+    AudioBuffer b = match (give held) { case Some(value: x): give x; case None: { return "the buffer was refused"; } };
+    Result<AudioBufferSourceNode, AudioError> ms = AudioBufferSourceNode.make(context: context, options: wholeLoop());
+    AudioBufferSourceNode s = match (give ms) { case Ok(value: n): give n; case Err(error: e): { return "the source was refused"; } };
+    Result<GainNode, AudioError> mg = GainNode.make(context: context);
+    GainNode g = match (give mg) { case Ok(value: n): give n; case Err(error: e): { return "the gain was refused"; } };
+    AudioDestinationNode d = context.destination();
+    AudioParam level = g.gain();
+    Optional<float64> none = Optional::None;
+    string why = takes(r: s.setBuffer(buffer: give b), what: "the set");
+    if (why.isEmpty()) { why = takes(r: s.connect(destination: g), what: "the source's connect"); }
+    if (why.isEmpty()) { why = takes(r: g.connect(destination: d), what: "the gain's connect"); }
+    if (why.isEmpty()) { why = takes(r: level.setValueAtTime(value: RAMP_FROM, startTime: 0.0), what: "the ramp's start"); }
+    if (why.isEmpty()) { why = takes(r: level.linearRampToValueAtTime(value: 1, endTime: timeOf(frame: RAMP_FRAMES)), what: "the ramp"); }
+    if (why.isEmpty()) { why = takes(r: s.start(when: timeOf(frame: START), offset: 0, duration: none), what: "the start"); }
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    int64 played = 0;
+    int64 calls = 0;
+    while (played < RENDER_FRAMES) {
+        int64 n = RENDER_FRAMES - played < 441 ? RENDER_FRAMES - played : 441;
+        if (!playOn(device: device, frames: n)) { return "the device did not run at frame ${played}"; }
+        int64 f = 0;
+        while (f < n) {
+            Optional<float32> got = device.sampleAt(channel: 0, frame: f);
+            float32 v = match (got) { case Some(value: x): x; case None: -1; };
+            float32 w = want[cast<isize>(played + f)];
+            if (bitcast<uint32>(v) != bitcast<uint32>(w)) {
+                int64 at = played + f;
+                return "frame ${at} played ${v} where the offline render has ${w}";
+            }
+            f = f + 1;
+        }
+        played = played + n;
+        calls = calls + 1;
+        if (calls % 16 == 0) { context.update(); }
+    }
+    return "";
+}
+
+unsafe fn void byMessageTests(ref Tally t) {
+    t.verdict(name: "by message: the make posts the far side its options, made at the device's first callback in memory of its own, and given back after",
+              why: opensTheFarSide());
+    DynamicArray<int64> quantum = countsOf(a: 128, b: 0, c: 0, d: 0, e: 0, f: 0);
+    DynamicArray<int64> odd = countsOf(a: 441, b: 0, c: 0, d: 0, e: 0, f: 0);
+    DynamicArray<int64> changing = countsOf(a: 127, b: 1, c: 1, d: 129, e: 4096, f: 255);
+    t.verdict(name: "by message: at 128 frames a callback, in either layout, the device plays the offline render's samples, its buffer crossing in the flush",
+              why: playsAsOffline(interleaved: true, counts: quantum, total: 2560, byMessage: true)
+                   + playsAsOffline(interleaved: false, counts: quantum, total: 2560, byMessage: true));
+    t.verdict(name: "by message: at 441 frames a callback, in either layout, the device plays the offline render's samples",
+              why: playsAsOffline(interleaved: true, counts: odd, total: 2646, byMessage: true)
+                   + playsAsOffline(interleaved: false, counts: odd, total: 2646, byMessage: true));
+    t.verdict(name: "by message: at counts changing call to call, in either layout, the device plays the offline render's samples",
+              why: playsAsOffline(interleaved: true, counts: changing, total: 4900, byMessage: true)
+                   + playsAsOffline(interleaved: false, counts: changing, total: 4900, byMessage: true));
+    t.verdict(name: "by message: a destination nothing feeds plays silence, in either layout",
+              why: silentDestination(interleaved: true, byMessage: true) + silentDestination(interleaved: false, byMessage: true));
+    t.verdict(name: "by message: the loop-exact golden's graph plays as offline, bit for bit, all its 768,037 frames",
+              why: loopExactByMessage());
+    t.verdict(name: "by message: the playhead is the quanta the far side rendered, read at an update", why: playheadAtUpdate(byMessage: true));
+    t.verdict(name: "by message: a parameter's value is the far side's snapshot's, at its quantum's first frame",
+              why: valueFromTheSnapshot(byMessage: true));
+    t.verdict(name: "by message: a node made in a row the snapshot holds another in reads its own value",
+              why: rowReusedReadsItsOwn(byMessage: true));
+    t.verdict(name: "by message: a flush's room is the ring's capacity less what was sent and not drained, so nothing crossing is refused",
+              why: roomInFlight());
+    t.verdict(name: "by message: a source's end and a node's freeing read as in place",
+              why: endsAndFrees(byMessage: false) + endsAndFrees(byMessage: true));
+    t.verdict(name: "by message: a buffer's copy is paced at the budget a quantum, its flush landing whole once copied and the next flush behind it",
+              why: pacedCopy());
+    t.verdict(name: "by message: two installs in one flush each play their own samples", why: twoInstalls());
+    t.verdict(name: "by message: a buffer's block on the far side is given back once the quantum that applied its forgetting has run",
+              why: blockFreed());
+    t.verdict(name: "by message: the far side posts only the rows that changed since its last post", why: changedRows());
+    t.verdict(name: "by message: a buffer the far side has no room for is refused at its landing, counted with the refusals, and nothing after it is held back",
+              why: refusedCopy());
+    t.verdict(name: "by message: a budget under a sample, and a page route not at the context's rate, are NotSupported",
+              why: refusals());
+}

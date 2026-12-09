@@ -16,7 +16,7 @@
 //   which runs on the device's thread.
 // - **Its drop closes the device first,** so no callback runs while what the feed names goes.
 
-import { audio::graph::ContextState, audio::graph::ContextKey, audio::graph::Feed, audio::graph::renderFeed,
+import { audio::graph::ContextState, audio::graph::ContextKey, audio::graph::FarOptions, PagePort, audio::graph::Feed, audio::graph::renderFeed,
          audio::graph::Snapshot, audio::graph::stateFrom, audio::graph::MOST_CHANNELS, audio::graph::QUANTUM,
          audio::dsp::RateConverter, audio::dsp::RateError, AudioMemory, AudioError, BaseAudioContext, AudioDestinationNode, AudioDevice,
          DeviceRequest, LatencyHint, DeviceFormat, DeviceError, DeviceState, DeviceTimestamp, DeviceUnderruns,
@@ -39,6 +39,9 @@ type value AudioContextOptions {
     public isize eventCapacity = 4096;       // the automation events every parameter holds at once (decision 40)
     public isize bufferCapacity = 1024;      // the buffers its sources play and the curves its parameters hold (decisions 44 and 51)
     public LatencyHint latencyHint = LatencyHint::Interactive;   // Web Audio's, handed to the device (decision 67)
+    // On the page route, the bytes of a buffer's samples the far side copies in a quantum, at least one sample's
+    // (decision 73): a large buffer delays its own flush by its copy, never a quantum.
+    public int64 copyBudget = 1048576;
     public AudioMemory memory = AudioMemory.global();
 
     public ctor make() { }
@@ -145,6 +148,8 @@ type resource AudioContext implements BaseAudioContext {
     friend audiotests::realtimeRowsHeldIn[rowsHeld];
     friend audiotests::realtimeAudioHeldIn[audioHeld];
     friend audiotests::realtimeFormatIn[deviceFormat];
+    friend audiotests::realtimeByMessageIn[byMessage];
+    friend audiotests::realtimeRefusedIn[refused];
 
     private ctor adopt(Shared<ContextState, AudioMemory> state, Owned<AudioDevice, AudioMemory> device,
                        Owned<Feed, AudioMemory> feed, Optional<Owned<RateConverter, AudioMemory>> converter,
@@ -177,7 +182,7 @@ type resource AudioContext implements BaseAudioContext {
         if (!rateOk || options.numberOfChannels < 1 || options.numberOfChannels > MOST_CHANNELS || options.nodeCapacity < 1
             || options.ringCapacity < 1 || options.backlogCapacity < 1 || options.connectionCapacity < 1
             || options.channelCapacity < 1 || options.channelCapacity > MOST_CHANNELS || options.eventCapacity < 1
-            || options.bufferCapacity < 1 || !hintSupported(hint: options.latencyHint)) {
+            || options.bufferCapacity < 1 || options.copyBudget < 4 || !hintSupported(hint: options.latencyHint)) {
             return Result::Err(error: AudioError::NotSupported);
         }
         Optional<Owned<Feed, AudioMemory>> fed = try new(allocator: options.memory) Feed.make();
@@ -200,15 +205,34 @@ type resource AudioContext implements BaseAudioContext {
             return Result::Err(error: AudioError::NotSupported);
         }
         float32 rate = asked == 0 ? cast<float32>(format.sampleRate) : asked;
+        // A device carrying a port puts the audio side on its far side (decision 71), which runs at the device's rate,
+        // as a page's AudioContext is made at the rate asked: there is no converter on that route.
+        Optional<PagePort> port = device.pagePort();
+        if (port.isSome() && format.sampleRate != cast<int64>(rate)) {
+            device.close();
+            return Result::Err(error: AudioError::NotSupported);
+        }
         Result<Shared<ContextState, AudioMemory>, AudioError> drawn =
             stateFrom(memory: options.memory, nodeCapacity: options.nodeCapacity, ringCapacity: options.ringCapacity,
                       backlogCapacity: options.backlogCapacity, connectionCapacity: options.connectionCapacity,
                       channels: options.numberOfChannels, channelCapacity: options.channelCapacity,
-                      eventCapacity: options.eventCapacity, bufferCapacity: options.bufferCapacity, sampleRate: rate);
+                      eventCapacity: options.eventCapacity, bufferCapacity: options.bufferCapacity, sampleRate: rate,
+                      port: port);
         Shared<ContextState, AudioMemory> state = match (give drawn) {
             case Ok(value: s): give s;
             case Err(error: e): { device.close(); return Result::Err(error: e); }
         };
+        FarOptions far = FarOptions.make();
+        far.sampleRate = rate;
+        far.channels = options.numberOfChannels;
+        far.channelCapacity = options.channelCapacity;
+        far.nodeCapacity = cast<int64>(options.nodeCapacity);
+        far.ringCapacity = cast<int64>(options.ringCapacity);
+        far.connectionCapacity = cast<int64>(options.connectionCapacity);
+        far.eventCapacity = cast<int64>(options.eventCapacity);
+        far.bufferCapacity = cast<int64>(options.bufferCapacity);
+        far.copyBudget = options.copyBudget;
+        state.openFar(options: far);
         // The converter, when the device gave another rate: boxed in a block of the program's memory, which the feed
         // names and the context's box drops.
         Optional<Owned<RateConverter, AudioMemory>> converter = Optional::None;
@@ -366,6 +390,15 @@ type resource AudioContext implements BaseAudioContext {
     }
 
     private const fn DeviceFormat deviceFormat() { return this.format; }
+
+    // Whether its audio side is the far side's, reached by message (decision 71).
+    private const fn bool byMessage() { return this.graph.byMessage(); }
+
+    // The commands its audio side has refused, as the snapshot the last update took says.
+    private const fn int64 refused() {
+        Snapshot taken = this.graph.lastSnapshot();
+        return taken.refused;
+    }
 
     ~AudioContext() { this.device.close(); }
 }

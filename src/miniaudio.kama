@@ -24,7 +24,7 @@ file @compileFor(!ARCH_WASM32);
 //   CoreAudio's thread when it follows a new default device, where the program's memory may not be called.
 // - **It is native only:** the file is gated `!ARCH_WASM32`, and the web's device is the Wasm Audio Worklet's.
 
-import { AudioMemory, AudioDevice, DeviceRender, DeviceRequest, DeviceFormat, DeviceError, DeviceState, DeviceTimestamp,
+import { AudioMemory, AudioDevice, PagePort, DeviceRender, DeviceRequest, DeviceFormat, DeviceError, DeviceState, DeviceTimestamp,
          DeviceUnderruns, audio::rt::OutputClock, audio::rt::TripleBuffer, audio::rt::CapacityError,
          audio::graph::MOST_CHANNELS, std::memory::Shared, std::time::monotonicNow };
 
@@ -246,6 +246,9 @@ type resource MiniaudioDevice implements AudioDevice {
     public fn DeviceTimestamp timestamp() { return this.inner.timestamp(); }
 
     public fn DeviceUnderruns underruns() { return this.inner.underruns(); }
+
+    // None: its callback reaches the context's audio side in the program's own memory (decision 71).
+    public fn Optional<PagePort> pagePort() { return Optional::None; }
 
     // ---- the tests' seam ----
 

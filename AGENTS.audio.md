@@ -1185,9 +1185,25 @@ This repository's documents, each to one purpose:
          (decision 61), and its browser leg, which runs the web device's cases and its gesture's headless in the pinned
          Firefox and Chrome for Testing. A failed browser run keeps its evidence in `tests/out/evidence/`, and a Firefox
          run that lost its first stream is named so (RESEARCH.md § 18.3): run the gate again;
-       - read kama's log on origin's `dev` since `30eaefdf` (the pin, `30480394`, is 0.9.1085);
+       - read kama's log on origin's `dev` since `a664c29b` (the pin, `30480394`, is 0.9.1085);
        - kyoten records the sibling repositories' commits its gate builds in its `.siblings`
          (`tools/siblings.sh check`); fast-forward each clean checkout to its origin.
+
+       **At the session of 2026-12-09** (the owner: "lets start the next session"): the Windows box's pushes arrived
+       while the session read (kyoten to `fe74319`, `../kama-gpu` and `../kama-graphics`, fps to `9109092`), each
+       fast-forwarded until every sibling matched `.siblings`. kama's `dev` was read from `30eaefdf` to `a664c29b`,
+       0.9.1092 to 0.9.1103, 15 commits:
+       - **0.9.1097 fixes KAUD-16** (`cce063e4`, KR-484): the runner glue's six functions run on the page whichever
+         thread asks, so the worker placement's gesture cases can run once kyoten's pin passes 0.9.1097, the Windows
+         box's bump "after CI is green" (kyoten's FIRST-SLICE, the sixty-seventh session's question 1);
+       - **KAUD-17 is filed as KR-488** (`c4abb324`), claimed by kama's session on the Mac and open, so the package's
+         list names `_main` still;
+       - the rest: views held apart across a call (KR-487) and split by `@disjoint` (KR-459), a parameter's mode in
+         `kama query`'s schema 3 (KR-486), and a platform's packaging step (KR-463). None touches KAUD-2 or KAUD-5.
+
+       This package's gate is green on the pin at `a96a9ad`, in 6 minutes: 458 natively, 448 on wasm, 3 goldens on each
+       leg, the real-output leg, the 13 web cases in both browsers, both placements, and the 5 gesture cases, debug and
+       release. No browser was left running.
 
        **At the second session of 2026-12-08** (the owner: "lets start the next session"): every repository even with
        its origin and with kyoten's `.siblings`, kama's `dev` still at `30eaefdf` (nothing to read), the pin 0.9.1085, and
@@ -3350,13 +3366,15 @@ Those questions stay in kyoten's `audio.md`.
 - **Never edit `../kama` from here.** A compiler or std gap goes in [KAMA_GAPS.md](KAMA_GAPS.md), with a minimal repro
   and the kama version.
 - **Verify, don't trust.** Compile the snippet, run it, read the emitted C. A doc is not evidence, including this one.
-- **Commit on `main`, and push at the session's end** (§ Two machines).
+- **Commit on `main`, and push after each commit** (§ Three machines).
 
-## Two machines
+## Three machines
 
-This repository is the Mac's row; kyoten's graphics track (`@kama/gpu`, `@kama/graphics`) is the Windows box's. Pull
-before work, commit as each step lands, and push at the session's end (the owner, 2026-11-13: "typically you will push
-at the end"). Audio's records live here. kyoten's docs get only what binds kyoten: a
+This repository is the Mac's row. kyoten's work is split three ways since 2026-12-08 (kyoten's FIRST-SLICE, "Three
+machines work the slice"): the Windows box keeps the FPS path, CI and `.siblings`, the Linux box takes Linux drawing,
+and the Mac this package and macOS drawing. Pull before work, commit as each step lands, and push after each commit
+(kyoten's FIRST-SLICE, 2026-12-08, which replaces the owner's word of 2026-11-13, "typically you will push at the
+end"). Audio's records live here. kyoten's docs get only what binds kyoten: a
 decision recorded in `audio.md`, and the KYR-15 row. kyoten's hot spots, `FIRST-SLICE.md` § Where it stands and each
 `ROADMAP.md`'s next id, are where two machines collide, so change them in a commit of their own, pulled first.
 

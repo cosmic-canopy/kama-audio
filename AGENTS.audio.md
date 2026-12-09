@@ -1182,6 +1182,21 @@ This repository's documents, each to one purpose:
          guard with the web's stack pinned at 256 KiB, and asked kama for KR-336, the computed stack bound (kyoten's
          components.md § Decided, 2026-12-08).
        - **Step 2.4's questions were measured and asked** (RESEARCH.md § 18.4 and § 18.5): decisions 71 to 75.
+       - **emsdk moved to 7.0.4 on the Mac** (the owner: "if kama is at 7.0.4 I think we probably would want to use the
+         same as we are on the same box"), since `@kama/gpu`'s bindings follow 7.0.3's WebGPU header (kama-gpu `b58a6b3`)
+         and 7.0.0's lacked a type they name, so every web build on the GPU failed here. `@kama/gpu`'s
+         `tools/check-bindings.sh` is green against 7.0.4's headers. The CI files of kyoten and the seven packages still
+         pin 7.0.3; kama's own CI takes the newest. emsdk unpacks every release into one `upstream/`, so 7.0.0 is gone.
+       - **On 0.9.1085 and emsdk 7.0.4,** kyoten's gate is green (the engine's 1,197 cases on every leg, the tool's 646,
+         fps and the hello cube natively and in both browsers, their web-size records' 7.0.4 entries written); this
+         package's gate is green but one run: **the stack-sizing case's two closes did not resolve within its 8 s** in
+         Chrome for Testing, debug, `main` in a worker. Seen 2 times in 7 runs beside kyoten's gate (its compiles and its
+         own headless browsers drawing on the GPU), 0 in 13 on a quiet machine and 0 in 6 under 14 busy loops, where the
+         closes resolve in 30 to 48 ms: so not CPU starvation, and open. Until it is understood, this gate's browser leg
+         does not run beside kyoten's.
+       - **Two headless Chrome for Testing pages this session left were ended:** a bound of `perl alarm` around
+         `kama run` killed the runner and not its browser. A bound around `kama run` ends its process group, as the gate's
+         `bounded` does.
 
 
        **Readied at the owner's word at the end of the session of 2026-12-07** ("get things ready for the next
@@ -1394,6 +1409,30 @@ This repository's documents, each to one purpose:
              port, its worklet module's URL an option; the package's `@linkName` entry points and its `EXPORTED_FUNCTIONS`,
              `_main` named (KAUD-17); the processor's source appended to the instance at load; the template; and the
              gate's page-route run under `kama run`, the tests' worklet build packed as an asset of their page build.
+
+          **Laid out on 2026-12-08** (read, not built, but the seam):
+          - **The seam is built** (part 1, 2026-12-08): `audio::graph::Link` (`src/graph/link.kama`), an enum held by
+            value in `ContextState`, its one end so far `InPlace(AudioSide)`, carrying the crossing's eight calls
+            (`stageFrom`, `room`, `stage`, `publish`, `nextEvent`, `takeSnapshot`, `snapshot`, `rowAt`); every read of the
+            audio side's own state, the offline render's and the tests' seams, reaches the in-place end by a match. An
+            enum, not a boxed contract, so a context draws no part more (probed in `.scratch/aud-page/seam/`: each end
+            changed in place through a borrowing match, its address stable).
+          - **The by-message end, `ByMessage(Posted)`:** the commands staged into an outbox of the ring's capacity, an
+            install's samples kept by reference as a segment (address, floats), so the page's JS copies them once,
+            straight into the posted buffer; `publish` posts the commands and segments as one message through the
+            device's port; `room` is the capacity less what was sent and staged and not yet drained; a `receive()` at the
+            top of `settle()` (none in place) applies each post that came back: the far side's drained count, its events
+            into an inbox ring of the event capacity, its header and changed rows into the snapshot kept here.
+          - **The far side, `Far`:** an ordinary `AudioSide` built from the options the first message carries (rate,
+            channels, the capacities). A message's commands are copied in on arrival, small, and a block drawn for each
+            install's samples, a refusal reported; each quantum it first copies through its port at most the budget
+            (1 MiB) and lands each flush whose copies are done, an install pointing at its block, into its ring; then the
+            quantum; then the post: drained, events, header, changed rows (the last posted rows kept to compare). A
+            buffer's block is freed a quantum after its `Forget` or its replacement lands.
+          - **Two port contracts,** the page's (post a flush, receive a post) and the far side's (copy a chunk of an
+            arrived message, post), implemented by the page and processor JS on the web and by an in-process fake in the
+            tests, so the pacing and the bytes are tested natively and under node. The device says which end it carries
+            with a member that answers its page port, or none.
 
        Then WAV through dr_wav (AUD-21), and AUD-29's *Done* in ROADMAP_DETAIL.md: `examples/loop` natively and in both
        pinned browsers, its wasm and render cost measured, and its FEATURES.md rows `built`. Then AUD-30's first part

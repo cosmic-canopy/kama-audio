@@ -2292,8 +2292,8 @@ others, and the sharpened ones, were proved by mutation (§ Proved by mutation).
 - a buffer crosses in its flush and its source plays to its end;
 - a buffer of 4 MiB, four times the copy budget, lands whole and plays its last chunk's samples, each chunk's value its
   own and about -108 dBFS, and a source in the flush behind it plays to its end;
-- two buffers installed in one flush each cross with their own samples, 5 / 2^20 and 6 / 2^20, and the far side plays
-  their sum, exact in a float;
+- two buffers installed in one flush, a mono one and a stereo one whose channels differ, each cross with their own
+  samples, and the far side plays their sum on each channel, exact in a float;
 - the page hands the posts' buffers back, idle and flushing every update, so the far side makes at most one for
   every ten of some 375 posts a second;
 - a buffer of 80 MB, where the instance may grow to 64 MB, is refused and counted, and a source made after it plays;
@@ -3039,6 +3039,27 @@ read the page's memory in one process, and the refused copy's case moved to a ri
 - **the rerun caught 12 of 15.** Three are equivalent here: a flush the far side refused read as taken, which only full
   queues can make, and the page's room never lets them fill; the fake's copy of the inbox's bytes rather than the
   message's, past its own copy of the head, which nothing reads; and the host answering it rendered before the far side
-  is made, which the fake never asks, its delivery coming first in the same callback. On the web the last would place
-  the far side's first frame early, and the page route's pass holds it.
+  is made, which the fake never asks, its delivery coming first in the same callback. It is equivalent on the web too:
+  the processor delivers everything that arrived before its first fill, the open first (§ The page route on the web,
+  below).
+
+### The page route on the web (2026-12-09)
+
+The page's JS, the processor, the seam's page route, the device's route and the instance's entry points, run in Chrome
+for Testing 157, debug, each mutation building the worklet's instance and running the page route's cases under
+`kama run` (`.scratch/aud-page/mutate_page.py` and `mutate_flag.py`, from a worktree):
+- **the first pass, on the first build (`1c9e6ee`), caught 32 of 38.** Of its 6 misses, two were checks that went as
+  redundant: an answer's status, since a module that is not JS fails at `addModule` without it, and a context closed
+  meanwhile given no node, since the seam lets the node go with the context either way. One, each segment read from the
+  first's samples, a case now holds (two buffers in one flush). The node's connection, a landed message kept, and the
+  host answering it rendered before the far side is made are the second pass's, or above.
+- **the second, on the package's own target (`72c7214`), caught 25 of 34,** and 26 once the two-buffer case was made
+  stereo, which caught a channel read from the first's frames. Of the 8 left:
+  - five are guards the package's own calls never reach: the inbox's room on a head, which is never longer than the
+    inbox it is copied to; a fill, and a make, of no channels or frames; a quantum past the block, which the make sizes
+    for every quantum; and the context's quantum passed to the processor, 128 in both browsers, which give no other;
+  - two keep a message the processor is done with, a dropped one or a landed one, which costs memory and changes
+    nothing a case can read;
+  - one is held by review: the node connected to the destination, whose output no API reads, so the cases hear the
+    node itself.
 

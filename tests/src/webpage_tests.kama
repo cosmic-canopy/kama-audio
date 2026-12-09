@@ -89,6 +89,23 @@ unsafe fn string flaglessUrl() {
 comptime int64 CHUNK = 262144;
 fn float32 chunkValue(int64 chunk) { return cast<float32>(chunk + 1) / 1048576.0; }
 
+// Writes `frames` samples into `buffer`'s channel `channel`: the paced case's chunks, `chunked`, or `level` throughout;
+// or why not.
+fn string filled(ref AudioBuffer buffer, int32 channel, int64 frames, bool chunked, float32 level) {
+    string why = "";
+    DynamicArray<float32> values = DynamicArray::<float32>.withCapacity(capacity: cast<isize>(frames));
+    int64 k = 0;
+    while (k < frames) {
+        values.add(item: chunked ? chunkValue(chunk: k / CHUNK) : level);
+        k = k + 1;
+    }
+    borrow values.view() as v {
+        Result<Unit, AudioError> wrote = buffer.copyToChannel(source: v, channelNumber: channel, bufferOffset: 0);
+        if (!wrote.isOk()) { why = "the buffer's samples were refused"; }
+    }
+    return why;
+}
+
 // A web device whose worklet module is `module`, or none.
 unsafe fn Optional<WebAudioDevice> pagedDevice(const ref string module) {
     Result<WebAudioDevice, DeviceError> made = WebAudioDevice.make(options: WebAudioDeviceOptions.make(), module: module);
@@ -177,34 +194,29 @@ type resource WebPageCases implements App {
         };
     }
 
-    // A source of a mono buffer of `frames` frames at RATE, `level` throughout or, `chunked`, the paced case's chunks,
-    // started at once from `offset` seconds, to the destination, kept as `slot` 0 (the case's source) or 1 (the one
-    // after), or why not.
+    // A source of a buffer of `frames` frames at RATE, `level` throughout or, `chunked`, the paced case's chunks, and a
+    // second channel of `right` throughout when that is not 0, started at once from `offset` seconds, to the
+    // destination, kept as `slot` 0 (the case's source) or 1 (the one after), or why not.
     unsafe fn string silentSource(int64 frames, float64 offset, int32 slot) {
-        return this.sourceOf(frames: frames, offset: offset, slot: slot, chunked: false, level: 0.0);
+        return this.sourceOf(frames: frames, offset: offset, slot: slot, chunked: false, level: 0.0, right: 0.0);
     }
 
-    unsafe fn string sourceOf(int64 frames, float64 offset, int32 slot, bool chunked, float32 level) {
+    unsafe fn string sourceOf(int64 frames, float64 offset, int32 slot, bool chunked, float32 level, float32 right) {
         string why = "";
         match (this.context) {
             case Some(value: c): {
                 Result<AudioBufferSourceNode, AudioError> ms = AudioBufferSourceNode.make(context: c, options: AudioBufferSourceOptions.make());
                 match (give ms) {
                     case Ok(value: s): {
-                        Optional<AudioBuffer> mb = bufferOf(channels: 1, length: frames, rate: cast<float32>(RATE));
+                        int32 channels = right != 0.0 ? 2 : 1;
+                        Optional<AudioBuffer> mb = bufferOf(channels: channels, length: frames, rate: cast<float32>(RATE));
                         match (give mb) {
                             case Some(value: buffer): {
                                 if (chunked || level != 0.0) {
-                                    DynamicArray<float32> values = DynamicArray::<float32>.withCapacity(capacity: cast<isize>(frames));
-                                    int64 k = 0;
-                                    while (k < frames) {
-                                        values.add(item: chunked ? chunkValue(chunk: k / CHUNK) : level);
-                                        k = k + 1;
-                                    }
-                                    borrow values.view() as v {
-                                        Result<Unit, AudioError> wrote = buffer.copyToChannel(source: v, channelNumber: 0, bufferOffset: 0);
-                                        if (!wrote.isOk()) { why = "the buffer's samples were refused"; }
-                                    }
+                                    why = filled(buffer: buffer, channel: 0, frames: frames, chunked: chunked, level: level);
+                                }
+                                if (why.isEmpty() && right != 0.0) {
+                                    why = filled(buffer: buffer, channel: 1, frames: frames, chunked: false, level: right);
                                 }
                                 Result<Unit, AudioError> set = s.setBuffer(buffer: give buffer);
                                 if (why.isEmpty() && !set.isOk()) { why = "the buffer's set was refused"; }
@@ -453,7 +465,7 @@ type resource WebPageCases implements App {
             // 1,048,576 frames: 4 MiB of samples, which cross at 1 MiB a quantum, each chunk its own value; played from
             // 0.1 s before their end, so the last chunk's.
             if (this.fault.isEmpty()) {
-                this.fault = this.sourceOf(frames: 4 * CHUNK, offset: cast<float64>(4 * CHUNK) / 48000.0 - 0.1, slot: 0, chunked: true, level: 0.0);
+                this.fault = this.sourceOf(frames: 4 * CHUNK, offset: cast<float64>(4 * CHUNK) / 48000.0 - 0.1, slot: 0, chunked: true, level: 0.0, right: 0.0);
             }
             this.tapped = false;
             this.heardLast = false;
@@ -493,19 +505,23 @@ type resource WebPageCases implements App {
     }
 
     // ---- 7: two buffers installed in one flush ----
-    // Each buffer's samples cross as their own segment of the flush: two sources of 1 s, 5 / 2^20 and 6 / 2^20 throughout,
-    // made before one update, so their installs share its flush, play together from the quantum it lands in, and the far
-    // side's output is their sum, 11 / 2^20, exact in a float. A segment read from another's samples plays 10 or 12.
+    // Each buffer's samples cross as their own segment of the flush, and each channel of the far side's output as its
+    // own: two sources of 1 s made before one update, so their installs share its flush and play together from the
+    // quantum it lands in, a mono one of 5 / 2^20 throughout and a stereo one of 6 / 2^20 left and 2 / 2^20 right. The
+    // output is 11 / 2^20 left and 7 / 2^20 right, and the analyser's mono mix of it 9 / 2^20, each exact in a float. A
+    // segment read from another's samples, or a channel from another's frames, plays another value.
     unsafe fn void twoInOne() {
-        string name = "web page: two buffers installed in one flush each cross with their own samples, the far side playing their sum";
-        float32 sum = cast<float32>(11) / 1048576.0;
+        string name = "web page: two buffers installed in one flush, one stereo, each cross with their own samples, the far side playing their sum on each channel";
+        float32 sum = cast<float32>(9) / 1048576.0;
         if (this.stage == 0) {
             this.fault = this.contextUp();
             if (this.fault.isEmpty()) {
-                this.fault = this.sourceOf(frames: RATE, offset: 0.0, slot: 0, chunked: false, level: cast<float32>(5) / 1048576.0);
+                this.fault = this.sourceOf(frames: RATE, offset: 0.0, slot: 0, chunked: false, level: cast<float32>(5) / 1048576.0,
+                                           right: 0.0);
             }
             if (this.fault.isEmpty()) {
-                this.fault = this.sourceOf(frames: RATE, offset: 0.0, slot: 1, chunked: false, level: cast<float32>(6) / 1048576.0);
+                this.fault = this.sourceOf(frames: RATE, offset: 0.0, slot: 1, chunked: false, level: cast<float32>(6) / 1048576.0,
+                                           right: cast<float32>(2) / 1048576.0);
             }
             this.tapped = false;
             this.heardLast = false;
@@ -519,10 +535,7 @@ type resource WebPageCases implements App {
                 this.tapped = audiotests_tap() != 0;
             } else {
                 float64 v = audiotests_tapped();
-                if (v == cast<float64>(sum)) { this.heardLast = true; }
-                if (v == cast<float64>(cast<float32>(10) / 1048576.0) || v == cast<float64>(cast<float32>(12) / 1048576.0)) {
-                    this.heardOther = v;
-                }
+                if (v == cast<float64>(sum)) { this.heardLast = true; } else if (v != 0.0) { this.heardOther = v; }
             }
             bool first = this.ended(slot: 0);
             bool second = this.ended(slot: 1);
@@ -531,7 +544,7 @@ type resource WebPageCases implements App {
             int64 r = this.refused();
             float64 other = this.heardOther;
             if (why.isEmpty() && !(first && second)) { why = "after ${PAGE_LIMIT} ms the two sources had not both ended"; }
-            if (why.isEmpty() && other != 0.0) { why = "the far side played ${other}, one buffer's samples twice, where their sum ${sum} was due"; }
+            if (why.isEmpty() && other != 0.0) { why = "the far side played ${other}, where the two sources' mix ${sum} or silence was due"; }
             if (why.isEmpty() && !this.heardLast) { why = "the far side's output was never the two sources' sum ${sum}"; }
             if (why.isEmpty() && r != 0) { why = "${r} commands were refused"; }
             this.tally.verdict(name: name, why: why);

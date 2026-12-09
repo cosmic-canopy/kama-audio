@@ -489,6 +489,10 @@ This repository's documents, each to one purpose:
       mode, the first 8 seen red against a stub; 2 more `by message` cases, for the host; the gate's guards that the
       instance exports the three entry points, that no other build carries them, and that the package's `emSettings`
       are its target's alone;
+    - proved by mutation (SPEC.md § Proved by mutation): the host 12 of 15, 3 equivalent; the page route 32 of 38 on the
+      first build, two redundant checks gone and a case added, then 26 of 34 on the package's target, after the
+      two-buffer case was made stereo, the 8 left out of reach of the package's own calls, memory only, or the node's
+      connection, held by review;
     - **found on the way:** emscripten takes a library entry that is a string as code, so the processor's text is a
       function's answer; the page's build has a fixed 16 MB memory unless the program lets it grow, so both page-route
       builds set `ALLOW_MEMORY_GROWTH`; and the C seam read `__builtin_wasm_tls_size()` in every build, which a build
@@ -1236,9 +1240,10 @@ This repository's documents, each to one purpose:
        the package's own target (decision 74, revised twice). The Mac rebuilt the pin from a clean clone (58 s, 0.9.1085
        kept in kyoten's `.scratch/kama-pin-0.9.1085`), and this package moved to it (`933c2a3`): KAUD-16 is fixed there and
        retired. kama's `dev` was read on to `7adb6bdb` (0.9.1106): 0.9.1104 fixes KAUD-17, which the package had stopped
-       needing. **The next session** goes on with the mutation pass's verdicts if this one did not record them (SPEC.md
-       § Proved by mutation; `.scratch/aud-page/mutate_flag.py`), then the gesture cases with `main` in a worker, which
-       KAUD-16 held back, then WAV through dr_wav (AUD-21).
+       needing. The far side's code was proved by mutation on the package's target (SPEC.md § Proved by mutation).
+       **The next session** goes on with the gesture cases with `main` in a worker, which KAUD-16 held back: the case
+       stops the click's propagation with `emscripten_run_script`, which runs where `main` does, so in a worker it
+       reaches no `document`; then WAV through dr_wav (AUD-21).
 
        **At the second session of 2026-12-08** (the owner: "lets start the next session"): every repository even with
        its origin and with kyoten's `.siblings`, kama's `dev` still at `30eaefdf` (nothing to read), the pin 0.9.1085, and

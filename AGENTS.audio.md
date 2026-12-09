@@ -1214,9 +1214,53 @@ This repository's documents, each to one purpose:
          (decision 61), and its browser leg, which runs the web device's cases and its gesture's headless in the pinned
          Firefox and Chrome for Testing. A failed browser run keeps its evidence in `tests/out/evidence/`, and a Firefox
          run that lost its first stream is named so (RESEARCH.md § 18.3): run the gate again;
-       - read kama's log on origin's `dev` since `7adb6bdb` (the pin, `a664c29b`, is 0.9.1103);
+       - read kama's log on origin's `dev` since `b6fd6099` (the pin, `a664c29b`, is 0.9.1103): `git -C ../kama fetch
+         origin dev`, then `git log b6fd6099..origin/dev`. Never read `../kama`'s own `dev`, which holds kama's Mac
+         session's commits before it pushes them;
+       - read this package's CI on `main`'s newest commit, and fix it first if red: GitHub's API is readable without
+         signing in, and `gh` is not on the Mac (`curl -s https://api.github.com/repos/cosmic-canopy/kama-audio/actions/runs?per_page=3`,
+         then each job's `check-runs/<id>/annotations`, which carry the FAIL lines);
        - kyoten records the sibling repositories' commits its gate builds in its `.siblings`
          (`tools/siblings.sh check`); fast-forward each clean checkout to its origin.
+
+       **Readied at the owner's word at the end of the session of 2026-12-09** ("get things ready for the next
+       session"):
+       - **Every repository is even with its origin and clean:** `../kama-window`, `../kama-gpu` and `../kama-graphics`
+         were fast-forwarded to their Firefox update policy commits (`03ee60c`, `038a350`, `76de832`). `../kama-graphics`
+         differs from kyoten's `.siblings` (`bd42661`), which is the Windows box's to record.
+       - **The two worktrees the session made are removed:** `.scratch/aud-page/wt-farhost` (the mutation pass) and
+         `size2/pkg-before` (the size measured before the page route). No browser is left running.
+       - **kama's `dev` on origin is read to `b6fd6099`:** 0.9.1104 there makes a web build's `.js` and `.html` end their
+         lines in LF on every host (`9498693b`, kyoten's KY-79), and KR-489 is a fiber scheduler fix. Neither touches
+         KAUD-2 or KAUD-5. **The session's read "to `7adb6bdb`" was `../kama`'s own `dev`,** where kama's Mac session's
+         0.9.1104 to 0.9.1106 wait unpushed, KR-488's fix of KAUD-17 among them, so KAMA_GAPS.md's KAUD-17 is corrected;
+         it is moot here either way. Item 0 above now names origin's `dev`.
+       - **This package's CI has been red on every runner since it was added** (`3d64480`, 2026-12-08), and no session
+         had read it. Fixing it is the next session's first work, before the gesture cases. It was read from the
+         annotations of the runs on `72c7214` and `f55f939`. kyoten's FIRST-SLICE had listed the first run's failures on
+         2026-12-08 as this package's to lay out:
+         - **Linux and Windows: the web device's 20 cases answer NotSupported** in Firefox, since a hosted runner has no
+           audio output. kyoten's gate runs its browser legs on macOS's runner alone (`KAMA_BROWSER_LEGS`, web-and-native.md
+           § Decided, 2026-12-08, question 14): each skip is printed, and macOS fails if it skips one. This package's gate
+           and `ci.yml` do not have that switch yet.
+         - **Linux: the real-output leg runs where no output opens** ("the default output's open answered NotSupported").
+           Decision 61's guard either runs it where it should skip it, or a virtual output is wanted. FIRST-SLICE: "A
+           virtual output on Linux ... `@kama/audio`'s to lay out".
+         - **Windows: two stall-watch cases find no process list** ("processes.txt lists no <pid>"; "seen.txt does not
+           say the group had gone").
+         - **macOS: timing on a shared runner.** The null device's frames within 1 ms miss by 1.0 to 2.2 ms, and the real
+           output by 5.9 ms. The stack-sizing case's closes never resolve, the flake seen here 2 times in 7 beside kyoten's
+           gate, in the worker placement as well.
+         - **macOS: two page-route cases this session added.** The posts' buffers case fails with "idle, the far side made
+           56 buffers for 384 posts, more than one in ten" (`f55f939`). The output timestamp case fails with "its output
+           timestamp's 0.26635 s is ahead of its currentTime's 0.264 s" (`72c7214`). The second may be a real fault in how
+           the page route places the far side's frames on the context's clock, not timing: reproduce it first.
+         - **How each is fixed:** a red case is reproduced before it is fixed, on the Mac under load (beside kyoten's gate,
+           or the busy loops of RESEARCH.md § 18.3). A timing bound is a ratchet, so loosening one is the owner's decision,
+           with its reason; ask it with the measurement.
+       - **Then, in order:** the gesture cases with `main` in a worker; WAV through dr_wav (AUD-21); AUD-29's *Done*,
+         `examples/loop` natively and in both browsers with its costs measured; then AUD-30's first part (decision 62),
+         which kyoten's audio module (KYR-15) binds for the fps.
 
        **At the session of 2026-12-09** (the owner: "lets start the next session"): the Windows box's pushes arrived
        while the session read (kyoten to `fe74319`, `../kama-gpu` and `../kama-graphics`, fps to `9109092`), each
@@ -1239,8 +1283,9 @@ This repository's documents, each to one purpose:
        moved to 0.9.1103 (kyoten `035772a`, the Windows box's bump) and a probe showed kama's adopted targets carry it, as
        the package's own target (decision 74, revised twice). The Mac rebuilt the pin from a clean clone (58 s, 0.9.1085
        kept in kyoten's `.scratch/kama-pin-0.9.1085`), and this package moved to it (`933c2a3`): KAUD-16 is fixed there and
-       retired. kama's `dev` was read on to `7adb6bdb` (0.9.1106): 0.9.1104 fixes KAUD-17, which the package had stopped
-       needing. The far side's code was proved by mutation on the package's target (SPEC.md § Proved by mutation).
+       retired. kama's `dev` was read on to `7adb6bdb` (0.9.1106), which turned out at the readying (above) to be
+       `../kama`'s own `dev`, kama's Mac session's commits not yet pushed: its 0.9.1104 fixes KAUD-17 (`d60fefe5`,
+       KR-488), which the package had stopped needing, and is not on origin. The far side's code was proved by mutation on the package's target (SPEC.md § Proved by mutation).
        **The next session** goes on with the gesture cases with `main` in a worker, which KAUD-16 held back: the case
        stops the click's propagation with `emscripten_run_script`, which runs where `main` does, so in a worker it
        reaches no `document`; then WAV through dr_wav (AUD-21).

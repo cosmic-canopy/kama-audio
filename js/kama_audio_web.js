@@ -1,7 +1,7 @@
 // js/kama_audio_web.js — @kama/audio's page half of the web device, audio::WebAudioDevice (decisions 12, 15, 53, 63, 66
 // to 68 and 71 to 75): the page's AudioContext, and on the shared route the Wasm Audio Worklet's thread, processor and
-// node; the page route's own calls are js/kama_audio_page.js's. The C seam (csrc/kama_audio_web.c) calls these, and the
-// worklet instance's entry points the far side's port; nothing else does.
+// node; the page route's own calls, and the far side's in the worklet's instance, are js/kama_audio_page.js's. The C
+// seam (csrc/kama_audio_web.c) calls these; nothing else does.
 //
 // - **The build chooses the route** (decision 71), by -sAUDIO_WORKLET, which the program sets, never the package
 //   (decision 12, KAUD-5: emSettings take no gate): with it the shared route, emscripten's worklet functions, which exist
@@ -17,13 +17,6 @@
 //   them once each animation frame through `watch`, and the program's thread reads the latest without waiting.
 
 addToLibrary({
-  // The far side's port in the worklet's instance (decisions 73 and 74), in every build, since the package exports its
-  // entry points into each: the processor's, which it hands the instance it makes as `Module['kamaAudioFar']`
-  // (`$kamaAudioProcessor`). Each is a double or a pointer, the seam having converted every int64.
-  kama_audio_farjs_copy: (message, at, into, floats) => Module['kamaAudioFar']['copy'](message, at, into, floats),
-  kama_audio_farjs_release: (message) => Module['kamaAudioFar']['release'](message),
-  kama_audio_farjs_post: (bytes, count) => Module['kamaAudioFar']['post'](bytes, count),
-
   // The page's audio objects, by handle: emscripten's table on the shared route, whose worklet functions take its handles,
   // and the package's own on the page route.
 #if AUDIO_WORKLET

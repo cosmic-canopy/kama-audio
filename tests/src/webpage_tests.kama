@@ -1,8 +1,8 @@
-file @compileFor(ARCH_WASM32, !WORKLET_INSTANCE);
+file @compileFor(ARCH_WASM32, !AUDIO_WORKLET_INSTANCE);
 
 // web-page: audio::WebAudioDevice on the page route (decisions 71 to 76; AUD-29 step 2.4's third part), the gate's
 // page-route run (decision 75). tools/test.sh builds this program's worklet instance first (tests/kama.json's
-// WEB_WORKLET, `--define WORKLET_INSTANCE`) into tests/instance/, then runs
+// WEB_WORKLET, `--define AUDIO_WORKLET_INSTANCE`) into tests/instance/, then runs
 // `kama run tests/kama.json --target WEB_PAGE --headless -- web-page <kind>` in each browser tools/browsers.mjs names,
 // debug and release: a build whose memory is not shared, which `kama run` serves unisolated, as a page that cannot be
 // isolated is, with the instance packed as an asset of the page's build.
@@ -76,6 +76,13 @@ unsafe fn string hostlessUrl() {
     return urlOf(kind: 1, text: text);
 }
 
+// A module that loads as an instance does and has no far side at all, as an instance built without the package's
+// AUDIO_WORKLET_INSTANCE, which carries none of its entry points.
+unsafe fn string flaglessUrl() {
+    string text = "var createEngine = async () => ({});";
+    return urlOf(kind: 1, text: text);
+}
+
 // The paced case's samples: chunk c of the buffer's four 1 MiB chunks holds (c + 1) / 2^20 throughout, about -108 dBFS,
 // which no one hears, and each exact in a float.
 comptime int64 CHUNK = 262144;
@@ -116,9 +123,9 @@ type resource WebPageCases implements App {
     Optional<GainNode> gain = Optional::None;   // the handed-back case's, set each tick so each update flushes
     int32 phase = 0;
     int64 ticks = 0;
-    bool tapped = false;      // the paced case's analyser is on the far side's node
-    bool heardLast = false;   // it read the last chunk's sample
-    float64 heardOther = 0.0; // a sample it read of another chunk, 0 for none
+    bool tapped = false;      // the analyser of the cases that listen is on the far side's node
+    bool heardLast = false;   // it read the sample due: the paced case's last chunk's, or the two sources' sum
+    float64 heardOther = 0.0; // a sample it read of another chunk, or another sum, 0 for none
 
     public unsafe ctor make(string browser, string module) {
         this.tally = Tally.make();
@@ -169,12 +176,14 @@ type resource WebPageCases implements App {
         };
     }
 
-    // A source of a mono buffer of `frames` frames at RATE, silence or, `chunked`, the paced case's chunks, started at
-    // once from `offset` seconds, to the destination, kept as `slot` 0 (the case's source) or 1 (the one after), or why
-    // not.
-    unsafe fn string silentSource(int64 frames, float64 offset, int32 slot) { return this.sourceOf(frames: frames, offset: offset, slot: slot, chunked: false); }
+    // A source of a mono buffer of `frames` frames at RATE, `level` throughout or, `chunked`, the paced case's chunks,
+    // started at once from `offset` seconds, to the destination, kept as `slot` 0 (the case's source) or 1 (the one
+    // after), or why not.
+    unsafe fn string silentSource(int64 frames, float64 offset, int32 slot) {
+        return this.sourceOf(frames: frames, offset: offset, slot: slot, chunked: false, level: 0.0);
+    }
 
-    unsafe fn string sourceOf(int64 frames, float64 offset, int32 slot, bool chunked) {
+    unsafe fn string sourceOf(int64 frames, float64 offset, int32 slot, bool chunked, float32 level) {
         string why = "";
         match (this.context) {
             case Some(value: c): {
@@ -184,11 +193,11 @@ type resource WebPageCases implements App {
                         Optional<AudioBuffer> mb = bufferOf(channels: 1, length: frames, rate: cast<float32>(RATE));
                         match (give mb) {
                             case Some(value: buffer): {
-                                if (chunked) {
+                                if (chunked || level != 0.0) {
                                     DynamicArray<float32> values = DynamicArray::<float32>.withCapacity(capacity: cast<isize>(frames));
                                     int64 k = 0;
                                     while (k < frames) {
-                                        values.add(item: chunkValue(chunk: k / CHUNK));
+                                        values.add(item: chunked ? chunkValue(chunk: k / CHUNK) : level);
                                         k = k + 1;
                                     }
                                     borrow values.view() as v {
@@ -342,9 +351,19 @@ type resource WebPageCases implements App {
     // ---- 2: an instance that makes no far side ----
     unsafe fn void hostless() {
         string name = "web page: a worklet instance that makes no far side leaves the device Closed";
+        this.farless(name: name, flagless: false);
+    }
+
+    // ---- 3: an instance built without the package's flag, which has no far side to make ----
+    unsafe fn void flagless() {
+        string name = "web page: a worklet instance built without AUDIO_WORKLET_INSTANCE leaves the device Closed";
+        this.farless(name: name, flagless: true);
+    }
+
+    unsafe fn void farless(const ref string name, bool flagless) {
         if (this.stage == 0) {
-            string hostless = hostlessUrl();
-            Optional<WebAudioDevice> got = pagedDevice(module: hostless);
+            string fake = flagless ? flaglessUrl() : hostlessUrl();
+            Optional<WebAudioDevice> got = pagedDevice(module: fake);
             WebAudioDevice d = match (give got) {
                 case Some(value: x): give x;
                 case None: { this.tally.verdict(name: name, why: "no device"); this.next(); return; }
@@ -368,7 +387,7 @@ type resource WebPageCases implements App {
         this.next();
     }
 
-    // ---- 3: an AudioContext over it ----
+    // ---- 4: an AudioContext over it ----
     unsafe fn void plays() {
         string name = "web page: an AudioContext over it renders on the far side, its currentTime moving and its output timestamp mapped";
         if (this.stage == 0) {
@@ -398,7 +417,7 @@ type resource WebPageCases implements App {
         this.closing();
     }
 
-    // ---- 4: a buffer crosses and plays to its end ----
+    // ---- 5: a buffer crosses and plays to its end ----
     unsafe fn void ends() {
         string name = "web page: a buffer crosses in its flush and its source plays to its end on the far side";
         if (this.stage == 0) {
@@ -425,7 +444,7 @@ type resource WebPageCases implements App {
         this.closing();
     }
 
-    // ---- 5: a buffer over the copy budget ----
+    // ---- 6: a buffer over the copy budget ----
     unsafe fn void paced() {
         string name = "web page: a buffer of 4 MB, four times the copy budget, lands whole and plays its last chunk's samples to its end, a later flush behind it";
         if (this.stage == 0) {
@@ -433,7 +452,7 @@ type resource WebPageCases implements App {
             // 1,048,576 frames: 4 MiB of samples, which cross at 1 MiB a quantum, each chunk its own value; played from
             // 0.1 s before their end, so the last chunk's.
             if (this.fault.isEmpty()) {
-                this.fault = this.sourceOf(frames: 4 * CHUNK, offset: cast<float64>(4 * CHUNK) / 48000.0 - 0.1, slot: 0, chunked: true);
+                this.fault = this.sourceOf(frames: 4 * CHUNK, offset: cast<float64>(4 * CHUNK) / 48000.0 - 0.1, slot: 0, chunked: true, level: 0.0);
             }
             this.tapped = false;
             this.heardLast = false;
@@ -472,7 +491,57 @@ type resource WebPageCases implements App {
         this.closing();
     }
 
-    // ---- 6: the post buffers handed back ----
+    // ---- 7: two buffers installed in one flush ----
+    // Each buffer's samples cross as their own segment of the flush: two sources of 1 s, 5 / 2^20 and 6 / 2^20 throughout,
+    // made before one update, so their installs share its flush, play together from the quantum it lands in, and the far
+    // side's output is their sum, 11 / 2^20, exact in a float. A segment read from another's samples plays 10 or 12.
+    unsafe fn void twoInOne() {
+        string name = "web page: two buffers installed in one flush each cross with their own samples, the far side playing their sum";
+        float32 sum = cast<float32>(11) / 1048576.0;
+        if (this.stage == 0) {
+            this.fault = this.contextUp();
+            if (this.fault.isEmpty()) {
+                this.fault = this.sourceOf(frames: RATE, offset: 0.0, slot: 0, chunked: false, level: cast<float32>(5) / 1048576.0);
+            }
+            if (this.fault.isEmpty()) {
+                this.fault = this.sourceOf(frames: RATE, offset: 0.0, slot: 1, chunked: false, level: cast<float32>(6) / 1048576.0);
+            }
+            this.tapped = false;
+            this.heardLast = false;
+            this.heardOther = 0.0;
+            this.stage = 1;
+            return;
+        }
+        if (this.stage == 1) {
+            this.update();
+            if (!this.tapped) {
+                this.tapped = audiotests_tap() != 0;
+            } else {
+                float64 v = audiotests_tapped();
+                if (v == cast<float64>(sum)) { this.heardLast = true; }
+                if (v == cast<float64>(cast<float32>(10) / 1048576.0) || v == cast<float64>(cast<float32>(12) / 1048576.0)) {
+                    this.heardOther = v;
+                }
+            }
+            bool first = this.ended(slot: 0);
+            bool second = this.ended(slot: 1);
+            if (!(first && second) && this.fault.isEmpty() && !this.late()) { return; }
+            string why = copy this.fault;
+            int64 r = this.refused();
+            float64 other = this.heardOther;
+            if (why.isEmpty() && !(first && second)) { why = "after ${PAGE_LIMIT} ms the two sources had not both ended"; }
+            if (why.isEmpty() && other != 0.0) { why = "the far side played ${other}, one buffer's samples twice, where their sum ${sum} was due"; }
+            if (why.isEmpty() && !this.heardLast) { why = "the far side's output was never the two sources' sum ${sum}"; }
+            if (why.isEmpty() && r != 0) { why = "${r} commands were refused"; }
+            this.tally.verdict(name: name, why: why);
+            this.began = pageNow();
+            this.stage = 2;
+            return;
+        }
+        this.closing();
+    }
+
+    // ---- 8: the post buffers handed back ----
     // A second with nothing to flush, when the page hands the buffers back on their own, then a second of a flush every
     // update, when they ride back with the flushes: in each, at most one post in ten goes into a buffer the far side made,
     // the rest into ones handed back (decision 72 measured 9 to 68 made against about 1,880 with none handed back). The
@@ -542,7 +611,7 @@ type resource WebPageCases implements App {
         this.closing();
     }
 
-    // ---- 7: a buffer the worklet's memory has no room for ----
+    // ---- 9: a buffer the worklet's memory has no room for ----
     unsafe fn void noRoom() {
         string name = "web page: a buffer the worklet's memory has no room for is refused and counted, and a later source still plays";
         if (this.stage == 0) {
@@ -576,7 +645,7 @@ type resource WebPageCases implements App {
         this.closing();
     }
 
-    // ---- 8: a far side the worklet's memory has no room for ----
+    // ---- 10: a far side the worklet's memory has no room for ----
     unsafe fn void farLost() {
         string name = "web page: a far side the worklet's memory has no room for loses the device, and its context reads Closed";
         if (this.stage == 0) {
@@ -600,7 +669,7 @@ type resource WebPageCases implements App {
         this.closing();
     }
 
-    // ---- 9: the close ----
+    // ---- 11: the close ----
     unsafe fn void closes() {
         string name = "web page: a close stops the far side, and the page lets its context and node go";
         if (this.stage == 0) {
@@ -633,13 +702,15 @@ type resource WebPageCases implements App {
         if (this.index == 0) { this.routed(); }
         else if (this.index == 1) { this.unloadable(); }
         else if (this.index == 2) { this.hostless(); }
-        else if (this.index == 3) { this.plays(); }
-        else if (this.index == 4) { this.ends(); }
-        else if (this.index == 5) { this.paced(); }
-        else if (this.index == 6) { this.handedBack(); }
-        else if (this.index == 7) { this.noRoom(); }
-        else if (this.index == 8) { this.farLost(); }
-        else if (this.index == 9) { this.closes(); }
+        else if (this.index == 3) { this.flagless(); }
+        else if (this.index == 4) { this.plays(); }
+        else if (this.index == 5) { this.ends(); }
+        else if (this.index == 6) { this.paced(); }
+        else if (this.index == 7) { this.twoInOne(); }
+        else if (this.index == 8) { this.handedBack(); }
+        else if (this.index == 9) { this.noRoom(); }
+        else if (this.index == 10) { this.farLost(); }
+        else if (this.index == 11) { this.closes(); }
         else {
             int32 ran = this.tally.count();
             int32 bad = this.tally.failed();

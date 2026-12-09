@@ -1,4 +1,4 @@
-file @compileFor(ARCH_WASM32, !WORKLET_INSTANCE);
+file @compileFor(ARCH_WASM32, !AUDIO_WORKLET_INSTANCE);
 
 // web-gesture: the web device's first-gesture unlock (decision 70, AUD-10), the gate's gesture run. tools/test.sh runs
 // `kama run tests/kama.json --target WASM --headless -- web-gesture <kind>` in each browser tools/browsers.mjs names,

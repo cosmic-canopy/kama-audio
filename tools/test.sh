@@ -237,22 +237,40 @@ closured() {
     fi
 }
 
-# The far side's entry points (decision 74), which the package exports by fixed names into every web build of its
-# consumers, so a worklet's instance built from the program has them for its processor to call: each must be set on the
-# build's `Module` by its name, `Module['_kamaaudio_far_make'] =` in a debug build and `<module>._kamaaudio_far_make=`
-# once Closure has run, which keeps the name and shortens the wasm's own export.
-FAR_ENTRIES="make drop inbox inbox_bytes deliver fill"
-exported() {
-    local js="$1" mode="$2" name missing=
+# The far side's entry points (decision 74), which the package's AUDIO_WORKLET_INSTANCE builds into a worklet's instance
+# alone, each exported by being exposed (EMSCRIPTEN_KEEPALIVE) with no EXPORTED_FUNCTIONS list: each must be set on the
+# instance's `Module` by its name, `Module['_kamaaudio_far_make'] =` in a debug build and `<module>._kamaaudio_far_make=`
+# once Closure has run, which keeps the name and shortens the wasm's own export; and every other build must carry none
+# of them: its JS assigns none, and its wasm exports none by name, as a debug build would. The page build's JS names
+# them in the processor's text, and the tests' wasm in a fake instance's, which assign and export nothing.
+FAR_ENTRIES="make deliver fill"
+farExports() {
+    local js="$1" name found=
     for name in $FAR_ENTRIES; do
-        grep -Eq "\[[\"']_kamaaudio_far_${name}[\"']\] =|\._kamaaudio_far_${name}=" "$js" \
-            || missing="$missing _kamaaudio_far_$name"
+        grep -Eq "\[[\"']_kamaaudio_far_${name}[\"']\] =|\._kamaaudio_far_${name}=" "$js" && found="$found _kamaaudio_far_$name"
     done
-    if [ -z "$missing" ]; then
-        echo "ok   tests, wasm, $mode: the far side's $(echo $FAR_ENTRIES | wc -w | tr -d ' ') entry points are exported"
+    echo "$found"
+}
+exported() {
+    local js="$1" mode="$2" found
+    found=$(farExports "$js")
+    if [ "$(echo $found | wc -w | tr -d ' ')" = "$(echo $FAR_ENTRIES | wc -w | tr -d ' ')" ]; then
+        echo "ok   ($mode) the far side's $(echo $FAR_ENTRIES | wc -w | tr -d ' ') entry points are exported"
     else
-        echo "FAIL tests, wasm, $mode: $js exports none of$missing"
+        echo "FAIL ($mode) $js exports only${found:- none} of the far side's entry points ($FAR_ENTRIES)"
         failed=1
+    fi
+}
+unexported() {
+    local js="$1" wasm="$2" mode="$3" found
+    found=$(farExports "$js")
+    found="$found$(node -e "const m = new WebAssembly.Module(require('fs').readFileSync(process.argv[1]));
+for (const e of WebAssembly.Module.exports(m)) if (/^kamaaudio_far_/.test(e.name)) console.log(' ' + e.name);" "$wasm" | tr -d '\n')"
+    if [ -n "$found" ]; then
+        echo "FAIL ($mode) carries the far side's entry points${found}, which only an instance built with AUDIO_WORKLET_INSTANCE does"
+        failed=1
+    else
+        echo "ok   ($mode) carries none of the far side's entry points"
     fi
 }
 
@@ -263,7 +281,7 @@ for mode in debug release; do
             runLeg wasm "$mode" "$OUT/run-wasm-$mode.log" || failed=1
             goldensHeld "$OUT/run-wasm-$mode.log" "wasm, $mode"
             closured "$OUT/wasm-$mode/audiotests.js" "$mode"
-            exported "$OUT/wasm-$mode/audiotests.js" "$mode"
+            unexported "$OUT/wasm-$mode/audiotests.js" "$OUT/wasm-$mode/audiotests.wasm" "wasm, $mode"
         else
             failed=1
         fi
@@ -309,11 +327,23 @@ for mode in debug release; do
     fi
 done
 
+# The package sets no emscripten setting: each is the setting of a whole build, its consumers', and a package's apply to
+# every build of every consumer, since kama gates none of them (KAMA_GAPS.md KAUD-5). What the far side needs it gets by
+# its own flag, AUDIO_WORKLET_INSTANCE.
+step "the package's manifest"
+if grep -q '"emSettings"' kama.json; then
+    echo "FAIL kama.json sets emSettings, which would apply to every web build of every consumer"
+    failed=1
+else
+    echo "ok   kama.json sets no emSettings"
+fi
+
 # The page route's two builds (decisions 74 and 75), each mode: the program's worklet instance first (tests/kama.json's
-# WEB_WORKLET, `--define WORKLET_INSTANCE`, the template a program copies), then the page's (WEB_PAGE), which packs it from
-# tests/instance/ as an asset, as the browser leg's page-route run does. The instance must export the far side's entry
-# points, and carry none of std::app, whose HTML5 library names `document` as it loads, which a worklet has not: std::app's
-# wake (`_kama_app_wake`), which every program on its loop exports, is the mark of it.
+# WEB_WORKLET with the package's flag, `--define AUDIO_WORKLET_INSTANCE`, the template a program copies), then the
+# page's (WEB_PAGE), which packs it from tests/instance/ as an asset, as the browser leg's page-route run does. The
+# instance must export the far side's entry points, and carry none of std::app, whose HTML5 library names `document` as
+# it loads, which a worklet has not: std::app's wake (`_kama_app_wake`), which every program on its loop exports, is the
+# mark of it. The page's build must carry none of the entry points.
 for mode in debug release; do
     step "the page route's builds, $mode: the worklet's instance, then the page's"
     if ! haveWasm; then
@@ -324,7 +354,7 @@ for mode in debug release; do
     [ "$mode" = release ] && flag="--release"
     instance="$OUT/instance-$mode/audiotests-worklet.js"
     rm -f "$instance" tests/instance/audiotests-worklet.js
-    if ! "$KAMA" build tests/kama.json $flag --target WEB_WORKLET --define WORKLET_INSTANCE -o "$instance" \
+    if ! "$KAMA" build tests/kama.json $flag --target WEB_WORKLET --define AUDIO_WORKLET_INSTANCE -o "$instance" \
             > "$OUT/build-instance-$mode.log" 2>&1; then
         tail -n 20 "$OUT/build-instance-$mode.log"
         echo "FAIL ($mode) the worklet's instance did not build"
@@ -344,7 +374,9 @@ for mode in debug release; do
         tail -n 20 "$OUT/build-page-$mode.log"
         echo "FAIL ($mode) the page route's build did not build"
         failed=1
+        continue
     fi
+    unexported "$OUT/page-$mode/audiotests.js" "$OUT/page-$mode/audiotests.wasm" "$mode, the page's"
 done
 
 # The page JS held to the release build that carries it (kyoten's rendering.md § Decided, 2026-11-17): every name a

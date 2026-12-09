@@ -56,9 +56,6 @@ extern void kama_audio_webjs_page_begin(int32_t context, const char *module, int
 extern void kama_audio_webjs_page_post(int32_t context, const uint8_t *head, int32_t bytes, const void *segments,
                                        int32_t count);
 extern int32_t kama_audio_webjs_page_receive(int32_t context, uint8_t *into, int32_t capacity);
-extern void kama_audio_farjs_copy(double message, double at, float *into, double floats);
-extern void kama_audio_farjs_release(double message);
-extern void kama_audio_farjs_post(const uint8_t *bytes, int32_t count);
 
 #define PROCESSOR "kama-audio"
 
@@ -389,20 +386,3 @@ int32_t kama_audio_web_objects(void) { return kama_audio_webjs_objects(); }
 int32_t kama_audio_web_contexts(void) { return kama_audio_webjs_contexts(); }
 
 int64_t kama_audio_web_page_count(int32_t which) { return (int64_t)llround(kama_audio_webjs_page_count(which)); }
-
-/* The far side's port, in the worklet's instance: the processor's, by the instance's own `Module` (one instance a
-   processor), so `user` names nothing here. */
-void kama_audio_far_copy(void *user, int64_t message, int64_t at, float *into, int64_t floats) {
-    (void)user;
-    kama_audio_farjs_copy((double)message, (double)at, into, (double)floats);
-}
-
-void kama_audio_far_release(void *user, int64_t message) {
-    (void)user;
-    kama_audio_farjs_release((double)message);
-}
-
-void kama_audio_far_post(void *user, const uint8_t *bytes, ptrdiff_t count) {
-    (void)user;
-    kama_audio_farjs_post(bytes, (int32_t)count);
-}

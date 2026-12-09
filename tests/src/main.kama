@@ -33,12 +33,12 @@ unsafe fn Optional<string> browserAsked(const ref string which) {
     return Optional::None;
 }
 
-// The worklet's instance (`--define WORKLET_INSTANCE`, decision 74): its `main` is never run, and runs nothing, so none
+// The worklet's instance (`--define AUDIO_WORKLET_INSTANCE`, decision 74): its `main` is never run, and runs nothing, so none
 // of the cases is linked into it.
-@compileFor(WORKLET_INSTANCE)
+@compileFor(AUDIO_WORKLET_INSTANCE)
 fn uint8 main() { return 0; }
 
-@compileFor(!WORKLET_INSTANCE)
+@compileFor(!AUDIO_WORKLET_INSTANCE)
 fn uint8 main() {
     // tools/test.sh's browser leg (decision 64): only the web device's cases, which end the program themselves.
     Optional<string> browser = browserAsked(which: "web-device");

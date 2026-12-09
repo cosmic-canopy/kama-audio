@@ -11,7 +11,7 @@
   "csources": ["csrc/thr.c", "csrc/heap.c"],
   "jsLibraries": ["js/page.js"],
   "emSettings": { "WASM_WORKERS": 1, "AUDIO_WORKLET": 1 },
-  "flags": { "MAIN_IN_WORKER": {}, "WORKLET_INSTANCE": {} },
+  "flags": { "MAIN_IN_WORKER": {}, "AUDIO_WORKLET_INSTANCE": {} },
   "select": {
     "TARGET": {
       "HOST": { "assets": "goldens" },

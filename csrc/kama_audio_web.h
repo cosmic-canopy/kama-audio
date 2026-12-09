@@ -119,12 +119,4 @@ void kama_audio_web_hint(int32_t context, double *out);
    sides, 1 the buffers the far sides made for their posts. */
 int64_t kama_audio_web_page_count(int32_t which);
 
-/* The far side's port in the worklet's instance (decisions 73 and 74): the processor's, which the package's page JS
-   appends to the instance at load (js/kama_audio_web.js, `$kamaAudioProcessor`). audio::graph::FarPort's three
-   functions, `user` the host: copy `floats` floats of message `message`'s samples, from float `at` of them, into `into`;
-   let a landed message go; post `count` bytes at `bytes` back to the page. */
-void kama_audio_far_copy(void *user, int64_t message, int64_t at, float *into, int64_t floats);
-void kama_audio_far_release(void *user, int64_t message);
-void kama_audio_far_post(void *user, const uint8_t *bytes, ptrdiff_t count);
-
 #endif

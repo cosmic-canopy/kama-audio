@@ -16,6 +16,31 @@
 // closure-own: outbox posts farMade
 
 addToLibrary({
+  // The far side's port in the worklet's instance (decisions 73 and 74), linked only into a build with the package's
+  // AUDIO_WORKLET_INSTANCE, the one that carries src/farentry.kama: the processor's, which it hands the instance it
+  // makes as `Module['kamaAudioFar']`. The instance's memory is read and written here alone, so the program exports
+  // neither its heap nor an allocator: the processor answers views of its messages, and is handed views of the
+  // instance's memory, each good for the call. Each argument is an int32, a double or a pointer, the C seam
+  // (csrc/kama_audio_far.c) having converted every int64.
+  kama_audio_farjs_head__deps: ['$HEAPU8'],
+  kama_audio_farjs_head: (message, into, bytes) => {
+    var head = Module['kamaAudioFar']['head'](message);
+    if (head) HEAPU8.set(head.subarray(0, bytes), into);
+  },
+  kama_audio_farjs_copy__deps: ['$HEAPF32'],
+  kama_audio_farjs_copy: (message, at, into, floats) => {
+    var samples = Module['kamaAudioFar']['samples'](message, at, floats);
+    if (samples) HEAPF32.set(samples, into >> 2);
+  },
+  kama_audio_farjs_release: (message) => Module['kamaAudioFar']['release'](message),
+  kama_audio_farjs_post__deps: ['$HEAPU8'],
+  kama_audio_farjs_post: (bytes, count) => Module['kamaAudioFar']['post'](HEAPU8.subarray(bytes, bytes + count)),
+  kama_audio_farjs_out__deps: ['$HEAPF32'],
+  kama_audio_farjs_out: (block, channels, frames) => {
+    var far = Module['kamaAudioFar'], at = block >> 2;
+    for (var c = 0; c < channels; c++) far['out'](c, HEAPF32.subarray(at + c * frames, at + (c + 1) * frames));
+  },
+
 #if AUDIO_WORKLET
   // The page route's calls, which a build for the shared route never makes.
   kama_audio_webjs_page_begin: (context, module, channels, event, block) => {},
@@ -35,9 +60,9 @@ addToLibrary({
   // The page route's start, on a context made by `make` (decisions 74 and 75): the program's worklet instance fetched
   // from `module` as bytes, the processor appended, loaded from a Blob URL, then the processor's node of `channels`
   // channels to the destination. It calls `event(block, kind, value)` on this thread: 1 once the start has ended, `value`
-  // the node's handle, 0 when the context was closed meanwhile; 2 when it failed, the module not loaded or the node not
-  // made; 3 with the far side's first rendered frame, the worklet's currentFrame then; 4 when the far side's open was
-  // lost. What the page posts before the node is up waits for it, in order, and the processor holds what arrives before
+  // the node's handle, which the seam lets go with the context, a close having come meanwhile or not; 2 when it failed,
+  // the module not loaded, which a page that is not JS is not either, or the node not made; 3 with the far side's first
+  // rendered frame, the worklet's currentFrame then; 4 when the far side's open was lost. What the page posts before the node is up waits for it, in order, and the processor holds what arrives before
   // its instance is ready (RESEARCH.md § 18.4), so the open is never lost to a race.
   kama_audio_webjs_page_begin__deps: ['$kamaAudioTable', '$kamaAudioRegister', '$kamaAudioProcessor', '$kamaAudioPageCounts',
                                       '$UTF8ToString'],
@@ -49,7 +74,6 @@ addToLibrary({
     var url = UTF8ToString(module);
     (async () => {
       var answer = await fetch(url);
-      if (!answer['ok']) throw new Error(url + ' answered ' + answer['status']);
       var bytes = await answer['arrayBuffer']();
       var src = URL['createObjectURL'](new Blob([bytes, '\n', kamaAudioProcessor()], {'type': 'text/javascript'}));
       try {
@@ -57,9 +81,9 @@ addToLibrary({
       } finally {
         URL['revokeObjectURL'](src);
       }
-      if (c['kamaAudioClosed']) { tell(1, 0); return; }
       var node = new AudioWorkletNode(c, 'kama-audio-far',
-                                      {'numberOfInputs': 0, 'numberOfOutputs': 1, 'outputChannelCount': [channels]});
+                                      {'numberOfInputs': 0, 'numberOfOutputs': 1, 'outputChannelCount': [channels],
+                                       'processorOptions': {'frames': c['renderQuantumSize'] || 128}});
       node['port']['onmessage'] = (e) => {
         var d = e['data'];
         if (d['p']) {
@@ -126,36 +150,49 @@ addToLibrary({
   },
 
   // The processor, appended to the program's worklet instance at its load (decision 74), which ends
-  // `export default createEngine;`, so it calls the factory by that name. One instance a processor, and one host in it,
-  // reached by the entry points the package exports (src/farentry.kama); its port is the instance's
-  // `Module['kamaAudioFar']`. Lines of a string, which Closure leaves whole: nothing in it is the page's.
-  // - A message arrives as {m: a buffer, n: its head's bytes, back: post buffers handed back}; its head is copied into
-  //   the host's inbox and delivered by its number, and a flush the far side took is kept by it until released.
+  // `export default createEngine;`, so it calls the factory by that name. One instance a processor, and one far side in
+  // it, reached by the entry points the package's AUDIO_WORKLET_INSTANCE builds into it (src/farentry.kama); its port is
+  // the instance's `Module['kamaAudioFar']`, and the instance's memory is the far port's to reach, never the processor's.
+  // Lines of a string, which Closure leaves whole: nothing in it is the page's.
+  // - An instance built without the flag has no far side: the processor says so in the console and reports the open
+  //   lost, so the device closes rather than waiting on a far side that cannot come.
+  // - A message arrives as {m: a buffer, n: its head's bytes, back: post buffers handed back}; it is kept by its number
+  //   while it is delivered, and after, until released, when the far side took it.
   // - A post is copied into a buffer the page handed back, or a new one, and transferred as {p, n, made}.
-  // - Each quantum fills the instance's planar block, then the output, once the far side renders; before, the browser's
-  //   own silence. The first quantum it renders posts {first: currentFrame}, which places its frames (decision 58).
+  // - Each quantum is filled once the far side renders, into the far side's block, then the output; before, the
+  //   browser's own silence. The block is made for the node's channels and the context's quantum, which the page
+  //   passes as the device sizes its own (renderQuantumSize where the browser gives one, else 128). The first quantum
+  //   it renders posts {first: currentFrame}, which places its frames (decision 58).
   // A function answering the text, since emscripten takes a library entry that is a string as code.
   $kamaAudioProcessor: () => [
     "registerProcessor('kama-audio-far', class extends AudioWorkletProcessor {",
-    "  constructor() {",
+    "  constructor(options) {",
     "    super();",
     "    this.m = null; this.h = 0; this.q = []; this.seq = 0; this.kept = new Map(); this.spare = []; this.made = 0;",
-    "    this.out = 0; this.room = 0; this.first = false;",
+    "    this.o = null; this.first = false;",
+    "    const channels = options.outputChannelCount[0], frames = options.processorOptions.frames;",
     "    this.port.onmessage = (e) => { if (this.m) this.take(e.data); else this.q.push(e.data); };",
     "    const lost = () => { this.port.postMessage({lost: 1}); };",
     "    const port = {",
-    "      copy: (n, at, into, floats) => {",
+    "      head: (n) => { const k = this.kept.get(n); return k ? new Uint8Array(k.b, 0, k.n) : null; },",
+    "      samples: (n, at, floats) => {",
     "        const k = this.kept.get(n);",
-    "        if (k) this.m.HEAPF32.set(new Float32Array(k.b, k.n + at * 4, floats), into >> 2);",
+    "        return k ? new Float32Array(k.b, k.n + at * 4, floats) : null;",
     "      },",
     "      release: (n) => { this.kept.delete(n); },",
-    "      post: (bytes, count) => { this.post(bytes, count); },",
+    "      post: (bytes) => { this.post(bytes); },",
+    "      out: (c, frames) => { this.o[c].set(frames); },",
     "    };",
     "    let made;",
     "    try { made = createEngine({kamaAudioFar: port}); } catch (e) { lost(); return; }",
     "    Promise.resolve(made).then((m) => {",
+    "      if (typeof m._kamaaudio_far_make != 'function') {",
+    "        console.error('@kama/audio: the worklet instance has no far side; build it with AUDIO_WORKLET_INSTANCE on');",
+    "        lost();",
+    "        return;",
+    "      }",
     "      this.m = m;",
-    "      this.h = m._kamaaudio_far_make();",
+    "      this.h = m._kamaaudio_far_make(channels, frames);",
     "      if (!this.h) { lost(); return; }",
     "      const waiting = this.q;",
     "      this.q = [];",
@@ -165,17 +202,15 @@ addToLibrary({
     "  take(d) {",
     "    if (!this.h) return;",
     "    if (d.back) for (const b of d.back) if (this.spare.length < 32) this.spare.push(b);",
-    "    const b = d.m;",
-    "    if (!b) return;",
-    "    const m = this.m, n = d.n;",
-    "    const inbox = m._kamaaudio_far_inbox(this.h), room = m._kamaaudio_far_inbox_bytes(this.h);",
-    "    m.HEAPU8.set(new Uint8Array(b, 0, Math.min(n, room)), inbox);",
+    "    if (!d.m) return;",
     "    const seq = ++this.seq;",
-    "    const r = m._kamaaudio_far_deliver(this.h, seq, n);",
-    "    if (r == 2) this.kept.set(seq, {b: b, n: n});",
-    "    else if (r == 1) this.port.postMessage({lost: 1});",
+    "    this.kept.set(seq, {b: d.m, n: d.n});",
+    "    const r = this.m._kamaaudio_far_deliver(this.h, seq, d.n);",
+    "    if (r != 2) this.kept.delete(seq);",
+    "    if (r == 1) this.port.postMessage({lost: 1});",
     "  }",
-    "  post(bytes, count) {",
+    "  post(bytes) {",
+    "    const count = bytes.length;",
     "    let b = null;",
     "    for (let i = 0; i < this.spare.length; i++) {",
     "      if (this.spare[i].byteLength >= count) { b = this.spare.splice(i, 1)[0]; break; }",
@@ -186,23 +221,16 @@ addToLibrary({
     "      b = new ArrayBuffer(size);",
     "      this.made++;",
     "    }",
-    "    new Uint8Array(b, 0, count).set(this.m.HEAPU8.subarray(bytes, bytes + count));",
+    "    new Uint8Array(b, 0, count).set(bytes);",
     "    this.port.postMessage({p: b, n: count, made: this.made}, [b]);",
     "  }",
     "  process(inputs, outputs) {",
-    "    const o = outputs[0], ch = o.length;",
-    "    if (!this.h || !ch) return true;",
-    "    const m = this.m, fr = o[0].length, want = ch * fr * 4;",
-    "    if (this.room < want) {",
-    "      if (this.out) m._free(this.out);",
-    "      this.out = m._malloc(want);",
-    "      this.room = this.out ? want : 0;",
-    "      if (!this.out) return true;",
-    "    }",
-    "    if (m._kamaaudio_far_fill(this.h, this.out, ch, fr)) {",
-    "      if (!this.first) { this.first = true; this.port.postMessage({first: currentFrame}); }",
-    "      const f = m.HEAPF32, at = this.out >> 2;",
-    "      for (let c = 0; c < ch; c++) o[c].set(f.subarray(at + c * fr, at + (c + 1) * fr));",
+    "    const o = outputs[0];",
+    "    if (!this.h || !o.length) return true;",
+    "    this.o = o;",
+    "    if (this.m._kamaaudio_far_fill(this.h, o.length, o[0].length) && !this.first) {",
+    "      this.first = true;",
+    "      this.port.postMessage({first: currentFrame});",
     "    }",
     "    return true;",
     "  }",

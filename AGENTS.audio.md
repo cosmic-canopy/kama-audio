@@ -477,17 +477,18 @@ This repository's documents, each to one purpose:
       taken or dropped, a callback filled once the far side is made; `ManualDevice.postRaw(head:, bytes:)`;
     - the instance's entry points, `kamaaudio_far_*` (`src/farentry.kama`), first in the package's `EXPORTED_FUNCTIONS`
       with `_main` (KAUD-17), then, at the owner's word the same day, exported by being exposed behind the package's own
-      flag, `AUDIO_WORKLET_INSTANCE`, with no `emSettings` in the package (decision 74, revised): the far side's port
-      through its own C seam (`csrc/kama_audio_far.c`), the only code that reaches the instance's memory;
+      flag (`a161963`), and then for the package's own target, `AUDIO_WORKLET_INSTANCE`, which a program adopts by name
+      (decision 74, revised twice): the far side's port through its own C seam (`csrc/kama_audio_far.c`), the only code
+      that reaches the instance's memory;
     - `WebAudioDevice` choosing its end by the build, `make(options:, module:)` taking the instance's URL, and the page
       route's JS in a file of its own (`js/kama_audio_page.js`): the instance fetched as bytes, the processor appended,
       loaded from a Blob URL; a flush one buffer transferred, the samples appended; each post's buffer handed back;
-    - the template, `tests/kama.json`'s `WEB_PAGE` and `WEB_WORKLET` with the package's flag, declared by the tests too,
-      and the tests' page JS (`tests/js/page.js`): Blob URLs, and an `AnalyserNode` on the far side's node;
+    - the template, `tests/kama.json`'s `WEB_PAGE` and the package's target adopted, and the tests' page JS
+      (`tests/js/page.js`): Blob URLs, and an `AnalyserNode` on the far side's node;
     - 12 `web page` cases (`tests/src/webpage_tests.kama`) in the gate's browser leg, the instance built first each
       mode, the first 8 seen red against a stub; 2 more `by message` cases, for the host; the gate's guards that the
-      instance exports the three entry points, that no other build carries them, and that the package sets no
-      `emSettings`;
+      instance exports the three entry points, that no other build carries them, and that the package's `emSettings`
+      are its target's alone;
     - **found on the way:** emscripten takes a library entry that is a string as code, so the processor's text is a
       function's answer; the page's build has a fixed 16 MB memory unless the program lets it grow, so both page-route
       builds set `ALLOW_MEMORY_GROWTH`; and the C seam read `__builtin_wasm_tls_size()` in every build, which a build
@@ -1229,6 +1230,16 @@ This repository's documents, each to one purpose:
        leg, the real-output leg, the 13 web cases in both browsers, both placements, and the 5 gesture cases, debug and
        release. No browser was left running.
 
+       **Then, the same session:** step 2.4's third part was built (`1c9e6ee`, § Built above); the owner asked where the
+       far side's settings belong, and it was rebuilt behind a flag of the package's (`a161963`), then, once kyoten's pin
+       moved to 0.9.1103 (kyoten `035772a`, the Windows box's bump) and a probe showed kama's adopted targets carry it, as
+       the package's own target (decision 74, revised twice). The Mac rebuilt the pin from a clean clone (58 s, 0.9.1085
+       kept in kyoten's `.scratch/kama-pin-0.9.1085`), and this package moved to it (`933c2a3`): KAUD-16 is fixed there and
+       retired. kama's `dev` was read on to `7adb6bdb` (0.9.1106): 0.9.1104 fixes KAUD-17, which the package had stopped
+       needing. **The next session** goes on with the mutation pass's verdicts if this one did not record them (SPEC.md
+       § Proved by mutation; `.scratch/aud-page/mutate_flag.py`), then the gesture cases with `main` in a worker, which
+       KAUD-16 held back, then WAV through dr_wav (AUD-21).
+
        **At the second session of 2026-12-08** (the owner: "lets start the next session"): every repository even with
        its origin and with kyoten's `.siblings`, kama's `dev` still at `30eaefdf` (nothing to read), the pin 0.9.1085, and
        no browser left running. kyoten's gate was green at `c96ce2f` in 59 minutes beside this session's builds (the
@@ -1503,9 +1514,10 @@ This repository's documents, each to one purpose:
              - **a refused copy is refused at its landing and counted** (decision 76), the per-buffer report AUD-42;
           3. ~~**the web**~~: built on 2026-12-09 (§ Built above, SPEC.md § The page route on the web): `WebAudioDevice`
              choosing its end by the build; the page's JS, its node and port (`js/kama_audio_page.js`); the instance's
-             entry points behind the package's own flag (decision 74, revised on 2026-12-09); the processor appended at
-             load; the template (`tests/kama.json`'s `WEB_PAGE` and `WEB_WORKLET`); and the gate's page-route run under
-             `kama run`, the tests' instance packed as an asset of their page build. Where it departs from the layout:
+             entry points in the package's own target, which a program adopts (decision 74, revised twice on
+             2026-12-09); the processor appended at load; the template (`tests/kama.json`'s `WEB_PAGE` and the package's
+             target adopted); and the gate's page-route run under `kama run`, the tests' instance packed as an asset of
+             their page build. Where it departs from the layout:
              - **the module's URL is a parameter of the make,** `WebAudioDevice.make(options:, module:)`, not a field of
                the options, since a `string` would make them own memory, which a `type value` may not, and a resource's
                fields are private; @kama/window's title is the same shape;
@@ -1518,9 +1530,10 @@ This repository's documents, each to one purpose:
                it, and the page's audio objects are a table of the package's own there, emscripten's Web Audio library
                being linked only with `AUDIO_WORKLET`;
              - **the C seam's TLS size is read only where the memory is shared:** without it `__tls_size` does not link;
-             - **the package sets no `emSettings`** (decision 74, revised): the entry points are exported by being
-               exposed, in a build with `AUDIO_WORKLET_INSTANCE` alone, three of them, the far side's output block its
-               own and sized for the context's quantum, which the page passes; the processor never names the heap.
+             - **the instance is the package's own target, `AUDIO_WORKLET_INSTANCE`, which a program adopts** (decision
+               74, revised twice): the package's `emSettings` are that target's alone; the entry points are exported by
+               being exposed, in that build alone, three of them, the far side's output block its own and sized for the
+               context's quantum, which the page passes; the processor never names the heap.
 
           **Laid out on 2026-12-08** (as read before part 2 was built; its departures are above):
           - **The seam is built** (part 1, 2026-12-08): `audio::graph::Link` (`src/graph/link.kama`), an enum held by
@@ -3373,6 +3386,18 @@ Those questions stay in kyoten's `audio.md`.
 
       The owner took it: "yes, build it with the package flag". A target that switched the flag on itself would make the
       instance one word, `--target WEB_WORKLET`; kama has none (KAUD-18).
+    - **Revised again the same day, at the owner's word: the instance is the package's own target, adopted by name.**
+      kyoten's pin moved to 0.9.1103 that day, past kama's adopted targets (0.9.1094, `from`), and a probe on it
+      (`.scratch/aud-page/adopt/`, KAUD-18) showed that a package's `select.TARGET` entry carries the instance's whole
+      build, that its consumer adopts it with one line and builds it with `--target` alone, and that the package and the
+      program each gate on its name. Asked whether to switch, with the cost that a program tunes that build only through
+      its root settings, which every build of it takes, the owner took "Package's target (Recommended)". So:
+      - **the package declares `AUDIO_WORKLET_INSTANCE`** under `select.TARGET`: wasm32, the six settings, memory growth,
+        and `WASM_WORKERS` and `AUDIO_WORKLET` 0, which win over a program's root ones for its shared build;
+      - **its far side is gated on the target's name,** its entry file and its C seam, and the flag is gone;
+      - **a program writes `"AUDIO_WORKLET_INSTANCE": { "from": "@kama/audio" }`** and gates its page code on the same
+        name; a setting of its own beside `from` is refused, so the tests cap the instance's memory in their root and
+        raise it again in `WEB_PAGE`.
 75. **Decided on 2026-12-08: the gate runs the page route under `kama run`, the worklet's instance packed as an asset of
     the page's build** (AUD-29 step 2.4; decision 64; RESEARCH.md § 18.4). The owner took "Under kama run (Rec.)".
     - **Measured:** the instance built first, packed as an asset of the page's build, read from the build's files as

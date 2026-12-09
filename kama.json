@@ -21,13 +21,23 @@
     "store": { "visibility": "internal" }
   },
   "cincludes": ["csrc"],
-  "flags": { "AUDIO_WORKLET_INSTANCE": {} },
   "csources": [
     { "path": "csrc/kama_audio_miniaudio.c", "compileFor": ["!ARCH_WASM32"] },
     { "path": "csrc/kama_audio_web.c", "compileFor": ["ARCH_WASM32"] },
-    { "path": "csrc/kama_audio_far.c", "compileFor": ["ARCH_WASM32", "AUDIO_WORKLET_INSTANCE"] }
+    { "path": "csrc/kama_audio_far.c", "compileFor": ["AUDIO_WORKLET_INSTANCE"] }
   ],
   "jsLibraries": ["js/kama_audio_web.js", "js/kama_audio_page.js"],
+  "select": {
+    "TARGET": {
+      "AUDIO_WORKLET_INSTANCE": {
+        "triple": "wasm32-emscripten-none",
+        "emSettings": {
+          "WASM_WORKERS": 0, "AUDIO_WORKLET": 0, "ENVIRONMENT": "worklet", "SINGLE_FILE": 1, "MODULARIZE": 1,
+          "EXPORT_ES6": 1, "EXPORT_NAME": "createEngine", "INVOKE_RUN": 0, "ALLOW_MEMORY_GROWTH": 1
+        }
+      }
+    }
+  },
   "ldflags": [
     { "flag": "-Wl,-framework,CoreAudio", "compileFor": ["OS_MACOS"] },
     { "flag": "-Wl,-framework,AudioUnit", "compileFor": ["OS_MACOS"] },

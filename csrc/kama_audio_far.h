@@ -1,5 +1,5 @@
 /* @kama/audio's far side seam, in the worklet's instance alone (decisions 73 and 74): what src/farentry.kama calls,
-   compiled only with the package's AUDIO_WORKLET_INSTANCE, as that file is. Each reaches the processor appended to the
+   compiled only for the package's target AUDIO_WORKLET_INSTANCE, as that file is. Each reaches the processor appended to the
    instance (js/kama_audio_page.js, `$kamaAudioProcessor`) through the package's JS, which alone touches the instance's
    memory, so the program exports nothing for it. One instance a processor, so `user` names nothing here. Every int64
    is converted to a double, since one reaches JS as a BigInt. */

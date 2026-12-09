@@ -2,7 +2,7 @@ file @compileFor(ARCH_WASM32, !AUDIO_WORKLET_INSTANCE);
 
 // web-page: audio::WebAudioDevice on the page route (decisions 71 to 76; AUD-29 step 2.4's third part), the gate's
 // page-route run (decision 75). tools/test.sh builds this program's worklet instance first (tests/kama.json's
-// WEB_WORKLET, `--define AUDIO_WORKLET_INSTANCE`) into tests/instance/, then runs
+// `--target AUDIO_WORKLET_INSTANCE`, the package's target, which tests/kama.json adopts) into tests/instance/, then runs
 // `kama run tests/kama.json --target WEB_PAGE --headless -- web-page <kind>` in each browser tools/browsers.mjs names,
 // debug and release: a build whose memory is not shared, which `kama run` serves unisolated, as a page that cannot be
 // isolated is, with the instance packed as an asset of the page's build.
@@ -77,7 +77,8 @@ unsafe fn string hostlessUrl() {
 }
 
 // A module that loads as an instance does and has no far side at all, as an instance built without the package's
-// AUDIO_WORKLET_INSTANCE, which carries none of its entry points.
+// AUDIO_WORKLET_INSTANCE, which carries none of its entry points: a worklet build made other than by adopting the
+// package's target.
 unsafe fn string flaglessUrl() {
     string text = "var createEngine = async () => ({});";
     return urlOf(kind: 1, text: text);
@@ -356,7 +357,7 @@ type resource WebPageCases implements App {
 
     // ---- 3: an instance built without the package's flag, which has no far side to make ----
     unsafe fn void flagless() {
-        string name = "web page: a worklet instance built without AUDIO_WORKLET_INSTANCE leaves the device Closed";
+        string name = "web page: a worklet instance not built for the package's AUDIO_WORKLET_INSTANCE has no far side and leaves the device Closed";
         this.farless(name: name, flagless: true);
     }
 
@@ -616,7 +617,7 @@ type resource WebPageCases implements App {
         string name = "web page: a buffer the worklet's memory has no room for is refused and counted, and a later source still plays";
         if (this.stage == 0) {
             this.fault = this.contextUp();
-            // 20,000,000 frames: 80 MB of samples, where the instance may grow to 64 MB (tests/kama.json's WEB_WORKLET).
+            // 20,000,000 frames: 80 MB of samples, where the instance may grow to 64 MB (tests/kama.json's root, which WEB_PAGE raises).
             if (this.fault.isEmpty()) { this.fault = this.silentSource(frames: 20000000, offset: 0.0, slot: 0); }
             this.stage = 1;
             return;

@@ -237,8 +237,8 @@ closured() {
     fi
 }
 
-# The far side's entry points (decision 74), which the package's AUDIO_WORKLET_INSTANCE builds into a worklet's instance
-# alone, each exported by being exposed (EMSCRIPTEN_KEEPALIVE) with no EXPORTED_FUNCTIONS list: each must be set on the
+# The far side's entry points (decision 74), which the package's own target, AUDIO_WORKLET_INSTANCE, builds into a
+# worklet's instance alone, each exported by being exposed (EMSCRIPTEN_KEEPALIVE) with no EXPORTED_FUNCTIONS list: each must be set on the
 # instance's `Module` by its name, `Module['_kamaaudio_far_make'] =` in a debug build and `<module>._kamaaudio_far_make=`
 # once Closure has run, which keeps the name and shortens the wasm's own export; and every other build must carry none
 # of them: its JS assigns none, and its wasm exports none by name, as a debug build would. The page build's JS names
@@ -267,7 +267,7 @@ unexported() {
     found="$found$(node -e "const m = new WebAssembly.Module(require('fs').readFileSync(process.argv[1]));
 for (const e of WebAssembly.Module.exports(m)) if (/^kamaaudio_far_/.test(e.name)) console.log(' ' + e.name);" "$wasm" | tr -d '\n')"
     if [ -n "$found" ]; then
-        echo "FAIL ($mode) carries the far side's entry points${found}, which only an instance built with AUDIO_WORKLET_INSTANCE does"
+        echo "FAIL ($mode) carries the far side's entry points${found}, which only the package's AUDIO_WORKLET_INSTANCE target does"
         failed=1
     else
         echo "ok   ($mode) carries none of the far side's entry points"
@@ -327,19 +327,30 @@ for mode in debug release; do
     fi
 done
 
-# The package sets no emscripten setting: each is the setting of a whole build, its consumers', and a package's apply to
-# every build of every consumer, since kama gates none of them (KAMA_GAPS.md KAUD-5). What the far side needs it gets by
-# its own flag, AUDIO_WORKLET_INSTANCE.
+# The package's emscripten settings are its own target's alone, AUDIO_WORKLET_INSTANCE, the build a program adopts by
+# name for its worklet's instance (decision 74): a package's root `emSettings` apply to every build of every consumer,
+# since kama gates none of them (KAMA_GAPS.md KAUD-5), and so would a `select` value's.
 step "the package's manifest"
-if grep -q '"emSettings"' kama.json; then
-    echo "FAIL kama.json sets emSettings, which would apply to every web build of every consumer"
-    failed=1
+if command -v node > /dev/null; then
+    elsewhere=$(node -e '
+const m = JSON.parse(require("fs").readFileSync("kama.json", "utf8")), bad = [];
+if (m.emSettings) bad.push("its root");
+for (const [g, values] of Object.entries(m.select || {}))
+  for (const [v, e] of Object.entries(values))
+    if (e.emSettings && !(g === "TARGET" && v === "AUDIO_WORKLET_INSTANCE")) bad.push(g + "." + v);
+console.log(bad.join(", "));')
+    if [ -n "$elsewhere" ]; then
+        echo "FAIL kama.json sets emSettings in $elsewhere, which would reach builds other than the worklet's instance"
+        failed=1
+    else
+        echo "ok   kama.json's emSettings are its AUDIO_WORKLET_INSTANCE target's alone"
+    fi
 else
-    echo "ok   kama.json sets no emSettings"
+    echo "skip no node on PATH to read kama.json"
 fi
 
-# The page route's two builds (decisions 74 and 75), each mode: the program's worklet instance first (tests/kama.json's
-# WEB_WORKLET with the package's flag, `--define AUDIO_WORKLET_INSTANCE`, the template a program copies), then the
+# The page route's two builds (decisions 74 and 75), each mode: the program's worklet instance first (the package's
+# target, which tests/kama.json adopts, `--target AUDIO_WORKLET_INSTANCE`, as any program does), then the
 # page's (WEB_PAGE), which packs it from tests/instance/ as an asset, as the browser leg's page-route run does. The
 # instance must export the far side's entry points, and carry none of std::app, whose HTML5 library names `document` as
 # it loads, which a worklet has not: std::app's wake (`_kama_app_wake`), which every program on its loop exports, is the
@@ -354,7 +365,7 @@ for mode in debug release; do
     [ "$mode" = release ] && flag="--release"
     instance="$OUT/instance-$mode/audiotests-worklet.js"
     rm -f "$instance" tests/instance/audiotests-worklet.js
-    if ! "$KAMA" build tests/kama.json $flag --target WEB_WORKLET --define AUDIO_WORKLET_INSTANCE -o "$instance" \
+    if ! "$KAMA" build tests/kama.json $flag --target AUDIO_WORKLET_INSTANCE -o "$instance" \
             > "$OUT/build-instance-$mode.log" 2>&1; then
         tail -n 20 "$OUT/build-instance-$mode.log"
         echo "FAIL ($mode) the worklet's instance did not build"

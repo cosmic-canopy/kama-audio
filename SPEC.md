@@ -2188,15 +2188,15 @@ route by message describes. `kama run` serves such a build unisolated, as a page
 
 ### The instance's entry points
 
-- **Behind the package's own flag, `AUDIO_WORKLET_INSTANCE`** (decision 74): `src/farentry.kama` is gated
-  `ARCH_WASM32, AUDIO_WORKLET_INSTANCE`, and its C seam, `csrc/kama_audio_far.c`, is compiled on the same two. Only the
-  build a program makes for its worklet defines the flag, so every other build carries none of the far side, and a
-  consumer on the shared route pays nothing for it: a minimal one is 45,726 B with brotli, where the package's
-  first export list made it 50,749 B and the page route's absence 45,507 B.
+- **For the package's own target, `AUDIO_WORKLET_INSTANCE`** (decision 74): the package's `kama.json` declares it under
+  `select.TARGET`, the whole of the instance's build, and a program adopts it by name (*The template*, below).
+  `src/farentry.kama` is gated on that name, and so is its C seam, `csrc/kama_audio_far.c`, so every other build carries
+  none of the far side, and a consumer on the shared route pays nothing for it: a minimal one is 45,726 B with brotli,
+  where the package's first export list made it 50,749 B and the page route's absence 45,507 B.
 - **Exported by being exposed:** an `expose fn` is `EMSCRIPTEN_KEEPALIVE` on the web, so the instance's module has each
-  as `_kamaaudio_far_*` with no `EXPORTED_FUNCTIONS` list, and **the package sets no `emSettings`** (KAUD-5: a
-  package's apply to every build of every consumer, gated by nothing). `kama_` names kama's runtime, which a program may
-  not define, so the package's are `kamaaudio_`. The three:
+  as `_kamaaudio_far_*` with no `EXPORTED_FUNCTIONS` list. **The package's `emSettings` are that target's alone:** a
+  package's root ones apply to every build of every consumer, gated by nothing (KAUD-5). `kama_` names kama's runtime,
+  which a program may not define, so the package's are `kamaaudio_`. The three:
   - `kamaaudio_far_make(channels, frames)`: a host, and the planar block it renders a quantum of `frames` frames of
     `channels` channels into, boxed in the instance's global heap, or null when it has no room;
   - `kamaaudio_far_deliver(far, message, bytes)`: the message's head copied into the host's inbox, at most the inbox's
@@ -2210,8 +2210,8 @@ route by message describes. `kama run` serves such a build unisolated, as a page
   quantum out of the block. The processor answers views of its messages and is handed views of the instance's memory,
   each good for the call, so the program exports neither its heap nor an allocator.
 - **The gate holds it:** the instance assigns each of the three on its `Module` (`tools/test.sh`, debug and release),
-  the shared route's and the page's builds assign none and their wasm exports none, and the package's manifest sets no
-  `emSettings`.
+  the shared route's and the page's builds assign none and their wasm exports none, and the package's manifest sets
+  `emSettings` in its `AUDIO_WORKLET_INSTANCE` target alone.
 
 ### The page's JS and the processor
 
@@ -2237,9 +2237,9 @@ route by message describes. `kama run` serves such a build unisolated, as a page
   it made. Each quantum is filled into the far side's block and copied to the output once the far side renders; its
   first such quantum posts its `currentFrame`, which places the timestamp's frames as the worklet's first callback does
   on the shared route (decision 58). A host of 0, or an open lost, is posted back, and the device reads `Closed`.
-- **An instance built without `AUDIO_WORKLET_INSTANCE` has no far side:** the processor says so in the browser's console,
-  naming the flag, and posts the open lost, so the device reads `Closed` rather than waiting on a far side that cannot
-  come.
+- **A worklet build made other than for the package's target has no far side:** the processor says so in the browser's
+  console, naming the target, and posts the open lost, so the device reads `Closed` rather than waiting on a far side
+  that cannot come.
 - **The seam's page route** (`kama_audio_web_start_page`, `_page_post`, `_page_receive`): the device's block is the
   control block alone, and the start's events, on the page's thread, end the start, fail it, place the first frame, or
   report the far side lost. The first gesture's unlock is the shared route's. `kama_audio_web_supported()` answers the
@@ -2248,28 +2248,28 @@ route by message describes. `kama run` serves such a build unisolated, as a page
 ### The template: a program's worklet instance
 
 Until kama builds a second artifact (KAUD-5), a program that may be served to a page that cannot be isolated builds
-itself twice (decision 74), as `tests/kama.json` does. The second build is the worklet's instance: the program's own
-target, its settings saying what that build is, and the package's flag, which puts the far side in it:
+itself twice (decision 74): its page build, and its worklet's instance, the build the package declares as its own
+target, `AUDIO_WORKLET_INSTANCE`, which the program adopts by name:
 
 ```json
-"flags": { "AUDIO_WORKLET_INSTANCE": {} },
 "select": { "TARGET": {
   "WEB_PAGE": { "triple": "wasm32-emscripten-none", "assets": "instance",
                 "emSettings": { "ALLOW_MEMORY_GROWTH": 1 } },
-  "WEB_WORKLET": { "triple": "wasm32-emscripten-none",
-                   "emSettings": { "ENVIRONMENT": "worklet", "SINGLE_FILE": 1, "MODULARIZE": 1, "EXPORT_ES6": 1,
-                                   "EXPORT_NAME": "createEngine", "INVOKE_RUN": 0, "ALLOW_MEMORY_GROWTH": 1 } } } }
+  "AUDIO_WORKLET_INSTANCE": { "from": "@kama/audio" } } }
 ```
 
-- **The flag is the package's, declared by the program too:** a program reads a dependency's flag only by declaring it,
-  and then the one name is one switch, so the program gates its own page code on it as well. A target cannot switch a
-  flag on (KAUD-18), so the instance's build names both: `kama build kama.json --target WEB_WORKLET --define
-  AUDIO_WORKLET_INSTANCE -o <file>`.
-- **The six settings are the program's, never the package's:** each says what one whole build is, and a package's
-  `emSettings` would apply to every build of every consumer.
+- **The package's target is the whole build** (kama's adopted targets, 0.9.1094): wasm32, `ENVIRONMENT` `worklet`,
+  `SINGLE_FILE`, `MODULARIZE`, `EXPORT_ES6`, `EXPORT_NAME` `createEngine`, `INVOKE_RUN` 0 and `ALLOW_MEMORY_GROWTH`,
+  with `WASM_WORKERS` and `AUDIO_WORKLET` 0, so a program's root settings for its shared build do not reach it. Its
+  far side comes with it, gated on the target's name. **`kama build kama.json --target AUDIO_WORKLET_INSTANCE -o <file>`
+  is the instance**, with nothing to copy and no flag to keep beside it.
+- **The program tunes it only through its root settings:** an adopting entry takes `from`, `default` and
+  `packagerInputs` alone, and a setting written beside `from` is refused by name. So a cap on the instance's memory is
+  a root `MAXIMUM_MEMORY`, which every build of the program takes, raised again in a target that needs more:
+  `tests/kama.json` caps it at 64 MB, and its `WEB_PAGE` raises it to 2 GB.
 - **The instance carries none of the program's page code:** every file that imports `std::app`, whose HTML5 library
-  names `document` as it loads, is gated `!AUDIO_WORKLET_INSTANCE`, and so is `main`, beside a stub `main` the instance
-  never runs. A program's own processors (decision 13) stay in it.
+  names `document` as it loads, is gated `!AUDIO_WORKLET_INSTANCE`, the adopted target's name, and so is `main`, beside
+  a stub `main` the instance never runs. A program's own processors (decision 13) stay in it.
 - **The instance is built first,** and the page gives its URL to `WebAudioDevice.make(module:)`: a file served beside the
   page, or, as the tests do, a Blob URL of a copy packed as an asset of the page's build. Only the `.js` is copied where
   the page finds it; kama writes a header and caches beside it.
@@ -2286,7 +2286,7 @@ an `AnalyserNode` on its node. The first 8 were seen red against a stub whose pa
 others, and the sharpened ones, were proved by mutation (§ Proved by mutation). Each case shows:
 - the build runs unisolated, its device opens on the page route with a page port, and a device with no module is
   `NotSupported` there;
-- a module the page cannot load, an instance that makes no far side, and one built without `AUDIO_WORKLET_INSTANCE`,
+- a module the page cannot load, an instance that makes no far side, and one not built for the package's target,
   which has none, leave the device `Closed`;
 - an `AudioContext` over it renders on the far side, its `currentTime` moving and its output timestamp mapped;
 - a buffer crosses in its flush and its source plays to its end;

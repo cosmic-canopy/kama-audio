@@ -33,7 +33,7 @@ unsafe fn Optional<string> browserAsked(const ref string which) {
     return Optional::None;
 }
 
-// The worklet's instance (`--define AUDIO_WORKLET_INSTANCE`, decision 74): its `main` is never run, and runs nothing, so none
+// The worklet's instance (`--target AUDIO_WORKLET_INSTANCE`, the package's target adopted, decision 74): its `main` is never run, and runs nothing, so none
 // of the cases is linked into it.
 @compileFor(AUDIO_WORKLET_INSTANCE)
 fn uint8 main() { return 0; }

@@ -1,6 +1,6 @@
 file @compileFor(ARCH_WASM32, AUDIO_WORKLET_INSTANCE);
 
-// The worklet's instance of this program (tests/kama.json's WEB_WORKLET, `--define AUDIO_WORKLET_INSTANCE`; decision 74): the
+// The worklet's instance of this program (`--target AUDIO_WORKLET_INSTANCE`, the package's target adopted; decision 74): the
 // program built again for the page route's AudioWorklet, which runs only the package's far side, through its entry
 // points. It carries none of the program's page code, since emscripten's HTML5 library, which std::app brings, names
 // `document` as it loads, and a worklet has none: the browser's cases (webdevice_tests.kama, webgesture_tests.kama,

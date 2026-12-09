@@ -1,5 +1,5 @@
 /* @kama/audio's far side seam (csrc/kama_audio_far.h says what each call does), in the worklet's instance alone: the
-   manifest compiles it only with AUDIO_WORKLET_INSTANCE on wasm, as src/farentry.kama is. */
+   manifest compiles it only for its own target AUDIO_WORKLET_INSTANCE, which a program adopts, as src/farentry.kama is. */
 #include "kama_audio_far.h"
 
 extern void kama_audio_farjs_head(double message, uint8_t *into, int32_t bytes);

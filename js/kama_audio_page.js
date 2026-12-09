@@ -4,7 +4,8 @@
 // js/kama_audio_web.js, so each is held to the release build that carries it (tools/closure-names.mjs): the shared
 // route's build has none of this, and this file's calls are stubs there.
 //
-// - **The worklet's instance is the program built again** (decision 74; tests/kama.json's WEB_WORKLET is the template):
+// - **The worklet's instance is the program built again** (decision 74), for the package's own target,
+//   AUDIO_WORKLET_INSTANCE, which the program adopts (tests/kama.json does):
 //   the page fetches it as bytes, since a SINGLE_FILE build embeds its wasm raw, NULs and all, appends the processor
 //   below and loads the two from a Blob URL (decision 75).
 // - **One buffer a flush, transferred** (decision 73), the install's samples appended; **one a post** from the far side,
@@ -16,8 +17,8 @@
 // closure-own: outbox posts farMade
 
 addToLibrary({
-  // The far side's port in the worklet's instance (decisions 73 and 74), linked only into a build with the package's
-  // AUDIO_WORKLET_INSTANCE, the one that carries src/farentry.kama: the processor's, which it hands the instance it
+  // The far side's port in the worklet's instance (decisions 73 and 74), linked only into a build for the package's
+  // target AUDIO_WORKLET_INSTANCE, the one that carries src/farentry.kama: the processor's, which it hands the instance it
   // makes as `Module['kamaAudioFar']`. The instance's memory is read and written here alone, so the program exports
   // neither its heap nor an allocator: the processor answers views of its messages, and is handed views of the
   // instance's memory, each good for the call. Each argument is an int32, a double or a pointer, the C seam
@@ -151,7 +152,7 @@ addToLibrary({
 
   // The processor, appended to the program's worklet instance at its load (decision 74), which ends
   // `export default createEngine;`, so it calls the factory by that name. One instance a processor, and one far side in
-  // it, reached by the entry points the package's AUDIO_WORKLET_INSTANCE builds into it (src/farentry.kama); its port is
+  // it, reached by the entry points the package's target AUDIO_WORKLET_INSTANCE builds into it (src/farentry.kama); its port is
   // the instance's `Module['kamaAudioFar']`, and the instance's memory is the far port's to reach, never the processor's.
   // Lines of a string, which Closure leaves whole: nothing in it is the page's.
   // - An instance built without the flag has no far side: the processor says so in the console and reports the open
@@ -187,7 +188,7 @@ addToLibrary({
     "    try { made = createEngine({kamaAudioFar: port}); } catch (e) { lost(); return; }",
     "    Promise.resolve(made).then((m) => {",
     "      if (typeof m._kamaaudio_far_make != 'function') {",
-    "        console.error('@kama/audio: the worklet instance has no far side; build it with AUDIO_WORKLET_INSTANCE on');",
+    "        console.error('@kama/audio: the worklet instance has no far side; build it with --target AUDIO_WORKLET_INSTANCE, adopted from @kama/audio');",
     "        lost();",
     "        return;",
     "      }",

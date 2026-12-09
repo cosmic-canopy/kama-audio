@@ -1,9 +1,9 @@
-file @compileFor(ARCH_WASM32, AUDIO_WORKLET_INSTANCE);
+file @compileFor(AUDIO_WORKLET_INSTANCE);
 
 // The far side's entry points in the worklet's instance (decision 74; AUD-29 step 2.4's third part): the program built
-// again for the worklet, with the package's AUDIO_WORKLET_INSTANCE on, whose processor (js/kama_audio_page.js,
-// `$kamaAudioProcessor`) calls these by their fixed names. Every other build leaves this file out, so it carries none of
-// them, and the package sets no emscripten setting of any build's.
+// again for the worklet, for the package's own target AUDIO_WORKLET_INSTANCE, which the program adopts by name, whose
+// processor (js/kama_audio_page.js, `$kamaAudioProcessor`) calls these by their fixed names. Every other build leaves
+// this file out, so it carries none of them, and the package's emscripten settings are that target's alone.
 //
 // - **Exported by being exposed:** an `expose fn` is `EMSCRIPTEN_KEEPALIVE` on the web, so the instance's module has
 //   each as `_kamaaudio_far_*` with no `EXPORTED_FUNCTIONS` list, which the program's `main` would have to be named in.

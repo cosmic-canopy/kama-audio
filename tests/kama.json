@@ -10,8 +10,8 @@
   "cincludes": ["csrc"],
   "csources": ["csrc/thr.c", "csrc/heap.c"],
   "jsLibraries": ["js/page.js"],
-  "emSettings": { "WASM_WORKERS": 1, "AUDIO_WORKLET": 1 },
-  "flags": { "MAIN_IN_WORKER": {}, "AUDIO_WORKLET_INSTANCE": {} },
+  "emSettings": { "WASM_WORKERS": 1, "AUDIO_WORKLET": 1, "MAXIMUM_MEMORY": "64MB" },
+  "flags": { "MAIN_IN_WORKER": {} },
   "select": {
     "TARGET": {
       "HOST": { "assets": "goldens" },
@@ -19,16 +19,9 @@
       "WEB_PAGE": {
         "triple": "wasm32-emscripten-none",
         "assets": "instance",
-        "emSettings": { "WASM_WORKERS": 0, "AUDIO_WORKLET": 0, "ALLOW_MEMORY_GROWTH": 1 }
+        "emSettings": { "WASM_WORKERS": 0, "AUDIO_WORKLET": 0, "ALLOW_MEMORY_GROWTH": 1, "MAXIMUM_MEMORY": "2GB" }
       },
-      "WEB_WORKLET": {
-        "triple": "wasm32-emscripten-none",
-        "emSettings": {
-          "WASM_WORKERS": 0, "AUDIO_WORKLET": 0, "ALLOW_MEMORY_GROWTH": 1, "MAXIMUM_MEMORY": "64MB",
-          "ENVIRONMENT": "worklet", "SINGLE_FILE": 1, "MODULARIZE": 1, "EXPORT_ES6": 1, "EXPORT_NAME": "createEngine",
-          "INVOKE_RUN": 0
-        }
-      }
+      "AUDIO_WORKLET_INSTANCE": { "from": "@kama/audio" }
     }
   },
   "modules": {

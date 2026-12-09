@@ -470,9 +470,29 @@ This repository's documents, each to one purpose:
       never used. In place a row with no node says nothing, so nobody saw it; by message the far side posted those rows
       as changed, on wasm, and natively on the tests' poisoned memory. Such a slot now stages the empty row.
 
+  - on 2026-12-09, **step 2.4's third part, the page route on the web** (decisions 71 to 76; SPEC.md § The page route on
+    the web), in Firefox 160 and Chrome for Testing 157, debug and release:
+    - `audio::graph::FarHost`, the far side's host, which the worklet's processor and `ManualDevice`'s fake both run:
+      a message's head copied into its inbox and delivered by its number, the open making the far side or lost, a flush
+      taken or dropped, a callback filled once the far side is made; `ManualDevice.postRaw(head:, bytes:)`;
+    - the instance's entry points, `kamaaudio_far_*` (`src/farentry.kama`), in the package's `EXPORTED_FUNCTIONS` with
+      `_main` (KAUD-17), and the far side's port through the C seam to the processor;
+    - `WebAudioDevice` choosing its end by the build, `make(options:, module:)` taking the instance's URL, and the page
+      route's JS in a file of its own (`js/kama_audio_page.js`): the instance fetched as bytes, the processor appended,
+      loaded from a Blob URL; a flush one buffer transferred, the samples appended; each post's buffer handed back;
+    - the template, `tests/kama.json`'s `WEB_PAGE` and `WEB_WORKLET` with the tests' own `WORKLET_INSTANCE` flag, and
+      the tests' page JS (`tests/js/page.js`): Blob URLs, and an `AnalyserNode` on the far side's node;
+    - 10 `web page` cases (`tests/src/webpage_tests.kama`) in the gate's browser leg, the instance built first each
+      mode, the first 8 seen red against a stub; 2 more `by message` cases, for the host;
+    - **found on the way:** emscripten takes a library entry that is a string as code, so the processor's text is a
+      function's answer; the page's build has a fixed 16 MB memory unless the program lets it grow, so both page-route
+      builds set `ALLOW_MEMORY_GROWTH`; and the C seam read `__builtin_wasm_tls_size()` in every build, which a build
+      without shared memory cannot link.
+
   441 cases natively and 431 on wasm, debug and release, 3 goldens matched on each leg, the real-output leg run debug
   and release, the 13 web device cases in Firefox 160 and Chrome for Testing 157, debug and release, each with `main`
-  on the page and in a worker, and the 5 gesture cases with `main` on the page, on 0.9.1073.
+  on the page and in a worker, and the 5 gesture cases with `main` on the page, on 0.9.1073. Since 2026-12-09: 460
+  natively and 450 on wasm, and the 10 page-route cases in both browsers, debug and release, on 0.9.1085.
 - **Settled while building `WebAudioDevice`, reported to the owner to object to** (within decisions 12, 15, 36, 53, 63
   and 66 to 68):
   - **the program sets `AUDIO_WORKLET` and `WASM_WORKERS`, never the package** (decision 12, KAUD-5): `emSettings` take
@@ -1477,10 +1497,23 @@ This repository's documents, each to one purpose:
              - **the buffers handed back are the page's JS's** (decision 72): the fake makes no pool of them, so part 3's
                cases count them;
              - **a refused copy is refused at its landing and counted** (decision 76), the per-buffer report AUD-42;
-          3. **the web** (decisions 74 and 75): `WebAudioDevice` choosing its end by the build; the page JS's node and
-             port, its worklet module's URL an option; the package's `@linkName` entry points and its `EXPORTED_FUNCTIONS`,
-             `_main` named (KAUD-17); the processor's source appended to the instance at load; the template; and the
-             gate's page-route run under `kama run`, the tests' worklet build packed as an asset of their page build.
+          3. ~~**the web**~~: built on 2026-12-09 (§ Built above, SPEC.md § The page route on the web): `WebAudioDevice`
+             choosing its end by the build; the page's JS, its node and port (`js/kama_audio_page.js`); the instance's
+             entry points the package exports, `_main` named (KAUD-17); the processor appended at load; the template
+             (`tests/kama.json`'s `WEB_PAGE` and `WEB_WORKLET`); and the gate's page-route run under `kama run`, the
+             tests' instance packed as an asset of their page build. Where it departs from the layout:
+             - **the module's URL is a parameter of the make,** `WebAudioDevice.make(options:, module:)`, not a field of
+               the options, since a `string` would make them own memory, which a `type value` may not, and a resource's
+               fields are private; @kama/window's title is the same shape;
+             - **the far side runs through one host, `audio::graph::FarHost`,** which the processor and `ManualDevice`'s
+               fake both run, so the fake tests the routing the web runs;
+             - **the page hands the posts' buffers back on their own once 8 wait,** besides with each flush (decision
+               72): a program that flushes nothing for a while would otherwise have the far side make one a quantum;
+             - **the entry points are `kamaaudio_far_*`:** kama reserves `kama_` for its runtime's symbols;
+             - **the page route's JS is a file of its own,** so each library is held to the release build that carries
+               it, and the page's audio objects are a table of the package's own there, emscripten's Web Audio library
+               being linked only with `AUDIO_WORKLET`;
+             - **the C seam's TLS size is read only where the memory is shared:** without it `__tls_size` does not link.
 
           **Laid out on 2026-12-08** (as read before part 2 was built; its departures are above):
           - **The seam is built** (part 1, 2026-12-08): `audio::graph::Link` (`src/graph/link.kama`), an enum held by

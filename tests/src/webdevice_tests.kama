@@ -1,4 +1,4 @@
-file @compileFor(ARCH_WASM32);
+file @compileFor(ARCH_WASM32, !WORKLET_INSTANCE);
 
 // web-device: audio::WebAudioDevice in a browser, the gate's browser leg (decision 64). tools/test.sh runs
 // `kama run tests/kama.json --target WASM --headless -- web-device <kind>` in each browser tools/browsers.mjs names,
@@ -91,7 +91,7 @@ unsafe fn Optional<WebAudioDevice> webDevice(AudioMemory memory, int64 reserve) 
     WebAudioDeviceOptions o = WebAudioDeviceOptions.make();
     o.memory = memory;
     o.renderReserve = reserve;
-    Result<WebAudioDevice, DeviceError> made = WebAudioDevice.make(options: o);
+    Result<WebAudioDevice, DeviceError> made = WebAudioDevice.make(options: o, module: "");
     return match (give made) {
         case Ok(value: d): Optional::Some(value: give d);
         case Err(error: e): Optional::None;

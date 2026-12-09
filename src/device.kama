@@ -22,8 +22,8 @@
 //   program's (decision 36), and before each callback its frames are poison, each sample a NaN, so a frame the callback
 //   did not write is seen.
 
-import { AudioMemory, AudioError, PagePort, PageSegment, audio::graph::Far, audio::graph::FarPort, audio::graph::FarOptions,
-         audio::graph::OPEN, audio::graph::getAt, std::collections::Deque, std::memory::AllocError, audio::store::Slots, audio::rt::CapacityError, audio::graph::MOST_CHANNELS, std::memory::Shared,
+import { AudioMemory, AudioError, PagePort, PageSegment, audio::graph::FarHost, audio::graph::FarPort,
+         audio::graph::Delivery, std::collections::Deque, std::memory::AllocError, audio::store::Slots, audio::rt::CapacityError, audio::graph::MOST_CHANNELS, std::memory::Shared,
          std::memory::Owned, std::concurrent::Atomic, std::concurrent::MemoryOrder };
 
 export { AudioDevice, DeviceRender, DeviceRequest, LatencyHint, DeviceFormat, DeviceError, DeviceState, DeviceTimestamp,
@@ -266,7 +266,7 @@ type resource ManualState {
     bool paged = false;
     AudioMemory memory;
     AudioMemory farMemory;
-    Optional<Far> far;
+    FarHost host;                              // the far side's, as the worklet instance's processor runs it
     Deque<PageMessage, AudioMemory> toFar;     // posted by the page, delivered at the next callback
     Deque<PageMessage, AudioMemory> arrived;   // delivered, until the far side lands them
     Deque<FarMessage, AudioMemory> toPage;     // posted by the far side, received at the next update
@@ -294,7 +294,7 @@ type resource ManualState {
         this.paged = options.byMessage;
         this.memory = options.memory;
         this.farMemory = options.farMemory;
-        this.far = Optional::None;
+        this.host = FarHost.make(memory: options.farMemory);
         this.toFar = Deque::<PageMessage, AudioMemory>.withAllocator(allocator: options.memory);
         this.arrived = Deque::<PageMessage, AudioMemory>.withAllocator(allocator: options.memory);
         this.toPage = Deque::<FarMessage, AudioMemory>.withAllocator(allocator: options.memory);
@@ -422,8 +422,9 @@ type resource ManualState {
         this.toPage.pushBack(item: FarMessage.make(body: give body, bytes: cast<int64>(count)));
     }
 
-    // Delivers what the page posted to the far side, in order: the open makes it, from the far side's own memory, and a
-    // flush is copied in. A far side its memory has no room for loses the device.
+    // Delivers what the page posted to the far side, in order, through its host, as the worklet instance's processor
+    // does: each message's first bytes copied into the host's inbox, then handed it by its number. A flush the far side
+    // took is kept until it is released; an open its memory has no room for loses the device.
     unsafe fn void deliver() {
         bool more = true;
         while (more) {
@@ -431,34 +432,25 @@ type resource ManualState {
             match (give next) {
                 case Some(value: m): {
                     UnsafeConstPtr<uint8> b = m.headAt();
-                    if (getAt::<int64>(bytes: b, at: 0) == OPEN) {
-                        Result<Far, AudioError> made = Far.make(options: getAt::<FarOptions>(bytes: b, at: 8), memory: this.farMemory);
-                        match (give made) {
-                            case Ok(value: f): { this.far = Optional::Some(value: give f); }
-                            case Err(error: e): { this.now = DeviceState::Closed; }
-                        };
-                        PageMessage done = give m;
-                    } else {
-                        bool took = match (this.far) {
-                            case Some(value: f): {
-                                UnsafePtr<uint8> to = f.arrivalAt();
-                                int64 n = m.bytes() < f.arrivalBytes() ? m.bytes() : f.arrivalBytes();
-                                int64 i = 0;
-                                while (i < n) {
-                                    to[cast<isize>(i)] = b[cast<isize>(i)];
-                                    i = i + 1;
-                                }
-                                := f.arrive(message: m.number(), bytes: m.bytes());
-                            }
-                            case None: false;
-                        };
+                    UnsafePtr<uint8> to = this.host.inboxAt();
+                    int64 n = m.bytes() < this.host.inboxBytes() ? m.bytes() : this.host.inboxBytes();
+                    int64 i = 0;
+                    while (i < n) {
+                        to[cast<isize>(i)] = b[cast<isize>(i)];
+                        i = i + 1;
+                    }
+                    Delivery d = this.host.deliver(message: m.number(), bytes: m.bytes());
+                    if (d == Delivery::Lost) { this.now = DeviceState::Closed; }
+                    if (d == Delivery::Taken) {
                         Result<Unit, AllocError> room = this.arrived.tryReserve(n: this.arrived.length() + 1);
-                        if (took && room.isOk()) {
+                        if (room.isOk()) {
                             this.arrived.pushBack(item: give m);
                         } else {
-                            if (took) { this.now = DeviceState::Closed; }
+                            this.now = DeviceState::Closed;
                             PageMessage dropped = give m;
                         }
+                    } else {
+                        PageMessage done = give m;
                     }
                 }
                 case None: { more = false; }
@@ -545,15 +537,8 @@ type resource ManualState {
         int64 channelStride = this.interleaved ? 1 : frames;
         FarPort port = FarPort.make(user: cast<UnsafePtr>(addr(of: this)), copyFn: manualFarCopy, release: manualFarRelease,
                                     post: manualFarPost);
-        bool rendered = match (this.far) {
-            case Some(value: f): {
-                f.fill(output: out, channels: this.opened, frameStride: frameStride, channelStride: channelStride,
-                       frames: frames, port: port);
-                := true;
-            }
-            case None: false;
-        };
-        if (!rendered) {
+        if (!this.host.fill(output: out, channels: this.opened, frameStride: frameStride, channelStride: channelStride,
+                            frames: frames, port: port)) {
             int64 samples = frames * cast<int64>(this.opened);
             int64 i = 0;
             while (i < samples) {
@@ -595,9 +580,9 @@ type resource ManualState {
 
     public fn DeviceTimestamp timestamp() { return this.heard; }
 
-    public const fn int64 farQuanta() { return match (this.far) { case Some(value: f): f.rendered(); case None: 0; }; }
+    public const fn int64 farQuanta() { return this.host.rendered(); }
 
-    public const fn int64 farRows() { return match (this.far) { case Some(value: f): f.rowsPosted(); case None: 0; }; }
+    public const fn int64 farRows() { return this.host.rowsPosted(); }
 
     public fn DeviceUnderruns underruns() {
         DeviceUnderruns u = DeviceUnderruns.make();
@@ -706,4 +691,11 @@ type resource ManualDevice implements AudioDevice, Copyable<This>(bare: give) {
 
     // The snapshot's rows its far side's last post carried: those that changed since the post before (decision 72).
     public const fn int64 farRows() { return this.inner.farRows(); }
+
+    // Posts `bytes` bytes at `head` to the far side as the page would, its samples none, for a test of what the far side
+    // takes of a message no context sends: one before its open, or one too short for its kind (decision 71's port). On
+    // the page route alone.
+    public unsafe fn void postRaw(UnsafeConstPtr<uint8> head, int64 bytes) {
+        this.inner.pagePosted(head: head, bytes: cast<isize>(bytes), segments: null, count: 0);
+    }
 }

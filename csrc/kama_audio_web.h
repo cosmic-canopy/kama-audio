@@ -7,6 +7,7 @@
    (kama_audio_web_settled). Every int64 crossing to the page is converted here, since an int64 reaches JS as a BigInt. */
 #ifndef KAMA_AUDIO_WEB_H
 #define KAMA_AUDIO_WEB_H
+#include <stddef.h>
 #include <stdint.h>
 
 /* The device's render callback, audio::DeviceRender. */
@@ -19,7 +20,8 @@ typedef void (*kama_audio_web_render)(void *user, float *output, int32_t channel
 typedef void (*kama_audio_web_publish)(void *reading, int64_t known, int64_t frame, int64_t nanos, int64_t latency,
                                        int64_t statsKnown, int64_t events, int64_t frames, int64_t total);
 
-/* 1 when the program was built for the shared route (-sAUDIO_WORKLET); 0 and every open refused otherwise. */
+/* The route the build and the page give (decision 71): 1 the shared route, a build with -sAUDIO_WORKLET; 2 the page
+   route, a build without it on a page that has AudioWorklet; 0 neither, and every open is refused. */
 int32_t kama_audio_web_supported(void);
 
 /* 1 when called on the page's thread, as every call is in a build without pthreads; 0 in a worker, `main`'s where it
@@ -51,6 +53,19 @@ void kama_audio_web_forget(int32_t context);
    `reading` NULL, on the page, nothing is published and every read is made at the call. */
 void kama_audio_web_start(int32_t context, void *block, int64_t bytes, int32_t channels, kama_audio_web_render render,
                           void *user, kama_audio_web_publish publish, void *reading);
+
+/* The page route's start (decisions 71 to 75), on a block that is the control block alone: the page fetches the
+   program's worklet instance from `module`, appends the package's processor, loads it, and makes its node of
+   `channels` channels to the destination, asynchronously. The device's audio side is the far side in that instance,
+   reached by the page port below; nothing of the program's memory is rendered. It adds the first gesture's listener,
+   as the shared route's start does. The far side's first rendered frame places the timestamp, as the worklet's first
+   callback does on the shared route; a module the page cannot load, or a far side whose open was lost, closes it. */
+void kama_audio_web_start_page(int32_t context, void *block, int32_t channels, const char *module);
+
+/* The page port's two calls (audio::PagePort), `block` the device's: a flush posted to the far side, its segments
+   (audio::PageSegment) appended; and the next post the far side made, copied in, its bytes or 0. */
+void kama_audio_web_page_post(void *block, const uint8_t *head, ptrdiff_t bytes, const void *segments, ptrdiff_t count);
+ptrdiff_t kama_audio_web_page_receive(void *block, uint8_t *into, ptrdiff_t capacity);
 
 /* The device's start and stop. Each records the program's wish in the control block (decision 70), which the page's
    one-shot listener reads at the first gesture, and asks the page's context to resume or suspend. A resume asked for
@@ -99,5 +114,17 @@ int32_t kama_audio_web_contexts(void);
 /* For the tests: the latencyHint the page's context was made with, at `out` as doubles: 0 to 2 for a category, or 3
    and the seconds; -1 for none. */
 void kama_audio_web_hint(int32_t context, double *out);
+
+/* For the tests: the page route's messages, every device's on the page alike: 0 the posts the page has had from the far
+   sides, 1 the buffers the far sides made for their posts. */
+int64_t kama_audio_web_page_count(int32_t which);
+
+/* The far side's port in the worklet's instance (decisions 73 and 74): the processor's, which the package's page JS
+   appends to the instance at load (js/kama_audio_web.js, `$kamaAudioProcessor`). audio::graph::FarPort's three
+   functions, `user` the host: copy `floats` floats of message `message`'s samples, from float `at` of them, into `into`;
+   let a landed message go; post `count` bytes at `bytes` back to the page. */
+void kama_audio_far_copy(void *user, int64_t message, int64_t at, float *into, int64_t floats);
+void kama_audio_far_release(void *user, int64_t message);
+void kama_audio_far_post(void *user, const uint8_t *bytes, ptrdiff_t count);
 
 #endif

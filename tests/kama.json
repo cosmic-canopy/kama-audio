@@ -7,11 +7,30 @@
   "description": "@kama/audio's tests, one program: each case prints ok or FAIL with its name, and the exit status is 1 when any failed",
   "entry": "src/main.kama",
   "reproducible-float": true,
-  "assets": "goldens",
   "cincludes": ["csrc"],
   "csources": ["csrc/thr.c", "csrc/heap.c"],
+  "jsLibraries": ["js/page.js"],
   "emSettings": { "WASM_WORKERS": 1, "AUDIO_WORKLET": 1 },
-  "flags": { "MAIN_IN_WORKER": {} },
+  "flags": { "MAIN_IN_WORKER": {}, "WORKLET_INSTANCE": {} },
+  "select": {
+    "TARGET": {
+      "HOST": { "assets": "goldens" },
+      "WASM": { "assets": "goldens" },
+      "WEB_PAGE": {
+        "triple": "wasm32-emscripten-none",
+        "assets": "instance",
+        "emSettings": { "WASM_WORKERS": 0, "AUDIO_WORKLET": 0, "ALLOW_MEMORY_GROWTH": 1 }
+      },
+      "WEB_WORKLET": {
+        "triple": "wasm32-emscripten-none",
+        "emSettings": {
+          "WASM_WORKERS": 0, "AUDIO_WORKLET": 0, "ALLOW_MEMORY_GROWTH": 1, "MAXIMUM_MEMORY": "64MB",
+          "ENVIRONMENT": "worklet", "SINGLE_FILE": 1, "MODULARIZE": 1, "EXPORT_ES6": 1, "EXPORT_NAME": "createEngine",
+          "INVOKE_RUN": 0
+        }
+      }
+    }
+  },
   "modules": {
     ".": { "visibility": "internal" }
   },

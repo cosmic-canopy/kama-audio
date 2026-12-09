@@ -507,6 +507,58 @@ unsafe fn string refusedCopy() {
     return lv == 0.5 ? "" : "a constant made after the refusal played ${lv}, not 0.5";
 }
 
+// A far side its own memory has no room for: the open is lost at the device's first callback, so the device reads
+// closed and renders nothing, and nothing of the far side's memory is left drawn.
+unsafe fn string farSideLost() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = 0;   // no room at all
+    Optional<ManualDevice> md = pagedIn(far: countedIn(cells: addr(of: cells[0])));
+    ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: optionsAt(rate: 0, memory: AudioMemory.global()));
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    string route = routeIs(context: context, byMessage: true);
+    if (!route.isEmpty()) { return route; }
+    if (device.state() != DeviceState::Running) { return "the device was not running before its far side was opened"; }
+    if (playOn(device: device, frames: 128)) { return "the device rendered with no far side"; }
+    if (device.state() != DeviceState::Closed) { return "the device did not read closed once its far side's open was lost"; }
+    if (device.farQuanta() != 0) { return "a far side rendered"; }
+    int64 left = cells[0];
+    int64 bytes = cells[1];
+    return left == 0 && bytes == 0 ? "" : "${left} blocks, ${bytes} bytes, of the far side's memory were left drawn";
+}
+
+// Messages no context sends, posted before the context's own open: a message of 4 bytes, an open of 8 bytes with no
+// options, and a flush of 96 bytes. Each is dropped, the far side made only by the open after them, which runs it.
+unsafe fn string unreadableDropped() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    Optional<ManualDevice> md = pagedIn(far: countedIn(cells: addr(of: cells[0])));
+    ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    InlineArray<int64>#(12) bytes = [0; (12)];
+    bytes[0] = 1;   // OPEN
+    UnsafeConstPtr<uint8> at = cast<UnsafeConstPtr<uint8>>(addr(of: bytes[0]));
+    device.postRaw(head: at, bytes: 4);
+    device.postRaw(head: at, bytes: 8);
+    bytes[0] = 2;   // FLUSH, of no commands
+    device.postRaw(head: at, bytes: 96);
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: optionsAt(rate: 0, memory: AudioMemory.global()));
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    if (!playOn(device: device, frames: 128)) {
+        DeviceState s = device.state();
+        return s == DeviceState::Closed ? "the device was lost to a message before the open" : "the device did not run";
+    }
+    int64 q = device.farQuanta();
+    if (q != 1) { return "a callback of 128 frames rendered ${q} quanta on the far side, not 1"; }
+    if (device.state() != DeviceState::Running) { return "the device was not running after the open"; }
+    return silentLast(device: device, frames: 128, when: "after the open");
+}
+
 // The loop-exact golden's graph plays by message as offline, bit for bit: 2 s of noise looped whole through a ramping
 // gain from frame 37, for all its 768,037 frames, its 384,000 bytes of samples crossing in the first flush, 441 frames a
 // callback and an update every 16.
@@ -604,4 +656,8 @@ unsafe fn void byMessageTests(ref Tally t) {
               why: refusedCopy());
     t.verdict(name: "by message: a budget under a sample, and a page route not at the context's rate, are NotSupported",
               why: refusals());
+    t.verdict(name: "by message: a far side its own memory has no room for loses the device, which reads closed, and leaves nothing drawn",
+              why: farSideLost());
+    t.verdict(name: "by message: a message before the far side's open, or an open too short for its options, is dropped, and the open after them makes it",
+              why: unreadableDropped());
 }

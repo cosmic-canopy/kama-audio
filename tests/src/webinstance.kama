@@ -1,0 +1,16 @@
+file @compileFor(ARCH_WASM32, WORKLET_INSTANCE);
+
+// The worklet's instance of this program (tests/kama.json's WEB_WORKLET, `--define WORKLET_INSTANCE`; decision 74): the
+// program built again for the page route's AudioWorklet, which runs only the package's far side, through its entry
+// points. It carries none of the program's page code, since emscripten's HTML5 library, which std::app brings, names
+// `document` as it loads, and a worklet has none: the browser's cases (webdevice_tests.kama, webgesture_tests.kama,
+// webpage_tests.kama) are left out, and these are their twins, so main reaches the same names in every build. Its `main`
+// is never run (INVOKE_RUN 0).
+
+export { webDeviceRun, webGestureRun, webPageRun };
+
+unsafe fn uint8 webDeviceRun(string browser) { return 1; }
+
+unsafe fn uint8 webGestureRun(string browser) { return 1; }
+
+unsafe fn uint8 webPageRun(string browser) { return 1; }

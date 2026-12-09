@@ -7,9 +7,14 @@ file @compileFor(ARCH_WASM32);
 //   is the contract's: opened once, started and stopped as often as the program likes, then closed, and every call
 //   after the close is `InvalidState`.
 // - **The shared route, `main` on the page** (decision 12, step 2.1): one build whose memory is shared, which the
-//   program asks for with `AUDIO_WORKLET` and `WASM_WORKERS` in its own manifest, never the package's (KAUD-5). A
-//   program built without them links, and every open is `NotSupported`. `main` runs on the page or in a worker (step
-//   2.2, below); the page route, for a page that cannot be isolated, is step 2.4.
+//   program asks for with `AUDIO_WORKLET` and `WASM_WORKERS` in its own manifest, never the package's (KAUD-5). `main`
+//   runs on the page or in a worker (step 2.2, below).
+// - **The page route** (decisions 71 to 76, step 2.4): a build without them, on a page that has AudioWorklet, as one
+//   that cannot be isolated is. The page loads the program's worklet instance from `module`, the package's processor
+//   appended (js/kama_audio_page.js), and the device's block is its control block alone: the context's audio side is the
+//   far side in that instance, reached by the port `pagePort()` answers. Its open, start, stop, close, state, timestamp
+//   and underruns are the shared route's, the far side's first rendered frame placing the timestamp. With no module the
+//   open is `NotSupported`.
 // - **The open makes the page's context, suspended,** at the rate asked (0 for the page's own), the request's
 //   `latencyHint` (decision 67) and its period as `renderSizeHint` (decision 15), with the channels asked on its
 //   destination. It answers the context's rate, the channels, and its quantum. The worklet's thread, its processor and
@@ -32,7 +37,7 @@ file @compileFor(ARCH_WASM32);
 //     open, whose latest copy the program's thread takes without waiting. Every call that acts on the page (the open,
 //     `start`, `stop`, `close`) goes there through emscripten's synchronous proxy.
 
-import { AudioMemory, AudioDevice, PagePort, DeviceRender, DeviceRequest, LatencyHint, DeviceFormat, DeviceError, DeviceState,
+import { AudioMemory, AudioDevice, PagePort, PageSegment, DeviceRender, DeviceRequest, LatencyHint, DeviceFormat, DeviceError, DeviceState,
          DeviceTimestamp, DeviceUnderruns, audio::graph::MOST_CHANNELS, audio::rt::TripleBuffer, audio::rt::CapacityError,
          std::memory::Owned };
 
@@ -73,6 +78,24 @@ extern fn int32 kama_audio_web_keeps();
 extern fn void kama_audio_web_timestamp(int32 context, UnsafeConstPtr<uint8> block, UnsafePtr<int64> out);
 extern fn void kama_audio_web_underruns(int32 context, UnsafePtr<int64> out);
 extern fn void kama_audio_web_hint(int32 context, UnsafePtr<float64> out);
+extern fn int64 kama_audio_web_page_count(int32 which);
+extern fn void kama_audio_web_start_page(int32 context, UnsafePtr block, int32 channels, UnsafeConstPtr<cchar> module);
+extern fn void kama_audio_web_page_post(UnsafePtr block, UnsafeConstPtr<uint8> head, isize bytes,
+                                        UnsafeConstPtr<PageSegment> segments, isize count);
+extern fn isize kama_audio_web_page_receive(UnsafePtr block, UnsafePtr<uint8> into, isize capacity);
+
+comptime int32 SHARED = 1;   // the routes kama_audio_web_supported answers (decision 71)
+comptime int32 PAGED = 2;
+
+// The page route's port (decision 71): the seam's, `user` the device's block.
+unsafe fn void webPagePost(UnsafePtr user, UnsafeConstPtr<uint8> head, isize bytes, UnsafeConstPtr<PageSegment> segments,
+                           isize count) {
+    kama_audio_web_page_post(block: user, head: head, bytes: bytes, segments: segments, count: count);
+}
+
+unsafe fn isize webPageReceive(UnsafePtr user, UnsafePtr<uint8> into, isize capacity) {
+    return kama_audio_web_page_receive(block: user, into: into, capacity: capacity);
+}
 
 // A web device's make: the bytes of the worklet's stack kept for the render, beyond emscripten's copy of each quantum's
 // frames (decision 68), and the program's memory, which the open draws the stack from.
@@ -141,6 +164,8 @@ type resource WebAudioDevice implements AudioDevice {
     // Where `main` runs in a worker: what the page publishes, drawn at the open, and the program's thread's way to it.
     Optional<Owned<TripleBuffer<PageReading, uint8, AudioMemory>, AudioMemory>> crossing;
     UnsafePtr<TripleBuffer<PageReading, uint8, AudioMemory>> latest = null;
+    string module = "";          // the page route's worklet module
+    bool paged = false;          // opened on the page route
 
     friend audiotests::webBlockBytesIn[blockBytes];
     friend audiotests::webDestinationChannelsIn[destinationChannels];
@@ -150,8 +175,9 @@ type resource WebAudioDevice implements AudioDevice {
     friend audiotests::webStackRoomIn[stackRoom];
     friend audiotests::webPublishedIn[publishedBytes, publishedBlocks];
     friend audiotests::webPageObjectsIn[pageObjects, pageContexts];
+    friend audiotests::webPageCountsIn[pageCounts];
 
-    private unsafe ctor adopt(WebAudioDeviceOptions options) {
+    private unsafe ctor adopt(WebAudioDeviceOptions options, const ref string module) {
         this.memory = options.memory;
         this.reserve = options.renderReserve;
         this.context = 0;
@@ -161,21 +187,28 @@ type resource WebAudioDevice implements AudioDevice {
         this.destination = 0;
         this.crossing = Optional::None;
         this.latest = null;
+        this.module = copy module;
+        this.paged = false;
     }
 
-    // A device on the page's own output, its worklet's stack to be drawn from `options.memory` at the open.
-    // `NotSupported` for a negative render reserve. Nothing is drawn here.
-    public unsafe ctor Result<WebAudioDevice, DeviceError> make(WebAudioDeviceOptions options) {
+    // A device on the page's own output, its worklet's stack to be drawn from `options.memory` at the open, and
+    // `module` the URL of the program's worklet instance for the page route (decisions 74 and 75): the page fetches it
+    // and appends the package's processor to it. A player's page names a file beside it, which the program built for
+    // the worklet; "" for a program never served to a page that cannot be isolated, whose page-route open is then
+    // `NotSupported`. The shared route never reads it. `NotSupported` for a negative render reserve. Nothing is drawn
+    // here.
+    public unsafe ctor Result<WebAudioDevice, DeviceError> make(WebAudioDeviceOptions options, const ref string module) {
         if (options.renderReserve < 0) { return Result::Err(error: DeviceError::NotSupported); }
-        return Result::Ok(value: WebAudioDevice.adopt(options: options));
+        return Result::Ok(value: WebAudioDevice.adopt(options: options, module: module));
     }
 
     public unsafe fn Result<DeviceFormat, DeviceError> open(DeviceRequest request, DeviceRender render, UnsafePtr user) {
         if (this.context != 0 || this.closing) { return Result::Err(error: DeviceError::InvalidState); }
         float64 seconds = hintSeconds(hint: request.latencyHint);
+        int32 route = kama_audio_web_supported();
         if (request.channels < 1 || request.channels > MOST_CHANNELS || request.period < 1
             || (request.sampleRate != 0 && (request.sampleRate < LOWEST || request.sampleRate > HIGHEST))
-            || seconds - seconds != 0.0 || kama_audio_web_supported() == 0) {
+            || seconds - seconds != 0.0 || route == 0 || (route == PAGED && this.module.isEmpty())) {
             return Result::Err(error: DeviceError::NotSupported);
         }
         InlineArray<int64>#(3) got = [0; (3)];
@@ -186,7 +219,9 @@ type resource WebAudioDevice implements AudioDevice {
         if (made <= 0) { return Result::Err(error: DeviceError::NotSupported); }
         int64 rate = got[0];
         int64 quantum = got[1];
-        int64 size = kama_audio_web_block_bytes(channels: request.channels, quantum: quantum, reserve: this.reserve);
+        // The page route's block is the control block alone: the far side renders in the worklet's own instance.
+        int64 size = route == PAGED ? kama_audio_web_control_bytes()
+                                    : kama_audio_web_block_bytes(channels: request.channels, quantum: quantum, reserve: this.reserve);
         if (rate < LOWEST || rate > HIGHEST || size < 0) {
             kama_audio_web_forget(context: made);
             return Result::Err(error: DeviceError::NotSupported);
@@ -209,9 +244,14 @@ type resource WebAudioDevice implements AudioDevice {
         this.context = made;
         this.block = at;
         this.bytes = size;
-        PagePublish publish = publishReading;
-        kama_audio_web_start(context: made, block: at, bytes: size, channels: request.channels, render: render,
-                             user: user, publish: publish, reading: reading);
+        this.paged = route == PAGED;
+        if (this.paged) {
+            kama_audio_web_start_page(context: made, block: at, channels: request.channels, module: this.module.cstr());
+        } else {
+            PagePublish publish = publishReading;
+            kama_audio_web_start(context: made, block: at, bytes: size, channels: request.channels, render: render,
+                                 user: user, publish: publish, reading: reading);
+        }
         return Result::Ok(value: DeviceFormat.make(sampleRate: rate, channels: request.channels, period: quantum));
     }
 
@@ -282,9 +322,12 @@ type resource WebAudioDevice implements AudioDevice {
         return t;
     }
 
-    // None until the page route's web end is built (AUD-29 step 2.4's third part): its callback reaches the context's
-    // audio side in the program's memory, on an isolated page (decision 71).
-    public fn Optional<PagePort> pagePort() { return Optional::None; }
+    // The page route's port once opened there (decision 71), through which a context reaches its far side; none on the
+    // shared route, where the callback reaches the context's audio side in the program's memory.
+    public unsafe fn Optional<PagePort> pagePort() {
+        if (!this.paged || this.context == 0) { return Optional::None; }
+        return Optional::Some(value: PagePort.make(user: this.block, post: webPagePost, receive: webPageReceive));
+    }
 
     public unsafe fn DeviceUnderruns underruns() {
         DeviceUnderruns u = DeviceUnderruns.make();
@@ -343,6 +386,10 @@ type resource WebAudioDevice implements AudioDevice {
     // The page's contexts the package made whose close was never asked of the page: a refused open's and a closed
     // device's are not among them.
     private unsafe const fn int64 pageContexts() { return cast<int64>(kama_audio_web_contexts()); }
+
+    // The page route's messages, every device's on the page alike: 0 the posts the page has had from the far sides, 1
+    // the buffers the far sides made for their posts, the rest being ones the page handed back (decision 72).
+    private unsafe const fn int64 pageCounts(int32 which) { return kama_audio_web_page_count(which: which); }
 
     // The stack left below the worklet's first callback, in bytes, or -1 before it (decision 68).
     private unsafe const fn int64 stackRoom() {

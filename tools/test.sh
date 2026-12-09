@@ -7,12 +7,16 @@
 #   - the tests program built for wasm, debug and release, and run under node;
 #   - the real-output leg (decision 61): the native builds run again with KAMA_AUDIO_TESTS=real-output, which opens the
 #     machine's default output through MiniaudioDevice and writes silence, held by a guard;
-#   - the page JS's names held to the release build (tools/closure-names.mjs);
+#   - the page route's two builds (decisions 74 and 75), each mode: the program's worklet instance, which must export
+#     the far side's entry points and carry none of std::app, then the page's build, which packs it;
+#   - the page JS's names held to the release build that carries them (tools/closure-names.mjs): the shared route's
+#     library to the shared build's, the page route's to the page's;
 #   - tools/stall-watch.sh, held to crafted runs, and tools/firefox-stall.sh, to crafted graph logs;
 #   - the browser leg (decision 64): the web device's cases alone, in each browser tools/browsers.mjs names, debug and
 #     release, each with `main` on the page and in a worker (decision 63), and its first gesture's unlock (decision 70)
-#     with `main` on the page and the browser's own rule put back, held to every case they name; a run that fails
-#     keeps its evidence (tools/stall-watch.sh, and Firefox's audio graph log) in tests/out/evidence/.
+#     with `main` on the page and the browser's own rule put back, and the page route's cases in the build without shared
+#     memory (decision 75), held to every case they name; a run that fails keeps its evidence (tools/stall-watch.sh, and
+#     Firefox's audio graph log) in tests/out/evidence/.
 #
 # Every leg is held to every golden (tests/goldens/<test>.hash, decision 27): it must declare exactly the goldens on disk,
 # and match each. The goldens are never written here. A render that differs from its golden, or has none, fails its leg
@@ -233,6 +237,25 @@ closured() {
     fi
 }
 
+# The far side's entry points (decision 74), which the package exports by fixed names into every web build of its
+# consumers, so a worklet's instance built from the program has them for its processor to call: each must be set on the
+# build's `Module` by its name, `Module['_kamaaudio_far_make'] =` in a debug build and `<module>._kamaaudio_far_make=`
+# once Closure has run, which keeps the name and shortens the wasm's own export.
+FAR_ENTRIES="make drop inbox inbox_bytes deliver fill"
+exported() {
+    local js="$1" mode="$2" name missing=
+    for name in $FAR_ENTRIES; do
+        grep -Eq "\[[\"']_kamaaudio_far_${name}[\"']\] =|\._kamaaudio_far_${name}=" "$js" \
+            || missing="$missing _kamaaudio_far_$name"
+    done
+    if [ -z "$missing" ]; then
+        echo "ok   tests, wasm, $mode: the far side's $(echo $FAR_ENTRIES | wc -w | tr -d ' ') entry points are exported"
+    else
+        echo "FAIL tests, wasm, $mode: $js exports none of$missing"
+        failed=1
+    fi
+}
+
 for mode in debug release; do
     step "tests, wasm, $mode, under node"
     if haveWasm; then
@@ -240,6 +263,7 @@ for mode in debug release; do
             runLeg wasm "$mode" "$OUT/run-wasm-$mode.log" || failed=1
             goldensHeld "$OUT/run-wasm-$mode.log" "wasm, $mode"
             closured "$OUT/wasm-$mode/audiotests.js" "$mode"
+            exported "$OUT/wasm-$mode/audiotests.js" "$mode"
         else
             failed=1
         fi
@@ -285,13 +309,60 @@ for mode in debug release; do
     fi
 done
 
-# The page JS held to the release build (kyoten's rendering.md § Decided, 2026-11-17): every name js/kama_audio_web.js
-# hands the browser must survive Closure.
-step "the page JS's names, held to the release build (tools/closure-names.mjs)"
-if [ -f "$OUT/wasm-release/audiotests.js" ] && command -v node >/dev/null 2>&1; then
-    node tools/closure-names.mjs js/kama_audio_web.js "$OUT/wasm-release/audiotests.js" || failed=1
+# The page route's two builds (decisions 74 and 75), each mode: the program's worklet instance first (tests/kama.json's
+# WEB_WORKLET, `--define WORKLET_INSTANCE`, the template a program copies), then the page's (WEB_PAGE), which packs it from
+# tests/instance/ as an asset, as the browser leg's page-route run does. The instance must export the far side's entry
+# points, and carry none of std::app, whose HTML5 library names `document` as it loads, which a worklet has not: std::app's
+# wake (`_kama_app_wake`), which every program on its loop exports, is the mark of it.
+for mode in debug release; do
+    step "the page route's builds, $mode: the worklet's instance, then the page's"
+    if ! haveWasm; then
+        echo "skip no emcc or node on PATH"
+        continue
+    fi
+    flag=""
+    [ "$mode" = release ] && flag="--release"
+    instance="$OUT/instance-$mode/audiotests-worklet.js"
+    rm -f "$instance" tests/instance/audiotests-worklet.js
+    if ! "$KAMA" build tests/kama.json $flag --target WEB_WORKLET --define WORKLET_INSTANCE -o "$instance" \
+            > "$OUT/build-instance-$mode.log" 2>&1; then
+        tail -n 20 "$OUT/build-instance-$mode.log"
+        echo "FAIL ($mode) the worklet's instance did not build"
+        failed=1
+        continue
+    fi
+    exported "$instance" "$mode, the worklet's instance"
+    if grep -aq '_kama_app_wake' "$instance"; then
+        echo "FAIL ($mode) the worklet's instance carries std::app, which names \`document\` as it loads"
+        failed=1
+    else
+        echo "ok   ($mode) the worklet's instance carries none of std::app, $(wc -c < "$instance" | tr -d ' ') bytes"
+    fi
+    cp "$instance" tests/instance/audiotests-worklet.js
+    if ! "$KAMA" build tests/kama.json $flag --target WEB_PAGE -o "$OUT/page-$mode/audiotests.js" \
+            > "$OUT/build-page-$mode.log" 2>&1; then
+        tail -n 20 "$OUT/build-page-$mode.log"
+        echo "FAIL ($mode) the page route's build did not build"
+        failed=1
+    fi
+done
+
+# The page JS held to the release build that carries it (kyoten's rendering.md § Decided, 2026-11-17): every name a
+# library hands the browser must survive Closure. js/kama_audio_web.js is the shared route's and both routes' calls,
+# js/kama_audio_page.js the page route's alone, which only a build without -sAUDIO_WORKLET carries.
+step "the page JS's names, held to the release builds (tools/closure-names.mjs)"
+if command -v node >/dev/null 2>&1; then
+    for held in "js/kama_audio_web.js $OUT/wasm-release/audiotests.js" "js/kama_audio_page.js $OUT/page-release/audiotests.js"; do
+        library="${held%% *}"
+        built="${held#* }"
+        if [ -f "$built" ]; then
+            node tools/closure-names.mjs "$library" "$built" || failed=1
+        else
+            echo "skip no release build for $library, $built"
+        fi
+    done
 else
-    echo "skip no release build for the web, or no node"
+    echo "skip no node"
 fi
 
 # The browser leg (decision 64): the web device's cases alone, `-- web-device <kind>`, in each browser tools/browsers.mjs
@@ -350,9 +421,10 @@ fi
 # none (KAUD-16), so that run waits. Each is held to every case its file names.
 webCases="$(grep -o '"web device: [^"]*"' tests/src/webdevice_tests.kama | sort -u | wc -l | tr -d ' ')"
 gestureCases="$(grep -o '"web gesture: [^"]*"' tests/src/webgesture_tests.kama | sort -u | wc -l | tr -d ' ')"
+pageCases="$(grep -o 'string name = "web page: [^"]*"' tests/src/webpage_tests.kama | sort -u | wc -l | tr -d ' ')"
 rm -rf "$OUT/evidence"
 for mode in debug release; do
-    step "the web device's cases and its gesture's, $mode, in each browser (kama run --headless -- web-device, web-gesture)"
+    step "the web device's cases, its gesture's and its page route's, $mode, in each browser (kama run --headless -- web-device, web-gesture, web-page)"
     if ! haveWasm; then
         echo "skip no emcc or node on PATH"
         continue
@@ -363,16 +435,34 @@ for mode in debug release; do
     fi
     flag=""
     [ "$mode" = release ] && flag="--release"
+    # The page route's run packs this mode's worklet instance, built above.
+    instanced=0
+    if [ -f "$OUT/instance-$mode/audiotests-worklet.js" ]; then
+        cp "$OUT/instance-$mode/audiotests-worklet.js" tests/instance/audiotests-worklet.js
+        instanced=1
+    fi
     while IFS= read -r browser; do
         kind="$(node tools/browsers.mjs kind "$browser" | tr -d '\r')"
         flags=()
         while IFS= read -r f; do [ -n "$f" ] && flags+=("$f"); done < <(node tools/browsers.mjs flags "$browser" | tr -d '\r')
-        for run in device:page device:worker gesture:page; do
+        for run in device:page device:worker gesture:page page:page; do
             what="${run%%:*}"
             where="${run##*:}"
             define=()
+            target=WASM
             placed="main on the page"
             if [ "$where" = worker ]; then define=(--define MAIN_IN_WORKER); placed="main in a worker"; fi
+            # The page route's run (decision 75): the build without shared memory, which kama run serves unisolated, its
+            # worklet instance packed in it.
+            if [ "$what" = page ]; then
+                target=WEB_PAGE
+                placed="on the page"
+                if [ "$instanced" = 0 ]; then
+                    echo "FAIL the page route's cases in $kind, $mode: no worklet instance was built for them"
+                    failed=1
+                    continue
+                fi
+            fi
             # The gesture's run puts the browser's own rule back after kama's headless switch, which lets a page start
             # sound with none (RESEARCH.md § 7.2): Chromium's default, document-user-activation-required (its
             # user-gesture-required lets a top-level page's context run), and Firefox's two prefs.
@@ -386,9 +476,11 @@ for mode in debug release; do
                     rule=(--chromium-arg --autoplay-policy=document-user-activation-required)
                 fi
             fi
+            [ "$what" = page ] && cases="$pageCases"
             name="web-$what"
             said="the web device's cases"
             [ "$what" = gesture ] && said="the web device's gesture cases"
+            [ "$what" = page ] && said="the page route's cases"
             log="$OUT/run-web-$kind-$mode-$what-$where.log"
             ev="$OUT/evidence/web-$kind-$mode-$what-$where"
             rm -rf "$ev"
@@ -401,7 +493,7 @@ for mode in debug release; do
             echo "-- kama run, $browser, $mode, $placed${flags[*]:+ ${flags[*]}}${rule[*]:+ ${rule[*]}} -- $name $kind"
             set +e
             KAMA_BROWSER="$browser" BOUNDED_GROUP="$ev/group" MOZ_LOG="$mozLog" MOZ_LOG_FILE="$ev/graph" \
-                bounded "$KAMA" run tests/kama.json $flag ${define[@]+"${define[@]}"} --target WASM \
+                bounded "$KAMA" run tests/kama.json $flag ${define[@]+"${define[@]}"} --target "$target" \
                 --headless ${flags[@]+"${flags[@]}"} ${rule[@]+"${rule[@]}"} -- "$name" "$kind" 2>&1 | live | tee "$log"
             status=${PIPESTATUS[0]}
             set -e

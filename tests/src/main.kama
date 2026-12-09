@@ -4,13 +4,14 @@
 // device a case drives, or miniaudio's null device, which plays to nothing. Only with KAMA_AUDIO_TESTS set to
 // "real-output" does it open the machine's own output (decision 61), and then it writes silence. Given `web-device`
 // and the browser's kind as its arguments, it runs only the web device's cases, in a browser (decision 64); given
-// `web-gesture`, only its first gesture's unlock (decision 70), which needs `kama run`'s trusted input.
+// `web-gesture`, only its first gesture's unlock (decision 70), which needs `kama run`'s trusted input; given `web-page`,
+// only the page route's cases (decision 75), in the build without shared memory (WEB_PAGE).
 
 import { core::println, Tally, ringTests, backlogTests, slotsTests, slotArrayTests, nodesTests, commandsTests,
          audioSideTests, connectTests, disconnectTests, renderTests, suspendTests, destinationTests, constantTests, stopTests,
          paramTests, automationTests, bufferTests, bufferSourceTests, mixTests, goldenTests, loopTests, curveTests,
          rateTests, deviceTests, tripleTests, realtimeTests, byMessageTests, clockTests, miniaudioTests, realOutputTests, webDeviceRun,
-         webGestureRun, core::env::envOr, core::env::args, core::env::Args };
+         webGestureRun, webPageRun, core::env::envOr, core::env::args, core::env::Args };
 
 // The browser's kind after `which` (`web-device` or `web-gesture`) among the program's arguments, or none when it was
 // not given.
@@ -32,6 +33,12 @@ unsafe fn Optional<string> browserAsked(const ref string which) {
     return Optional::None;
 }
 
+// The worklet's instance (`--define WORKLET_INSTANCE`, decision 74): its `main` is never run, and runs nothing, so none
+// of the cases is linked into it.
+@compileFor(WORKLET_INSTANCE)
+fn uint8 main() { return 0; }
+
+@compileFor(!WORKLET_INSTANCE)
 fn uint8 main() {
     // tools/test.sh's browser leg (decision 64): only the web device's cases, which end the program themselves.
     Optional<string> browser = browserAsked(which: "web-device");
@@ -43,6 +50,12 @@ fn uint8 main() {
     Optional<string> gestured = browserAsked(which: "web-gesture");
     match (gestured) {
         case Some(value: b): { return webGestureRun(browser: copy b); }
+        case None: { }
+    };
+    // Its page-route run (decision 75): only the page route's cases, in the build without shared memory.
+    Optional<string> paged = browserAsked(which: "web-page");
+    match (paged) {
+        case Some(value: b): { return webPageRun(browser: copy b); }
         case None: { }
     };
     Tally t = Tally.make();

@@ -1,0 +1,80 @@
+file @compileFor(ARCH_WASM32);
+
+// The far side's entry points in the worklet's instance (decision 74; AUD-29 step 2.4's third part): the program built
+// again for the worklet, whose processor (js/kama_audio_web.js, `$kamaAudioProcessor`) calls these by the fixed names
+// the package exports (kama.json's `EXPORTED_FUNCTIONS`), so a program's template lists no name of its own.
+//
+// - **One host a processor,** boxed in the instance's memory: `kamaaudio_far_make` answers its address, which every
+//   other call takes, and `kamaaudio_far_drop` gives it back. No state is global.
+// - **A message is copied into the host's inbox, then delivered** by its number, which the processor gives each in the
+//   order they arrive and keeps the message by until the far side releases it.
+// - **A callback fills the processor's planar block,** each channel's frames in a row, as the worklet's outputs are.
+// - **The far side's port is the processor's,** reached through the C seam (csrc/kama_audio_web.c), which converts
+//   every int64, since one reaches JS as a BigInt.
+// - **Every number crossing is an int32, a double or a pointer** for the same reason: a message's number is a double,
+//   exact to 2^53.
+
+import { AudioMemory, audio::graph::FarHost, audio::graph::FarPort, audio::graph::Delivery, std::memory::Owned };
+
+extern "kama_audio_web.h";
+extern fn void kama_audio_far_copy(UnsafePtr user, int64 message, int64 at, UnsafePtr<float32> into, int64 floats);
+extern fn void kama_audio_far_release(UnsafePtr user, int64 message);
+extern fn void kama_audio_far_post(UnsafePtr user, UnsafeConstPtr<uint8> bytes, isize count);
+
+unsafe fn void farCopy(UnsafePtr user, int64 message, int64 at, UnsafePtr<float32> into, int64 floats) {
+    kama_audio_far_copy(user: user, message: message, at: at, into: into, floats: floats);
+}
+
+unsafe fn void farRelease(UnsafePtr user, int64 message) { kama_audio_far_release(user: user, message: message); }
+
+unsafe fn void farPost(UnsafePtr user, UnsafeConstPtr<uint8> bytes, isize count) {
+    kama_audio_far_post(user: user, bytes: bytes, count: count);
+}
+
+unsafe fn UnsafePtr<FarHost> hostAt(UnsafePtr host) { return cast<UnsafePtr<FarHost>>(host); }
+
+// A host in the instance's memory, or null when it has no room.
+@linkName("kamaaudio_far_make")
+expose unsafe fn UnsafePtr farMake() {
+    Optional<Owned<FarHost, AudioMemory>> boxed = try new(allocator: AudioMemory.global()) FarHost.make(memory: AudioMemory.global());
+    return match (give boxed) {
+        case Some(value: b): cast<UnsafePtr>(b.release());
+        case None: null;
+    };
+}
+
+@linkName("kamaaudio_far_drop")
+expose unsafe fn void farDrop(UnsafePtr host) {
+    if (host == null) { return; }
+    Owned<FarHost, AudioMemory> back = Owned::<FarHost, AudioMemory>.adoptIn(raw: hostAt(host: host), allocator: AudioMemory.global());
+}
+
+// Where the next message's first bytes go, and how many.
+@linkName("kamaaudio_far_inbox")
+expose unsafe fn UnsafePtr<uint8> farInbox(UnsafePtr host) { return hostAt(host: host)[0].inboxAt(); }
+
+@linkName("kamaaudio_far_inbox_bytes")
+expose unsafe fn int32 farInboxBytes(UnsafePtr host) { return cast<int32>(hostAt(host: host)[0].inboxBytes()); }
+
+// Message `message`, `bytes` long, delivered: 0 the far side made, 1 its open lost, 2 taken, to be kept until
+// released, 3 dropped.
+@linkName("kamaaudio_far_deliver")
+expose unsafe fn int32 farDeliver(UnsafePtr host, float64 message, int32 bytes) {
+    Delivery d = hostAt(host: host)[0].deliver(message: cast<int64>(message), bytes: cast<int64>(bytes));
+    return match (d) {
+        case Opened: 0;
+        case Lost: 1;
+        case Taken: 2;
+        case Dropped: 3;
+    };
+}
+
+// Fills `frames` frames of `channels` channels at `output`, each channel's in a row: 1 when the far side rendered them,
+// 0 for silence before it is made.
+@linkName("kamaaudio_far_fill")
+expose unsafe fn int32 farFill(UnsafePtr host, UnsafePtr<float32> output, int32 channels, int32 frames) {
+    FarPort port = FarPort.make(user: host, copyFn: farCopy, release: farRelease, post: farPost);
+    bool rendered = hostAt(host: host)[0].fill(output: output, channels: channels, frameStride: 1,
+                                               channelStride: cast<int64>(frames), frames: cast<int64>(frames), port: port);
+    return rendered ? 1 : 0;
+}

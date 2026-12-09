@@ -8,7 +8,14 @@ static void body(void) {
     while (g_cb(g_user)) {}
     __atomic_store_n(&g_done, 1, __ATOMIC_RELEASE);
 }
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_WASM_WORKERS__)
+/* A web build with no shared memory (the page route's, and its worklet's instance): no second thread to start, so
+   every start is refused; the cases that need one run in the other builds. */
+#include <emscripten/emscripten.h>
+int64_t thr_now_ns(void) { return (int64_t)(emscripten_get_now() * 1e6); }
+int32_t thr_start(thr_cb cb, void *user) { (void)cb; (void)user; return 1; }
+void thr_join(void) {}
+#elif defined(__EMSCRIPTEN__)
 #include <emscripten/wasm_worker.h>
 #include <emscripten/emscripten.h>
 int64_t thr_now_ns(void) { return (int64_t)(emscripten_get_now() * 1e6); }

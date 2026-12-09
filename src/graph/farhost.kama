@@ -1,0 +1,94 @@
+// audio::graph::FarHost, what runs the far side of the page route where its messages arrive (decisions 71 to 74; AUD-29
+// step 2.4's third part): the worklet instance's processor on the web, through the package's entry points
+// (src/graph/farentry.kama), and `ManualDevice`'s in-process port in the tests, so both run this one code.
+//
+// - **A message arrives as its bytes, copied into the host's inbox,** at most the inbox's bytes: the open's options
+//   until the far side is made, then the far side's arrival, a flush's head. Its samples stay in the message, which the
+//   port keeps by its number until the far side releases it.
+// - **The open makes the far side** from its options, in the host's memory. A second open changes nothing. An open its
+//   memory has no room for is lost: the far side can never play, and the port says so to the page.
+// - **A flush is the far side's to take or refuse** (`Far.arrive`, which reads its length and count); one that comes
+//   before the open, and an open too short for its options, are dropped, and the port lets each go at once.
+// - **A callback fills its frames from the far side** once it is made, and says whether it did, so the caller writes
+//   its own silence before then, and places the far side's first frame (decision 58).
+
+import { audio::AudioMemory, audio::AudioError, Far, FarPort, FarOptions, OPEN, openBytes };
+
+export { FarHost, Delivery };
+
+// What became of a message handed to the host.
+type enum Delivery { Opened, Lost, Taken, Dropped; }
+
+// The open as it crosses: its kind, then the far side's options (wire.kama).
+type value Opening {
+    public int64 kind = 0;
+    public FarOptions options;
+
+    public ctor make() { this.options = FarOptions.make(); }
+}
+
+type resource FarHost {
+    AudioMemory memory;
+    Opening opening;
+    Optional<Far> far;
+
+    // A host whose far side will be drawn from `memory`. Nothing is drawn until the open.
+    public ctor make(AudioMemory memory) {
+        this.memory = memory;
+        this.opening = Opening.make();
+        this.far = Optional::None;
+    }
+
+    // Where the next message's bytes are copied, and how many it takes: the far side's arrival once it is made, the
+    // open's until then. The host's address must not move between the copy and `deliver`.
+    public unsafe fn UnsafePtr<uint8> inboxAt() {
+        return match (this.far) {
+            case Some(value: f): f.arrivalAt();
+            case None: cast<UnsafePtr<uint8>>(addr(of: this.opening));
+        };
+    }
+
+    public const fn int64 inboxBytes() {
+        return match (this.far) {
+            case Some(value: f): f.arrivalBytes();
+            case None: openBytes();
+        };
+    }
+
+    // Takes message `message`, `bytes` long, whose first bytes were copied into the inbox.
+    public unsafe fn Delivery deliver(int64 message, int64 bytes) {
+        bool made = match (this.far) { case Some(value: f): true; case None: false; };
+        if (!made) {
+            if (bytes < openBytes() || this.opening.kind != OPEN) { return Delivery::Dropped; }
+            Result<Far, AudioError> opened = Far.make(options: this.opening.options, memory: this.memory);
+            return match (give opened) {
+                case Ok(value: f): { this.far = Optional::Some(value: give f); := Delivery::Opened; }
+                case Err(error: e): Delivery::Lost;
+            };
+        }
+        bool took = match (this.far) {
+            case Some(value: f): f.arrive(message: message, bytes: bytes);
+            case None: false;
+        };
+        return took ? Delivery::Taken : Delivery::Dropped;
+    }
+
+    // Fills `frames` frames from the far side, as `DeviceRender` lays them out: true when it rendered them, false with
+    // nothing written before it is made, when the caller's frames are its own silence (the worklet's outputs start
+    // zeroed). Only once it answers true have the far side's frames begun.
+    public unsafe fn bool fill(UnsafePtr<float32> output, int32 channels, int64 frameStride, int64 channelStride,
+                               int64 frames, FarPort port) {
+        return match (this.far) {
+            case Some(value: f): {
+                f.fill(output: output, channels: channels, frameStride: frameStride, channelStride: channelStride,
+                       frames: frames, port: port);
+                := true;
+            }
+            case None: false;
+        };
+    }
+
+    public const fn int64 rendered() { return match (this.far) { case Some(value: f): f.rendered(); case None: 0; }; }
+
+    public const fn int64 rowsPosted() { return match (this.far) { case Some(value: f): f.rowsPosted(); case None: 0; }; }
+}

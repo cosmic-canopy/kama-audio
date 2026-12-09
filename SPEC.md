@@ -1559,8 +1559,8 @@ hand. Built before the context, which is its first user, so the context's own lo
   - one build whose memory is shared, which the program asks for with `"AUDIO_WORKLET": 1` and `"WASM_WORKERS": 1` in
     its own manifest's `emSettings`, never the package's (KAUD-5: `emSettings` take no gate);
   - every page-side call goes through the package's JS, built `#if AUDIO_WORKLET`, since emscripten's worklet functions
-    exist only then. So a program built without it links, and its every open is `NotSupported`;
-  - the page route (step 2.4) is not built yet.
+    exist only then. A program built without it takes the page route (§ The page route on the web), on a page that has
+    AudioWorklet; on one that has not, its every open is `NotSupported`.
 - **`main` on the page or in a worker** (decision 63, AUD-29 step 2.2). A program that spawns is built threaded, and
   its `main` runs in a worker (`PROXY_TO_PTHREAD`), as kyoten's will. The device learns which at the open
   (`emscripten_is_main_browser_thread()` in a build with pthreads; always the page without them):
@@ -1576,9 +1576,12 @@ hand. Built before the context, which is its first user, so the context's own lo
   - **once the page's close has resolved, the page publishes the readings, unknown, a last time and stops;** the drop
     ends the publishing at once, synchronously, before the copy goes, so no publish ever writes into memory given back;
   - **opened on the page, it draws no copy and reads the page at the call,** as in step 2.1.
-- **`WebAudioDevice.make(options:)`** from **`WebAudioDeviceOptions.make()`**, whose fields are `renderReserve`, the
-  bytes of the worklet's stack kept for the render, 64 KiB by default (decision 68), and `memory`, the global heap by
-  default. A negative reserve is `NotSupported`. Nothing is drawn at the make.
+- **`WebAudioDevice.make(options:, module:)`** from **`WebAudioDeviceOptions.make()`**, whose fields are
+  `renderReserve`, the bytes of the worklet's stack kept for the render, 64 KiB by default (decision 68), and `memory`,
+  the global heap by default; and `module`, the page route's worklet instance's URL (decision 75), which the shared
+  route never reads: "" for a program never served to a page that cannot be isolated. A parameter of the make, not a
+  field of the options, since a `string` would make the options own memory. A negative reserve is `NotSupported`.
+  Nothing is drawn at the make.
 - **It implements `AudioDevice`, and its order is the contract's.** A context is handed it boxed (`boxDevice`).
 - **The open:**
   - **a request of no channel, more than 32, no period, a rate outside 3,000 to 768,000 Hz (other than 0), or a
@@ -2038,9 +2041,9 @@ front of it, the converter when the rates differ, and the snapshot the program r
 ## The page route by message
 
 **On a page that cannot be isolated, the context's audio side is the far side's, the worklet's own instance, reached by
-messages over the node's port** (decisions 71 to 73 and 76; AUD-29 step 2.4's second part). The route is built and run
-natively and under node through `ManualDevice`'s in-process port. Its web end, the page's and the processor's JS, is
-step 2.4's third part.
+messages over the node's port** (decisions 71 to 73 and 76; AUD-29 step 2.4's second part). The route runs natively and
+under node through `ManualDevice`'s in-process port, and on the web through the page's and the processor's JS (§ The
+page route on the web). Both run the far side through one host, `audio::graph::FarHost`.
 
 ### `audio::PagePort`
 
@@ -2051,8 +2054,8 @@ step 2.4's third part.
   the message it transfers (decision 73).
 - **`receive(into:, capacity:)`** copies the next post that came back into `into`, at most `capacity` bytes, and answers
   its bytes, or 0 when none has come.
-- **`AudioDevice.pagePort()`** answers it, or none. `MiniaudioDevice` answers none, and so does `WebAudioDevice` until
-  the third part.
+- **`AudioDevice.pagePort()`** answers it, or none. `MiniaudioDevice` answers none, and `WebAudioDevice` one only when
+  opened on the page route (§ The page route on the web).
 
 ### The route at the make
 
@@ -2125,12 +2128,17 @@ step 2.4's third part.
   next update. It answers whether it ran, as `render` does. `render` answers false on the page route and `renderFar` on
   any other, so `render` stays the call a no-heap thread makes (the threaded realtime case drives it under `@noheap`).
 - **`farQuanta()`** is the quanta its far side has rendered, and **`farRows()`** the rows its last post carried.
+- **Its far side runs through `FarHost`,** as the worklet's processor runs it (§ The page route on the web): each message's
+  first bytes copied into the host's inbox and delivered by its number, a flush the far side took kept until released.
+  Before the far side is made, a callback writes its own silence.
+- **`postRaw(head:, bytes:)`** posts bytes to the far side as the page would, with no samples, for a test of a message no
+  context sends: one before the open, or an open too short for its options.
 
 ### Tested
 
-`tests/src/bymessage_tests.kama`, the `by message` cases, 17 of them, each seen red against a stub that left every
+`tests/src/bymessage_tests.kama`, the `by message` cases, 19 of them, each seen red against a stub that left every
 context in place first, but the refused copy's, the two installs' and the `loop-exact` graph's, written after the first
-build and proved by mutation (§ Proved by mutation):
+build, and the two the third part added for `FarHost`, each proved by mutation (§ Proved by mutation):
 - the make posts the far side its options, made at the device's first callback from its own memory, nothing rendered
   before and a quantum a callback of 128 after, and every block of it given back once the context and the device go;
 - the `loop-exact` golden's graph, 2 s of noise looped whole through a ramping gain from frame 37, plays by message as
@@ -2153,7 +2161,120 @@ build and proved by mutation (§ Proved by mutation):
   held before, counted with the refusals, the install and the cue naming it; on a ring of 3, a constant made after it
   plays at once, so its refusal gave back its room;
 - a budget under a sample, and a page route keeping 44.1 kHz under a 48 kHz context, are `NotSupported`, the device
-  closed.
+  closed;
+- a far side its own memory has no room for loses the device at its first callback, which reads `Closed` and renders
+  nothing, and nothing of the far side's memory is left drawn;
+- a message of 4 bytes, an open of 8 bytes with no options and a flush of 96 bytes, posted before the context's open,
+  are each dropped, and the open after them makes the far side, which runs.
+
+## The page route on the web
+
+**A program built without `AUDIO_WORKLET`, on a page that has AudioWorklet, plays through the worklet's own instance of
+the program** (decisions 71 to 76; AUD-29 step 2.4's third part): the page loads the program built again for the worklet,
+with the package's processor appended, and the context reaches its far side there by the node's port, as § The page
+route by message describes. `kama run` serves such a build unisolated, as a page that cannot be isolated is.
+
+### `audio::graph::FarHost`
+
+- **The far side's host, which the processor and `ManualDevice`'s fake both run:** `FarHost.make(memory:)` draws nothing;
+  the open draws the far side from `memory`.
+- **`inboxAt()` and `inboxBytes()`** are where a message's first bytes are copied, and how many it takes: the open's
+  options until the far side is made, then the far side's arrival, a flush's head.
+- **`deliver(message:, bytes:)`** answers a `Delivery`: `Opened` for the open, the far side made; `Lost` for an open its
+  memory has no room for; `Taken` for a flush the far side took, which the port keeps by its number until released;
+  `Dropped` for one it refused, one before the open, and an open too short for its options, which the port lets go.
+- **`fill(...)`** fills a callback's frames from the far side and answers true, or writes nothing and answers false
+  before it is made, so the caller keeps its own silence and the far side's first frame is the first it rendered.
+
+### The instance's entry points
+
+- **The package exports them by fixed names into every web build** (decision 74): `kamaaudio_far_make` (a host boxed in
+  the instance's global heap, or null), `kamaaudio_far_drop`, `kamaaudio_far_inbox` and `kamaaudio_far_inbox_bytes`,
+  `kamaaudio_far_deliver` (0 opened, 1 lost, 2 taken, 3 dropped; a message's number is a double) and
+  `kamaaudio_far_fill` (a host, a planar block, its channels and frames; 1 when the far side rendered), in
+  `src/farentry.kama`, gated `ARCH_WASM32`. `kama_` names kama's runtime, which a program may not define, so the
+  package's are `kamaaudio_`.
+- **The package's `emSettings`** list them in `EXPORTED_FUNCTIONS` with `_main`, `_malloc` and `_free`, and `HEAPU8` and
+  `HEAPF32` in `EXPORTED_RUNTIME_METHODS`. `_main` is named for KAUD-17 (kama's KR-488): any list stops a consumer's
+  `main` on the web unless it names it. A list unions with the program's, so a program lists none of them.
+- **The far side's port in the instance** is the processor's, `Module['kamaAudioFar']`, through the C seam's
+  `kama_audio_far_copy`, `_release` and `_post`, which convert each int64.
+- **Its cost, every consumer's web build carrying them:** the tests program's release build, which already used the far
+  side, grew 344 B of JS and 2,104 B of wasm.
+
+### The page's JS and the processor
+
+- **`js/kama_audio_page.js`,** a file of its own beside `js/kama_audio_web.js`, so each is held to the release build that
+  carries it (`tools/closure-names.mjs`): the page route's calls are stubs in a build with `AUDIO_WORKLET`, and the shared
+  route's worklet calls are stubs without it. The page's audio objects are emscripten's table on the shared route and the
+  package's own on the page route, where emscripten's Web Audio library is not linked.
+- **The open makes the page's context as on the shared route,** then, asynchronously: fetches `module` as bytes (a
+  `SINGLE_FILE` instance embeds its wasm raw, NULs and all), appends the processor, loads both from a Blob URL with
+  `addModule`, and makes the processor's node, of no input and the channels asked, connected to the destination. What
+  the page posts before the node is up waits for it, in order. A module the page cannot fetch or load ends the start
+  failed, so `state()` is `Closed`.
+- **A flush is one buffer, transferred** (decision 73): the head, then each segment's floats copied once from the
+  program's memory. **A post is copied into the program's memory at `receive`,** and its buffer goes back to the far side
+  with the next flush (decision 72), or on its own message once 8 wait, so a program that flushes nothing for a while
+  still hands them back.
+- **The processor** (`$kamaAudioProcessor`, text appended, which Closure never sees): it calls the instance's factory
+  and holds what arrives until the instance is ready (RESEARCH.md § 18.4); then each message's head is copied into the
+  host's inbox and delivered by its number, a taken flush kept by it for the paced copies and released once landed. A
+  post goes into a buffer the page handed back, or a new one of a power of two from 1 KiB, and is transferred with the
+  count it made. Each quantum fills a planar block of the instance's memory and copies it to the output once the far
+  side renders; its first such quantum posts its `currentFrame`, which places the timestamp's frames as the worklet's
+  first callback does on the shared route (decision 58). A host of 0, or an open lost, is posted back, and the device
+  reads `Closed`.
+- **The seam's page route** (`kama_audio_web_start_page`, `_page_post`, `_page_receive`): the device's block is the
+  control block alone, and the start's events, on the page's thread, end the start, fail it, place the first frame, or
+  report the far side lost. The first gesture's unlock is the shared route's. `kama_audio_web_supported()` answers the
+  route: 1 shared, 2 page, 0 neither.
+
+### The template: a program's worklet instance
+
+Until kama builds a second artifact (KAUD-5), a program that may be served to a page that cannot be isolated builds
+itself twice (decision 74), as `tests/kama.json` does:
+
+```json
+"flags": { "WORKLET_INSTANCE": {} },
+"select": { "TARGET": {
+  "WEB_PAGE": { "triple": "wasm32-emscripten-none", "assets": "instance",
+                "emSettings": { "ALLOW_MEMORY_GROWTH": 1 } },
+  "WEB_WORKLET": { "triple": "wasm32-emscripten-none",
+                   "emSettings": { "ENVIRONMENT": "worklet", "SINGLE_FILE": 1, "MODULARIZE": 1, "EXPORT_ES6": 1,
+                                   "EXPORT_NAME": "createEngine", "INVOKE_RUN": 0, "ALLOW_MEMORY_GROWTH": 1 } } } }
+```
+
+- **The instance carries none of the program's page code:** every file that imports `std::app`, whose HTML5 library
+  names `document` as it loads, is gated `!WORKLET_INSTANCE`, and so is `main`, beside a stub `main` the instance never
+  runs. A program's own processors (decision 13) stay in it.
+- **The instance is built first,** `kama build kama.json --target WEB_WORKLET --define WORKLET_INSTANCE -o <file>`, and
+  the page gives its URL to `WebAudioDevice.make(module:)`: a file served beside the page, or, as the tests do, a Blob
+  URL of a copy packed as an asset of the page's build. Only the `.js` is copied where the page finds it; kama writes a
+  header and caches beside it.
+- **`ALLOW_MEMORY_GROWTH`** lets the instance land a buffer larger than its first memory; `MAXIMUM_MEMORY` bounds it, and
+  a buffer past it is refused at its landing (decision 76).
+
+### Tested
+
+`tests/src/webpage_tests.kama`, the `web page` cases, 10 of them, in the gate's browser leg (decision 75):
+`kama run tests/kama.json --target WEB_PAGE --headless -- web-page <kind>`, in each browser `tools/browsers.mjs` names,
+debug and release, its instance built first for the mode and packed from `tests/instance/`, the run held to the 10
+names the file has. The tests' own JS (`tests/js/page.js`) makes the Blob URLs and reads the far side's output through
+an `AnalyserNode` on its node. The first 8 were seen red against a stub whose page route answered `NotSupported`; the
+two after, and the sharpened ones, were proved by mutation (§ Proved by mutation). Each case shows:
+- the build runs unisolated, its device opens on the page route with a page port, and a device with no module is
+  `NotSupported` there;
+- a module the page cannot load, and an instance that makes no far side, leave the device `Closed`;
+- an `AudioContext` over it renders on the far side, its `currentTime` moving and its output timestamp mapped;
+- a buffer crosses in its flush and its source plays to its end;
+- a buffer of 4 MiB, four times the copy budget, lands whole and plays its last chunk's samples, each chunk's value its
+  own and about -108 dBFS, and a source in the flush behind it plays to its end;
+- the page hands the posts' buffers back, idle and flushing every update, so the far side makes at most one for
+  every ten of some 375 posts a second;
+- a buffer of 80 MB, where the instance may grow to 64 MB, is refused and counted, and a source made after it plays;
+- a far side of 100,000 nodes, about 100 MB of blocks there, loses the device, and its context reads `Closed`;
+- a close stops the far side, and the page lets its context and node go.
 
 ## The goldens
 
@@ -2881,4 +3002,19 @@ engine's empty row, the context's make, the link and the manual device's fake po
 So 44 of the 44 that can be reached are caught. Before the pass, a redundant guard in the far side's copy loop went, an
 install's address was made to cross as null, so a far side that failed to point it at its block faults rather than
 read the page's memory in one process, and the refused copy's case moved to a ring of 3 with an exact count.
+
+### The far side's host (2026-12-09)
+
+`FarHost` and `ManualDevice`'s delivery through it, run as the by-message pass was, through the native debug leg
+(`.scratch/aud-page/mutate_farhost.py`, from a worktree):
+- **the first pass caught 10 of 18.** Of its 8 misses, two were the host's guards for an open too short for its options
+  and for a message before the open, which no context sends, so `ManualDevice.postRaw` and a case for them came, and
+  both are caught on the rerun; three were code that went: a guard for a message under 8 bytes, redundant beside those
+  two and `Far.arrive`'s own checks, and two of the host's silence before the far side is made, which the worklet's
+  zeroed outputs and the fake's own silence make redundant; the other three are the rerun's equivalents below.
+- **the rerun caught 12 of 15.** Three are equivalent here: a flush the far side refused read as taken, which only full
+  queues can make, and the page's room never lets them fill; the fake's copy of the inbox's bytes rather than the
+  message's, past its own copy of the head, which nothing reads; and the host answering it rendered before the far side
+  is made, which the fake never asks, its delivery coming first in the same callback. On the web the last would place
+  the far side's first frame early, and the page route's pass holds it.
 

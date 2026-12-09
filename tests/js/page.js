@@ -1,0 +1,55 @@
+// tests/js/page.js — the tests' own page JS: what a case asks of the page that is not the package's, linked into every
+// web build and used by the page route's cases alone (webpage_tests.kama). Every browser name is quoted, for Closure.
+addToLibrary({
+  // A URL a case opens a device on, written as UTF-8 at `out`, `capacity` bytes at most; answers its length, which may
+  // be more than `capacity`, or -1 when there is none. `kind` 0: a Blob URL of packed file `text` (its path in the
+  // program's files, `/assets/...`), read as bytes, since a SINGLE_FILE instance embeds its wasm raw, NULs and all
+  // (decision 75). `kind` 1: a Blob URL of the JS `text` itself. Each made once.
+  $audiotestsUrls: {},
+  audiotests_url__deps: ['$FS', '$UTF8ToString', '$stringToUTF8', '$lengthBytesUTF8', '$audiotestsUrls'],
+  audiotests_url: (kind, text, out, capacity) => {
+    var source = UTF8ToString(text);
+    var key = kind + ':' + source;
+    var url = audiotestsUrls[key];
+    if (!url) {
+      var bytes = source;
+      if (kind == 0) {
+        try { bytes = FS.readFile(source); } catch (e) { return -1; }
+      }
+      url = URL['createObjectURL'](new Blob([bytes], {'type': 'text/javascript'}));
+      audiotestsUrls[key] = url;
+    }
+    if (capacity > 0) stringToUTF8(url, out, capacity);
+    return lengthBytesUTF8(url);
+  },
+
+  // 1 when the page is cross-origin isolated, so shares its memory, 0 when it is not.
+  audiotests_isolated: () => (globalThis['crossOriginIsolated'] ? 1 : 0),
+
+  // The page route's output, read for a case: an AnalyserNode on the newest worklet node the package registered, which
+  // `audiotests_tapped` reads, the last of its 128 frames, both channels mixed as the analyser mixes them. 1 once tapped,
+  // 0 while there is no node to tap.
+  $audiotestsTap: [null],
+  audiotests_tap__deps: ['$kamaAudioTable', '$audiotestsTap'],
+  audiotests_tap: () => {
+    var table = kamaAudioTable();
+    var newest = null;
+    var at = -1;
+    for (var k in table) {
+      if (table[k] instanceof AudioWorkletNode && +k > at) { newest = table[k]; at = +k; }
+    }
+    if (!newest) return 0;
+    var a = new AnalyserNode(newest['context'], {'fftSize': 128});
+    newest['connect'](a);
+    audiotestsTap[0] = a;
+    return 1;
+  },
+  audiotests_tapped__deps: ['$audiotestsTap'],
+  audiotests_tapped: () => {
+    var a = audiotestsTap[0];
+    if (!a) return NaN;
+    var d = new Float32Array(128);
+    a['getFloatTimeDomainData'](d);
+    return d[127];
+  },
+});

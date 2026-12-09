@@ -1,0 +1,4 @@
+# The worklet instance of the tests program (tests/kama.json WEB_WORKLET), built by tools/test.sh and packed into
+# the page-route build (WEB_PAGE). Never committed.
+*
+!.gitignore

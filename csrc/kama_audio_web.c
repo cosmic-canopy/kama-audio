@@ -50,6 +50,15 @@ extern void kama_audio_webjs_watch(int32_t (*tick)(void *), void *block);
 extern void kama_audio_webjs_unwatch(void *block);
 extern int32_t kama_audio_webjs_objects(void);
 extern int32_t kama_audio_webjs_contexts(void);
+extern double kama_audio_webjs_page_count(int32_t which);
+extern void kama_audio_webjs_page_begin(int32_t context, const char *module, int32_t channels,
+                                        void (*event)(void *, int32_t, double), void *block);
+extern void kama_audio_webjs_page_post(int32_t context, const uint8_t *head, int32_t bytes, const void *segments,
+                                       int32_t count);
+extern int32_t kama_audio_webjs_page_receive(int32_t context, uint8_t *into, int32_t capacity);
+extern void kama_audio_farjs_copy(double message, double at, float *into, double floats);
+extern void kama_audio_farjs_release(double message);
+extern void kama_audio_farjs_post(const uint8_t *bytes, int32_t count);
 
 #define PROCESSOR "kama-audio"
 
@@ -90,7 +99,13 @@ typedef struct control {
 #endif
 #define CALLBACK_FRAME 256
 
-static int64_t below(void) { return ALIGN16((int64_t)__builtin_wasm_tls_size()) + THREAD_RECORD + CALLBACK_FRAME; }
+#ifdef __EMSCRIPTEN_SHARED_MEMORY__
+#define TLS_BYTES ((int64_t)__builtin_wasm_tls_size())
+#else
+#define TLS_BYTES 0   /* no shared memory, no worklet thread of the program's: the page route's build, and its instance */
+#endif
+
+static int64_t below(void) { return ALIGN16(TLS_BYTES) + THREAD_RECORD + CALLBACK_FRAME; }
 
 int32_t kama_audio_web_supported(void) { return kama_audio_webjs_supported(); }
 
@@ -180,9 +195,8 @@ static void started(EMSCRIPTEN_WEBAUDIO_T context, bool ok, void *block) {
 
 static int32_t tick(void *block);
 
-void kama_audio_web_start(int32_t context, void *block, int64_t bytes, int32_t channels, kama_audio_web_render render,
-                          void *user, kama_audio_web_publish publish, void *reading) {
-    control *c = (control *)block;
+/* A start's control block, as either route begins it. */
+static void begun(control *c, int32_t context, int32_t channels) {
     c->closing = 0;
     c->asked = 0;
     c->inside = 0;
@@ -193,10 +207,21 @@ void kama_audio_web_start(int32_t context, void *block, int64_t bytes, int32_t c
     c->channels = channels;
     c->context = context;
     c->node = 0;
-    c->worker = reading ? 1 : 0;
+    c->worker = 0;
     c->page = 0;
     c->first = -1;
     c->room = -1;
+    c->render = NULL;
+    c->user = NULL;
+    c->publish = NULL;
+    c->reading = NULL;
+}
+
+void kama_audio_web_start(int32_t context, void *block, int64_t bytes, int32_t channels, kama_audio_web_render render,
+                          void *user, kama_audio_web_publish publish, void *reading) {
+    control *c = (control *)block;
+    begun(c, context, channels);
+    c->worker = reading ? 1 : 0;
     c->render = render;
     c->user = user;
     c->publish = publish;
@@ -205,6 +230,41 @@ void kama_audio_web_start(int32_t context, void *block, int64_t bytes, int32_t c
     kama_audio_webjs_begin(context, (char *)block + head, (int32_t)(bytes - head), started, block);
     kama_audio_webjs_unlock(context, &c->wanted);
     if (reading) kama_audio_webjs_watch(tick, block);
+}
+
+/* The page route's start's events, on the page's thread (kama_audio_webjs_page_begin): 1 the start ended, `value` the
+   node's handle or 0; 2 it failed; 3 the far side's first rendered frame; 4 the far side's open was lost. */
+static void page_event(void *block, int32_t kind, double value) {
+    control *c = (control *)block;
+    if (kind == 1) {
+        c->node = (int32_t)value;
+        ended(c);
+    } else if (kind == 2) {
+        __atomic_store_n(&c->failed, 1, __ATOMIC_SEQ_CST);
+        ended(c);
+    } else if (kind == 3) {
+        if (__atomic_load_n(&c->first, __ATOMIC_RELAXED) < 0) __atomic_store_n(&c->first, (int64_t)value, __ATOMIC_RELEASE);
+    } else if (kind == 4) {
+        __atomic_store_n(&c->failed, 1, __ATOMIC_SEQ_CST);
+    }
+}
+
+void kama_audio_web_start_page(int32_t context, void *block, int32_t channels, const char *module) {
+    control *c = (control *)block;
+    begun(c, context, channels);
+    kama_audio_webjs_page_begin(context, module, channels, page_event, block);
+    kama_audio_webjs_unlock(context, &c->wanted);
+}
+
+void kama_audio_web_page_post(void *block, const uint8_t *head, ptrdiff_t bytes, const void *segments, ptrdiff_t count) {
+    const control *c = (const control *)block;
+    kama_audio_webjs_page_post(c->context, head, (int32_t)bytes, segments, (int32_t)count);
+}
+
+ptrdiff_t kama_audio_web_page_receive(void *block, uint8_t *into, ptrdiff_t capacity) {
+    const control *c = (const control *)block;
+    int32_t room = capacity > 0x7fffffff ? 0x7fffffff : (int32_t)capacity;
+    return (ptrdiff_t)kama_audio_webjs_page_receive(c->context, into, room);
 }
 
 void kama_audio_web_resume(int32_t context, void *block) {
@@ -327,3 +387,22 @@ void kama_audio_web_hint(int32_t context, double *out) { kama_audio_webjs_hint(c
 int32_t kama_audio_web_objects(void) { return kama_audio_webjs_objects(); }
 
 int32_t kama_audio_web_contexts(void) { return kama_audio_webjs_contexts(); }
+
+int64_t kama_audio_web_page_count(int32_t which) { return (int64_t)llround(kama_audio_webjs_page_count(which)); }
+
+/* The far side's port, in the worklet's instance: the processor's, by the instance's own `Module` (one instance a
+   processor), so `user` names nothing here. */
+void kama_audio_far_copy(void *user, int64_t message, int64_t at, float *into, int64_t floats) {
+    (void)user;
+    kama_audio_farjs_copy((double)message, (double)at, into, (double)floats);
+}
+
+void kama_audio_far_release(void *user, int64_t message) {
+    (void)user;
+    kama_audio_farjs_release((double)message);
+}
+
+void kama_audio_far_post(void *user, const uint8_t *bytes, ptrdiff_t count) {
+    (void)user;
+    kama_audio_farjs_post(bytes, (int32_t)count);
+}

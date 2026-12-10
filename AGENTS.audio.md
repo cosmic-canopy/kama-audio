@@ -1223,6 +1223,28 @@ This repository's documents, each to one purpose:
        - kyoten records the sibling repositories' commits its gate builds in its `.siblings`
          (`tools/siblings.sh check`); fast-forward each clean checkout to its origin.
 
+       **At the second session of 2026-12-09** (the owner: "lets start the next session"): every repository even with
+       its origin (`../kama-window`, `../kama-gpu` and `../kama-graphics` ahead of kyoten's `.siblings`, the Windows
+       box's to record), kama's `dev` on origin still at `b6fd6099`, and the gate green on the pin in 8 min 45 s (460
+       natively, 450 on wasm, 3 goldens on each leg, the real-output leg, the whole browser leg). CI, read on `f55f939`
+       and `72c7214`, is being fixed in order, each fix red first:
+       - **The browser leg on macOS's runner alone** (`35d08c8`): kyoten's `KAMA_BROWSER_LEGS`, `0` on Linux and
+         Windows, `1` on macOS. 12 crafted cases, 16 mutations caught. CI's Linux run on it skipped the leg by name.
+       - **The pinned Firefox never updates itself** (`8e511c7`): kama-graphics' `tools/fetch-browsers.sh`, byte for
+         byte, and its cases, with one more (the folder is the home node reads). This Mac's own
+         `~/browsers/firefox-160.0` has no policy yet, and macOS refuses a write into an app that has run: the
+         script, run here, would refuse it, naming the folder to remove.
+       - **stall-watch's cases ask it what this machine lists** (`1680744`): the Windows failures reproduced here with a
+         `uname` answering `MINGW64_NT`; one predicate, `tools/stall-watch.sh --lists`, and a case pinning its rule.
+       - **CI's Linux runner gets a virtual output** (`748e0e4`, decision 61 revised at the owner's word): PulseAudio's
+         null sink, and the guard asks `pactl` on Linux.
+       - **Next, the macOS failures**, reproduced first (`.scratch/aud-ci/page_loop.sh`): the page route's output
+         timestamp ahead of `currentTime` looks like a fault (the page reads the browser's live `getOutputTimestamp()`
+         while the far side's snapshot arrives by message, 1 quantum old idle by decision 73's measurement; the
+         processor posts no frame position after its first); the far side's posts' buffers, whose spare pool keeps at
+         most 32 handed back, so a page stall past about 85 ms makes new buffers on the audio thread; then the timing
+         cases' bounds, which are the owner's to move, with the measurement; then the stack-sizing flake.
+
        **Readied at the owner's word at the end of the session of 2026-12-09** ("get things ready for the next
        session"):
        - **Every repository is even with its origin and clean:** `../kama-window`, `../kama-gpu` and `../kama-graphics`

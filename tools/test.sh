@@ -437,6 +437,15 @@ for mode in debug release; do
         echo "FAIL ($mode) the real-output leg did not run, where it listed ${listed:-no} output(s) or the OS reports one"
         failed=1
     fi
+    # CI's runners mark their outputs virtual (decision 79): the leg leaves its 1 ms rate bound out there, and says so.
+    if [ "${KAMA_AUDIO_OUTPUT_VIRTUAL:-}" = 1 ] && grep -q '^real-output: ran$' "$log"; then
+        if grep -q '^real-output: a virtual output (KAMA_AUDIO_OUTPUT_VIRTUAL=1)' "$log"; then
+            echo "skip real output's 1 ms rate bound ($mode): KAMA_AUDIO_OUTPUT_VIRTUAL=1, a hosted runner's virtual output (decision 79)"
+        else
+            echo "FAIL ($mode) KAMA_AUDIO_OUTPUT_VIRTUAL=1, and the real-output leg never said it heard it"
+            failed=1
+        fi
+    fi
 done
 
 # The package's emscripten settings are its own target's alone, AUDIO_WORKLET_INSTANCE, the build a program adopts by

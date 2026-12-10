@@ -49,6 +49,8 @@ extern fn int64 kama_audio_ma_period(UnsafeConstPtr<uint8> at);
 extern fn int64 kama_audio_ma_heard_after(UnsafeConstPtr<uint8> at);
 extern fn int64 kama_audio_ma_entry_latency(UnsafeConstPtr<uint8> at);
 extern fn int32 kama_audio_ma_counts(UnsafeConstPtr<uint8> at);
+extern fn int64 kama_audio_ma_stamped(UnsafeConstPtr<uint8> at);
+extern fn int32 kama_audio_ma_clocked_backend(UnsafeConstPtr<uint8> at);
 extern fn int32 kama_audio_ma_start(UnsafePtr at);
 extern fn int32 kama_audio_ma_stop(UnsafePtr at);
 extern fn void kama_audio_ma_close(UnsafePtr at);
@@ -182,6 +184,10 @@ type resource MiniaudioState {
 
     public unsafe const fn int64 entryLatency() { return kama_audio_ma_entry_latency(at: this.seam.reading()); }
 
+    public unsafe const fn int64 stampedCalls() { return kama_audio_ma_stamped(at: this.seam.reading()); }
+
+    public unsafe const fn int32 clockedBackend() { return kama_audio_ma_clocked_backend(at: this.seam.reading()); }
+
     // The device stopped for good before what its callbacks write goes: its clock and the crossing.
     unsafe ~MiniaudioState() { kama_audio_ma_close(at: this.seam.place()); }
 }
@@ -198,6 +204,8 @@ type resource MiniaudioDevice implements AudioDevice {
 
     friend audiotests::miniaudioOutputsIn[outputs];
     friend audiotests::miniaudioEntryLatencyIn[entryLatency];
+    friend audiotests::miniaudioStampedIn[stampedCalls];
+    friend audiotests::miniaudioClockedIn[clockedBackend];
 
     private ctor adopt(Shared<MiniaudioState, AudioMemory> inner) { this.inner = give inner; }
 
@@ -259,4 +267,9 @@ type resource MiniaudioDevice implements AudioDevice {
     // The frames from a callback's entry to its first frame heard, as the open read them: on CoreAudio the buffer, the
     // safety offset, and the device's and the stream's latency (RESEARCH.md § 17).
     private const fn int64 entryLatency() { return this.inner.entryLatency(); }
+
+    // The callbacks the OS's own clock stamped since the open (decisions 60 and 78), and the backend of those whose OS
+    // gives one: 1 CoreAudio, 2 PulseAudio, 0 any other.
+    private const fn int64 stampedCalls() { return this.inner.stampedCalls(); }
+    private const fn int32 clockedBackend() { return this.inner.clockedBackend(); }
 }

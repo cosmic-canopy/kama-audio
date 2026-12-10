@@ -1487,9 +1487,19 @@ hand. Built before the context, which is its first user, so the context's own lo
   - **The latencies are read at the open:**
     - heard after the stamp: the device's latency and the stream's;
     - heard after a callback's entry: the buffer, the safety offset, the device's latency and the stream's.
+  - **On PulseAudio, PipeWire's desktops through `pipewire-pulse` among them, its timing info stamps each callback**
+    (decision 78). miniaudio connects the stream without automatic timing updates, so the seam asks for them itself,
+    `pa_stream_update_timing_info`, one in flight at a time and at most every 10 ms, only the latest ask's reply
+    counting, and none asked before a stop. A reply, stamped on kama's clock as it arrives, says the stream's byte
+    `read_index` was entering the sink then, `transport_usec` and `sink_usec` from being heard, as `pa_stream_get_time`
+    reckons a position. A callback's first frame is at the stream's own `write_index`, so it is heard after the reply
+    by the frames between, less the transport's latency, plus the sink's (`kama_audio_ma_pulse_heard`). A reply from a
+    stream not playing places nothing. The two calls are looked up in the libpulse miniaudio loaded, and
+    `pa_timing_info` is mirrored, as miniaudio mirrors the types it uses, its layout checked against libpulse 16.1's.
+    Its underruns are unknown until their own seam.
   - **Every other backend answers from its callbacks' entries,** placed by their frames from the earliest entry over a
     quarter of a second, plus its buffer (decision 65, `OutputClock`), and its underruns are unknown. So does a callback
-    that no stamp came before. A start of a stopped device begins a new run (`OutputClock.restart()`), while its
+    that no stamp came before, as PulseAudio's first ones before any reply. A start of a stopped device begins a new run (`OutputClock.restart()`), while its
     callbacks' thread is quiet.
   - **After a reroute,** miniaudio's new `AudioUnit` carries no render notify. So the device answers from its
     callbacks' entries until decision 17's device-change seams.
@@ -1526,12 +1536,20 @@ hand. Built before the context, which is its first user, so the context's own lo
   - a running device dropped, with no stop and no close, holds four blocks while it runs, gives them all back, and runs
     no callback after the drop;
   - on macOS, the host clock CoreAudio stamps with, converted as it converts them, reads between two reads of kama's
-    monotonic clock, 1,000 times.
+    monotonic clock, 1,000 times;
+  - PulseAudio's timing info places a callback's frame (decision 78), on every platform, as arithmetic: 384 frames
+    past the read one at 48 kHz, the transport 33 µs, are heard 8 ms less 33 µs after the reply, and behind a sink of
+    1,989,739 µs that much later; 4,410 frames at 44.1 kHz, 100 ms; a frame 384 before the read one, 8 ms before the
+    reply; an hour into the stream, the same as at its start; 72,001 frames, 1.5 s and a frame; and with no bytes a
+    frame, the reply's own moment.
 - **The real-output leg** (decision 61): `tools/test.sh` runs each native build again with `KAMA_AUDIO_TESTS` set to
   `real-output`. That runs only `real output`'s case, on the machine's default output, writing silence:
   - the default output opens at a rate in the range, runs, and is heard on kama's clock ahead of the read (−10 to
     100 ms), with a latency up to 100 ms;
-  - over half a second, its frames are heard at its rate to 1 ms;
+  - over half a second, its frames are heard at its rate to 1 ms, but on an output marked virtual
+    (`KAMA_AUDIO_OUTPUT_VIRTUAL=1`, as CI's runners are; decision 79), whose clock is no crystal's: there the rate is
+    printed, and the gate says the bound was left out. Any other value of the switch but 0 fails the leg;
+  - on CoreAudio and PulseAudio, whose OS gives an output clock, its callbacks were stamped by it;
   - it runs 50 ms more before each stop it reads its clock after, so a read is of the newest clock;
   - a stop of 200 ms and a start miss under 2,400 frames;
   - it stops and is `Stopped`, its callback having run over 1,000 times with 2 channels, no denormal flushed;

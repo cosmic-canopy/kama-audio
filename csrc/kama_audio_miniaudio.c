@@ -50,6 +50,33 @@
 #include <CoreAudio/HostTime.h>
 #endif
 
+#if defined(__linux__) && defined(MA_HAS_PULSEAUDIO)
+#define KAMA_AUDIO_PULSE 1
+#include <sys/time.h>
+#include <time.h>
+/* PulseAudio's pa_timing_info, mirrored as miniaudio mirrors the PulseAudio types it uses, since no PulseAudio header is
+   needed to build: its layout checked against libpulse 16.1's own (offsets and size, 104 bytes on 64-bit Linux). */
+typedef struct {
+    struct timeval timestamp;
+    int synchronized_clocks;
+    uint64_t sink_usec;
+    uint64_t source_usec;
+    uint64_t transport_usec;
+    int playing;
+    int write_index_corrupt;
+    int64_t write_index;
+    int read_index_corrupt;
+    int64_t read_index;
+    uint64_t configured_sink_usec;
+    uint64_t configured_source_usec;
+    int64_t since_underrun;
+} kama_audio_pa_timing;
+typedef ma_pa_operation *(*kama_audio_pa_update)(ma_pa_stream *, ma_pa_stream_success_cb_t, void *);
+typedef const kama_audio_pa_timing *(*kama_audio_pa_info)(ma_pa_stream *);
+/* An ask for the stream's timing in flight: whose, and which, since only the latest one's reply counts. */
+typedef struct { void *m; int64_t seq; } kama_audio_pa_ask;
+#endif
+
 typedef struct {
     ma_context context;
     ma_device device;
@@ -70,11 +97,31 @@ typedef struct {
     double position;
     /* counted by the overload listener's thread */
     _Atomic int64_t overloads;
+    /* the callbacks the OS's own clock stamped, counted on the device's thread */
+    _Atomic int64_t stampedCalls;
 #if defined(__APPLE__)
     AudioUnit unit;
     AudioObjectID object;
     int32_t notified;
     int32_t listening;
+#endif
+#if defined(KAMA_AUDIO_PULSE)
+    /* PulseAudio's clock (decision 78), on the device's thread but at a start, made on the program's thread while the
+       device is stopped: the stream and its timing calls, the asks in flight, and the last reply's place. */
+    ma_pa_stream *pulse;
+    kama_audio_pa_update pulseUpdate;
+    kama_audio_pa_info pulseInfo;
+    int64_t pulseBpf;
+    int64_t pulseRate;
+    kama_audio_pa_ask pulseAsks[4];
+    int64_t pulseSeq;
+    int32_t pulseAsked;
+    int64_t pulseAskedAt;
+    int32_t pulseKnown;
+    int64_t pulseArrived;
+    int64_t pulseRead;
+    int64_t pulseTransport;
+    int64_t pulseSink;
 #endif
 } kama_audio_ma;
 
@@ -160,12 +207,95 @@ static void letGoOfCoreAudio(kama_audio_ma *m) {
 }
 #endif
 
+#if defined(KAMA_AUDIO_PULSE)
+/* kama's monotonic clock on Linux, CLOCK_MONOTONIC, declared as kama's own kama_time.h declares it where the build's
+   feature macros hide it. */
+#if !defined(CLOCK_MONOTONIC)
+extern int clock_gettime(int clk_id, struct timespec *ts);
+#define CLOCK_MONOTONIC 1
+#endif
+static int64_t pulseNow(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000000000 + (int64_t)t.tv_nsec;
+}
+
+/* How often the seam asks PulseAudio for the stream's timing, at most: miniaudio connects the stream without
+   AUTO_TIMING_UPDATE, so nothing else keeps it fresh. PulseAudio's own automatic updates come every 100 ms. */
+#define PULSE_ASK_EVERY 10000000
+
+/* A reply, on the device's thread: only the latest ask's counts, one asked before a stop never does, and a reply from
+   a stream not playing places nothing. Stamped as it arrives, since its own timestamp is the wall clock's. */
+static void onPulseTiming(ma_pa_stream *stream, int success, void *user) {
+    int64_t arrived = pulseNow();
+    const kama_audio_pa_ask *ask = (const kama_audio_pa_ask *)user;
+    kama_audio_ma *m = (kama_audio_ma *)ask->m;
+    int64_t seq = ask->seq;
+    if (seq != m->pulseSeq) { return; }
+    m->pulseAsked = 0;
+    const kama_audio_pa_timing *i = m->pulseInfo(stream);
+    if (!success || i == NULL || !i->playing || i->read_index_corrupt || i->read_index < 0) {
+        m->pulseKnown = 0;
+        return;
+    }
+    m->pulseArrived = arrived;
+    m->pulseRead = i->read_index;
+    m->pulseTransport = (int64_t)i->transport_usec;
+    m->pulseSink = (int64_t)i->sink_usec;
+    m->pulseKnown = 1;
+}
+
+/* A callback's stamp from the last reply, the next ask made when none is in flight: its first frame is written at the
+   stream's write index, PulseAudio's own, moved by each write. Left unstamped before a reply, or with no write index. */
+static void pulseStamp(kama_audio_ma *m, int32_t *stamped, int64_t *at, double *position) {
+    int64_t now = pulseNow();
+    if (!m->pulseAsked && now - m->pulseAskedAt >= PULSE_ASK_EVERY) {
+        int64_t seq = m->pulseSeq + 1;
+        m->pulseAsks[seq % 4].m = m;
+        m->pulseAsks[seq % 4].seq = seq;
+        ma_pa_operation *op = m->pulseUpdate(m->pulse, onPulseTiming, &m->pulseAsks[seq % 4]);
+        if (op != NULL) {
+            m->pulseSeq = seq;
+            m->pulseAsked = 1;
+            m->pulseAskedAt = now;
+            ((ma_pa_operation_unref_proc)m->context.pulse.pa_operation_unref)(op);
+        }
+    }
+    const kama_audio_pa_timing *i = m->pulseInfo(m->pulse);
+    if (!m->pulseKnown || i == NULL || i->write_index_corrupt || i->write_index < 0) { return; }
+    *at = kama_audio_ma_pulse_heard(m->pulseArrived, m->pulseRead, i->write_index, m->pulseTransport, m->pulseSink,
+                                    m->pulseBpf, m->pulseRate);
+    *position = (double)(i->write_index / m->pulseBpf);
+    *stamped = 1;
+}
+
+/* At the open: the stream miniaudio made, and the two timing calls from the libpulse it loaded. Without either, every
+   callback stays unstamped (decision 65). */
+static void readPulse(kama_audio_ma *m) {
+    m->pulse = (ma_pa_stream *)m->device.pulse.pStreamPlayback;
+    m->pulseUpdate = (kama_audio_pa_update)ma_dlsym(NULL, m->context.pulse.pulseSO, "pa_stream_update_timing_info");
+    m->pulseInfo = (kama_audio_pa_info)ma_dlsym(NULL, m->context.pulse.pulseSO, "pa_stream_get_timing_info");
+    m->pulseBpf = (int64_t)ma_get_bytes_per_frame(m->device.playback.internalFormat, m->device.playback.internalChannels);
+    m->pulseRate = (int64_t)m->device.playback.internalSampleRate;
+    if (m->pulse == NULL || m->pulseUpdate == NULL || m->pulseInfo == NULL || m->context.pulse.pa_operation_unref == NULL
+        || m->pulseBpf < 1 || m->pulseRate < 1) {
+        m->pulse = NULL;
+    }
+}
+#endif
+
 /* miniaudio's data callback, on the device's thread: the clock told first, then the package's render. */
 static void onData(ma_device *device, void *output, const void *input, ma_uint32 frames) {
     kama_audio_ma *m = (kama_audio_ma *)device->pUserData;
     int32_t stamped = m->fresh;
+    int64_t at = m->at;
+    double position = m->position;
     m->fresh = 0;
-    m->note(m->noteUser, (int64_t)frames, stamped, m->at, m->position);
+#if defined(KAMA_AUDIO_PULSE)
+    if (m->pulse != NULL) { pulseStamp(m, &stamped, &at, &position); }
+#endif
+    if (stamped) { atomic_fetch_add_explicit(&m->stampedCalls, 1, memory_order_relaxed); }
+    m->note(m->noteUser, (int64_t)frames, stamped, at, position);
     int64_t channels = (int64_t)device->playback.channels;
     m->render(m->user, (float *)output, (int32_t)channels, channels, 1, (int64_t)frames);
     (void)input;
@@ -232,6 +362,10 @@ int32_t kama_audio_ma_open(void *at, int32_t channels, int64_t period, kama_audi
         if (!m->counts) { letGoOfCoreAudio(m); }
     }
 #endif
+#if defined(KAMA_AUDIO_PULSE)
+    m->pulse = NULL;
+    if (m->context.backend == ma_backend_pulseaudio) { readPulse(m); }
+#endif
     return 0;
 }
 
@@ -247,7 +381,15 @@ int32_t kama_audio_ma_counts(const void *at) { return ((const kama_audio_ma *)at
 
 /* miniaudio refuses a device it has not initialized, or has let go of, so no state is checked here. */
 int32_t kama_audio_ma_start(void *at) {
-    return ma_device_start(&((kama_audio_ma *)at)->device) == MA_SUCCESS ? 0 : 1;
+    kama_audio_ma *m = (kama_audio_ma *)at;
+#if defined(KAMA_AUDIO_PULSE)
+    /* The device is stopped, so its thread waits for this start: a reply to an ask made before the stop is stale. */
+    m->pulseSeq = m->pulseSeq + 1;
+    m->pulseAsked = 0;
+    m->pulseAskedAt = 0;
+    m->pulseKnown = 0;
+#endif
+    return ma_device_start(&m->device) == MA_SUCCESS ? 0 : 1;
 }
 
 int32_t kama_audio_ma_stop(void *at) {
@@ -279,6 +421,28 @@ int32_t kama_audio_ma_state(const void *at) {
 
 int64_t kama_audio_ma_overloads(const void *at) {
     return atomic_load_explicit(&((kama_audio_ma *)at)->overloads, memory_order_relaxed);
+}
+
+int64_t kama_audio_ma_stamped(const void *at) {
+    return atomic_load_explicit(&((kama_audio_ma *)at)->stampedCalls, memory_order_relaxed);
+}
+
+int32_t kama_audio_ma_clocked_backend(const void *at) {
+    const kama_audio_ma *m = (const kama_audio_ma *)at;
+    if (!m->made) { return 0; }
+    if (m->context.backend == ma_backend_coreaudio) { return 1; }
+    if (m->context.backend == ma_backend_pulseaudio) { return 2; }
+    return 0;
+}
+
+int64_t kama_audio_ma_pulse_heard(int64_t arrived, int64_t read, int64_t written, int64_t transportUs, int64_t sinkUs,
+                                  int64_t bpf, int64_t rate) {
+    if (bpf < 1 || rate < 1) { return arrived; }
+    /* The frames between, then nanoseconds in whole seconds and a remainder, so an index hours in overflows nothing. */
+    int64_t frames = written / bpf - read / bpf;
+    int64_t whole = frames / rate, part = frames % rate;
+    int64_t between = whole * 1000000000 + part * 1000000000 / rate;
+    return arrived + between - transportUs * 1000 + sinkUs * 1000;
 }
 
 int64_t kama_audio_ma_host_now(void) {

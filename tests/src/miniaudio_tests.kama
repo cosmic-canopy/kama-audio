@@ -20,22 +20,29 @@ file @compileFor(!ARCH_WASM32);
 //   a period of 1 frame is answered as the one it gave. It says how many outputs the machine lists, and whether it ran,
 //   for tools/test.sh's guard.
 
-import { Tally, countedIn, core::println, std::time::monotonicNow, std::time::sleep, std::time::Duration,
+import { Tally, countedIn, core::println, core::env::envOr, std::time::monotonicNow, std::time::sleep, std::time::Duration,
          std::memory::Owned, audio::AudioMemory, audio::AudioDevice, audio::boxDevice, audio::AudioContext,
          audio::AudioContextOptions, audio::AudioContextState, audio::AudioError, audio::DeviceRequest, audio::DeviceFormat,
          audio::DeviceError, audio::DeviceState, audio::DeviceTimestamp, audio::DeviceUnderruns,
          audio::MiniaudioDevice, audio::MiniaudioDeviceOptions };
 
-export { miniaudioTests, realOutputTests, miniaudioOutputsIn, miniaudioEntryLatencyIn };
+export { miniaudioTests, realOutputTests, miniaudioOutputsIn, miniaudioEntryLatencyIn, miniaudioStampedIn, miniaudioClockedIn };
 
 // The package's seams into a miniaudio device (`friend` grants in `src/miniaudio.kama`).
 fn int32 miniaudioOutputsIn(ref MiniaudioDevice device) { return device.outputs(); }
 
 fn int64 miniaudioEntryLatencyIn(ref MiniaudioDevice device) { return device.entryLatency(); }
 
+fn int64 miniaudioStampedIn(ref MiniaudioDevice device) { return device.stampedCalls(); }
+
+fn int32 miniaudioClockedIn(ref MiniaudioDevice device) { return device.clockedBackend(); }
+
 // The seam's host clock, as CoreAudio converts its stamps: -1 off Apple.
 extern "kama_audio_miniaudio.h";
 extern fn int64 kama_audio_ma_host_now();
+// PulseAudio's clock, as the seam reckons it (decision 78).
+extern fn int64 kama_audio_ma_pulse_heard(int64 arrived, int64 read, int64 written, int64 transportUs, int64 sinkUs,
+                                          int64 bpf, int64 rate);
 
 // ---- helpers ----------------------------------------------------------------------------------------------------------
 
@@ -502,7 +509,39 @@ unsafe fn void hostClockCase(ref Tally t) {
 @compileFor(!OS_MACOS)
 unsafe fn void hostClockCase(ref Tally t) { }
 
+// AUD-40's Linux half (decision 78): PulseAudio's timing info for the stream, stamped when its reply came, places the
+// frame a callback writes as `pa_stream_get_time` reckons a position: heard after the reply by the frames written past
+// the read one, less the transport's latency, plus the sink's. PipeWire's null sink as measured: 105,472 bytes read and
+// 108,544 written, 8 bytes a frame at 48 kHz, the transport 33 us, the sink 0.
+unsafe fn string pulseTimingPlacesAFrame() {
+    int64 at = 5000000000;
+    int64 a = kama_audio_ma_pulse_heard(arrived: at, read: 105472, written: 108544, transportUs: 33, sinkUs: 0, bpf: 8, rate: 48000);
+    int64 want = at + 8000000 - 33000;
+    if (a != want) { return "384 frames past the read one, the transport 33 us, is heard at ${a} ns, not ${want}"; }
+    int64 b = kama_audio_ma_pulse_heard(arrived: at, read: 105472, written: 108544, transportUs: 33, sinkUs: 1989739, bpf: 8, rate: 48000);
+    want = at + 8000000 - 33000 + 1989739000;
+    if (b != want) { return "behind a sink holding 1,989,739 us, it is heard at ${b} ns, not ${want}"; }
+    int64 c = kama_audio_ma_pulse_heard(arrived: at, read: 35280, written: 70560, transportUs: 0, sinkUs: 0, bpf: 8, rate: 44100);
+    want = at + 100000000;
+    if (c != want) { return "4,410 frames past the read one at 44.1 kHz are heard at ${c} ns, not 100 ms after"; }
+    int64 d = kama_audio_ma_pulse_heard(arrived: at, read: 108544, written: 105472, transportUs: 0, sinkUs: 0, bpf: 8, rate: 48000);
+    want = at - 8000000;
+    if (d != want) { return "a frame 384 before the read one is heard at ${d} ns, not 8 ms before the reply"; }
+    int64 hour = 1382400000;
+    int64 e = kama_audio_ma_pulse_heard(arrived: at, read: hour, written: hour + 3072, transportUs: 33, sinkUs: 0, bpf: 8, rate: 48000);
+    want = at + 8000000 - 33000;
+    if (e != want) { return "an hour into the stream, 384 frames past the read one are heard at ${e} ns, not ${want}"; }
+    int64 f = kama_audio_ma_pulse_heard(arrived: at, read: 0, written: 576008, transportUs: 0, sinkUs: 0, bpf: 8, rate: 48000);
+    want = at + 1500020833;
+    if (f != want) { return "72,001 frames past the read one at 48 kHz are heard at ${f} ns, not 1.5 s and a frame after"; }
+    int64 g = kama_audio_ma_pulse_heard(arrived: at, read: 0, written: 3072, transportUs: 0, sinkUs: 0, bpf: 0, rate: 48000);
+    if (g != at) { return "with no bytes a frame, the reply's own moment is not answered: ${g} ns"; }
+    return "";
+}
+
 unsafe fn void miniaudioTests(ref Tally t) {
+    t.verdict(name: "miniaudio: PulseAudio's timing info places a callback's frame by the frames written past the read one, less the transport, plus the sink",
+              why: pulseTimingPlacesAFrame());
     t.verdict(name: "miniaudio: a make draws its memory once, refused in turn with nothing left out, and gives it back",
               why: drawsItsMemoryOnce());
     t.verdict(name: "miniaudio: it opens at its own rate whatever is asked, the channels asked and the period it gave",
@@ -550,7 +589,9 @@ unsafe fn int64 medianLatency(ref MiniaudioDevice d) {
     return seen[10];
 }
 
-unsafe fn string realOutputRuns(ref MiniaudioDevice d) {
+// `virtualOutput`: a hosted runner's output, whose clock is no crystal's (decision 79), so the 1 ms bound on its rate is
+// left out there, the rate measured printed with the rest.
+unsafe fn string realOutputRuns(ref MiniaudioDevice d, bool virtualOutput) {
     InlineArray<int64>#(8) cells = [0; (8)];
     cells[5] = 1;
     cells[7] = 1;
@@ -588,7 +629,7 @@ unsafe fn string realOutputRuns(ref MiniaudioDevice d) {
     int64 nanos = later.nanos - first.nanos;
     int64 due = frames * 1000000000 / f.sampleRate;
     int64 off = nanos - due;
-    if (off < -1000000 || off > 1000000) {
+    if (!virtualOutput && (off < -1000000 || off > 1000000)) {
         return "${frames} frames at ${f.sampleRate} Hz were heard ${nanos} ns apart, ${off} ns from ${due}";
     }
     // A stop and a start: the OS's count moves on while the device is stopped, and none of it is frames missed.
@@ -622,8 +663,16 @@ unsafe fn string realOutputRuns(ref MiniaudioDevice d) {
     if (s.known && s.total - s.frames != asked) {
         return "it played ${s.total} frames, ${s.frames} of them missed, where its callbacks were asked for ${asked}";
     }
+    // On a backend whose OS gives an output clock, the OS stamped its callbacks (decisions 60 and 78), not the stopgap's
+    // placement (decision 65): CoreAudio's render notify, PulseAudio's timing info.
+    int32 clocked = miniaudioClockedIn(device: d);
+    int64 stampedCalls = miniaudioStampedIn(device: d);
+    if (clocked != 0 && stampedCalls < 1) {
+        string os = clocked == 1 ? "CoreAudio" : "PulseAudio";
+        return "on ${os}, whose OS gives an output clock, no callback was stamped by it";
+    }
     int64 latencyMicros = median / 1000;
-    println(s: "real-output: ${f.sampleRate} Hz, a period of ${f.period}; a median latency of ${latencyMicros} us, ${apart} ns from the open's ${entryFrames} frames; ${frames} frames heard ${nanos} ns apart, ${off} ns from their rate; across a stop ${u.frames} frames missed; three stalls ${events} underruns of ${skipped} frames");
+    println(s: "real-output: ${f.sampleRate} Hz, a period of ${f.period}; a median latency of ${latencyMicros} us, ${apart} ns from the open's ${entryFrames} frames; ${frames} frames heard ${nanos} ns apart, ${off} ns from their rate; across a stop ${u.frames} frames missed; three stalls ${events} underruns of ${skipped} frames; ${stampedCalls} callbacks stamped by the OS's clock");
     Result<Unit, DeviceError> stopped = d.stop();
     string sp = calledAs(r: stopped);
     string after = stateNamed(s: d.state());
@@ -650,6 +699,17 @@ unsafe fn string realOutputRuns(ref MiniaudioDevice d) {
 
 // The leg itself: what it says, then its case. Run only when KAMA_AUDIO_TESTS is "real-output", by tools/test.sh.
 unsafe fn void realOutputTests(ref Tally t) {
+    // KAMA_AUDIO_OUTPUT_VIRTUAL=1 (decision 79): CI's runners, whose outputs are virtual, leave the rate bound out; any
+    // value but 0, 1 or unset is refused, so a typo never reads as unset.
+    string asked = envOr(name: "KAMA_AUDIO_OUTPUT_VIRTUAL", dflt: "");
+    if (asked != "" && asked != "0" && asked != "1") {
+        t.verdict(name: "real output: KAMA_AUDIO_OUTPUT_VIRTUAL is 0, 1 or unset", why: "it is '${asked}'");
+        return;
+    }
+    bool virtualOutput = asked == "1";
+    if (virtualOutput) {
+        println(s: "real-output: a virtual output (KAMA_AUDIO_OUTPUT_VIRTUAL=1): its 1 ms rate bound left out, its rate printed");
+    }
     Result<MiniaudioDevice, DeviceError> made = MiniaudioDevice.make(options: MiniaudioDeviceOptions.make());
     MiniaudioDevice d = match (give made) {
         case Ok(value: x): give x;
@@ -666,6 +726,6 @@ unsafe fn void realOutputTests(ref Tally t) {
         return;
     }
     t.verdict(name: "real output: the default output runs, heard on kama's clock at its rate, its underruns the OS's, writing silence",
-              why: realOutputRuns(d: d));
+              why: realOutputRuns(d: d, virtualOutput: virtualOutput));
     println(s: "real-output: ran");
 }

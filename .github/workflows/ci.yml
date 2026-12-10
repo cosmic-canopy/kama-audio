@@ -4,8 +4,9 @@ name: ci
 # builds the kama .kama-version pins, and no other (kyoten's web-and-native.md § Decided, 2026-12-08, the owner: "We
 # should only test against the bumped kama version for each project"), kept in the Actions cache by its commit, so a
 # runner builds it once a bump; then what a machine fetches once, and the gate as it stands. Linux's runner is given a
-# virtual output, PulseAudio's null sink, so it runs the real-output leg; a runner with no output skips it, and says so
-# (decision 61, revised 2026-12-09). The browser leg runs on macOS's runner alone, which has an audio output for a
+# virtual output, PipeWire's null sink, so it runs the real-output leg; a runner with no output skips it, and says so
+# (decision 61, revised 2026-12-09). A runner's output is virtual, its clock no crystal's, so the leg leaves out its 1 ms
+# rate bound there by name, printing the rate it measured, which every machine's full suite holds (decision 79). The browser leg runs on macOS's runner alone, which has an audio output for a
 # page's context: Linux and Windows leave it out by name, saying so, and macOS's fails if it skips it (KAMA_BROWSER_LEGS;
 # kyoten's web-and-native.md § Decided, 2026-12-08, question 14). It runs in the pinned browsers;
 # Edge and Chrome as installed run as a player's, so they are left out by name (KAMA_BROWSERS_INSTALLED=0). Each FAIL
@@ -50,6 +51,7 @@ jobs:
     env:
       KAMA_BROWSERS_INSTALLED: '0'      # Edge and Chrome as installed want a real GPU (tools/browsers.mjs)
       KAMA_BROWSER_LEGS: ${{ matrix.legs }}   # the browser leg on macOS's runner alone (tools/browsers.mjs)
+      KAMA_AUDIO_OUTPUT_VIRTUAL: '1'    # a runner's output is virtual: the real-output leg's rate bound left out (decision 79)
     steps:
       # The whole history: tools/check-roadmap.sh reads ROADMAP.md's, so no row id is ever issued twice.
       - uses: actions/checkout@v7
@@ -86,18 +88,27 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           miss=
-          for p in flex bison make clang unzip xz-utils pulseaudio; do dpkg -s "$p" >/dev/null 2>&1 || miss="$miss $p"; done
+          for p in flex bison make clang unzip xz-utils pipewire pipewire-pulse wireplumber pulseaudio-utils dbus-x11; do
+            dpkg -s "$p" >/dev/null 2>&1 || miss="$miss $p"
+          done
           [ -z "$miss" ] || { sudo apt-get update && sudo apt-get install -y $miss; }
           if [ "$KAMA_BROWSER_LEGS" != 0 ]; then sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0; fi
 
-      # The real-output leg's output on Linux (decision 61, revised 2026-12-09): PulseAudio with a null sink as its default,
-      # which miniaudio's PulseAudio backend lists and opens. With no sound server its ALSA backend listed a PCM there was
-      # no card behind, and the open failed. The gate's guard asks the server (pactl), so the leg must run.
+      # The real-output leg's output on Linux (decision 61, revised 2026-12-09): PipeWire, as Ubuntu's desktops run, with a
+      # null sink as its default, which miniaudio's PulseAudio backend lists and opens through pipewire-pulse, its stream
+      # stamped by PulseAudio's timing info (decision 78). PulseAudio's own null sink rendered in blocks of 2 s and starved
+      # the stream (a podman repro on the Mac), so it is not used. The daemons outlive the step, as the gate needs them.
       - name: A virtual output (Linux)
         if: runner.os == 'Linux'
         run: |
           exec > >(tee -a ../setup.log) 2>&1
-          pulseaudio --start --exit-idle-time=-1
+          eval "$(dbus-launch --sh-syntax)"
+          (setsid pipewire > ../pipewire.log 2>&1 &)
+          sleep 0.5
+          (setsid wireplumber > ../wireplumber.log 2>&1 &)
+          sleep 0.5
+          (setsid pipewire-pulse > ../pipewire-pulse.log 2>&1 &)
+          for i in $(seq 1 40); do pactl info > /dev/null 2>&1 && break; sleep 0.25; done
           pactl load-module module-null-sink sink_name=kama_audio_null sink_properties=device.description=kama_audio_null
           pactl set-default-sink kama_audio_null
           pactl list short sinks

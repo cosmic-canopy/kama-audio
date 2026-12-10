@@ -65,4 +65,18 @@ int64_t kama_audio_ma_overloads(const void *at);
    `AudioConvertHostTimeToNanos`. -1 where the seam reads no OS clock. */
 int64_t kama_audio_ma_host_now(void);
 
+/* The callbacks the OS's own clock stamped since the open. */
+int64_t kama_audio_ma_stamped(const void *at);
+
+/* The backend, of those whose OS gives an output clock the seam reads: 1 CoreAudio, 2 PulseAudio (PipeWire's too,
+   through pipewire-pulse), 0 any other. */
+int32_t kama_audio_ma_clocked_backend(const void *at);
+
+/* When the first frame of a callback writing at byte `written` of a PulseAudio stream is heard, on kama's clock
+   (decision 78): its timing info, stamped `arrived` when its reply came, has byte `read` at the sink's input then,
+   `transportUs` and `sinkUs` microseconds from being heard, as `pa_stream_get_time` reckons a position; `bpf` bytes a
+   frame at `rate` frames a second. */
+int64_t kama_audio_ma_pulse_heard(int64_t arrived, int64_t read, int64_t written, int64_t transportUs, int64_t sinkUs,
+                                  int64_t bpf, int64_t rate);
+
 #endif

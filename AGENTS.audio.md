@@ -28,7 +28,7 @@ It is the audio half of kyoten's rule that each engine module is built on a gene
 command protocol's timing (32 and 33), its slots (34 and 35), the program's memory (36), the offline render (37),
 where a node's samples live (38), the first source (39), `AudioParam`'s timeline (40 to 43), a buffer's samples
 (44 and 45), the buffer player's reader and the loop seam's test (46 and 47), how a buffer is written (48), the loop's
-edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53), its rate (54), how its snapshot crosses (55), how it holds its device (56), how its state is learned (57), its output timestamp's form (58), how a device's timestamp and underruns are learned (59), where a native device learns them (60), the gate's real output (61), AUD-30's two parts (62), what the web's page publishes (63), the gate's browser leg (64), how an unstamped callback is placed (65), a web close and the worklet's stack (66), `latencyHint`'s place (67), the worklet's stack's size (68), its stack in a pthreads build (69), which devices the unlock resumes (70), the page route's link (71), way back (72), buffers (73), instance (74), gate leg (75) and a copy refused (76), the output timestamp held to the render (77), and AUD-40's Linux half now (78),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
+edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53), its rate (54), how its snapshot crosses (55), how it holds its device (56), how its state is learned (57), its output timestamp's form (58), how a device's timestamp and underruns are learned (59), where a native device learns them (60), the gate's real output (61), AUD-30's two parts (62), what the web's page publishes (63), the gate's browser leg (64), how an unstamped callback is placed (65), a web close and the worklet's stack (66), `latencyHint`'s place (67), the worklet's stack's size (68), its stack in a pthreads build (69), which devices the unlock resumes (70), the page route's link (71), way back (72), buffers (73), instance (74), gate leg (75) and a copy refused (76), the output timestamp held to the render (77), AUD-40's Linux half now (78), and the virtual outputs' rate bound (79),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
 This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
@@ -3151,8 +3151,12 @@ Those questions stay in kyoten's `audio.md`.
       Linux runner gets a virtual output, a skip by a named switch, or a skip whenever the default output does not open,
       and took the recommendation: "Virtual output (Recommended)". A skip on a failed open was rejected, since a real
       break on a machine with an output would then read as a skip, which is what the guard is for.
-      - **CI's Linux job starts PulseAudio with a null sink as its default output** before the gate, so miniaudio's
-        PulseAudio backend lists and opens it, and every push runs Linux's open, timestamps and underrun counts.
+      - **CI's Linux job starts PipeWire with a null sink as its default output** before the gate, so miniaudio's
+        PulseAudio backend lists and opens it through `pipewire-pulse`, and every push runs Linux's open and timestamps.
+        PulseAudio's own null sink was tried first (`748e0e4`) and set aside, measured in a podman container on the Mac
+        (decision 78): it keeps its sink at 2 s of latency whatever a stream asks (726 µs asked, 1.99 s kept) and
+        renders in blocks that long, so the stream ran 14 callbacks of 544 frames in 2 s, never playing. PipeWire's
+        played 144,512 frames in 3 s, steadily, as Ubuntu's desktops run.
       - **On Linux the guard also asks the sound server** (`pactl list short sinks`), as it asks `system_profiler` on
         macOS: where it reports a sink, the leg must run.
       - **What it costs:** an install and a daemon in CI's Linux job, and a null sink's clock is a timer, not a card's,
@@ -3545,13 +3549,43 @@ Those questions stay in kyoten's `audio.md`.
     - **The owner** was offered AUD-40's Linux half now, or the leg's "heard near now" check skipped by name where the
       OS gives no moment until AUD-40 came in its order: "I want the production grade fix if that is option 1 lets do
       it".
-    - **The shape, to be measured against the repro before it is built:** PulseAudio's timing info for the stream,
-      which miniaudio does not keep fresh (it connects with `ADJUST_LATENCY` alone, not `AUTO_TIMING_UPDATE` or
-      `INTERPOLATE_TIMING`), so the seam asks for it itself and stamps each callback from it, as
-      `pa_stream_get_time` reckons a position: the frame played at the info's moment, from its read index, the
-      transport's latency and the sink's, and this callback's first frame placed by the frames written before it.
-      PipeWire's desktops answer the same calls through `pipewire-pulse`. ALSA with no server keeps the stopgap until
-      its own seam, `snd_pcm_status`.
+    - **Built** (SPEC.md § `audio::MiniaudioDevice`): PulseAudio's timing info for the stream, which miniaudio does
+      not keep fresh (it connects with `ADJUST_LATENCY` alone, not `AUTO_TIMING_UPDATE` or `INTERPOLATE_TIMING`), so
+      the seam asks for it itself, at most every 10 ms, and stamps each callback from the latest reply as
+      `pa_stream_get_time` reckons a position: the stream's read index, plus the transport's latency, less the sink's,
+      is heard at the reply's arrival, and the callback's first frame, at the stream's write index, the frames between
+      later. Read at PulseAudio 16.1's source: its `timestamp` is the wall clock's, and without interpolation its
+      position is frozen at each reply, so the reply is stamped on kama's clock as it arrives; a fit of 267 replies
+      against the arrival and against the server's own timestamp left the same scatter, so the arrival, which is
+      `pa_stream_get_time`'s own reckoning, stands. PipeWire's desktops answer the same calls through
+      `pipewire-pulse`. ALSA with no server keeps the stopgap until its own seam, `snd_pcm_status`, and PulseAudio's
+      underruns their own.
+    - **What holds it:** the arithmetic as 7 cases on every platform, red against a stub, 6 of 7 mutations caught
+      (the guard against no bytes a frame equivalent on arm64, where a division by zero yields 0, and a trap on
+      x86-64); the real-output leg, which now asks that on CoreAudio and PulseAudio the OS's clock stamped its
+      callbacks, since on PipeWire's null sink, whose sink latency is 0, the stopgap passed it too: in the container,
+      the stamp passed 10 runs of 10 (about 3,300 callbacks stamped a run), and the wiring removed failed 3 of 3.
+      A sink with a device's latency behind it, where the stopgap is wrong by that latency, waits for the Linux box's
+      full suite on its hardware.
+
+79. **Decided on 2026-12-10: CI's runners leave out the real-output leg's 1 ms rate bound by name; hardware holds it**
+    (decisions 61 and 78). The leg holds that frames are heard at the device's nominal rate to 1 ms over half a second,
+    which hardware keeps: a crystal-clocked device and the system clock agree to parts per million (this Mac: within
+    9 µs). A hosted runner's output is virtual, its clock no crystal's: the macOS runner's device ran 0.35 to 0.65 %
+    slow (+3.5 and +5.9 ms), and PipeWire's null sink in a VM here 1.7 % slow (47,164 frames a second for 48,000), its
+    read index scattered −41 to +25 ms about a line. CoreAudio and PulseAudio report that truthfully; no stamp can
+    make it read as 48 kHz.
+    - **The owner** asked "Is option 1 the production answer?", and was told yes, for that one bound: a test asserts
+      what its environment can guarantee, and the rest of the leg still runs on every push; with its gap named, that
+      the hardware's rate is then held at a machine's full suite, not per push, as no machine of the owner's is a CI
+      runner (kyoten's web-and-native.md § Decided, 2026-12-08). They took "Named switch on CI (Rec.)" over a
+      consistency check against the device's own fitted rate beside it, whose bound the virtual sink's scatter would
+      make wide, and over keeping the bound everywhere.
+    - **The rule:** `KAMA_AUDIO_OUTPUT_VIRTUAL=1`, which `ci.yml` sets on every runner, leaves the rate bound out, the
+      case saying so and printing the rate it measured, and the gate printing the skip and failing if the program never
+      said it heard the switch; 0 or unset holds it; any other value fails the leg, so a typo never reads as unset.
+      Everything else in the leg runs on every runner with an output: the open, the latency, heard near now, a stop and
+      a start, the stalls where counted, and the OS's clock stamping its callbacks.
 
 ## Where the truth is
 

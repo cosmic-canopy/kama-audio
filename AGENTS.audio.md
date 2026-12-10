@@ -28,7 +28,7 @@ It is the audio half of kyoten's rule that each engine module is built on a gene
 command protocol's timing (32 and 33), its slots (34 and 35), the program's memory (36), the offline render (37),
 where a node's samples live (38), the first source (39), `AudioParam`'s timeline (40 to 43), a buffer's samples
 (44 and 45), the buffer player's reader and the loop seam's test (46 and 47), how a buffer is written (48), the loop's
-edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53), its rate (54), how its snapshot crosses (55), how it holds its device (56), how its state is learned (57), its output timestamp's form (58), how a device's timestamp and underruns are learned (59), where a native device learns them (60), the gate's real output (61), AUD-30's two parts (62), what the web's page publishes (63), the gate's browser leg (64), how an unstamped callback is placed (65), a web close and the worklet's stack (66), `latencyHint`'s place (67), the worklet's stack's size (68), its stack in a pthreads build (69), which devices the unlock resumes (70), the page route's link (71), way back (72), buffers (73), instance (74), gate leg (75) and a copy refused (76), the output timestamp held to the render (77), AUD-40's Linux half now (78), and the virtual outputs' rate bound (79),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
+edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53), its rate (54), how its snapshot crosses (55), how it holds its device (56), how its state is learned (57), its output timestamp's form (58), how a device's timestamp and underruns are learned (59), where a native device learns them (60), the gate's real output (61), AUD-30's two parts (62), what the web's page publishes (63), the gate's browser leg (64), how an unstamped callback is placed (65), a web close and the worklet's stack (66), `latencyHint`'s place (67), the worklet's stack's size (68), its stack in a pthreads build (69), which devices the unlock resumes (70), the page route's link (71), way back (72), buffers (73), instance (74), gate leg (75) and a copy refused (76), the output timestamp held to the render (77), AUD-40's Linux half now (78), the virtual outputs' rate bound (79), and a close after the start (80),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
 This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
@@ -1238,12 +1238,30 @@ This repository's documents, each to one purpose:
          `uname` answering `MINGW64_NT`; one predicate, `tools/stall-watch.sh --lists`, and a case pinning its rule.
        - **CI's Linux runner gets a virtual output** (`748e0e4`, decision 61 revised at the owner's word): PulseAudio's
          null sink, and the guard asks `pactl` on Linux.
-       - **Next, the macOS failures**, reproduced first (`.scratch/aud-ci/page_loop.sh`): the page route's output
-         timestamp ahead of `currentTime` looks like a fault (the page reads the browser's live `getOutputTimestamp()`
-         while the far side's snapshot arrives by message, 1 quantum old idle by decision 73's measurement; the
-         processor posts no frame position after its first); the far side's posts' buffers, whose spare pool keeps at
-         most 32 handed back, so a page stall past about 85 ms makes new buffers on the audio thread; then the timing
-         cases' bounds, which are the owner's to move, with the measurement; then the stack-sizing flake.
+       - **The output timestamp is held to what the context has rendered** (`0546a09`, decision 77, the owner: "Cap in
+         the context (Rec.)", after asking what other libraries do: Chromium caps its own at `currentTime`). The page
+         route read the browser's live timestamp against a snapshot a quantum old; on this Mac the output's 22 ms hid it
+         (20 runs alone and loaded, 0 failures; a probe: 804 to 1,060 frames behind). 1 case, 6 mutations caught.
+       - **AUD-40's Linux half, and CI's virtual outputs** (`dc5c0c0`, decisions 78 and 79, both at the owner's word):
+         PulseAudio's timing info stamps each callback; Linux's virtual output is PipeWire's null sink, PulseAudio's
+         having starved the stream; and every runner, its output virtual (the macOS runner's 0.35 to 0.65 % slow,
+         PipeWire's in a VM 1.7 %), leaves the 1 ms rate bound out by `KAMA_AUDIO_OUTPUT_VIRTUAL=1`, which every
+         machine's full suite holds. Reproduced and proved in a podman container on this Mac (`.scratch/aud-ci/linux/`,
+         kama-dev's Ubuntu 24.04, kama built there at the pin).
+       - **A web device closed while its worklet starts has its page's close made once the start has ended** (decision
+         80, the owner: "Close after the start (Rec.)", after asking for the production answer). CI's macOS runner had
+         the stack-sizing case's devices never reading `Closed`; reproduced here beside kama's session's iOS sweep and a
+         build of kama (1 of 12), a step marked in the case's words showed the start stuck at "its processor asked":
+         Chrome's worklet never answered a context closed meanwhile. Red deterministically first (both closes made at
+         the start's step 1), then 0 hangs in 16 runs beside a compile storm (loads 41 to 62); 5 mutations caught, one
+         after the case's record of the close was made to keep the first close made.
+       - **Left on macOS's runner:** the page route's posts' buffers case, red in both modes on `dc5c0c0`'s run (the far
+         side made 42 and 70 buffers for about 380 posts, idle). The far side's spare pool keeps at most 32 buffers
+         handed back, and the page hands them back only as the program reads its posts, once a frame; on a runner whose
+         frames come slowly the pool runs dry and the audio thread allocates. Not reproduced here under load.
+       - **kyoten's pin moved to 0.9.1111** (kyoten `8ff620c`, the Windows box's, at the owner's word): this Mac's
+         `.kama-pin` is rebuilt before any kyoten gate, and this package moves to it once its CI is green, its gate
+         meanwhile on a kept 0.9.1103.
 
        **Readied at the owner's word at the end of the session of 2026-12-09** ("get things ready for the next
        session"):
@@ -3586,6 +3604,26 @@ Those questions stay in kyoten's `audio.md`.
       said it heard the switch; 0 or unset holds it; any other value fails the leg, so a typo never reads as unset.
       Everything else in the leg runs on every runner with an output: the open, the latency, heard near now, a stop and
       a start, the stalls where counted, and the OS's clock stamping its callbacks.
+
+80. **Decided on 2026-12-10: on the web, a device closed while its worklet starts has its page's close made once the start
+    has ended** (AUD-29; decision 66). CI's macOS runner found the stack-sizing case's two devices, opened and closed at
+    once, not reading `Closed` within 8 s in 2 of its last 3 runs (Chrome for Testing, `main` in a worker), and the Mac
+    reproduced it beside kama's session's iOS sweep and beside a build of kama, 1 run of 12.
+    - **The cause, marked in the case's words:** the device's start is a chain of the browser's steps (the worklet's
+      module, then its processor registered, which the worklet's thread answers, then its node), and the device reads
+      `Closed` only once the page's close has resolved and the chain has ended, since its block, the worklet's stack,
+      must not go back while a late step could touch it (decision 66). A close made while the processor was being
+      registered left Chrome's worklet never answering: the start stood at "its processor asked" for good, and the
+      device stayed `Stopped`.
+    - **The owner** asked "what is the production answer? opion 1?", and was told yes: it removes the race rather than
+      containing it, leaks nothing and needs no timer, resting on what every device opened and not started shows, that
+      an open context answers its worklet; a start that hung with its context open would hold its close as today. They
+      took "Close after the start (Rec.)" over reading `Closed` at the page's close and keeping the block for good
+      whenever the start had not ended, a stack-sized block leaked each time the race hit.
+    - **The rule:** `close()` raises the guard at the call, so nothing renders after it (decision 66 unchanged); the
+      page's `AudioContext.close()` is made at once if the start has ended, and otherwise by the start's last step, the
+      two sides settling it with one atomic word, so whichever comes second makes the close. Its resolution then gives
+      the block back, as before.
 
 ## Where the truth is
 

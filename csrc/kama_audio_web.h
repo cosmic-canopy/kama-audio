@@ -86,8 +86,17 @@ void kama_audio_web_close(int32_t context, void *block);
    step failed. */
 int32_t kama_audio_web_state(int32_t context, const void *block);
 
-/* 1 once the page's close has resolved and the start's steps are done: no call of the worklet can touch the block. */
+/* 1 once the page's close has resolved, made only once the start's steps were done (decision 80): no call of the worklet
+   can touch the block. */
 int32_t kama_audio_web_settled(const void *block);
+
+/* Where a start stands, for a case's words: 1 begun, 2 its thread started and its processor asked, 3 its processor
+   made, 4 ended. */
+int32_t kama_audio_web_step(const void *block);
+
+/* The start's step when the page's close was made, for a case's words: 0 before. */
+int32_t kama_audio_web_closed_at(const void *block);
+
 /* 1 in a build with pthreads, where a block whose worklet's start was asked for is the program's for good (decision 69):
    emscripten links the worklet thread's record from the block's stack into the program's thread list and never unlinks
    it, so the next worklet's start would write into the block given back. 0 elsewhere. */

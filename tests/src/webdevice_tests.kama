@@ -17,8 +17,8 @@ import { Tally, countedIn, core::println, std::app::App, std::app::Lifecycle, st
          audio::AudioContextOptions, audio::AudioContextState, audio::AudioTimestamp, audio::AudioError };
 
 export { webDeviceRun, webBlockBytesIn, webDestinationChannelsIn, webHintGivenIn, webGuardIn, webControlBytesIn,
-         webStackRoomIn, webPublishedIn, webPageObjectsIn, Recorder, silence, webDevice, stateNamed, calledAs, openedAs,
-         buildKind, placement };
+         webStackRoomIn, webPublishedIn, webPageObjectsIn, webStartStepIn, webClosedAtIn, Recorder, silence, webDevice,
+         stateNamed, calledAs, openedAs, buildKind, placement };
 
 // The package's seams into a web device (`friend` grants in `src/webaudio.kama`).
 fn int64 webBlockBytesIn(ref WebAudioDevice device) { return device.blockBytes(); }
@@ -32,6 +32,10 @@ unsafe fn void webGuardIn(ref WebAudioDevice device) { device.guardOnly(); }
 unsafe fn int64 webControlBytesIn(ref WebAudioDevice device) { return device.controlBytes(); }
 
 unsafe fn int64 webStackRoomIn(ref WebAudioDevice device) { return device.stackRoom(); }
+
+unsafe fn int32 webStartStepIn(ref WebAudioDevice device) { return device.startStep(); }
+
+unsafe fn int32 webClosedAtIn(ref WebAudioDevice device) { return device.closedAtStep(); }
 
 // The page's audio objects in emscripten's table, contexts and nodes, and the page's contexts no close reached, as one
 // count each a case holds: the table's times 1,000, plus the contexts.
@@ -549,7 +553,21 @@ type resource WebCases implements App {
             DeviceState b = match (this.other) { case Some(value: d): d.state(); case None: DeviceState::Unopened; };
             bool both = a == DeviceState::Closed && b == DeviceState::Closed;
             if (!both && !this.late()) { return; }
-            if (this.fault.isEmpty() && !both) { this.fault = "the page's closes did not resolve"; }
+            if (this.fault.isEmpty() && !both) {
+                // Where each start stood: 1 begun, 2 its processor asked, 3 made, 4 ended.
+                int32 sa = match (this.device) { case Some(value: d): webStartStepIn(device: d); case None: 0; };
+                int32 sb = match (this.other) { case Some(value: d): webStartStepIn(device: d); case None: 0; };
+                string na = stateNamed(s: a);
+                string nb = stateNamed(s: b);
+                this.fault = "the page's closes did not resolve: the first ${na}, its start at step ${sa}, the second ${nb}, its start at step ${sb} (1 begun, 2 its processor asked, 3 made, 4 ended)";
+            }
+            // Closed during their starts, each page's close made only once its start had ended (decision 80), so the
+            // worklet answers every step of a start before its context closes.
+            int32 ca = match (this.device) { case Some(value: d): webClosedAtIn(device: d); case None: 0; };
+            int32 cb = match (this.other) { case Some(value: d): webClosedAtIn(device: d); case None: 0; };
+            if (this.fault.isEmpty() && (ca != 4 || cb != 4)) {
+                this.fault = "closed during their starts, the page's closes were made at their starts' steps ${ca} and ${cb}, where only once each had ended (4) was due";
+            }
             // Closed during their starts, both contexts closed and forgotten by the page, whichever of the close and the
             // start ended last (in Firefox the start ends after the close resolved).
             int64 left = match (this.device) { case Some(value: d): webPageObjectsIn(device: d); case None: 0; } - this.objectsAt;

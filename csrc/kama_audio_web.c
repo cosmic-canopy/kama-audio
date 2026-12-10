@@ -60,11 +60,20 @@ extern int32_t kama_audio_webjs_page_receive(int32_t context, uint8_t *into, int
 #define PROCESSOR "kama-audio"
 
 /* The control block, at the base of the worklet's block; its stack follows it. */
+/* `pending`'s two bits (decision 80): a close that comes while the start's steps run waits for them, so the worklet
+   answers each step of a start before its context closes; Chrome's left one unanswered when the close came first. */
+#define START_PENDING 1
+#define CLOSE_WAITING 2
+
 typedef struct control {
     int32_t closing;   /* raised by a close, the guard: no render after it */
     int32_t asked;     /* the program's close was made */
     int32_t inside;    /* a callback is between its mark and its render's end */
-    int32_t pending;   /* the start's asynchronous steps not yet done */
+    int32_t pending;   /* START_PENDING while the start's asynchronous steps are not yet done; CLOSE_WAITING once a close
+                          came: the page's close is made by whichever of the two comes second (decision 80) */
+    int32_t step;      /* where the start stands, for a case's words: 1 begun, 2 its thread started and its processor
+                          asked, 3 its processor made, 4 ended */
+    int32_t closedAt;  /* the start's step when the page's close was made, for a case's words: 0 before */
     int32_t closed;    /* the page's close has resolved */
     int32_t failed;    /* a start's step failed: the device can never play */
     int32_t wanted;    /* the program started the device and has not stopped it: the first gesture's listener reads it
@@ -160,15 +169,28 @@ static bool process(int numInputs, const AudioSampleFrame *inputs, int numOutput
 
 static const WebAudioWorkletProcessorCreateOptions processor = { .name = PROCESSOR };
 
-/* The start has ended: once the close has resolved too, the page lets the context and the node go. On the page's thread,
-   as every step and the close's resolution are, so the two never race. */
+static void settle(void *block);
+
+/* The start's step when the page's close was first made, for a case's words: a second close made would not hide a
+   first made mid-start. */
+static void closeMadeAt(control *c, int32_t step) {
+    int32_t none = 0;
+    __atomic_compare_exchange_n(&c->closedAt, &none, step, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+}
+
+/* The start has ended, on the page's thread, as every step is: a close that waited for it is made now (decision 80). */
 static void ended(control *c) {
-    __atomic_store_n(&c->pending, 0, __ATOMIC_SEQ_CST);
-    if (__atomic_load_n(&c->closed, __ATOMIC_SEQ_CST)) kama_audio_webjs_release(c->context, c->node);
+    __atomic_store_n(&c->step, 4, __ATOMIC_SEQ_CST);
+    int32_t was = __atomic_fetch_and(&c->pending, ~START_PENDING, __ATOMIC_SEQ_CST);
+    if (was & CLOSE_WAITING) {
+        closeMadeAt(c, 4);
+        kama_audio_webjs_close(c->context, settle, c);
+    }
 }
 
 static void created(EMSCRIPTEN_WEBAUDIO_T context, bool ok, void *block) {
     control *c = (control *)block;
+    if (ok) __atomic_store_n(&c->step, 3, __ATOMIC_SEQ_CST);
     if (ok && !__atomic_load_n(&c->closing, __ATOMIC_SEQ_CST)) {
         int counts[1] = { c->channels };
         EmscriptenAudioWorkletNodeCreateOptions options = {
@@ -183,6 +205,7 @@ static void created(EMSCRIPTEN_WEBAUDIO_T context, bool ok, void *block) {
 static void started(EMSCRIPTEN_WEBAUDIO_T context, bool ok, void *block) {
     control *c = (control *)block;
     if (ok) {
+        __atomic_store_n(&c->step, 2, __ATOMIC_SEQ_CST);
         kama_audio_webjs_processor(context, &processor, created, block);
         return;
     }
@@ -197,7 +220,9 @@ static void begun(control *c, int32_t context, int32_t channels) {
     c->closing = 0;
     c->asked = 0;
     c->inside = 0;
-    c->pending = 1;
+    c->pending = START_PENDING;
+    c->step = 1;
+    c->closedAt = 0;
     c->closed = 0;
     c->failed = 0;
     c->wanted = 0;
@@ -274,10 +299,12 @@ void kama_audio_web_suspend(int32_t context, void *block) {
     kama_audio_webjs_suspend(context);
 }
 
+/* The page's close has resolved, on the page's thread: made only once the start had ended (decision 80), so the page lets
+   the context and the node go. */
 static void settle(void *block) {
     control *c = (control *)block;
     __atomic_store_n(&c->closed, 1, __ATOMIC_SEQ_CST);
-    if (!__atomic_load_n(&c->pending, __ATOMIC_SEQ_CST)) kama_audio_webjs_release(c->context, c->node);
+    kama_audio_webjs_release(c->context, c->node);
 }
 
 void kama_audio_web_guard(void *block) {
@@ -290,14 +317,18 @@ void kama_audio_web_close(int32_t context, void *block) {
     control *c = (control *)block;
     if (__atomic_exchange_n(&c->asked, 1, __ATOMIC_SEQ_CST)) return;
     kama_audio_web_guard(block);
+    /* The guard is up, so nothing renders after this; the page's close waits for a start still under way (decision 80). */
+    int32_t was = __atomic_fetch_or(&c->pending, CLOSE_WAITING, __ATOMIC_SEQ_CST);
+    if (was & START_PENDING) return;
+    closeMadeAt(c, __atomic_load_n(&c->step, __ATOMIC_SEQ_CST));
     kama_audio_webjs_close(context, settle, block);
 }
 
-/* Closed once nothing of the worklet can touch the block: the page's close resolved and the start ended. Until then a
-   closed context is still closing, so it is stopped. A start that failed can never play: closed too. */
+/* Closed once nothing of the worklet can touch the block: the page's close resolved, made once the start ended (decision
+   80). Until then a closed context is still closing, so it is stopped. A start that failed can never play: closed too. */
 int32_t kama_audio_web_state(int32_t context, const void *block) {
     const control *c = (const control *)block;
-    if (__atomic_load_n(&c->closed, __ATOMIC_SEQ_CST)) return __atomic_load_n(&c->pending, __ATOMIC_SEQ_CST) ? 0 : 2;
+    if (__atomic_load_n(&c->closed, __ATOMIC_SEQ_CST)) return 2;
     if (__atomic_load_n(&c->failed, __ATOMIC_SEQ_CST)) return 2;
     if (__atomic_load_n(&c->closing, __ATOMIC_SEQ_CST)) return 0;
     int32_t s = __atomic_load_n(&c->worker, __ATOMIC_RELAXED) ? __atomic_load_n(&c->page, __ATOMIC_ACQUIRE)
@@ -313,9 +344,17 @@ int32_t kama_audio_web_keeps(void) {
 #endif
 }
 
+int32_t kama_audio_web_closed_at(const void *block) {
+    return __atomic_load_n(&((const control *)block)->closedAt, __ATOMIC_SEQ_CST);
+}
+
+int32_t kama_audio_web_step(const void *block) {
+    return __atomic_load_n(&((const control *)block)->step, __ATOMIC_SEQ_CST);
+}
+
 int32_t kama_audio_web_settled(const void *block) {
     const control *c = (const control *)block;
-    return __atomic_load_n(&c->closed, __ATOMIC_SEQ_CST) && !__atomic_load_n(&c->pending, __ATOMIC_SEQ_CST);
+    return __atomic_load_n(&c->closed, __ATOMIC_SEQ_CST);
 }
 
 /* What the page reads of when a frame is heard, on the page's thread: the direct read where `main` runs there, and the

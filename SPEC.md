@@ -1635,13 +1635,16 @@ hand. Built before the context, which is its first user, so the context's own lo
   - it raises a flag at the block's base and waits for a callback already rendering, so no render follows its return.
     A callback marks itself inside before it reads the flag, and the close raises the flag before it reads the mark,
     both sequentially consistent; a later callback writes nothing, which the browser plays as silence;
-  - then it closes the page's context, which resolves later. A second close changes nothing.
+  - then it closes the page's context, which resolves later, at once if the worklet's start has ended, and otherwise
+    from the start's last step (decision 80): the close and the start's end settle it with one atomic word, so
+    whichever comes second makes the close, and the worklet answers every step of a start before its context closes.
+    Chrome left the processor's step unanswered for a context closed while it was asked for, so the device never read
+    `Closed`. A second close changes nothing.
 - **`state()` is the page's,** a context suspended or interrupted `Stopped`, while it is open:
-  - **after a close it is `Stopped` until nothing of the worklet can touch the block,** then `Closed`: the page's close
-    has resolved and the worklet's start has ended. The worklet's answer to the processor ends the start, since its
-    messages come in order after its boot, which writes to the stack; so the processor is asked for once the thread
-    has started, after a close too. Chrome refuses a start for a context closed meanwhile, and Firefox runs it,
-    booting on the stack 5 to 15 ms after the close resolved (RESEARCH.md § 18.2);
+  - **after a close it is `Stopped` until nothing of the worklet can touch the block,** then `Closed`: the page's close,
+    made once the worklet's start had ended, has resolved. The worklet's answer to the processor ends the start, since
+    its messages come in order after its boot, which writes to the stack; so the processor is asked for once the thread
+    has started, after a close too;
   - **a start that failed is `Closed`,** since the device can never play; a device closed before its open is too.
 - **The drop** closes it if the program did not, then gives the block back once `state()` would read `Closed`, and
   keeps it otherwise (decision 66): a drop before then never risks a late write into memory given back. Whether it was
@@ -1689,8 +1692,8 @@ hand. Built before the context, which is its first user, so the context's own lo
     control block and a stack holding their frames, its struct and what emscripten keeps below them, at most 1.5 KiB;
     both drawn from the memory, with a published copy each opened from a worker and none on the page; and the tests
     program carries 4 KiB of thread-locals of its own (`tests/csrc/thr.h`), as a program's C library may, which the
-    stack is sized for too; and closed during their start, then
-    dropped once `Closed`, they give every block back, but keep both in a threaded build (decision 69), and once
+    stack is sized for too; and closed during their start, each page's close made only once its start had ended
+    (decision 80), then dropped once `Closed`, they give every block back, but keep both in a threaded build (decision 69), and once
     another device's worklet has started and called back, half a second later, nothing has written into the blocks
     given back: the memory poisons a block given back and never reuses it, so a worklet booting onto a stack given
     back, or a later worklet linking its thread after one, would be seen. That later device's stack, below its first

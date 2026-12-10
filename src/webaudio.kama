@@ -74,6 +74,8 @@ extern fn void kama_audio_web_guard(UnsafePtr block);
 extern fn void kama_audio_web_close(int32 context, UnsafePtr block);
 extern fn int32 kama_audio_web_state(int32 context, UnsafeConstPtr<uint8> block);
 extern fn int32 kama_audio_web_settled(UnsafeConstPtr<uint8> block);
+extern fn int32 kama_audio_web_step(UnsafeConstPtr<uint8> block);
+extern fn int32 kama_audio_web_closed_at(UnsafeConstPtr<uint8> block);
 extern fn int32 kama_audio_web_keeps();
 extern fn void kama_audio_web_timestamp(int32 context, UnsafeConstPtr<uint8> block, UnsafePtr<int64> out);
 extern fn void kama_audio_web_underruns(int32 context, UnsafePtr<int64> out);
@@ -176,6 +178,8 @@ type resource WebAudioDevice implements AudioDevice {
     friend audiotests::webPublishedIn[publishedBytes, publishedBlocks];
     friend audiotests::webPageObjectsIn[pageObjects, pageContexts];
     friend audiotests::webPageCountsIn[pageCounts];
+    friend audiotests::webStartStepIn[startStep];
+    friend audiotests::webClosedAtIn[closedAtStep];
 
     private unsafe ctor adopt(WebAudioDeviceOptions options, const ref string module) {
         this.memory = options.memory;
@@ -350,6 +354,19 @@ type resource WebAudioDevice implements AudioDevice {
 
     // The bytes the open drew for the worklet's control block and stack, 0 before.
     private const fn int64 blockBytes() { return this.bytes; }
+
+    // Where its start stands, for a case's words: 0 unopened, 1 begun, 2 its worklet's thread started and its processor
+    // asked, 3 its processor made, 4 ended.
+    private unsafe const fn int32 startStep() {
+        if (this.block == null) { return 0; }
+        return kama_audio_web_step(block: cast<UnsafeConstPtr<uint8>>(this.block));
+    }
+
+    // Its start's step when the page's close was made (decision 80): 4, once the start had ended, or 0 before a close.
+    private unsafe const fn int32 closedAtStep() {
+        if (this.block == null) { return 0; }
+        return kama_audio_web_closed_at(block: cast<UnsafeConstPtr<uint8>>(this.block));
+    }
 
     // The control block's bytes at the block's base, before the worklet's stack.
     private unsafe const fn int64 controlBytes() { return kama_audio_web_control_bytes(); }

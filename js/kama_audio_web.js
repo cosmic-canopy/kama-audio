@@ -135,8 +135,8 @@ addToLibrary({
     if (c) c['suspend']()['catch'](() => {});
   },
 
-  // Closes the context and calls `settle(block)` once the page has (decision 66). The context stays registered: the start's
-  // steps reach it through emscripten's table until they end, and the seam releases it then.
+  // Closes the context and calls `settle(block)` once the page has (decision 66). The seam makes it only once the start's
+  // steps have ended (decision 80), so none reaches the context after, and releases it at `settle`.
   kama_audio_webjs_close__proxy: 'sync',
   kama_audio_webjs_close__deps: ['$kamaAudioTable'],
   kama_audio_webjs_close: (context, settle, block) => {

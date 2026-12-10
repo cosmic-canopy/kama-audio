@@ -170,8 +170,9 @@ step "a browser leg's failure keeps its evidence (tools/stall-watch.sh, on craft
 # Each case: a crafted run, a process group of two `sleep`s standing for a browser, and the watcher beside it, bounded.
 # The run's lines reach its log as a leg's do, through `live` and `tee` from a writer that holds the pipe for 4 s, and the
 # group ends when the writer does, as a browser ends with its run, so a log that is not live is read with the group gone.
-# What it must leave depends on what this machine can list: on macOS every process, its threads and a sample of each; on
-# Linux the processes and their threads; elsewhere only when it saw the failure.
+# What it must leave depends on what this machine can list, as tools/stall-watch.sh --lists answers: on macOS every
+# process, its threads and a sample of each; on Linux the processes and their threads; elsewhere only when it saw the
+# failure, and that it lists none (msys2's pgrep, on CI's Windows runner, had the cases expect a list it never makes).
 watched="$OUT/watched"
 watchCase() {   # <name> <lines for the log> <whether the group is gone before the FAIL line>
     local name="$1" lines="$2" gone="$3" dir="$watched/ev" log="$watched/run.log" group pids want got watcher writer
@@ -201,7 +202,7 @@ watchCase() {   # <name> <lines for the log> <whether the group is gone before t
     case "$lines" in
         *FAIL*)
             grep -q "^seen .* FAIL web device: stuck$" "$dir/seen.txt" 2>/dev/null || got="it recorded no seen.txt naming the first FAIL line"
-            if [ -z "$got" ] && [ "$gone" != gone ] && command -v pgrep >/dev/null 2>&1; then
+            if [ -z "$got" ] && [ "$gone" != gone ] && tools/stall-watch.sh --lists; then
                 for p in $pids; do
                     grep -q "^ *$p " "$dir/processes.txt" 2>/dev/null || got="processes.txt lists no $p"
                     [ -s "$dir/threads-$p.txt" ] || got="${got:-no threads-$p.txt}"
@@ -212,8 +213,11 @@ watchCase() {   # <name> <lines for the log> <whether the group is gone before t
                 done
                 [ -n "$pids" ] || got="the crafted group had no processes"
             fi
-            if [ -z "$got" ] && [ "$gone" = gone ] && command -v pgrep >/dev/null 2>&1; then
+            if [ -z "$got" ] && [ "$gone" = gone ] && tools/stall-watch.sh --lists; then
                 grep -q "^the run's group had gone" "$dir/seen.txt" 2>/dev/null || got="seen.txt does not say the group had gone"
+            fi
+            if [ -z "$got" ] && ! tools/stall-watch.sh --lists; then
+                grep -q "^no process listing on " "$dir/seen.txt" 2>/dev/null || got="seen.txt does not say this machine lists no processes"
             fi ;;
         *)
             want="end group"
@@ -228,6 +232,24 @@ watchCase "a run that fails after its browser has gone records when, and that it
     'FAIL web device: stuck\n' gone
 watchCase "a run with no failure leaves nothing" 'ok   web device: one\nweb-device: 1 cases, 0 failed\n' lives
 rm -rf "$watched"
+# Which machines it lists a run's processes on (tools/stall-watch.sh --lists), the rule the cases above ask: macOS and
+# Linux, with pgrep, and no other, though msys2 may have pgrep (CI's Windows runner has), as its ps sees msys2's own
+# processes, never a browser. Asked of each with uname answering for it, as a crafted `uname` first on PATH.
+shim="$OUT/uname-shim"
+mkdir -p "$shim"
+printf '#!/bin/sh\nif [ "$1" = -s ]; then echo "$KAMA_AUDIO_UNAME"; else exec %s "$@"; fi\n' "$(command -v uname)" > "$shim/uname"
+chmod +x "$shim/uname"
+listed=""
+want=""
+pg=no
+command -v pgrep > /dev/null 2>&1 && pg=yes
+for os in Darwin Linux MINGW64_NT-10.0-26100 MSYS_NT-10.0-26100 CYGWIN_NT-10.0-26100; do
+    said=no
+    PATH="$shim:$PATH" KAMA_AUDIO_UNAME="$os" tools/stall-watch.sh --lists && said=yes
+    listed+="$os $said; "
+    case "$os" in Darwin|Linux) want+="$os $pg; " ;; *) want+="$os no; " ;; esac
+done
+gateCase "stall-watch lists a run's processes on macOS and Linux, with pgrep, and on no other machine" "$want" "$listed"
 
 step "a failed Firefox run that is Firefox's own fault is named (tools/firefox-stall.sh, on crafted graph logs)"
 # Each case: an evidence folder holding crafted graph logs, lines as Firefox writes them (MOZ_LOG's MediaTrackGraph), and

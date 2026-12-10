@@ -11,9 +11,18 @@
 #   - sample-<pid>.txt, on macOS: 2 s of each one's stacks, thread by thread, by name where the browser names them
 #     (Firefox's graph thread among them).
 # A run's later cases go on failing for seconds each after a stall, so the browser is still there to be read. Where the
-# group has gone, seen.txt says so; elsewhere than macOS and Linux, it records only when. Once <dir>/end exists (the
-# gate's mark that the run is over), it ends, having written nothing if it saw no failure.
+# group has gone, seen.txt says so; where it cannot list processes (elsewhere than macOS and Linux, or with no pgrep),
+# it records only when, and that it lists none. Once <dir>/end exists (the gate's mark that the run is over), it ends,
+# having written nothing if it saw no failure.
+#
+#   tools/stall-watch.sh --lists   # exit 0 where it lists a run's processes, which the gate's crafted cases ask
 set -uo pipefail
+
+# Whether this machine lists a run's processes: macOS and Linux, with pgrep. msys2 may have pgrep (CI's has procps-ng),
+# but its ps sees msys2's own processes, never a browser. The gate's cases ask this, so they cannot expect another rule.
+lists() { case "$(uname -s)" in Darwin|Linux) command -v pgrep > /dev/null 2>&1 ;; *) return 1 ;; esac; }
+if [ "${1:-}" = --lists ]; then lists; exit; fi
+
 log="$1" groupFile="$2" dir="$3"
 
 capture() {
@@ -21,7 +30,7 @@ capture() {
     first="$(grep -m 1 '^FAIL ' "$log")"
     echo "seen $(date '+%Y-%m-%d %H:%M:%S') $first" > "$dir/seen.txt"
     group="$(cat "$groupFile" 2>/dev/null || true)"
-    case "$(uname -s)" in Darwin|Linux) ;; *) echo "no process listing on $(uname -s)" >> "$dir/seen.txt"; return ;; esac
+    lists || { echo "no process listing on $(uname -s)" >> "$dir/seen.txt"; return; }
     pids="$(pgrep -g "$group" 2>/dev/null || true)"
     if [ -z "$group" ] || [ -z "$pids" ]; then
         echo "the run's group had gone (group '${group}')" >> "$dir/seen.txt"

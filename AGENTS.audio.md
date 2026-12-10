@@ -28,7 +28,7 @@ It is the audio half of kyoten's rule that each engine module is built on a gene
 command protocol's timing (32 and 33), its slots (34 and 35), the program's memory (36), the offline render (37),
 where a node's samples live (38), the first source (39), `AudioParam`'s timeline (40 to 43), a buffer's samples
 (44 and 45), the buffer player's reader and the loop seam's test (46 and 47), how a buffer is written (48), the loop's
-edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53), its rate (54), how its snapshot crosses (55), how it holds its device (56), how its state is learned (57), its output timestamp's form (58), how a device's timestamp and underruns are learned (59), where a native device learns them (60), the gate's real output (61), AUD-30's two parts (62), what the web's page publishes (63), the gate's browser leg (64), how an unstamped callback is placed (65), a web close and the worklet's stack (66), `latencyHint`'s place (67), the worklet's stack's size (68), its stack in a pthreads build (69), which devices the unlock resumes (70), and the page route's link (71), way back (72), buffers (73), instance (74), gate leg (75) and a copy refused (76),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
+edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53), its rate (54), how its snapshot crosses (55), how it holds its device (56), how its state is learned (57), its output timestamp's form (58), how a device's timestamp and underruns are learned (59), where a native device learns them (60), the gate's real output (61), AUD-30's two parts (62), what the web's page publishes (63), the gate's browser leg (64), how an unstamped callback is placed (65), a web close and the worklet's stack (66), `latencyHint`'s place (67), the worklet's stack's size (68), its stack in a pthreads build (69), which devices the unlock resumes (70), the page route's link (71), way back (72), buffers (73), instance (74), gate leg (75) and a copy refused (76), and the output timestamp held to the render (77),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
 This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
@@ -3506,6 +3506,31 @@ Those questions stay in kyoten's `audio.md`.
       sound or bank. They took "Floor now, report next (Rec.)": AUD-42 names the buffer on the way back and gives the
       program a read, its shape decided once those engines' error surfaces and Web Audio's are read at their source.
     - **Rejected:** the device lost, the context reading `Closed`, which stops every sound for one buffer.
+
+77. **Decided on 2026-12-10: the context never lets its output timestamp pass what it has rendered** (AUD-29; decisions
+    58 and 59; asked when CI's macOS runner found the page route's `contextTime` 0.26635 s ahead of `currentTime`'s
+    0.264 s).
+    - **The problem.** `currentTime` is how far the context has rendered, and `getOutputTimestamp()` which frame is being
+      heard and when. A frame is rendered before it is heard, so Web Audio's spec has `currentTime` "always exceeds" the
+      timestamp's `contextTime`. `update()` read the device before the snapshot so that held (decision 59), but on the
+      page route the two come from different moments: the timestamp is the browser's own, read live on the page, and
+      the snapshot reaches the page by a port message, a quantum old on an idle page (decision 73). On this Mac the
+      output's 22 ms latency hides that lag (the timestamp trailed by 804 to 1,060 frames over 179 updates, and by
+      none of 20 runs alone and loaded, at loads up to 62); a device reporting almost no latency, as the runner's
+      virtual one, passes it (113 frames ahead).
+    - **What others do, read at their source:** Chromium stores the device's output position each quantum on the audio
+      thread capped at `currentTime` ("The timestamp of what is currently being played ... cannot be later than what
+      is being rendered"), leaving `performanceTime` as it was; Firefox reads no position, answering `currentTime`
+      minus `outputLatency`, and `performance.now()` minus it; the Rust `web-audio-api` crate has no output timestamp.
+    - **The owner** ("I'm not sure I understand the solution here... What do other libraries do here?", then, told the
+      above) took "Cap in the context (Rec.)" over holding the page route's device to the frames delivered, which only
+      a browser run could hold and which nothing here reproduces.
+    - **The rule:** at `update()`, a frame the device says is heard past the last frame the snapshot has rendered is
+      moved back to that frame, for every device, and its moment moves back with it by the same frames at the
+      context's rate, so `contextTime` and `performanceTime` still name one frame, where Chromium's pair can part. A
+      native case holds it, a `ManualDevice` that hears a frame ahead of the render.
+    - **Its cost:** a device that reported a frame from the future would be capped rather than shown; a device's own
+      cases hold its timestamps.
 
 ## Where the truth is
 

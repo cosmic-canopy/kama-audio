@@ -1883,7 +1883,11 @@ front of it, the converter when the rates differ, and the snapshot the program r
   - `performanceTime`: when it is heard, in milliseconds on kama's monotonic clock. That clock is `performance.now()`
     on the web and the OS's monotonic clock natively, the same clock kyoten's `Platform.now()` reads.
 
-  It is read at an update, as the device said then (§ The output timestamp and the playback statistics).
+  It is read at an update, as the device said then (§ The output timestamp and the playback statistics). A frame the
+  device says is heard past the last the context has rendered is held to it, its moment moved back with it by the time
+  between (decision 77): `contextTime` is then `currentTime()`, and `performanceTime` still names that frame. So
+  `contextTime` never passes `currentTime()`, as Web Audio has it, on the page route too, where the browser's timestamp
+  is read live and the snapshot arrives by message.
 - **`outputLatency()`** is the device's latency in seconds, as an update read it, and 0 while the device does not know
   it. **`baseLatency()`** is the most the context holds rendered ahead of its device, a constant.
 - **`playbackStats()`** is Web Audio 1.1's **`AudioPlaybackStats`** (decisions 15 and 59), or none where the device
@@ -2014,6 +2018,8 @@ front of it, the converter when the rates differ, and the snapshot the program r
     at an update. After that, frame 100 heard at 1.5 ms with 8.7 ms of latency reads 100 / 48,000 s at 1.5 ms and
     0.0087 s, and told twice between updates, the last is read;
   - a 44.1 kHz device's frame 441 is 10 ms, 480 of a 48 kHz context's frames;
+  - after 256 frames rendered, frame 256 heard at 3 ms reads 256 / 48,000 s at 3 ms; frame 300 heard at 4 ms is held
+    to 256 / 48,000 s, `currentTime()`, at 4 − 44 / 48 ms; once 384 are rendered it reads 300 / 48,000 s at 4 ms;
   - on a device that played 128 frames of silence before the context's first, frame 100 is none of the context's,
     frame 128 is its time 0, heard at 2 ms, and frame 428 is its frame 300;
   - a suspended context answers what it last heard, and after a resume frame 384 is the context's 384, its playhead;

@@ -1438,6 +1438,43 @@ unsafe fn string timestampNeverAhead() {
     return "";
 }
 
+// A frame the device says is heard past the last the snapshot has rendered is held to it, and its moment moved back with
+// it by the frames between at the rate, so the pair still names one frame (decision 77): on the page route the browser's
+// own timestamp is read live while the snapshot arrives by message, and CI's macOS runner, whose output reports almost no
+// latency, found contextTime 0.26635 s against currentTime 0.264 s. Once the snapshot passes the frame, it is the device's
+// own again.
+unsafe fn string timestampHeldToTheRender() {
+    Optional<ManualDevice> md = manualOf(rate: 48000, keeps: false, interleaved: true);
+    ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: optionsAt(rate: 0, memory: AudioMemory.global()));
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    if (!device.render(frames: 256)) { return "the device did not run"; }
+    context.update();
+    float64 time = context.currentTime();
+    if (time != 256.0 / 48000.0) { return "after 256 frames, currentTime is ${time} s"; }
+    device.hears(frame: 256, at: 3000000, latency: 1);
+    context.update();
+    string why = timestampIs(context: context, contextTime: 256.0 / 48000.0, performanceTime: 3.0, moment: "frame 256, the last rendered, heard");
+    if (!why.isEmpty()) { return why; }
+    device.hears(frame: 300, at: 4000000, latency: 1);
+    context.update();
+    AudioTimestamp ts = context.getOutputTimestamp();
+    float64 heard = ts.contextTime;
+    if (heard != time) { return "frame 300 heard past the 256 rendered, the timestamp is ${heard} s, not currentTime's ${time} s"; }
+    float64 moment = ts.performanceTime;
+    float64 due = 4.0 - 44.0 / 48.0;
+    float64 off = moment - due;
+    if (off < -0.000000001 || off > 0.000000001) {
+        return "frame 300 heard at 4 ms is held to frame 256, at ${moment} ms, not 44 frames earlier, ${due} ms";
+    }
+    if (!device.render(frames: 128)) { return "the device did not run on"; }
+    context.update();
+    return timestampIs(context: context, contextTime: 300.0 / 48000.0, performanceTime: 4.0, moment: "frame 300, once rendered");
+}
+
 // ---- the latency hint (decision 67) ------------------------------------------------------------------------------------
 
 // The latencyHint a context made with `options` handed a fresh manual device, as the device was opened with: "seconds"
@@ -1574,6 +1611,8 @@ unsafe fn void realtimeTests(ref Tally t) {
     t.verdict(name: "realtime: a timestamp the device does not know is none, whatever its fields hold", why: anUnknownTimestampIsNone());
     t.verdict(name: "realtime: the output timestamp never runs ahead of currentTime, however far the device runs on between an update's reads",
               why: timestampNeverAhead());
+    t.verdict(name: "realtime: a frame heard past the last rendered is held to it, its moment moved back with it, until the render passes it",
+              why: timestampHeldToTheRender());
     t.verdict(name: "realtime: the context hands its device the latencyHint asked, interactive by default",
               why: handsTheLatencyHint());
     t.verdict(name: "realtime: a latencyHint of seconds not finite is NotSupported, the device never opened",

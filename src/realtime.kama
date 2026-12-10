@@ -284,6 +284,7 @@ type resource AudioContext implements BaseAudioContext {
         isize sent = this.graph.flush();
         // The device before the snapshot: a frame it says is heard has been rendered by the snapshot read after it, so
         // the output timestamp never runs ahead of currentTime, however long the program's thread pauses between them.
+        // Where the two come from different moments, as on the page route, getOutputTimestamp() holds it (decision 77).
         this.current = contextStateOf(s: this.device.state());
         this.heard = this.device.timestamp();
         this.missed = this.device.underruns();
@@ -330,13 +331,20 @@ type resource AudioContext implements BaseAudioContext {
         return Result::Ok(value: Unit::Unit);
     }
 
-    // Web Audio's `getOutputTimestamp()` (decisions 58 and 59): the frame the device last said it heard, as an update read
-    // it, on the context's clock, and when; both 0 until it has heard a frame of the context.
+    // Web Audio's `getOutputTimestamp()` (decisions 58, 59 and 77): the frame the device last said it heard, as an update
+    // read it, on the context's clock, and when; both 0 until it has heard a frame of the context. A frame past the last
+    // the snapshot has rendered is held to it, as Chromium holds its own, and its moment moved back with it by the time
+    // between, so `contextTime` never passes `currentTime` and still names the frame `performanceTime` does: on the page
+    // route the browser's timestamp is read live while the snapshot arrives by message. Compared in seconds, since the
+    // device's frames are at its rate and the context's at its own.
     public const fn AudioTimestamp getOutputTimestamp() {
         AudioTimestamp t = AudioTimestamp.make();
         if (!this.heard.known || this.heard.frame < this.before) { return t; }
-        t.contextTime = cast<float64>(this.heard.frame - this.before) / cast<float64>(this.format.sampleRate);
-        t.performanceTime = cast<float64>(this.heard.nanos) / 1000000.0;
+        float64 heardAt = cast<float64>(this.heard.frame - this.before) / cast<float64>(this.format.sampleRate);
+        float64 rendered = this.graph.currentTime();
+        float64 back = heardAt > rendered ? heardAt - rendered : 0.0;
+        t.contextTime = heardAt > rendered ? rendered : heardAt;
+        t.performanceTime = cast<float64>(this.heard.nanos) / 1000000.0 - back * 1000.0;
         return t;
     }
 

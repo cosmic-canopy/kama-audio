@@ -6,6 +6,8 @@
 //                                            # the newest Chrome for Testing pinned under $KAMA_BROWSERS (~/browsers)
 //   node tools/browsers.mjs flags <browser>  # the `kama run` options that browser takes, one a line (none for most)
 //   node tools/browsers.mjs kind <browser>   # firefox, chrome-for-testing, edge or chrome: which leg it runs
+//   node tools/browsers.mjs dir              # the folder the pinned browsers are read from, which
+//                                            # tools/fetch-browsers.sh fills
 //
 // $KAMA_BROWSER alone when it is set. $KAMA_BROWSERS_INSTALLED=0 leaves Edge and Chrome as installed out: they run as a
 // player's, on a real GPU, which a hosted runner has none of (kyoten's web-and-native.md § Decided, 2026-12-08), so CI
@@ -39,9 +41,15 @@ export function browserLegs() {
     throw new Error(`KAMA_BROWSER_LEGS is '${legs}', where 0, 1 or unset`);
 }
 
+// The folder the pinned browsers are read from: $KAMA_BROWSERS, else `browsers` in the user's home as node finds it,
+// which under msys2 is the Windows profile's, not msys2's $HOME.
+export function pinnedDir() {
+    return process.env.KAMA_BROWSERS || path.join(os.homedir(), 'browsers');
+}
+
 // The newest `<prefix>-<version>` folder under the pinned directory that holds `inner`.
 function newestPinned(prefix, inner) {
-    const dir = process.env.KAMA_BROWSERS || path.join(os.homedir(), 'browsers');
+    const dir = pinnedDir();
     if (!fs.existsSync(dir)) return [];
     const re = new RegExp('^' + prefix + '-(\\d+(?:\\.\\d+)+)$');
     const found = fs.readdirSync(dir)
@@ -129,8 +137,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
         console.log(kind(process.argv[3]));
         process.exit(0);
     }
+    if (which === 'dir') {
+        console.log(pinnedDir());
+        process.exit(0);
+    }
     if (which !== 'run') {
-        console.error('usage: node tools/browsers.mjs run | flags <browser> | kind <browser>');
+        console.error('usage: node tools/browsers.mjs run | flags <browser> | kind <browser> | dir');
         process.exit(2);
     }
     let legs;

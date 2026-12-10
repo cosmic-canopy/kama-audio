@@ -28,7 +28,7 @@ It is the audio half of kyoten's rule that each engine module is built on a gene
 command protocol's timing (32 and 33), its slots (34 and 35), the program's memory (36), the offline render (37),
 where a node's samples live (38), the first source (39), `AudioParam`'s timeline (40 to 43), a buffer's samples
 (44 and 45), the buffer player's reader and the loop seam's test (46 and 47), how a buffer is written (48), the loop's
-edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53), its rate (54), how its snapshot crosses (55), how it holds its device (56), how its state is learned (57), its output timestamp's form (58), how a device's timestamp and underruns are learned (59), where a native device learns them (60), the gate's real output (61), AUD-30's two parts (62), what the web's page publishes (63), the gate's browser leg (64), how an unstamped callback is placed (65), a web close and the worklet's stack (66), `latencyHint`'s place (67), the worklet's stack's size (68), its stack in a pthreads build (69), which devices the unlock resumes (70), the page route's link (71), way back (72), buffers (73), instance (74), gate leg (75) and a copy refused (76), and the output timestamp held to the render (77),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
+edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53), its rate (54), how its snapshot crosses (55), how it holds its device (56), how its state is learned (57), its output timestamp's form (58), how a device's timestamp and underruns are learned (59), where a native device learns them (60), the gate's real output (61), AUD-30's two parts (62), what the web's page publishes (63), the gate's browser leg (64), how an unstamped callback is placed (65), a web close and the worklet's stack (66), `latencyHint`'s place (67), the worklet's stack's size (68), its stack in a pthreads build (69), which devices the unlock resumes (70), the page route's link (71), way back (72), buffers (73), instance (74), gate leg (75) and a copy refused (76), the output timestamp held to the render (77), and AUD-40's Linux half now (78),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
 This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
@@ -3531,6 +3531,27 @@ Those questions stay in kyoten's `audio.md`.
       native case holds it, a `ManualDevice` that hears a frame ahead of the render.
     - **Its cost:** a device that reported a frame from the future would be capped rather than shown; a device's own
       cases hold its timestamps.
+
+78. **Decided on 2026-12-10: AUD-40's Linux half is built now, PulseAudio's own clock in place of the callback's entry**
+    (AUD-40; decisions 60, 61 and 65). CI's Linux runner, given a virtual output (decision 61, revised), ran the
+    real-output leg, and its first frame past 0.1 s was heard about 2 s before it was read ("a frame read at ... was
+    heard -1978021696 ns from then"). Reproduced in a podman container on this Mac (kama-dev's Ubuntu 24.04, PulseAudio
+    16.1, its null sink as CI's), 3 runs of 3, −1.95 to −1.98 s.
+    - **The cause.** Off CoreAudio a callback is placed by decision 65's stopgap: its earliest entry plus the buffer
+      miniaudio reports at the open, `internalPeriodSizeInFrames` times `internalPeriods`, which is PulseAudio's
+      stream buffer (`pactl`: a buffer latency of 2,176 µs). PulseAudio keeps the sink's own buffer behind it, which
+      miniaudio never reports: 0.76 to 0.98 s on the null sink while it played (configured at 2 s), tens of
+      milliseconds on a desktop's sink. So every frame was placed early by it, on any Linux machine.
+    - **The owner** was offered AUD-40's Linux half now, or the leg's "heard near now" check skipped by name where the
+      OS gives no moment until AUD-40 came in its order: "I want the production grade fix if that is option 1 lets do
+      it".
+    - **The shape, to be measured against the repro before it is built:** PulseAudio's timing info for the stream,
+      which miniaudio does not keep fresh (it connects with `ADJUST_LATENCY` alone, not `AUTO_TIMING_UPDATE` or
+      `INTERPOLATE_TIMING`), so the seam asks for it itself and stamps each callback from it, as
+      `pa_stream_get_time` reckons a position: the frame played at the info's moment, from its read index, the
+      transport's latency and the sink's, and this callback's first frame placed by the frames written before it.
+      PipeWire's desktops answer the same calls through `pipewire-pulse`. ALSA with no server keeps the stopgap until
+      its own seam, `snd_pcm_status`.
 
 ## Where the truth is
 

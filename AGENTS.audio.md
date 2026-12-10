@@ -3122,6 +3122,19 @@ Those questions stay in kyoten's `audio.md`.
       the leg and says so.
     - **Samples are still tested offline** (decision 17), and the null device stays the seam's smoke test on every
       machine.
+    - **Revised on 2026-12-09, at the owner's word: CI's Linux runner is given a virtual output, and runs the leg.**
+      The first CI runs found Linux's runner listing an output that did not open ("the default output's open answered
+      NotSupported"): with no sound server, miniaudio's PulseAudio backend does not start, and its ALSA backend lists a
+      PCM there is no card behind, so the guard held the leg to run and it failed. The owner was asked whether CI's
+      Linux runner gets a virtual output, a skip by a named switch, or a skip whenever the default output does not open,
+      and took the recommendation: "Virtual output (Recommended)". A skip on a failed open was rejected, since a real
+      break on a machine with an output would then read as a skip, which is what the guard is for.
+      - **CI's Linux job starts PulseAudio with a null sink as its default output** before the gate, so miniaudio's
+        PulseAudio backend lists and opens it, and every push runs Linux's open, timestamps and underrun counts.
+      - **On Linux the guard also asks the sound server** (`pactl list short sinks`), as it asks `system_profiler` on
+        macOS: where it reports a sink, the leg must run.
+      - **What it costs:** an install and a daemon in CI's Linux job, and a null sink's clock is a timer, not a card's,
+        so its timing is measured there before any bound is set for it.
 
 62. **Decided on 2026-12-05: AUD-30 is built in two parts, the fps's sounds first** (decision 28's order; asked at the
     session's start, once the owner saw how many sessions stood between kyoten's fps example and its sound). The owner:

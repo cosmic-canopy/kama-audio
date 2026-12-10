@@ -383,13 +383,33 @@ for mode in debug release; do
 done
 
 # Whether this machine has an output, asked of the OS apart from the program, so a listing that wrongly answered none
-# cannot excuse a skip: on macOS, system_profiler's default output device. Elsewhere the program's own listing decides.
+# cannot excuse a skip: on macOS, system_profiler's default output device; on Linux, a sink the sound server lists
+# (decision 61, revised 2026-12-09: CI's Linux runner has PulseAudio's null sink). Elsewhere the program's own listing
+# decides.
 osHasOutput() {
     case "$(uname -s)" in
         Darwin) [ "$(system_profiler SPAudioDataType 2>/dev/null | grep -c 'Default Output Device: Yes')" -gt 0 ] ;;
+        Linux) command -v pactl > /dev/null 2>&1 && [ -n "$(pactl list short sinks 2>/dev/null)" ] ;;
         *) return 1 ;;
     esac
 }
+step "the real-output leg's guard asks the OS (osHasOutput, crafted)"
+# Held with uname answering for the OS and a crafted pactl, the sound server's own client, first on PATH: it lists the
+# sinks KAMA_AUDIO_SINKS names, a sink a line, or fails as pactl does with no server (KAMA_AUDIO_SINKS=down).
+guardBin="$OUT/guard-bin"
+mkdir -p "$guardBin"
+printf '#!/bin/sh\nif [ "$1" = -s ]; then echo "$KAMA_AUDIO_UNAME"; else exec %s "$@"; fi\n' "$(command -v uname)" > "$guardBin/uname"
+printf '#!/bin/sh\n[ "$KAMA_AUDIO_SINKS" = down ] && { echo "Connection failure: Connection refused" >&2; exit 1; }\n[ "$*" = "list short sinks" ] && [ -n "$KAMA_AUDIO_SINKS" ] && printf "%%s\\n" "$KAMA_AUDIO_SINKS"\nexit 0\n' > "$guardBin/pactl"
+chmod +x "$guardBin/uname" "$guardBin/pactl"
+guardCase() {   # <name> <whether it must say yes> <uname -s> <sinks, or down>
+    local said=no
+    PATH="$guardBin:$PATH" KAMA_AUDIO_UNAME="$3" KAMA_AUDIO_SINKS="$4" osHasOutput && said=yes
+    gateCase "real output's guard: $1" "$2" "$said"
+}
+guardCase "on Linux, a sink the sound server lists is an output" yes Linux $'1\tkama_audio_null\tmodule-null-sink.c\ts16le 2ch 44100Hz\tIDLE'
+guardCase "on Linux, a sound server with no sink has none" no Linux ""
+guardCase "on Linux, no sound server running has none" no Linux down
+guardCase "on Windows the program's own listing decides" no MINGW64_NT-10.0-26100 $'1\tkama_audio_null'
 
 # The real-output leg (decision 61): each native build again, opening the machine's default output and writing silence.
 # It must say it ran wherever an output is listed or the OS has one; a machine with none skips it, and says so.

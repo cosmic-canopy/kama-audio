@@ -16,7 +16,9 @@
 #     release, each with `main` on the page and in a worker (decision 63), and its first gesture's unlock (decision 70)
 #     with `main` on the page and the browser's own rule put back, and the page route's cases in the build without shared
 #     memory (decision 75), held to every case they name; a run that fails keeps its evidence (tools/stall-watch.sh, and
-#     Firefox's audio graph log) in tests/out/evidence/.
+#     Firefox's audio graph log) in tests/out/evidence/. KAMA_BROWSER_LEGS=0 leaves the leg out, saying so, and =1 fails
+#     where it would be skipped, as CI's runners differ (kyoten's web-and-native.md § Decided, 2026-12-08), held to
+#     crafted cases.
 #
 # Every leg is held to every golden (tests/goldens/<test>.hash, decision 27): it must declare exactly the goldens on disk,
 # and match each. The goldens are never written here. A render that differs from its golden, or has none, fails its leg
@@ -41,6 +43,12 @@ echo "test: $("$KAMA" --version)"
 failed=0
 rm -f "$OUT"/run-*.log   # this run's logs only, for the goldens' last word below
 step() { echo; echo "== $*"; }
+# A crafted case of the gate's own: its name, what it must say, and what it said.
+gateCase() {
+    local name="$1" want="$2" got="$3"
+    if [ "$got" = "$want" ]; then echo "ok   gate: $name"
+    else echo "FAIL gate: $name: said '$got', where '$want'"; failed=1; fi
+}
 
 step "the feature map"
 tools/check-features.sh || failed=1
@@ -445,7 +453,8 @@ bounded() {
 step "the browsers the leg names (tools/browsers.mjs)"
 if command -v node >/dev/null 2>&1; then
     mkdir -p tests/out/browsers-none
-    said="$(KAMA_BROWSERS_INSTALLED=0 KAMA_BROWSERS=tests/out/browsers-none node tools/browsers.mjs run 2>/dev/null; echo "exit $?")"
+    said="$(unset KAMA_BROWSER KAMA_BROWSER_LEGS
+            KAMA_BROWSERS_INSTALLED=0 KAMA_BROWSERS=tests/out/browsers-none node tools/browsers.mjs run 2>/dev/null; echo "exit $?")"
     if [ "$said" = "exit 3" ]; then
         echo "ok   browsers: KAMA_BROWSERS_INSTALLED=0 names no browser as installed, so with none pinned it names none"
     else
@@ -459,6 +468,78 @@ else
     echo "skip no node on PATH"
 fi
 
+# The browser leg, and what the gate says when it does not run (browserLegs, below): KAMA_BROWSER_LEGS=0 leaves it out,
+# saying so, as CI's Linux and Windows runners run, which have no audio output for a page's context; =1 fails a leg that
+# would be skipped, as CI's macOS runner runs, which holds it (kyoten's web-and-native.md § Decided, 2026-12-08,
+# question 14); unset, each machine runs the browsers it has. From kyoten's tools/test.sh, as kama-graphics' is. Held on
+# a crafted folder with one pinned Firefox in it, and on an empty one.
+step "the browser leg's switch (KAMA_BROWSER_LEGS, browserLegs), crafted"
+LEGS_LEFT_OUT="KAMA_BROWSER_LEGS=0, left out on this runner (kyoten's web-and-native.md § Decided, 2026-12-08)"
+# $browsers is what tools/browsers.mjs names, else empty, the gate saying why.
+browserLegs() {
+    local said status=0
+    browsers=""
+    if ! command -v node >/dev/null 2>&1; then
+        if [ "${KAMA_BROWSER_LEGS:-}" = 1 ]; then echo "FAIL the browser leg: KAMA_BROWSER_LEGS=1, and there is no node on PATH"; failed=1
+        else echo "skip the browser leg: no node on PATH"; fi
+        return 0
+    fi
+    said="$(node tools/browsers.mjs run 2> "$OUT/browsers-run.err")" || status=$?
+    case "$status" in
+        0)  if haveWasm; then browsers="$(tr -d '\r' <<< "$said")"
+            elif [ "${KAMA_BROWSER_LEGS:-}" = 1 ]; then
+                echo "FAIL the browser leg: KAMA_BROWSER_LEGS=1, and there is no emcc on PATH to build its pages"; failed=1
+            else echo "skip the browser leg: no emcc or node on PATH"; fi ;;
+        3)  echo "skip the browser leg: tools/browsers.mjs finds no browser (Firefox or Chrome for Testing pinned under ~/browsers, Edge or Chrome installed, or KAMA_BROWSER)" ;;
+        4)  echo "skip the web device's cases, its gesture's and its page route's in a browser: $LEGS_LEFT_OUT" ;;
+        5)  echo "FAIL the browser leg: KAMA_BROWSER_LEGS=1, and tools/browsers.mjs finds no browser"; failed=1 ;;
+        *)  echo "FAIL tools/browsers.mjs run: exit $status: $(head -n 1 "$OUT/browsers-run.err" | tr -d '\r')"; failed=1 ;;
+    esac
+}
+if command -v node >/dev/null 2>&1; then
+    ff="$OUT/browsers-fake/firefox-160.0"
+    mkdir -p "$ff/core" "$ff/firefox" "$ff/Firefox.app/Contents/MacOS" "$OUT/browsers-none"
+    : > "$ff/core/firefox.exe"; : > "$ff/firefox/firefox"; : > "$ff/Firefox.app/Contents/MacOS/firefox"
+    # A case: its name, what the gate must say, then KAMA_BROWSER_LEGS (or "unset"), the pinned folder, whether emcc is
+    # there (haveWasm), and the browser KAMA_BROWSER names, if any.
+    legsCase() {
+        local name="$1" want="$2" legs="$3" pinned="$4" haswasm="$5" named="${6:-}"
+        gateCase "$name" "$want" "$(failed=0
+            haveWasm() { [ "$haswasm" = 1 ]; }
+            if [ -n "$named" ]; then export KAMA_BROWSER="$named"; else unset KAMA_BROWSER; fi
+            export KAMA_BROWSERS_INSTALLED=0 KAMA_BROWSERS="$pinned"
+            if [ "$legs" = unset ]; then unset KAMA_BROWSER_LEGS; else export KAMA_BROWSER_LEGS="$legs"; fi
+            browserLegs > "$OUT/legs-said.txt"
+            cat "$OUT/legs-said.txt"; echo "failed=$failed named=$(grep -c . <<< "$browsers" || true)")"
+    }
+    leftOut="skip the web device's cases, its gesture's and its page route's in a browser: $LEGS_LEFT_OUT"
+    noneFound="skip the browser leg: tools/browsers.mjs finds no browser (Firefox or Chrome for Testing pinned under ~/browsers, Edge or Chrome installed, or KAMA_BROWSER)"
+    legsCase "unset, a pinned browser is named" "failed=0 named=1" unset "$OUT/browsers-fake" 1
+    legsCase "unset, none pinned: the leg is skipped, saying so" "$noneFound"$'\n'"failed=0 named=0" \
+        unset "$OUT/browsers-none" 1
+    legsCase "0 leaves the browser leg out though one is pinned, saying so" "$leftOut"$'\n'"failed=0 named=0" \
+        0 "$OUT/browsers-fake" 1
+    legsCase "0 leaves it out with no emcc too, saying why" "$leftOut"$'\n'"failed=0 named=0" 0 "$OUT/browsers-fake" 0
+    legsCase "0 leaves out a browser KAMA_BROWSER names" "$leftOut"$'\n'"failed=0 named=0" 0 "$OUT/browsers-none" 1 \
+        "$ff/core/firefox.exe"
+    legsCase "unset, KAMA_BROWSER alone is named" "failed=0 named=1" unset "$OUT/browsers-none" 1 "$ff/core/firefox.exe"
+    legsCase "1 with a pinned browser names it" "failed=0 named=1" 1 "$OUT/browsers-fake" 1
+    legsCase "1 with none pinned fails" \
+        "FAIL the browser leg: KAMA_BROWSER_LEGS=1, and tools/browsers.mjs finds no browser"$'\n'"failed=1 named=0" \
+        1 "$OUT/browsers-none" 1
+    legsCase "1 with no emcc fails, a skipped leg" \
+        "FAIL the browser leg: KAMA_BROWSER_LEGS=1, and there is no emcc on PATH to build its pages"$'\n'"failed=1 named=0" \
+        1 "$OUT/browsers-fake" 0
+    legsCase "unset with no emcc skips, saying so" "skip the browser leg: no emcc or node on PATH"$'\n'"failed=0 named=0" \
+        unset "$OUT/browsers-fake" 0
+    legsCase "empty, as a matrix that names none gives it, reads as unset" "failed=0 named=1" "" "$OUT/browsers-fake" 1
+    legsCase "another value is refused, never read as unset" \
+        "FAIL tools/browsers.mjs run: exit 2: browsers: KAMA_BROWSER_LEGS is '2', where 0, 1 or unset"$'\n'"failed=1 named=0" \
+        2 "$OUT/browsers-fake" 1
+else
+    echo "skip no node on PATH"
+fi
+
 # The leg's runs: the web device's cases with `main` on the page and in a worker (decision 63), and its gesture's
 # (decision 70) with `main` on the page, where kama's runner makes the trusted click; with `main` in a worker it makes
 # none (KAUD-16), so that run waits. Each is held to every case its file names.
@@ -466,16 +547,11 @@ webCases="$(grep -o '"web device: [^"]*"' tests/src/webdevice_tests.kama | sort 
 gestureCases="$(grep -o '"web gesture: [^"]*"' tests/src/webgesture_tests.kama | sort -u | wc -l | tr -d ' ')"
 pageCases="$(grep -o 'string name = "web page: [^"]*"' tests/src/webpage_tests.kama | sort -u | wc -l | tr -d ' ')"
 rm -rf "$OUT/evidence"
+step "the browser leg's browsers (KAMA_BROWSER_LEGS, tools/browsers.mjs)"
+browserLegs
 for mode in debug release; do
+    [ -n "$browsers" ] || break
     step "the web device's cases, its gesture's and its page route's, $mode, in each browser (kama run --headless -- web-device, web-gesture, web-page)"
-    if ! haveWasm; then
-        echo "skip no emcc or node on PATH"
-        continue
-    fi
-    if ! browsers="$(node tools/browsers.mjs run 2>/dev/null)"; then
-        echo "skip no browser for kama run (Firefox or Chrome for Testing pinned under ~/browsers, Edge or Chrome installed, or KAMA_BROWSER)"
-        continue
-    fi
     flag=""
     [ "$mode" = release ] && flag="--release"
     # The page route's run packs this mode's worklet instance, built above.

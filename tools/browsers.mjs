@@ -9,8 +9,12 @@
 //
 // $KAMA_BROWSER alone when it is set. $KAMA_BROWSERS_INSTALLED=0 leaves Edge and Chrome as installed out: they run as a
 // player's, on a real GPU, which a hosted runner has none of (kyoten's web-and-native.md § Decided, 2026-12-08), so CI
-// runs the pinned ones alone. Exit 3 when the list is empty. The pinned browsers are never auto-updated, so a red run
-// can be reproduced; what each is, and how it was verified, is in that folder's README.md.
+// runs the pinned ones alone. Exit 3 when the list is empty. $KAMA_BROWSER_LEGS says whether the browser leg runs at
+// all, CI's runners differing (kyoten's web-and-native.md § Decided, 2026-12-08, question 14): 0 leaves it out, `run`
+// naming none, exit 4, whatever is pinned or named; 1 holds it to run, exit 5 when the list is empty; unset, a machine
+// runs what it has; any other value is refused, exit 2, so a typo never reads as unset. From kyoten's. The pinned
+// browsers are never auto-updated, so a red run can be reproduced; what each is, and how it was verified, is in that
+// folder's README.md.
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -24,6 +28,15 @@ function newer(a, b) {
         if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
     }
     return 0;
+}
+
+// What $KAMA_BROWSER_LEGS asks of the browser leg: 'none', 'required', or 'any' when it is unset. Throws on another value.
+export function browserLegs() {
+    const legs = process.env.KAMA_BROWSER_LEGS;
+    if (legs === undefined || legs === '') return 'any';
+    if (legs === '0') return 'none';
+    if (legs === '1') return 'required';
+    throw new Error(`KAMA_BROWSER_LEGS is '${legs}', where 0, 1 or unset`);
 }
 
 // The newest `<prefix>-<version>` folder under the pinned directory that holds `inner`.
@@ -120,10 +133,22 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
         console.error('usage: node tools/browsers.mjs run | flags <browser> | kind <browser>');
         process.exit(2);
     }
+    let legs;
+    try {
+        legs = browserLegs();
+    } catch (e) {
+        console.error(`browsers: ${e.message}`);
+        process.exit(2);
+    }
+    if (legs === 'none') {
+        console.error('browsers: none for run, KAMA_BROWSER_LEGS=0 leaving the browser leg out');
+        process.exit(4);
+    }
     const list = runBrowsers();
     if (!list.length) {
-        console.error('browsers: none for run (pin one under ~/browsers, or set KAMA_BROWSER)');
-        process.exit(3);
+        console.error('browsers: none for run (pin one under ~/browsers, or set KAMA_BROWSER)' +
+            (legs === 'required' ? ', where KAMA_BROWSER_LEGS=1 holds the browser leg to run' : ''));
+        process.exit(legs === 'required' ? 5 : 3);
     }
     for (const b of list) console.log(b);
 }

@@ -8,5 +8,8 @@
 # 2026-12-08: first pin, 0.9.1085 (30480394), kyoten's, on which the gate was green in kyoten's sixty-sixth session.
 # 2026-12-09: 0.9.1103 (a664c29b), kyoten's since its 035772a, built on the Mac from a clean clone; it carries KR-484,
 # which fixes KAUD-16.
-KAMA_VERSION=0.9.1103
-KAMA_BUILD=ga664c29b
+# 2026-12-11: 0.9.1113 (ec35da78), kyoten's since its cfb66dd (2026-12-10), built on the Mac from a clean clone once the
+# package's CI was green (1d7e5ea); it carries KR-488 on origin (0.9.1105), the fix of KAUD-17, and std::math's and
+# std::num's renamed types, none of which the package names.
+KAMA_VERSION=0.9.1113
+KAMA_BUILD=gec35da78

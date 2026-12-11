@@ -1214,8 +1214,8 @@ This repository's documents, each to one purpose:
          (decision 61), and its browser leg, which runs the web device's cases and its gesture's headless in the pinned
          Firefox and Chrome for Testing. A failed browser run keeps its evidence in `tests/out/evidence/`, and a Firefox
          run that lost its first stream is named so (RESEARCH.md § 18.3): run the gate again;
-       - read kama's log on origin's `dev` since `b6fd6099` (the pin, `a664c29b`, is 0.9.1103): `git -C ../kama fetch
-         origin dev`, then `git log b6fd6099..origin/dev`. Never read `../kama`'s own `dev`, which holds kama's Mac
+       - read kama's log on origin's `dev` since `ec35da78` (the pin, 0.9.1113): `git -C ../kama fetch origin dev`, then
+         `git log ec35da78..origin/dev`. Never read `../kama`'s own `dev`, which holds kama's Mac
          session's commits before it pushes them;
        - read this package's CI on `main`'s newest commit, and fix it first if red: GitHub's API is readable without
          signing in, and `gh` is not on the Mac (`curl -s https://api.github.com/repos/cosmic-canopy/kama-audio/actions/runs?per_page=3`,
@@ -1308,6 +1308,13 @@ This repository's documents, each to one purpose:
          its ear is put on the far side's node before anything plays and scans the analyser's whole window, 32,768
          frames, green three in three. A window of 128 missed in two of two, and a source played from chunk 2 was
          reported as another chunk's sample.
+       - **CI green on every runner on `1d7e5ea`**, the first since the package's CI was added.
+       - **The package moves to kama 0.9.1113** (this commit), kyoten's pin since its `cfb66dd`, rebuilt on the Mac from a
+         clean clone: `.kama-version` and both manifests' minimum. kama's range from 0.9.1103 carries KR-488 on origin
+         (0.9.1105, KAUD-17's fix) and 0.9.1108's KR-493, which traps an `Arena` reset under a live block: the native
+         run panicked in `readyMade`, which reset its arena over blocks it had drawn, and now gives each back first. The
+         package's own arena callbacks forward all three calls, so they keep the arena's rule. KAUD-2 reproduces on it.
+         The smoke on it: 463 natively in debug; CI runs the rest.
        - **kyoten's pin moved to 0.9.1111** (kyoten `8ff620c`, the Windows box's, at the owner's word): this Mac's
          `.kama-pin` is rebuilt before any kyoten gate, and this package moves to it once its CI is green, its gate
          meanwhile on a kept 0.9.1103.

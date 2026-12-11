@@ -161,15 +161,25 @@ unsafe fn string readyMade() {
 
     Arena arena = Arena.make(capacity: 64);
     AudioMemory inArena = AudioMemory.inArena(arena: arena);
+    string why = arenaRoom(arena: arena, inArena: inArena);
+    return why;
+}
+
+// The arena's half of `readyMade`, each block given back before the arena is reset and before it goes, on every path:
+// since kama 0.9.1108 (KR-493) a reset under a live block, or a block that outlives its arena, traps.
+unsafe fn string arenaRoom(ref Arena arena, AudioMemory inArena) {
     Optional<UnsafePtr> first = inArena.allocate(bytes: 48, align: 8);
     Optional<UnsafePtr> second = inArena.allocate(bytes: 48, align: 8);
     bool firstFit = match (first) { case Some(value: x): true; case None: false; };
     bool secondFit = match (second) { case Some(value: x): true; case None: false; };
+    match (first) { case Some(value: x): { inArena.deallocate(pointer: x, bytes: 48, align: 8); } case None: { } };
+    match (second) { case Some(value: x): { inArena.deallocate(pointer: x, bytes: 48, align: 8); } case None: { } };
     if (!firstFit) { return "an arena of 64 bytes had no room for 48"; }
     if (secondFit) { return "an arena of 64 bytes gave 48 bytes twice, so the callbacks did not draw from it"; }
     arena.reset();
     Optional<UnsafePtr> again = inArena.allocate(bytes: 48, align: 8);
     bool againFit = match (again) { case Some(value: x): true; case None: false; };
+    match (again) { case Some(value: x): { inArena.deallocate(pointer: x, bytes: 48, align: 8); } case None: { } };
     if (!againFit) { return "the arena had no room after its reset"; }
     // A block grown through the arena's callbacks grows in the arena: 16 bytes grown to 48 leave no room for 32 more.
     arena.reset();
@@ -178,10 +188,16 @@ unsafe fn string readyMade() {
     match (small) { case Some(value: x): { growing = x; } case None: { } };
     if (growing == null) { return "an empty arena of 64 bytes had no room for 16"; }
     Optional<UnsafePtr> regrown = inArena.reallocate(pointer: growing, bytes: 16, newBytes: 48, align: 8);
-    bool regrewIn = match (regrown) { case Some(value: x): true; case None: false; };
-    if (!regrewIn) { return "the arena could not grow 16 bytes to 48"; }
+    UnsafePtr grown = null;
+    match (regrown) { case Some(value: x): { grown = x; } case None: { } };
+    if (grown == null) {
+        inArena.deallocate(pointer: growing, bytes: 16, align: 8);
+        return "the arena could not grow 16 bytes to 48";
+    }
     Optional<UnsafePtr> past = inArena.allocate(bytes: 32, align: 8);
     bool pastFit = match (past) { case Some(value: x): true; case None: false; };
+    match (past) { case Some(value: x): { inArena.deallocate(pointer: x, bytes: 32, align: 8); } case None: { } };
+    inArena.deallocate(pointer: grown, bytes: 48, align: 8);
     return pastFit ? "a block grown through the arena's callbacks did not grow in the arena" : "";
 }
 

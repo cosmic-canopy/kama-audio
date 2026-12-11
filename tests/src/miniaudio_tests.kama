@@ -378,43 +378,92 @@ unsafe fn string theNullDevicesClockIsItsEntry() {
     return "";
 }
 
+// Writes silence and tallies what it was handed through its user pointer: 0 every callback's frames, 1 the last
+// callback's, 2 the callbacks. Read once the device is stopped.
+@noheap unsafe fn void silentTally(UnsafePtr user, UnsafePtr<float32> output, int32 channels, int64 frameStride,
+                                   int64 channelStride, int64 frames) {
+    UnsafePtr<int64> cells = cast<UnsafePtr<int64>>(user);
+    cells[0] = cells[0] + frames;
+    cells[1] = frames;
+    cells[2] = cells[2] + 1;
+    int64 c = 0;
+    while (c < cast<int64>(channels)) {
+        int64 f = 0;
+        while (f < frames) {
+            output[cast<isize>(f * frameStride + c * channelStride)] = 0;
+            f = f + 1;
+        }
+        c = c + 1;
+    }
+}
+
+// "" when `t`'s frame is placed between kama's clock read before its run's start, `before`, and the read after `t` was
+// read, `after`, its latency taken off: what the clock's placement holds whatever the machine's load, since the
+// earliest phase it places by is an entry of the run's own, and never later than the entry of the callback placed.
+fn string placedBetween(DeviceTimestamp t, int64 before, int64 after, const ref string when) {
+    int64 moment = t.nanos - t.latency;
+    if (moment >= before && moment <= after) { return ""; }
+    int64 f = t.frame;
+    return "${when}: frame ${f} was placed at ${moment} ns, less its latency, where its run started at ${before} ns and it was read by ${after} ns";
+}
+
 // The null device runs miniaudio's read/write loop, as WASAPI, ALSA and PulseAudio do, so its callbacks are entered in
-// bursts (RESEARCH.md § 17.1): placed by their frames (decision 65), its frames are heard at its rate within 1 ms over
-// half a second, as the real-output leg holds a device's (where entry-plus-latency missed by up to a period). Three times,
-// each on a fresh device; and across a stop and a start, from the new run's phase.
-unsafe fn string theNullDevicesFramesAreHeardAtItsRate() {
+// bursts (RESEARCH.md § 17.1), and it has no clock but its own thread's: a starved thread plays its frames late, so its
+// rate over half a second measures the machine (decision 82). Its live case holds the wiring exactly, under any load, and
+// leaves the placement's precision to the clock cases, which hold it at 1 ms on crafted entries (decision 65): every
+// callback is noted with the frames its render is handed, so the frame heard after a stop and its callback's frames are
+// all the render had; and each frame heard is placed between kama's clock read before its run's start and the read
+// after it. The rate is printed, measured and not judged. Three times, each on a fresh device; and across a stop and a
+// start, which begins a new run.
+unsafe fn string theNullDevicesClockIsFedEveryCallback() {
+    int64 least = 0;
+    int64 most = 0;
+    bool measured = false;
     int32 trial = 0;
     while (trial < 3) {
         Optional<MiniaudioDevice> made = deviceWith(options: nullOptions());
         MiniaudioDevice d = match (give made) { case Some(value: x): give x; case None: { return "the null device was refused"; } };
-        InlineArray<int64>#(8) cells = [0; (8)];
-        Result<DeviceFormat, DeviceError> opened = openRecording(device: d, request: DeviceRequest.make(channels: 2),
-                                                                 cells: addr(of: cells[0]));
+        InlineArray<int64>#(4) cells = [0; (4)];
+        Result<DeviceFormat, DeviceError> opened = d.open(request: DeviceRequest.make(channels: 2), render: silentTally,
+                                                          user: cast<UnsafePtr>(addr(of: cells[0])));
         DeviceFormat f = match (opened) {
             case Ok(value: x): x;
             case Err(error: e): { string n = errorNamed(e: e); return "the open answered ${n}"; }
         };
         int32 run = 0;
         while (run < 2) {
+            string when = "trial ${trial}, run ${run}";
+            int64 before = nowNanos();
             Result<Unit, DeviceError> started = d.start();
             DeviceTimestamp first = heardPast(device: d, beyond: d.timestamp().frame + f.sampleRate / 10, ms: 3000);
-            if (!first.known) { return "trial ${trial}, run ${run}: no frame past 0.1 s was heard within 3 s"; }
+            int64 after = nowNanos();
+            if (!first.known) { return "${when}: no frame past 0.1 s was heard within 3 s"; }
+            string why = placedBetween(t: first, before: before, after: after, when: when);
+            if (!why.isEmpty()) { return why; }
             DeviceTimestamp later = heardPast(device: d, beyond: first.frame + f.sampleRate / 2, ms: 3000);
-            if (!later.known) { return "trial ${trial}, run ${run}: the frames heard did not pass half a second"; }
-            int64 frames = later.frame - first.frame;
-            int64 nanos = later.nanos - first.nanos;
-            int64 due = frames * 1000000000 / f.sampleRate;
-            int64 off = nanos - due;
-            if (off < -1000000 || off > 1000000) {
-                return "trial ${trial}, run ${run}: ${frames} frames at ${f.sampleRate} Hz were heard ${nanos} ns apart, ${off} ns from ${due}";
-            }
+            after = nowNanos();
+            if (!later.known) { return "${when}: the frames heard did not pass half a second"; }
+            why = placedBetween(t: later, before: before, after: after, when: when);
+            if (!why.isEmpty()) { return why; }
+            int64 off = (later.nanos - first.nanos) - (later.frame - first.frame) * 1000000000 / f.sampleRate;
+            if (!measured || off < least) { least = off; }
+            if (!measured || off > most) { most = off; }
+            measured = true;
             Result<Unit, DeviceError> stopped = d.stop();
+            DeviceTimestamp last = d.timestamp();
+            int64 rendered = cells[0];
+            int64 lastFrames = cells[1];
+            if (last.frame + lastFrames != rendered) {
+                int64 lf = last.frame;
+                return "${when}: after the stop, the frame heard was ${lf} and its callback's ${lastFrames}, where the render was handed ${rendered}";
+            }
             sleep(d: Duration.fromMillis(ms: 200));
             run = run + 1;
         }
         d.close();
         trial = trial + 1;
     }
+    println(s: "miniaudio: the null device's frames over half a second were heard ${least} to ${most} ns off its rate (measured, not judged: decision 82)");
     return "";
 }
 
@@ -552,8 +601,8 @@ unsafe fn void miniaudioTests(ref Tally t) {
               why: callbackRunsOnlyWhileStarted());
     t.verdict(name: "miniaudio: the null device's clock is its callbacks' entry, and its underruns unknown",
               why: theNullDevicesClockIsItsEntry());
-    t.verdict(name: "miniaudio: the null device's frames are heard at its rate within 1 ms, across a stop and a start",
-              why: theNullDevicesFramesAreHeardAtItsRate());
+    t.verdict(name: "miniaudio: the null device's clock is fed every callback's frames, and places each frame heard between kama's clock reads around it, across a stop and a start",
+              why: theNullDevicesClockIsFedEveryCallback());
     t.verdict(name: "miniaudio: a context on the null device runs, its currentTime advancing across updates",
               why: aContextOnItRuns());
     t.verdict(name: "miniaudio: a running device dropped ends its callbacks and gives back all its memory",

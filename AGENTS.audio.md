@@ -28,7 +28,7 @@ It is the audio half of kyoten's rule that each engine module is built on a gene
 command protocol's timing (32 and 33), its slots (34 and 35), the program's memory (36), the offline render (37),
 where a node's samples live (38), the first source (39), `AudioParam`'s timeline (40 to 43), a buffer's samples
 (44 and 45), the buffer player's reader and the loop seam's test (46 and 47), how a buffer is written (48), the loop's
-edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53), its rate (54), how its snapshot crosses (55), how it holds its device (56), how its state is learned (57), its output timestamp's form (58), how a device's timestamp and underruns are learned (59), where a native device learns them (60), the gate's real output (61), AUD-30's two parts (62), what the web's page publishes (63), the gate's browser leg (64), how an unstamped callback is placed (65), a web close and the worklet's stack (66), `latencyHint`'s place (67), the worklet's stack's size (68), its stack in a pthreads build (69), which devices the unlock resumes (70), the page route's link (71), way back (72), buffers (73), instance (74), gate leg (75) and a copy refused (76), the output timestamp held to the render (77), AUD-40's Linux half now (78), the virtual outputs' rate bound (79), a close after the start (80), and posts only with a buffer in hand (81),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
+edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53), its rate (54), how its snapshot crosses (55), how it holds its device (56), how its state is learned (57), its output timestamp's form (58), how a device's timestamp and underruns are learned (59), where a native device learns them (60), the gate's real output (61), AUD-30's two parts (62), what the web's page publishes (63), the gate's browser leg (64), how an unstamped callback is placed (65), a web close and the worklet's stack (66), `latencyHint`'s place (67), the worklet's stack's size (68), its stack in a pthreads build (69), which devices the unlock resumes (70), the page route's link (71), way back (72), buffers (73), instance (74), gate leg (75) and a copy refused (76), the output timestamp held to the render (77), AUD-40's Linux half now (78), the virtual outputs' rate bound (79), a close after the start (80), posts only with a buffer in hand (81), and the null device's live case holding its wiring exactly (82),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
 This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
@@ -1283,6 +1283,15 @@ This repository's documents, each to one purpose:
          caught: the check removed, or moved past the reports or the rows (each losing the constant's end), `ready`
          always true, no hand-back, hand-backs ignored, no replacement (33 waiting), a pool of none, and of 64. The gate
          green here (2,091 lines `ok`).
+       - **The null device's 1 ms bound, measured, and decision 82** (this commit): a null device's only clock is its
+         thread, so under contention its rate measures the machine (4 of 40 spans past 1 ms at background priority
+         beside 14 busy loops), and decision 65's bug put back misses about as far (13 of 40, to 2.16 ms), while the
+         `clock` cases catch that bug six ways. The owner took exact wiring with no bound: the live case now holds that
+         every callback's frames reach the clock (the frame heard after a stop and its callback's are all the render
+         had) and that each frame heard is placed between kama's clock reads around its run, and prints its rate. Green
+         on its first run, then 5 mutations, 5 caught: frames off by one, kama's clock 100 ms ahead or behind (each also
+         by the entry case), a start not beginning a run, and decision 65's bug (the six `clock` cases). Under background
+         priority beside 14 busy loops every case passed, the rate printed at −1.52 to +0.77 ms.
        - **kyoten's pin moved to 0.9.1111** (kyoten `8ff620c`, the Windows box's, at the owner's word): this Mac's
          `.kama-pin` is rebuilt before any kyoten gate, and this package moves to it once its CI is green, its gate
          meanwhile on a kept 0.9.1103.
@@ -3674,6 +3683,34 @@ Those questions stay in kyoten's `audio.md`.
         flush or once 8 wait;
       - so a page that stops reading holds at most the pool's 32 posts, and its first read after a stall is as old as
         the stall, the fresh state coming at the read after.
+
+82. **Decided on 2026-12-11: the null device's live case holds its clock's wiring exactly, and judges no rate** (AUD-29,
+    `MiniaudioDevice`; decisions 61, 65 and 79, which it leaves as they are).
+    - **The problem.** "The null device's frames are heard at its rate within 1 ms" failed on loaded machines: CI's
+      macOS and Windows runners (−2.2 and −1.0 ms) and the Mac once at a load of about 100 (−1.04 ms).
+    - **Measured** on the Mac, 20 trials of two half-second spans: idle, every span within ±0.6 ms; beside 14 busy
+      loops, ±0.4 ms, the device's thread outranking them; with the test at background priority beside them, as a
+      hosted runner's vCPU is taken away whatever the thread's priority, 4 of 40 spans past 1 ms, to 1.56 ms, in both
+      spans and of both signs. A null device has no clock but its own thread's timer, so a starved thread plays its
+      frames late: its rate measures the machine. With decision 65's bug put back (each callback placed by its own
+      phase), idle, 13 of 40 spans past 1 ms, at most 2.16 ms. The two overlap, so no bound on this case tells the bug
+      from a loaded runner; and the six `clock` cases on crafted entries, which keep their 1 ms, fail on the bug every
+      time, one with frames 8.9 ms apart.
+    - **The owner** asked "what do others do? what is the production no hack answer? is this only tests?", and was told:
+      only the test changes, the library's timestamps the same in every option; timing precision is asserted against an
+      injected clock (Chromium's media code takes its tick clock as a parameter, and its tests a fake one; kyoten's own
+      rule hands code its time), and a live device on a shared machine only what such a machine guarantees, real
+      hardware's timing checked on real machines. They took "Exact wiring, no bound (Rec.)" over a 5 ms bound, a tolerance
+      chosen to pass, over leaving 1 ms out on CI by name, and over keeping it everywhere. At decision 65 they had said
+      that bug was to be fixed "never by loosening its bound": its bound stays, in the `clock` cases.
+    - **The rule:**
+      - the placement's precision, 1 ms, is the `clock` cases', on crafted entries;
+      - the live null-device case asserts what holds under any load: every callback noted with the frames its render
+        is handed, so after each stop the frame heard and its callback's frames are all the render had; and each frame
+        heard, its latency taken off, placed between kama's clock read before its run's start and the read after it,
+        since the earliest phase it is placed by is an entry of the run's own and never later than its own callback's;
+      - its rate over half a second is printed, measured and not judged;
+      - hardware's rate stays held to 1 ms by the real-output leg on a machine's own device (decision 79).
 
 ## Where the truth is
 

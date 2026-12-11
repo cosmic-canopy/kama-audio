@@ -1528,9 +1528,14 @@ hand. Built before the context, which is its first user, so the context's own lo
     flushed;
   - the null device's timestamp is unknown until a callback runs. Then a callback entered between the start and the
     read, heard its latency after, frames advancing in time, with one latency throughout; its underruns are unknown;
-  - the null device's frames, which miniaudio's read/write loop calls back in bursts, are heard at its rate to 1 ms over
-    half a second, on three fresh devices, each through a stop of 200 ms and a start (under the rule before decision 65,
-    red in 2 of 3 runs, 1.1 and 1.8 ms off);
+  - the null device's clock is fed every callback (decision 82), on three fresh devices, each through a stop of 200 ms
+    and a start: after each stop, the frame heard and its callback's frames are exactly all the render was handed, and
+    each frame heard, its latency taken off, is placed between kama's clock read before its run's start and the read
+    after it, which the earliest-phase placement holds whatever the machine's load. The frames' rate over half a second
+    is printed, measured and not judged: a null device has no clock but its own thread, so a starved thread plays its
+    frames late, and the placement's 1 ms precision is held by the `clock` cases on crafted entries, which the rule
+    before decision 65 turns red six ways. Proved by mutation: frames fed off by one, an entry 100 ms ahead of kama's
+    clock or behind it, and a start not beginning a new run;
   - a real-time `AudioContext` on it runs at 48 kHz, `Running`, its `currentTime` advancing across updates, with an
     output latency;
   - a running device dropped, with no stop and no close, holds four blocks while it runs, gives them all back, and runs
@@ -2900,8 +2905,8 @@ about 90 s each, on 0.9.1068), and the other one equivalent:
   - each callback placed by its own phase;
   - the latency taken from the entry;
   - the grid's whole seconds dropped;
-  - the start not restarting the clock, or restarting it only while running: the null device's rate across a stop is
-    200 ms off.
+  - the start not restarting the clock, or restarting it only while running: the null device's rate across a stop was
+    200 ms off; since decision 82, its frame is placed before its run's start.
 - **Caught once the cases were sharpened:** the grid truncated, not rounded to the nearest. Every grid place the cases
   used was a whole nanosecond, so a `clock` case now places frame 1 at 44.1 kHz at 22,676 ns (22,675.7), red against the
   truncation.

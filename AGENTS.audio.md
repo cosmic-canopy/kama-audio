@@ -28,7 +28,7 @@ It is the audio half of kyoten's rule that each engine module is built on a gene
 command protocol's timing (32 and 33), its slots (34 and 35), the program's memory (36), the offline render (37),
 where a node's samples live (38), the first source (39), `AudioParam`'s timeline (40 to 43), a buffer's samples
 (44 and 45), the buffer player's reader and the loop seam's test (46 and 47), how a buffer is written (48), the loop's
-edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53), its rate (54), how its snapshot crosses (55), how it holds its device (56), how its state is learned (57), its output timestamp's form (58), how a device's timestamp and underruns are learned (59), where a native device learns them (60), the gate's real output (61), AUD-30's two parts (62), what the web's page publishes (63), the gate's browser leg (64), how an unstamped callback is placed (65), a web close and the worklet's stack (66), `latencyHint`'s place (67), the worklet's stack's size (68), its stack in a pthreads build (69), which devices the unlock resumes (70), the page route's link (71), way back (72), buffers (73), instance (74), gate leg (75) and a copy refused (76), the output timestamp held to the render (77), AUD-40's Linux half now (78), the virtual outputs' rate bound (79), and a close after the start (80),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
+edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53), its rate (54), how its snapshot crosses (55), how it holds its device (56), how its state is learned (57), its output timestamp's form (58), how a device's timestamp and underruns are learned (59), where a native device learns them (60), the gate's real output (61), AUD-30's two parts (62), what the web's page publishes (63), the gate's browser leg (64), how an unstamped callback is placed (65), a web close and the worklet's stack (66), `latencyHint`'s place (67), the worklet's stack's size (68), its stack in a pthreads build (69), which devices the unlock resumes (70), the page route's link (71), way back (72), buffers (73), instance (74), gate leg (75) and a copy refused (76), the output timestamp held to the render (77), AUD-40's Linux half now (78), the virtual outputs' rate bound (79), a close after the start (80), and posts only with a buffer in hand (81),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
 This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
@@ -1255,10 +1255,24 @@ This repository's documents, each to one purpose:
          Chrome's worklet never answered a context closed meanwhile. Red deterministically first (both closes made at
          the start's step 1), then 0 hangs in 16 runs beside a compile storm (loads 41 to 62); 5 mutations caught, one
          after the case's record of the close was made to keep the first close made.
-       - **Left on macOS's runner:** the page route's posts' buffers case, red in both modes on `dc5c0c0`'s run (the far
-         side made 42 and 70 buffers for about 380 posts, idle). The far side's spare pool keeps at most 32 buffers
-         handed back, and the page hands them back only as the program reads its posts, once a frame; on a runner whose
-         frames come slowly the pool runs dry and the audio thread allocates. Not reproduced here under load.
+       - **CI on `df5b139`: Linux and Windows green, and macOS's stack-sizing case passed.** macOS's page route, release
+         in Chrome for Testing, failed two cases: the posts' buffers (54 made for 380 posts, idle), and a new one,
+         `currentTime` at 0.08 s after 8 s, while the browser's own output timestamp read a performance time of about
+         now: the browser's context was rendering and heard, the far side's clock as the page saw it stopped about 30
+         quanta in. The run's log holds the program's lines alone, so the browser's console is not on CI.
+       - **A far side whose processor throws loses the device** (this commit): the page never listened for the node's
+         `processorerror`, so a processor that threw, a trap in the far side's instance among the ways, left the device
+         `Running` and silent for good, which fits the 0.08 s case. Now it reports the far side lost, and the device
+         reads `Closed`. 1 case, a crafted instance whose render throws: red first ("after 8000 ms it read Running"),
+         then green; the handler removed is that red, and reporting kind 3 in place of 4 was caught. Both cases' words
+         now name the longest the page went between two reads of its posts and the most posts waiting at one, so
+         CI's next red says which it was. The gate green here (2,083 lines `ok`).
+       - **The posts' buffers, measured, and decision 81:** the far side posts every quantum and keeps at most 32
+         buffers handed back, and the page reads its posts only when the program updates; with the page's reads stalled
+         here, 100 ms made none past the pool, 250 ms 98 (106 posts waiting), 1 s 380 (388), 5 s 1,872 (1,882):
+         linear, about 375 buffers a second made on the audio thread and as many posts waiting, without bound, as a
+         hidden tab's paused `requestAnimationFrame` would leave them. CI's 54 is one stall of about 200 ms. The owner
+         took "Post only with a buffer (Rec.)" (decision 81), which is being built.
        - **kyoten's pin moved to 0.9.1111** (kyoten `8ff620c`, the Windows box's, at the owner's word): this Mac's
          `.kama-pin` is rebuilt before any kyoten gate, and this package moves to it once its CI is green, its gate
          meanwhile on a kept 0.9.1103.
@@ -3624,6 +3638,32 @@ Those questions stay in kyoten's `audio.md`.
       page's `AudioContext.close()` is made at once if the start has ended, and otherwise by the start's last step, the
       two sides settling it with one atomic word, so whichever comes second makes the close. Its resolution then gives
       the block back, as before.
+
+81. **Decided on 2026-12-11: on the page route, the far side posts only with a buffer in hand, from a fixed pool, and the
+    page hands back every buffer it read once a read** (AUD-29 step 2.4, AUD-3; decisions 9, 55 and 72, which it
+    revises).
+    - **Measured** on the Mac, the page's reads stalled as a long frame or a hidden tab stalls them, the event loop
+      free: 100 ms made no buffer past the pool, 250 ms made 98 for 380 posts (106 waiting at the next read), 1 s 380
+      (388), 5 s 1,872 (1,882). The far side posts every quantum, about 375 a second, and keeps at most 32 buffers
+      handed back; the page hands them back only as the program reads, so a stall past about 32 quanta makes the audio
+      thread allocate, and the posts waiting grow with the stall, without bound: about 375 KB a second while a tab is
+      hidden and its audio plays. CI's macOS runner, made 54 for 380 (`df5b139`), had one stall of about 200 ms.
+    - **The owner** took "Post only with a buffer (Rec.)" over handing each buffer back on arrival, which keeps the
+      audio thread from allocating while the page's event loop runs but still piles the copied posts up while the
+      program does not read, unless the page merged them in JS, a second reader of the post's format; and over keeping
+      every buffer handed back, a stopgap that allocates again at a longer stall and bounds nothing.
+    - **The rule:**
+      - the far side holds a fixed pool, 32 buffers made with it, never in a quantum; a post that outgrows its buffer
+        replaces it with a larger one, a power of two up to the largest post (`postBytes`), which is the only buffer the
+        audio thread makes after that;
+      - before each post it asks its port whether a buffer is in hand. A quantum with none posts nothing, and loses
+        nothing: its reports wait in the far side's own event ring, which a slot's freeing bounds as on the shared route
+        (decision 9), and its rows stay changed against the last post, so the next post carries both, as the shared
+        route's ring and triple buffer do (decision 55);
+      - the page hands back every buffer it read in one message at the end of each read, rather than with its next
+        flush or once 8 wait;
+      - so a page that stops reading holds at most the pool's 32 posts, and its first read after a stall is as old as
+        the stall, the fresh state coming at the read after.
 
 ## Where the truth is
 

@@ -405,7 +405,9 @@ type resource WebAudioDevice implements AudioDevice {
     private unsafe const fn int64 pageContexts() { return cast<int64>(kama_audio_web_contexts()); }
 
     // The page route's messages, every device's on the page alike: 0 the posts the page has had from the far sides, 1
-    // the buffers the far sides made for their posts, the rest being ones the page handed back (decision 72).
+    // the buffers the far sides made for their posts, the rest being ones the page handed back (decision 72); and of
+    // the device begun last, 2 the longest the page went between two reads of its posts, in milliseconds, and 3 the
+    // most posts waiting at a read.
     private unsafe const fn int64 pageCounts(int32 which) { return kama_audio_web_page_count(which: which); }
 
     // The stack left below the worklet's first callback, in bytes, or -1 before it (decision 68).

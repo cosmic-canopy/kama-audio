@@ -14,7 +14,7 @@
 //   Closure never sees.
 //
 // The page's own record of a device's route, which nothing outside the program reads, and Closure may rename:
-// closure-own: outbox posts farMade
+// closure-own: outbox posts farMade readAt
 
 addToLibrary({
   // The far side's port in the worklet's instance (decisions 73 and 74), linked only into a build for the package's
@@ -53,8 +53,9 @@ addToLibrary({
   kama_audio_webjs_supported: () => (typeof AudioWorkletNode != 'undefined' ? 2 : 0),
 
   // What the page has had from the far sides, every device's alike, for the tests: 0 its posts, 1 the buffers the far
-  // sides made for them, the rest being ones the page handed back (decision 72).
-  $kamaAudioPageCounts: [0, 0],
+  // sides made for them, the rest being ones the page handed back (decision 72); and of the device begun last, 2 the
+  // longest the page went between two reads of its posts, in milliseconds, and 3 the most posts waiting at a read.
+  $kamaAudioPageCounts: [0, 0, 0, 0],
   kama_audio_webjs_page_count__deps: ['$kamaAudioPageCounts'],
   kama_audio_webjs_page_count: (which) => kamaAudioPageCounts[which] || 0,
 
@@ -63,15 +64,19 @@ addToLibrary({
   // channels to the destination. It calls `event(block, kind, value)` on this thread: 1 once the start has ended, `value`
   // the node's handle, which the seam lets go with the context, a close having come meanwhile or not; 2 when it failed,
   // the module not loaded, which a page that is not JS is not either, or the node not made; 3 with the far side's first
-  // rendered frame, the worklet's currentFrame then; 4 when the far side's open was lost. What the page posts before the node is up waits for it, in order, and the processor holds what arrives before
-  // its instance is ready (RESEARCH.md § 18.4), so the open is never lost to a race.
+  // rendered frame, the worklet's currentFrame then; 4 when the far side was lost: its open, or its processor threw,
+  // which the browser reports as the node's processorerror and after which the node renders only silence. What the page
+  // posts before the node is up waits for it, in order, and the processor holds what arrives before its instance is
+  // ready (RESEARCH.md § 18.4), so the open is never lost to a race.
   kama_audio_webjs_page_begin__deps: ['$kamaAudioTable', '$kamaAudioRegister', '$kamaAudioProcessor', '$kamaAudioPageCounts',
                                       '$UTF8ToString'],
   kama_audio_webjs_page_begin: (context, module, channels, event, block) => {
     var c = kamaAudioTable()[context];
     var tell = (kind, value) => { {{{ makeDynCall('vpid', 'event') }}}(block, kind, value); };
-    var page = {node: null, outbox: [], posts: [], back: [], farMade: 0};
+    var page = {node: null, outbox: [], posts: [], back: [], farMade: 0, readAt: -1};
     c['kamaAudioPage'] = page;
+    kamaAudioPageCounts[2] = 0;
+    kamaAudioPageCounts[3] = 0;
     var url = UTF8ToString(module);
     (async () => {
       var answer = await fetch(url);
@@ -96,6 +101,7 @@ addToLibrary({
         if (d['first'] !== undefined) tell(3, d['first']);
         if (d['lost']) tell(4, 0);
       };
+      node['onprocessorerror'] = () => tell(4, 0);
       node['connect'](c['destination']);
       page.node = node;
       page.outbox.forEach((o) => node['port']['postMessage'](o[0], o[1]));
@@ -138,7 +144,12 @@ addToLibrary({
   kama_audio_webjs_page_receive: (context, into, capacity) => {
     var c = kamaAudioTable()[context];
     var page = c && c['kamaAudioPage'];
-    if (!page || !page.posts.length) return 0;
+    if (!page) return 0;
+    var now = performance['now']();
+    if (page.readAt >= 0) kamaAudioPageCounts[2] = Math.max(kamaAudioPageCounts[2], now - page.readAt);
+    page.readAt = now;
+    kamaAudioPageCounts[3] = Math.max(kamaAudioPageCounts[3], page.posts.length);
+    if (!page.posts.length) return 0;
     var d = page.posts.shift();
     var n = Math.min(d['n'], capacity);
     HEAPU8.set(new Uint8Array(d['p'], 0, n), into);

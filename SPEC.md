@@ -2264,6 +2264,9 @@ route by message describes. `kama run` serves such a build unisolated, as a page
   it made. Each quantum is filled into the far side's block and copied to the output once the far side renders; its
   first such quantum posts its `currentFrame`, which places the timestamp's frames as the worklet's first callback does
   on the shared route (decision 58). A host of 0, or an open lost, is posted back, and the device reads `Closed`.
+  **A processor that throws** (a trap in the far side's instance, say) is reported by its node's `processorerror`,
+  after which the browser renders the node as silence: the page reports the far side lost, and the device reads
+  `Closed`, rather than running silent for good.
 - **A worklet build made other than for the package's target has no far side:** the processor says so in the browser's
   console, naming the target, and posts the open lost, so the device reads `Closed` rather than waiting on a far side
   that cannot come.
@@ -2305,9 +2308,9 @@ target, `AUDIO_WORKLET_INSTANCE`, which the program adopts by name:
 
 ### Tested
 
-`tests/src/webpage_tests.kama`, the `web page` cases, 12 of them, in the gate's browser leg (decision 75):
+`tests/src/webpage_tests.kama`, the `web page` cases, 13 of them, in the gate's browser leg (decision 75):
 `kama run tests/kama.json --target WEB_PAGE --headless -- web-page <kind>`, in each browser `tools/browsers.mjs` names,
-debug and release, its instance built first for the mode and packed from `tests/instance/`, the run held to the 12
+debug and release, its instance built first for the mode and packed from `tests/instance/`, the run held to the 13
 names the file has. The tests' own JS (`tests/js/page.js`) makes the Blob URLs and reads the far side's output through
 an `AnalyserNode` on its node. The first 8 were seen red against a stub whose page route answered `NotSupported`; the
 others, and the sharpened ones, were proved by mutation (§ Proved by mutation). Each case shows:
@@ -2315,6 +2318,8 @@ others, and the sharpened ones, were proved by mutation (§ Proved by mutation).
   `NotSupported` there;
 - a module the page cannot load, an instance that makes no far side, and one not built for the package's target,
   which has none, leave the device `Closed`;
+- a far side whose processor throws, a crafted instance's render throwing at its first quantum, loses the device, which
+  reads `Closed`;
 - an `AudioContext` over it renders on the far side, its `currentTime` moving and its output timestamp mapped;
 - a buffer crosses in its flush and its source plays to its end;
 - a buffer of 4 MiB, four times the copy budget, lands whole and plays its last chunk's samples, each chunk's value its
@@ -2322,7 +2327,8 @@ others, and the sharpened ones, were proved by mutation (§ Proved by mutation).
 - two buffers installed in one flush, a mono one and a stereo one whose channels differ, each cross with their own
   samples, and the far side plays their sum on each channel, exact in a float;
 - the page hands the posts' buffers back, idle and flushing every update, so the far side makes at most one for
-  every ten of some 375 posts a second;
+  every ten of some 375 posts a second. A failure names the longest the page went between two reads of its posts and
+  the most posts waiting at one, as the rendering case's does;
 - a buffer of 80 MB, where the instance may grow to 64 MB, is refused and counted, and a source made after it plays;
 - a far side of 100,000 nodes, about 100 MB of blocks there, loses the device, and its context reads `Closed`;
 - a close stops the far side, and the page lets its context and node go.

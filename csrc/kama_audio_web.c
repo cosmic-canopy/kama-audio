@@ -255,7 +255,8 @@ void kama_audio_web_start(int32_t context, void *block, int64_t bytes, int32_t c
 }
 
 /* The page route's start's events, on the page's thread (kama_audio_webjs_page_begin): 1 the start ended, `value` the
-   node's handle or 0; 2 it failed; 3 the far side's first rendered frame; 4 the far side's open was lost. */
+   node's handle or 0; 2 it failed; 3 the far side's first rendered frame; 4 the far side was lost, its open or its
+   processor having thrown. */
 static void page_event(void *block, int32_t kind, double value) {
     control *c = (control *)block;
     if (kind == 1) {

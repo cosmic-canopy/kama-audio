@@ -1563,7 +1563,11 @@ hand. Built before the context, which is its first user, so the context's own lo
     - three callbacks stalled for 6 ms each are underruns the OS counts, at least one event, and 1 to 3,000 frames;
     - stopped, what it played, less what it missed, is every frame its callbacks were asked for;
     - a period of 1 frame is answered as the one CoreAudio gave, more than 1;
-  - elsewhere, its underruns are unknown.
+  - elsewhere, its underruns are unknown;
+  - whatever the case says, its device is closed before the case's own memory goes, which its callback writes: a case
+    that returned early used to leave the device running, writing into a frame that had gone, which a debug build's
+    stack check aborted on CI's macOS runner (`Abort trap: 6`). Shown with the latency check forced to fail: the device
+    was `Running` after the case, and is `Closed`.
 
   The leg says how many outputs it lists and whether it ran. The gate fails it if it skipped where it listed an output,
   or, on macOS, where `system_profiler` reports a default output device; a machine with none skips it and says so.
@@ -2329,7 +2333,8 @@ target, `AUDIO_WORKLET_INSTANCE`, which the program adopts by name:
 `kama run tests/kama.json --target WEB_PAGE --headless -- web-page <kind>`, in each browser `tools/browsers.mjs` names,
 debug and release, its instance built first for the mode and packed from `tests/instance/`, the run held to the 14
 names the file has. The tests' own JS (`tests/js/page.js`) makes the Blob URLs and reads the far side's output through
-an `AnalyserNode` on its node. The first 8 were seen red against a stub whose page route answered `NotSupported`; the
+an `AnalyserNode` on its node, its window the largest, 32,768 frames (0.68 s), read for its newest frame or scanned for
+values any frame of it holds. The first 8 were seen red against a stub whose page route answered `NotSupported`; the
 others, and the sharpened ones, were proved by mutation (§ Proved by mutation). Each case shows:
 - the build runs unisolated, its device opens on the page route with a page port, and a device with no module is
   `NotSupported` there;
@@ -2340,7 +2345,10 @@ others, and the sharpened ones, were proved by mutation (§ Proved by mutation).
 - an `AudioContext` over it renders on the far side, its `currentTime` moving and its output timestamp mapped;
 - a buffer crosses in its flush and its source plays to its end;
 - a buffer of 4 MiB, four times the copy budget, lands whole and plays its last chunk's samples, each chunk's value its
-  own and about -108 dBFS, and a source in the flush behind it plays to its end;
+  own and about -108 dBFS, and a source in the flush behind it plays to its end. The ear is put on the far side's node
+  before anything plays, and the case reads half a second apart, as a slow page does, so it hears the last chunk's
+  0.1 s only by scanning the analyser's window: an ear of one frame a read, and one put on once the sources were made,
+  missed it in every run (as CI's macOS runner did once), and a window of 128 frames misses it too;
 - two buffers installed in one flush, a mono one and a stereo one whose channels differ, each cross with their own
   samples, and the far side plays their sum on each channel, exact in a float;
 - the page hands the posts' buffers back at each read, idle and flushing every update, so the far side makes none

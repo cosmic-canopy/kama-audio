@@ -26,9 +26,11 @@ addToLibrary({
   // 1 when the page is cross-origin isolated, so shares its memory, 0 when it is not.
   audiotests_isolated: () => (globalThis['crossOriginIsolated'] ? 1 : 0),
 
-  // The page route's output, read for a case: an AnalyserNode on the newest worklet node the package registered, which
-  // `audiotests_tapped` reads, the last of its 128 frames, both channels mixed as the analyser mixes them. 1 once tapped,
-  // 0 while there is no node to tap.
+  // The page route's output, read for a case: an AnalyserNode on the newest worklet node the package registered, both
+  // channels mixed as the analyser mixes them, keeping its largest window, 32,768 frames (0.68 s at 48 kHz), so a read
+  // sees what played since the last one on a page whose frames come up to half a second apart. `audiotests_tapped`
+  // reads its newest frame, and `audiotests_scan` which of four values any frame of it holds. 1 once tapped, 0 while
+  // there is no node to tap.
   $audiotestsTap: [null],
   audiotests_tap__deps: ['$kamaAudioTable', '$audiotestsTap'],
   audiotests_tap: () => {
@@ -39,7 +41,7 @@ addToLibrary({
       if (table[k] instanceof AudioWorkletNode && +k > at) { newest = table[k]; at = +k; }
     }
     if (!newest) return 0;
-    var a = new AnalyserNode(newest['context'], {'fftSize': 128});
+    var a = new AnalyserNode(newest['context'], {'fftSize': 32768});
     newest['connect'](a);
     audiotestsTap[0] = a;
     return 1;
@@ -48,8 +50,21 @@ addToLibrary({
   audiotests_tapped: () => {
     var a = audiotestsTap[0];
     if (!a) return NaN;
-    var d = new Float32Array(128);
+    var d = new Float32Array(a['fftSize']);
     a['getFloatTimeDomainData'](d);
-    return d[127];
+    return d[d.length - 1];
+  },
+  audiotests_scan__deps: ['$audiotestsTap'],
+  audiotests_scan: (v0, v1, v2, v3) => {
+    var a = audiotestsTap[0];
+    if (!a) return 0;
+    var d = new Float32Array(a['fftSize']);
+    a['getFloatTimeDomainData'](d);
+    var held = 0;
+    for (var i = 0; i < d.length; i++) {
+      var x = d[i];
+      if (x == v0) held |= 1; else if (x == v1) held |= 2; else if (x == v2) held |= 4; else if (x == v3) held |= 8;
+    }
+    return held;
   },
 });

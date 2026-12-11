@@ -6,6 +6,8 @@
 int32_t audiotests_url(int32_t kind, const char *text, uint8_t *out, int32_t capacity);
 /* 1 when the page is cross-origin isolated, 0 when it is not. */
 int32_t audiotests_isolated(void);
-/* An analyser on the newest worklet node: 1 once tapped, 0 while there is none; and its last frame, NaN before. */
+/* An analyser on the newest worklet node, its window 32,768 frames: 1 once tapped, 0 while there is none; its newest
+   frame, NaN before; and which of four values any frame of its window holds, a bit each, v0 the lowest. */
 int32_t audiotests_tap(void);
 double audiotests_tapped(void);
+int32_t audiotests_scan(double v0, double v1, double v2, double v3);

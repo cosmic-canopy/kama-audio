@@ -31,6 +31,7 @@ extern fn int32 audiotests_url(int32 kind, UnsafeConstPtr<cchar> text, UnsafePtr
 extern fn int32 audiotests_isolated();
 extern fn int32 audiotests_tap();
 extern fn float64 audiotests_tapped();
+extern fn int32 audiotests_scan(float64 v0, float64 v1, float64 v2, float64 v3);
 
 // The package's seam into the page route's messages (`friend` in `src/webaudio.kama`): 0 the posts the page has had
 // from every far side, 1 the buffers every far side made for its posts; and of the device begun last, 2 the longest the
@@ -154,6 +155,7 @@ type resource WebPageCases implements App {
     bool tapped = false;      // the analyser of the cases that listen is on the far side's node
     bool heardLast = false;   // it read the sample due: the paced case's last chunk's, or the two sources' sum
     float64 heardOther = 0.0; // a sample it read of another chunk, or another sum, 0 for none
+    int64 lastRead = 0;       // the paced case's last read, which it spaces half a second apart
 
     public unsafe ctor make(string browser, string module) {
         this.tally = Tally.make();
@@ -257,18 +259,16 @@ type resource WebPageCases implements App {
         return "the page went at most ${gap} ms between reads, and found at most ${most} posts waiting at one";
     }
 
-    // The paced case's ear: once the far side's node is up, an analyser on it, read each tick for a chunk's sample.
+    // The paced case's ear: an analyser on the far side's node, put on before anything plays, its window of 0.68 s
+    // scanned at each read for each chunk's value, so it hears a chunk that played between two reads half a second apart.
     unsafe fn void listen() {
-        if (!this.tapped) {
-            this.tapped = audiotests_tap() != 0;
-            return;
-        }
-        float64 v = audiotests_tapped();
-        if (v == cast<float64>(chunkValue(chunk: 3))) { this.heardLast = true; }
-        if (v == cast<float64>(chunkValue(chunk: 0)) || v == cast<float64>(chunkValue(chunk: 1))
-            || v == cast<float64>(chunkValue(chunk: 2))) {
-            this.heardOther = v;
-        }
+        if (!this.tapped) { return; }
+        int32 heard = audiotests_scan(v0: cast<float64>(chunkValue(chunk: 0)), v1: cast<float64>(chunkValue(chunk: 1)),
+                                     v2: cast<float64>(chunkValue(chunk: 2)), v3: cast<float64>(chunkValue(chunk: 3)));
+        if ((heard & 8) != 0) { this.heardLast = true; }
+        if ((heard & 1) != 0) { this.heardOther = cast<float64>(chunkValue(chunk: 0)); }
+        if ((heard & 2) != 0) { this.heardOther = cast<float64>(chunkValue(chunk: 1)); }
+        if ((heard & 4) != 0) { this.heardOther = cast<float64>(chunkValue(chunk: 2)); }
     }
 
     unsafe fn void update() { match (this.context) { case Some(value: c): { c.update(); } case None: { } }; }
@@ -493,11 +493,6 @@ type resource WebPageCases implements App {
         string name = "web page: a buffer of 4 MB, four times the copy budget, lands whole and plays its last chunk's samples to its end, a later flush behind it";
         if (this.stage == 0) {
             this.fault = this.contextUp();
-            // 1,048,576 frames: 4 MiB of samples, which cross at 1 MiB a quantum, each chunk its own value; played from
-            // 0.1 s before their end, so the last chunk's.
-            if (this.fault.isEmpty()) {
-                this.fault = this.sourceOf(frames: 4 * CHUNK, offset: cast<float64>(4 * CHUNK) / 48000.0 - 0.1, slot: 0, chunked: true, level: 0.0, right: 0.0);
-            }
             this.tapped = false;
             this.heardLast = false;
             this.heardOther = 0.0;
@@ -505,14 +500,29 @@ type resource WebPageCases implements App {
             return;
         }
         if (this.stage == 1) {
-            // A source of 0.05 s in the next flush, which lands only behind the large one.
+            // The ear first, on the far side's node once it is up, so it is on before anything plays.
             this.update();
-            this.listen();
+            if (!this.tapped) { this.tapped = audiotests_tap() != 0; }
+            if (!this.tapped && this.fault.isEmpty() && !this.late()) { return; }
+            if (this.fault.isEmpty() && !this.tapped) { this.fault = "after ${PAGE_LIMIT} ms there was no far side's node to listen to"; }
+            // 1,048,576 frames: 4 MiB of samples, which cross at 1 MiB a quantum, each chunk its own value; played from
+            // 0.1 s before their end, so the last chunk's. Then a source of 0.05 s in the next flush, at once, which
+            // lands only behind the large one.
+            if (this.fault.isEmpty()) {
+                this.fault = this.sourceOf(frames: 4 * CHUNK, offset: cast<float64>(4 * CHUNK) / 48000.0 - 0.1, slot: 0, chunked: true, level: 0.0, right: 0.0);
+            }
+            this.update();
             if (this.fault.isEmpty()) { this.fault = this.silentSource(frames: RATE / 20, offset: 0.0, slot: 1); }
+            this.update();
+            this.lastRead = pageNow();
             this.stage = 2;
             return;
         }
         if (this.stage == 2) {
+            // Its reads half a second apart, as a slow page's frames come, so the ear must not need a read while the
+            // last chunk's 0.1 s plays.
+            if (pageNow() - this.lastRead < 500 * PAGE_MS && !this.late()) { return; }
+            this.lastRead = pageNow();
             this.update();
             this.listen();
             bool first = this.ended(slot: 0);

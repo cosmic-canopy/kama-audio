@@ -640,13 +640,22 @@ unsafe fn int64 medianLatency(ref MiniaudioDevice d) {
 
 // `virtualOutput`: a hosted runner's output, whose clock is no crystal's (decision 79), so the 1 ms bound on its rate is
 // left out there, the rate measured printed with the rest.
+// The leg's case, its cells, which its device's callback writes, outliving the device's run: whatever the run says,
+// the device is closed, so its callbacks have ended, before the cells go. A run that returned early used to leave it
+// running, writing into a frame that had gone, which a debug build's stack check aborted on CI's macOS runner.
 unsafe fn string realOutputRuns(ref MiniaudioDevice d, bool virtualOutput) {
     InlineArray<int64>#(8) cells = [0; (8)];
     cells[5] = 1;
     cells[7] = 1;
+    string why = realOutputRunsOn(d: d, cells: addr(of: cells[0]), virtualOutput: virtualOutput);
+    d.close();
+    return why;
+}
+
+unsafe fn string realOutputRunsOn(ref MiniaudioDevice d, UnsafePtr<int64> cells, bool virtualOutput) {
     bool counts = countsHere();
     Result<DeviceFormat, DeviceError> opened = openRecording(device: d, request: DeviceRequest.make(channels: 2),
-                                                             cells: addr(of: cells[0]));
+                                                             cells: cells);
     DeviceFormat f = match (opened) {
         case Ok(value: x): x;
         case Err(error: e): { string n = errorNamed(e: e); return "the default output's open answered ${n}"; }
@@ -737,7 +746,7 @@ unsafe fn string realOutputRuns(ref MiniaudioDevice d, bool virtualOutput) {
     MiniaudioDevice small = match (give made) { case Some(value: x): give x; case None: { return "a second device was refused"; } };
     DeviceRequest one = DeviceRequest.make(channels: 2);
     one.period = 1;
-    Result<DeviceFormat, DeviceError> tiny = openRecording(device: small, request: one, cells: addr(of: cells[0]));
+    Result<DeviceFormat, DeviceError> tiny = openRecording(device: small, request: one, cells: cells);
     DeviceFormat g = match (tiny) {
         case Ok(value: x): x;
         case Err(error: e): { string n = errorNamed(e: e); return "a period of 1 answered ${n}"; }

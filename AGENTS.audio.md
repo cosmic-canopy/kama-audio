@@ -1273,7 +1273,7 @@ This repository's documents, each to one purpose:
          linear, about 375 buffers a second made on the audio thread and as many posts waiting, without bound, as a
          hidden tab's paused `requestAnimationFrame` would leave them. CI's 54 is one stall of about 200 ms. The owner
          took "Post only with a buffer (Rec.)" (decision 81).
-       - **Decision 81 built** (this commit): `FarPort` asks `ready` before each post, the far side skipping a quantum's
+       - **Decision 81 built** (`3bd51dd`): `FarPort` asks `ready` before each post, the far side skipping a quantum's
          post with none in hand and the next carrying its reports and rows; the processor makes its 32 buffers with
          itself and replaces one a post outgrows; the page hands back what a read read at its end, the flush carrying
          none. `ManualDevice`'s page route models the pool (`farBuffers`, `farPosts`, `farUnbuffered`), so every by-message
@@ -1283,7 +1283,7 @@ This repository's documents, each to one purpose:
          caught: the check removed, or moved past the reports or the rows (each losing the constant's end), `ready`
          always true, no hand-back, hand-backs ignored, no replacement (33 waiting), a pool of none, and of 64. The gate
          green here (2,091 lines `ok`).
-       - **The null device's 1 ms bound, measured, and decision 82** (this commit): a null device's only clock is its
+       - **The null device's 1 ms bound, measured, and decision 82** (`1d7e5ea`): a null device's only clock is its
          thread, so under contention its rate measures the machine (4 of 40 spans past 1 ms at background priority
          beside 14 busy loops), and decision 65's bug put back misses about as far (13 of 40, to 2.16 ms), while the
          `clock` cases catch that bug six ways. The owner took exact wiring with no bound: the live case now holds that
@@ -1292,6 +1292,22 @@ This repository's documents, each to one purpose:
          on its first run, then 5 mutations, 5 caught: frames off by one, kama's clock 100 ms ahead or behind (each also
          by the entry case), a start not beginning a run, and decision 65's bug (the six `clock` cases). Under background
          priority beside 14 busy loops every case passed, the rate printed at −1.52 to +0.77 ms.
+       - **CI on `98aea09` and `3bd51dd`:** Linux and Windows green on both. macOS on `98aea09` failed the buffers case
+         as decision 81 found it, its words now saying why ("the page went at most 144 ms between reads, and found at
+         most 55 posts waiting"); the 0.08 s case did not come again. macOS on `3bd51dd` failed three: the null device
+         (decision 82's), the real-output leg, and the page route's 4 MiB case.
+       - **The real-output leg closes its device before its case's memory goes** (this commit): its median latency
+         missed on the runner (3.90 ms against the open's 4.75 ms, both builds), and the debug build then died, `Abort
+         trap: 6`. The case had returned early with its device running, whose callback writes into the case's own
+         cells, a frame that had gone. Shown with the latency check forced to fail: the device `Running` after the case,
+         where it is now `Closed`; the abort itself did not come here, the stack laid out otherwise. The latency miss is
+         a runner's virtual device under load, seen once in four runs, and left as it is unless it comes again.
+       - **The 4 MiB case's ear hears a chunk between two reads** (this commit): both sources ended, and only the ear
+         missed the last chunk's 0.1 s: it read one frame a tick, and CI's page goes up to 144 ms between ticks. The case
+         now reads half a second apart, as a slow page does, which turned it red three runs in three with CI's words;
+         its ear is put on the far side's node before anything plays and scans the analyser's whole window, 32,768
+         frames, green three in three. A window of 128 missed in two of two, and a source played from chunk 2 was
+         reported as another chunk's sample.
        - **kyoten's pin moved to 0.9.1111** (kyoten `8ff620c`, the Windows box's, at the owner's word): this Mac's
          `.kama-pin` is rebuilt before any kyoten gate, and this package moves to it once its CI is green, its gate
          meanwhile on a kept 0.9.1103.

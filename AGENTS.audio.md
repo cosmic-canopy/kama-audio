@@ -1315,6 +1315,11 @@ This repository's documents, each to one purpose:
          run panicked in `readyMade`, which reset its arena over blocks it had drawn, and now gives each back first. The
          package's own arena callbacks forward all three calls, so they keep the arena's rule. KAUD-2 reproduces on it.
          The smoke on it: 463 natively in debug; CI runs the rest.
+       - **The gesture cases with `main` in a worker** (this commit), the brief's next item: the gate's browser leg now
+         runs them in both placements. Red first: in a worker the stopper, `emscripten_run_script`, which runs where
+         `main` does, threw "document is not defined". It is now the tests' JS, `audiotests_stop_gesture`, proxied to the
+         page's thread; green, 5 of 5 in Chrome for Testing, and the unlock moved to the bubble phase fails the click's
+         case in a worker as on the page.
        - **kyoten's pin moved to 0.9.1111** (kyoten `8ff620c`, the Windows box's, at the owner's word): this Mac's
          `.kama-pin` is rebuilt before any kyoten gate, and this package moves to it once its CI is green, its gate
          meanwhile on a kept 0.9.1103.
@@ -1600,9 +1605,9 @@ This repository's documents, each to one purpose:
           - **The report to Mozilla** is drafted outside the repository, in `.scratch/firefox/`, waiting for a repro. It
             is the owner's to file.
        3. ~~The unlock~~ (decision 16, AUD-10): built on 2026-12-07 with `main` on the page (§ Built above, decision 70).
-          **What is left of it:** its gesture cases with `main` in a worker, once kama fixes KAUD-16. The page's
-          propagation stopper is `emscripten_run_script`, which runs where `main` does, so those cases will need it
-          proxied to the page.
+          **Its gesture cases with `main` in a worker:** built on 2026-12-11, once kama 0.9.1097 fixed KAUD-16 (on the
+          pin since 0.9.1103): the page's propagation stopper is the tests' JS, proxied to the page's thread
+          (`audiotests_stop_gesture`), where `emscripten_run_script` ran where `main` does and met no `document`.
 
           **Laid out at the end of step 2.2** (read, not built):
           - **The listener is the page JS's,** added at the open on the page's thread (proxied there from a worker, as

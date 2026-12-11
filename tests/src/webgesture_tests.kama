@@ -7,8 +7,9 @@ file @compileFor(ARCH_WASM32, !AUDIO_WORKLET_INSTANCE);
 //   and stopped, one left alone; read with no gesture; one trusted click from `kama run`'s runner (std::app::runner,
 //   KR-378); read again; then the one left alone started.
 // - **The page stops the gesture's propagation** before it reaches the document, as a game's own input handler may.
-// - **`main` on the page only:** with `main` in a worker the runner makes no input (KAUD-16), so that placement waits
-//   (the owner, 2026-12-07: "Page now, worker later").
+// - **`main` on the page and in a worker** (decision 63): the runner's trusted input reaches a worker's program since
+//   kama 0.9.1097 (KR-484, KAUD-16's fix), and the page's handler is added on the page's thread in either placement.
+//   With `main` on the page alone until then (the owner, 2026-12-07: "Page now, worker later").
 // - **The program prints `web-gesture: <n> cases, <m> failed`** and quits with 1 when any failed. tools/test.sh holds
 //   the cases that passed to the cases this file names.
 // - **Nothing here makes a sound:** every callback writes silence.
@@ -22,8 +23,8 @@ import { Tally, core::println, std::app::App, std::app::Lifecycle, std::app::Pac
 
 export { webGestureRun };
 
-extern "emscripten.h";
-extern fn void emscripten_run_script(UnsafeConstPtr<cchar> script);
+extern "page.h";
+extern fn void audiotests_stop_gesture();
 
 comptime int64 GESTURE_MS = 1000000;
 comptime int64 QUIET = 1000;      // how long each device is watched with no gesture, and through the click, in ms
@@ -89,9 +90,8 @@ type resource GestureCases implements App {
         // ---- 0: three devices opened; one started, one started and stopped, one left alone ----
         if (this.stage == 0) {
             // The page's own handler stops the gesture's propagation, as a game's input may: the unlock must hear it
-            // all the same.
-            string stopper = "document.body.addEventListener('pointerdown', function (e) { e.stopPropagation(); });";
-            emscripten_run_script(script: stopper.cstr());
+            // all the same. It is added on the page's thread, where the document is, in either placement.
+            audiotests_stop_gesture();
             this.started = this.opened(heard: cast<UnsafePtr>(addr(of: this.heardStarted)), which: "the started device");
             this.halted = this.opened(heard: cast<UnsafePtr>(addr(of: this.heardHalted)), which: "the stopped device");
             this.idle = this.opened(heard: cast<UnsafePtr>(addr(of: this.heardIdle)), which: "the idle device");

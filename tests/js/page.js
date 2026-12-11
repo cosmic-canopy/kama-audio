@@ -23,6 +23,14 @@ addToLibrary({
     return lengthBytesUTF8(url);
   },
 
+  // The gesture cases' own handler (decision 70): a pointerdown listener on the document's body that stops the event's
+  // propagation, as a game's input handler may. Run on the page's thread, where the document is, whether `main` runs
+  // there or in a worker (`__proxy`), as emscripten_run_script, which runs where `main` does, could not.
+  audiotests_stop_gesture__proxy: 'sync',
+  audiotests_stop_gesture: () => {
+    document['body']['addEventListener']('pointerdown', (e) => { e['stopPropagation'](); });
+  },
+
   // 1 when the page is cross-origin isolated, so shares its memory, 0 when it is not.
   audiotests_isolated: () => (globalThis['crossOriginIsolated'] ? 1 : 0),
 

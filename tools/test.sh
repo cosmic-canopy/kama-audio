@@ -14,7 +14,7 @@
 #   - tools/stall-watch.sh, held to crafted runs, and tools/firefox-stall.sh, to crafted graph logs;
 #   - the browser leg (decision 64): the web device's cases alone, in each browser tools/browsers.mjs names, debug and
 #     release, each with `main` on the page and in a worker (decision 63), and its first gesture's unlock (decision 70)
-#     with `main` on the page and the browser's own rule put back, and the page route's cases in the build without shared
+#     in both placements with the browser's own rule put back, and the page route's cases in the build without shared
 #     memory (decision 75), held to every case they name; a run that fails keeps its evidence (tools/stall-watch.sh, and
 #     Firefox's audio graph log) in tests/out/evidence/. KAMA_BROWSER_LEGS=0 leaves the leg out, saying so, and =1 fails
 #     where it would be skipped, as CI's runners differ (kyoten's web-and-native.md § Decided, 2026-12-08), held to
@@ -670,9 +670,9 @@ else
     echo "skip no node on PATH"
 fi
 
-# The leg's runs: the web device's cases with `main` on the page and in a worker (decision 63), and its gesture's
-# (decision 70) with `main` on the page, where kama's runner makes the trusted click; with `main` in a worker it makes
-# none (KAUD-16), so that run waits. Each is held to every case its file names.
+# The leg's runs: the web device's cases and its gesture's (decision 70) each with `main` on the page and in a worker
+# (decision 63), kama's runner making the gesture's trusted click in either placement since 0.9.1097 (KR-484, KAUD-16's
+# fix), and the page route's. Each is held to every case its file names.
 webCases="$(grep -o '"web device: [^"]*"' tests/src/webdevice_tests.kama | sort -u | wc -l | tr -d ' ')"
 gestureCases="$(grep -o '"web gesture: [^"]*"' tests/src/webgesture_tests.kama | sort -u | wc -l | tr -d ' ')"
 pageCases="$(grep -o 'string name = "web page: [^"]*"' tests/src/webpage_tests.kama | sort -u | wc -l | tr -d ' ')"
@@ -694,7 +694,7 @@ for mode in debug release; do
         kind="$(node tools/browsers.mjs kind "$browser" | tr -d '\r')"
         flags=()
         while IFS= read -r f; do [ -n "$f" ] && flags+=("$f"); done < <(node tools/browsers.mjs flags "$browser" | tr -d '\r')
-        for run in device:page device:worker gesture:page page:page; do
+        for run in device:page device:worker gesture:page gesture:worker page:page; do
             what="${run%%:*}"
             where="${run##*:}"
             define=()

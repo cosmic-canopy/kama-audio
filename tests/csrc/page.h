@@ -4,6 +4,8 @@
 /* A Blob URL, as UTF-8 at `out` (at most `capacity` bytes, NUL included): of packed file `text` (kind 0) or of the JS
    `text` itself (kind 1). Its length, or -1 when there is none. */
 int32_t audiotests_url(int32_t kind, const char *text, uint8_t *out, int32_t capacity);
+/* The gesture cases' handler, stopping a pointerdown's propagation at the document's body, added on the page's thread. */
+void audiotests_stop_gesture(void);
 /* 1 when the page is cross-origin isolated, 0 when it is not. */
 int32_t audiotests_isolated(void);
 /* An analyser on the newest worklet node, its window 32,768 frames: 1 once tapped, 0 while there is none; its newest

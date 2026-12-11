@@ -1724,13 +1724,18 @@ hand. Built before the context, which is its first user, so the context's own lo
   - an `AudioContext` made over it renders: its `currentTime` past 0.25 s, and its output timestamp after 0 s, no later
     than its `currentTime`, and heard within a second of now.
 - **The gesture's cases** (`tests/src/webgesture_tests.kama`, the `web gesture` cases, 5 of them) run in the leg's
-  third run, `-- web-gesture <kind>`, debug and release in each browser. They run with `main` on the page: with `main`
-  in a worker the runner makes no input (KAUD-16), so that placement waits.
+  gesture runs, `-- web-gesture <kind>`, debug and release in each browser, with `main` on the page and in a worker
+  (decision 63): kama's runner makes the trusted click in either placement since 0.9.1097 (KR-484, KAUD-16's fix).
   - **The run puts the browser's own rule back** after kama's headless switch: Chromium's
     `--autoplay-policy=document-user-activation-required`, and Firefox's `media.autoplay.default=1` and
     `media.autoplay.block-webaudio=true`.
   - **One sequence, as a page has one first gesture:** three devices are opened; one is started, one started and
     stopped, one left alone; then one trusted click from `kama run`'s runner (std::app::runner, KR-378).
+  - **The page stops the click's propagation** at the document's body, as a game's input may, so the unlock is held to
+    hear it in the capture phase: the tests' JS adds that handler on the page's thread, proxied there from a worker
+    (`audiotests_stop_gesture`), where `emscripten_run_script`, which runs where `main` does, met no `document`. Seen
+    red first with `main` in a worker ("document is not defined"); the unlock moved to the bubble phase fails the
+    click's case there, as on the page.
   - **Seen red first:** with no listener, the device started before the click stayed `Stopped` after it, with no
     callback.
 

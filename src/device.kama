@@ -166,6 +166,9 @@ type value ManualDeviceOptions {
     // next update, on the one thread a test drives both from, as a page and its worklet share no memory.
     public bool byMessage = false;
     public AudioMemory farMemory = AudioMemory.global();   // the far side's: the worklet instance's own memory
+    // The buffers its far side posts in (decision 81), as the processor's pool: a post takes one, and the page hands
+    // back every one it read at the end of each read.
+    public int64 farBuffers = 32;
 
     public ctor make() { }
 }
@@ -242,6 +245,11 @@ unsafe fn void manualFarPost(UnsafePtr user, UnsafeConstPtr<uint8> bytes, isize 
     state[0].farPosted(bytes: bytes, count: count);
 }
 
+unsafe fn bool manualFarReady(UnsafePtr user) {
+    UnsafePtr<ManualState> state = cast<UnsafePtr<ManualState>>(user);
+    return state[0].farReady();
+}
+
 // A manual device's state, which every copy of its handle shares.
 type resource ManualState {
     Slots<float32, AudioMemory> frames;   // the most frames a callback asks for, of the most channels it plays
@@ -271,6 +279,10 @@ type resource ManualState {
     Deque<PageMessage, AudioMemory> arrived;   // delivered, until the far side lands them
     Deque<FarMessage, AudioMemory> toPage;     // posted by the far side, received at the next update
     int64 messages = 0;
+    int64 inHand = 32;       // the far side's buffers to post in (decision 81)
+    int64 readNotBack = 0;   // posts the page read in the read under way, their buffers handed back at its end
+    int64 posts = 0;         // posts the far side made
+    int64 unbuffered = 0;    // of them, those made with no buffer in hand
 
     public unsafe ctor make(Slots<float32, AudioMemory> frames, ManualDeviceOptions options) {
         this.frames = give frames;
@@ -298,6 +310,7 @@ type resource ManualState {
         this.toFar = Deque::<PageMessage, AudioMemory>.withAllocator(allocator: options.memory);
         this.arrived = Deque::<PageMessage, AudioMemory>.withAllocator(allocator: options.memory);
         this.toPage = Deque::<FarMessage, AudioMemory>.withAllocator(allocator: options.memory);
+        this.inHand = options.farBuffers;
         this.messages = 0;
     }
 
@@ -381,9 +394,15 @@ type resource ManualState {
                     into[cast<isize>(i)] = from[cast<isize>(i)];
                     i = i + 1;
                 }
+                this.readNotBack = this.readNotBack + 1;
                 := cast<isize>(n);
             }
-            case None: 0;
+            case None: {
+                // The read's end: every buffer it read goes back to the far side (decision 81).
+                this.inHand = this.inHand + this.readNotBack;
+                this.readNotBack = 0;
+                := 0;
+            }
         };
     }
 
@@ -411,7 +430,11 @@ type resource ManualState {
         }
     }
 
+    public fn bool farReady() { return this.inHand > 0; }
+
     public unsafe fn void farPosted(UnsafeConstPtr<uint8> bytes, isize count) {
+        this.posts = this.posts + 1;
+        if (this.inHand > 0) { this.inHand = this.inHand - 1; } else { this.unbuffered = this.unbuffered + 1; }
         Optional<Slots<int64, AudioMemory>> kept = this.copied(from: bytes, bytes: cast<int64>(count));
         Slots<int64, AudioMemory> body = match (give kept) {
             case Some(value: b): give b;
@@ -536,7 +559,7 @@ type resource ManualState {
         int64 frameStride = this.interleaved ? cast<int64>(this.opened) : 1;
         int64 channelStride = this.interleaved ? 1 : frames;
         FarPort port = FarPort.make(user: cast<UnsafePtr>(addr(of: this)), copyFn: manualFarCopy, release: manualFarRelease,
-                                    post: manualFarPost);
+                                    post: manualFarPost, ready: manualFarReady);
         if (!this.host.fill(output: out, channels: this.opened, frameStride: frameStride, channelStride: channelStride,
                             frames: frames, port: port)) {
             int64 samples = frames * cast<int64>(this.opened);
@@ -583,6 +606,10 @@ type resource ManualState {
     public const fn int64 farQuanta() { return this.host.rendered(); }
 
     public const fn int64 farRows() { return this.host.rowsPosted(); }
+
+    public const fn int64 farPosts() { return this.posts; }
+
+    public const fn int64 farUnbuffered() { return this.unbuffered; }
 
     public fn DeviceUnderruns underruns() {
         DeviceUnderruns u = DeviceUnderruns.make();
@@ -691,6 +718,12 @@ type resource ManualDevice implements AudioDevice, Copyable<This>(bare: give) {
 
     // The snapshot's rows its far side's last post carried: those that changed since the post before (decision 72).
     public const fn int64 farRows() { return this.inner.farRows(); }
+
+    // The posts its far side made on the page route, and of them those it made with no buffer in hand, which a far side
+    // never makes (decision 81).
+    public const fn int64 farPosts() { return this.inner.farPosts(); }
+
+    public const fn int64 farUnbuffered() { return this.inner.farUnbuffered(); }
 
     // Posts `bytes` bytes at `head` to the far side as the page would, its samples none, for a test of what the far side
     // takes of a message no context sends: one before its open, or one too short for its kind (decision 71's port). On

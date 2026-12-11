@@ -428,6 +428,58 @@ unsafe fn string changedRows() {
     return detune == 100 ? "" : "the detune reads ${detune} once its row came back, not 100";
 }
 
+// A far side of one buffer (decision 81): it posts once, then holds its posts until the page's next read hands the
+// buffer back. Four quanta between two updates post once, the first quantum's; the constant's end and the gain's set,
+// in quanta it held, come in its next post, with that quantum's own header, and nothing is posted with no buffer.
+unsafe fn string heldPosts() {
+    ManualDeviceOptions o = ManualDeviceOptions.make();
+    o.byMessage = true;
+    o.farBuffers = 1;
+    Result<ManualDevice, DeviceError> md = ManualDevice.make(options: o);
+    ManualDevice device = match (give md) { case Ok(value: d): give d; case Err(error: e): { return "the device was refused"; } };
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: optionsAt(rate: 0, memory: AudioMemory.global()));
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    string route = routeIs(context: context, byMessage: true);
+    if (!route.isEmpty()) { return route; }
+    Result<ConstantSourceNode, AudioError> mc = ConstantSourceNode.make(context: context, options: ConstantSourceOptions.make());
+    ConstantSourceNode c = match (give mc) { case Ok(value: n): give n; case Err(error: e): { return "the constant was refused"; } };
+    Result<GainNode, AudioError> mg = GainNode.make(context: context);
+    GainNode g = match (give mg) { case Ok(value: n): give n; case Err(error: e): { return "the gain was refused"; } };
+    AudioDestinationNode d = context.destination();
+    string why = takes(r: c.connect(destination: d), what: "the connect");
+    if (why.isEmpty()) { why = takes(r: c.start(when: 0), what: "the start"); }
+    if (why.isEmpty()) { why = takes(r: c.stop(when: 256.0 / 48000.0), what: "the stop"); }
+    if (why.isEmpty()) { why = takes(r: g.gain().setValueAtTime(value: 0.5, startTime: 384.0 / 48000.0), what: "the set"); }
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    int32 q = 0;
+    while (q < 4) {
+        if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+        q = q + 1;
+    }
+    int64 bare = device.farUnbuffered();
+    if (bare != 0) { return "the far side posted ${bare} times with no buffer in hand"; }
+    int64 posts = device.farPosts();
+    if (posts != 1) { return "four quanta with one buffer posted ${posts} times, not 1"; }
+    context.update();
+    float64 t = context.currentTime();
+    if (t != 128.0 / 48000.0) { return "the update after the four quanta read currentTime ${t}, not the first quantum's post's"; }
+    if (c.ended()) { return "the constant read ended from the first quantum's post"; }
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+    context.update();
+    bare = device.farUnbuffered();
+    posts = device.farPosts();
+    if (bare != 0 || posts != 2) { return "a fifth quantum, its buffer handed back, left ${posts} posts, ${bare} with no buffer, not 2 and 0"; }
+    t = context.currentTime();
+    if (t != 640.0 / 48000.0) { return "the fifth quantum's post read currentTime ${t}, not its own quantum's"; }
+    if (!c.ended()) { return "the constant's end, in a quantum whose post was held, was not in the next post"; }
+    float32 v = g.gain().value();
+    return v == 0.5 ? "" : "the gain's set, in a quantum whose post was held, read ${v} after the next post, not 0.5";
+}
+
 // A budget under one sample is refused, and so is a device on the page route whose rate is not the context's: the far
 // side runs at its device's rate, as a page's AudioContext is made at the rate asked.
 unsafe fn string refusals() {
@@ -652,6 +704,8 @@ unsafe fn void byMessageTests(ref Tally t) {
     t.verdict(name: "by message: a buffer's block on the far side is given back once the quantum that applied its forgetting has run",
               why: blockFreed());
     t.verdict(name: "by message: the far side posts only the rows that changed since its last post", why: changedRows());
+    t.verdict(name: "by message: a far side with no buffer in hand posts nothing, and its next post carries what the quanta it held reported and changed",
+              why: heldPosts());
     t.verdict(name: "by message: a buffer the far side has no room for is refused at its landing, counted with the refusals, and nothing after it is held back",
               why: refusedCopy());
     t.verdict(name: "by message: a budget under a sample, and a page route not at the context's rate, are NotSupported",

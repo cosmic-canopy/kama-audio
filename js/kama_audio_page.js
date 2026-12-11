@@ -9,7 +9,7 @@
 //   the page fetches it as bytes, since a SINGLE_FILE build embeds its wasm raw, NULs and all, appends the processor
 //   below and loads the two from a Blob URL (decision 75).
 // - **One buffer a flush, transferred** (decision 73), the install's samples appended; **one a post** from the far side,
-//   handed back with the next flush (decision 72), or on its own once 8 wait.
+//   in a buffer of the processor's pool, handed back at the end of the read that read it (decisions 72 and 81).
 // - **Every browser name is quoted,** and so is every key of a message the processor reads, since the processor is text
 //   Closure never sees.
 //
@@ -36,6 +36,7 @@ addToLibrary({
   kama_audio_farjs_release: (message) => Module['kamaAudioFar']['release'](message),
   kama_audio_farjs_post__deps: ['$HEAPU8'],
   kama_audio_farjs_post: (bytes, count) => Module['kamaAudioFar']['post'](HEAPU8.subarray(bytes, bytes + count)),
+  kama_audio_farjs_ready: () => (Module['kamaAudioFar']['ready']() ? 1 : 0),
   kama_audio_farjs_out__deps: ['$HEAPF32'],
   kama_audio_farjs_out: (block, channels, frames) => {
     var far = Module['kamaAudioFar'], at = block >> 2;
@@ -111,8 +112,7 @@ addToLibrary({
   },
 
   // A flush to the far side (decision 73): `bytes` bytes at `head`, then each of the `count` segments' floats at
-  // `segments` (audio::PageSegment: a pointer, then an int64), appended, in one buffer transferred, the post buffers the
-  // page holds handed back with it (decision 72).
+  // `segments` (audio::PageSegment: a pointer, then an int64), appended, in one buffer transferred.
   kama_audio_webjs_page_post__deps: ['$kamaAudioTable', '$readI53FromI64', '$HEAPU8', '$HEAPU32', '$HEAPF32'],
   kama_audio_webjs_page_post: (context, head, bytes, segments, count) => {
     var c = kamaAudioTable()[context];
@@ -130,16 +130,14 @@ addToLibrary({
       into.set(HEAPF32.subarray(from, from + n), at);
       at += n;
     }
-    var back = page.back;
-    page.back = [];
-    var message = [{'m': b, 'n': bytes, 'back': back}, [b].concat(back)];
+    var message = [{'m': b, 'n': bytes}, [b]];
     if (page.node) page.node['port']['postMessage'](message[0], message[1]);
     else page.outbox.push(message);
   },
 
-  // The next post the far side made, copied to `into`, at most `capacity` bytes: its bytes, or 0 when none has come. Its
-  // buffer goes back to the far side with the next flush (decision 72), or on its own once 8 wait, so a program that
-  // flushes nothing for a while still hands them back.
+  // The next post the far side made, copied to `into`, at most `capacity` bytes: its bytes, or 0 when none is left. The
+  // program reads until 0, and that call ends the read: every buffer it read goes back to the far side in one message
+  // (decision 81), the processor holding its posts while its pool is all at the page.
   kama_audio_webjs_page_receive__deps: ['$kamaAudioTable', '$HEAPU8'],
   kama_audio_webjs_page_receive: (context, into, capacity) => {
     var c = kamaAudioTable()[context];
@@ -149,15 +147,17 @@ addToLibrary({
     if (page.readAt >= 0) kamaAudioPageCounts[2] = Math.max(kamaAudioPageCounts[2], now - page.readAt);
     page.readAt = now;
     kamaAudioPageCounts[3] = Math.max(kamaAudioPageCounts[3], page.posts.length);
-    if (!page.posts.length) return 0;
+    if (!page.posts.length) {
+      if (page.back.length && page.node && !c['kamaAudioClosed']) {
+        page.node['port']['postMessage']({'back': page.back}, page.back);
+        page.back = [];
+      }
+      return 0;
+    }
     var d = page.posts.shift();
     var n = Math.min(d['n'], capacity);
     HEAPU8.set(new Uint8Array(d['p'], 0, n), into);
     page.back.push(d['p']);
-    if (page.back.length >= 8 && page.node && !c['kamaAudioClosed']) {
-      page.node['port']['postMessage']({'back': page.back}, page.back);
-      page.back = [];
-    }
     return n;
   },
 
@@ -168,9 +168,11 @@ addToLibrary({
   // Lines of a string, which Closure leaves whole: nothing in it is the page's.
   // - An instance built without the flag has no far side: the processor says so in the console and reports the open
   //   lost, so the device closes rather than waiting on a far side that cannot come.
-  // - A message arrives as {m: a buffer, n: its head's bytes, back: post buffers handed back}; it is kept by its number
-  //   while it is delivered, and after, until released, when the far side took it.
-  // - A post is copied into a buffer the page handed back, or a new one, and transferred as {p, n, made}.
+  // - A message arrives as a flush, {m: a buffer, n: its head's bytes}, kept by its number while it is delivered, and
+  //   after, until released, when the far side took it; or as the post buffers a read handed back, {back}.
+  // - A post goes into a buffer of its pool, 32 made with the processor, never in a quantum, and is transferred as
+  //   {p, n, made}; the far side asks first whether one is in hand, and holds its post when none is (decision 81). A post
+  //   larger than every buffer in hand replaces one with a new one, a power of two from 1 KiB, the only buffer made after.
   // - Each quantum is filled once the far side renders, into the far side's block, then the output; before, the
   //   browser's own silence. The block is made for the node's channels and the context's quantum, which the page
   //   passes as the device sizes its own (renderQuantumSize where the browser gives one, else 128). The first quantum
@@ -181,6 +183,7 @@ addToLibrary({
     "  constructor(options) {",
     "    super();",
     "    this.m = null; this.h = 0; this.q = []; this.seq = 0; this.kept = new Map(); this.spare = []; this.made = 0;",
+    "    while (this.made < 32) { this.spare.push(new ArrayBuffer(1024)); this.made++; }",
     "    this.o = null; this.first = false;",
     "    const channels = options.outputChannelCount[0], frames = options.processorOptions.frames;",
     "    this.port.onmessage = (e) => { if (this.m) this.take(e.data); else this.q.push(e.data); };",
@@ -193,6 +196,7 @@ addToLibrary({
     "      },",
     "      release: (n) => { this.kept.delete(n); },",
     "      post: (bytes) => { this.post(bytes); },",
+    "      ready: () => this.spare.length > 0,",
     "      out: (c, frames) => { this.o[c].set(frames); },",
     "    };",
     "    let made;",
@@ -213,7 +217,7 @@ addToLibrary({
     "  }",
     "  take(d) {",
     "    if (!this.h) return;",
-    "    if (d.back) for (const b of d.back) if (this.spare.length < 32) this.spare.push(b);",
+    "    if (d.back) for (const b of d.back) this.spare.push(b);",
     "    if (!d.m) return;",
     "    const seq = ++this.seq;",
     "    this.kept.set(seq, {b: d.m, n: d.n});",
@@ -228,6 +232,7 @@ addToLibrary({
     "      if (this.spare[i].byteLength >= count) { b = this.spare.splice(i, 1)[0]; break; }",
     "    }",
     "    if (!b) {",
+    "      this.spare.pop();",
     "      let size = 1024;",
     "      while (size < count) size *= 2;",
     "      b = new ArrayBuffer(size);",

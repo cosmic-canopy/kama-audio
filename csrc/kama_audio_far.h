@@ -11,11 +11,13 @@
 /* Copy message `message`'s first `bytes` bytes, its head, into `into`: the host's inbox, at its delivery. */
 void kama_audio_far_head(void *user, int64_t message, uint8_t *into, int64_t bytes);
 
-/* audio::graph::FarPort's three functions: copy `floats` floats of message `message`'s samples, from float `at` of
-   them, into `into`; let a landed message go; post `count` bytes at `bytes` back to the page. */
+/* audio::graph::FarPort's four functions: copy `floats` floats of message `message`'s samples, from float `at` of
+   them, into `into`; let a landed message go; post `count` bytes at `bytes` back to the page, in a buffer the processor
+   holds; and 1 when it holds one, else 0 (decision 81). */
 void kama_audio_far_copy(void *user, int64_t message, int64_t at, float *into, int64_t floats);
 void kama_audio_far_release(void *user, int64_t message);
 void kama_audio_far_post(void *user, const uint8_t *bytes, ptrdiff_t count);
+int32_t kama_audio_far_ready(void *user);
 
 /* A rendered quantum out to the processor's outputs: `channels` channels of `frames` frames at `block`, each channel's
    in a row. */

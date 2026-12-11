@@ -7,9 +7,12 @@
 //   for each install's samples, which stay in the message until copied. Each quantum it first copies at most its budget
 //   of samples, oldest first, then lands every flush whose copies are done, in order, an install pointed at its block:
 //   so a large buffer delays its own flush and those behind it, never a quantum (decision 73).
-// - **Then the quantum, then the post** (decision 72): what it has drained, the quantum's reports, the snapshot's header
-//   and each row that changed since its last post. "Drained" counts every command it took off a flush, applied or
-//   refused, so the page's room comes back for each.
+// - **Then the quantum, then the post** (decision 72): what it has drained, the reports since its last post, the
+//   snapshot's header and each row that changed since its last post. "Drained" counts every command it took off a flush,
+//   applied or refused, so the page's room comes back for each.
+// - **It posts only with a buffer in hand** (decision 81): a quantum whose port holds none posts nothing and loses
+//   nothing, its reports waiting in the audio side's ring, which a slot's freeing bounds (decision 9), and its rows still
+//   changed against the last post, so the next post carries both.
 // - **A block is given back once the quantum that applied its buffer's forgetting has run;** a buffer whose block could
 //   not be drawn is refused at its landing, and counted in the header's refusals with the engine's, so each later
 //   command naming it is refused there as a command naming a buffer the engine does not hold is.
@@ -23,26 +26,30 @@ import { audio::AudioMemory, audio::AudioError, audio::rt::Ring, audio::rt::Trip
          std::memory::replace, AudioSide, Command, Engine, Event, Snapshot, SnapshotRow, engineFrom, QUANTUM,
          FIRST_GENERATION_ID, FarOptions, FLUSH, POST_HEAD, putAt, getAt, flushBytes, postBytes };
 
-export { Far, FarPort, FarCopyFn, FarReleaseFn, FarPostFn };
+export { Far, FarPort, FarCopyFn, FarReleaseFn, FarPostFn, FarReadyFn };
 
 // Copies `floats` floats of message `message`'s samples, from float `at` of them, into `into`.
 fnptr void FarCopyFn(UnsafePtr user, int64 message, int64 at, UnsafePtr<float32> into, int64 floats);
 // Message `message` has landed: its samples are copied, and the port may let it go.
 fnptr void FarReleaseFn(UnsafePtr user, int64 message);
-// Posts `count` bytes at `bytes` back to the page.
+// Posts `count` bytes at `bytes` back to the page, in a buffer it holds.
 fnptr void FarPostFn(UnsafePtr user, UnsafeConstPtr<uint8> bytes, isize count);
+// Whether it holds a buffer to post in (decision 81): its pool's, until the page hands them back.
+fnptr bool FarReadyFn(UnsafePtr user);
 
 type value FarPort {
     UnsafePtr user;
     FarCopyFn onCopy;
     FarReleaseFn onRelease;
     FarPostFn onPost;
+    FarReadyFn onReady;
 
-    public unsafe ctor make(UnsafePtr user, FarCopyFn copyFn, FarReleaseFn release, FarPostFn post) {
+    public unsafe ctor make(UnsafePtr user, FarCopyFn copyFn, FarReleaseFn release, FarPostFn post, FarReadyFn ready) {
         this.user = user;
         this.onCopy = copyFn;
         this.onRelease = release;
         this.onPost = post;
+        this.onReady = ready;
     }
 
     public unsafe fn void copyInto(int64 message, int64 at, UnsafePtr<float32> into, int64 floats) {
@@ -52,6 +59,8 @@ type value FarPort {
     public unsafe fn void release(int64 message) { this.onRelease(user: this.user, message: message); }
 
     public unsafe fn void post(UnsafeConstPtr<uint8> bytes, isize count) { this.onPost(user: this.user, bytes: bytes, count: count); }
+
+    public unsafe fn bool ready() { return this.onReady(user: this.user); }
 }
 
 // A flush arrived and not landed: its message, its commands taken, and its installs among them.
@@ -446,8 +455,10 @@ type resource Far {
         }
     }
 
-    // The post: what it has drained, the quantum's reports, the header, and each row that changed since the last post.
+    // The post: what it has drained, the reports since the last post, the header, and each row that changed since the
+    // last post; nothing when the port holds no buffer, the next post carrying it all (decision 81).
     unsafe fn void post(FarPort port) {
+        if (!port.ready()) { return; }
         UnsafePtr<uint8> out = cast<UnsafePtr<uint8>>(this.outgoing.firstMut());
         int64 at = POST_HEAD + cast<int64>(sizeof(Snapshot));
         int64 events = 0;

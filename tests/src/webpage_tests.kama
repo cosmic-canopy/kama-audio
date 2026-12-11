@@ -138,6 +138,8 @@ type resource WebPageCases implements App {
     int64 began = 0;          // when the case, or its step, began, in nanoseconds on kama's clock
     int64 posts = 0;          // the page's counts when a case began
     int64 made = 0;
+    float64 held = 0.0;       // the stalled case's currentTime when the page stopped reading
+    DynamicArray<GainNode> gains = DynamicArray::<GainNode>.withCapacity(capacity: 48);   // the stalled case's, made in one flush
     int64 objectsAt = 0;
     string fault = "";
     Optional<WebAudioDevice> device = Optional::None;
@@ -585,12 +587,13 @@ type resource WebPageCases implements App {
     }
 
     // ---- 9: the post buffers handed back ----
-    // A second with nothing to flush, when the page hands the buffers back on their own, then a second of a flush every
-    // update, when they ride back with the flushes: in each, at most one post in ten goes into a buffer the far side made,
-    // the rest into ones handed back (decision 72 measured 9 to 68 made against about 1,880 with none handed back). The
-    // far side's pool still grows in the first seconds, as buffers are in flight both ways.
+    // A second with nothing to flush, then a second of a flush every update: in each, the page hands back what it read
+    // at each read's end, so every post goes into a buffer of the far side's pool, made with it, and none is made past it
+    // (decision 81; decision 72 measured 9 to 68 made a second with buffers handed back with the flushes or once 8
+    // waited, and about 1,880 with none handed back). The far side posts every quantum it holds a buffer, about 375 a
+    // second while the page reads every frame, and fewer while it does not: at least 100 shows it posts.
     unsafe fn void handedBack() {
-        string name = "web page: the page hands each post's buffer back, idle or flushing every update, so the far side makes few for its posts";
+        string name = "web page: the page hands each post's buffer back at its read, idle or flushing every update, so the far side makes none past its pool";
         if (this.stage == 0) {
             this.fault = this.contextUp();
             match (this.context) {
@@ -636,10 +639,10 @@ type resource WebPageCases implements App {
             int64 had = this.count(which: 0) - this.posts;
             int64 makes = this.count(which: 1) - this.made;
             string how = this.phase == 0 ? "idle" : "flushing every update";
-            if (this.fault.isEmpty() && had < 300) { this.fault = "${how}, the page had ${had} posts in a second of the far side, not 300 or more"; }
-            if (this.fault.isEmpty() && makes * 10 > had) {
+            if (this.fault.isEmpty() && had < 100) { this.fault = "${how}, the page had ${had} posts in a second of the far side, not 100 or more"; }
+            if (this.fault.isEmpty() && makes > 0) {
                 string read = this.reads();
-                this.fault = "${how}, the far side made ${makes} buffers for ${had} posts, more than one in ten; ${read}";
+                this.fault = "${how}, the far side made ${makes} buffers past its pool for ${had} posts; ${read}";
             }
             if (this.phase == 0 && this.fault.isEmpty()) {
                 this.phase = 1;
@@ -655,7 +658,82 @@ type resource WebPageCases implements App {
         this.closing();
     }
 
-    // ---- 10: a buffer the worklet's memory has no room for ----
+    // ---- 10: a page that stops reading ----
+    // A second with no read, as a long frame or a hidden tab leaves a page (decision 81): the far side posts until its
+    // pool is all at the page, then holds its posts, so the page finds at most the pool's 32 waiting and the far side
+    // makes none past it; then, reading again, the page has within a second what came meanwhile: the end of a source
+    // that ended in that second, and a currentTime past it. Before it, 48 gains made in one flush make one post of about
+    // 1.2 KiB, past the pool's 1 KiB buffers, which replaces one with one made for it: one made, and the pool still 32.
+    unsafe fn void stalled() {
+        string name = "web page: a page that stops reading for a second finds at most 32 posts waiting, a post that outgrew its buffer having replaced it, and the far side making none past its pool, then reads what came meanwhile";
+        if (this.stage == 0) {
+            this.fault = this.contextOf(nodes: 64);
+            this.made = this.count(which: 1);
+            match (this.context) {
+                case Some(value: c): {
+                    int32 k = 0;
+                    while (k < 48 && this.fault.isEmpty()) {
+                        Result<GainNode, AudioError> mg = GainNode.make(context: c);
+                        match (give mg) {
+                            case Ok(value: g): { this.gains.add(item: give g); }
+                            case Err(error: e): { this.fault = "gain ${k} was refused"; }
+                        };
+                        k = k + 1;
+                    }
+                }
+                case None: { }
+            };
+            if (this.fault.isEmpty()) { this.fault = this.silentSource(frames: RATE / 2, offset: 0.0, slot: 0); }
+            this.stage = 1;
+            return;
+        }
+        if (this.stage == 1) {
+            this.update();
+            float64 t = this.time();
+            if (t < 0.1 && this.fault.isEmpty() && !this.late()) { return; }
+            if (this.fault.isEmpty() && this.ended(slot: 0)) { this.fault = "its source of half a second read ended at ${t} s, before the page stopped reading"; }
+            int64 grown = this.count(which: 1) - this.made - 32;
+            if (this.fault.isEmpty() && grown != 1) { this.fault = "the far side made ${grown} buffers past its pool of 32 for the 48 gains' post, not 1"; }
+            this.made = this.count(which: 1);
+            this.held = t;
+            this.began = pageNow();
+            this.stage = 2;
+            return;
+        }
+        if (this.stage == 2) {
+            if (pageNow() - this.began < 1000 * PAGE_MS) { return; }
+            this.update();
+            int64 most = this.count(which: 3);
+            int64 makes = this.count(which: 1) - this.made;
+            if (this.fault.isEmpty() && most > 32) { this.fault = "after a second unread, the page found ${most} posts waiting, more than the pool's 32"; }
+            if (this.fault.isEmpty() && makes > 0) { this.fault = "in a second unread, the far side made ${makes} buffers past its pool"; }
+            this.began = pageNow();
+            this.stage = 3;
+            return;
+        }
+        if (this.stage == 3) {
+            this.update();
+            float64 t = this.time();
+            bool over = this.ended(slot: 0);
+            bool caught = over && t > this.held + 0.9;
+            bool due = pageNow() - this.began > 1000 * PAGE_MS;
+            if (!caught && this.fault.isEmpty() && !due) { return; }
+            string why = copy this.fault;
+            float64 from = this.held;
+            if (why.isEmpty() && !caught) {
+                string read = this.reads();
+                why = "a second after it read again, its currentTime was ${t} s, from ${from} s before the second unread, and its source's end read ${over}; ${read}";
+            }
+            this.tally.verdict(name: name, why: why);
+            this.gains.clear();
+            this.began = pageNow();
+            this.stage = 4;
+            return;
+        }
+        this.closing();
+    }
+
+    // ---- 11: a buffer the worklet's memory has no room for ----
     unsafe fn void noRoom() {
         string name = "web page: a buffer the worklet's memory has no room for is refused and counted, and a later source still plays";
         if (this.stage == 0) {
@@ -689,7 +767,7 @@ type resource WebPageCases implements App {
         this.closing();
     }
 
-    // ---- 11: a far side the worklet's memory has no room for ----
+    // ---- 12: a far side the worklet's memory has no room for ----
     unsafe fn void farLost() {
         string name = "web page: a far side the worklet's memory has no room for loses the device, and its context reads Closed";
         if (this.stage == 0) {
@@ -713,7 +791,7 @@ type resource WebPageCases implements App {
         this.closing();
     }
 
-    // ---- 12: the close ----
+    // ---- 13: the close ----
     unsafe fn void closes() {
         string name = "web page: a close stops the far side, and the page lets its context and node go";
         if (this.stage == 0) {
@@ -753,9 +831,10 @@ type resource WebPageCases implements App {
         else if (this.index == 7) { this.paced(); }
         else if (this.index == 8) { this.twoInOne(); }
         else if (this.index == 9) { this.handedBack(); }
-        else if (this.index == 10) { this.noRoom(); }
-        else if (this.index == 11) { this.farLost(); }
-        else if (this.index == 12) { this.closes(); }
+        else if (this.index == 10) { this.stalled(); }
+        else if (this.index == 11) { this.noRoom(); }
+        else if (this.index == 12) { this.farLost(); }
+        else if (this.index == 13) { this.closes(); }
         else {
             int32 ran = this.tally.count();
             int32 bad = this.tally.failed();

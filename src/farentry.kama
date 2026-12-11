@@ -25,6 +25,7 @@ extern fn void kama_audio_far_head(UnsafePtr user, int64 message, UnsafePtr<uint
 extern fn void kama_audio_far_copy(UnsafePtr user, int64 message, int64 at, UnsafePtr<float32> into, int64 floats);
 extern fn void kama_audio_far_release(UnsafePtr user, int64 message);
 extern fn void kama_audio_far_post(UnsafePtr user, UnsafeConstPtr<uint8> bytes, isize count);
+extern fn int32 kama_audio_far_ready(UnsafePtr user);
 extern fn void kama_audio_far_out(UnsafeConstPtr<float32> block, int32 channels, int32 frames);
 
 unsafe fn void farCopy(UnsafePtr user, int64 message, int64 at, UnsafePtr<float32> into, int64 floats) {
@@ -36,6 +37,8 @@ unsafe fn void farRelease(UnsafePtr user, int64 message) { kama_audio_far_releas
 unsafe fn void farPost(UnsafePtr user, UnsafeConstPtr<uint8> bytes, isize count) {
     kama_audio_far_post(user: user, bytes: bytes, count: count);
 }
+
+unsafe fn bool farReady(UnsafePtr user) { return kama_audio_far_ready(user: user) != 0; }
 
 // The host, and the planar block it renders each quantum into, each channel's frames in a row.
 type resource FarInstance {
@@ -58,7 +61,7 @@ type resource FarInstance {
     // before the far side is made, and for more than the block holds, which the make sized for every quantum.
     public unsafe fn bool fill(UnsafePtr user, int32 channels, int64 frames) {
         if (channels < 1 || frames < 1 || cast<int64>(channels) * frames > this.block.count()) { return false; }
-        FarPort port = FarPort.make(user: user, copyFn: farCopy, release: farRelease, post: farPost);
+        FarPort port = FarPort.make(user: user, copyFn: farCopy, release: farRelease, post: farPost, ready: farReady);
         if (!this.host.fill(output: this.block.firstMut(), channels: channels, frameStride: 1, channelStride: frames,
                             frames: frames, port: port)) {
             return false;

@@ -2126,14 +2126,19 @@ page route on the web). Both run the far side through one host, `audio::graph::F
      own flush and those behind it, never a quantum;
   3. it renders the quantum;
   4. it gives back each block whose buffer's forgetting the quantum applied;
-  5. it posts what it has drained, the quantum's reports, the snapshot's header, and each row that changed since its
-     last post, beside its slot (decision 72). "Drained" counts every command taken off a flush, applied or refused, so
-     the page's room comes back for each.
+  5. it posts what it has drained, the reports since its last post, the snapshot's header, and each row that changed
+     since its last post, beside its slot (decision 72). "Drained" counts every command taken off a flush, applied or
+     refused, so the page's room comes back for each.
+- **It posts only with a buffer in hand** (decision 81): it asks its port first, and a quantum whose port holds none
+  posts nothing and loses nothing. Its reports wait in the audio side's ring, which a slot's freeing bounds (decision 9),
+  and its rows stay changed against the last post, so the next post carries both, with its own quantum's header. A page
+  that stops reading therefore holds at most the posts its pool's buffers carry, and its first read after a stall is as
+  old as the stall, the fresh state coming at the read after.
 - **A buffer whose block could not be drawn is refused at its landing** and counted with the header's refusals
   (decision 76): each later command naming it is refused there too, its sources silent. A report of it per buffer
   follows (AUD-42).
-- **Its port, `FarPort`,** is a user pointer and three functions: copy floats of an arrived message's samples into a
-  block, let a landed message go, and post bytes back. Its one thread is the worklet's, which takes its messages and
+- **Its port, `FarPort`,** is a user pointer and four functions: copy floats of an arrived message's samples into a
+  block, let a landed message go, post bytes back, and answer whether a buffer to post in is in hand (`ready`). Its one thread is the worklet's, which takes its messages and
   draws their blocks too, so its driver is not `@noheap`; the quantum inside it, the engine's, is.
 
 ### The messages
@@ -2148,13 +2153,16 @@ page route on the web). Both run the far side through one host, `audio::graph::F
 ### `ManualDevice`'s page route
 
 - **`ManualDeviceOptions.byMessage`** makes a device carry a port, and **`farMemory`** is its far side's memory, the
-  global heap by default. Its messages each way are drawn from its `memory`; one with no room loses the device, which
+  global heap by default. **`farBuffers`**, 32 by default as the processor's pool, is the buffers its far side posts in:
+  a post takes one, and the page's read hands back every one it read when it finds none left (decision 81). Its messages each way are drawn from its `memory`; one with no room loses the device, which
   reads `Closed` at the next update, as any lost device does.
 - **`renderFar(frames:)`** runs its far side once, as a worklet's `process` runs its instance: what the page posted is
   delivered first, in order, the open making the far side, then the far side fills the frames, its posts left for the
   next update. It answers whether it ran, as `render` does. `render` answers false on the page route and `renderFar` on
   any other, so `render` stays the call a no-heap thread makes (the threaded realtime case drives it under `@noheap`).
-- **`farQuanta()`** is the quanta its far side has rendered, and **`farRows()`** the rows its last post carried.
+- **`farQuanta()`** is the quanta its far side has rendered, and **`farRows()`** the rows its last post carried;
+  **`farPosts()`** the posts its far side made, and **`farUnbuffered()`** those of them made with no buffer in hand, which
+  a far side never makes.
 - **Its far side runs through `FarHost`,** as the worklet's processor runs it (§ The page route on the web): each message's
   first bytes copied into the host's inbox and delivered by its number, a flush the far side took kept until released.
   Before the far side is made, a callback writes its own silence.
@@ -2163,7 +2171,7 @@ page route on the web). Both run the far side through one host, `audio::graph::F
 
 ### Tested
 
-`tests/src/bymessage_tests.kama`, the `by message` cases, 19 of them, each seen red against a stub that left every
+`tests/src/bymessage_tests.kama`, the `by message` cases, 20 of them, each seen red against a stub that left every
 context in place first, but the refused copy's, the two installs' and the `loop-exact` graph's, written after the first
 build, and the two the third part added for `FarHost`, each proved by mutation (§ Proved by mutation):
 - the make posts the far side its options, made at the device's first callback from its own memory, nothing rendered
@@ -2184,6 +2192,9 @@ build, and the two the third part added for `FarHost`, each proved by mutation (
 - a buffer's 1,024-byte block on the far side is given back by the quantum that applied its forgetting;
 - the far side posts only the rows that changed, its memory poisoned: a gain's make one, a quantum changing nothing
   none, each of two value sets one, and a buffer source's `detune`, its second parameter, set at a quantum of its own;
+- a far side of one buffer posts once in four quanta between two updates, the first quantum's, and none with no buffer
+  in hand; its next post, once the read handed the buffer back, carries a constant's end and a gain's set from quanta it
+  held, with its own quantum's `currentTime` (decision 81). Seen red against a far side that never asked;
 - a buffer the far side has no room for is refused at its landing, its source silent and the far side holding what it
   held before, counted with the refusals, the install and the cue naming it; on a ring of 3, a constant made after it
   plays at once, so its refusal gave back its room;
@@ -2252,16 +2263,17 @@ route by message describes. `kama run` serves such a build unisolated, as a page
   the page posts before the node is up waits for it, in order. A module the page cannot fetch or load ends the start
   failed, so `state()` is `Closed`.
 - **A flush is one buffer, transferred** (decision 73): the head, then each segment's floats copied once from the
-  program's memory. **A post is copied into the program's memory at `receive`,** and its buffer goes back to the far side
-  with the next flush (decision 72), or on its own message once 8 wait, so a program that flushes nothing for a while
-  still hands them back.
+  program's memory. **A post is copied into the program's memory at `receive`.** The program reads until
+  none is left, and the call that finds none ends the read: every buffer it read goes back to the far side in one
+  message (decision 81), so the processor holds its posts only while its whole pool is at the page.
 - **The processor** (`$kamaAudioProcessor`, text appended, which Closure never sees): it calls the instance's factory
   and holds what arrives until the instance is ready (RESEARCH.md § 18.4), then makes the far side for its node's
   channels and its context's quantum, which the page passes in the node's options as the device sizes its own block
   (`renderQuantumSize` where the browser gives one, else 128). Each
-  message is kept by its number while it is delivered, and after, until released, when the far side took it. A post
-  goes into a buffer the page handed back, or a new one of a power of two from 1 KiB, and is transferred with the count
-  it made. Each quantum is filled into the far side's block and copied to the output once the far side renders; its
+  message is kept by its number while it is delivered, and after, until released, when the far side took it. The
+  processor makes a pool of 32 buffers of 1 KiB with itself, never in a quantum, and answers the far side whether one is
+  in hand. A post goes into one, or, larger than every one in hand, into a new one of a power of two from 1 KiB that
+  replaces one, the only buffer it makes after; each is transferred with the count it made (decision 81). Each quantum is filled into the far side's block and copied to the output once the far side renders; its
   first such quantum posts its `currentFrame`, which places the timestamp's frames as the worklet's first callback does
   on the shared route (decision 58). A host of 0, or an open lost, is posted back, and the device reads `Closed`.
   **A processor that throws** (a trap in the far side's instance, say) is reported by its node's `processorerror`,
@@ -2308,9 +2320,9 @@ target, `AUDIO_WORKLET_INSTANCE`, which the program adopts by name:
 
 ### Tested
 
-`tests/src/webpage_tests.kama`, the `web page` cases, 13 of them, in the gate's browser leg (decision 75):
+`tests/src/webpage_tests.kama`, the `web page` cases, 14 of them, in the gate's browser leg (decision 75):
 `kama run tests/kama.json --target WEB_PAGE --headless -- web-page <kind>`, in each browser `tools/browsers.mjs` names,
-debug and release, its instance built first for the mode and packed from `tests/instance/`, the run held to the 13
+debug and release, its instance built first for the mode and packed from `tests/instance/`, the run held to the 14
 names the file has. The tests' own JS (`tests/js/page.js`) makes the Blob URLs and reads the far side's output through
 an `AnalyserNode` on its node. The first 8 were seen red against a stub whose page route answered `NotSupported`; the
 others, and the sharpened ones, were proved by mutation (§ Proved by mutation). Each case shows:
@@ -2326,9 +2338,13 @@ others, and the sharpened ones, were proved by mutation (§ Proved by mutation).
   own and about -108 dBFS, and a source in the flush behind it plays to its end;
 - two buffers installed in one flush, a mono one and a stereo one whose channels differ, each cross with their own
   samples, and the far side plays their sum on each channel, exact in a float;
-- the page hands the posts' buffers back, idle and flushing every update, so the far side makes at most one for
-  every ten of some 375 posts a second. A failure names the longest the page went between two reads of its posts and
-  the most posts waiting at one, as the rendering case's does;
+- the page hands the posts' buffers back at each read, idle and flushing every update, so the far side makes none
+  past its pool, posting at least 100 a second (about 375 while the page reads every frame). A failure names the longest
+  the page went between two reads of its posts and the most posts waiting at one, as the rendering case's does;
+- a page that stops reading for a second finds at most the pool's 32 posts waiting, the far side making none in that
+  second, after a post of 48 gains' rows, about 1.2 KiB, replaced one of the pool's buffers with one made for it; and
+  reading again, it has within a second the end of a half-second source that ended meanwhile and a `currentTime` past
+  the second (decision 81). Seen red against a processor that always said a buffer was in hand (380 waiting);
 - a buffer of 80 MB, where the instance may grow to 64 MB, is refused and counted, and a source made after it plays;
 - a far side of 100,000 nodes, about 100 MB of blocks there, loses the device, and its context reads `Closed`;
 - a close stops the far side, and the page lets its context and node go.

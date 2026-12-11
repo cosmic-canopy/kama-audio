@@ -1260,7 +1260,7 @@ This repository's documents, each to one purpose:
          `currentTime` at 0.08 s after 8 s, while the browser's own output timestamp read a performance time of about
          now: the browser's context was rendering and heard, the far side's clock as the page saw it stopped about 30
          quanta in. The run's log holds the program's lines alone, so the browser's console is not on CI.
-       - **A far side whose processor throws loses the device** (this commit): the page never listened for the node's
+       - **A far side whose processor throws loses the device** (`98aea09`): the page never listened for the node's
          `processorerror`, so a processor that threw, a trap in the far side's instance among the ways, left the device
          `Running` and silent for good, which fits the 0.08 s case. Now it reports the far side lost, and the device
          reads `Closed`. 1 case, a crafted instance whose render throws: red first ("after 8000 ms it read Running"),
@@ -1272,7 +1272,17 @@ This repository's documents, each to one purpose:
          here, 100 ms made none past the pool, 250 ms 98 (106 posts waiting), 1 s 380 (388), 5 s 1,872 (1,882):
          linear, about 375 buffers a second made on the audio thread and as many posts waiting, without bound, as a
          hidden tab's paused `requestAnimationFrame` would leave them. CI's 54 is one stall of about 200 ms. The owner
-         took "Post only with a buffer (Rec.)" (decision 81), which is being built.
+         took "Post only with a buffer (Rec.)" (decision 81).
+       - **Decision 81 built** (this commit): `FarPort` asks `ready` before each post, the far side skipping a quantum's
+         post with none in hand and the next carrying its reports and rows; the processor makes its 32 buffers with
+         itself and replaces one a post outgrows; the page hands back what a read read at its end, the flush carrying
+         none. `ManualDevice`'s page route models the pool (`farBuffers`, `farPosts`, `farUnbuffered`), so every by-message
+         case runs it. Red first: natively a far side of one buffer "posted 3 times with no buffer in hand", and on the
+         page a second unread found 380 posts waiting; green after, 463 natively and 14 page cases, the buffers case now
+         asking none made past the pool. A post of 48 gains' rows, about 1.2 KiB, holds the replacement. 9 mutations, 9
+         caught: the check removed, or moved past the reports or the rows (each losing the constant's end), `ready`
+         always true, no hand-back, hand-backs ignored, no replacement (33 waiting), a pool of none, and of 64. The gate
+         green here (2,091 lines `ok`).
        - **kyoten's pin moved to 0.9.1111** (kyoten `8ff620c`, the Windows box's, at the owner's word): this Mac's
          `.kama-pin` is rebuilt before any kyoten gate, and this package moves to it once its CI is green, its gate
          meanwhile on a kept 0.9.1103.

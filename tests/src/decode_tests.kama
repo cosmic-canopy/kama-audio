@@ -1,0 +1,584 @@
+// AUD-21's WAV: `decodeAudioData` and its request (decisions 83 to 86), each WAV held to dr_wav's samples, every one, bit
+// for bit (decision 84: dr_wav is the tests' reference, compiled into the tests program alone). Each fixture is written
+// here, as a file holds it, so the same bytes reach both readers natively and in wasm.
+
+import { Tally, named, countedIn, audio::decodeAudioData, audio::DecodeRequest, audio::DecodeStatus, audio::DecodeOptions,
+         audio::AudioBuffer, audio::AudioError, std::collections::DynamicArray, std::collections::FixedArray };
+
+export { decodeTests };
+
+extern "drwav_ref.h";
+extern fn int32 audiotests_drwav_info(UnsafeConstPtr<uint8> bytes, int64 size, UnsafePtr<int64> out);
+extern fn int64 audiotests_drwav_read(UnsafeConstPtr<uint8> bytes, int64 size, UnsafePtr<float32> out, int64 frames);
+
+// ---- the fixtures -----------------------------------------------------------------------------------------------------
+
+// A WAV to write: `format` 1 (integers) or 3 (float), `bytes` a sample, its shape, and how its file is laid out.
+type value WavSpec {
+    public int32 format = 1;
+    public int32 bytes = 2;
+    public int32 channels = 2;
+    public int64 frames = 1000;
+    public int64 rate = 48000;
+    public bool ext = false;        // WAVE_FORMAT_EXTENSIBLE, the format in its sub-format's GUID
+    public bool rf64 = false;       // RF64, its sizes in a ds64 chunk and the data's own 0xFFFFFFFF
+    public bool extra = false;      // a fact, a LIST and a junk chunk before the data, each odd-sized one padded
+    public int32 tag = 0;           // a format tag in place of `format`'s, when not 0
+    public int64 cutAt = -1;        // the file cut to this many bytes, when not -1
+    public bool trailer = false;    // a LIST chunk after the data
+    public bool notWave = false;    // a RIFF of `AVI ` in place of `WAVE`
+    public bool hugeDs64 = false;   // a ds64 whose data size is 2^63
+    public int32 bits = 0;          // the bits a sample in the fmt chunk, when not 8 * `bytes`
+    public uint64 seed = 1;
+
+    public ctor make() { }
+}
+
+unsafe fn void put8(ref DynamicArray<uint8> w, int64 v) { w.add(item: truncate<uint8>(v)); }
+
+unsafe fn void put16(ref DynamicArray<uint8> w, int64 v) {
+    put8(w: w, v: v);
+    put8(w: w, v: v >> 8);
+}
+
+unsafe fn void put32(ref DynamicArray<uint8> w, int64 v) {
+    put16(w: w, v: v);
+    put16(w: w, v: v >> 16);
+}
+
+unsafe fn void put64(ref DynamicArray<uint8> w, uint64 v) {
+    int32 i = 0;
+    while (i < 8) {
+        w.add(item: truncate<uint8>(v >> cast<uint64>(i * 8)));
+        i = i + 1;
+    }
+}
+
+unsafe fn void putTag(ref DynamicArray<uint8> w, const ref string id) {
+    foreach (uint8 b in id) { w.add(item: b); }
+}
+
+// A chunk of `body` bytes, each `fill`, with its pad byte when odd.
+unsafe fn void putChunk(ref DynamicArray<uint8> w, const ref string id, int64 body, int64 fill) {
+    putTag(w: w, id: id);
+    put32(w: w, v: body);
+    int64 i = 0;
+    while (i < body) {
+        put8(w: w, v: fill);
+        i = i + 1;
+    }
+    if ((body & 1) == 1) { put8(w: w, v: 0); }
+}
+
+// The next of a walk's values (Knuth's MMIX generator; unsigned arithmetic wraps).
+fn uint64 next(uint64 x) { return x * 6364136223846793005 + 1442695040888963407; }
+
+// The samples: each format's lowest and highest first, then a walk. Integers are any bytes; floats lie in [-1.2, 1.2].
+unsafe fn void putSamples(ref DynamicArray<uint8> w, const ref WavSpec spec) {
+    int64 count = spec.frames * cast<int64>(spec.channels);
+    uint64 x = spec.seed;
+    int64 k = 0;
+    while (k < count) {
+        x = next(x: x);
+        if (spec.format == 3) {
+            float64 v = k == 0 ? -1.0 : k == 1 ? 1.0 : cast<float64>(x >> 11) / 9007199254740992.0 * 2.4 - 1.2;
+            if (spec.bytes == 4) {
+                float32 f = cast<float32>(v);
+                put32(w: w, v: cast<int64>(bitcast<uint32>(f)));
+            } else {
+                put64(w: w, v: bitcast<uint64>(v));
+            }
+        } else {
+            int32 b = 0;
+            while (b < spec.bytes) {
+                bool top = b == spec.bytes - 1;
+                int64 byte = cast<int64>((x >> cast<uint64>(8 * b + 8)) & 255);
+                if (k == 0) { byte = top && spec.bytes > 1 ? 128 : 0; }
+                if (k == 1) { byte = top && spec.bytes > 1 ? 127 : 255; }
+                put8(w: w, v: byte);
+                b = b + 1;
+            }
+        }
+        k = k + 1;
+    }
+}
+
+// The bytes of the WAV `spec` describes.
+unsafe fn DynamicArray<uint8> wavOf(const ref WavSpec spec) {
+    DynamicArray<uint8> w = DynamicArray.empty();
+    int64 align = cast<int64>(spec.channels) * cast<int64>(spec.bytes);
+    int64 data = spec.frames * align;
+    int32 tag = spec.tag != 0 ? spec.tag : spec.format;
+    putTag(w: w, id: spec.rf64 ? "RF64" : "RIFF");
+    put32(w: w, v: spec.rf64 ? 0xFFFFFFFF : 0);                       // the RIFF size, written at the end
+    putTag(w: w, id: spec.notWave ? "AVI " : "WAVE");
+    if (spec.rf64) {
+        putTag(w: w, id: "ds64");
+        put32(w: w, v: 28);
+        put64(w: w, v: 0);
+        put64(w: w, v: spec.hugeDs64 ? 0x8000000000000000 : cast<uint64>(data));
+        put64(w: w, v: cast<uint64>(spec.frames));
+        put32(w: w, v: 0);
+    }
+    putTag(w: w, id: "fmt ");
+    put32(w: w, v: spec.ext ? 40 : 16);
+    put16(w: w, v: spec.ext ? 0xFFFE : cast<int64>(tag));
+    put16(w: w, v: cast<int64>(spec.channels));
+    put32(w: w, v: spec.rate);
+    put32(w: w, v: spec.rate * align);
+    put16(w: w, v: align);
+    put16(w: w, v: spec.bits != 0 ? cast<int64>(spec.bits) : cast<int64>(spec.bytes) * 8);
+    if (spec.ext) {
+        put16(w: w, v: 22);
+        put16(w: w, v: cast<int64>(spec.bytes) * 8);
+        put32(w: w, v: spec.channels == 1 ? 4 : spec.channels == 2 ? 3 : 63);
+        put16(w: w, v: cast<int64>(tag));
+        put16(w: w, v: 0);
+        put32(w: w, v: 0x00100000);
+        put32(w: w, v: 0xAA000080);
+        put32(w: w, v: 0x719B3800);
+    }
+    if (spec.extra) {
+        putTag(w: w, id: "fact");
+        put32(w: w, v: 4);
+        put32(w: w, v: spec.frames);
+        putChunk(w: w, id: "LIST", body: 17, fill: 75);
+        putChunk(w: w, id: "junk", body: 3, fill: 0);
+    }
+    putTag(w: w, id: "data");
+    put32(w: w, v: spec.rf64 ? 0xFFFFFFFF : data);
+    putSamples(w: w, spec: spec);
+    if ((data & 1) == 1) { put8(w: w, v: 0); }
+    if (spec.trailer) { putChunk(w: w, id: "LIST", body: 10, fill: 66); }
+    if (!spec.rf64) {
+        int64 riff = cast<int64>(w.length()) - 8;
+        w[4] = truncate<uint8>(riff);
+        w[5] = truncate<uint8>(riff >> 8);
+        w[6] = truncate<uint8>(riff >> 16);
+        w[7] = truncate<uint8>(riff >> 24);
+    }
+    if (spec.cutAt >= 0) {
+        DynamicArray<uint8> cut = DynamicArray.empty();
+        isize i = 0;
+        while (i < cast<isize>(spec.cutAt) && i < w.length()) {
+            uint8 b = w[i];
+            cut.add(item: b);
+            i = i + 1;
+        }
+        return give cut;
+    }
+    return give w;
+}
+
+// ---- helpers ----------------------------------------------------------------------------------------------------------
+
+// The decode's options, its samples drawn from the tests' allocator over `c`.
+unsafe fn DecodeOptions optionsIn(UnsafePtr<int64> c, int64 perPoll) {
+    DecodeOptions o = DecodeOptions.make();
+    o.memory = countedIn(cells: c);
+    o.framesPerPoll = perPoll;
+    return o;
+}
+
+// The status's words, for a failure's message.
+fn string said(const ref DecodeStatus s) {
+    return match (s) {
+        case Pending(framesDecoded: n): "Pending(${n})";
+        case Ready(buffer: b): "Ready";
+        case Failed(error: e): "Failed";
+    };
+}
+
+// The buffer of a decode polled until it is ready, at most `polls` times, or "" in `why` when it never was.
+unsafe fn Optional<AudioBuffer> polledReady(ref DecodeRequest r, int32 polls) {
+    int32 i = 0;
+    while (i < polls) {
+        DecodeStatus s = r.poll();
+        match (give s) {
+            case Ready(buffer: b): { return Optional::Some(value: give b); }
+            case Pending(framesDecoded: n): { }
+            case Failed(error: e): { return Optional::None; }
+        };
+        i = i + 1;
+    }
+    return Optional::None;
+}
+
+// "" when `buffer` holds dr_wav's reading of `bytes`: its channels and rate, the frames dr_wav read (a file cut short
+// holds fewer than its header says), and every sample, bit for bit.
+unsafe fn string sameAsDrWav(const ref DynamicArray<uint8> bytes, ref AudioBuffer buffer) {
+    FixedArray<int64> info = FixedArray::<int64>.filled(size: 3, value: 0);
+    int32 read = audiotests_drwav_info(bytes: bytes.view().dataPtr(), size: cast<int64>(bytes.length()),
+                                       out: info.dataPtrMut());
+    if (read == 0) { return "dr_wav refused the fixture"; }
+    int64 channels = info[0];
+    int64 rate = info[1];
+    int64 frames = info[2];
+    isize count = cast<isize>(frames * channels);
+    FixedArray<float32> theirs = FixedArray::<float32>.filled(size: count, value: 0.0);
+    int64 got = audiotests_drwav_read(bytes: bytes.view().dataPtr(), size: cast<int64>(bytes.length()),
+                                      out: theirs.dataPtrMut(), frames: frames);
+    if (got < 1) { return "dr_wav read ${got} frames of ${frames}"; }
+    frames = got;
+    int32 haveChannels = buffer.numberOfChannels();
+    float32 haveRate = buffer.sampleRate();
+    int64 haveFrames = buffer.length();
+    if (cast<int64>(haveChannels) != channels || cast<int64>(haveRate) != rate || haveFrames != frames) {
+        return "the buffer held ${haveChannels} channels at ${haveRate} Hz of ${haveFrames} frames, dr_wav ${channels} at ${rate} of the ${frames} it read";
+    }
+    FixedArray<float32> mine = FixedArray::<float32>.filled(size: cast<isize>(frames), value: 0.0);
+    int32 c = 0;
+    while (cast<int64>(c) < channels) {
+        Result<Unit, AudioError> copied = buffer.copyFromChannel(destination: mine.viewMut(), channelNumber: c,
+                                                                 bufferOffset: 0);
+        bool ok = match (copied) { case Ok(value: u): true; case Err(error: e): false; };
+        if (!ok) { return "channel ${c}'s copy was refused"; }
+        isize f = 0;
+        while (f < cast<isize>(frames)) {
+            float32 m = mine[f];
+            float32 t = theirs[f * cast<isize>(channels) + cast<isize>(c)];
+            if (bitcast<uint32>(m) != bitcast<uint32>(t)) {
+                return "channel ${c}, frame ${f}: the buffer held ${m}, dr_wav ${t}";
+            }
+            f = f + 1;
+        }
+        c = c + 1;
+    }
+    return "";
+}
+
+// "" when the WAV `spec` describes decodes, in polls of `perPoll` frames, to dr_wav's samples, every one.
+unsafe fn string decodesAsDrWav(const ref WavSpec spec, int64 perPoll) {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    UnsafePtr<int64> c = addr(of: cells[0]);
+    DynamicArray<uint8> bytes = wavOf(spec: spec);
+    DynamicArray<uint8> kept = copy bytes;
+    Result<DecodeRequest, AudioError> made = decodeAudioData(audioData: give bytes, options: optionsIn(c: c, perPoll: perPoll));
+    DecodeRequest r = match (give made) {
+        case Ok(value: x): give x;
+        case Err(error: e): { string n = named(e: e); return "the decode answered ${n}"; }
+    };
+    Optional<AudioBuffer> ready = polledReady(r: r, polls: 100000);
+    AudioBuffer b = match (give ready) {
+        case Some(value: x): give x;
+        case None: { return "the decode was never ready"; }
+    };
+    return sameAsDrWav(bytes: kept, buffer: b);
+}
+
+// "" when the WAV `spec` describes is refused at its decode with `due`.
+unsafe fn string refused(const ref WavSpec spec, AudioError due) {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    UnsafePtr<int64> c = addr(of: cells[0]);
+    Result<DecodeRequest, AudioError> made = decodeAudioData(audioData: wavOf(spec: spec), options: optionsIn(c: c, perPoll: 65536));
+    string want = named(e: due);
+    string got = match (made) { case Ok(value: r): "a request"; case Err(error: e): named(e: e); };
+    if (got != want) { return "the decode answered ${got} where ${want} was due"; }
+    int64 out = cells[0];
+    if (out != 0) { return "${out} blocks were left drawn"; }
+    return "";
+}
+
+fn WavSpec wavSpec(int32 format, int32 bytes, int32 channels, int64 frames) {
+    WavSpec s = WavSpec.make();
+    s.format = format;
+    s.bytes = bytes;
+    s.channels = channels;
+    s.frames = frames;
+    return s;
+}
+
+// ---- the cases --------------------------------------------------------------------------------------------------------
+
+unsafe fn string u8Mono() { return decodesAsDrWav(spec: wavSpec(format: 1, bytes: 1, channels: 1, frames: 1000), perPoll: 65536); }
+
+unsafe fn string s16Chunks() {
+    WavSpec s = wavSpec(format: 1, bytes: 2, channels: 2, frames: 1000);
+    s.extra = true;
+    return decodesAsDrWav(spec: s, perPoll: 65536);
+}
+
+unsafe fn string s24Odd() { return decodesAsDrWav(spec: wavSpec(format: 1, bytes: 3, channels: 2, frames: 1001), perPoll: 65536); }
+
+unsafe fn string s32Mono() { return decodesAsDrWav(spec: wavSpec(format: 1, bytes: 4, channels: 1, frames: 1000), perPoll: 65536); }
+
+unsafe fn string f32Stereo() {
+    WavSpec s = wavSpec(format: 3, bytes: 4, channels: 2, frames: 1000);
+    s.extra = true;
+    return decodesAsDrWav(spec: s, perPoll: 65536);
+}
+
+unsafe fn string f64Mono() { return decodesAsDrWav(spec: wavSpec(format: 3, bytes: 8, channels: 1, frames: 1000), perPoll: 65536); }
+
+unsafe fn string extS24() {
+    WavSpec s = wavSpec(format: 1, bytes: 3, channels: 6, frames: 500);
+    s.ext = true;
+    return decodesAsDrWav(spec: s, perPoll: 65536);
+}
+
+unsafe fn string extF32() {
+    WavSpec s = wavSpec(format: 3, bytes: 4, channels: 2, frames: 1000);
+    s.ext = true;
+    return decodesAsDrWav(spec: s, perPoll: 65536);
+}
+
+unsafe fn string rf64Sizes() {
+    WavSpec s = wavSpec(format: 1, bytes: 2, channels: 2, frames: 1000);
+    s.rf64 = true;
+    return decodesAsDrWav(spec: s, perPoll: 65536);
+}
+
+// An RF64 whose data chunk is not its last: its data's size is its ds64's, not the rest of the file.
+unsafe fn string rf64Trailer() {
+    WavSpec s = wavSpec(format: 1, bytes: 2, channels: 2, frames: 1000);
+    s.rf64 = true;
+    s.trailer = true;
+    return decodesAsDrWav(spec: s, perPoll: 65536);
+}
+
+// A RIFF's data chunk followed by another chunk: the data's size is its own.
+unsafe fn string riffTrailer() {
+    WavSpec s = wavSpec(format: 1, bytes: 3, channels: 1, frames: 999);
+    s.trailer = true;
+    return decodesAsDrWav(spec: s, perPoll: 65536);
+}
+
+// 12-bit samples, two bytes each, read as dr_wav reads them.
+unsafe fn string twelveBit() {
+    WavSpec s = wavSpec(format: 1, bytes: 2, channels: 2, frames: 1000);
+    s.bits = 12;
+    return decodesAsDrWav(spec: s, perPoll: 65536);
+}
+
+// A file cut partway through a frame holds the whole frames before the cut, as dr_wav reads it.
+unsafe fn string cutMidFrame() {
+    WavSpec s = wavSpec(format: 1, bytes: 3, channels: 2, frames: 1000);
+    s.cutAt = 44 + 700 * 6 + 4;
+    return decodesAsDrWav(spec: s, perPoll: 65536);
+}
+
+// In polls smaller than its length, each poll decodes its budget, and every sample is still dr_wav's.
+unsafe fn string polledInPieces() {
+    return decodesAsDrWav(spec: wavSpec(format: 1, bytes: 2, channels: 2, frames: 1000), perPoll: 7);
+}
+
+// A request polled 300 frames at a time answers Pending at 300, 600 and 900, then Ready, and Ready again.
+unsafe fn string pendingThenReady() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    UnsafePtr<int64> c = addr(of: cells[0]);
+    Result<DecodeRequest, AudioError> made =
+        decodeAudioData(audioData: wavOf(spec: wavSpec(format: 1, bytes: 2, channels: 1, frames: 1000)),
+                        options: optionsIn(c: c, perPoll: 300));
+    DecodeRequest r = match (give made) {
+        case Ok(value: x): give x;
+        case Err(error: e): { string n = named(e: e); return "the decode answered ${n}"; }
+    };
+    InlineArray<int64>#(3) due = [300, 600, 900];
+    isize i = 0;
+    while (i < 3) {
+        DecodeStatus s = r.poll();
+        int64 d = due[i];
+        bool right = match (s) { case Pending(framesDecoded: n): n == d; case Ready(buffer: b): false; case Failed(error: e): false; };
+        if (!right) { string w = said(s: s); return "poll ${i} answered ${w} where Pending(${d}) was due"; }
+        i = i + 1;
+    }
+    int32 again = 0;
+    while (again < 2) {
+        DecodeStatus s = r.poll();
+        bool ready = match (s) { case Ready(buffer: b): b.length() == 1000; case Pending(framesDecoded: n): false; case Failed(error: e): false; };
+        if (!ready) { string w = said(s: s); return "the poll after 900 frames (${again}) answered ${w} where Ready with 1,000 frames was due"; }
+        again = again + 1;
+    }
+    return "";
+}
+
+// A budget of the whole length decodes it in one poll.
+unsafe fn string wholeInOnePoll() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    UnsafePtr<int64> c = addr(of: cells[0]);
+    Result<DecodeRequest, AudioError> made =
+        decodeAudioData(audioData: wavOf(spec: wavSpec(format: 1, bytes: 2, channels: 2, frames: 1000)),
+                        options: optionsIn(c: c, perPoll: 1000));
+    DecodeRequest r = match (give made) {
+        case Ok(value: x): give x;
+        case Err(error: e): { string n = named(e: e); return "the decode answered ${n}"; }
+    };
+    DecodeStatus s = r.poll();
+    bool ready = match (s) { case Ready(buffer: b): true; case Pending(framesDecoded: n): false; case Failed(error: e): false; };
+    string w = said(s: s);
+    return ready ? "" : "the first poll answered ${w}";
+}
+
+// A WAV at 44,100 Hz decodes to a buffer at 44,100 Hz: a decode never converts (decision 86).
+unsafe fn string keepsItsRate() {
+    WavSpec s = wavSpec(format: 1, bytes: 2, channels: 2, frames: 1000);
+    s.rate = 44100;
+    return decodesAsDrWav(spec: s, perPoll: 65536);
+}
+
+// Its samples come from the options' memory, and go back once the request and the buffer are gone.
+unsafe fn string drawnFromTheMemory() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    UnsafePtr<int64> c = addr(of: cells[0]);
+    {
+        Result<DecodeRequest, AudioError> made =
+            decodeAudioData(audioData: wavOf(spec: wavSpec(format: 1, bytes: 2, channels: 2, frames: 1000)),
+                            options: optionsIn(c: c, perPoll: 65536));
+        DecodeRequest r = match (give made) {
+            case Ok(value: x): give x;
+            case Err(error: e): { string n = named(e: e); return "the decode answered ${n}"; }
+        };
+        int64 bytesOut = cells[1];
+        if (bytesOut < 8000) { return "the decode drew ${bytesOut} bytes from the memory, fewer than its 8,000 of samples"; }
+        Optional<AudioBuffer> ready = polledReady(r: r, polls: 10);
+        bool got = match (ready) { case Some(value: b): true; case None: false; };
+        if (!got) { return "the decode was never ready"; }
+    }
+    int64 left = cells[0];
+    return left == 0 ? "" : "${left} blocks were still drawn once the request and the buffer were gone";
+}
+
+// With no room for its samples it is OutOfMemory, and nothing is left drawn.
+unsafe fn string noRoom() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = 100;
+    UnsafePtr<int64> c = addr(of: cells[0]);
+    Result<DecodeRequest, AudioError> made =
+        decodeAudioData(audioData: wavOf(spec: wavSpec(format: 1, bytes: 2, channels: 2, frames: 1000)),
+                        options: optionsIn(c: c, perPoll: 65536));
+    string got = match (made) { case Ok(value: r): "a request"; case Err(error: e): named(e: e); };
+    if (got != "OutOfMemory") { return "the decode answered ${got} where OutOfMemory was due"; }
+    int64 out = cells[0];
+    return out == 0 ? "" : "${out} blocks were left drawn";
+}
+
+unsafe fn string notAWav() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    UnsafePtr<int64> c = addr(of: cells[0]);
+    DynamicArray<uint8> junk = DynamicArray.empty();
+    int32 i = 0;
+    while (i < 64) {
+        junk.add(item: truncate<uint8>(i * 37 + 11));
+        i = i + 1;
+    }
+    Result<DecodeRequest, AudioError> made = decodeAudioData(audioData: give junk, options: optionsIn(c: c, perPoll: 65536));
+    string got = match (made) { case Ok(value: r): "a request"; case Err(error: e): named(e: e); };
+    return got == "Encoding" ? "" : "64 bytes of no format answered ${got} where Encoding was due";
+}
+
+unsafe fn string noBytes() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    UnsafePtr<int64> c = addr(of: cells[0]);
+    Result<DecodeRequest, AudioError> made = decodeAudioData(audioData: DynamicArray.empty(), options: optionsIn(c: c, perPoll: 65536));
+    string got = match (made) { case Ok(value: r): "a request"; case Err(error: e): named(e: e); };
+    return got == "Encoding" ? "" : "no bytes answered ${got} where Encoding was due";
+}
+
+unsafe fn string adpcm() {
+    WavSpec s = wavSpec(format: 1, bytes: 2, channels: 2, frames: 100);
+    s.tag = 2;
+    return refused(spec: s, due: AudioError::Encoding);
+}
+
+unsafe fn string floatOf16() { return refused(spec: wavSpec(format: 3, bytes: 2, channels: 1, frames: 100), due: AudioError::Encoding); }
+
+unsafe fn string cutBeforeTheData() {
+    WavSpec s = wavSpec(format: 1, bytes: 2, channels: 2, frames: 100);
+    s.cutAt = 30;
+    return refused(spec: s, due: AudioError::Encoding);
+}
+
+unsafe fn string notAWave() {
+    WavSpec s = wavSpec(format: 1, bytes: 2, channels: 2, frames: 100);
+    s.notWave = true;
+    return refused(spec: s, due: AudioError::Encoding);
+}
+
+unsafe fn string ds64PastInt64() {
+    WavSpec s = wavSpec(format: 1, bytes: 2, channels: 2, frames: 100);
+    s.rf64 = true;
+    s.hugeDs64 = true;
+    return refused(spec: s, due: AudioError::Encoding);
+}
+
+unsafe fn string noChannels() { return refused(spec: wavSpec(format: 1, bytes: 2, channels: 0, frames: 10), due: AudioError::Encoding); }
+
+// A rate past float32's whole numbers is NotSupported, as any past 768,000 Hz is.
+unsafe fn string rateTooHigh() {
+    WavSpec s = wavSpec(format: 1, bytes: 2, channels: 1, frames: 10);
+    s.rate = 16777217;
+    return refused(spec: s, due: AudioError::NotSupported);
+}
+
+unsafe fn string noFrames() { return refused(spec: wavSpec(format: 1, bytes: 2, channels: 2, frames: 0), due: AudioError::NotSupported); }
+
+unsafe fn string tooManyChannels() { return refused(spec: wavSpec(format: 1, bytes: 2, channels: 33, frames: 10), due: AudioError::NotSupported); }
+
+unsafe fn string rateTooLow() {
+    WavSpec s = wavSpec(format: 1, bytes: 2, channels: 1, frames: 10);
+    s.rate = 2999;
+    return refused(spec: s, due: AudioError::NotSupported);
+}
+
+unsafe fn string noBudget() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    UnsafePtr<int64> c = addr(of: cells[0]);
+    Result<DecodeRequest, AudioError> made =
+        decodeAudioData(audioData: wavOf(spec: wavSpec(format: 1, bytes: 2, channels: 1, frames: 10)), options: optionsIn(c: c, perPoll: 0));
+    string got = match (made) { case Ok(value: r): "a request"; case Err(error: e): named(e: e); };
+    return got == "NotSupported" ? "" : "a framesPerPoll of 0 answered ${got} where NotSupported was due";
+}
+
+// With AUDIO_WAV off (the gate's leg built `--undefine AUDIO_WAV`), a WAV is Encoding, nothing drawn (decision 83).
+unsafe fn string wavOff() { return refused(spec: wavSpec(format: 1, bytes: 2, channels: 2, frames: 1000), due: AudioError::Encoding); }
+
+@compileFor(!AUDIO_WAV)
+fn void decodeTests(ref Tally t) {
+    t.verdict(name: "decode, AUDIO_WAV off: a WAV is Encoding, nothing drawn", why: wavOff());
+    t.verdict(name: "decode, AUDIO_WAV off: bytes in no format are Encoding", why: notAWav());
+    t.verdict(name: "decode, AUDIO_WAV off: no bytes are Encoding", why: noBytes());
+}
+
+@compileFor(AUDIO_WAV)
+fn void decodeTests(ref Tally t) {
+    t.verdict(name: "decode: 8-bit mono, every sample dr_wav's", why: u8Mono());
+    t.verdict(name: "decode: 16-bit stereo past a fact, an odd LIST and a junk chunk, every sample dr_wav's", why: s16Chunks());
+    t.verdict(name: "decode: 24-bit stereo of an odd length, every sample dr_wav's", why: s24Odd());
+    t.verdict(name: "decode: 32-bit mono, every sample dr_wav's", why: s32Mono());
+    t.verdict(name: "decode: float32 stereo, every sample dr_wav's", why: f32Stereo());
+    t.verdict(name: "decode: float64 mono, each rounded as dr_wav rounds it", why: f64Mono());
+    t.verdict(name: "decode: WAVE_FORMAT_EXTENSIBLE, 24-bit in 6 channels, every sample dr_wav's", why: extS24());
+    t.verdict(name: "decode: WAVE_FORMAT_EXTENSIBLE, float32 stereo, every sample dr_wav's", why: extF32());
+    t.verdict(name: "decode: RF64, its sizes in its ds64 chunk, every sample dr_wav's", why: rf64Sizes());
+    t.verdict(name: "decode: an RF64 with a chunk after its data, its data's size its ds64's, every sample dr_wav's", why: rf64Trailer());
+    t.verdict(name: "decode: a RIFF with a chunk after its data, every sample dr_wav's", why: riffTrailer());
+    t.verdict(name: "decode: 12-bit samples in two bytes, every sample dr_wav's", why: twelveBit());
+    t.verdict(name: "decode: a file cut partway through a frame holds the whole frames before the cut, as dr_wav", why: cutMidFrame());
+    t.verdict(name: "decode: polled 7 frames at a time, every sample still dr_wav's", why: polledInPieces());
+    t.verdict(name: "decode: polled 300 at a time, Pending at 300, 600 and 900, then Ready, and Ready again", why: pendingThenReady());
+    t.verdict(name: "decode: a budget of the whole length decodes in one poll", why: wholeInOnePoll());
+    t.verdict(name: "decode: a WAV at 44,100 Hz keeps its rate (decision 86), every sample dr_wav's", why: keepsItsRate());
+    t.verdict(name: "decode: its samples come from the options' memory and go back once nothing holds them", why: drawnFromTheMemory());
+    t.verdict(name: "decode: with no room it is OutOfMemory, nothing left drawn", why: noRoom());
+    t.verdict(name: "decode: bytes in no format are Encoding", why: notAWav());
+    t.verdict(name: "decode: no bytes are Encoding", why: noBytes());
+    t.verdict(name: "decode: a WAV of MS ADPCM, which the reader does not read, is Encoding", why: adpcm());
+    t.verdict(name: "decode: a float of 16 bits is Encoding", why: floatOf16());
+    t.verdict(name: "decode: a file cut before its data is Encoding", why: cutBeforeTheData());
+    t.verdict(name: "decode: a RIFF that is not a WAVE is Encoding", why: notAWave());
+    t.verdict(name: "decode: an RF64 whose ds64 says 2^63 bytes of data is Encoding", why: ds64PastInt64());
+    t.verdict(name: "decode: a WAV of no channels is Encoding", why: noChannels());
+    t.verdict(name: "decode: a WAV of no frames is NotSupported, as an AudioBuffer of none is", why: noFrames());
+    t.verdict(name: "decode: 33 channels are NotSupported", why: tooManyChannels());
+    t.verdict(name: "decode: a rate below 3,000 Hz is NotSupported", why: rateTooLow());
+    t.verdict(name: "decode: a rate of 16,777,217 Hz, past what a float32 holds whole, is NotSupported", why: rateTooHigh());
+    t.verdict(name: "decode: a framesPerPoll below 1 is NotSupported", why: noBudget());
+}

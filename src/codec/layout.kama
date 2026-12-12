@@ -1,0 +1,24 @@
+// audio::codec::PcmLayout, what a container's header says of its samples (decisions 83 and 85).
+//
+// - **A layout is plain numbers,** so the decode, which every program compiles, can hold one whichever codecs are on:
+//   a field of a type in a gated file could not be (kama gates a whole declaration, never a member).
+// - **`known`** says a codec read the header. Bytes no codec turned on reads, whatever they are, the decode answers as
+//   `Encoding`.
+
+export { PcmLayout, PCM_INT, PCM_FLOAT };
+
+comptime int32 PCM_INT = 1;      // WAVE_FORMAT_PCM: integers, unsigned at 8 bits and signed above
+comptime int32 PCM_FLOAT = 3;    // WAVE_FORMAT_IEEE_FLOAT
+
+// What a header says of its samples: interleaved frames of `channels` samples, each `bytes` long, from `dataAt`.
+type value PcmLayout {
+    public bool known = false;
+    public int32 format = 0;       // PCM_INT or PCM_FLOAT
+    public int32 channels = 0;
+    public int64 rate = 0;         // in whole Hz
+    public int32 bytes = 0;        // a sample's, in the file
+    public int64 frames = 0;       // the whole frames the file holds
+    public isize dataAt = 0;       // the first sample's byte
+
+    public ctor none() { }
+}

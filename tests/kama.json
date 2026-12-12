@@ -8,10 +8,10 @@
   "entry": "src/main.kama",
   "reproducible-float": true,
   "cincludes": ["csrc"],
-  "csources": ["csrc/thr.c", "csrc/heap.c"],
+  "csources": ["csrc/thr.c", "csrc/heap.c", "csrc/drwav_ref.c"],
   "jsLibraries": ["js/page.js"],
   "emSettings": { "WASM_WORKERS": 1, "AUDIO_WORKLET": 1, "MAXIMUM_MEMORY": "64MB" },
-  "flags": { "MAIN_IN_WORKER": {} },
+  "flags": { "MAIN_IN_WORKER": {}, "AUDIO_WAV": { "default": true } },
   "select": {
     "TARGET": {
       "HOST": { "assets": "goldens" },

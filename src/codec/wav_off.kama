@@ -1,0 +1,14 @@
+file @compileFor(!AUDIO_WAV);
+
+// audio::codec's WAV when the program did not turn it on (decision 83): the same names as `wav.kama`'s, reading
+// nothing, so the decode compiles either way and answers a WAV as `Encoding`.
+
+import { PcmLayout, std::collections::ConstView };
+
+export { wavLayout, wavFrames };
+
+// Never `known`.
+unsafe fn PcmLayout wavLayout(ConstView<uint8> b) { return PcmLayout.none(); }
+
+// Never reached: no layout of this file's is `known`.
+unsafe fn void wavFrames(ConstView<uint8> b, const ref PcmLayout layout, int64 from, int64 count, UnsafePtr<float32> first) { }

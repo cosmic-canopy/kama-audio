@@ -5,6 +5,14 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- `decodeAudioData`, `DecodeRequest`, `DecodeStatus` and `DecodeOptions`, Web Audio's `decodeAudioData` as a request
+  the program polls (decisions 83 to 86): the bytes taken in, the header read and the buffer's samples drawn from the
+  program's memory at the call, then up to `framesPerPoll` frames decoded at each `poll()`, which answers `Pending`, then
+  `Ready` with the `AudioBuffer`. A decode never converts the rate: the buffer keeps the file's. `AudioError::Encoding`,
+  Web Audio's `EncodingError`, for bytes in no format a codec the program turned on reads (2026-12-12).
+- WAV, the first codec, read in kama, behind the package flag `AUDIO_WAV`, off by default, which a program turns on in
+  its own manifest (decisions 83 and 84): RIFF and RF64, integers of 8 to 32 bits and float of 32 and 64, plain or under
+  WAVE_FORMAT_EXTENSIBLE, every sample dr_wav's (2026-12-12).
 - `WebAudioDevice` and `WebAudioDeviceOptions`, the package's device on the web (decisions 12, 53 and 63 to 68): the
   page's `AudioContext` and the Wasm Audio Worklet on the shared route, `main` on the page, its worklet's stack drawn
   from the program's memory and sized at the open, a close that stops the render at once, the block given back once

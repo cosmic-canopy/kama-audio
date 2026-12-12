@@ -9,7 +9,7 @@
 
 import { core::println, Tally, ringTests, backlogTests, slotsTests, slotArrayTests, nodesTests, commandsTests,
          audioSideTests, connectTests, disconnectTests, renderTests, suspendTests, destinationTests, constantTests, stopTests,
-         paramTests, automationTests, bufferTests, bufferSourceTests, mixTests, goldenTests, loopTests, curveTests,
+         paramTests, automationTests, bufferTests, bufferSourceTests, decodeTests, mixTests, goldenTests, loopTests, curveTests,
          rateTests, deviceTests, tripleTests, realtimeTests, byMessageTests, clockTests, miniaudioTests, realOutputTests, webDeviceRun,
          webGestureRun, webPageRun, core::env::envOr, core::env::args, core::env::Args };
 
@@ -68,6 +68,15 @@ fn uint8 main() {
         if (bad > 0) { return 1; }
         return 0;
     }
+    // Its AUDIO_WAV-off leg (decision 83): only the decode's cases, in the build with the flag off.
+    if (envOr(name: "KAMA_AUDIO_TESTS", dflt: "") == "decode") {
+        decodeTests(t: t);
+        int32 ran = t.count();
+        int32 bad = t.failed();
+        println(s: "audio tests: ${ran} cases, ${bad} failed");
+        if (bad > 0) { return 1; }
+        return 0;
+    }
     ringTests(t: t);
     backlogTests(t: t);
     slotsTests(t: t);
@@ -86,6 +95,7 @@ fn uint8 main() {
     automationTests(t: t);
     bufferTests(t: t);
     bufferSourceTests(t: t);
+    decodeTests(t: t);
     mixTests(t: t);
     goldenTests(t: t);
     loopTests(t: t);

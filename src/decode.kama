@@ -1,0 +1,83 @@
+// audio::decodeAudioData, Web Audio's `decodeAudioData` as a request the program polls (decision 85), reading only the
+// codecs the program turned on (decision 83), its buffer at the file's own rate (decision 86).
+//
+// - **`decodeAudioData(audioData:, options:)` takes the bytes,** as Web Audio's detaches its `ArrayBuffer`, reads their
+//   header at once, and draws the buffer's samples from `options.memory` (decision 44): `Encoding`, Web Audio's
+//   `EncodingError`, for bytes in no format the program turned on or a header it cannot read; `NotSupported` for a
+//   shape no `AudioBuffer` takes (1 to 32 channels, at least one frame, 3,000 to 768,000 Hz) or a `framesPerPoll`
+//   below 1; `OutOfMemory` with no room, nothing then left drawn.
+// - **`poll()` decodes up to `options.framesPerPoll` frames on the calling thread,** and answers `Pending` with the
+//   frames decoded so far, or `Ready` with the `AudioBuffer`, again at every poll after. A budget of the whole length
+//   decodes in one poll. `Failed` is for a codec that finds its data bad partway; WAV's never does, a short file's
+//   whole frames being its length.
+// - **A decode never converts the rate** (decision 86): the buffer carries the file's, and a source plays it at the
+//   buffer's rate over the context's. Web Audio's converts to the context's; this is the one place the two differ.
+
+import { audio::codec::PcmLayout, audio::codec::wavLayout, audio::codec::wavFrames, audio::graph::Samples,
+         audio::graph::samplesFrom, audio::graph::shapeSupported, AudioBuffer, AudioError, AudioMemory,
+         std::collections::DynamicArray, std::memory::Shared };
+
+export { decodeAudioData, DecodeRequest, DecodeStatus, DecodeOptions };
+
+// `decodeAudioData`'s options: the frames a poll decodes at most, and the memory the buffer's samples are drawn from.
+type value DecodeOptions {
+    public int64 framesPerPoll = 65536;
+    public AudioMemory memory = AudioMemory.global();
+
+    public ctor make() { }
+}
+
+// Where a decode is.
+type enum DecodeStatus {
+    Pending(int64 framesDecoded),
+    Ready(AudioBuffer buffer),
+    Failed(AudioError error);
+}
+
+type resource DecodeRequest {
+    DynamicArray<uint8> bytes;
+    PcmLayout layout;
+    Shared<Samples, AudioMemory> samples;
+    int64 perPoll;
+    int64 decoded = 0;
+
+    // A request over `bytes` as `layout` reads them, into `samples`. Its layout's type is in `audio::codec`, so only
+    // the package makes one.
+    public ctor of(DynamicArray<uint8> bytes, PcmLayout layout, Shared<Samples, AudioMemory> samples, int64 perPoll) {
+        this.bytes = give bytes;
+        this.layout = layout;
+        this.samples = give samples;
+        this.perPoll = perPoll;
+    }
+
+    public unsafe fn DecodeStatus poll() {
+        int64 left = this.layout.frames - this.decoded;
+        if (left > 0) {
+            int64 count = left < this.perPoll ? left : this.perPoll;
+            wavFrames(b: this.bytes.view(), layout: this.layout, from: this.decoded, count: count,
+                      first: this.samples.firstMut());
+            this.decoded = this.decoded + count;
+        }
+        if (this.decoded < this.layout.frames) { return DecodeStatus::Pending(framesDecoded: this.decoded); }
+        return DecodeStatus::Ready(buffer: AudioBuffer.of(samples: copy this.samples));
+    }
+}
+
+// Starts a decode of `audioData`, which it takes.
+unsafe fn Result<DecodeRequest, AudioError> decodeAudioData(DynamicArray<uint8> audioData, DecodeOptions options) {
+    PcmLayout layout = wavLayout(b: audioData.view());
+    if (!layout.known) { return Result::Err(error: AudioError::Encoding); }
+    if (options.framesPerPoll < 1) { return Result::Err(error: AudioError::NotSupported); }
+    float32 rate = cast<float32>(layout.rate);
+    if (!shapeSupported(channels: layout.channels, frames: layout.frames, sampleRate: rate)) {
+        return Result::Err(error: AudioError::NotSupported);
+    }
+    Result<Shared<Samples, AudioMemory>, AudioError> drawn =
+        samplesFrom(memory: options.memory, channels: layout.channels, frames: layout.frames, sampleRate: rate);
+    Shared<Samples, AudioMemory> samples = match (give drawn) {
+        case Ok(value: s): give s;
+        case Err(error: e): { return Result::Err(error: e); }
+    };
+    return Result::Ok(value: DecodeRequest.of(bytes: give audioData, layout: layout, samples: give samples,
+                                              perPoll: options.framesPerPoll));
+}

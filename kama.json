@@ -18,7 +18,11 @@
     "rt": { "visibility": "public" },
     "dsp": { "visibility": "public" },
     "graph": { "visibility": "internal" },
-    "store": { "visibility": "internal" }
+    "store": { "visibility": "internal" },
+    "codec": { "visibility": "internal" }
+  },
+  "flags": {
+    "AUDIO_WAV": { "default": false }
   },
   "cincludes": ["csrc"],
   "csources": [

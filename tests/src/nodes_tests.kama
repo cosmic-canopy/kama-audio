@@ -90,6 +90,7 @@ fn string named(AudioError e) {
         case Range: "Range";
         case TooManyEvents: "TooManyEvents";
         case TooManyBuffers: "TooManyBuffers";
+        case Encoding: "Encoding";
     };
 }
 

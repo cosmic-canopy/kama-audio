@@ -24,11 +24,12 @@ Decision 31 sets the first cut:
 
 | Module | What it holds |
 |---|---|
-| `audio` | the lower tier, Web Audio's graph under Web Audio's names: `AudioMemory`, `BaseAudioContext`, `OfflineAudioContext`, `OfflineAudioContextOptions`, `AudioError`, `AudioNode`, `AudioDestinationNode`, `GainNode`, `ConstantSourceNode`, `ConstantSourceOptions`, `AudioBuffer`, `RenderRequest`, `RenderStatus`; the real-time context, `AudioContext`, `AudioContextOptions` and `AudioContextState`; and the device it is handed (decisions 53 and 56), `AudioDevice`, `boxDevice`, `DeviceRender`, `DeviceRequest`, `LatencyHint`, `DeviceFormat`, `DeviceError`, `DeviceState`, `ManualDevice`, `ManualDeviceOptions`, natively `MiniaudioDevice` and `MiniaudioDeviceOptions`, and on the web `WebAudioDevice` and `WebAudioDeviceOptions` |
+| `audio` | the lower tier, Web Audio's graph under Web Audio's names: `AudioMemory`, `BaseAudioContext`, `OfflineAudioContext`, `OfflineAudioContextOptions`, `AudioError`, `AudioNode`, `AudioDestinationNode`, `GainNode`, `ConstantSourceNode`, `ConstantSourceOptions`, `AudioBuffer`, `RenderRequest`, `RenderStatus`; the decode, `decodeAudioData`, `DecodeRequest`, `DecodeStatus` and `DecodeOptions`; the real-time context, `AudioContext`, `AudioContextOptions` and `AudioContextState`; and the device it is handed (decisions 53 and 56), `AudioDevice`, `boxDevice`, `DeviceRender`, `DeviceRequest`, `LatencyHint`, `DeviceFormat`, `DeviceError`, `DeviceState`, `ManualDevice`, `ManualDeviceOptions`, natively `MiniaudioDevice` and `MiniaudioDeviceOptions`, and on the web `WebAudioDevice` and `WebAudioDeviceOptions` |
 | `audio::sound` | the upper tier: sounds, voices, buses, snapshots and emitters. Not made yet |
 | `audio::rt` | the real-time primitives that the engine and a program's own DSP share: `Ring`, `Backlog`, `SlotTable`, `SlotArray`, `TripleBuffer`, `OutputClock`, `CapacityError`, `slotOf`, `generationOf` |
 | `audio::dsp` | the DSP that the engine and a program's own share, public for `audio::rt`'s reasons (the tests program, and the DAW and speech packages, reach only public modules): `RateConverter` and `RateError` |
 | `audio::store` | **internal**: `Slots`, the storage under every declared capacity, taken once from the allocator a part is handed and never grown. std's collections cannot serve, since each traps when its allocator has no room (KAMA_GAPS.md KAUD-7). Its indexer masks a ring's counter at the array, and an index already in the array, as every part kept by slot uses, skips the division |
+| `audio::codec` | **internal**: what the decode reads with, each codec behind the package flag a program turns on (decision 83): `PcmLayout`, what a header says of its samples, and WAV's `wavLayout` and `wavFrames`, from `codec/wav.kama` under `AUDIO_WAV` and from `codec/wav_off.kama`, which reads nothing, without it |
 | `audio::graph` | **internal**: what a context and its nodes share, `ContextState`, `NodeHold`, `NodeLink`, the commands (`Command` and `NodeKind`), `Connections` and `Samples`; an offline render's own parts, `OfflineRender`; `Link`, how a context's state reaches its audio side (decision 71), whose one end so far is `InPlace`, the audio side in the state's own block; and the audio side, `AudioSide`, which holds the `Engine`, the rings' far ends and the snapshot's writing side, with the `Snapshot` and its `SnapshotRow`s it publishes, the `Feed` a real-time context's device is handed, `EngineNode`, a slot's `Output`, the marks of the lifetime walk and the order's search (`Mark`) and the way back's `Event`. The package's own modules import it, and no program can |
 
 ## The command protocol's two halves
@@ -1320,6 +1321,93 @@ Web Audio's § AudioBufferSourceNode).
     100 down to 1 and 1,099 down to 1,000, and it ends: green on its first run, and proved by the mutation that reads
     the silent frame (channel 0 read 1,000, channel 1's first frame), and by the buffer player's two that waited for
     stereo buffers (§ Proved by mutation), each caught.
+
+## Decoding
+
+**Web Audio's `decodeAudioData`, as a request the program polls** (decision 85), each codec one the program turned on
+(decision 83), its buffer at the file's own rate (decision 86). WAV is the first codec, read in kama (decision 84).
+
+### The codecs' flags
+
+- **Each codec is a flag of the package's manifest, off by default:** `AUDIO_WAV` so far. A program turns on the ones it
+  plays, in its own manifest, `"flags": { "AUDIO_WAV": { "default": true } }`, or with `--define AUDIO_WAV`.
+- **A codec's kama files are gated on its flag** (`file @compileFor(AUDIO_WAV)`), and a file gated on its negation
+  exports the same names reading nothing, so the decode, which every program compiles, compiles either way. A program
+  that did not turn a codec on compiles and links none of it, and its decode answers that codec's files as `Encoding`.
+- **The package's own `kama check` analyses each codec's files** in the configuration that turns it on, an error there
+  tagged with its flag.
+
+### `audio::decodeAudioData`
+
+`decodeAudioData(audioData:, options:)` (an `unsafe fn`, as the byte views it reads are) answers
+`Result<DecodeRequest, AudioError>`:
+- **It takes the bytes,** a `DynamicArray<uint8>` given in, as Web Audio's detaches its `ArrayBuffer`, and the request
+  holds them until it goes.
+- **It reads the header at once,** and answers `Encoding`, Web Audio's `EncodingError`, for bytes in no format a codec
+  the program turned on reads: no bytes, bytes in no format, a format the codec does not read, or a header cut short.
+- **`NotSupported` for a shape no `AudioBuffer` takes** (1 to 32 channels, at least one frame, 3,000 to 768,000 Hz, as
+  `AudioBuffer.make`'s), and for a `framesPerPoll` below 1.
+- **It draws the buffer's samples from `options.memory` at once** (decision 44), all its channels in one block, and
+  answers `OutOfMemory` with no room, nothing then left drawn.
+- **It never converts the rate** (decision 86): the buffer carries the file's, and a source plays it at the buffer's
+  rate over the context's. Web Audio's converts to the context's; this is the one place the two differ.
+
+`DecodeOptions.make()` has `framesPerPoll`, 65,536 frames by default, and `memory`, the global heap by default.
+
+### `audio::DecodeRequest` and `audio::DecodeStatus`
+
+- **`poll()` decodes up to `framesPerPoll` frames on the calling thread,** into the buffer's planar channels, and answers
+  `Pending(framesDecoded:)` with the frames decoded so far, or `Ready(buffer:)` with the `AudioBuffer`, again at every
+  poll after. A budget of the whole length decodes it in one poll.
+- **`Failed(error:)`** is for a codec that finds its data bad partway. WAV's never does: a file cut short holds the whole
+  frames before its end, its length.
+- **The samples go back to their memory** once the request and every handle on the buffer are gone.
+
+### WAV
+
+`audio::codec`'s WAV, `codec/wav.kama` under `AUDIO_WAV` (decision 84):
+- **It reads** RIFF and RF64 (its sizes in a `ds64` chunk, which a data chunk not the file's last needs); integers of 1
+  to 4 bytes a sample (unsigned at 8 bits, signed above; a sample of 12 bits read as the two bytes it sits in, as dr_wav reads it) and IEEE float
+  at 32 and 64 bits, plain or under WAVE_FORMAT_EXTENSIBLE, the format then its sub-format GUID's first two bytes. Any
+  other chunk is skipped, with its pad byte when odd.
+- **It does not read** MS and IMA ADPCM, A-law and µ-law, Wave64, RIFX or AIFF, a float of another width, a WAV of no
+  channels, a RIFF that is not a WAVE, or a `ds64` whose data size passes 2^63: each is `Encoding`.
+- **A file cut short holds the whole frames before its end,** as dr_wav reads it.
+- **Its samples are dr_wav's, bit for bit:** 8-bit `(x - 128) / 128`, 16-bit `x / 2^15`, 24-bit `x / 2^23` and 32-bit
+  `x / 2^31` in float64, and float64 rounded to float32.
+- **Its loops check their range once,** with an `assert` that traps in every build, then read and write through raw
+  pointers with no check of their own; 16-bit samples are `int16` loads on a little-endian target, each on an even byte,
+  as every chunk starts on one, and byte by byte on a big-endian one. It writes channel c's frame f at
+  `c * frames + f`, in its one pass. Safe kama cannot yet read packed little-endian samples at that speed (KAMA_GAPS.md
+  KAUD-19).
+
+### Tested
+
+- **`tests/src/decode_tests.kama`, the `decode` cases,** 32 of them, each WAV written by the cases as a file holds it
+  and held to dr_wav's reading of the same bytes, every sample bit for bit (dr_wav compiled into the tests program
+  alone, `tests/csrc/drwav_ref.c`, dr_libs' `f12e197`):
+  - 8-bit mono, 16-bit stereo past a fact, an odd LIST and a junk chunk, 24-bit stereo of an odd length, 32-bit mono,
+    float32 stereo, float64 mono, 24-bit in 6 channels and float32 stereo under WAVE_FORMAT_EXTENSIBLE, RF64, RF64 and
+    RIFF with a chunk after the data, and 12-bit samples in two bytes;
+  - a file cut partway through a frame;
+  - polled 7 frames at a time; polled 300 at a time, `Pending` at 300, 600 and 900, then `Ready`, and `Ready` again; a
+    budget of the whole length in one poll;
+  - a WAV at 44,100 Hz keeps its rate;
+  - the samples drawn from the options' memory and given back once nothing holds them; with no room, `OutOfMemory`,
+    nothing left drawn;
+  - `Encoding` for bytes in no format, no bytes, MS ADPCM, a float of 16 bits, a file cut before its data, a RIFF that
+    is not a WAVE, a `ds64` of 2^63 bytes and no channels; `NotSupported` for no frames, 33 channels, a rate below
+    3,000 Hz or of 16,777,217, and a `framesPerPoll` of 0.
+  The first 25 were seen red against a stub first (20 failed; the 5 `Encoding` refusals were green against it), and the
+  rest were written for mutations.
+- **With `AUDIO_WAV` off,** the gate's leg built `--undefine AUDIO_WAV` runs the decode's cases alone
+  (`KAMA_AUDIO_TESTS=decode`), its 3 for that build: a WAV is `Encoding`, nothing drawn, and so are bytes in no format
+  and no bytes. The leg fails unless all 3 pass, so a build that left the flag on fails it.
+- **Proved by mutation** (`.scratch/aud21/mutate.py`, each mutation built natively in debug and its decode cases run):
+  25 mutations of the reader and the decode, 25 caught, 4 of them by a trap (a `ds64` past 2^63 cast, a WAV of no
+  channels dividing by zero, and the range's `assert`, twice). One more, the decode's own integer check of the rate,
+  survived: casting a rate to float32 rounds rather than traps, and the shape's check refuses it, so the check was
+  removed.
 
 ## The device
 

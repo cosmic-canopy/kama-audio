@@ -23,7 +23,7 @@ export { BaseAudioContext, OfflineAudioContext, OfflineAudioContextOptions, Audi
 // Why a context or a node was not made.
 type enum AudioError implements Error {
     NotSupported, OutOfMemory, TooManyNodes, TooManyCommands, TooManyConnections, InvalidAccess, InvalidState, IndexSize,
-    TooManySuspends, Range, TooManyEvents, TooManyBuffers;
+    TooManySuspends, Range, TooManyEvents, TooManyBuffers, Encoding;
 
     public const fn string message() {
         return match (this) {
@@ -39,6 +39,7 @@ type enum AudioError implements Error {
             case Range: "a value is outside its range, as Web Audio's RangeError: a time negative, not finite, or past 2^51 frames, a parameter's value not finite, an exponential ramp to 0, or a time constant below 0";
             case TooManyEvents: "every automation event the context declared is held; an event leaves once the render has passed it and the one after it has begun";
             case TooManyBuffers: "every buffer the context declared is held for its sources; a buffer comes back once the last source playing it has ended";
+            case Encoding: "the bytes are not audio the program can decode, as Web Audio's EncodingError: in no format the package reads, a header it cannot read, or a format whose codec the program did not turn on (the flag AUDIO_WAV for WAV)";
         };
     }
 }

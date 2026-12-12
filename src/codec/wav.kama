@@ -1,0 +1,187 @@
+file @compileFor(AUDIO_WAV);
+
+// audio::codec's WAV, read in kama (decision 84), when the program turns on AUDIO_WAV (decision 83).
+//
+// - **What it reads:** RIFF and RF64 (its sizes in a `ds64` chunk); integers at 8, 16, 24 and 32 bits (unsigned at 8,
+//   signed above) and IEEE float at 32 and 64, each plain or under WAVE_FORMAT_EXTENSIBLE, the format then its
+//   sub-format GUID's first two bytes; any other chunk skipped with its pad byte. Anything else is not `known`, so the
+//   decode answers `Encoding`: MS and IMA ADPCM, A-law and µ-law, Wave64, RIFX and AIFF, each a row of its own.
+// - **A file cut short** holds the whole frames before its end, as dr_wav reads it.
+// - **Its samples are dr_wav's,** bit for bit (the tests hold them to it): 8-bit `(x - 128) / 128`, 16-bit `x / 2^15`,
+//   24-bit `x / 2^23` and 32-bit `x / 2^31` in float64, float64 rounded to float32.
+// - **Its loops check their range once,** then read and write through raw pointers, with no check of their own, so
+//   they are the loops a C programmer writes, and as fast (RESEARCH.md § 19.2); 16-bit samples are read as `int16`
+//   loads on a little-endian target. Safe kama cannot yet read packed little-endian samples at that speed (KAUD-19).
+// - **It writes the buffer's planar channels in its one pass:** channel c's frame f at `c * frames + f`.
+
+import { PcmLayout, PCM_INT, PCM_FLOAT, std::collections::ConstView, std::num::loadU16,
+         std::num::loadU32, std::num::loadU64, std::num::ByteOrder };
+
+export { wavLayout, wavFrames };
+
+unsafe fn uint32 le32(ConstView<uint8> b, isize at) { return loadU32(from: b, at: at, order: ByteOrder::Little); }
+
+unsafe fn int32 le16(ConstView<uint8> b, isize at) {
+    return cast<int32>(loadU16(from: b, at: at, order: ByteOrder::Little));
+}
+
+// Whether `b` starts as a WAV does: `RIFF` or `RF64`, then `WAVE` at byte 8.
+unsafe fn bool looksLikeWav(ConstView<uint8> b) {
+    if (b.length() < 12) { return false; }
+    uint32 riff = le32(b: b, at: 0);
+    return (riff == 0x46464952 || riff == 0x34364652) && le32(b: b, at: 8) == 0x45564157;
+}
+
+// The layout of the WAV in `b`, `known` when this reader reads it.
+unsafe fn PcmLayout wavLayout(ConstView<uint8> b) {
+    PcmLayout layout = PcmLayout.none();
+    if (!looksLikeWav(b: b)) { return layout; }
+    isize n = b.length();
+    bool rf64 = le32(b: b, at: 0) == 0x34364652;                        // "RF64"
+    int64 longData = -1;
+    bool haveFormat = false;
+    isize at = 12;
+    while (at + 8 <= n) {
+        uint32 id = le32(b: b, at: at);
+        int64 size = cast<int64>(le32(b: b, at: at + 4));
+        isize body = at + 8;
+        if (id == 0x34367364) {                                         // "ds64": the RIFF's, the data's and the count
+            if (size < 24 || body + 24 > n) { return layout; }
+            uint64 data = loadU64(from: b, at: body + 8, order: ByteOrder::Little);
+            if (data > 0x7FFFFFFFFFFFFFFF) { return layout; }
+            longData = cast<int64>(data);
+        } else if (id == 0x20746d66) {                                  // "fmt "
+            if (size < 16 || body + 16 > n) { return layout; }
+            int32 tag = le16(b: b, at: body);
+            layout.channels = le16(b: b, at: body + 2);
+            layout.rate = cast<int64>(le32(b: b, at: body + 4));
+            int32 bits = le16(b: b, at: body + 14);
+            if (tag == 0xFFFE) {                                        // WAVE_FORMAT_EXTENSIBLE: the GUID's first two
+                if (size < 40 || body + 40 > n) { return layout; }
+                tag = le16(b: b, at: body + 24);
+            }
+            layout.format = tag;
+            layout.bytes = (bits + 7) / 8;
+            haveFormat = true;
+        } else if (id == 0x61746164) {                                  // "data"
+            bool readable = (layout.format == PCM_INT && layout.bytes >= 1 && layout.bytes <= 4)
+                            || (layout.format == PCM_FLOAT && (layout.bytes == 4 || layout.bytes == 8));
+            if (!haveFormat || !readable || layout.channels < 1) { return layout; }
+            int64 size64 = rf64 && size == 0xFFFFFFFF && longData >= 0 ? longData : size;
+            int64 there = cast<int64>(n - body);
+            if (size64 > there) { size64 = there; }
+            layout.frames = size64 / (cast<int64>(layout.channels) * cast<int64>(layout.bytes));
+            layout.dataAt = body;
+            layout.known = true;
+            return layout;
+        }
+        at = body + cast<isize>(size) + cast<isize>(size & 1);
+    }
+    return layout;
+}
+
+// Decodes frames `from` to `from + count` of the WAV in `b` into the planar samples at `first`, `layout.frames` a
+// channel.
+unsafe fn void wavFrames(ConstView<uint8> b, const ref PcmLayout layout, int64 from, int64 count, UnsafePtr<float32> first) {
+    isize ch = cast<isize>(layout.channels);
+    isize bytes = cast<isize>(layout.bytes);
+    isize stride = ch * bytes;
+    isize start = layout.dataAt + cast<isize>(from) * stride;
+    isize n = cast<isize>(count);
+    isize length = cast<isize>(layout.frames);
+    // The range, checked once: the loops below read and write with no check of their own.
+    assert(cond: from >= 0 && count >= 0 && from + count <= layout.frames && start + n * stride <= b.length(),
+           msg: "a WAV's frames read past its data");
+    UnsafeConstPtr<uint8> s = b.dataPtr();
+    isize c = 0;
+    while (c < ch) {
+        isize out = c * length + cast<isize>(from);
+        isize p = start + c * bytes;
+        if (layout.format == PCM_FLOAT && bytes == 4) {
+            float32Channel(s: s, p: p, stride: stride, n: n, first: first, out: out);
+        } else if (layout.format == PCM_FLOAT) {
+            float64Channel(s: s, p: p, stride: stride, n: n, first: first, out: out);
+        } else if (bytes == 1) {
+            isize f = 0;
+            while (f < n) {
+                first[out + f] = cast<float32>(cast<int32>(s[p + f * stride]) - 128) * 0.0078125;
+                f = f + 1;
+            }
+        } else if (bytes == 2) {
+            int16Channel(s: s, p: p, stride: stride, n: n, first: first, out: out);
+        } else if (bytes == 3) {
+            isize f = 0;
+            while (f < n) {
+                isize q = p + f * stride;
+                int32 v = cast<int32>(s[q]) | (cast<int32>(s[q + 1]) << 8) | (cast<int32>(s[q + 2]) << 16);
+                if (v >= 8388608) { v = v - 16777216; }
+                first[out + f] = cast<float32>(cast<float64>(v) * 0.00000011920928955078125);
+                f = f + 1;
+            }
+        } else {
+            isize f = 0;
+            while (f < n) {
+                int32 v = bitcast<int32>(bytes32(s: s, q: p + f * stride));
+                first[out + f] = cast<float32>(cast<float64>(v) / 2147483648.0);
+                f = f + 1;
+            }
+        }
+        c = c + 1;
+    }
+}
+
+// The little-endian uint32 at `s[q]`, byte by byte, whatever its alignment.
+unsafe fn uint32 bytes32(UnsafeConstPtr<uint8> s, isize q) {
+    return cast<uint32>(s[q]) | (cast<uint32>(s[q + 1]) << 8) | (cast<uint32>(s[q + 2]) << 16) | (cast<uint32>(s[q + 3]) << 24);
+}
+
+unsafe fn void float32Channel(UnsafeConstPtr<uint8> s, isize p, isize stride, isize n, UnsafePtr<float32> first, isize out) {
+    isize f = 0;
+    while (f < n) {
+        first[out + f] = bitcast<float32>(bytes32(s: s, q: p + f * stride));
+        f = f + 1;
+    }
+}
+
+unsafe fn void float64Channel(UnsafeConstPtr<uint8> s, isize p, isize stride, isize n, UnsafePtr<float32> first, isize out) {
+    isize f = 0;
+    while (f < n) {
+        isize q = p + f * stride;
+        uint64 low = cast<uint64>(bytes32(s: s, q: q));
+        uint64 high = cast<uint64>(bytes32(s: s, q: q + 4));
+        first[out + f] = cast<float32>(bitcast<float64>(low | (high << 32)));
+        f = f + 1;
+    }
+}
+
+// 16-bit samples as `int16` loads, on a little-endian target. Each is on an even byte: a chunk starts on one, the RIFF
+// header being 12 bytes and every chunk padded to even, and a 16-bit frame is an even number of bytes.
+@compileFor(LITTLE_ENDIAN)
+unsafe fn void int16Channel(UnsafeConstPtr<uint8> s, isize p, isize stride, isize n, UnsafePtr<float32> first, isize out) {
+    assert(cond: (p & 1) == 0 && (stride & 1) == 0, msg: "a WAV's 16-bit samples off an even byte");
+    UnsafeConstPtr<int16> w = cast<UnsafeConstPtr<int16>>(addr(of: s[p]));
+    isize step = stride / 2;
+    isize f = 0;
+    while (f < n) {
+        first[out + f] = cast<float32>(w[f * step]) * 0.000030517578125;
+        f = f + 1;
+    }
+}
+
+// 16-bit samples byte by byte, on a big-endian target.
+@compileFor(BIG_ENDIAN)
+unsafe fn void int16Channel(UnsafeConstPtr<uint8> s, isize p, isize stride, isize n, UnsafePtr<float32> first, isize out) {
+    int16Bytes(s: s, p: p, stride: stride, n: n, first: first, out: out);
+}
+
+@compileFor(BIG_ENDIAN)
+unsafe fn void int16Bytes(UnsafeConstPtr<uint8> s, isize p, isize stride, isize n, UnsafePtr<float32> first, isize out) {
+    isize f = 0;
+    while (f < n) {
+        isize q = p + f * stride;
+        int32 v = cast<int32>(s[q]) | (cast<int32>(s[q + 1]) << 8);
+        if (v >= 32768) { v = v - 65536; }
+        first[out + f] = cast<float32>(v) * 0.000030517578125;
+        f = f + 1;
+    }
+}

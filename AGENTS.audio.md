@@ -1223,6 +1223,26 @@ This repository's documents, each to one purpose:
        - kyoten records the sibling repositories' commits its gate builds in its `.siblings`
          (`tools/siblings.sh check`); fast-forward each clean checkout to its origin.
 
+       **At the session of 2026-12-11, run on into 2026-12-12** (the owner: "lets start the next session"):
+       - **Step 0:** every repository clean and even with its origin, kyoten one docs commit behind and pulled; kama's
+         `dev` on origin still at `be2d5e8c`, read before; this package's CI green on `bb9b2f4`; its gate green on the pin
+         (2,115 lines `ok`, 10 min 39 s). **kyoten's gate failed in 54 s on this Mac's own checkouts:** `../kama-window`
+         at `98a5f0a` names kama 0.9.1126, past kyoten's pin, and waits on the bump. So it ran as CI runs it, in a
+         worktree with every sibling cloned at `.siblings`' commit beside it (`git worktree add` under kyoten's
+         `.scratch/gate-root/`, then `KYOTEN_SIBLINGS_ROOT=<that worktree> tools/siblings.sh checkout`, and the gate with
+         `KAMA_WGPU_DIR` at `../kama-gpu`'s): green, 6,062 lines `ok`, in 71 minutes beside kama's own session.
+       - **AUD-21 claimed** (`d730bf3`), **its layout measured and decided** (RESEARCH.md § 19; decisions 83 to 86,
+         `ef6372c`), each answer the owner's, two of them after a second question (above); kyoten's KYR-29 gained the
+         conversion at authoring (kyoten `49dc33c`).
+       - **WAV built** (`fd51f44`, SPEC.md § Decoding): `decodeAudioData` and its polled request, `AudioError::Encoding`,
+         and WAV read in kama in the internal module `audio::codec` behind `AUDIO_WAV`. 32 decode cases, each WAV held to
+         dr_wav's samples bit for bit, the first 25 red first; 25 mutations, 25 caught; a gate leg built with the flag off.
+         The gate green but for AUD-21's row grown past 400 characters, shortened in the same commit.
+       - **Next:** AUD-29's *Done*: `examples/loop` natively and in both pinned browsers, decoding its WAV, its costs
+         measured, the WAV decode's among them, so FEATURES.md's WAV row turns `built` with a budget measured on the
+         package (RESEARCH.md § 19.2's are the probe's); then AUD-30's first part (decision 62). Read this package's CI on
+         `fd51f44` first.
+
        **Readied at the owner's word at the end of the second session of 2026-12-09, run on into 2026-12-11** ("get
        things ready for the next session"):
        - **CI is green on every runner on `bb9b2f4`**, the session's last commit (Linux in 8 minutes, Windows in 10,
@@ -1261,8 +1281,8 @@ This repository's documents, each to one purpose:
          **Laid out on 2026-12-12, each answer the owner's:** each codec a flag a program turns on, all off (decision
          83); WAV read in kama, its loops checked once and at C's speed (84); a decode a request the program polls (85);
          and a decoded buffer keeping its file's rate, converting at authoring the author's choice (86). The
-         measurements are RESEARCH.md § 19, and two kama gaps went to KAMA_GAPS.md (KAUD-19, KAUD-20). WAV is built
-         next, test-first, on these.
+         measurements are RESEARCH.md § 19, and two kama gaps went to KAMA_GAPS.md (KAUD-19, KAUD-20). WAV was built
+         the same session, below.
 
          Then AUD-29's *Done* (`examples/loop` natively and in both pinned browsers, its costs measured, its FEATURES.md
          rows `built`), then AUD-30's first part (decision 62), which kyoten's audio module binds for the fps.

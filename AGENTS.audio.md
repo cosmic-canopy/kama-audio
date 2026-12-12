@@ -28,7 +28,7 @@ It is the audio half of kyoten's rule that each engine module is built on a gene
 command protocol's timing (32 and 33), its slots (34 and 35), the program's memory (36), the offline render (37),
 where a node's samples live (38), the first source (39), `AudioParam`'s timeline (40 to 43), a buffer's samples
 (44 and 45), the buffer player's reader and the loop seam's test (46 and 47), how a buffer is written (48), the loop's
-edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53), its rate (54), how its snapshot crosses (55), how it holds its device (56), how its state is learned (57), its output timestamp's form (58), how a device's timestamp and underruns are learned (59), where a native device learns them (60), the gate's real output (61), AUD-30's two parts (62), what the web's page publishes (63), the gate's browser leg (64), how an unstamped callback is placed (65), a web close and the worklet's stack (66), `latencyHint`'s place (67), the worklet's stack's size (68), its stack in a pthreads build (69), which devices the unlock resumes (70), the page route's link (71), way back (72), buffers (73), instance (74), gate leg (75) and a copy refused (76), the output timestamp held to the render (77), AUD-40's Linux half now (78), the virtual outputs' rate bound (79), a close after the start (80), posts only with a buffer in hand (81), and the null device's live case holding its wiring exactly (82),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
+edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53), its rate (54), how its snapshot crosses (55), how it holds its device (56), how its state is learned (57), its output timestamp's form (58), how a device's timestamp and underruns are learned (59), where a native device learns them (60), the gate's real output (61), AUD-30's two parts (62), what the web's page publishes (63), the gate's browser leg (64), how an unstamped callback is placed (65), a web close and the worklet's stack (66), `latencyHint`'s place (67), the worklet's stack's size (68), its stack in a pthreads build (69), which devices the unlock resumes (70), the page route's link (71), way back (72), buffers (73), instance (74), gate leg (75) and a copy refused (76), the output timestamp held to the render (77), AUD-40's Linux half now (78), the virtual outputs' rate bound (79), a close after the start (80), posts only with a buffer in hand (81), the null device's live case holding its wiring exactly (82), each codec a flag a program turns on (83), WAV read in kama (84), a decode polled as a request (85), and a decoded buffer keeping its file's rate (86),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
 This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
@@ -1258,6 +1258,12 @@ This repository's documents, each to one purpose:
             libsamplerate's best. So: whether a decode is a request polled as a render is, and whether AUD-21's first
             part brings libsamplerate, or refuses a WAV at another rate until it comes.
 
+         **Laid out on 2026-12-12, each answer the owner's:** each codec a flag a program turns on, all off (decision
+         83); WAV read in kama, its loops checked once and at C's speed (84); a decode a request the program polls (85);
+         and a decoded buffer keeping its file's rate, converting at authoring the author's choice (86). The
+         measurements are RESEARCH.md § 19, and two kama gaps went to KAMA_GAPS.md (KAUD-19, KAUD-20). WAV is built
+         next, test-first, on these.
+
          Then AUD-29's *Done* (`examples/loop` natively and in both pinned browsers, its costs measured, its FEATURES.md
          rows `built`), then AUD-30's first part (decision 62), which kyoten's audio module binds for the fps.
 
@@ -2458,6 +2464,8 @@ Those questions stay in kyoten's `audio.md`.
       every leg", and the docs say so.
     - **Decoding never runs on the audio thread.** A buffer is decoded before it is handed over (decision 5), and a
       stream is question 5's.
+    - **Revised on 2026-12-12 for WAV** (decision 84): WAV is read by the package's own kama code, and dr_wav is the
+      tests' reference alone. How a program opts into a codec is decision 83's.
     - **Why** (RESEARCH.md § 9.3):
       - Our decoders made the same samples natively and in wasm for every fixture.
       - They trim each container's priming (the 2 s loop is exactly 96,000 frames from every codec).
@@ -3777,6 +3785,96 @@ Those questions stay in kyoten's `audio.md`.
         since the earliest phase it is placed by is an entry of the run's own and never later than its own callback's;
       - its rate over half a second is printed, measured and not judged;
       - hardware's rate stays held to 1 ms by the real-output leg on a machine's own device (decision 79).
+
+83. **Decided on 2026-12-12: each codec is a flag of the package, off by default, which only a program turns on**
+    (AUD-21; decision 23's "each codec is a module a program opts into", its mechanism; RESEARCH.md § 19.1).
+    - **The problem.** kama compiles every C file a package lists into every program that uses the package, so a
+      program that plays only WAVs would compile and carry the FLAC, MP3, Vorbis and Opus decoders too.
+    - **Measured:** a release build drops a decoder nothing calls (dr_wav compiled in and never called: 0 bytes,
+      natively and on the web), but a debug build keeps it (+105 KB for dr_wav alone), every program compiles it
+      (0.57 s for dr_wav; libopus is a library), and a loader that recognises a file's format from its bytes, as Web
+      Audio's `decodeAudioData` does, calls every decoder compiled in, so the linker can drop none. dr_wav called is
+      +8.2 KB on the web after brotli and +35 KB natively.
+    - **The owner** asked "What is the production answer? what do others do? it sounds like we treeshake already?", and
+      was told: yes in a release build, and the peers still give each codec a build switch for the reasons above
+      (symphonia's and Bevy's Cargo features, Bevy's audio crate turning none on; miniaudio's `MA_NO_WAV` and the
+      rest; SDL3_mixer leaving Ogg and Opus out for their size), kama's `flags` being Cargo's features. They took "A
+      flag each, all off (Rec.)" over WAV on by default and over every codec on.
+    - **The rule:**
+      - each codec is a flag in the package's manifest, off by default (`AUDIO_WAV` first, then one per codec as its
+        row lands), and a program turns on those it plays, in its manifest (`"flags": { "AUDIO_WAV": { "default":
+        true } }`) or with `--define`;
+      - a codec's kama files are gated `file @compileFor(<flag>)`, and its C, if it has any, is a `csources` entry
+        gated on the same flag, so a program compiles and links only the codecs it turned on;
+      - the decode that recognises a format tries only the codecs turned on (decision 85);
+      - the tests program turns every codec on, and the package's own `kama check` analyses each gated file, an error
+        there tagged with the flag;
+      - a program that calls a codec it did not turn on is refused at `kama check`; for this package, named with a
+        scope, kama's words name no flag yet (KAMA_GAPS.md KAUD-20).
+84. **Decided on 2026-12-12: WAV is read by kama code, with no C, its loops at C's speed** (AUD-21; revises decision
+    23 for WAV, which named dr_wav; RESEARCH.md § 19.2).
+    - **Measured:** a reader in kama of about 120 lines (RIFF and RF64; PCM at 8, 16, 24 and 32 bits, float at 32 and
+      64, `WAVE_FORMAT_EXTENSIBLE` over either) gave every sample of twelve fixtures bit for bit as dr_wav's, natively
+      and in wasm, at 2.3 KB on the web and 17 KB natively against dr_wav's 8.2 and 35. As first written it took 3.7 ms
+      a stereo minute against dr_wav's 0.8.
+    - **The owner:** "I would prefer kama if possible... Kama SHOULD be able to make optimal speed and size applications
+      so if we are slower than the C counterpart we need to understand why."
+    - **Why it was slower, and the fix.** Its loop was bounded by the header's sample count, and a view's index check
+      stays in a release build, so clang could neither hoist the checks nor vectorize: three checks a sample. With the
+      range checked once and the loop over raw pointers, the C kama emits is the C a person writes, and natively it
+      beat dr_wav (16-bit 0.38 to 0.73 ms against 0.85 to 1.17; 24-bit equal). In node the same C loop's time varies by
+      about 3 with where its buffers lie (0.47 to 1.40 ms), which is what separated the two there. Safe kama reaches C's
+      speed over typed elements, its loop bounded by the views' lengths, but not over bytes: kama has no safe view of a
+      byte buffer's little-endian integers, and `b[3 * i + k]` keeps its checks (KAMA_GAPS.md KAUD-19).
+    - **The rule:**
+      - the package reads WAV in kama: RIFF and RF64, PCM at 8 to 32 bits, float at 32 and 64, and EXTENSIBLE over
+        either, writing each channel of the planar buffer in its one pass;
+      - its loops check their range once, in an `unsafe fn`, and read through raw pointers, 16-bit samples as aligned
+        `int16` loads on a little-endian target, until KAUD-19 gives safe code the same;
+      - the tests hold it to dr_wav's samples, dr_wav compiled into the tests program alone, as the reference;
+      - what dr_wav reads beyond that (MS and IMA ADPCM, A-law, µ-law, Wave64, RIFX, AIFF and AIFC, and the `smpl`
+        chunk's loop points, `cue` and `bext`) comes in kama, each as a row when a user needs it.
+    - **Why:** no C to vendor or replace, the same samples on every leg, a quarter of dr_wav's size on the web, at C's
+      speed natively, and the loops kama's own, so a slow one is kama's to fix and the gap goes to kama.
+85. **Decided on 2026-12-12: a decode is a request the program polls** (AUD-21; decision 37's shape; decisions 23 and
+    25).
+    - **The problem.** Web Audio's `decodeAudioData` answers a promise the browser fulfils off the main thread; kama has
+      no promises, and decision 23 keeps a decode off the audio thread. A WAV decodes in about 4 ms a stereo minute,
+      but the codecs after it do not (10 minutes of Opus: 848 ms in wasm, § 9.3), and neither does a conversion of
+      rate (§ 19.3).
+    - **The owner** took "A polled request (Rec.)" over one call answering the buffer.
+    - **The rule:** `decodeAudioData(bytes:, options:)` answers a `DecodeRequest`; each `poll()` decodes up to a
+      declared number of frames and answers pending with the frames so far, ready with the `AudioBuffer`, or failed with
+      the error; a budget of the whole length decodes in one poll, for a tool or a test; and decision 25's decode thread
+      can later run the same request with no change to the program's code. Its names, its options and where the bytes
+      live while it runs are SPEC.md's when it is built.
+86. **Decided on 2026-12-12: a decoded buffer keeps its file's rate, and the player converts it as it plays; converting
+    to a chosen rate is an author's choice, made at authoring** (AUD-21; decisions 24 and 46; RESEARCH.md § 19.3).
+    - **The problem.** A WAV recorded at 44,100 Hz, played by a context at 48,000 Hz, is stretched by 48/44.1 somewhere:
+      once, at its decode, as Web Audio's `decodeAudioData` does, or as it plays, by the reader the buffer player
+      already has for pitch and Doppler.
+    - **Measured:** libsamplerate's best, decision 24's tool for a whole buffer, is 1.0 MB of brotli on the web and
+      1.4 MB natively, and converts 10 s of stereo in 117 ms natively and 728 ms in wasm at `-Oz` (412 at `-O3`). The
+      player already plays a buffer at its own rate (linear, decision 46; AUD-23's band-limited rungs measured -115 dB
+      on a Doppler sweep, against libsamplerate's -101).
+    - **The owner** first asked "Are you proposing a stopgap until another feature lands? is that what option 1 is?
+      I'm not sure I understand the pros and cons of your suggestion." Told that converting as it plays is what game
+      engines do (FMOD, Unity, Godot and miniaudio's engine keep a sound at its own rate), that only the reader's
+      quality is temporary, linear until AUD-23, and that converting at load stays for later, they said: "It sounds like
+      option 1 is good. I would think that the editor probably should have the ability to convert audio to a specific
+      rate as well so it doesn't need to happen at runtime if the author so chooses."
+    - **The rule:**
+      - a decode never converts: the `AudioBuffer` carries the file's own rate, and nothing is refused for its rate;
+      - the buffer player reads it at the buffer's rate over the context's, through the rung it has (linear until
+        AUD-23's voices);
+      - converting a whole buffer (AUD-24, libsamplerate's best behind the seam) is an option a program or a tool asks
+        for;
+      - an author converts a sound to a chosen rate at authoring: the editor converts it with AUD-24's converter and
+        writes it at that rate (FEATURES.md's *Writing WAV*), so the game plays it at ratio 1 with no conversion at
+        run time. In kyoten that is the content pipeline's (its KYR-29);
+      - the docs say where this departs from Web Audio, whose `decodeAudioData` always converts.
+    - **Why:** nothing refused and nothing shipped that a program did not ask for, a load that costs only the decode,
+      the voice's one pass serving rate, pitch and Doppler together, and the author choosing when a conversion is paid.
 
 ## Where the truth is
 

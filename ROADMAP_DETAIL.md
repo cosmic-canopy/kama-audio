@@ -42,7 +42,7 @@ round a loop near its end, not exact to the sample. Web Audio's `AudioBufferSour
     - miniaudio natively (AUD-11), handed to the context as an `AudioDevice` (decision 53);
     - the band-limited rung of AUD-23, converting the context's rate to the device's natively (decision 54);
     - `reproducible-float` in the tests (AUD-14);
-    - WAV through dr_wav (AUD-21);
+    - WAV read in kama, a decode the program polls, its buffer at the file's own rate (AUD-21; decisions 83 to 86);
   - `AudioContext` and `OfflineAudioContext`, `AudioBuffer`, `AudioBufferSourceNode` with `loop`, `loopStart`, `loopEnd`
     and sub-sample `start(when:, offset:, duration:)`, `GainNode`, and `AudioParam`'s whole automation timeline;
   - output timestamps, device errors and playback statistics, each reported where the platform has it;

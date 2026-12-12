@@ -2345,3 +2345,107 @@ So a calls-in message a call or a batch is the norm, and none bounds it; the way
 polled, full values each time, and nobody hands buffers back; a buffer is copied whole on the audio thread, and none
 paces it or speaks of a glitch. Where the page has shared memory, WAM, Superpowered, Csound's worker mode and Godot's
 threaded build use it, behind the same API.
+
+## 19. AUD-21's layout: how a program opts into a codec, WAV's path to kama, and the decode's rate (measured on 2026-12-11 and 12)
+
+On the pin, kama 0.9.1113 (`0.9.1113+gec35da78`), emsdk 7.0.4, node 26.13.0, on the Mac (Apple M4). The probes are in
+`.scratch/aud21/`: `setup.sh` makes the package's copies and their consumers, `sizes.sh` sizes them, `reader/` holds the
+kama reader against dr_wav, `src-size.sh` sizes and times libsamplerate, and `cloop/` the same loop in C. Each size is
+a `--release` build. The machine was shared with kama's own session throughout, at loads of 4 to 21, so a time is the
+fastest of five or seven runs, read beside the other contenders of the same run.
+
+### 19.1 What a decoder costs a program, and how it can opt in
+
+A minimal consumer of the package makes one `AudioBuffer` (`apps/main-plain.kama`); a second one also builds a 16-bit
+WAV at run time and decodes it whole (`apps/main-called.kama`). The package is copied three ways: as it is, with
+dr_wav (dr_libs `f12e197`) behind a C seam compiled into every program, and with the same seam behind a package flag,
+`AUDIO_WAV`, off by default (`file @compileFor(AUDIO_WAV)` on the kama half, `"compileFor": ["AUDIO_WAV"]` on the C).
+
+| consumer | native, bytes | web: wasm, brotli | web: wasm and JS, brotli |
+|---|---:|---:|---:|
+| no decoder | 52,464 | 7,387 | 10,822 |
+| dr_wav compiled in, never called | 52,464 | 7,387 | 10,822 |
+| dr_wav behind the flag, off | 52,464 | 7,387 | 10,822 |
+| dr_wav called | 87,552 | 15,603 | 19,038 |
+| the kama reader (§ 19.2) called | 69,536 | 9,698 | 13,133 |
+
+- **A release build drops a decoder nothing calls.** kama compiles a release with `-ffunction-sections -fdata-sections`
+  and links with `-dead_strip` on macOS and `--gc-sections` elsewhere (its `src/kama.driver.cpp`), and wasm-ld drops
+  what nothing reaches. The native binary held no `drwav` symbol.
+- **A debug build drops nothing:** 515,456 bytes with no decoder, 620,544 with dr_wav compiled in and never called
+  (190 `drwav` symbols), 515,648 behind the flag, off.
+- **Every program compiles what is compiled in:** dr_wav's one file took 0.57 s at `-O2`; libopus is a library of its
+  own (§ 9.3).
+- **A loader that recognises a file's format from its bytes calls every decoder compiled in,** so the linker keeps
+  them all. Web Audio's `decodeAudioData` is such a loader.
+- **The flag, on the pin:** a program turns it on in its own manifest, `"flags": { "AUDIO_WAV": { "default": true } }`,
+  or with `--define AUDIO_WAV`; the package's own `kama check` analyses the gated file in the configuration that needs
+  it, an error there tagged `[--define AUDIO_WAV]`; a program that calls the decoder with the flag off is refused at
+  check, but for a package named with a scope, as this one is, the words name no flag (KAMA_GAPS.md KAUD-20).
+- **What the peers do** (read on 2026-12-12): each gives a codec a switch at build time. Rust's symphonia and Bevy's
+  audio crate take a Cargo feature per codec: `bevy_audio` 0.18 turns none on by default (its `wav`, `flac`, `mp3` and
+  `vorbis` map to rodio's features), and the `bevy` crate turns on `vorbis`; symphonia turns on the royalty-free ones by
+  default. miniaudio takes `MA_NO_WAV`, `MA_NO_FLAC` and `MA_NO_MP3`, each decoder on unless turned off. SDL3_mixer
+  leaves Ogg and Opus out by default for the size of their libraries.
+  ([bevy_audio's features](https://docs.rs/crate/bevy_audio/latest/features),
+  [symphonia's](https://docs.rs/crate/symphonia/0.6.0/features),
+  [miniaudio's decoders](https://deepwiki.com/mackron/miniaudio/7-encoding-and-decoding),
+  [SDL3_mixer's CMake](https://wiki.libsdl.org/SDL3_mixer/INTRO-cmake).)
+
+### 19.2 A WAV reader in kama, held to dr_wav
+
+`reader/src/wav.kama`, about 120 lines: RIFF and RF64 (its `ds64` chunk), PCM at 8, 16, 24 and 32 bits, IEEE float at
+32 and 64, and `WAVE_FORMAT_EXTENSIBLE` over either, any other chunk skipped with its pad byte; to float32 by dr_wav's
+own conversions (8-bit `(x - 128) / 128`, 16-bit `x / 2^15`, 24-bit `x / 2^23` in float64, 32-bit `x / 2^31` in
+float64, float64 rounded). `reader/gen.py` writes twelve fixtures, each holding its format's extremes first, then a
+pseudo-random walk: the formats above, 6 channels, a `LIST` and an odd-sized chunk before the data, 44,100 Hz, and a
+minute of 16-bit and of 24-bit stereo.
+
+- **Every sample of every fixture was dr_wav's, bit for bit, natively and in wasm,** and every header the same
+  channels, rate and frames.
+- **Its size, called:** 2,311 bytes of brotli on the web and 17,072 natively, against dr_wav's 8,216 and 35,088 (§ 19.1).
+- **Its speed,** a minute of stereo, 5,760,000 samples, interleaved:
+
+  | | 16-bit, native | 16-bit, node | 24-bit, native | 24-bit, node |
+  |---|---:|---:|---:|---:|
+  | the reader as first written | 3.7 ms | 3.9 to 4.2 | 4.5 | 4.9 to 5.0 |
+  | its range checked once, raw pointers, 16-bit as int16 loads | 0.38 to 0.73 | 1.5 to 1.7 | 1.8 | 2.0 to 2.1 |
+  | dr_wav | 0.85 to 1.17 | 0.9 to 1.0 | 1.9 | 3.0 to 3.2 |
+
+- **Why the first was slower.** Its loop was bounded by the header's sample count, and each view access is a call
+  that checks its index and can panic, which a release build keeps (`NDEBUG` takes out the arithmetic checks, not the
+  bounds), so clang could neither hoist the checks nor vectorize the loop: three checks a sample. dr_wav's loop has none.
+- **Checked once, the loop is the C a person writes** (`--keep-c`): an `int16` load, a conversion and a multiply into a
+  `float*`. Natively it beat dr_wav's 16-bit and matched its 24-bit. In node dr_wav's 16-bit stayed ahead (0.9 to 1.0 ms
+  against 1.5 to 1.7) when each decoder had its own runs and when their output buffers were swapped, which is not the
+  code: the same loop written in C (`cloop/`, `-O3 -msimd128`, kama's flags for wasm) took 0.55 to 0.63 ms in one
+  program and 1.30 to 1.41 in another, and dr_wav's own call 0.95 ms in the kama probe and 1.5 in the C program. With
+  its output moved by 0 to 4,092 bytes against its input (`cloop/offset.c`), that loop took 0.47 to 1.40 ms in node and
+  0.35 to 1.12 natively, from run to run at one offset too: where the two buffers lie decides a factor of about 3, so a
+  decoder's time is read against its own runs, never against a single other program's.
+- **Safe code is at C's speed only over typed elements.** A loop bounded by both views' lengths keeps no check
+  (`.scratch/kaud19/loop.kama`, int16 to float32: natively 0.35 to 0.42 ms safe and raw alike; node 1.39 against 1.19).
+  Over bytes, 16-bit by `b[2 * i]` and `b[2 * i + 1]` took 0.95 ms natively and 2.2 to 2.4 in node, and 24-bit by
+  `b[3 * i + k]` kept its checks, 3.9 and 4.9 ms. kama has no safe view of a byte buffer's little-endian integers
+  (KAMA_GAPS.md KAUD-19).
+- **What dr_wav reads that this reader does not:** MS and IMA ADPCM, A-law, µ-law, Sony Wave64, big-endian RIFX, AIFF
+  and AIFC, and metadata: the `smpl` chunk's loop points, `cue`, `bext`, `LIST` and `acid`.
+- **dr_wav hands its samples over interleaved;** the package's buffers are planar, so dr_wav needs a pass after it,
+  where a kama reader writes each channel in its one pass.
+
+### 19.3 What converting a whole buffer's rate costs
+
+libsamplerate 0.2.2's best converter alone (`ENABLE_SINC_BEST_CONVERTER`), its 340,239 float coefficients:
+
+- **Size:** 1,421,912 bytes native against 33,432 without it; on the web 1,386,350 bytes of wasm, 999,554 after brotli,
+  against 4,317.
+- **Time,** 10 s of stereo from 44,100 to 48,000 Hz: 117 ms natively at `-O2`, 728 ms in node at `-Oz` (kama's level
+  for a package's C in a size-first build), 412 ms at `-O3`. A three-minute song is about 2 s natively and 7 to 13 s
+  in wasm. § 9.4's `src_best` at 10.4 ms a second is the same converter on mono.
+- **The player already plays a buffer at its own rate,** at the buffer's rate over the context's (SPEC.md § The
+  buffer source), through decision 46's linear reader; AUD-23's band-limited rungs read at -115 dB on § 9.4's Doppler
+  sweep, against libsamplerate's -101.
+- **What games' engines do** (*unchecked*, from their documentation as known): FMOD, Unity (an `AudioClip` keeps its
+  rate unless its import settings override it), Godot (`AudioStreamWAV`'s `mix_rate`) and miniaudio's engine keep a
+  sound at its own rate and convert it as it plays, through the resampler each voice has for pitch. Web Audio's
+  `decodeAudioData` converts at decode, to the context's rate.

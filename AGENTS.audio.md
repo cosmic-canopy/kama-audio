@@ -1223,6 +1223,24 @@ This repository's documents, each to one purpose:
        - kyoten records the sibling repositories' commits its gate builds in its `.siblings`
          (`tools/siblings.sh check`); fast-forward each clean checkout to its origin.
 
+       **Readied at the owner's word at the end of the session of 2026-12-11, run on into 2026-12-12** ("get things ready
+       for the next session"):
+       - **CI is green on every runner on `fd51f44`**, WAV's commit. macOS's two reds of the session, the real-output
+         leg's median latency and the page route's far-side render stopping at 0.069 s, came on its two docs commits
+         before it (`d730bf3`, `ef6372c`), not on it; each is still the next session's first work, to reproduce under
+         load and lay out, the real-output miss now seen twice in about seven runs.
+       - **Every repository is even with its origin and clean.** `../kama-gpu` and `../kama-graphics` were fast-forwarded
+         to their first publishes (`bb43ebb`, `e1cd12c`): `@kama/window`, `@kama/gpu` and `@kama/graphics` 0.1.0 went to
+         the registry on kama 0.9.1126 on 2026-12-12, the Mac's other session's work. kyoten's `.siblings` is behind all
+         four, and its pin at 0.9.1113: the Windows box's to record, after the owner's bump.
+       - **kama's `dev` on origin is read from `be2d5e8c` to `42627f86`** (0.9.1127 to 0.9.1129): a cast the compiler
+         evaluates answers what run time does (KR-506), a generic type's members at compile time (KR-507), and `This` as
+         a type argument (KR-505). None touches KAUD-2, KAUD-5, KAUD-19 or KAUD-20, so the package stays on 0.9.1113 with
+         kyoten.
+       - **kyoten's `docs/design/audio.md` has decisions 83 to 86** (kyoten `203dbed`), as each decision binding kyoten does.
+       - **No worktree and no browser is left:** kyoten's gate root is removed, and the mutation copy in
+         `.scratch/aud21/mut/` is git-ignored scratch.
+
        **At the session of 2026-12-11, run on into 2026-12-12** (the owner: "lets start the next session"):
        - **Step 0:** every repository clean and even with its origin, kyoten one docs commit behind and pulled; kama's
          `dev` on origin still at `be2d5e8c`, read before; this package's CI green on `bb9b2f4`; its gate green on the pin

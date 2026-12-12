@@ -1238,10 +1238,17 @@ This repository's documents, each to one purpose:
          and WAV read in kama in the internal module `audio::codec` behind `AUDIO_WAV`. 32 decode cases, each WAV held to
          dr_wav's samples bit for bit, the first 25 red first; 25 mutations, 25 caught; a gate leg built with the flag off.
          The gate green but for AUD-21's row grown past 400 characters, shortened in the same commit.
-       - **Next:** AUD-29's *Done*: `examples/loop` natively and in both pinned browsers, decoding its WAV, its costs
-         measured, the WAV decode's among them, so FEATURES.md's WAV row turns `built` with a budget measured on the
-         package (RESEARCH.md § 19.2's are the probe's); then AUD-30's first part (decision 62). Read this package's CI on
-         `fd51f44` first.
+       - **CI, read at the session's end:** `d730bf3` failed macOS's real-output leg, its median latency 3.87 ms against
+         the open's 4.75, the second time in about six runs, so it is no longer left as it is (above). `ef6372c` failed
+         AUD-21's row on every runner, fixed in `fd51f44`, and on macOS the page route's case "an AudioContext over it
+         renders on the far side" again: `currentTime` 0.069 s after 8 s, 26 posts, at most 149 ms between reads, the
+         0.08 s failure of the second session of 2026-12-09, which a thrown processor's loss did not explain. On
+         `fd51f44` Linux was green and Windows and macOS were running when GitHub's unauthenticated quota ran out.
+       - **Next:** CI first: read `fd51f44`'s Windows and macOS; then reproduce each of macOS's two on the Mac under load
+         (RESEARCH.md § 18.3's busy loops) and lay each out, a timing bound being the owner's to loosen, with its
+         measurement. Then AUD-29's *Done*: `examples/loop` natively and in both pinned browsers, decoding its WAV, its
+         costs measured, the WAV decode's among them, so FEATURES.md's WAV row turns `built` with a budget measured on
+         the package (RESEARCH.md § 19.2's are the probe's); then AUD-30's first part (decision 62).
 
        **Readied at the owner's word at the end of the second session of 2026-12-09, run on into 2026-12-11** ("get
        things ready for the next session"):

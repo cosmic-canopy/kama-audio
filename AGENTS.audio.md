@@ -1223,6 +1223,44 @@ This repository's documents, each to one purpose:
        - kyoten records the sibling repositories' commits its gate builds in its `.siblings`
          (`tools/siblings.sh check`); fast-forward each clean checkout to its origin.
 
+       **Readied at the owner's word at the end of the second session of 2026-12-09, run on into 2026-12-11** ("get
+       things ready for the next session"):
+       - **CI is green on every runner on `bb9b2f4`**, the session's last commit (Linux in 8 minutes, Windows in 10,
+         macOS in 27), so the move to 0.9.1113 and the gesture cases in a worker hold on each. `b6adffe`'s run was
+         cancelled by the pushes after it, which carry its fixes.
+       - **Every repository is even with its origin and clean:** `../kama-window` was fast-forwarded six commits (to
+         `98a5f0a`: its own pin at 0.9.1126 and WIN-24 among them) and the fps clone seven (to `fcd9215`, `.siblings`'
+         commit). `../kama-window` and `../kama-jolt` (`0054a69`, its first publish) are ahead of kyoten's `.siblings`:
+         kama-window's move waits on kyoten's bump to 0.9.1126, the owner's to say (kyoten's FIRST-SLICE), and neither
+         is this track's to record.
+       - **The probe worktree is removed** (`wt-gate`, clean), and no browser is left running.
+       - **kama's `dev` on origin is read from `ec35da78` to `be2d5e8c`** (0.9.1114 to 0.9.1126, 24 commits): a `Map`
+         whose growth a recovered `hash()` panic interrupts leaks nothing (KR-496's half); a NaN prints `nan` everywhere;
+         `cast<T>` runs at compile time and its result takes an operator; a float converts to an integer when its
+         truncation fits, and `try cast` takes a float (0.9.1120); a cast through a type parameter needs a bound that
+         promises it, `Castable<T>` or `Truncatable<T>` (0.9.1121), and this package casts through none; `kama run`'s
+         browser input on macOS (KR-508 to KR-511); and KR-485's first capture. None touches KAUD-2 or KAUD-5, so the
+         package stays on 0.9.1113 with kyoten.
+       - **Open and watched:** the real-output case's median latency missed once on macOS's runner (3.90 ms against the
+         open's 4.75 ms, one run in four), left as it is unless it comes again.
+       - **The next session goes on with AUD-21, WAV first, from its layout,** its row claimed in ROADMAP.md before the
+         work. The layout brings the owner three questions, each measured or compared first:
+         1. **How a program opts into a codec** (decision 23: "each codec is a module a program opts into"), since kama
+            compiles a package's C into every program that imports anything from the package: a package per codec, a
+            flag the program sets (a `csources` entry gated by `compileFor`), or the linker dropping a decoder nothing
+            calls. Measure a minimal consumer's web build, with brotli, and its native binary, with dr_wav compiled in
+            and called, compiled in and not called, and left out.
+         2. **WAV's path to kama:** a WAV is a RIFF header over PCM, small enough that a reader written in kama may be
+            the production answer from the start, against dr_wav vendored behind the seam as decision 23 names it, its
+            kama path stated (how kama code replaces it, and when).
+         3. **The decode call's shape:** Web Audio's `decodeAudioData` is asynchronous and resamples to the context's
+            rate; decision 23 keeps a decode off the audio thread, and decision 24 converts a whole buffer with
+            libsamplerate's best. So: whether a decode is a request polled as a render is, and whether AUD-21's first
+            part brings libsamplerate, or refuses a WAV at another rate until it comes.
+
+         Then AUD-29's *Done* (`examples/loop` natively and in both pinned browsers, its costs measured, its FEATURES.md
+         rows `built`), then AUD-30's first part (decision 62), which kyoten's audio module binds for the fps.
+
        **At the second session of 2026-12-09** (the owner: "lets start the next session"): every repository even with
        its origin (`../kama-window`, `../kama-gpu` and `../kama-graphics` ahead of kyoten's `.siblings`, the Windows
        box's to record), kama's `dev` on origin still at `b6fd6099`, and the gate green on the pin in 8 min 45 s (460

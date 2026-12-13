@@ -1,0 +1,157 @@
+// loop: a WAV loaded, decoded and looped exactly through a gain on @kama/audio. It is the library's own program for what
+// cosmic-forge's page needs (its CF-24), without the page (AUD-29's Done; AGENTS.audio.md decisions 88 to 90).
+//
+// - Its sound is assets/loop.wav: 1 s of the first golden's seeded noise, stereo, 16-bit, 48 kHz, written once by
+//   tools/make-wav.mjs (decision 88). It is read through std::asset and decoded by decodeAudioData, which the program
+//   turns on with AUDIO_WAV (decision 83), as any program that loads a sound file does.
+// - The graph: the decoded buffer on a source looping it whole, started at frame START, through a gain of GAIN.
+// - `loop offline`, the harness's:
+//   - the graph rendered offline for LOOPS loops after START;
+//   - held frame for frame to the file's own samples, read from its bytes, times the gain;
+//   - then held to its golden, goldens/loop.hash, the same on every leg (decision 27). A render that is not its golden
+//     prints `golden-hash loop <hash>` for tools/update-goldens.sh.
+// - `loop live`, the harness's: the loop played by a real-time context, every frame its device was handed held to the
+//   offline render's (decision 89). Natively the device is miniaudio's null device, recorded (src/live.kama).
+//
+// The player's build, `--select PART=LOOP_PLAYER`, leaves the harness and its golden out and ships the WAV alone. It is the
+// build the gate measures (decision 90). Each run's first two lines name the build and whether the harness is in.
+
+import {
+    core::println, core::env::args, core::env::Args,
+    std::asset::read, std::io::IoError, std::collections::DynamicArray, std::collections::FixedArray,
+    audio::decodeAudioData, audio::DecodeOptions, audio::DecodeRequest, audio::DecodeStatus, audio::AudioBuffer,
+    audio::AudioError, audio::BaseAudioContext, audio::OfflineAudioContext, audio::OfflineAudioContextOptions,
+    audio::RenderRequest, audio::RenderStatus, audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions,
+    audio::GainNode, audio::AudioDestinationNode, audio::AudioParam,
+    offline, live,
+};
+
+export { FRAMES, CHANNELS, HEADER, START, RENDER_FRAMES, GAIN, Loop, fileBytes, decoded };
+
+comptime int64 FRAMES = 48000;          // the file's frames, 1 s at 48 kHz: 375 quanta
+comptime int32 CHANNELS = 2;
+comptime int64 HEADER = 44;             // the file's header, its samples after it, interleaved, little-endian
+comptime int64 START = 24037;           // the source's first frame: 0.5 s in, so a live context is wired before it, and 37
+                                        // frames past a quantum's edge, so no seam lies on one
+comptime int64 LOOPS = 2;
+comptime int64 RENDER_FRAMES = 120037;  // START, then LOOPS loops
+comptime float32 GAIN = 0.5;            // a power of two: each output sample is the file's exactly halved, and the web's
+                                        // analyser's mono mix, (L + R) / 2, is exact too
+
+// Seconds at frame `frame` of a 48 kHz context.
+fn float64 timeOf(int64 frame) { return cast<float64>(frame) / 48000.0; }
+
+// The loop's graph in a context, held while it plays: the decoded buffer on a source looping it whole, from frame START,
+// through a gain of GAIN into the context's destination.
+type resource Loop {
+    AudioBufferSourceNode source;
+    GainNode level;
+
+    private ctor of(AudioBufferSourceNode source, GainNode level) {
+        this.source = give source;
+        this.level = give level;
+    }
+
+    // The graph wired in `context` and its start sent, or the first step the context refused.
+    public ctor Result<Loop, AudioError> wire(BaseAudioContext context, AudioBuffer buffer) {
+        AudioBufferSourceOptions options = AudioBufferSourceOptions.make();
+        options.loop = true;
+        Result<AudioBufferSourceNode, AudioError> madeSource = AudioBufferSourceNode.make(context: context, options: options);
+        AudioBufferSourceNode s = match (give madeSource) {
+            case Ok(value: n): give n;
+            case Err(error: e): { return Result::Err(error: e); }
+        };
+        Result<GainNode, AudioError> madeGain = GainNode.make(context: context);
+        GainNode g = match (give madeGain) {
+            case Ok(value: n): give n;
+            case Err(error: e): { return Result::Err(error: e); }
+        };
+        AudioDestinationNode d = context.destination();
+        AudioParam level = g.gain();
+        Optional<float64> whole = Optional::None;
+        Result<Unit, AudioError> step = s.setBuffer(buffer: give buffer);
+        if (taken(r: step)) { step = level.setValue(value: GAIN); }
+        if (taken(r: step)) { step = s.connect(destination: g); }
+        if (taken(r: step)) { step = g.connect(destination: d); }
+        if (taken(r: step)) { step = s.start(when: timeOf(frame: START), offset: 0, duration: whole); }
+        if (!taken(r: step)) { return Result::Err(error: refusal(r: step)); }
+        return Result::Ok(value: Loop.of(source: give s, level: give g));
+    }
+}
+
+fn bool taken(const ref Result<Unit, AudioError> r) {
+    return match (r) { case Ok(value: u): true; case Err(error: e): false; };
+}
+
+// The error of a step `taken` says was refused.
+fn AudioError refusal(const ref Result<Unit, AudioError> r) {
+    return match (r) { case Ok(value: u): AudioError::InvalidState; case Err(error: e): e; };
+}
+
+// The file's bytes, through std::asset, or `None` with the reason in `why`.
+unsafe fn Optional<DynamicArray<uint8>> fileBytes(ref string why) {
+    Result<DynamicArray<uint8>, IoError> file = read(name: "loop.wav");
+    return match (give file) {
+        case Ok(value: b): Optional::Some(value: give b);
+        case Err(error: e): {
+            why = "loop.wav could not be read: " + e.message();
+            := Optional::None;
+        }
+    };
+}
+
+// `bytes` decoded, in one poll since the budget is the whole file, or `None` with the reason in `why`.
+unsafe fn Optional<AudioBuffer> decoded(DynamicArray<uint8> bytes, ref string why) {
+    DecodeOptions options = DecodeOptions.make();
+    options.framesPerPoll = FRAMES;
+    Result<DecodeRequest, AudioError> made = decodeAudioData(audioData: give bytes, options: options);
+    DecodeRequest request = match (give made) {
+        case Ok(value: q): give q;
+        case Err(error: e): {
+            why = "the decode was refused: " + e.message();
+            return Optional::None;
+        }
+    };
+    DecodeStatus status = request.poll();
+    return match (give status) {
+        case Ready(buffer: b): Optional::Some(value: give b);
+        case Failed(error: e): {
+            why = "the decode failed: " + e.message();
+            := Optional::None;
+        }
+        case Pending(framesDecoded: n): {
+            why = "the decode was still pending after a poll of the whole file, at frame ${n}";
+            := Optional::None;
+        }
+    };
+}
+
+// The run named by the program's first argument, or "" when none was given.
+unsafe fn string runNamed() {
+    Args a = args();
+    Optional<string> first = a.get(at: 0);
+    return match (give first) { case Some(value: s): give s; case None: ""; };
+}
+
+// What this program was built as, its first line: the gate holds each run to the build it names.
+@compileFor(RELEASE)
+fn string buildKind() { return "release"; }
+@compileFor(DEBUG)
+fn string buildKind() { return "debug"; }
+
+// Whether this build carries the harness, its second line. The player's build leaves it out.
+@compileFor(LOOP_PLAYER)
+fn bool harnessIn() { return false; }
+@compileFor(!LOOP_PLAYER)
+fn bool harnessIn() { return true; }
+
+fn uint8 main() {
+    string built = buildKind();
+    println(s: "build: ${built}");
+    println(s: harnessIn() ? "harness: in" : "harness: out");
+    string run = runNamed();
+    if (run == "offline") { return offline(); }
+    if (run == "live") { return live(); }
+    println(s: "FAIL loop: no run named '${run}': the runs are 'offline' and 'live'");
+    return 1;
+}

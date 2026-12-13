@@ -46,3 +46,26 @@ runLeg() {
         "$OUT/native-$mode/audiotests$EXE" 2>&1 | tr -d '\r' | tee "$log"
     fi
 }
+
+# examples/loop, the library's own program (AUD-29's Done; AGENTS.audio.md decisions 88 to 90), on the same legs: built
+# into $OUT/loop-<host>-<mode>/ with its assets beside it (packed, on the web), and `loop <run>` run there. Its golden is
+# examples/loop/goldens/loop.hash, apart from the tests' goldens.
+buildLoopLeg() {
+    local host="$1" mode="$2" flags=() to
+    [ "$mode" = release ] && flags+=(--release)
+    to="$OUT/loop-$host-$mode/loop$EXE"
+    if [ "$host" = wasm ]; then flags+=(--target WASM); to="$OUT/loop-wasm-$mode/loop.js"; fi
+    if ! "$KAMA" build examples/loop/kama.json ${flags[@]+"${flags[@]}"} -o "$to" > "$OUT/build-loop-$host-$mode.log" 2>&1; then
+        tail -n 20 "$OUT/build-loop-$host-$mode.log"
+        return 1
+    fi
+}
+
+runLoopLeg() {
+    local host="$1" mode="$2" run="$3" log="$4"
+    if [ "$host" = wasm ]; then
+        (cd "$OUT/loop-wasm-$mode" && node loop.js "$run") 2>&1 | tr -d '\r' | tee "$log"
+    else
+        (cd "$OUT/loop-native-$mode" && "./loop$EXE" "$run") 2>&1 | tr -d '\r' | tee "$log"
+    fi
+}

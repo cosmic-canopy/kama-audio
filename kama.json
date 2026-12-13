@@ -10,7 +10,7 @@
   "publish": {
     "exclude": [
       ".claude/", "AGENTS.md", "AGENTS.package.md", "AGENTS.audio.md", "CLAUDE.md", "KAMA_GAPS.md", "RESEARCH.md", "tools/",
-      "tests/goldens/"
+      "tests/goldens/", "examples/loop/goldens/"
     ]
   },
   "modules": {

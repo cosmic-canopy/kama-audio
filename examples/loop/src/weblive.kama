@@ -1,0 +1,13 @@
+// `loop live` on the web is not built yet: AUD-29's Done builds it next, on both routes, in the pinned browsers, its
+// output read through an analyser (AGENTS.audio.md decision 89). Until then a harness's web build refuses the run by name.
+
+file @compileFor(!LOOP_PLAYER, ARCH_WASM32);
+
+import { core::println };
+
+export { live };
+
+unsafe fn uint8 live() {
+    println(s: "FAIL loop: 'live' runs natively alone until the web's live legs are built (AUD-29's Done)");
+    return 1;
+}

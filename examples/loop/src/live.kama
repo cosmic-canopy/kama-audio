@@ -1,0 +1,136 @@
+// `loop live` natively (AGENTS.audio.md decision 89): the loop played by a real-time context on miniaudio's null device,
+// which makes no sound, through a recording device (src/recorder.kama). Every frame the device was handed, from the
+// context's first, is held equal to the offline render's: the file's frame due there times the gain, and silence
+// before START. So the device's callback, the context's feed and its audio side keep the seam exact in real time, which
+// the offline render does not run.
+
+file @compileFor(!LOOP_PLAYER, !ARCH_WASM32);
+
+import {
+    core::println, std::collections::DynamicArray, std::collections::FixedArray, std::memory::Owned,
+    std::time::sleep, std::time::Duration,
+    audio::AudioContext, audio::AudioContextOptions, audio::AudioError, audio::AudioBuffer, audio::AudioDevice,
+    audio::AudioMemory, audio::boxDevice, audio::MiniaudioDevice, audio::MiniaudioDeviceOptions, audio::DeviceError,
+    FRAMES, CHANNELS, START, RENDER_FRAMES, GAIN, Loop, fileBytes, decoded, fileSamples, due, Tape, RecordingDevice,
+};
+
+export { live };
+
+comptime int64 PATIENCE_MS = 10000;   // the most the run waits for RENDER_FRAMES frames, 2.5 s of audio
+
+// "" when the tape's first RENDER_FRAMES frames are, bit for bit, the offline render's, or the first that is not.
+unsafe fn string heldToOffline(ref Tape tape, const ref FixedArray<float32> file) {
+    int64 f = 0;
+    while (f < RENDER_FRAMES) {
+        int64 at = due(f: f);
+        int32 c = 0;
+        while (c < CHANNELS) {
+            float32 want = at < 0 ? 0 : file[cast<isize>(c) * cast<isize>(FRAMES) + cast<isize>(at)] * GAIN;
+            float32 got = tape.at(frame: f, channel: c);
+            if (bitcast<uint32>(got) != bitcast<uint32>(want)) {
+                return "channel ${c}'s frame ${f} played ${got} where the offline render has ${want}, the file's frame ${at}";
+            }
+            c = c + 1;
+        }
+        f = f + 1;
+    }
+    return "";
+}
+
+// `loop live`: the loop played on the null device and recorded, held to the offline render. Its exit status.
+unsafe fn uint8 live() {
+    string why = "";
+    Optional<DynamicArray<uint8>> read = fileBytes(why: why);
+    DynamicArray<uint8> bytes = match (give read) {
+        case Some(value: b): give b;
+        case None: {
+            println(s: "FAIL loop, live: " + why);
+            return 1;
+        }
+    };
+    Optional<FixedArray<float32>> samples = fileSamples(bytes: bytes);
+    FixedArray<float32> file = match (give samples) {
+        case Some(value: s): give s;
+        case None: {
+            println(s: "FAIL loop, live: loop.wav is not 16-bit stereo's 48,000 frames after a 44-byte header");
+            return 1;
+        }
+    };
+    Optional<AudioBuffer> made = decoded(bytes: give bytes, why: why);
+    AudioBuffer buffer = match (give made) {
+        case Some(value: b): give b;
+        case None: {
+            println(s: "FAIL loop, live: " + why);
+            return 1;
+        }
+    };
+    Owned<Tape> tape = new Tape.make(capacity: RENDER_FRAMES);
+    MiniaudioDeviceOptions nullOutput = MiniaudioDeviceOptions.make();
+    nullOutput.nullOutput = true;
+    Result<MiniaudioDevice, DeviceError> madeDevice = MiniaudioDevice.make(options: nullOutput);
+    MiniaudioDevice inner = match (give madeDevice) {
+        case Ok(value: d): give d;
+        case Err(error: e): {
+            println(s: "FAIL loop, live: the null device was refused: " + e.message());
+            return 1;
+        }
+    };
+    RecordingDevice recording = RecordingDevice.make(inner: give inner, tape: addr(of: tape.derefMut()));
+    Optional<Owned<AudioDevice, AudioMemory>> boxed = boxDevice(memory: AudioMemory.global(), device: give recording);
+    Owned<AudioDevice, AudioMemory> device = match (give boxed) {
+        case Some(value: b): give b;
+        case None: {
+            println(s: "FAIL loop, live: no room to box the device");
+            return 1;
+        }
+    };
+    AudioContextOptions options = AudioContextOptions.make();
+    options.numberOfChannels = CHANNELS;
+    Result<AudioContext, AudioError> madeContext = AudioContext.make(options: options, device: give device);
+    AudioContext context = match (give madeContext) {
+        case Ok(value: c): give c;
+        case Err(error: e): {
+            println(s: "FAIL loop, live: the context was refused: " + e.message());
+            return 1;
+        }
+    };
+    float32 rate = context.sampleRate();
+    if (rate != 48000) {
+        println(s: "FAIL loop, live: the context runs at ${rate} Hz, where the file's 48000 was due");
+        return 1;
+    }
+    Result<Loop, AudioError> wired = Loop.wire(context: context, buffer: give buffer);
+    Loop graph = match (give wired) {
+        case Ok(value: l): give l;
+        case Err(error: e): {
+            println(s: "FAIL loop, live: the graph was refused: " + e.message());
+            return 1;
+        }
+    };
+    context.update();
+    float64 wiredAt = context.currentTime();
+    int64 waited = 0;
+    while (waited < PATIENCE_MS && tape.derefMut().count() < RENDER_FRAMES) {
+        sleep(d: Duration.fromMillis(ms: 10));
+        waited = waited + 10;
+        context.update();
+    }
+    Result<Unit, AudioError> closed = context.close();
+    int64 heard = tape.derefMut().count();
+    if (heard < RENDER_FRAMES) {
+        println(s: "FAIL loop, live: the device was handed ${heard} frames in ${PATIENCE_MS} ms, where ${RENDER_FRAMES} were awaited");
+        return 1;
+    }
+    if (wiredAt >= cast<float64>(START) / 48000.0) {
+        println(s: "FAIL loop, live: the graph was wired at ${wiredAt} s, after the source's start: the run is too slow to hold");
+        return 1;
+    }
+    string off = heldToOffline(tape: tape.derefMut(), file: file);
+    if (!off.isEmpty()) {
+        println(s: "FAIL loop, live: " + off);
+        return 1;
+    }
+    println(s: "ok   loop, live: the first ${RENDER_FRAMES} frames the null device was handed are the offline render's, the graph wired at ${wiredAt} s");
+    println(s: "loop: live, 0 failed");
+    return 0;
+}

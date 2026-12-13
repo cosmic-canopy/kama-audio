@@ -1,0 +1,245 @@
+// The harness: what the player's build leaves out (`--select PART=LOOP_PLAYER`). `loop offline` renders the loop offline
+// and holds the render to the file's own samples and to its golden (AGENTS.audio.md decisions 27 and 88 to 90).
+//
+// The golden is goldens/loop.hash, shipped by the harness's builds alone, read through std::asset: the SHA-256 of the
+// render, over its channels (a uint32), frames (an int64) and rate (a float32), then every sample's bits, channel after
+// channel, each little-endian, as the tests' goldens are (tests/src/golden.kama). The harness never writes it: a render
+// that differs, or has none yet, prints `golden-hash loop <hash>`, which tools/update-goldens.sh, run on purpose, writes.
+
+file @compileFor(!LOOP_PLAYER);
+
+import {
+    core::println, std::asset::readText, std::io::IoError, std::digest::sha256::Sha256,
+    std::encoding::hex::encode as hexEncode, std::collections::DynamicArray, std::collections::FixedArray,
+    audio::AudioBuffer, audio::AudioError, audio::OfflineAudioContext, audio::OfflineAudioContextOptions,
+    audio::RenderRequest, audio::RenderStatus,
+    FRAMES, CHANNELS, HEADER, START, RENDER_FRAMES, GAIN, Loop, fileBytes, decoded,
+};
+
+export { offline, fileSamples, due };
+
+// The file's own samples, read from its bytes as the format defines them, channel after channel: a 16-bit sample v is
+// v / 32768. `None` when the bytes are too few.
+fn Optional<FixedArray<float32>> fileSamples(const ref DynamicArray<uint8> bytes) {
+    if (bytes.length() != cast<isize>(HEADER + FRAMES * 4)) { return Optional::None; }
+    FixedArray<float32> s = FixedArray.make(size: cast<isize>(FRAMES * 2));
+    isize f = 0;
+    while (f < cast<isize>(FRAMES)) {
+        isize c = 0;
+        while (c < 2) {
+            isize at = cast<isize>(HEADER) + 4 * f + 2 * c;
+            uint16 word = cast<uint16>(bytes[at]) | (cast<uint16>(bytes[at + 1]) << 8);
+            s[c * cast<isize>(FRAMES) + f] = cast<float32>(bitcast<int16>(word)) / 32768.0;
+            c = c + 1;
+        }
+        f = f + 1;
+    }
+    return Optional::Some(value: give s);
+}
+
+// The file's frame due at output frame `f`, or -1 before the start: the loop is the whole file, round and round.
+fn int64 due(int64 f) {
+    int64 played = f - START;
+    return played < 0 ? -1 : played % FRAMES;
+}
+
+// "" when `render`'s every frame is, bit for bit, the file's frame due there times the gain, and silence (+0) before
+// START, or the first frame that is not.
+unsafe fn string heldToFile(ref AudioBuffer render, const ref FixedArray<float32> file) {
+    if (render.numberOfChannels() != CHANNELS) {
+        int32 n = render.numberOfChannels();
+        return "the render has ${n} channels, where the file has 2";
+    }
+    if (render.length() != RENDER_FRAMES) {
+        int64 n = render.length();
+        return "the render is ${n} frames, where ${RENDER_FRAMES} were asked";
+    }
+    FixedArray<float32> out = FixedArray.make(size: cast<isize>(RENDER_FRAMES));
+    int32 c = 0;
+    while (c < CHANNELS) {
+        borrow out.viewMut() as v {
+            Result<Unit, AudioError> r = render.copyFromChannel(destination: v, channelNumber: c, bufferOffset: 0);
+        }
+        isize i = 0;
+        while (i < out.length()) {
+            int64 at = due(f: cast<int64>(i));
+            float32 want = at < 0 ? 0 : file[cast<isize>(c) * cast<isize>(FRAMES) + cast<isize>(at)] * GAIN;
+            if (bitcast<uint32>(out[i]) != bitcast<uint32>(want)) {
+                float32 got = out[i];
+                return "channel ${c}'s frame ${i} held ${got} where ${want} was due, the file's frame ${at}";
+            }
+            i = i + 1;
+        }
+        c = c + 1;
+    }
+    return "";
+}
+
+// `loop offline`: the loop rendered offline, held to the file and to its golden. Its exit status.
+unsafe fn uint8 offline() {
+    int32 failed = 0;
+    string why = "";
+    Optional<DynamicArray<uint8>> read = fileBytes(why: why);
+    DynamicArray<uint8> bytes = match (give read) {
+        case Some(value: b): give b;
+        case None: {
+            println(s: "FAIL loop, offline: " + why);
+            return 1;
+        }
+    };
+    Optional<FixedArray<float32>> samples = fileSamples(bytes: bytes);
+    FixedArray<float32> file = match (give samples) {
+        case Some(value: s): give s;
+        case None: {
+            isize n = bytes.length();
+            println(s: "FAIL loop, offline: loop.wav is ${n} bytes, not 16-bit stereo's 48,000 frames after a 44-byte header");
+            return 1;
+        }
+    };
+    Optional<AudioBuffer> made = decoded(bytes: give bytes, why: why);
+    AudioBuffer buffer = match (give made) {
+        case Some(value: b): give b;
+        case None: {
+            println(s: "FAIL loop, offline: " + why);
+            return 1;
+        }
+    };
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: RENDER_FRAMES, sampleRate: 48000);
+    o.numberOfChannels = CHANNELS;
+    o.framesPerUpdate = RENDER_FRAMES;
+    Result<OfflineAudioContext, AudioError> madeContext = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give madeContext) {
+        case Ok(value: c): give c;
+        case Err(error: e): {
+            println(s: "FAIL loop, offline: the context was refused: " + e.message());
+            return 1;
+        }
+    };
+    Result<Loop, AudioError> wired = Loop.wire(context: context, buffer: give buffer);
+    Loop graph = match (give wired) {
+        case Ok(value: l): give l;
+        case Err(error: e): {
+            println(s: "FAIL loop, offline: the graph was refused: " + e.message());
+            return 1;
+        }
+    };
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest request = match (give started) {
+        case Ok(value: q): give q;
+        case Err(error: e): {
+            println(s: "FAIL loop, offline: the render was refused: " + e.message());
+            return 1;
+        }
+    };
+    context.update();
+    RenderStatus status = request.poll();
+    AudioBuffer render = match (give status) {
+        case Ready(buffer: b): give b;
+        case Pending(framesRendered: n): {
+            println(s: "FAIL loop, offline: the render was pending after an update of its whole length, at frame ${n}");
+            return 1;
+        }
+        case Suspended(framesRendered: n): {
+            println(s: "FAIL loop, offline: the render was suspended at frame ${n}, where none was asked");
+            return 1;
+        }
+    };
+    string off = heldToFile(render: render, file: file);
+    if (off.isEmpty()) {
+        println(s: "ok   loop, offline: ${RENDER_FRAMES} frames of 2 channels, each the file's frame due there times the gain, silence before frame ${START}");
+    } else {
+        println(s: "FAIL loop, offline: " + off);
+        failed = failed + 1;
+    }
+    if (!goldenHeld(test: "loop", render: render)) { failed = failed + 1; }
+    println(s: "loop: offline, ${failed} failed");
+    return failed == 0 ? 0 : 1;
+}
+
+// The render's hash, 64 lowercase hex digits.
+unsafe fn string renderHash(ref AudioBuffer buffer) {
+    Sha256 h = Sha256.make();
+    int32 channels = buffer.numberOfChannels();
+    int64 frames = buffer.length();
+    feed(h: h, value: cast<uint64>(channels), bytes: 4);
+    feed(h: h, value: cast<uint64>(frames), bytes: 8);
+    feed(h: h, value: cast<uint64>(bitcast<uint32>(buffer.sampleRate())), bytes: 4);
+    InlineArray<float32>#(256) slice = [0.0; (256)];
+    InlineArray<uint8>#(1024) bytes = [0; (1024)];
+    int32 channel = 0;
+    while (channel < channels) {
+        int64 at = 0;
+        while (at < frames) {
+            borrow slice.viewMut() as v {
+                Result<Unit, AudioError> r = buffer.copyFromChannel(destination: v, channelNumber: channel, bufferOffset: at);
+            }
+            isize n = frames - at < 256 ? cast<isize>(frames - at) : 256;
+            isize i = 0;
+            while (i < n) {
+                uint32 bits = bitcast<uint32>(slice[i]);
+                bytes[i * 4] = truncate<uint8>(bits);
+                bytes[i * 4 + 1] = truncate<uint8>(bits >> 8);
+                bytes[i * 4 + 2] = truncate<uint8>(bits >> 16);
+                bytes[i * 4 + 3] = truncate<uint8>(bits >> 24);
+                i = i + 1;
+            }
+            borrow bytes.view() as v { h.update(bytes: v.slice(from: 0, count: n * 4)); }
+            at = at + 256;
+        }
+        channel = channel + 1;
+    }
+    InlineArray<uint8>#(32) digest = h.finish();
+    string hex = "";
+    borrow digest.view() as v { hex = hexEncode(bytes: v); }
+    return hex;
+}
+
+// Adds `value`'s low `bytes` bytes to `h`, little-endian.
+unsafe fn void feed(ref Sha256 h, uint64 value, int32 bytes) {
+    InlineArray<uint8>#(8) le = [0; (8)];
+    isize i = 0;
+    while (i < 8) {
+        le[i] = truncate<uint8>(value >> cast<uint64>(i * 8));
+        i = i + 1;
+    }
+    borrow le.view() as v { h.update(bytes: v.slice(from: 0, count: cast<isize>(bytes))); }
+}
+
+// Whether `text` is a golden file's text: a hash, 64 lowercase hex digits, then at most one line's end.
+fn bool isHash(const ref string text) {
+    isize n = text.length();
+    if (n == 65 && text[64] != 10ui8) { return false; }
+    if (n != 64 && n != 65) { return false; }
+    for (isize i = 0; i < 64; i = i + 1) {
+        uint8 c = text[i];
+        bool letter = c >= 97ui8 && c <= 102ui8;
+        bool digit = c >= 48ui8 && c <= 57ui8;
+        if (!letter && !digit) { return false; }
+    }
+    return true;
+}
+
+// The case `golden <test>`: the render held to goldens/<test>.hash, its verdict printed. A render that is not its golden
+// is printed as its line, for tools/update-goldens.sh. Whether it matched.
+unsafe fn bool goldenHeld(const ref string test, ref AudioBuffer render) {
+    string hash = renderHash(buffer: render);
+    Result<string, IoError> saved = readText(name: test + ".hash");
+    string why = match (saved) {
+        case Ok(value: text): {
+            string want = text.length() == 65 ? text.substring(start: 0, end: 64) : copy text;
+            := !isHash(text: text) ? "the golden is not a hash: 64 lowercase hex digits and a line's end"
+                : want == hash ? "" : "the render hashed " + hash + ", its golden is " + want;
+        }
+        case Err(error: e): {
+            bool missing = match (e.kind()) { case NotFound: true; case _: false; };
+            := missing ? "no golden yet" : "the golden could not be read: " + e.message();
+        }
+    };
+    if (why.isEmpty()) {
+        println(s: "ok   golden " + test);
+        return true;
+    }
+    println(s: "golden-hash " + test + " " + hash);
+    println(s: "FAIL golden " + test + ": " + why);
+    return false;
+}

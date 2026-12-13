@@ -2486,6 +2486,8 @@ A feature's golden is the hash of one offline render, the same on every leg (dec
 - **The gate holds every leg to every golden:** a leg's last word, `goldens: <n> declared, <n> matched`, must count the
   files on disk, with no hash printed. A golden no case declares fails, as does a case that skipped one.
 - **node runs from the build's folder,** since emscripten's program opens its packed assets in the working directory.
+- **`examples/loop`'s golden is apart from the tests',** `examples/loop/goldens/loop.hash` (§ `examples/loop`). The same
+  script writes it: it runs the example's four legs beside the tests', and refuses on their disagreement the same way.
 
 **The first golden is `loop-exact`** (decision 47): 2 s of seeded noise at 48 kHz, looped whole 8 times through a gain
 ramping from 0.25 to 1 over 12 s, 768,037 frames, its hash `37ab5d03…260559` on every leg. The source starts at frame 37,
@@ -2498,6 +2500,42 @@ cases (`tests/src/loop_tests.kama`):
 
 The harness's own cases are 9 `golden` ones (`tests/src/golden_tests.kama`), each seen red against a stub first, its
 hash pinned to one computed outside kama, and the agreement's 7 in `tools/test.sh`, on crafted records.
+
+## `examples/loop`
+
+The library's own program for AUD-29's *Done* (decisions 88 to 90): a WAV loaded, decoded and looped exactly through a
+gain, what cosmic-forge's page needs (its CF-24) without the page. It is a program of its own beside the tests,
+`examples/loop/kama.json`, on the package by path, with `reproducible-float` and `AUDIO_WAV` on.
+- **Its sound is `assets/loop.wav`** (decision 88), 192,044 bytes:
+  - 1 s of stereo 16-bit PCM at 48 kHz;
+  - the first golden's noise: xorshift64 (13, 7, 17) from `88172645463325252`, each draw's top 16 bits a sample, left
+    then right;
+  - written by `tools/make-wav.mjs` and committed.
+
+  The gate holds the file to the script's bytes, and holds the script to refusing a frame equal to the one after it (the
+  last and the first among them), on 5 crafted copies.
+- **Its graph:**
+  - the WAV is read through `std::asset` and decoded by `decodeAudioData` in one poll;
+  - it plays on a source looping it whole, started at frame 24,037: 0.5 s in, so a live context is wired first, and
+    37 frames past a quantum's edge;
+  - it goes through a gain of 0.5, a power of two, so each sample is exactly halved, and so is the web's mono mix.
+- **`loop offline`:**
+  - it renders 120,037 frames, two loops after the start;
+  - it holds each frame, bit for bit, to the file's sample there times 0.5, the sample read from the file's own bytes,
+    and holds the frames before the start to silence;
+  - it holds the render to its golden, `a3b46d06…9a5b7b`, on all four legs.
+- **`loop live`, natively** (decision 89):
+  - a real-time context plays the loop on miniaudio's null device, wrapped in a recording device: an `AudioDevice`
+    that runs the context's callback, then copies each frame into storage drawn before the open, its count published by
+    a release store;
+  - the first 120,037 frames the device was handed, from the context's first, are held to the offline render's;
+  - on the web the run is refused by name until the web's live legs are built.
+- **The player's build, `--select PART=LOOP_PLAYER`,** carries no harness:
+  - it refuses `offline` and `live` by name;
+  - it ships the WAV alone, the golden left out with the harness's own `assets` (a `select` value's `assets`, kama's
+    KR-432).
+- **Publishing:** the package carries the example without its golden, as `@kama/graphics` carries its cube. The WAV
+  ships, since the example cannot play without it.
 
 ## Proved by mutation
 
@@ -3235,3 +3273,33 @@ for Testing 157, debug, each mutation building the worklet's instance and runnin
   - one is held by review: the node connected to the destination, whose output no API reads, so the cases hear the
     node itself.
 
+
+### `examples/loop`, its WAV, its offline run and its live run natively (2026-12-13)
+
+Each mutation runs on a copy of the example (`.scratch/loop-mut/mutate.py`), or for the script on the gate's own step,
+and the file is restored byte for byte after each. **31 of 31 are caught, none by a hang.**
+- **The script, 7, each by its gate step:**
+  - the wrap from the last frame to the first left unchecked;
+  - the header, the length or the bytes left unchecked;
+  - the generator's shift or its offset changed, which the committed file then differs from;
+  - the channel count written as 1.
+
+  The 5 crafted cases were each red first, against a script that refused nothing.
+- **`loop offline`, 15:**
+  - in the graph: the loop's end a frame short, the gain never set or another, the start a frame late or a frame into
+    the file, and the loop not looping;
+  - in the decode: a poll short of the whole file, and another asset's name;
+  - in the reference: its channels swapped, its frame due a frame later, and its silence before the start taken as the
+    file's first frame;
+  - in the render: shorter than asked, or of one channel;
+  - in the golden: the hash without the rate, and its comparison inverted.
+
+  Another gain is caught by the golden alone, since the reference takes the same constant. Its four legs were red first,
+  with no golden, each printing the same hash.
+- **`loop live`, 9:**
+  - in the recorder: a callback late, the right channel recorded as the left, the context's callback run twice a device
+    callback, a frame recorded twice, and the count never published;
+  - in the run: the context closed before its frames were in, the reference's frame due a frame later, the check reading
+    only the left channel, and the context at another rate than the file's.
+
+  It was green on its first run, so these are its proof.

@@ -123,6 +123,8 @@ step "kama check"
 "$KAMA" check kama.json || failed=1
 "$KAMA" pkg install tests/kama.json > /dev/null
 "$KAMA" check tests/kama.json || failed=1
+"$KAMA" pkg install examples/loop/kama.json > /dev/null
+"$KAMA" check examples/loop/kama.json || failed=1
 
 step "update-goldens refuses when the legs disagree (tools/goldens-agree.sh, on crafted records)"
 # One case: its name, what goldens-agree.sh must say and its status, then the records (ran, verdicts, lines; \n between).
@@ -449,6 +451,64 @@ for mode in debug release; do
         echo "skip no emcc or node on PATH (run from an interactive UCRT64 shell on Windows, bash -lic)"
     fi
 done
+
+# examples/loop (AUD-29's Done; decisions 88 to 90) on the tests' legs (tools/legs.sh): `loop offline`, the loop rendered
+# offline and held to the file's own samples and to its golden, examples/loop/goldens/loop.hash, on every leg; and natively
+# `loop live`, the loop played on miniaudio's null device through a recording device, every frame it was handed held to the
+# offline render's (decision 89). A run is held to the build it names, to its harness being in, and to every line its
+# verdict needs, and fails on any FAIL or golden-hash line.
+loopHeld() {   # <log> <what> <mode> <pattern>...: each pattern a line the run must print
+    local log="$1" what="$2" mode="$3" pattern absent=""
+    shift 3
+    for pattern in "^build: $mode\$" '^harness: in$' "$@"; do
+        grep -qE "$pattern" "$log" || absent="${absent:+$absent, }'$pattern'"
+    done
+    if [ -z "$absent" ] && ! grep -qE '^(FAIL|golden-hash )' "$log"; then
+        echo "ok   examples/loop, $what"
+    else
+        echo "FAIL examples/loop, $what: ${absent:+it never printed $absent; }$(grep -E '^(FAIL|golden-hash )' "$log" | cut -c1-300 | head -2 | tr '\n' ' ')"
+        failed=1
+    fi
+}
+for host in native wasm; do
+    for mode in debug release; do
+        step "examples/loop, $host, $mode"
+        if [ "$host" = wasm ] && ! haveWasm; then
+            echo "skip no emcc or node on PATH (run from an interactive UCRT64 shell on Windows, bash -lic)"
+            continue
+        fi
+        if ! buildLoopLeg "$host" "$mode"; then
+            echo "FAIL examples/loop, $host, $mode: it did not build"
+            failed=1
+            continue
+        fi
+        runLoopLeg "$host" "$mode" offline "$OUT/run-loop-offline-$host-$mode.log" || failed=1
+        loopHeld "$OUT/run-loop-offline-$host-$mode.log" "offline, $host, $mode" "$mode" \
+            '^ok   loop, offline: ' '^ok   golden loop$' '^loop: offline, 0 failed$'
+        if [ "$host" = native ]; then
+            runLoopLeg native "$mode" live "$OUT/run-loop-live-$mode.log" || failed=1
+            loopHeld "$OUT/run-loop-live-$mode.log" "live on the null device, $mode" "$mode" \
+                '^ok   loop, live: ' '^loop: live, 0 failed$'
+        fi
+    done
+done
+
+# The player's build (decision 90): `--select PART=LOOP_PLAYER` leaves the harness out, so it refuses a harness's run by
+# name, and ships the WAV alone, its golden left out with the harness's `assets`.
+step "examples/loop's player build (--select PART=LOOP_PLAYER): no harness, the WAV its only asset"
+player="$OUT/loop-player-native"
+rm -rf "$player"
+if "$KAMA" build examples/loop/kama.json --select PART=LOOP_PLAYER -o "$player/loop$EXE" > "$OUT/build-loop-player.log" 2>&1; then
+    said="$(cd "$player" && "./loop$EXE" offline 2>&1 | tr -d '\r'; echo "exit ${PIPESTATUS[0]}")"
+    gateCase "the loop's player build refuses a harness's run by name" \
+        "build: debug"$'\n'"harness: out"$'\n'"FAIL loop: the player's build carries no harness: the run names 'offline'"$'\n'"exit 1" \
+        "$said"
+    gateCase "the loop's player build ships the WAV alone" "loop.wav" "$(ls "$player/assets" 2>&1 | tr '\n' ' ' | sed 's/ $//')"
+else
+    tail -n 20 "$OUT/build-loop-player.log"
+    echo "FAIL examples/loop's player build did not build"
+    failed=1
+fi
 
 # Whether this machine has an output, asked of the OS apart from the program, so a listing that wrongly answered none
 # cannot excuse a skip: on macOS, system_profiler's default output device; on Linux, a sink the sound server lists

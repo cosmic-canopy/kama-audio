@@ -1,0 +1,24 @@
+{
+  "name": "loop",
+  "version": "0.1.0",
+  "license": "MIT OR Apache-2.0",
+  "kind": "executable",
+  "kama": ">=0.9.1126",
+  "description": "A WAV loaded, decoded and looped exactly through a gain on @kama/audio, natively and in a browser, its render held to the file's own samples and to its golden",
+  "entry": "src/main.kama",
+  "reproducible-float": true,
+  "assets": "assets",
+  "flags": { "AUDIO_WAV": { "default": true } },
+  "select": {
+    "PART": {
+      "LOOP_HARNESS": { "assets": "goldens", "default": true },
+      "LOOP_PLAYER": {}
+    }
+  },
+  "modules": {
+    ".": { "visibility": "internal" }
+  },
+  "dependencies": {
+    "@kama/audio": { "path": "../.." }
+  }
+}

@@ -2507,3 +2507,41 @@ to the open's to 0.5 ms, printing the median and the shortest beside it (`new_lo
     the clock with no entry latency. The leg cannot see them, and with the median it saw the second no better, run
     against the old case. The native leg catches both: 6 `clock` cases, and 2 null-device cases.
   - **1 was missed on record already and shown equivalent:** the entry latency one period.
+
+### 20.2 The page route's far side stopping at 0.069 s (measured on 2026-12-12)
+
+**The failure.** On `ef6372c`, in Chrome for Testing 157, debug, on the page route, the case "an AudioContext over it
+renders on the far side" read the following after 8 s:
+- a `currentTime` of 0.0693 s, exactly 26 quanta of 128 at 48 kHz, with 26 posts;
+- an output timestamp of 0 s at 0 ms;
+- a page that went at most 149 ms between reads.
+
+On the second session of 2026-12-09, CI's runner had read 0.08 s (30 quanta), in Chrome for Testing, release. There the
+output timestamp was mapped, at a performance time near now: the browser's output was heard, and only the far side's
+clock had stopped. That is what a processor that throws does, and the page has listened for one since (`98aea09`).
+
+**What the words said, and what they could not:**
+- **The far side was not short of buffers.** Its pool is 32, and it had posted 26 (decision 81).
+- **The page did not stop reading.** It read at least every 149 ms.
+- **The device's output timestamp of 0 at 0 means it had none to give** ([kama_audio_web.c](csrc/kama_audio_web.c),
+  `heard`). Either Chrome's `getOutputTimestamp()` gave a `performanceTime` of 0, as it does until its output has
+  played, or its `contextTime` fell before the far side's first frame.
+- **Either way, Chrome's output was not heard after 8 s, which the 0.08 s case's was.** The words could not say
+  whether Chrome's render had stopped with the far side, or only the far side's posts.
+
+**Not reproduced on the Mac.** The gate's page-route leg, in Chrome for Testing, debug (`page_loop.sh`, kept in
+`.scratch/aud-ci/page/`), passed all 14 cases in every run:
+- 15 runs at rest;
+- 40 beside kyoten's whole gate, at loads of 9 to 59.
+
+**What a red now says** (`tests/js/page.js`'s `audiotests_browser_clock`): each case that waits on the far side adds
+the browser's own clock for the newest node to its words. That is its context's state, its `currentTime`, its own
+output timestamp beside the page's `performance.now()`, and its base and output latencies.
+- **Forced to fail,** with the case's bound set past its 8 s, both browsers give a running context and an output heard
+  within 12 ms of now:
+  - Chrome for Testing: running at 7.91 s, its timestamp 7.89 s at 8,844.9 ms, now 8,847.4 ms, output latency 16 ms;
+  - Firefox 160: running at 7.90 s, its timestamp 7.89 s at 9,289.6 ms, now 9,301 ms, output latency 11.4 ms.
+- **So the next red tells the two apart:**
+  - a browser context near 0.069 s, its output never heard, would be Chrome's output stream lost below the page, as
+    Firefox's was in § 18.3;
+  - a browser context near 8 s would be the far side, or its posts, stopped.

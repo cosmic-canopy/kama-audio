@@ -2431,8 +2431,11 @@ target, `AUDIO_WORKLET_INSTANCE`, which the program adopts by name:
 debug and release, its instance built first for the mode and packed from `tests/instance/`, the run held to the 14
 names the file has. The tests' own JS (`tests/js/page.js`) makes the Blob URLs and reads the far side's output through
 an `AnalyserNode` on its node, its window the largest, 32,768 frames (0.68 s), read for its newest frame or scanned for
-values any frame of it holds. The first 8 were seen red against a stub whose page route answered `NotSupported`; the
-others, and the sharpened ones, were proved by mutation (§ Proved by mutation). Each case shows:
+values any frame of it holds. It also reads the browser's own clock for the newest node: its context's state, its
+`currentTime`, its own output timestamp, `performance.now()`, and its base and output latencies. Each case that waits on
+the far side names that clock in its failure, beside the page's reads, so a red says whose clock stopped, the browser's
+render or the far side's posts (RESEARCH.md § 20.2). The first 8 were seen red against a stub whose page route answered
+`NotSupported`; the others, and the sharpened ones, were proved by mutation (§ Proved by mutation). Each case shows:
 - the build runs unisolated, its device opens on the page route with a page port, and a device with no module is
   `NotSupported` there;
 - a module the page cannot load, an instance that makes no far side, and one not built for the package's target,

@@ -62,6 +62,34 @@ addToLibrary({
     a['getFloatTimeDomainData'](d);
     return d[d.length - 1];
   },
+  // The browser's own clock, for a case's words when the far side's clock stops: the newest worklet node the package
+  // registered, its context's state (0 suspended, 1 running, 2 closed, 3 another), its currentTime, its own output
+  // timestamp's contextTime and performanceTime, performance.now(), and its baseLatency and outputLatency, as doubles at
+  // `out`; -1 first when there is no node. So a red says whose clock stopped: the browser's render, or the far side's
+  // posts (RESEARCH.md § 20.2).
+  audiotests_browser_clock__deps: ['$kamaAudioTable', '$HEAPF64'],
+  audiotests_browser_clock: (out) => {
+    var o = out >> 3;
+    for (var i = 0; i < 7; i++) HEAPF64[o + i] = 0;
+    HEAPF64[o] = -1;
+    var table = kamaAudioTable();
+    var newest = null;
+    var at = -1;
+    for (var k in table) {
+      if (table[k] instanceof AudioWorkletNode && +k > at) { newest = table[k]; at = +k; }
+    }
+    if (!newest) return;
+    var c = newest['context'];
+    var s = c['state'];
+    HEAPF64[o] = s == 'suspended' ? 0 : s == 'running' ? 1 : s == 'closed' ? 2 : 3;
+    HEAPF64[o + 1] = c['currentTime'];
+    var t = c['getOutputTimestamp']();
+    HEAPF64[o + 2] = t['contextTime'] || 0;
+    HEAPF64[o + 3] = t['performanceTime'] || 0;
+    HEAPF64[o + 4] = performance['now']();
+    HEAPF64[o + 5] = c['baseLatency'] || 0;
+    HEAPF64[o + 6] = c['outputLatency'] || 0;
+  },
   audiotests_scan__deps: ['$audiotestsTap'],
   audiotests_scan: (v0, v1, v2, v3) => {
     var a = audiotestsTap[0];

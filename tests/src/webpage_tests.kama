@@ -32,6 +32,7 @@ extern fn int32 audiotests_isolated();
 extern fn int32 audiotests_tap();
 extern fn float64 audiotests_tapped();
 extern fn int32 audiotests_scan(float64 v0, float64 v1, float64 v2, float64 v3);
+extern fn void audiotests_browser_clock(UnsafePtr<float64> out);
 
 // The package's seam into the page route's messages (`friend` in `src/webaudio.kama`): 0 the posts the page has had
 // from every far side, 1 the buffers every far side made for its posts; and of the device begun last, 2 the longest the
@@ -46,6 +47,23 @@ fn int64 pageNow() { return cast<int64>(monotonicNow().rawNanos); }
 
 // Where the build packs this program's worklet instance: tests/instance/, at the program's /assets.
 fn string instancePath() { return "/assets/audiotests-worklet.js"; }
+
+// The browser's own clock for the newest far side's node, for a case's words when the far side's clock stops, so a red
+// says whose clock stopped: the browser's render, or the far side's posts (RESEARCH.md § 20.2).
+unsafe fn string browserClock() {
+    InlineArray<float64>#(7) b = [0.0; (7)];
+    audiotests_browser_clock(out: addr(of: b[0]));
+    float64 state = b[0];
+    if (state < 0.0) { return "the page had no worklet node"; }
+    string stateName = state == 0.0 ? "suspended" : state == 1.0 ? "running" : state == 2.0 ? "closed" : "in another state";
+    float64 now = b[1];
+    float64 heard = b[2];
+    float64 heardAt = b[3];
+    float64 pageMs = b[4];
+    float64 baseLatency = b[5];
+    float64 outputLatency = b[6];
+    return "the browser's context was ${stateName} at ${now} s, its own output timestamp ${heard} s at ${heardAt} ms where the page's now was ${pageMs} ms, its base latency ${baseLatency} s and output latency ${outputLatency} s";
+}
 
 // A Blob URL the page makes, once: of packed file `text` (`kind` 0) or of the JS `text` itself (1); "" when there is none.
 unsafe fn string urlOf(int32 kind, const ref string text) {
@@ -256,7 +274,8 @@ type resource WebPageCases implements App {
     unsafe fn string reads() {
         int64 gap = this.count(which: 2);
         int64 most = this.count(which: 3);
-        return "the page went at most ${gap} ms between reads, and found at most ${most} posts waiting at one";
+        string clock = browserClock();
+        return "the page went at most ${gap} ms between reads, and found at most ${most} posts waiting at one; ${clock}";
     }
 
     // The paced case's ear: an analyser on the far side's node, put on before anything plays, its window of 0.68 s
@@ -477,7 +496,10 @@ type resource WebPageCases implements App {
             string why = copy this.fault;
             float64 t = this.time();
             int64 r = this.refused();
-            if (why.isEmpty() && !done) { why = "after ${PAGE_LIMIT} ms its source had not ended, the context at ${t} s"; }
+            if (why.isEmpty() && !done) {
+                string read = this.reads();
+                why = "after ${PAGE_LIMIT} ms its source had not ended, the context at ${t} s; ${read}";
+            }
             if (why.isEmpty() && t < 0.25) { why = "its source of 0.25 s ended with the context at ${t} s"; }
             if (why.isEmpty() && r != 0) { why = "${r} commands were refused"; }
             this.tally.verdict(name: name, why: why);
@@ -649,7 +671,10 @@ type resource WebPageCases implements App {
             int64 had = this.count(which: 0) - this.posts;
             int64 makes = this.count(which: 1) - this.made;
             string how = this.phase == 0 ? "idle" : "flushing every update";
-            if (this.fault.isEmpty() && had < 100) { this.fault = "${how}, the page had ${had} posts in a second of the far side, not 100 or more"; }
+            if (this.fault.isEmpty() && had < 100) {
+                string read = this.reads();
+                this.fault = "${how}, the page had ${had} posts in a second of the far side, not 100 or more; ${read}";
+            }
             if (this.fault.isEmpty() && makes > 0) {
                 string read = this.reads();
                 this.fault = "${how}, the far side made ${makes} buffers past its pool for ${had} posts; ${read}";

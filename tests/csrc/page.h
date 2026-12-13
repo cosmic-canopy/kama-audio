@@ -13,3 +13,7 @@ int32_t audiotests_isolated(void);
 int32_t audiotests_tap(void);
 double audiotests_tapped(void);
 int32_t audiotests_scan(double v0, double v1, double v2, double v3);
+/* The browser's own clock for the newest worklet node, as 7 doubles at `out`: its context's state (0 suspended,
+   1 running, 2 closed, 3 another; -1 with no node), currentTime, its output timestamp's contextTime and
+   performanceTime, performance.now(), baseLatency and outputLatency. */
+void audiotests_browser_clock(double *out);

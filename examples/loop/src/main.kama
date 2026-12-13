@@ -10,8 +10,10 @@
 //   - held frame for frame to the file's own samples, read from its bytes, times the gain;
 //   - then held to its golden, goldens/loop.hash, the same on every leg (decision 27). A render that is not its golden
 //     prints `golden-hash loop <hash>` for tools/update-goldens.sh.
-// - `loop live`, the harness's: the loop played by a real-time context, every frame its device was handed held to the
-//   offline render's (decision 89). Natively the device is miniaudio's null device, recorded (src/live.kama).
+// - `loop live`, the harness's: the loop played by a real-time context, held to the offline render (decision 89).
+//   Natively the device is miniaudio's null device, recorded, every frame it was handed held (src/live.kama). On the
+//   web it is the package's web device on the isolated route, on the browser's fake output (decision 92), its output
+//   read through an analyser on the worklet's node, each window held where it lies in the render (src/weblive.kama).
 //
 // The player's build, `--select PART=LOOP_PLAYER`, leaves the harness and its golden out and ships the WAV alone. It is the
 // build the gate measures (decision 90). Each run's first two lines name the build and whether the harness is in.

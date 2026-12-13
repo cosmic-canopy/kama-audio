@@ -2549,8 +2549,24 @@ gain, what cosmic-forge's page needs (its CF-24) without the page. It is a progr
   - a real-time context plays the loop on miniaudio's null device, wrapped in a recording device: an `AudioDevice`
     that runs the context's callback, then copies each frame into storage drawn before the open, its count published by
     a release store;
-  - the first 120,037 frames the device was handed, from the context's first, are held to the offline render's;
-  - on the web the run is refused by name until the web's live legs are built.
+  - the first 120,037 frames the device was handed, from the context's first, are held to the offline render's.
+- **`loop live`, on the web,** on the isolated route (decisions 89 and 92; AUD-29's *Done*, step 4):
+  - one build whose memory is shared: `WASM_WORKERS` and `AUDIO_WORKLET` in the example's own `emSettings`;
+  - a real-time context at 48 kHz plays the loop on the package's web device, on each browser's fake output
+    (`tools/browsers.mjs fake`, the switch forced on), which renders on the browser's own timer and makes no sound;
+  - its output is read through an `AnalyserNode` on the worklet's node (`js/loop.js`, the example's own page JS), its
+    window the newest 32,768 frames, both channels mixed as `(L + R) / 2`, exact for the file's samples halved;
+  - each window read is found at its one place in the loop, by the one phase whose 64 frames end it, which noise makes
+    unique, and walked back to its first frame: each the loop's frame at its phase, across the seam from its last frame
+    to its first, or silence before the first frame played, which is the start. Its loops before it come from the
+    browser's clock, which its phase corrects to the frame;
+  - the run reads every 0.1 s from before the start until a window passes the render's last frame, 95,999 frames after
+    the start: each read less than a window after the one before it, so every frame from the start on is read, the
+    first seam among them, and the start read once, at one frame;
+  - what the analyser's mono mix and the browser's clock cannot hold is held natively and offline: the start's frame
+    in the context, and each channel apart;
+  - in the pinned Firefox and Chrome for Testing, debug and release, after the browser leg (`kama run --headless
+    --target WASM -- live`), held as the native run is.
 - **The player's build, `--select PART=LOOP_PLAYER`,** carries no harness:
   - it refuses `offline` and `live` by name;
   - it ships the WAV alone, the golden left out with the harness's own `assets` (a `select` value's `assets`, kama's
@@ -3376,3 +3392,22 @@ the whole gate in Firefox under the switch (`.scratch/fake/mutate_wiring.py`). *
 Firefox's mock reads a latency of exactly 0 and its real output 11.4 ms, but Chrome for Testing reads 16 ms on either,
 so its fake output cannot be told from the page. The one line that hands every browser its options is held through
 Firefox's.
+
+### `examples/loop`'s `loop live` on the web (2026-12-13)
+
+Each mutation is one run in Firefox, debug, on its fake output (`.scratch/fake/mutate_loop.py`, `.scratch/fake/loop1.sh`),
+and the file is restored byte for byte after each. **12 of 13 are caught, none by a hang.**
+- **The graph, 4:** another gain; the loop's end a frame short, caught at its seam; the loop not looping; the source
+  started a frame into the file, caught at its start.
+- **The context, 1:** at 44.1 kHz, the buffer resampled.
+- **The reference, 2:** without the gain; of the left channel alone.
+- **The reads, 5:** a second apart, caught as frames never read; the start never kept, caught as the loop starting
+  again; a phase found by one frame, caught as two places; the walk back stopping at the newest frame, caught as the
+  loop heard before its start; the render's end never reached, caught by the run's patience.
+- **The one missed is a window of silence after the start no longer refused.** A loop that stops is seen first in a
+  window holding its last frames and silence, nowhere in the loop, as the loop not looping was. A window of silence
+  alone after the start is reached only when the page stalls for a whole window as the loop stops, and is held by
+  review.
+
+The run was green on its first runs, in both browsers, debug and release, so these are its proof. Its red was the
+refusal it replaces ("'live' runs natively alone until the web's live legs are built").

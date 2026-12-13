@@ -1,0 +1,9 @@
+#pragma once
+#include <stdint.h>
+/* examples/loop's page JS (js/loop.js), which `loop live` on the web reads its output through. */
+/* An analyser on the newest worklet node the package registered, its window 32,768 frames: 1 once tapped, 0 while there
+   is none to tap. */
+int32_t loop_tap(void);
+/* The analyser's newest window, its last `capacity` frames copied to `samples`, and its context's currentTime written at
+   `time`. The frames copied, 0 when not tapped. */
+int32_t loop_window(float *samples, int32_t capacity, double *time);

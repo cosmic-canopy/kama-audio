@@ -1,13 +1,279 @@
-// `loop live` on the web is not built yet: AUD-29's Done builds it next, on both routes, in the pinned browsers, its
-// output read through an analyser (AGENTS.audio.md decision 89). Until then a harness's web build refuses the run by name.
+// `loop live` on the web (AGENTS.audio.md decisions 89 and 92): the loop played by a real-time context on the package's
+// web device, on the isolated route (one build whose memory is shared: AUDIO_WORKLET and WASM_WORKERS in the example's
+// manifest), on each browser's fake output, which renders on the browser's own timer and makes no sound.
+// - Its output is read through an AnalyserNode on the worklet's node (js/loop.js), its window the newest 32,768 frames,
+//   both channels mixed as (L + R) / 2: exact for the file's 16-bit samples halved, as the offline render's mix is.
+// - Each window read is found at its one place in the offline render, which noise makes unique: its newest frames' phase
+//   in the loop, then the loops before it from the browser's clock, which the place's own frames correct to the frame.
+//   Every frame of it is held equal to the offline render's there, silence before START.
+// - The run reads from before the start until a window passes the offline render's last frame, each read less than a
+//   window after the one before, so every frame of the render's from START on is read, its seam within one loop.
 
 file @compileFor(!LOOP_PLAYER, ARCH_WASM32);
 
-import { core::println };
+import {
+    core::println, std::app::App, std::app::Lifecycle, std::app::Pace, std::app::run, std::app::quit,
+    std::collections::DynamicArray, std::collections::FixedArray, std::memory::Owned, std::time::monotonicNow,
+    audio::AudioContext, audio::AudioContextOptions, audio::AudioError, audio::AudioBuffer, audio::AudioDevice,
+    audio::AudioMemory, audio::boxDevice, audio::WebAudioDevice, audio::WebAudioDeviceOptions, audio::DeviceError,
+    FRAMES, CHANNELS, START, RENDER_FRAMES, GAIN, Loop, fileBytes, decoded, fileSamples,
+};
 
 export { live };
 
+extern "loop.h";
+extern fn int32 loop_tap();
+extern fn int32 loop_window(UnsafePtr<float32> samples, int32 capacity, UnsafePtr<float64> time);
+
+comptime int32 WINDOW = 32768;          // the analyser's largest window, 0.68 s at 48 kHz
+comptime int64 PATIENCE_NS = 20000000000;   // the most the run waits for the render's last frame, 8 times its length
+comptime int64 EVERY_NS = 100000000;    // a read every 0.1 s at most, so reads are much less than a window apart
+
+// Where a window read lies in the loop: `ok` when it was found (else the app's fault says why), `silent` when it holds
+// only silence, before the start; `startAt` the window's index of START's frame, or -1 when it holds none; and `endFrom`
+// its newest frame counted from START.
+type value Place {
+    public bool ok = false;
+    public bool silent = false;
+    public int64 startAt = -1;
+    public int64 endFrom = 0;
+    public ctor make() { }
+}
+
+type resource LiveWeb implements App {
+    FixedArray<float32> mix;        // the loop's frames as the analyser mixes them, (L + R) / 2 of the file's times GAIN
+    FixedArray<float32> seen;       // the newest window read
+    Optional<AudioContext> context = Optional::None;
+    Optional<Loop> graph = Optional::None;
+    int32 stage = 0;
+    int64 began = 0;                // the run's start on kama's clock, in ns
+    int64 readAt = 0;               // the newest read's
+    int64 startBrowser = -1;        // the browser's frame of START, from the window it was read in; -1 before
+    int64 lastEnd = 0;              // the newest window's newest frame counted from START, once START was read
+    int32 reads = 0;                // the windows read holding sound
+    string fault = "";
+
+    public ctor make(FixedArray<float32> mix) {
+        this.mix = give mix;
+        this.seen = FixedArray.make(size: cast<isize>(WINDOW));
+        this.began = nowNs();
+    }
+
+    // The newest window's phase in the loop: the one phase whose last 64 frames are the window's last 64, or -1.
+    fn int64 tailPhase() {
+        int64 n = cast<int64>(WINDOW);
+        int64 p = 0;
+        int64 found = -1;
+        while (p < FRAMES) {
+            int64 j = 0;
+            bool all = true;
+            while (all && j < 64) {
+                int64 ph = (p - j + FRAMES) % FRAMES;
+                if (bitcast<uint32>(this.seen[cast<isize>(n - 1 - j)]) != bitcast<uint32>(this.mix[cast<isize>(ph)])) { all = false; }
+                j = j + 1;
+            }
+            if (all) {
+                if (found >= 0) { return -2; }
+                found = p;
+            }
+            p = p + 1;
+        }
+        return found;
+    }
+
+    // The window just read, placed and held frame for frame; `browserEnd` the browser's frame at the read.
+    fn Place placed(int64 browserEnd) {
+        Place at = Place.make();
+        int64 n = cast<int64>(WINDOW);
+        bool silent = true;
+        int64 k = 0;
+        while (silent && k < n) {
+            if (this.seen[cast<isize>(k)] != 0) { silent = false; }
+            k = k + 1;
+        }
+        if (silent) {
+            if (this.startBrowser >= 0) { this.fault = "a window of silence was read after the start"; return at; }
+            at.ok = true;
+            at.silent = true;
+            return at;
+        }
+        int64 phase = this.tailPhase();
+        if (phase == -2) { this.fault = "the window's newest 64 frames are at two places in the loop"; return at; }
+        if (phase < 0) { this.fault = "the window's newest 64 frames are nowhere in the loop"; return at; }
+        // Walk back from its newest frame: each the loop's frame at its phase, until the window's start, or until the
+        // phase wraps to before frame 0 with every earlier frame silent, which is START.
+        int64 i = n - 1;
+        int64 ph = phase;
+        while (i >= 0) {
+            if (ph < 0) {
+                bool before = true;
+                int64 j = 0;
+                while (before && j <= i) {
+                    if (this.seen[cast<isize>(j)] != 0) { before = false; }
+                    j = j + 1;
+                }
+                if (before) { at.startAt = i + 1; break; }
+                ph = FRAMES - 1;
+            }
+            float32 got = this.seen[cast<isize>(i)];
+            float32 want = this.mix[cast<isize>(ph)];
+            if (bitcast<uint32>(got) != bitcast<uint32>(want)) {
+                int64 back = n - 1 - i;
+                this.fault = "the frame ${back} before a window's newest played ${got} where the loop's frame ${ph} is ${want}";
+                return at;
+            }
+            ph = ph - 1;
+            i = i - 1;
+        }
+        if (at.startAt >= 0) {
+            // Each read within a window of the start holds it; the browser's clock places it at the same frame each time,
+            // to a few quanta, and one far from it is the loop played from silence again.
+            int64 startHere = browserEnd - (n - 1 - at.startAt);
+            if (this.startBrowser < 0) { this.startBrowser = startHere; }
+            int64 moved = startHere - this.startBrowser;
+            if (moved < -2048 || moved > 2048) { this.fault = "the loop started from silence again, ${moved} frames from its first start"; return at; }
+            at.endFrom = n - 1 - at.startAt;
+            at.ok = true;
+            return at;
+        }
+        if (this.startBrowser < 0) { this.fault = "the loop was heard before its start was read"; return at; }
+        // The loops before the newest frame, from the browser's clock, then exact from its phase.
+        int64 approx = browserEnd - this.startBrowser;
+        int64 loops = (approx - phase + FRAMES / 2) / FRAMES;
+        at.endFrom = loops * FRAMES + phase;
+        at.ok = true;
+        return at;
+    }
+
+    unsafe fn void begin() {
+        string why = "";
+        Optional<DynamicArray<uint8>> read = fileBytes(why: why);
+        DynamicArray<uint8> bytes = match (give read) {
+            case Some(value: b): give b;
+            case None: { this.fault = give why; return; }
+        };
+        Optional<AudioBuffer> made = decoded(bytes: give bytes, why: why);
+        AudioBuffer buffer = match (give made) {
+            case Some(value: b): give b;
+            case None: { this.fault = give why; return; }
+        };
+        WebAudioDeviceOptions o = WebAudioDeviceOptions.make();
+        Result<WebAudioDevice, DeviceError> madeDevice = WebAudioDevice.make(options: o, module: "");
+        WebAudioDevice d = match (give madeDevice) {
+            case Ok(value: x): give x;
+            case Err(error: e): { this.fault = "the web device was refused: " + e.message(); return; }
+        };
+        Optional<Owned<AudioDevice, AudioMemory>> boxed = boxDevice(memory: AudioMemory.global(), device: give d);
+        Owned<AudioDevice, AudioMemory> device = match (give boxed) {
+            case Some(value: b): give b;
+            case None: { this.fault = "no room to box the device"; return; }
+        };
+        AudioContextOptions options = AudioContextOptions.make();
+        options.numberOfChannels = CHANNELS;
+        options.sampleRate = 48000;
+        Result<AudioContext, AudioError> madeContext = AudioContext.make(options: options, device: give device);
+        AudioContext ctx = match (give madeContext) {
+            case Ok(value: c): give c;
+            case Err(error: e): { this.fault = "the context was refused: " + e.message(); return; }
+        };
+        Result<Loop, AudioError> wired = Loop.wire(context: ctx, buffer: give buffer);
+        match (give wired) {
+            case Ok(value: l): { this.graph = Optional::Some(value: give l); }
+            case Err(error: e): { this.fault = "the graph was refused: " + e.message(); }
+        };
+        ctx.update();
+        this.context = Optional::Some(value: give ctx);
+    }
+
+    unsafe fn void end(uint8 code) {
+        match (this.context) { case Some(value: c): { Result<Unit, AudioError> r = c.close(); } case None: { } };
+        if (code == 0) {
+            println(s: "ok   loop, live, web: every frame read is the offline render's, from START to its last frame, in ${this.reads} windows, each found at its one place");
+            println(s: "loop: live, 0 failed");
+        } else {
+            println(s: "FAIL loop, live, web: " + this.fault);
+            println(s: "loop: live, 1 failed");
+        }
+        quit(code: code);
+    }
+
+    public unsafe fn bool tick() {
+        if (this.stage == 0) {
+            this.begin();
+            this.stage = 1;
+            if (!this.fault.isEmpty()) { this.end(code: 1); return false; }
+            return true;
+        }
+        match (this.context) { case Some(value: c): { c.update(); } case None: { } };
+        int64 now = nowNs();
+        if (now - this.began > PATIENCE_NS) {
+            if (this.fault.isEmpty()) {
+                int64 last = this.lastEnd;
+                this.fault = "the window read last reached the render's frame ${last} after START in ${PATIENCE_NS} ns, where ${RENDER_FRAMES} were awaited";
+            }
+            this.end(code: 1);
+            return false;
+        }
+        if (this.stage == 1) {
+            if (loop_tap() == 1) { this.stage = 2; }
+            return true;
+        }
+        if (now - this.readAt < EVERY_NS) { return true; }
+        this.readAt = now;
+        float64 time = 0;
+        int32 got = loop_window(samples: addr(of: this.seen[0]), capacity: WINDOW, time: addr(of: time));
+        if (got != WINDOW) { this.fault = "the analyser gave ${got} frames, where ${WINDOW} were asked"; this.end(code: 1); return false; }
+        int64 browserEnd = cast<int64>(time * 48000.0 + 0.5) - 1;
+        Place at = this.placed(browserEnd: browserEnd);
+        if (!at.ok) { this.end(code: 1); return false; }
+        if (at.silent) { return true; }
+        this.reads = this.reads + 1;
+        if (this.reads > 1 && at.endFrom < this.lastEnd) {
+            int64 back = this.lastEnd - at.endFrom;
+            this.fault = "a read's newest frame was ${back} frames before the read's before it";
+            this.end(code: 1);
+            return false;
+        }
+        if (this.reads > 1 && at.endFrom - this.lastEnd >= cast<int64>(WINDOW)) {
+            int64 apart = at.endFrom - this.lastEnd;
+            this.fault = "two reads were ${apart} frames apart, a window or more: frames between them were never read";
+            this.end(code: 1);
+            return false;
+        }
+        this.lastEnd = at.endFrom;
+        if (at.endFrom >= RENDER_FRAMES - 1 - START) { this.end(code: 0); return false; }
+        return true;
+    }
+
+    public fn void lifecycle(Lifecycle event) { }
+}
+
+fn int64 nowNs() { return cast<int64>(monotonicNow().rawNanos); }
+
+// `loop live` on the web: the loop played on the package's web device and read through an analyser, held to the offline
+// render. The app ends the program with its status.
 unsafe fn uint8 live() {
-    println(s: "FAIL loop: 'live' runs natively alone until the web's live legs are built (AUD-29's Done)");
-    return 1;
+    string why = "";
+    Optional<DynamicArray<uint8>> read = fileBytes(why: why);
+    DynamicArray<uint8> bytes = match (give read) {
+        case Some(value: b): give b;
+        case None: { println(s: "FAIL loop, live, web: " + why); return 1; }
+    };
+    Optional<FixedArray<float32>> samples = fileSamples(bytes: bytes);
+    FixedArray<float32> file = match (give samples) {
+        case Some(value: s): give s;
+        case None: { println(s: "FAIL loop, live, web: loop.wav is not 16-bit stereo's 48,000 frames after a 44-byte header"); return 1; }
+    };
+    FixedArray<float32> mix = FixedArray.make(size: cast<isize>(FRAMES));
+    isize f = 0;
+    while (f < cast<isize>(FRAMES)) {
+        mix[f] = (file[f] * GAIN + file[cast<isize>(FRAMES) + f] * GAIN) * 0.5;
+        f = f + 1;
+    }
+    if (mix[cast<isize>(FRAMES) - 1] == 0) {
+        println(s: "FAIL loop, live, web: the loop's last frame mixes to silence, so its start cannot be told from its seam");
+        return 1;
+    }
+    run(app: new LiveWeb.make(mix: give mix), pace: Pace::AtMost(hz: 100.0));
+    return 0;
 }

@@ -457,8 +457,8 @@ done
 # examples/loop (AUD-29's Done; decisions 88 to 90) on the tests' legs (tools/legs.sh): `loop offline`, the loop rendered
 # offline and held to the file's own samples and to its golden, examples/loop/goldens/loop.hash, on every leg; and natively
 # `loop live`, the loop played on miniaudio's null device through a recording device, every frame it was handed held to the
-# offline render's (decision 89). A run is held to the build it names, to its harness being in, and to every line its
-# verdict needs, and fails on any FAIL or golden-hash line.
+# offline render's (decision 89); on the web, after the browser leg, below. A run is held to the build it names, to its
+# harness being in, and to every line its verdict needs, and fails on any FAIL or golden-hash line.
 loopHeld() {   # <log> <what> <mode> <pattern>...: each pattern a line the run must print
     local log="$1" what="$2" mode="$3" pattern absent=""
     shift 3
@@ -1043,6 +1043,42 @@ for mode in debug release; do
                 rm -rf "$ev"
             fi
         done
+    done <<< "$browsers"
+done
+
+# examples/loop's `loop live` on the web (decisions 89 and 92), on the isolated route: in each browser the leg names, debug
+# and release, always on the browser's fake output (tools/browsers.mjs fake, the switch forced on), whatever this run's
+# KAMA_AUDIO_BROWSER_OUTPUT_FAKE. The loop's output is read through an analyser on the worklet's node, each window found
+# at its one place in the offline render and held to it frame for frame, from before START to the render's last frame,
+# each read less than a window after the one before. The run is held as the native one is (loopHeld).
+for mode in debug release; do
+    [ -n "$browsers" ] || break
+    step "examples/loop, live on the web, $mode, in each browser (kama run --headless --target WASM -- live, on its fake output)"
+    flag=""
+    [ "$mode" = release ] && flag="--release"
+    while IFS= read -r browser; do
+        kind="$(node tools/browsers.mjs kind "$browser" | tr -d '\r')"
+        flags=()
+        while IFS= read -r f; do [ -n "$f" ] && flags+=("$f"); done < <(node tools/browsers.mjs flags "$browser" | tr -d '\r')
+        fake=()
+        while IFS= read -r f; do [ -n "$f" ] && fake+=("$f"); done < <(KAMA_AUDIO_BROWSER_OUTPUT_FAKE=1 node tools/browsers.mjs fake "$browser" | tr -d '\r')
+        if [ "${#fake[@]}" = 0 ]; then
+            echo "FAIL examples/loop, live on the web in $kind, $mode: tools/browsers.mjs names no fake output for it"
+            failed=1
+            continue
+        fi
+        log="$OUT/run-loop-web-$kind-$mode.log"
+        echo "-- kama run, $browser, $mode${flags[*]:+ ${flags[*]}} ${fake[*]} -- live"
+        set +e
+        KAMA_BROWSER="$browser" bounded "$KAMA" run examples/loop/kama.json $flag --target WASM --headless \
+            ${flags[@]+"${flags[@]}"} "${fake[@]}" -- live 2>&1 | live | tee "$log"
+        status=${PIPESTATUS[0]}
+        set -e
+        if [ "$status" != 0 ]; then
+            echo "FAIL examples/loop, live on the web in $kind, $mode: the run's status was $status"
+            failed=1
+        fi
+        loopHeld "$log" "live on the web in $kind, $mode" "$mode" '^ok   loop, live, web: ' '^loop: live, 0 failed$'
     done <<< "$browsers"
 done
 

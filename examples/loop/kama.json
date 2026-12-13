@@ -8,6 +8,9 @@
   "entry": "src/main.kama",
   "reproducible-float": true,
   "assets": "assets",
+  "cincludes": ["csrc"],
+  "jsLibraries": ["js/loop.js"],
+  "emSettings": { "WASM_WORKERS": 1, "AUDIO_WORKLET": 1 },
   "flags": { "AUDIO_WAV": { "default": true } },
   "select": {
     "PART": {

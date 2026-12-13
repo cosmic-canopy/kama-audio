@@ -24,7 +24,7 @@ that needs each ([§ The parts](#the-parts)).
 
 | id | item | why |
 |---|---|---|
-| AUD-29 | **A sample-exact loop**, the first slice through every part. It builds the real-time and offline contexts, the command ring, the slots and the way back, the declared block, a buffer player with exact loop points through a gain, WAV, miniaudio natively, both web routes, the first gesture's unlock, and the first golden | [detail](ROADMAP_DETAIL.md#loop) |
+| AUD-29 | *Claimed: the Mac, 2026-12-13, its Done* **A sample-exact loop**, the first slice through every part: the real-time and offline contexts, the command ring, the slots and the way back, the declared block, a buffer player with exact loop points through a gain, WAV, miniaudio natively, both web routes, the first gesture's unlock, and the first golden | [detail](ROADMAP_DETAIL.md#loop) |
 
 ## NEXT: a slice per example
 

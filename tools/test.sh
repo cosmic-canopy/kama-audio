@@ -300,18 +300,20 @@ if command -v node >/dev/null 2>&1; then
     mkdir -p "$crafted"
     wavCases=0
     # One case: its name, what the check must say, and a node statement changing the copy's bytes `b` (a Buffer; frame f's
-    # left sample is at 44 + 4f). Each refusal exits 1.
+    # left sample is at 44 + 4f). Each refusal exits 1. The check runs in the copies' folder on the copy's bare name, which
+    # its message names: on Windows msys hands node an absolute path converted (/d/a/... as D:/a/...), so a message naming
+    # one would differ by host.
     wavCase() {
         local name="$1" want="$2" change="$3" copy got
         wavCases=$((wavCases + 1))
-        copy="$crafted/$wavCases.wav"
+        copy="$wavCases.wav"
         if ! node -e "const fs = require('fs'); let b = fs.readFileSync(process.argv[1]); $change; fs.writeFileSync(process.argv[2], b);" \
-            "$wav" "$copy"; then
+            "$wav" "$crafted/$copy"; then
             echo "FAIL gate: make-wav: $name: the copy could not be made"
             failed=1
             return
         fi
-        got="$(node examples/loop/tools/make-wav.mjs check "$copy" 2>&1; echo "exit $?")"
+        got="$(cd "$crafted" && node "$ROOT/examples/loop/tools/make-wav.mjs" check "$copy" 2>&1; echo "exit $?")"
         gateCase "make-wav: $name" "FAIL loop.wav: $copy: $want"$'\n'"exit 1" "$got"
     }
     wavCase "a frame equal to the one after it is refused, naming both" \

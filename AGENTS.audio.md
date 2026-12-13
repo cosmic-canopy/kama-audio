@@ -1256,12 +1256,14 @@ This repository's documents, each to one purpose:
        - **kyoten moved during the session:** the Windows box bumped it to kama 0.9.1126 (kyoten `e7343d4`) and moved
          `.siblings` to the packages' published heads (`1c63062`). This Mac's `.kama-pin` is still 0.9.1113, this
          package's own pin, so its gates stand.
+       - **At its end:** CI green on every runner on `0b97bfb`, the second green macOS run in a row (`c68224d` before it).
+         kyoten's `.kama-pin` rebuilt at 0.9.1126 from a clean clone (`be2d5e8c`, 55 s), the 0.9.1113 pin kept in
+         kyoten's `.scratch/kama-pin-0.9.1113`, which this package's git-ignored `.scratch/env.sh` names until it moves.
        - **Next:**
-         1. CI first. Read `0b97bfb`'s macOS run. A page-route red now names the browser's clock, the context's state
-            and how its far side was lost, so it can be laid out with the owner.
-         2. Rebuild `.kama-pin` at kyoten's 0.9.1126 before any kyoten gate here. Then move this package to 0.9.1126:
-            its suite, the KAUD repros, 0.9.1121's `Castable<T>` source break checked, and the `"kama"` floor, a commit
-            of its own.
+         1. CI first. A page-route red on macOS now names the browser's clock, the context's state and how its far side
+            was lost (RESEARCH.md § 20.2), so it can be laid out with the owner.
+         2. Move this package to 0.9.1126, kyoten's pin: its suite, the KAUD repros, 0.9.1121's `Castable<T>` source
+            break checked, and the `"kama"` floor, a commit of its own; then `.scratch/env.sh` back to kyoten's pin.
          3. AUD-29's *Done*: build `examples/loop` (decisions 88 to 90).
 
        **Readied at the owner's word at the end of the session of 2026-12-11, run on into 2026-12-12** ("get things ready

@@ -285,6 +285,54 @@ stallCase "the page's log is found among the run's others" 0 graph.moz_log '' gr
 stallCase "a run with no graph log, another browser's, is not" 1
 rm -rf "$OUT/stalled"
 
+# examples/loop's WAV (decision 88): 1 s of the first golden's seeded noise, stereo, 16-bit, 48 kHz, written once by the
+# example's script and committed. The file must be the one the script writes, and the script refuses a fixture in which a
+# frame equals the one after it, the last and the first among them, so a seam bug in the loop changes a frame. Held to
+# crafted copies of the file, each with one change.
+step "examples/loop's WAV is its script's (examples/loop/tools/make-wav.mjs, on the file and crafted copies)"
+if command -v node >/dev/null 2>&1; then
+    wav=examples/loop/assets/loop.wav
+    node examples/loop/tools/make-wav.mjs check "$wav" || failed=1
+    crafted="$OUT/wav-cases"
+    rm -rf "$crafted"
+    mkdir -p "$crafted"
+    wavCases=0
+    # One case: its name, what the check must say, and a node statement changing the copy's bytes `b` (a Buffer; frame f's
+    # left sample is at 44 + 4f). Each refusal exits 1.
+    wavCase() {
+        local name="$1" want="$2" change="$3" copy got
+        wavCases=$((wavCases + 1))
+        copy="$crafted/$wavCases.wav"
+        if ! node -e "const fs = require('fs'); let b = fs.readFileSync(process.argv[1]); $change; fs.writeFileSync(process.argv[2], b);" \
+            "$wav" "$copy"; then
+            echo "FAIL gate: make-wav: $name: the copy could not be made"
+            failed=1
+            return
+        fi
+        got="$(node examples/loop/tools/make-wav.mjs check "$copy" 2>&1; echo "exit $?")"
+        gateCase "make-wav: $name" "FAIL loop.wav: $copy: $want"$'\n'"exit 1" "$got"
+    }
+    wavCase "a frame equal to the one after it is refused, naming both" \
+        "frames 999 and 1000 are equal, so a seam there would not show" \
+        "b.copy(b, 44 + 4 * 1000, 44 + 4 * 999, 44 + 4 * 1000)"
+    wavCase "the last frame equal to the first is refused: the loop's own seam" \
+        "frames 47999 and 0 are equal, so a seam there would not show" \
+        "b.copy(b, 44 + 4 * 47999, 44, 48)"
+    wavCase "one sample changed is refused as not the script's, naming its byte" \
+        "it is not the fixture its script writes, its first difference at byte 80044" \
+        "b[80044] ^= 1"
+    wavCase "another rate is refused as not the fixture's format, naming its byte" \
+        "its header is not 48,000 Hz stereo 16-bit PCM's with 192,000 bytes of data, its first difference at byte 24" \
+        "b.writeUInt32LE(44100, 24)"
+    wavCase "a short file is refused for its length" \
+        "it is 192,040 bytes, where the fixture is 192,044" \
+        "b = b.subarray(0, b.length - 4)"
+    rm -rf "$crafted"
+else
+    echo "FAIL no node on PATH, which examples/loop's WAV check needs"
+    failed=1
+fi
+
 # A leg is held to every golden on disk: the run's last word must count exactly that many declared and matched, and none
 # printed, so a run that skipped one, or a golden no case declares any more, fails.
 goldensHeld() {

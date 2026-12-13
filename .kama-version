@@ -11,5 +11,9 @@
 # 2026-12-11: 0.9.1113 (ec35da78), kyoten's since its cfb66dd (2026-12-10), built on the Mac from a clean clone once the
 # package's CI was green (1d7e5ea); it carries KR-488 on origin (0.9.1105), the fix of KAUD-17, and std::math's and
 # std::num's renamed types, none of which the package names.
-KAMA_VERSION=0.9.1113
-KAMA_BUILD=gec35da78
+# 2026-12-13: 0.9.1126 (be2d5e8c), kyoten's since its e7343d4 (2026-12-11), its pin on the Mac rebuilt from a clean
+# clone on 2026-12-12; the range carries a float's conversion to an integer when its truncation fits (0.9.1120) and a
+# cast through a type parameter bound by Castable<T> or Truncatable<T> (0.9.1121), through none of which the package
+# casts, and moves no KAUD entry.
+KAMA_VERSION=0.9.1126
+KAMA_BUILD=gbe2d5e8c

@@ -1225,6 +1225,23 @@ This repository's documents, each to one purpose:
        - kyoten records the sibling repositories' commits its gate builds in its `.siblings`
          (`tools/siblings.sh check`); fast-forward each clean checkout to its origin.
 
+       **Readied at the owner's word at the end of the session of 2026-12-12** ("get things ready for the next
+       session"):
+       - **CI is green on every runner on `0b97bfb`**, and on `c68224d` before it: two green macOS runs in a row. The
+         brief's two commits after it are docs alone, so they started no run.
+       - **kama's `dev` on origin is read from `593999e2` to `51fd156d`** (0.9.1133 and 0.9.1134): a call chained on a
+         refused call names the refused one (KR-516), and an override reaches its package anywhere in the graph (KR-517,
+         which fixes kyoten's KY-82). Neither touches KAUD-2, KAUD-5, KAUD-19 or KAUD-20. kyoten's bump to 0.9.1134 waits
+         on the owner's word, the Windows box's to make: **if kyoten's pin has moved past 0.9.1126 by the next session,
+         this package moves to kyoten's pin then**, not to 0.9.1126.
+       - **The move is tried, read-only:** `kama check` on `kama.json` and `tests/kama.json` on 0.9.1126 is OK in every
+         configuration (3 and 6, 56 and 112 units), so 0.9.1121's `Castable<T>` source break does not reach this package.
+         The suite, the KAUD repros and the `"kama"` floor are still the move's.
+       - **Every repository is even with its origin and clean,** and every sibling at kyoten's `.siblings`:
+         `../kama-graphics`, `fps` and `vr` were fast-forwarded to the commits recorded there.
+       - **Nothing is left running:** no worktree, browser or `kama run`. kama's session's `t16.s` has ended.
+       - **Next,** as the session's record below has it: CI; the move to kyoten's pin; `examples/loop`.
+
        **At the session of 2026-12-12** (the owner: "lets start the next session"):
        - **Step 0:** every repository clean and even with its origin. kama's `dev` on origin read from `42627f86` to
          `593999e2` (0.9.1130 to 0.9.1132: KR-502 D6, a panic in a lock window that may write never recovered; KR-515, a

@@ -28,7 +28,8 @@ It is the audio half of kyoten's rule that each engine module is built on a gene
 command protocol's timing (32 and 33), its slots (34 and 35), the program's memory (36), the offline render (37),
 where a node's samples live (38), the first source (39), `AudioParam`'s timeline (40 to 43), a buffer's samples
 (44 and 45), the buffer player's reader and the loop seam's test (46 and 47), how a buffer is written (48), the loop's
-edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53), its rate (54), how its snapshot crosses (55), how it holds its device (56), how its state is learned (57), its output timestamp's form (58), how a device's timestamp and underruns are learned (59), where a native device learns them (60), the gate's real output (61), AUD-30's two parts (62), what the web's page publishes (63), the gate's browser leg (64), how an unstamped callback is placed (65), a web close and the worklet's stack (66), `latencyHint`'s place (67), the worklet's stack's size (68), its stack in a pthreads build (69), which devices the unlock resumes (70), the page route's link (71), way back (72), buffers (73), instance (74), gate leg (75) and a copy refused (76), the output timestamp held to the render (77), AUD-40's Linux half now (78), the virtual outputs' rate bound (79), a close after the start (80), posts only with a buffer in hand (81), the null device's live case holding its wiring exactly (82), each codec a flag a program turns on (83), WAV read in kama (84), a decode polled as a request (85), and a decoded buffer keeping its file's rate (86),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
+edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53), its rate (54), how its snapshot crosses (55), how it holds its device (56), how its state is learned (57), its output timestamp's form (58), how a device's timestamp and underruns are learned (59), where a native device learns them (60), the gate's real output (61), AUD-30's two parts (62), what the web's page publishes (63), the gate's browser leg (64), how an unstamped callback is placed (65), a web close and the worklet's stack (66), `latencyHint`'s place (67), the worklet's stack's size (68), its stack in a pthreads build (69), which devices the unlock resumes (70), the page route's link (71), way back (72), buffers (73), instance (74), gate leg (75) and a copy refused (76), the output timestamp held to the render (77), AUD-40's Linux half now (78), the virtual outputs' rate bound (79), a close after the start (80), posts only with a buffer in hand (81), the null device's live case holding its wiring exactly (82), each codec a flag a program turns on (83), WAV read in kama (84), a decode polled as a request (85), a decoded buffer keeping its file's rate (86), and the
+real-output leg's latency held at its longest reading (87),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
 This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
@@ -3920,6 +3921,28 @@ Those questions stay in kyoten's `audio.md`.
       - the docs say where this departs from Web Audio, whose `decodeAudioData` always converts.
     - **Why:** nothing refused and nothing shipped that a program did not ask for, a load that costs only the decode,
       the voice's one pass serving rate, pitch and Doppler together, and the author choosing when a conversion is paid.
+
+87. **Decided on 2026-12-12: the real-output leg holds the longest of its 21 latency readings to the open's, not their
+    median** (AUD-29; decisions 60, 61 and 79; RESEARCH.md § 20.1). CI's macOS runner failed the leg about 2 runs in 7,
+    its median 0.85 and 0.88 ms short of the open's 228 frames (4.75 ms), against 0.5 ms, every other check passing.
+    - **The cause.** A reading runs from a callback's entry, on kama's clock, to its first frame heard, CoreAudio's
+      `mHostTime` plus the device's and the stream's latency. The OS's moment does not move when the callback starts
+      late, so a late start shortens a reading and never lengthens it: the median measured the runner's scheduler.
+    - **Measured on this Mac:** at rest, beside 14 busy loops, and clamped to utility QoS, every reading was within
+      −11 to +16 µs of the open's, since CoreAudio's I/O thread is real-time. With the leg at background priority
+      beside the loops, the median fell 23 to 176 ms short, and the longest stayed within −135 to +6 µs.
+    - **The owner** took "Longest reading (Rec.)", told it checks what the case means rather than the scheduler and is
+      no stopgap. It was chosen over three others: the bound left out on CI by name, as decision 79 left out the rate;
+      a wider bound, which a busier runner could pass and which could not see a lost safety offset of 1 ms; and
+      leaving it.
+    - **The rule:**
+      - the leg reads its latency 21 times 10 ms apart, and holds the longest to the open's buffer, safety offset,
+        device's and stream's latency, to 0.5 ms, on every runner;
+      - it prints the longest, and the median and the shortest beside it, so a runner's lateness reads in its log.
+    - **Why:** the case holds what the package promises, that the OS's stamp and the open's figures agree, and not how
+      soon a busy machine runs a thread.
+      - Each latency mutation on record that a stamped device can show is still caught by the check, 5 of 5.
+      - The 2 on the unstamped path are caught by the clock's and the null device's cases, as before.
 
 ## Where the truth is
 

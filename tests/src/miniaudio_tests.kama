@@ -15,8 +15,9 @@ file @compileFor(!ARCH_WASM32);
 // - On macOS, the host clock CoreAudio stamps with is kama's monotonic clock.
 // - The real-output leg (decision 61), run when KAMA_AUDIO_TESTS is "real-output", on the machine's default output,
 //   writing silence: it opens, runs and stops; its frames are heard on kama's clock at its rate, ahead of now; a stop
-//   and a start miss no frames; and on CoreAudio (decision 60) its median latency is the open's buffer, safety offset,
-//   device's and stream's latency, three callbacks stalled for 6 ms are underruns the OS counts, events and frames, and
+//   and a start miss no frames; and on CoreAudio (decision 60) its longest latency of 21 readings is the open's buffer,
+//   safety offset, device's and stream's latency (decision 87), three callbacks stalled for 6 ms are underruns the OS
+//   counts, events and frames, and
 //   a period of 1 frame is answered as the one it gave. It says how many outputs the machine lists, and whether it ran,
 //   for tools/test.sh's guard.
 
@@ -619,8 +620,10 @@ fn bool countsHere() { return true; }
 @compileFor(!OS_MACOS)
 fn bool countsHere() { return false; }
 
-// The median of a device's latency across 21 readings 10 ms apart, in nanoseconds.
-unsafe fn int64 medianLatency(ref MiniaudioDevice d) {
+// A device's latency read 21 times 10 ms apart, in nanoseconds, sorted from the shortest (decision 87). A reading is
+// from its callback's entry to its first frame heard, and a callback that starts late only shortens it, so the longest
+// is the one whose callback started on time, and the median says how late the rest were.
+unsafe fn InlineArray<int64>#(21) latencyReadings(ref MiniaudioDevice d) {
     InlineArray<int64>#(21) seen = [0; (21)];
     isize k = 0;
     while (k < seen.length()) {
@@ -635,7 +638,7 @@ unsafe fn int64 medianLatency(ref MiniaudioDevice d) {
         sleep(d: Duration.fromMillis(ms: 10));
         k = k + 1;
     }
-    return seen[10];
+    return seen;
 }
 
 // `virtualOutput`: a hosted runner's output, whose clock is no crystal's (decision 79), so the 1 ms bound on its rate is
@@ -672,14 +675,19 @@ unsafe fn string realOutputRunsOn(ref MiniaudioDevice d, UnsafePtr<int64> cells,
     int64 ahead = first.nanos - readAt;
     if (ahead < -10000000 || ahead > 100000000) { return "a frame read at ${readAt} ns was heard ${ahead} ns from then"; }
     if (first.latency <= 0 || first.latency > 100000000) { return "its latency was ${first.latency} ns"; }
-    // On CoreAudio the stamp is the render's own, so the latency from a callback's entry is the open's buffer, safety
-    // offset, and device's and stream's latency, at the median (RESEARCH.md § 17: within 9 us).
-    int64 median = medianLatency(d: d);
+    // On CoreAudio the stamp is the render's own, so the latency from a callback that starts on time is the open's
+    // buffer, safety offset, and device's and stream's latency (RESEARCH.md § 17: within 9 us). A callback that starts
+    // late, on a busy machine, shortens its reading and never lengthens it, so the longest reading is held, and the
+    // median, which measures the scheduler, is printed (decision 87; RESEARCH.md § 20.1).
+    InlineArray<int64>#(21) readings = latencyReadings(d: d);
+    int64 longest = readings[20];
+    int64 median = readings[10];
+    int64 shortest = readings[0];
     int64 entryFrames = miniaudioEntryLatencyIn(device: d);
     int64 opens = entryFrames * 1000000000 / f.sampleRate;
-    int64 apart = median - opens;
+    int64 apart = longest - opens;
     if (counts && (apart < -500000 || apart > 500000)) {
-        return "its median latency was ${median} ns, ${apart} ns from the open's ${entryFrames} frames, ${opens} ns";
+        return "its longest latency of 21 readings was ${longest} ns, ${apart} ns from the open's ${entryFrames} frames, ${opens} ns (the median ${median} ns, the shortest ${shortest} ns)";
     }
     DeviceTimestamp later = heardPast(device: d, beyond: first.frame + f.sampleRate / 2, ms: 3000);
     if (!later.known) { return "the frames heard did not pass ${first.frame} by half a second within 3 s"; }
@@ -729,8 +737,10 @@ unsafe fn string realOutputRunsOn(ref MiniaudioDevice d, UnsafePtr<int64> cells,
         string os = clocked == 1 ? "CoreAudio" : "PulseAudio";
         return "on ${os}, whose OS gives an output clock, no callback was stamped by it";
     }
-    int64 latencyMicros = median / 1000;
-    println(s: "real-output: ${f.sampleRate} Hz, a period of ${f.period}; a median latency of ${latencyMicros} us, ${apart} ns from the open's ${entryFrames} frames; ${frames} frames heard ${nanos} ns apart, ${off} ns from their rate; across a stop ${u.frames} frames missed; three stalls ${events} underruns of ${skipped} frames; ${stampedCalls} callbacks stamped by the OS's clock");
+    int64 latencyMicros = longest / 1000;
+    int64 medianApart = median - opens;
+    int64 shortestApart = shortest - opens;
+    println(s: "real-output: ${f.sampleRate} Hz, a period of ${f.period}; a longest latency of ${latencyMicros} us, ${apart} ns from the open's ${entryFrames} frames, the median ${medianApart} ns and the shortest ${shortestApart} ns from them; ${frames} frames heard ${nanos} ns apart, ${off} ns from their rate; across a stop ${u.frames} frames missed; three stalls ${events} underruns of ${skipped} frames; ${stampedCalls} callbacks stamped by the OS's clock");
     Result<Unit, DeviceError> stopped = d.stop();
     string sp = calledAs(r: stopped);
     string after = stateNamed(s: d.state());

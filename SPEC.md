@@ -1647,7 +1647,10 @@ hand. Built before the context, which is its first user, so the context's own lo
   - a stop of 200 ms and a start miss under 2,400 frames;
   - it stops and is `Stopped`, its callback having run over 1,000 times with 2 channels, no denormal flushed;
   - on CoreAudio:
-    - its median latency is the open's buffer, safety offset, device's and stream's latency, to 0.5 ms;
+    - the longest of 21 latency readings 10 ms apart is the open's buffer, safety offset, device's and stream's
+      latency, to 0.5 ms (decision 87): a reading runs from a callback's entry to its first frame heard, and a callback
+      that starts late only shortens it, so the longest is the one that started on time. The median and the shortest
+      are printed beside it, and measure the scheduler;
     - three callbacks stalled for 6 ms each are underruns the OS counts, at least one event, and 1 to 3,000 frames;
     - stopped, what it played, less what it missed, is every frame its callbacks were asked for;
     - a period of 1 frame is answered as the one CoreAudio gave, more than 1;
@@ -1660,7 +1663,8 @@ hand. Built before the context, which is its first user, so the context's own lo
   The leg says how many outputs it lists and whether it ran. The gate fails it if it skipped where it listed an output,
   or, on macOS, where `system_profiler` reports a default output device; a machine with none skips it and says so.
   On this Mac (the Mac mini's speakers, 48 kHz, a period of 128, under the kama session's load):
-  - a median latency of 8.73 to 8.74 ms, 0.5 to 11 µs from the open's 419 frames;
+  - a longest latency of 8.73 to 8.74 ms, 0.9 to 15.8 µs from the open's 419 frames, and every reading within
+    −19 to +16 µs of it, idle and beside 14 busy loops (RESEARCH.md § 20.1);
   - frames heard 0 to 7 µs from their rate over half a second;
   - no frame missed across a stop;
   - the three stalls counted as 3 underruns of 876 to 888 frames, RESEARCH.md § 17's 888.

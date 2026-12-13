@@ -2449,3 +2449,61 @@ libsamplerate 0.2.2's best converter alone (`ENABLE_SINC_BEST_CONVERTER`), its 3
   rate unless its import settings override it), Godot (`AudioStreamWAV`'s `mix_rate`) and miniaudio's engine keep a
   sound at its own rate and convert it as it plays, through the resampler each voice has for pitch. Web Audio's
   `decodeAudioData` converts at decode, to the context's rate.
+
+## 20. CI's macOS reds of 2026-12-12: what each measured (AUD-29)
+
+Two cases failed on CI's macOS runner on 2026-12-12, each on a docs commit, `d730bf3` and `ef6372c`, and neither on the
+commit after them, `fd51f44`. The pin is kama 0.9.1113 (`0.9.1113+gec35da78`), on the Mac (Apple M4, 10 cores, macOS
+26.7.3), shared with kama's own session throughout, at a load of 6 at rest.
+
+### 20.1 The real-output leg's latency: what a callback that starts late does to it (measured on 2026-12-12)
+
+**The failure.** On `d730bf3` the leg's median latency was 3,873,125 ns, 876,875 ns short of the open's 228 frames
+(4.75 ms), against a bound of 0.5 ms; on `3bd51dd` (2026-12-10) it was 3.90 ms against the same. That is about 2 runs
+in 7 on the runner, and each time every other check of the leg passed.
+
+**What a reading is.** A stamped callback's first frame is heard at CoreAudio's `mHostTime` plus the device's and the
+stream's latency, read at the open (decision 60), and a reading is that moment less kama's clock at the callback's entry
+(`OutputClock.note`: `late = at - entered`). The OS's moment is its I/O cycle's, set by the device's clock, and does not
+move when the thread that runs the callback starts late. So a late start shortens a reading by its lateness and never
+lengthens it, and a median of 21 says how late the middle callback was.
+
+**Measured:** the leg built with every reading printed, each sorted, 8 to 10 runs per build, debug and release, and per
+condition (`.scratch/aud-ci/latency/`: `lat_loop.sh`, its results `*.txt` summed by `latsum.py`). The default output
+was the Mac mini's speakers, 48 kHz, a period of 128, the open's 419 frames. Each reading is given as its distance from
+the open's latency:
+
+| condition | runs reaching the readings | every reading | the median | the longest |
+|---|---|---|---|---|
+| at rest (loads 6) | 20 of 20 | −11.0 to +15.2 µs | −2.5 to +12.0 µs | +11.6 to +15.2 µs |
+| beside 14 busy loops (loads 8 to 33) | 16 of 16 | −3.6 to +15.8 µs | +10.8 to +14.5 µs | +13.8 to +15.8 µs |
+| the same, the leg clamped to utility QoS (`taskpolicy -c utility`; loads 31 to 41) | 16 of 16 | −5.2 to +15.7 µs | +3.5 to +14.3 µs | +14.5 to +15.7 µs |
+| the same, the leg at background priority (`taskpolicy -b`; loads 38 to 50) | 8 of 16 | −480 ms to +5.9 µs | −176 ms to −89 µs | −135 to +5.9 µs |
+
+- **CoreAudio's I/O thread is a real-time thread, and only background priority reaches it.** Busy loops at the same
+  priority as the leg, or the leg clamped to utility QoS, moved no reading by more than a few microseconds.
+- **At background priority callbacks start late,** by up to 480 ms. The median failed the bound in 7 of the 8 runs
+  that reached it, while the longest reading stayed within −135 to +5.9 µs of the open's in all 8. The priority
+  starves the leg's own thread too: 8 of the 16 runs failed before their readings, a frame heard 97 to 343 ms before the
+  leg read its clock, a reading the leg makes on its own thread.
+- **So the runner's misses were its scheduler.** Its I/O thread started about 0.88 ms late at the median, while its
+  other checks passed, which nothing on this Mac reproduces: utility QoS reaches nothing, and background priority
+  reaches everything.
+
+**The check made to hold the longest reading** (decision 87): the leg reads its latency 21 times and holds the longest
+to the open's to 0.5 ms, printing the median and the shortest beside it (`new_loop.sh`).
+- At rest, 6 runs: the longest 0.9 to 15.1 µs from the open's, the shortest down to −18.8 µs.
+- At background priority beside 14 busy loops, 26 runs, 10 of them with CI's `KAMA_AUDIO_OUTPUT_VIRTUAL=1`:
+  - every run that reached the latency check passed it, 21 of 21;
+  - each then failed a check that the priority breaks: the rate bound (over seconds, as the device stalled), or
+    tens of thousands of frames missed across a stop;
+  - the other 5 failed before it, on a frame heard before the leg read its clock (4), or a first reading below 0 (1).
+- **The latency mutations on record** (`.scratch/aud29/mutate_miniaudio.py`), each built native debug and run on the
+  real-output leg alone (`mut_latency.py`, `mutations.txt`):
+  - **5 of the 8 are caught by the check itself:** heard-after taken as nanoseconds, or as the entry's latency; the
+    clock with no heard-after; heard after the device's latency alone; the entry's without the buffer. Each moved
+    every reading by 2.7 to 5.1 ms.
+  - **2 are on the unstamped path,** which a CoreAudio device never takes: the entry's latency taken as nanoseconds, and
+    the clock with no entry latency. The leg cannot see them, and with the median it saw the second no better, run
+    against the old case. The native leg catches both: 6 `clock` cases, and 2 null-device cases.
+  - **1 was missed on record already and shown equivalent:** the entry latency one period.

@@ -5,6 +5,7 @@
 //   node tools/browsers.mjs run              # one path a line: Edge and Chrome as installed, then the newest Firefox and
 //                                            # the newest Chrome for Testing pinned under $KAMA_BROWSERS (~/browsers)
 //   node tools/browsers.mjs flags <browser>  # the `kama run` options that browser takes, one a line (none for most)
+//   node tools/browsers.mjs fake <browser>   # those for its fake output, under KAMA_AUDIO_BROWSER_OUTPUT_FAKE=1 (decision 91)
 //   node tools/browsers.mjs kind <browser>   # firefox, chrome-for-testing, edge or chrome: which leg it runs
 //   node tools/browsers.mjs dir              # the folder the pinned browsers are read from, which
 //                                            # tools/fetch-browsers.sh fills
@@ -127,10 +128,31 @@ export function kamaRunFlags(browser) {
     return ['--chromium-arg', '--disable-features=NetworkServiceSandbox'];
 }
 
+// What `kama run` hands a browser for its fake output (decision 91; RESEARCH.md § 20.3), which renders Web Audio on the
+// browser's own timer with no device below it: Firefox's mock context, and every Chromium's output disabled. None when
+// $KAMA_AUDIO_BROWSER_OUTPUT_FAKE is 0 or unset, the browser's real output; throws on another value, so a typo never reads
+// as unset. Firefox's `media.cubeb.force_null_context` is no output at all, every open refused, so it is not this.
+export function fakeOutputFlags(browser) {
+    const asked = process.env.KAMA_AUDIO_BROWSER_OUTPUT_FAKE;
+    if (asked === undefined || asked === '' || asked === '0') return [];
+    if (asked !== '1') throw new Error(`KAMA_AUDIO_BROWSER_OUTPUT_FAKE is '${asked}', where 0, 1 or unset`);
+    if (kind(browser) === 'firefox') return ['--firefox-pref', 'media.cubeb.force_mock_context=true'];
+    return ['--chromium-arg', '--disable-audio-output'];
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
     const which = process.argv[2];
     if (which === 'flags' && process.argv[3]) {
         for (const f of kamaRunFlags(process.argv[3])) console.log(f);
+        process.exit(0);
+    }
+    if (which === 'fake' && process.argv[3]) {
+        try {
+            for (const f of fakeOutputFlags(process.argv[3])) console.log(f);
+        } catch (e) {
+            console.error(`browsers: ${e.message}`);
+            process.exit(2);
+        }
         process.exit(0);
     }
     if (which === 'kind' && process.argv[3]) {
@@ -142,7 +164,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
         process.exit(0);
     }
     if (which !== 'run') {
-        console.error('usage: node tools/browsers.mjs run | flags <browser> | kind <browser> | dir');
+        console.error('usage: node tools/browsers.mjs run | flags <browser> | fake <browser> | kind <browser> | dir');
         process.exit(2);
     }
     let legs;

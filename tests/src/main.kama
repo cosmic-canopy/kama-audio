@@ -38,24 +38,53 @@ unsafe fn Optional<string> browserAsked(const ref string which) {
 @compileFor(AUDIO_WORKLET_INSTANCE)
 fn uint8 main() { return 0; }
 
+// Whether the browser's kind after `which` is followed by `fake-output`: tools/test.sh's browser leg runs on each
+// browser's fake output under KAMA_AUDIO_BROWSER_OUTPUT_FAKE=1 (decision 91), and says so. The run prints that it heard
+// it, which the gate holds.
+unsafe fn bool fakeOutputAsked(const ref string which) {
+    Args a = args();
+    int32 i = 0;
+    while (i < a.count()) {
+        Optional<string> one = a.get(at: i);
+        bool found = match (one) { case Some(value: s): s == which; case None: false; };
+        if (found) {
+            Optional<string> after = a.get(at: i + 2);
+            bool fake = match (after) { case Some(value: s): s == "fake-output"; case None: false; };
+            if (fake) { println(s: "${which}: on a fake output (KAMA_AUDIO_BROWSER_OUTPUT_FAKE=1)"); }
+            return fake;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
 @compileFor(!AUDIO_WORKLET_INSTANCE)
 fn uint8 main() {
     // tools/test.sh's browser leg (decision 64): only the web device's cases, which end the program themselves.
     Optional<string> browser = browserAsked(which: "web-device");
     match (browser) {
-        case Some(value: b): { return webDeviceRun(browser: copy b); }
+        case Some(value: b): {
+            bool fake = fakeOutputAsked(which: "web-device");
+            return webDeviceRun(browser: copy b, fakeOutput: fake);
+        }
         case None: { }
     };
     // Its gesture run (decision 70): only the first gesture's unlock, its cases ending the program themselves.
     Optional<string> gestured = browserAsked(which: "web-gesture");
     match (gestured) {
-        case Some(value: b): { return webGestureRun(browser: copy b); }
+        case Some(value: b): {
+            _ = fakeOutputAsked(which: "web-gesture");
+            return webGestureRun(browser: copy b);
+        }
         case None: { }
     };
     // Its page-route run (decision 75): only the page route's cases, in the build without shared memory.
     Optional<string> paged = browserAsked(which: "web-page");
     match (paged) {
-        case Some(value: b): { return webPageRun(browser: copy b); }
+        case Some(value: b): {
+            _ = fakeOutputAsked(which: "web-page");
+            return webPageRun(browser: copy b);
+        }
         case None: { }
     };
     Tally t = Tally.make();

@@ -1781,6 +1781,21 @@ hand. Built before the context, which is its first user, so the context's own lo
   A failed Firefox run whose page's graph log shows an audio driver started and its fallback clock never stopped is
   named Firefox's own fault, its lost first stream (RESEARCH.md § 18.3), by `tools/firefox-stall.sh`, held to 6 crafted
   logs, and it still fails.
+  **On each browser's fake output** (decision 91), under `KAMA_AUDIO_BROWSER_OUTPUT_FAKE=1`, which CI's macOS runner
+  sets where the leg runs:
+  - each of the leg's runs, the device's, the gesture's and the page route's, is handed its browser's fake output by
+    `tools/browsers.mjs fake`: Firefox's mock context (`--firefox-pref media.cubeb.force_mock_context=true`), and every
+    Chromium's output disabled (`--chromium-arg --disable-audio-output`). Each renders Web Audio on the browser's own
+    timer with no device below it (RESEARCH.md § 20.3);
+  - the program is told with `fake-output` after the browser's kind, and each run says it heard it;
+  - in Firefox, whose mock reports no latency, the timestamp's latency bound is left out, the case's other checks
+    still run, and the run says so. The mock's 0 is held in its place, which says the fake output reached the browser:
+    Firefox's real output reads 11.4 ms. Chrome for Testing reads 16 ms on either, so its fake output cannot be told
+    from the page, and the one line that hands every browser its options is held through Firefox's;
+  - the gate prints that skip, and fails a run that never said it heard the switch, or a Firefox run whose case passed
+    and never said the bound was left out (`fakeSays`, held to 7 crafted logs);
+  - 0 or unset is real output, and another value fails the leg (`fake`, held to 6 crafted cases). Real output in the
+    browsers is held at this Mac's full suite.
   With `main` in a worker, all 13 were seen red first, every open `NotSupported`, since the
   worker has no `AudioContext`. The
   first 12 were seen red against a stub first, the tests program built without `AUDIO_WORKLET` so that every open was
@@ -1815,7 +1830,8 @@ hand. Built before the context, which is its first user, so the context's own lo
   - its guard alone, a callback held mid-render, returns only once that callback has ended, and no callback ends after
     it for 300 ms, the page's context still running;
   - its timestamp is unknown before a frame is heard, then known: its frame within a second before the frames asked,
-    its moment no later than now and within a second before it, and its latency 1 ms to 1 s;
+    its moment no later than now and within a second before it, and its latency 1 ms to 1 s, but on Firefox's mock
+    output, which reports none (decision 91);
   - its underruns are known in Chrome for Testing and unknown in Firefox, the leg told which browser it runs in, with
     no more frames missed than played, and so are a running device's read alone, no timestamp read before them;
   - an `AudioContext` made over it renders: its `currentTime` past 0.25 s, and its output timestamp after 0 s, no later
@@ -3327,3 +3343,36 @@ each. **17 of 18 are caught, none by a hang.**
 
   The crafted case was red first against the rule as it was. The guard's crafted logs were green on their first run,
   so these are their proof.
+
+### Each browser's fake output (decision 91, 2026-12-13)
+
+Each mutation is restored byte for byte after it. `tools/browsers.mjs`' `fake` and the gate's `fakeSays` run on the
+gate's own crafted cases (`.scratch/fake/mutate_gate.py`); the program's each run one browser run as the leg runs it,
+its log then read by `fakeSays` (`.scratch/fake/mutate_prog.py`, `.scratch/fake/run1.sh`); the leg's wiring each runs
+the whole gate in Firefox under the switch (`.scratch/fake/mutate_wiring.py`). **27 of 29 are caught, none by a hang.**
+- **`fake`, 6, each by a crafted case:** Firefox's null context for its mock; a Chromium's output not disabled;
+  another value taken as 1; 0 taken as 1; Firefox handed Chromium's option; a refusal exiting 0.
+
+  The 6 cases were red first, against a script with no `fake`.
+- **`fakeSays`, 10, each by a crafted log:** an unheard run not a FAIL, or the heard line never looked for; the latency
+  bound asked in every browser, or of a case that failed first; the bound unsaid not a FAIL, or its line never looked
+  for; real output's claim of a fake one not asked, or nothing asked of real output; the bound left out wrongly not
+  asked, on real output or in Chrome.
+
+  Its first 7 cases were red first, 3 of them against a stub that said nothing; the last 3 were written for the
+  program's mutations below, and are proved by these.
+- **The program, 9 of 10, each by a run:** the latency bound held on Firefox's mock, which is the red RESEARCH.md § 20.3
+  measured ("a latency of 0 ns"); the mock read in every browser (Chrome reads 16 ms); the mock read on real output
+  (Firefox reads 11.4 ms); `fake-output` read where the kind is; the device's run told real output; the bound's skip
+  unsaid; the gesture's or the page route's run never asking; heard and unsaid.
+  - **The one missed alone is the mock's 0 no longer held.** It is the check that the browser's fake output is in
+    place, so it shows only when the leg stops handing it, and the wiring's first mutation below is caught by it.
+- **The leg's wiring, 2 of 3, each by the whole gate in Firefox:** the fake options never handed to `kama run`, caught
+  by the mock's 0 ("a latency of 11395833 ns on Firefox's mock output"); the program never told, caught by the latency
+  bound ("a latency of 0 ns").
+  - **The one missed is `fakeSays` never called.** It shows only when a run says the wrong thing, which a right
+    program never does, so it is held by review.
+
+Firefox's mock reads a latency of exactly 0 and its real output 11.4 ms, but Chrome for Testing reads 16 ms on either,
+so its fake output cannot be told from the page. The one line that hands every browser its options is held through
+Firefox's.

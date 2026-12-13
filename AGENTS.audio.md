@@ -4137,7 +4137,10 @@ Those questions stay in kyoten's `audio.md`.
       - a case a fake output cannot answer, Firefox's latency on the isolated route (its mock reports 0), is left out by
         name, the case saying so, and the gate prints the skip and fails if the run never said it heard the switch;
       - 0 or unset runs real output, and any other value fails the leg, as with decision 79's switch;
-      - real output in the browsers is held at this Mac's full suite, as decision 79 holds the hardware's rate.
+      - real output in the browsers is held at this Mac's full suite, as decision 79 holds the hardware's rate;
+      - built on 2026-12-13, with one check added: on Firefox's mock the latency is held to the mock's 0, which says
+        the fake output reached the browser (its real output reads 11.4 ms). Chrome for Testing reads 16 ms on either,
+        so the one line that hands every browser its options is held through Firefox's.
     - **Why:** a test asserts what its environment can give. A hosted runner's virtual output stalls under the browser,
       which nothing in the package can change, and everything of the package's still runs per push: the page route, the
       worklet, the far side and its posts.

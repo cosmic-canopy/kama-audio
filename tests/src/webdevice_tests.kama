@@ -294,6 +294,7 @@ type resource HeldRecorder {
 type resource WebCases implements App {
     Tally tally;
     string browser = "";
+    bool fakeOutput = false;  // the browser's fake output, under KAMA_AUDIO_BROWSER_OUTPUT_FAKE=1 (decision 91)
     int32 index = 0;         // the case running
     int32 stage = 0;         // its step
     int64 began = 0;         // when the case began, in nanoseconds on kama's clock
@@ -313,9 +314,10 @@ type resource WebCases implements App {
     HeldRecorder held;
     Quarantine kept;
 
-    public ctor make(string browser) {
+    public ctor make(string browser, bool fakeOutput) {
         this.tally = Tally.make();
         this.browser = give browser;
+        this.fakeOutput = fakeOutput;
         this.format = DeviceFormat.make(sampleRate: 0, channels: 0, period: 0);
         this.cells = [0; (4)];
         this.rec = Recorder.make();
@@ -875,8 +877,15 @@ type resource WebCases implements App {
             if (why.isEmpty() && (frame < 0 || frame > asked || frame < asked - rate)) { why = "frame ${frame} heard of ${asked} asked for, not within a second before them"; }
             // A frame heard is heard by now: its moment is no later than now, and within a second before it.
             if (why.isEmpty() && (at > now || at < now - 1000 * MS)) { int64 off = at - now; why = "heard ${off} ns from now"; }
-            // The page's outputLatency: 11.375 ms in Firefox 160 and 16 ms in Chrome 157, constant (RESEARCH.md § 18).
-            if (why.isEmpty() && (latency < 1 * MS || latency > 1000 * MS)) { why = "a latency of ${latency} ns"; }
+            // The page's outputLatency: 11.375 ms in Firefox 160 and 16 ms in Chrome 157, constant (RESEARCH.md § 18). On
+            // Firefox's mock output, which reports none, the bound is left out, and the run says so (decision 91); the
+            // mock's 0 is held instead, which says the fake output reached the browser. Chrome reads 16 ms on either.
+            bool mocked = this.fakeOutput && this.browser == "firefox";
+            if (mocked) {
+                println(s: "web-device: on Firefox's mock output, which reports no latency, the timestamp's latency bound left out (decision 91)");
+                if (why.isEmpty() && latency != 0) { why = "a latency of ${latency} ns on Firefox's mock output, which reports none: its fake output is not in place"; }
+            }
+            if (why.isEmpty() && !mocked && (latency < 1 * MS || latency > 1000 * MS)) { why = "a latency of ${latency} ns"; }
             this.tally.verdict(name: "web device: its timestamp is known once a frame is heard, within a second of the frames asked and of now", why: why);
             DeviceUnderruns u = match (this.device) { case Some(value: d): d.underruns(); case None: DeviceUnderruns.make(); };
             string uwhy = copy this.fault;
@@ -1087,12 +1096,12 @@ extern fn int32 thr_tls_touch();
 unsafe fn string placement() { return emscripten_is_main_browser_thread() ? "main on the page" : "main in a worker"; }
 
 // The web device's cases, on std::app's loop: they end the program, with 1 when any failed.
-unsafe fn uint8 webDeviceRun(string browser) {
+unsafe fn uint8 webDeviceRun(string browser, bool fakeOutput) {
     threaded();
     int32 tls = thr_tls_touch();   // the program's own 4 KiB of thread-locals, linked (csrc/thr.h)
     string built = buildKind();
     string where = placement();
     println(s: "web-device: ran, ${built}, in ${browser}, ${where}");
-    run(app: new WebCases.make(browser: give browser), pace: Pace::AtMost(hz: 100.0));
+    run(app: new WebCases.make(browser: give browser, fakeOutput: fakeOutput), pace: Pace::AtMost(hz: 100.0));
     return 0;
 }

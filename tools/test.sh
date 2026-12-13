@@ -851,6 +851,92 @@ webCases="$(grep -o '"web device: [^"]*"' tests/src/webdevice_tests.kama | sort 
 gestureCases="$(grep -o '"web gesture: [^"]*"' tests/src/webgesture_tests.kama | sort -u | wc -l | tr -d ' ')"
 pageCases="$(grep -o 'string name = "web page: [^"]*"' tests/src/webpage_tests.kama | sort -u | wc -l | tr -d ' ')"
 rm -rf "$OUT/evidence"
+# Each browser's fake output (decision 91): KAMA_AUDIO_BROWSER_OUTPUT_FAKE=1, which ci.yml sets where the browser leg runs,
+# hands each browser an output that renders on the browser's own timer with no device below it (RESEARCH.md § 20.3):
+# `tools/browsers.mjs fake <browser>` names its `kama run` options, none for real output (0 or unset), and refuses any
+# other value. The program is told with `fake-output` after the browser's kind, and says it heard it. One case a fake
+# output cannot answer, the web device's latency in Firefox, whose mock reports none, is left out by name. Real output in
+# the browsers is held at this Mac's full suite.
+step "each browser's fake output (KAMA_AUDIO_BROWSER_OUTPUT_FAKE, tools/browsers.mjs fake, crafted)"
+fakeCase() {   # <name> <what it must say> <KAMA_AUDIO_BROWSER_OUTPUT_FAKE> <browser>
+    local said rc=0
+    said="$(KAMA_AUDIO_BROWSER_OUTPUT_FAKE="$3" node tools/browsers.mjs fake "$4" 2>&1)" || rc=$?
+    gateCase "a fake output: $1" "$2" "$(printf '%s\n' "$said" | tr -d '\r' | paste -sd ' ' -); exit $rc"
+}
+fakeFirefox=/b/firefox-160.0/firefox/firefox
+fakeCft=/b/chrome-157.0.8103.50/chrome-linux64/chrome
+fakeCase "Firefox's mock context" "--firefox-pref media.cubeb.force_mock_context=true; exit 0" 1 "$fakeFirefox"
+fakeCase "Chrome for Testing's output disabled" "--chromium-arg --disable-audio-output; exit 0" 1 "$fakeCft"
+fakeCase "Edge as installed, a Chromium, its output disabled" "--chromium-arg --disable-audio-output; exit 0" 1 \
+    "/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"
+fakeCase "unset, real output" "; exit 0" "" "$fakeFirefox"
+fakeCase "0, real output" "; exit 0" 0 "$fakeCft"
+fakeCase "another value is refused" "browsers: KAMA_AUDIO_BROWSER_OUTPUT_FAKE is 'yes', where 0, 1 or unset; exit 2" yes \
+    "$fakeFirefox"
+# `fakeSays <log> <run's name> <browser's kind> <its fake options' count>`: on a fake output the run must say it heard
+# it, and the web device's run in Firefox that it left its latency bound out, which the gate prints as a skip. A FAIL for
+# each unsaid, answering 1. The bound is asked of a run whose case passed, so a case that failed first is its own FAIL.
+# A run on real output that says it is on a fake one, or a run in another browser that left the bound out, fails too.
+fakeSays() {
+    local log="$1" name="$2" kind="$3" fake="$4" bad=0
+    if grep -q "^web-device: on Firefox's mock output" "$log" && { [ "$fake" = 0 ] || [ "$kind" != firefox ]; }; then
+        echo "FAIL $name in $kind: the run left the latency bound out, where its output is not Firefox's mock"
+        bad=1
+    fi
+    if [ "$fake" = 0 ]; then
+        if grep -q "^$name: on a fake output" "$log"; then
+            echo "FAIL $name in $kind: on real output, and the run said it was on a fake one"
+            bad=1
+        fi
+        return $bad
+    fi
+    if ! grep -q "^$name: on a fake output (KAMA_AUDIO_BROWSER_OUTPUT_FAKE=1)\$" "$log"; then
+        echo "FAIL $name in $kind: KAMA_AUDIO_BROWSER_OUTPUT_FAKE=1, and the run never said it heard it"
+        bad=1
+    fi
+    if [ "$name" = web-device ] && [ "$kind" = firefox ] && grep -q '^ok   web device: its timestamp is known once' "$log"; then
+        if grep -q "^web-device: on Firefox's mock output, which reports no latency, the timestamp's latency bound left out" "$log"; then
+            echo "skip the web device's latency bound in Firefox: KAMA_AUDIO_BROWSER_OUTPUT_FAKE=1, its mock output reports none (decision 91)"
+        else
+            echo "FAIL web-device in firefox: KAMA_AUDIO_BROWSER_OUTPUT_FAKE=1, and the run never said it left the latency bound out"
+            bad=1
+        fi
+    fi
+    return $bad
+}
+fakeSaysCase() {   # <name> <what it must say> <run's name> <kind> <fake options' count> <the log's lines>
+    local log="$OUT/fake-crafted.log" said rc=0
+    printf '%s\n' "$6" > "$log"
+    said="$(fakeSays "$log" "$3" "$4" "$5")" || rc=$?
+    said="$(printf '%s\n' "$said" | sed -e 's/^skip.*latency bound.*/latency left out/' \
+        -e 's/^FAIL.*never said it heard it$/unheard/' -e 's/^FAIL.*never said it left the latency bound out$/latency unsaid/' \
+        -e 's/^FAIL.*where its output is not Firefox.s mock$/latency left out wrongly/' \
+        -e 's/^FAIL.*said it was on a fake one$/real said fake/' \
+        | paste -sd ',' -)"
+    gateCase "a fake output's run: $1" "$2" "${said:+$said; }answers $rc"
+}
+fakeHeard="web-device: on a fake output (KAMA_AUDIO_BROWSER_OUTPUT_FAKE=1)"
+fakeLatency="web-device: on Firefox's mock output, which reports no latency, the timestamp's latency bound left out (decision 91)"
+fakeStamped="ok   web device: its timestamp is known once a frame is heard, within a second of the frames asked and of now"
+fakeSaysCase "real output, nothing is said" "answers 0" web-device firefox 0 "$fakeStamped"
+fakeSaysCase "in Firefox, the latency bound said left out" "latency left out; answers 0" web-device firefox 2 \
+    "$fakeHeard"$'\n'"$fakeLatency"$'\n'"$fakeStamped"
+fakeSaysCase "in Firefox, a passed case that never said the bound's fails" "latency unsaid; answers 1" web-device firefox 2 \
+    "$fakeHeard"$'\n'"$fakeStamped"
+fakeSaysCase "in Firefox, a case that failed first is its own FAIL alone" "answers 0" web-device firefox 2 \
+    "$fakeHeard"$'\n'"FAIL web device: its timestamp is known once a frame is heard, within a second of the frames asked and of now: no timestamp known in 8000 ms"
+fakeSaysCase "in Chrome for Testing, nothing is left out" "answers 0" web-device chrome-for-testing 2 \
+    "$fakeHeard"$'\n'"$fakeStamped"
+fakeSaysCase "the page route, heard" "answers 0" web-page firefox 2 "web-page: on a fake output (KAMA_AUDIO_BROWSER_OUTPUT_FAKE=1)"
+fakeSaysCase "a run that never said it heard it fails" "unheard; answers 1" web-gesture chrome-for-testing 2 \
+    "web-gesture: ran, debug, in chrome-for-testing, main on the page"
+fakeSaysCase "on real output, a run that says it is on a fake one fails" "real said fake; answers 1" web-page firefox 0 \
+    "web-page: on a fake output (KAMA_AUDIO_BROWSER_OUTPUT_FAKE=1)"
+fakeSaysCase "on Firefox's real output, the bound left out fails" "latency left out wrongly; answers 1" web-device firefox 0 \
+    "$fakeLatency"$'\n'"$fakeStamped"
+fakeSaysCase "in Chrome for Testing, the bound left out fails" "latency left out wrongly; answers 1" web-device chrome-for-testing 2 \
+    "$fakeHeard"$'\n'"$fakeLatency"$'\n'"$fakeStamped"
+
 step "the browser leg's browsers (KAMA_BROWSER_LEGS, tools/browsers.mjs)"
 browserLegs
 for mode in debug release; do
@@ -868,6 +954,16 @@ for mode in debug release; do
         kind="$(node tools/browsers.mjs kind "$browser" | tr -d '\r')"
         flags=()
         while IFS= read -r f; do [ -n "$f" ] && flags+=("$f"); done < <(node tools/browsers.mjs flags "$browser" | tr -d '\r')
+        # Its fake output's options under KAMA_AUDIO_BROWSER_OUTPUT_FAKE=1, and the program told so (decision 91).
+        fake=()
+        fakeArg=()
+        if ! fakeSaid="$(node tools/browsers.mjs fake "$browser" 2>&1)"; then
+            echo "FAIL the browser leg in $kind, $mode: $(head -n 1 <<< "$fakeSaid" | tr -d '\r')"
+            failed=1
+            continue
+        fi
+        while IFS= read -r f; do [ -n "$f" ] && fake+=("$f"); done < <(tr -d '\r' <<< "$fakeSaid")
+        [ "${#fake[@]}" -gt 0 ] && fakeArg=(fake-output)
         for run in device:page device:worker gesture:page gesture:worker page:page; do
             what="${run%%:*}"
             where="${run##*:}"
@@ -913,11 +1009,12 @@ for mode in debug release; do
             watcher=$!
             mozLog=""
             [ "$kind" = firefox ] && mozLog="timestamp,MediaTrackGraph:4"
-            echo "-- kama run, $browser, $mode, $placed${flags[*]:+ ${flags[*]}}${rule[*]:+ ${rule[*]}} -- $name $kind"
+            echo "-- kama run, $browser, $mode, $placed${flags[*]:+ ${flags[*]}}${fake[*]:+ ${fake[*]}}${rule[*]:+ ${rule[*]}} -- $name $kind${fakeArg[*]:+ ${fakeArg[*]}}"
             set +e
             KAMA_BROWSER="$browser" BOUNDED_GROUP="$ev/group" MOZ_LOG="$mozLog" MOZ_LOG_FILE="$ev/graph" \
                 bounded "$KAMA" run tests/kama.json $flag ${define[@]+"${define[@]}"} --target "$target" \
-                --headless ${flags[@]+"${flags[@]}"} ${rule[@]+"${rule[@]}"} -- "$name" "$kind" 2>&1 | live | tee "$log"
+                --headless ${flags[@]+"${flags[@]}"} ${fake[@]+"${fake[@]}"} ${rule[@]+"${rule[@]}"} \
+                -- "$name" "$kind" ${fakeArg[@]+"${fakeArg[@]}"} 2>&1 | live | tee "$log"
             status=${PIPESTATUS[0]}
             set -e
             touch "$ev/end"
@@ -934,6 +1031,7 @@ for mode in debug release; do
                 echo "ok   $said, $cases, in $kind, $mode, $placed"
                 bad=0
             fi
+            fakeSays "$log" "$name" "$kind" "${#fake[@]}" || bad=1
             if [ "$bad" = 1 ]; then
                 failed=1
                 # Firefox's own fault, named and still a failure (tools/firefox-stall.sh; the owner, 2026-12-07).

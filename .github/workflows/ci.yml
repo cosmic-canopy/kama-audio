@@ -52,6 +52,7 @@ jobs:
       KAMA_BROWSERS_INSTALLED: '0'      # Edge and Chrome as installed want a real GPU (tools/browsers.mjs)
       KAMA_BROWSER_LEGS: ${{ matrix.legs }}   # the browser leg on macOS's runner alone (tools/browsers.mjs)
       KAMA_AUDIO_OUTPUT_VIRTUAL: '1'    # a runner's output is virtual: the real-output leg's rate bound and stall ceiling left out (decisions 79 and 93)
+      KAMA_AUDIO_BROWSER_OUTPUT_FAKE: '1'   # the browser leg, on macOS's runner alone, on each browser's fake output (decision 91)
     steps:
       # The whole history: tools/check-roadmap.sh reads ROADMAP.md's, so no row id is ever issued twice.
       - uses: actions/checkout@v7

@@ -1216,14 +1216,69 @@ This repository's documents, each to one purpose:
          (decision 61), and its browser leg, which runs the web device's cases and its gesture's headless in the pinned
          Firefox and Chrome for Testing. A failed browser run keeps its evidence in `tests/out/evidence/`, and a Firefox
          run that lost its first stream is named so (RESEARCH.md § 18.3): run the gate again;
-       - read kama's log on origin's `dev` since `ec35da78` (the pin, 0.9.1113): `git -C ../kama fetch origin dev`, then
-         `git log ec35da78..origin/dev`. Never read `../kama`'s own `dev`, which holds kama's Mac
-         session's commits before it pushes them;
+       - read kama's log on origin's `dev` since `9b214459` (0.9.1137, read on 2026-12-13; the pin is 0.9.1126,
+         `be2d5e8c`, and kyoten's 0.9.1136, `856223c0`): `git -C ../kama fetch origin dev`, then
+         `git log 9b214459..origin/dev`. Never read `../kama`'s own `dev`, which holds kama's Mac session's commits
+         before it pushes them;
        - read this package's CI on `main`'s newest commit, and fix it first if red: GitHub's API is readable without
          signing in, and `gh` is not on the Mac (`curl -s https://api.github.com/repos/cosmic-canopy/kama-audio/actions/runs?per_page=3`,
          then each job's `check-runs/<id>/annotations`, which carry the FAIL lines);
        - kyoten records the sibling repositories' commits its gate builds in its `.siblings`
          (`tools/siblings.sh check`); fast-forward each clean checkout to its origin.
+
+       **Readied at the owner's word at the end of the session of 2026-12-13** ("Are we ready for next session?"):
+       - **CI:** the move, `0c2ac12`, is green on every runner. `00f7a90` is green on Linux and macOS and red on Windows
+         on the 5 crafted WAV cases alone: msys hands node the gate's absolute path converted (`/d/a/...` as
+         `D:/a/...`), so each message differed from the case's by the path, every refusal itself right. `45b2b9b`
+         checks each copy on its bare name; its run is the next session's first read.
+       - **kama's `dev` on origin is read from `51fd156d` to `9b214459`** (0.9.1135 to 0.9.1137): a native webgpu build
+         finds its SDK beside the compiler (KR-518), and a query's and a hover's answers name types (KR-520, KR-521).
+         They change the compiler's webgpu lookup and its query tooling alone: nothing this package builds, and no KAUD
+         entry.
+       - **kyoten moved to kama 0.9.1136 during the session** (`856223c0`, kyoten `64baa6d`, the Windows box's).
+         This Mac's `.kama-pin` was rebuilt at it from a clean clone (46 s), and 0.9.1126 is kept in kyoten's
+         `.scratch/kama-pin-0.9.1126`, which this package's `.scratch/env.sh` names until it moves. **The move is
+         tried, read-only:** `kama check` on 0.9.1136 is OK on `kama.json`, `tests/kama.json` and
+         `examples/loop/kama.json` in every configuration (3, 6 and 4), so the move is its suite, the KAUD repros and
+         the floor.
+       - **Every repository is even with its origin and clean,** and every sibling is at kyoten's `.siblings`: `fps`
+         was fast-forwarded to `116838a`, the commit recorded there.
+       - **Nothing is left running:** no worktree, browser or `kama run`.
+       - **The Mac ran out of memory at 02:21,** with this session idle. VS Code's crash reporter held 5.4 GB beside
+         an 11.7 GB VM. Every program started under VS Code, both sessions' runs among them, hands its crash to VS
+         Code's reporter, and kama's suite's planned crashes had left 12,005 dumps there, 15 GB, which it reread at
+         each start, uploads on. They were cleared at the owner's word. Whether to turn the reporter off is the
+         owner's to decide.
+       - **Next:**
+         1. CI on `45b2b9b`: Windows' crafted WAV cases.
+         2. Move this package to kyoten's pin, 0.9.1136: its suite, the KAUD repros and the `"kama"` floor, a commit
+            of its own; then `.scratch/env.sh` back to kyoten's `.kama-pin`.
+         3. Decision 91: `KAMA_AUDIO_BROWSER_OUTPUT_FAKE` on CI's macOS runner, red first, its skip guarded.
+         4. `examples/loop`'s step 4: the web's isolated route `loop live` on the fake outputs (decision 92), which
+            replaces `src/weblive.kama`'s refusal. Then step 5, the page route, and step 6, the measurement and
+            AUD-29's *Done* (decision 90), with the owner's question of which build is the loop's.
+
+       **At the session of 2026-12-13** (the owner: "lets start the next session"):
+       - **Step 0:** every repository was clean and even with its origin, and every sibling at kyoten's `.siblings`.
+         kama's `dev` on origin was still `51fd156d`, and CI green on `0b97bfb`. This package's gate was green on
+         0.9.1113 as the baseline (2,250 lines `ok`), and kyoten's on `71c4943` in its checkout (6,207 lines `ok`,
+         1 h 43 min).
+       - **The move to 0.9.1126** (`0c2ac12`): the gate green on it with no source changed, 2,250 lines `ok`. KAUD-2,
+         -19 and -20 reproduce, and KAUD-5 stands. CI green on every runner.
+       - **AUD-29's *Done* claimed** (`8d08b1c`). Its macOS run was red on the page route's rendering case in Firefox,
+         release: the browser's own context stopped at 0.069 s, its output never heard, the far side alive (RESEARCH.md
+         § 20.3).
+       - **`examples/loop`, steps 1 to 3 of 6:**
+         - its WAV (`8b2be5a`, decision 88);
+         - its offline run and golden, natively and under node, debug and release (`00f7a90`);
+         - its live run natively, over a recording device around the null device, every frame equal to the offline
+           render's from the context's first (decision 89);
+         - the player's build, which refuses both runs and ships the WAV alone.
+
+         31 mutations, 31 caught (SPEC.md § Proved by mutation). The gate green, 2,274 lines `ok`.
+       - **Each browser's fake output measured** (RESEARCH.md § 20.3), then **decisions 91 and 92**, each the owner's
+         recommendation taken: CI's macOS runner runs the browser leg on fake outputs, and this Mac's full suite holds
+         real output; `examples/loop`'s web legs run on them everywhere.
 
        **Readied at the owner's word at the end of the session of 2026-12-12** ("get things ready for the next
        session"):
@@ -4027,7 +4082,8 @@ Those questions stay in kyoten's `audio.md`.
         reads of the live output equal to its offline render's;
       - **natively,** on the null device, which makes no sound. The example's harness hands the context a recording
         device wrapped around it, through the `AudioDevice` contract (decision 53), so the package gains no hook;
-      - **on the web,** on both routes, in the pinned Chrome for Testing and Firefox, muted. It reads an
+      - **on the web,** on both routes, in the pinned Chrome for Testing and Firefox, muted (on each browser's fake
+        output since decision 92). It reads an
         `AnalyserNode` on the worklet's node, as the page route's cases read exact values, and finds each window it
         reads at its one place in the offline render, which noise makes unique.
     - **Why:** a seam exact offline but not live is the failure CF-24 is about, and the device and the far side are
@@ -4047,6 +4103,38 @@ Those questions stay in kyoten's `audio.md`.
         without it, and its decode's time per second of audio.
     - **Why:** one number the gate holds says what the slice costs, a split between inlined parts would be false, and
       what a program turns on by name is what it pays for by name.
+
+91. **Decided on 2026-12-13: CI's macOS runner runs the browser leg on each browser's fake output, and this Mac's full
+    suite holds real output** (AUD-29; decisions 75 and 79; RESEARCH.md § 20.2 and § 20.3). The browser leg runs on
+    that runner alone, and failed there on five runs since `ef6372c`. In each, the browser's own render stalled above
+    the runner's audio output, and the package's far side was never found at fault. The Mac failed it in none of 58
+    runs. Each browser can render Web Audio on its own timer with no device below it, and on the Mac every case passed
+    so but one, Firefox's latency.
+    - **The owner** took "Fake outputs on that runner (Rec.)" over three others:
+      - retrying a named stall once, which keeps the device and its stall;
+      - leaving the browser cases out on that runner, which runs no browser per push;
+      - leaving it as it is, a red that says nothing of the change under it.
+    - **The rule:**
+      - `KAMA_AUDIO_BROWSER_OUTPUT_FAKE=1`, which `ci.yml` sets where the browser leg runs, hands each pinned browser
+        its fake output: Chrome for Testing `--disable-audio-output`, Firefox `media.cubeb.force_mock_context=true`;
+      - a case a fake output cannot answer, Firefox's latency on the isolated route (its mock reports 0), is left out by
+        name, the case saying so, and the gate prints the skip and fails if the run never said it heard the switch;
+      - 0 or unset runs real output, and any other value fails the leg, as with decision 79's switch;
+      - real output in the browsers is held at this Mac's full suite, as decision 79 holds the hardware's rate.
+    - **Why:** a test asserts what its environment can give. A hosted runner's virtual output stalls under the browser,
+      which nothing in the package can change, and everything of the package's still runs per push: the page route, the
+      worklet, the far side and its posts.
+
+92. **Decided on 2026-12-13: `examples/loop`'s web legs run on each browser's fake output, everywhere** (AUD-29's
+    *Done*; revises decision 89's "muted"; decision 91).
+    - **The owner** took "Fake outputs everywhere (Rec.)" over real output muted (Chrome's `--mute-audio`, a Firefox
+      volume pref). That plays through the device at no volume and carries the runner's stall, and was not measured.
+    - **The rule:** the loop's live legs in the browsers, on both routes, debug and release, on this Mac and on CI
+      alike, always take decision 91's switches. Their check reads the analyser on the worklet's node, which hears the
+      render whatever output is below it.
+    - **Why:** the loop's check is of samples, not of a device's timing, which the package's own web device cases hold
+      on real output. A fake output makes no sound while suites run beside the owner's work, still advances the
+      context's clock, and cannot stall.
 
 ## Where the truth is
 

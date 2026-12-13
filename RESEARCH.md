@@ -2450,7 +2450,7 @@ libsamplerate 0.2.2's best converter alone (`ENABLE_SINC_BEST_CONVERTER`), its 3
   sound at its own rate and convert it as it plays, through the resampler each voice has for pitch. Web Audio's
   `decodeAudioData` converts at decode, to the context's rate.
 
-## 20. CI's macOS reds of 2026-12-12: what each measured (AUD-29)
+## 20. CI's macOS reds of 2026-12-12 and 13: what each measured (AUD-29)
 
 Two cases failed on CI's macOS runner on 2026-12-12, each on a docs commit, `d730bf3` and `ef6372c`, and neither on the
 commit after them, `fd51f44`. The pin is kama 0.9.1113 (`0.9.1113+gec35da78`), on the Mac (Apple M4, 10 cores, macOS
@@ -2579,3 +2579,31 @@ FAIL line, so `.github/annotate.awk` now keeps 1,200.
     calls the factory, still synchronously.
 - **Starving the browser did not reach it.** The leg run at background priority beside 14 busy loops timed out at
   400 s in its own build, twice, so it measured nothing.
+
+### 20.3 The fifth red, and each browser's fake output (measured on 2026-12-13)
+
+**The red, on `8d08b1c`** (a docs commit, on 0.9.1113), in Firefox 160, release, on the page route: the case "an
+AudioContext over it renders on the far side" read the following after 8 s:
+- a `currentTime` of 0.0587 s, 22 quanta, with 22 posts, the page reading at most every 28 ms;
+- the context running, its far side not lost (0, § 20.2's count);
+- the browser's own context running at 0.0693 s, its own output timestamp 0 s at 8,296.6 ms (now 9,068 ms), its base
+  latency 0 and its output latency 0.771 s.
+
+So it is the first of § 20.2's two: the browser's own context stopped near 0.07 s, its output never heard, while the
+far side was alive and the page reading. The runner's audio output stopped taking frames, and the browser's render
+stalled above it. It is the fifth red on that runner since `ef6372c`. The runner's macOS legs were green on `c68224d`,
+`0b97bfb`, `0c2ac12` and `00f7a90`. CI runs the browser leg on the macOS runner alone (`KAMA_BROWSER_LEGS`), so no
+other runner says anything either way.
+
+**Each browser can render Web Audio on its own timer, with no device below it.** Measured on the Mac, the browser
+leg's cases run as the gate runs them, each with one switch added through `kama run`
+(`.scratch/aud-ci/fakesink/probe.sh`):
+- **Chrome for Testing 157, `--disable-audio-output`** (`--chromium-arg`): the page route's 15 cases passed, debug
+  and release, and the web device's 13 on the isolated route, debug and release.
+- **Firefox 160, `media.cubeb.force_mock_context=true`** (`--firefox-pref`): the page route's 15 passed, debug and
+  release; the web device's 12 of 13, debug and release. "Its timestamp is known once a frame is heard, within a second
+  of the frames asked and of now" failed with "a latency of 0 ns": the mock reports no output latency.
+- **Firefox's `media.cubeb.force_null_context=true` is no output at all:** every open answered NotSupported, and the
+  page route's 15 cases failed.
+
+`currentTime` advanced on both fake outputs in every case that waits on it. The probe left no browser running.

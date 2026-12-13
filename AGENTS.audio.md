@@ -1225,6 +1225,45 @@ This repository's documents, each to one purpose:
        - kyoten records the sibling repositories' commits its gate builds in its `.siblings`
          (`tools/siblings.sh check`); fast-forward each clean checkout to its origin.
 
+       **At the session of 2026-12-12** (the owner: "lets start the next session"):
+       - **Step 0:** every repository clean and even with its origin. kama's `dev` on origin read from `42627f86` to
+         `593999e2` (0.9.1130 to 0.9.1132: KR-502 D6, a panic in a lock window that may write never recovered; KR-515, a
+         call has one type; KR-514, a generic inferring from a module constant), none touching KAUD-2, -5, -19 or -20.
+         CI green on `fd51f44`. This package's gate green on the pin (2,246 lines `ok`, 11 min 31 s), and kyoten's as CI
+         runs it, in a worktree with every sibling at its recorded commit (6,062 lines `ok`, 2 h 10 min beside this
+         session's loops).
+       - **The real-output leg's latency, decision 87** (`318c4ab`; RESEARCH.md § 20.1): a callback that starts late
+         only shortens a reading, so the runner's misses measured its scheduler. Every reading was within −11 to +16 µs
+         here at rest, beside 14 busy loops and at utility QoS. At background priority the median fell 23 to 176 ms
+         short, while the longest stayed within −135 to +6 µs. The owner took "Longest reading (Rec.)": the leg holds the
+         longest of its 21 readings and prints the median and the shortest. 5 latency mutations are caught by it, and
+         the 2 on the unstamped path by the clock's and the null device's cases.
+       - **The page route's far side stopping, CI's macOS runner alone** (RESEARCH.md § 20.2): the rendering case's
+         `currentTime` stopped at 26 to 62 quanta, on `ef6372c`, `2d7d32e` and twice on `1dfb9a9`, in both browsers,
+         debug and release. `c68224d` was green. It was not reproduced here in 55 runs, at rest and beside kyoten's gate
+         at loads to 59; starving the browser at background priority timed out in its own build. In Firefox on
+         `1dfb9a9` the device stayed open and Firefox's own render stalled near 0.16 s. Its words were sharpened in three
+         commits, each held by cases and mutations:
+         - the browser's own clock (`2d7d32e`);
+         - CI's annotation keeping 1,200 characters of a FAIL line (`c68224d`);
+         - the page counting how a far side was lost, 1 to 5, and the context's state (`0b97bfb`): a new case, a
+           factory that fails, 15 page cases, 13 mutations, 13 caught.
+       - **AUD-29's *Done* laid out, decisions 88 to 90** (`1dfb9a9`), each the owner's recommendation taken:
+         `examples/loop` ships a WAV generated from the first golden's seeded noise and committed; its live output is
+         held equal to its offline render frame for frame, natively through a recording device around the null device
+         and on the web through an analyser; and its rows share its measurement, as the cube's do, WAV measured as what
+         its flag adds.
+       - **kyoten moved during the session:** the Windows box bumped it to kama 0.9.1126 (kyoten `e7343d4`) and moved
+         `.siblings` to the packages' published heads (`1c63062`). This Mac's `.kama-pin` is still 0.9.1113, this
+         package's own pin, so its gates stand.
+       - **Next:**
+         1. CI first. Read `0b97bfb`'s macOS run. A page-route red now names the browser's clock, the context's state
+            and how its far side was lost, so it can be laid out with the owner.
+         2. Rebuild `.kama-pin` at kyoten's 0.9.1126 before any kyoten gate here. Then move this package to 0.9.1126:
+            its suite, the KAUD repros, 0.9.1121's `Castable<T>` source break checked, and the `"kama"` floor, a commit
+            of its own.
+         3. AUD-29's *Done*: build `examples/loop` (decisions 88 to 90).
+
        **Readied at the owner's word at the end of the session of 2026-12-11, run on into 2026-12-12** ("get things ready
        for the next session"):
        - **CI is green on every runner on `fd51f44`**, WAV's commit. macOS's two reds of the session, the real-output

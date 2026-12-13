@@ -1216,9 +1216,9 @@ This repository's documents, each to one purpose:
          (decision 61), and its browser leg, which runs the web device's cases and its gesture's headless in the pinned
          Firefox and Chrome for Testing. A failed browser run keeps its evidence in `tests/out/evidence/`, and a Firefox
          run that lost its first stream is named so (RESEARCH.md § 18.3): run the gate again;
-       - read kama's log on origin's `dev` since `9b214459` (0.9.1137, read on 2026-12-13; the pin is 0.9.1126,
+       - read kama's log on origin's `dev` since `26c2b063` (0.9.1142, read on 2026-12-13; the pin is 0.9.1126,
          `be2d5e8c`, and kyoten's 0.9.1136, `856223c0`): `git -C ../kama fetch origin dev`, then
-         `git log 9b214459..origin/dev`. Never read `../kama`'s own `dev`, which holds kama's Mac session's commits
+         `git log 26c2b063..origin/dev`. Never read `../kama`'s own `dev`, which holds kama's Mac session's commits
          before it pushes them;
        - read this package's CI on `main`'s newest commit, and fix it first if red: GitHub's API is readable without
          signing in, and `gh` is not on the Mac (`curl -s https://api.github.com/repos/cosmic-canopy/kama-audio/actions/runs?per_page=3`,
@@ -1238,7 +1238,14 @@ This repository's documents, each to one purpose:
        - **kama's `dev` on origin is read from `51fd156d` to `9b214459`** (0.9.1135 to 0.9.1137): a native webgpu build
          finds its SDK beside the compiler (KR-518), and a query's and a hover's answers name types (KR-520, KR-521).
          They change the compiler's webgpu lookup and its query tooling alone: nothing this package builds, and no KAUD
-         entry.
+         entry. **Read on to `26c2b063`** (0.9.1138 to 0.9.1142, past kyoten's pin):
+         - KR-502's step 1: a recovered panic drops what was built and in flight, every body a region reaches keeping
+           a frame of its owners, and `recover:` taking a case with no payload. The package has no `recover` region.
+         - KR-496: std's copy constructors and fills, `FixedArray`'s among them, leave nothing counted by nobody when an
+           element faults. It is a cost to measure on the real-time paths when the package moves past 0.9.1136.
+         - 0.9.1142: a mutating call or a `ref` loop on a module `static` counts as a write. The package has none.
+
+         None touches a KAUD entry.
        - **kyoten moved to kama 0.9.1136 during the session** (`856223c0`, kyoten `64baa6d`, the Windows box's).
          This Mac's `.kama-pin` was rebuilt at it from a clean clone (46 s), and 0.9.1126 is kept in kyoten's
          `.scratch/kama-pin-0.9.1126`, which this package's `.scratch/env.sh` names until it moves. **The move is
@@ -1251,11 +1258,13 @@ This repository's documents, each to one purpose:
        - **The Mac ran out of memory at 02:21,** with this session idle. VS Code's crash reporter held 5.4 GB beside
          an 11.7 GB VM. Every program started under VS Code, both sessions' runs among them, hands its crash to VS
          Code's reporter, and kama's suite's planned crashes had left 12,005 dumps there, 15 GB, which it reread at
-         each start, uploads on. They were cleared at the owner's word. Whether to turn the reporter off is the
-         owner's to decide.
+         each start, uploads on. They were cleared, and the reporter turned off (`"enable-crash-reporter": false` in
+         `~/.vscode/argv.json`, from VS Code's next start), at the owner's word. macOS's own crash reports stay.
        - **Next:**
-         1. CI first: the real-output leg's stall bound on the macOS runner. Read the run's whole log for the rest of
-            the leg's line, then lay out with the owner what a virtual output's own underruns ask of the bound under
+         1. CI first: the real-output leg's stall bound on the macOS runner (run `49129816606`). Its annotation
+            carries the FAIL line. The job's whole log, with the leg's `real-output:` line, needs a signed-in request
+            (the API answers 403 without one), so ask the owner for it or read it from a rerun. Then lay out with the
+            owner what a virtual output's own underruns ask of the bound under
             `KAMA_AUDIO_OUTPUT_VIRTUAL=1`, as decisions 79 and 87 did. A bound is loosened only as a decision, with
             its reason.
          2. Move this package to kyoten's pin, 0.9.1136: its suite, the KAUD repros and the `"kama"` floor, a commit

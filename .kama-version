@@ -15,5 +15,10 @@
 # clone on 2026-12-12; the range carries a float's conversion to an integer when its truncation fits (0.9.1120) and a
 # cast through a type parameter bound by Castable<T> or Truncatable<T> (0.9.1121), through none of which the package
 # casts, and moves no KAUD entry.
-KAMA_VERSION=0.9.1126
-KAMA_BUILD=gbe2d5e8c
+# 2026-12-13: 0.9.1136 (856223c0), kyoten's since its 64baa6d (2026-12-13), its pin on the Mac rebuilt from a clean
+# clone the same day; the range carries KR-502's D6, a generic inferring from a module constant (KR-514), a call's one
+# type (KR-515), an override reaching its package anywhere in the graph (KR-517), a native webgpu build's SDK found
+# beside the compiler (KR-518) and a field's query answer (KR-520), none of which changes the package's source, and
+# moves no KAUD entry.
+KAMA_VERSION=0.9.1136
+KAMA_BUILD=g856223c0

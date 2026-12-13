@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "license": "MIT OR Apache-2.0",
   "kind": "executable",
-  "kama": ">=0.9.1126",
+  "kama": ">=0.9.1136",
   "description": "A WAV loaded, decoded and looped exactly through a gain on @kama/audio, natively and in a browser, its render held to the file's own samples and to its golden",
   "entry": "src/main.kama",
   "reproducible-float": true,

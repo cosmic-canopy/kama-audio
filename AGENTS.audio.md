@@ -1230,7 +1230,11 @@ This repository's documents, each to one purpose:
        - **CI:** the move, `0c2ac12`, is green on every runner. `00f7a90` is green on Linux and macOS and red on Windows
          on the 5 crafted WAV cases alone: msys hands node the gate's absolute path converted (`/d/a/...` as
          `D:/a/...`), so each message differed from the case's by the path, every refusal itself right. `45b2b9b`
-         checks each copy on its bare name; its run is the next session's first read.
+         checks each copy on its bare name: green on Windows and Linux. **Its macOS run was red on the real-output
+         leg's stalls alone, the first red of that bound anywhere:** "three stalls of 6 ms were 7 underruns of 3444
+         frames", over the case's 3,000 (SPEC.md's 1 to 3,000; this Mac counts 3 of 876 to 888). The runner's virtual
+         output (decision 79) added underruns of its own, about 780 frames over the three stalls', and the case,
+         untouched by `45b2b9b`, was green there on `0c2ac12` and `00f7a90`.
        - **kama's `dev` on origin is read from `51fd156d` to `9b214459`** (0.9.1135 to 0.9.1137): a native webgpu build
          finds its SDK beside the compiler (KR-518), and a query's and a hover's answers name types (KR-520, KR-521).
          They change the compiler's webgpu lookup and its query tooling alone: nothing this package builds, and no KAUD
@@ -1250,7 +1254,10 @@ This repository's documents, each to one purpose:
          each start, uploads on. They were cleared at the owner's word. Whether to turn the reporter off is the
          owner's to decide.
        - **Next:**
-         1. CI on `45b2b9b`: Windows' crafted WAV cases.
+         1. CI first: the real-output leg's stall bound on the macOS runner. Read the run's whole log for the rest of
+            the leg's line, then lay out with the owner what a virtual output's own underruns ask of the bound under
+            `KAMA_AUDIO_OUTPUT_VIRTUAL=1`, as decisions 79 and 87 did. A bound is loosened only as a decision, with
+            its reason.
          2. Move this package to kyoten's pin, 0.9.1136: its suite, the KAUD repros and the `"kama"` floor, a commit
             of its own; then `.scratch/env.sh` back to kyoten's `.kama-pin`.
          3. Decision 91: `KAMA_AUDIO_BROWSER_OUTPUT_FAKE` on CI's macOS runner, red first, its skip guarded.

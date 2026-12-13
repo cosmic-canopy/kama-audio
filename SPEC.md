@@ -1651,7 +1651,12 @@ hand. Built before the context, which is its first user, so the context's own lo
       latency, to 0.5 ms (decision 87): a reading runs from a callback's entry to its first frame heard, and a callback
       that starts late only shortens it, so the longest is the one that started on time. The median and the shortest
       are printed beside it, and measure the scheduler;
-    - three callbacks stalled for 6 ms each are underruns the OS counts, at least one event, and 1 to 3,000 frames;
+    - three callbacks stalled for 6 ms each are underruns the OS counts, at least one event, and 1 to 3,000 frames,
+      a refusal naming the device's rate and period and what the stop before missed. On an output marked virtual the
+      3,000-frame ceiling is left out (decision 93), since a hosted runner's virtual output drops frames of its own
+      (CI's macOS runner counted 7 underruns of 3,444 on `45b2b9b`): the case prints the count, and the gate says the
+      ceiling was left out and fails if the case never said so. The rule is held on every native leg by a case on
+      crafted counts, and the gate's guard on crafted logs;
     - stopped, what it played, less what it missed, is every frame its callbacks were asked for;
     - a period of 1 frame is answered as the one CoreAudio gave, more than 1;
   - elsewhere, its underruns are unknown;
@@ -3303,3 +3308,22 @@ and the file is restored byte for byte after each. **31 of 31 are caught, none b
     only the left channel, and the context at another rate than the file's.
 
   It was green on its first run, so these are its proof.
+
+### The stalls' ceiling left out on a virtual output (decision 93, 2026-12-13)
+
+Each mutation of the rule and its call is built and run on the native debug leg, then, if green, the real-output leg
+with `KAMA_AUDIO_OUTPUT_VIRTUAL=1` and the gate's `virtualSays` over its log (`.scratch/stalls/mutate_case.py`); each
+of the gate's guard runs its crafted logs (`.scratch/stalls/mutate_gate.py`). Each file is restored byte for byte after
+each. **17 of 18 are caught, none by a hang.**
+- **The rule, 8, each by the crafted case:** the ceiling held on a virtual output too, which is today's rule and was
+  the case's red; the ceiling itself refused, or set a frame higher; no underrun or no frame passing; a virtual output
+  passing anything; the refusal leaving out the period, or swapping the stop's counts.
+- **The call, 1 of 2:** the line saying the ceiling was left out never printed, caught by the gate's guard under the
+  switch. **The one missed is the call handing `false` for the switch:** this Mac counts 876 frames, under the
+  ceiling, so the leg is green either way, and only a virtual output whose count passes 3,000 shows it, as CI's macOS
+  runner's did on `45b2b9b`. It is held there and by review.
+- **The gate's guard, 8, each by its crafted logs:** the stall guard run on every OS, or on a case that failed first;
+  either unsaid line not a FAIL; the switch or a run that never ran ignored; either line not looked for.
+
+  The crafted case was red first against the rule as it was. The guard's crafted logs were green on their first run,
+  so these are their proof.

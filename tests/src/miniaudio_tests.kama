@@ -17,7 +17,7 @@ file @compileFor(!ARCH_WASM32);
 //   writing silence: it opens, runs and stops; its frames are heard on kama's clock at its rate, ahead of now; a stop
 //   and a start miss no frames; and on CoreAudio (decision 60) its longest latency of 21 readings is the open's buffer,
 //   safety offset, device's and stream's latency (decision 87), three callbacks stalled for 6 ms are underruns the OS
-//   counts, events and frames, and
+//   counts, events and frames (3,000 frames at most but on a virtual output: decision 93), and
 //   a period of 1 frame is answered as the one it gave. It says how many outputs the machine lists, and whether it ran,
 //   for tools/test.sh's guard.
 
@@ -608,10 +608,69 @@ unsafe fn void miniaudioTests(ref Tally t) {
               why: aContextOnItRuns());
     t.verdict(name: "miniaudio: a running device dropped ends its callbacks and gives back all its memory",
               why: droppedWhileRunning());
+    t.verdict(name: "miniaudio: three stalls are counted, at least one underrun of one frame, and on real output 3,000 frames at most, a refusal naming the device's rate and period",
+              why: stallsAreCountedAsAnOutputCan());
     hostClockCase(t: t);
 }
 
 // ---- the real-output leg (decision 61) --------------------------------------------------------------------------------
+
+// Three callbacks stalled for 6 ms, as the OS counted them: "" when the count holds, at least one underrun and one frame,
+// and on real output 3,000 frames at most, where this Mac counts 3 underruns of 876 to 888. A virtual output drops
+// frames of its own beside the stalls, as CI's macOS runner's did on 45b2b9b (7 underruns of 3,444 frames), so its
+// ceiling is left out (decision 93). A refusal names the device's rate and period and what the stop before the stalls
+// missed, so it reads alone in CI's annotation.
+fn string stallsCounted(int64 events, int64 skipped, bool virtualOutput, DeviceFormat f, DeviceUnderruns before) {
+    if (events >= 1 && skipped >= 1 && (virtualOutput || skipped <= 3000)) { return ""; }
+    return "three stalls of 6 ms were ${events} underruns of ${skipped} frames, at ${f.sampleRate} Hz and a period of ${f.period}, the stop of 200 ms before them having missed ${before.frames} frames in ${before.events}";
+}
+
+// The stalls' count held to its bounds on crafted counts, so the rule is held on every native leg, not only where an OS
+// counts underruns (decision 93).
+fn string stallsAreCountedAsAnOutputCan() {
+    DeviceFormat mac = DeviceFormat.make(sampleRate: 48000, channels: 2, period: 128);
+    DeviceUnderruns none = DeviceUnderruns.make();
+    none.known = true;
+    if (stallsCounted(events: 3, skipped: 888, virtualOutput: false, f: mac, before: none) != "") {
+        return "this Mac's count, 3 underruns of 888 frames, was refused on real output";
+    }
+    if (stallsCounted(events: 3, skipped: 3000, virtualOutput: false, f: mac, before: none) != "") {
+        return "3,000 frames, the ceiling itself, were refused on real output";
+    }
+    if (stallsCounted(events: 3, skipped: 3001, virtualOutput: false, f: mac, before: none) == "") {
+        return "3,001 frames passed real output's ceiling of 3,000";
+    }
+    if (stallsCounted(events: 7, skipped: 3444, virtualOutput: false, f: mac, before: none) == "") {
+        return "7 underruns of 3,444 frames passed real output's ceiling of 3,000";
+    }
+    if (stallsCounted(events: 7, skipped: 3444, virtualOutput: true, f: mac, before: none) != "") {
+        return "a virtual output's 7 underruns of 3,444 frames, CI's macOS runner's on 45b2b9b, were refused";
+    }
+    if (stallsCounted(events: 7, skipped: 1000000, virtualOutput: true, f: mac, before: none) != "") {
+        return "a virtual output's 7 underruns of 1,000,000 frames were refused: its ceiling is left out whole";
+    }
+    InlineArray<bool>#(2) outputs = [false, true];
+    foreach (bool v in outputs) {
+        if (stallsCounted(events: 0, skipped: 0, virtualOutput: v, f: mac, before: none) == "") {
+            return "no underrun of no frame passed, on a virtual output: ${v}";
+        }
+        if (stallsCounted(events: 3, skipped: 0, virtualOutput: v, f: mac, before: none) == "") {
+            return "3 underruns of no frame passed, on a virtual output: ${v}";
+        }
+        if (stallsCounted(events: 0, skipped: 888, virtualOutput: v, f: mac, before: none) == "") {
+            return "no underrun of 888 frames passed, on a virtual output: ${v}";
+        }
+    }
+    DeviceFormat runner = DeviceFormat.make(sampleRate: 44100, channels: 2, period: 512);
+    DeviceUnderruns stop = DeviceUnderruns.make();
+    stop.known = true;
+    stop.events = 1;
+    stop.frames = 64;
+    string said = stallsCounted(events: 7, skipped: 3444, virtualOutput: false, f: runner, before: stop);
+    string want = "three stalls of 6 ms were 7 underruns of 3444 frames, at 44100 Hz and a period of 512, the stop of 200 ms before them having missed 64 frames in 1";
+    if (said != want) { return "a refusal said '${said}', not '${want}'"; }
+    return "";
+}
 
 // Whether this platform's device reads the OS's own output clock, and so counts its underruns (decision 60): CoreAudio's.
 @compileFor(OS_MACOS)
@@ -722,8 +781,12 @@ unsafe fn string realOutputRunsOn(ref MiniaudioDevice d, UnsafePtr<int64> cells,
     int64 lastFrames = cells[4];
     int64 events = s.events - u.events;
     int64 skipped = s.frames - u.frames;
-    if (s.known && (events < 1 || skipped < 1 || skipped > 3000)) {
-        return "three stalls of 6 ms were ${events} underruns of ${skipped} frames";
+    if (s.known) {
+        string stalls = stallsCounted(events: events, skipped: skipped, virtualOutput: virtualOutput, f: f, before: u);
+        if (stalls != "") { return stalls; }
+        if (virtualOutput) {
+            println(s: "real-output: a virtual output's stalls, ${events} underruns of ${skipped} frames: the 3,000-frame ceiling left out (decision 93)");
+        }
     }
     int64 asked = last.frame + lastFrames;
     if (s.known && s.total - s.frames != asked) {

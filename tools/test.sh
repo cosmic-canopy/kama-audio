@@ -541,6 +541,57 @@ guardCase "on Linux, a sound server with no sink has none" no Linux ""
 guardCase "on Linux, no sound server running has none" no Linux down
 guardCase "on Windows the program's own listing decides" no MINGW64_NT-10.0-26100 $'1\tkama_audio_null'
 
+# CI's runners mark their outputs virtual (KAMA_AUDIO_OUTPUT_VIRTUAL=1): the leg leaves its 1 ms rate bound out there
+# (decision 79), and where the OS counts underruns, CoreAudio's, the stalls' 3,000-frame ceiling too (decision 93), each
+# saying so. `virtualSays <log> <mode> <uname -s>` prints a skip for each bound the leg said it left out, and a FAIL for
+# each it should have said and did not, answering 1 when it printed a FAIL. The stalls are counted only in a run whose
+# case passed, so a case that failed first is reported by its own FAIL alone.
+virtualSays() {
+    local log="$1" mode="$2" os="$3" bad=0
+    if [ "${KAMA_AUDIO_OUTPUT_VIRTUAL:-}" != 1 ] || ! grep -q '^real-output: ran$' "$log"; then return 0; fi
+    if grep -q '^real-output: a virtual output (KAMA_AUDIO_OUTPUT_VIRTUAL=1)' "$log"; then
+        echo "skip real output's 1 ms rate bound ($mode): KAMA_AUDIO_OUTPUT_VIRTUAL=1, a hosted runner's virtual output (decision 79)"
+    else
+        echo "FAIL ($mode) KAMA_AUDIO_OUTPUT_VIRTUAL=1, and the real-output leg never said it heard it"
+        bad=1
+    fi
+    if [ "$os" = Darwin ] && grep -q '^ok   real output: ' "$log"; then
+        if grep -q "^real-output: a virtual output's stalls, " "$log"; then
+            echo "skip real output's 3,000-frame stall ceiling ($mode): KAMA_AUDIO_OUTPUT_VIRTUAL=1, a hosted runner's virtual output drops frames of its own (decision 93)"
+        else
+            echo "FAIL ($mode) KAMA_AUDIO_OUTPUT_VIRTUAL=1 on CoreAudio, and the real-output leg never said it left the stall ceiling out"
+            bad=1
+        fi
+    fi
+    return $bad
+}
+step "the real-output leg's virtual switch, what it says it left out (virtualSays, crafted)"
+# Held on crafted logs: each line virtualSays prints, named by what it says, then its answer.
+virtualCase() {   # <name> <what it must say> <uname -s> <KAMA_AUDIO_OUTPUT_VIRTUAL> <the log's lines>
+    local log="$OUT/virtual-crafted.log" said rc=0
+    printf '%s\n' "$5" > "$log"
+    said="$(KAMA_AUDIO_OUTPUT_VIRTUAL="$4" virtualSays "$log" crafted "$3")" || rc=$?
+    said="$(printf '%s\n' "$said" | sed -e 's/^skip.*1 ms rate bound.*/rate left out/' \
+        -e 's/^FAIL.*never said it heard it$/rate unsaid/' -e 's/^skip.*stall ceiling.*/stalls left out/' \
+        -e 's/^FAIL.*never said it left the stall ceiling out$/stalls unsaid/' | paste -sd ',' -)"
+    gateCase "real output's virtual switch: $1" "$2" "${said:+$said; }answers $rc"
+}
+virtualRate="real-output: a virtual output (KAMA_AUDIO_OUTPUT_VIRTUAL=1): its 1 ms rate bound left out, its rate printed"
+virtualStalls="real-output: a virtual output's stalls, 7 underruns of 3444 frames: the 3,000-frame ceiling left out (decision 93)"
+virtualOk="ok   real output: the default output runs"
+virtualCase "unset, nothing is said" "answers 0" Darwin "" $'real-output: ran\n'"$virtualOk"
+virtualCase "on CoreAudio, both bounds said left out" "rate left out,stalls left out; answers 0" Darwin 1 \
+    "$virtualRate"$'\n'"$virtualStalls"$'\n'"$virtualOk"$'\nreal-output: ran'
+virtualCase "on CoreAudio, a passed case that never said the stalls' fails" "rate left out,stalls unsaid; answers 1" Darwin 1 \
+    "$virtualRate"$'\n'"$virtualOk"$'\nreal-output: ran'
+virtualCase "on CoreAudio, a case that failed first is its own FAIL alone" "rate left out; answers 0" Darwin 1 \
+    "$virtualRate"$'\nFAIL real output: the default output runs: its latency was 0 ns\nreal-output: ran'
+virtualCase "elsewhere the stalls are not counted, so not said" "rate left out; answers 0" Linux 1 \
+    "$virtualRate"$'\n'"$virtualOk"$'\nreal-output: ran'
+virtualCase "a leg that never said it heard the switch fails" "rate unsaid,stalls left out; answers 1" Darwin 1 \
+    "$virtualStalls"$'\n'"$virtualOk"$'\nreal-output: ran'
+virtualCase "a leg that did not run says nothing" "answers 0" Darwin 1 "$virtualRate"$'\nreal-output: skipped, no output'
+
 # The real-output leg (decision 61): each native build again, opening the machine's default output and writing silence.
 # It must say it ran wherever an output is listed or the OS has one; a machine with none skips it, and says so.
 for mode in debug release; do
@@ -567,15 +618,8 @@ for mode in debug release; do
         echo "FAIL ($mode) the real-output leg did not run, where it listed ${listed:-no} output(s) or the OS reports one"
         failed=1
     fi
-    # CI's runners mark their outputs virtual (decision 79): the leg leaves its 1 ms rate bound out there, and says so.
-    if [ "${KAMA_AUDIO_OUTPUT_VIRTUAL:-}" = 1 ] && grep -q '^real-output: ran$' "$log"; then
-        if grep -q '^real-output: a virtual output (KAMA_AUDIO_OUTPUT_VIRTUAL=1)' "$log"; then
-            echo "skip real output's 1 ms rate bound ($mode): KAMA_AUDIO_OUTPUT_VIRTUAL=1, a hosted runner's virtual output (decision 79)"
-        else
-            echo "FAIL ($mode) KAMA_AUDIO_OUTPUT_VIRTUAL=1, and the real-output leg never said it heard it"
-            failed=1
-        fi
-    fi
+    # CI's runners mark their outputs virtual (decisions 79 and 93): what the leg left out there, said, or a FAIL.
+    virtualSays "$log" "$mode" "$(uname -s)" || failed=1
 done
 
 # The package's emscripten settings are its own target's alone, AUDIO_WORKLET_INSTANCE, the build a program adopts by

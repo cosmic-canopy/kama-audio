@@ -29,8 +29,9 @@ command protocol's timing (32 and 33), its slots (34 and 35), the program's memo
 where a node's samples live (38), the first source (39), `AudioParam`'s timeline (40 to 43), a buffer's samples
 (44 and 45), the buffer player's reader and the loop seam's test (46 and 47), how a buffer is written (48), the loop's
 edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53), its rate (54), how its snapshot crosses (55), how it holds its device (56), how its state is learned (57), its output timestamp's form (58), how a device's timestamp and underruns are learned (59), where a native device learns them (60), the gate's real output (61), AUD-30's two parts (62), what the web's page publishes (63), the gate's browser leg (64), how an unstamped callback is placed (65), a web close and the worklet's stack (66), `latencyHint`'s place (67), the worklet's stack's size (68), its stack in a pthreads build (69), which devices the unlock resumes (70), the page route's link (71), way back (72), buffers (73), instance (74), gate leg (75) and a copy refused (76), the output timestamp held to the render (77), AUD-40's Linux half now (78), the virtual outputs' rate bound (79), a close after the start (80), posts only with a buffer in hand (81), the null device's live case holding its wiring exactly (82), each codec a flag a program turns on (83), WAV read in kama (84), a decode polled as a request (85), a decoded buffer keeping its file's rate (86), the
-real-output leg's latency held at its longest reading (87), and `examples/loop`'s WAV (88), live legs (89) and shared
-budget (90),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
+real-output leg's latency held at its longest reading (87), `examples/loop`'s WAV (88), live legs (89) and shared
+budget (90), CI's browser leg on fake outputs (91), the loop's web legs on them (92) and the stalls' ceiling left out on
+a virtual output (93),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
 This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
@@ -4151,6 +4152,31 @@ Those questions stay in kyoten's `audio.md`.
     - **Why:** the loop's check is of samples, not of a device's timing, which the package's own web device cases hold
       on real output. A fake output makes no sound while suites run beside the owner's work, still advances the
       context's clock, and cannot stall.
+
+93. **Decided on 2026-12-13: on a virtual output, the real-output leg leaves out its stalls' 3,000-frame ceiling; this
+    Mac's real output holds it** (AUD-29; decisions 60, 61, 79 and 87). The leg stalls three callbacks for 6 ms each
+    and holds that CoreAudio counted them: at least one underrun, and 1 to 3,000 frames. This Mac's speakers count 3
+    underruns of 876 to 888 every run. CI's macOS runner, whose output is a virtual device in a VM, counted 7 underruns
+    of 3,444 frames on `45b2b9b`. Its device dropped frames of its own beside the stalls, as its clock runs slow
+    (decision 79) and its scheduler runs late (decision 87). The case was green there on the two runs before.
+    - **The owner** took "Ceiling off on virtual (Rec.)" over three others:
+      - a wider ceiling under the switch, about 10,000 frames, which is arbitrary since a VM's own drops have no upper
+        bound, so a busier runner goes red again, and which proves little that wide;
+      - subtracting a baseline, the device's own underruns over a stall-free stretch first, which keeps a ceiling on CI
+        but stays noisy, since a VM's drops do not come at a steady rate;
+      - leaving it, a red that says nothing of the change under it, as decision 91 found for the browser leg.
+    - **The rule:**
+      - `KAMA_AUDIO_OUTPUT_VIRTUAL=1`, decision 79's switch, also leaves out the 3,000-frame ceiling. At least one
+        underrun of at least one frame, and `played − missed = asked`, which catches a count in the wrong units on any
+        device, still run on every push;
+      - under the switch, where the OS counts underruns, the case prints the count and says the ceiling was left out.
+        The gate prints the skip, and fails if a case that passed never said so;
+      - a refusal names the device's rate and period and what the stop before the stalls missed, so CI's annotation
+        reads alone, without the job's whole log, which needs a signed-in request;
+      - the rule is held on every native leg by a case on crafted counts, and the gate's guard on crafted logs;
+      - the ceiling is held on this Mac's real output at its full suite.
+    - **Why:** a test asserts what its environment can guarantee. It is the production answer for this one bound, not a
+      stopgap: the count's ceiling is a property of a real device's clock, which no virtual output in a VM has.
 
 ## Where the truth is
 

@@ -13,4 +13,4 @@ unsafe fn uint8 webDeviceRun(string browser, bool fakeOutput) { return 1; }
 
 unsafe fn uint8 webGestureRun(string browser) { return 1; }
 
-unsafe fn uint8 webPageRun(string browser) { return 1; }
+unsafe fn uint8 webPageRun(string browser, bool fakeOutput) { return 1; }

@@ -2607,3 +2607,63 @@ leg's cases run as the gate runs them, each with one switch added through `kama 
   page route's 15 cases failed.
 
 `currentTime` advanced on both fake outputs in every case that waits on it. The probe left no browser running.
+
+### 20.4 Firefox's mock output runs slower than real time (measured on 2026-12-13)
+
+**The red, on `f49f836`** (decision 91 built, on 0.9.1136), the first run of the browser leg on fake outputs: every
+case passed in Chrome for Testing on its fake output, and in Firefox on its mock every case of the web device and its
+gesture's. On the page route, Firefox failed one case in debug and in release, "a page that stops reading for a second
+… then reads what came meanwhile":
+- debug: the page's `currentTime` 0.4905 s, from 0.1103 s before the second unread, its source's end unread; the
+  page read every 1,008 ms at most and found at most 32 posts waiting; the far side not lost;
+- the browser's own context running at 0.5224 s, its timestamp mapped at now, base and output latency 0, which is the
+  mock's;
+- release: the same 0.4905 s, from 0.1016 s, the browser's context at 0.5108 s.
+
+**Again on `a11d65c`,** the next commit, in debug and release: the page's time 0.4005 s and 0.5021 s, each from
+0.1016 s, the browser's context at 0.4209 s and 0.5283 s. Two more checks failed beside it:
+- in release, the case before it, the pool idle and then flushing every update: "the page had 82 posts in a second of
+  the far side, not 100 or more", the page reading every 27 ms;
+- the close case after them, in both: "the page kept -2000 more of its audio objects once the context went", as on
+  `f49f836`'s release. It has followed this case's failure in 3 runs of 4, and nothing here explains it yet.
+
+The four Firefox runs on its mock passed the web device's and its gesture's cases. Chrome for Testing passed every case
+on its fake output in both runs, each leg, debug and release, and `examples/loop`'s live legs passed in both browsers, debug and release.
+
+The rate was 44.1 kHz: each time is a whole number of frames there, and 0.4905 s is 21,632 frames, 169 quanta, in
+both. The case's two stages count a second each on the page's clock: a second unread, then a second to read what came
+meanwhile, a currentTime 0.9 s past the one before and the source's end. So the browser's own clock moved about 0.41 s
+in a little over 2 s. The cases after it made new contexts on the same graph and passed, so the graph was not stopped.
+It ran slow.
+
+**Why, in the mock's source** (Firefox's `dom/media/MockCubeb.cpp` on main, read on 2026-12-13, kept with the
+probe): the mock's thread renders each live stream 10 ms at a time (`Process10Ms`: `rate * 10 / 1000` frames
+through the data callback, which renders the graph), then sleeps a fixed 10 ms (`sleep_for(10 * PR_USEC_PER_MSEC)`,
+0 in its gtests' fast mode). Nothing measures the wall clock. So each 10 ms of audio costs 10 ms of sleep, the graph's
+render and the sleep's overshoot, and the clock runs at a fraction of real time that the machine sets and never catches
+up. Chrome's fake output (`media/base/fake_audio_worker.cc`) schedules each read at an absolute time,
+`first_read_time_` plus the frames read, with `DelayPolicy::kPrecise`, and skips ahead to the next interval when it
+falls behind. Its clock follows the wall clock while each render fits its interval.
+
+**Measured on the Mac** (`.scratch/aud-ci/mockpace/`): Firefox's page route on its mock, debug, with the graph log at
+Verbose (`MediaTrackGraph:5`, synchronous), which adds its own cost to each iteration. Each `AudioCallbackDriver`
+period's rendered frames against the wall time they took (`pace.py`) ran at 0.64 to 0.81 of real time, 7 contexts.
+- **The case needs about 0.45:** 0.9 s of audio in its 2 s on the page's clock.
+- **The Mac at rest gives 0.7 to 0.8,** and it passed 15 runs of 15 at rest and 15 of 15 beside 10 busy loops, debug
+  and release each.
+- **The runner gave about 0.2 in this case,** each 10 ms block taking about 50 ms. The loop's live legs agree with
+  that, reading the analyser every 100 ms: Firefox took 87 and 88 reads for the 2.5 s render on the runner and 26 to 28
+  on the Mac, about 3.2 times as many; Chrome for Testing took 17 to 19 on each.
+- **At background priority** (`taskpolicy -b`), which slows every thread of the run, the Mac failed the case in
+  Firefox on its mock, with the browser's clock at 0.27 s, as the runner's words read. It also failed two cases the
+  runner passed. Chrome for Testing on its fake output failed the same three, and Firefox on real output failed the
+  case alone, 0.89 s past the one before where 0.9 is asked. So background priority slows the browser's render itself,
+  and does not stand for the runner, where Chrome passed every case.
+
+**So the case holds something the mock cannot give:** a second of the page's clock taken as a second of audio. The
+page route's other cases wait on the browser's clock up to their 8 s deadline, so they pass at the runner's pace. The
+one before it, the pool idle and then flushing, needs 2.25 s of audio within 8 s, about 0.28, and counts at least 100
+posts in a second of the far side. The far side posts each quantum it holds a buffer, and the mock renders about 3.4
+quanta in each 10 ms block. At the Mac's background priority that count failed too, in both browsers.
+
+Decision 94 leaves those two checks out on Firefox's mock, and the close case's words now name its counts.

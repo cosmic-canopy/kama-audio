@@ -17,7 +17,7 @@ unsafe fn uint8 webGestureRun(string browser) {
     return 1;
 }
 
-unsafe fn uint8 webPageRun(string browser) {
+unsafe fn uint8 webPageRun(string browser, bool fakeOutput) {
     println(s: "web-page: the web's only, not this target's");
     return 1;
 }

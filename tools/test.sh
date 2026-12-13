@@ -874,13 +874,28 @@ fakeCase "0, real output" "; exit 0" 0 "$fakeCft"
 fakeCase "another value is refused" "browsers: KAMA_AUDIO_BROWSER_OUTPUT_FAKE is 'yes', where 0, 1 or unset; exit 2" yes \
     "$fakeFirefox"
 # `fakeSays <log> <run's name> <browser's kind> <its fake options' count>`: on a fake output the run must say it heard
-# it, and the web device's run in Firefox that it left its latency bound out, which the gate prints as a skip. A FAIL for
-# each unsaid, answering 1. The bound is asked of a run whose case passed, so a case that failed first is its own FAIL.
-# A run on real output that says it is on a fake one, or a run in another browser that left the bound out, fails too.
+# it, and in Firefox each check it left out for the mock, which the gate prints as a skip: the web device's latency bound
+# (decision 91), and the page route's 100 posts a second and catch-up within a second, which the mock's clock, slower
+# than real time, cannot answer (decision 94). A FAIL for each unsaid, answering 1. A check is asked of a run whose case
+# passed, so a case that failed first is its own FAIL. A run on real output that says it is on a fake one, or a run in
+# another browser or on real output that left a check out, fails too.
+mockSkip() {   # <log> <the case's ok line> <the check left out>
+    grep -q "$2" "$1" || return 0
+    if grep -q "^web-page: on Firefox's mock output, whose clock runs slower than real time, the $3 left out (decision 94)\$" "$1"; then
+        echo "skip the page route's $3 in Firefox: KAMA_AUDIO_BROWSER_OUTPUT_FAKE=1, its mock's clock runs slower than real time (decision 94)"
+    else
+        echo "FAIL web-page in firefox: KAMA_AUDIO_BROWSER_OUTPUT_FAKE=1, and the run never said it left the $3 out"
+        return 1
+    fi
+}
 fakeSays() {
     local log="$1" name="$2" kind="$3" fake="$4" bad=0
     if grep -q "^web-device: on Firefox's mock output" "$log" && { [ "$fake" = 0 ] || [ "$kind" != firefox ]; }; then
         echo "FAIL $name in $kind: the run left the latency bound out, where its output is not Firefox's mock"
+        bad=1
+    fi
+    if grep -q "^web-page: on Firefox's mock output" "$log" && { [ "$fake" = 0 ] || [ "$kind" != firefox ]; }; then
+        echo "FAIL $name in $kind: the run left a page route's check out, where its output is not Firefox's mock"
         bad=1
     fi
     if [ "$fake" = 0 ]; then
@@ -902,6 +917,10 @@ fakeSays() {
             bad=1
         fi
     fi
+    if [ "$name" = web-page ] && [ "$kind" = firefox ]; then
+        mockSkip "$log" "^ok   web page: the page hands each post's buffer back" "100 posts a second" || bad=1
+        mockSkip "$log" "^ok   web page: a page that stops reading for a second" "catch-up within a second" || bad=1
+    fi
     return $bad
 }
 fakeSaysCase() {   # <name> <what it must say> <run's name> <kind> <fake options' count> <the log's lines>
@@ -909,6 +928,10 @@ fakeSaysCase() {   # <name> <what it must say> <run's name> <kind> <fake options
     printf '%s\n' "$6" > "$log"
     said="$(fakeSays "$log" "$3" "$4" "$5")" || rc=$?
     said="$(printf '%s\n' "$said" | sed -e 's/^skip.*latency bound.*/latency left out/' \
+        -e 's/^skip.*100 posts a second.*/posts left out/' -e 's/^skip.*catch-up within a second.*/catch-up left out/' \
+        -e 's/^FAIL.*never said it left the 100 posts a second out$/posts unsaid/' \
+        -e 's/^FAIL.*never said it left the catch-up within a second out$/catch-up unsaid/' \
+        -e 's/^FAIL.*left a page route.s check out, where its output is not Firefox.s mock$/page left out wrongly/' \
         -e 's/^FAIL.*never said it heard it$/unheard/' -e 's/^FAIL.*never said it left the latency bound out$/latency unsaid/' \
         -e 's/^FAIL.*where its output is not Firefox.s mock$/latency left out wrongly/' \
         -e 's/^FAIL.*said it was on a fake one$/real said fake/' \
@@ -936,6 +959,28 @@ fakeSaysCase "on Firefox's real output, the bound left out fails" "latency left 
     "$fakeLatency"$'\n'"$fakeStamped"
 fakeSaysCase "in Chrome for Testing, the bound left out fails" "latency left out wrongly; answers 1" web-device chrome-for-testing 2 \
     "$fakeHeard"$'\n'"$fakeLatency"$'\n'"$fakeStamped"
+# The page route's two checks Firefox's mock cannot answer, its clock slower than real time (decision 94).
+fakePageHeard="web-page: on a fake output (KAMA_AUDIO_BROWSER_OUTPUT_FAKE=1)"
+fakePosts="web-page: on Firefox's mock output, whose clock runs slower than real time, the 100 posts a second left out (decision 94)"
+fakeCatchUp="web-page: on Firefox's mock output, whose clock runs slower than real time, the catch-up within a second left out (decision 94)"
+fakeBack="ok   web page: the page hands each post's buffer back at its read, idle or flushing every update, so the far side makes none past its pool"
+fakeStalled="ok   web page: a page that stops reading for a second finds at most 32 posts waiting, a post that outgrew its buffer having replaced it, and the far side making none past its pool, then reads what came meanwhile"
+fakeSaysCase "in Firefox, the page route's two checks said left out" "posts left out,catch-up left out; answers 0" web-page \
+    firefox 2 "$fakePageHeard"$'\n'"$fakePosts"$'\n'"$fakeBack"$'\n'"$fakeCatchUp"$'\n'"$fakeStalled"
+fakeSaysCase "in Firefox, a passed handed-back case that never said its count's fails" "posts unsaid,catch-up left out; answers 1" \
+    web-page firefox 2 "$fakePageHeard"$'\n'"$fakeBack"$'\n'"$fakeCatchUp"$'\n'"$fakeStalled"
+fakeSaysCase "in Firefox, a passed stalled case that never said its catch-up's fails" "posts left out,catch-up unsaid; answers 1" \
+    web-page firefox 2 "$fakePageHeard"$'\n'"$fakePosts"$'\n'"$fakeBack"$'\n'"$fakeStalled"
+fakeSaysCase "in Firefox, the page's cases that failed first are their own FAILs alone" "answers 0" web-page firefox 2 \
+    "$fakePageHeard"$'\n'"FAIL web page: the page hands each post's buffer back: its context was refused"$'\n'"FAIL web page: a page that stops reading for a second: its context was refused"
+fakeSaysCase "in Firefox, a handed-back case that failed asks nothing of its count" "catch-up left out; answers 0" web-page \
+    firefox 2 "$fakePageHeard"$'\n'"FAIL web page: the page hands each post's buffer back: its context was refused"$'\n'"$fakeCatchUp"$'\n'"$fakeStalled"
+fakeSaysCase "in Chrome for Testing, the page's cases pass with nothing left out" "answers 0" web-page chrome-for-testing 2 \
+    "$fakePageHeard"$'\n'"$fakeBack"$'\n'"$fakeStalled"
+fakeSaysCase "on Firefox's real output, a page check left out fails" "page left out wrongly; answers 1" web-page firefox 0 \
+    "$fakeCatchUp"$'\n'"$fakeStalled"
+fakeSaysCase "in Chrome for Testing, a page check left out fails" "page left out wrongly; answers 1" web-page chrome-for-testing 2 \
+    "$fakePageHeard"$'\n'"$fakePosts"$'\n'"$fakeBack"$'\n'"$fakeStalled"
 
 step "the browser leg's browsers (KAMA_BROWSER_LEGS, tools/browsers.mjs)"
 browserLegs

@@ -1792,8 +1792,13 @@ hand. Built before the context, which is its first user, so the context's own lo
     still run, and the run says so. The mock's 0 is held in its place, which says the fake output reached the browser:
     Firefox's real output reads 11.4 ms. Chrome for Testing reads 16 ms on either, so its fake output cannot be told
     from the page, and the one line that hands every browser its options is held through Firefox's;
-  - the gate prints that skip, and fails a run that never said it heard the switch, or a Firefox run whose case passed
-    and never said the bound was left out (`fakeSays`, held to 7 crafted logs);
+  - in Firefox, whose mock renders 10 ms at a time and then sleeps 10 ms, so that its clock runs slower than real time
+    by what the machine adds to each (RESEARCH.md § 20.4), the page route's two checks that take the page's seconds as
+    the audio's are left out (decision 94): the handed-back case's 100 posts a second, and the stalled case's catch-up
+    within a second. Each case's other checks still run, and the run says so;
+  - the gate prints each skip, and fails a run that never said it heard the switch, or a Firefox run whose case passed
+    and never said its check was left out, or a run that left a check out on real output or in another browser
+    (`fakeSays` and `mockSkip`, held to 18 crafted logs);
   - 0 or unset is real output, and another value fails the leg (`fake`, held to 6 crafted cases). Real output in the
     browsers is held at this Mac's full suite.
   With `main` in a worker, all 13 were seen red first, every open `NotSupported`, since the
@@ -2482,16 +2487,20 @@ lost, and that clock, so a red says whose clock stopped, the browser's render or
 - two buffers installed in one flush, a mono one and a stereo one whose channels differ, each cross with their own
   samples, and the far side plays their sum on each channel, exact in a float;
 - the page hands the posts' buffers back at each read, idle and flushing every update, so the far side makes none
-  past its pool, posting at least 100 a second (about 375 while the page reads every frame). A failure names the longest
-  the page went between two reads of its posts and the most posts waiting at one, as the rendering case's does;
+  past its pool, posting at least 100 a second (about 375 while the page reads every frame), a count left out on
+  Firefox's mock output (decision 94). A failure names the longest the page went between two reads of its posts and the
+  most posts waiting at one, as the rendering case's does;
 - a page that stops reading for a second finds at most the pool's 32 posts waiting, the far side making none in that
   second, after a post of 48 gains' rows, about 1.2 KiB, replaced one of the pool's buffers with one made for it; and
   reading again, it has within a second the end of a half-second source that ended meanwhile and a `currentTime` past
-  the second (decision 81). Seen red against a processor that always said a buffer was in hand (380 waiting);
+  the second (decision 81). Seen red against a processor that always said a buffer was in hand (380 waiting). On
+  Firefox's mock output, whose clock runs slower than real time, that catch-up within a second is left out, and reading
+  again its `currentTime` must move past the one before the second unread (decision 94);
 - a buffer of 80 MB, where the instance may grow to 64 MB, is refused and counted, and a source made after it plays;
 - a far side of 100,000 nodes, about 100 MB of blocks there, loses the device, and its context reads `Closed`, counted
   lost as its open finding no room;
-- a close stops the far side, and the page lets its context and node go.
+- a close stops the far side, and the page lets its context and node go, a failure naming the page's audio objects
+  when the case began and after.
 
 ## The goldens
 
@@ -3392,6 +3401,35 @@ the whole gate in Firefox under the switch (`.scratch/fake/mutate_wiring.py`). *
 Firefox's mock reads a latency of exactly 0 and its real output 11.4 ms, but Chrome for Testing reads 16 ms on either,
 so its fake output cannot be told from the page. The one line that hands every browser its options is held through
 Firefox's.
+
+### The page route's two checks on Firefox's mock (decision 94, 2026-12-13)
+
+Each mutation is restored byte for byte after it. The gate's `mockSkip` and `fakeSays` run on the gate's own crafted
+cases, each mutation on a copy of `tools/test.sh` (`.scratch/fake94/mutate_gate.py`, `.scratch/fake94/harness.sh`); the
+program's each run one browser run of the page route as the leg runs it, its log then read by them
+(`.scratch/fake94/mutate_prog.py`, `.scratch/fake/run1.sh`). A mutation that needs the mock's clock slower than the
+runner's runs at background priority (`taskpolicy -b`), where every check it disables failed before decision 94.
+**22 of 23 are caught, none by a hang.**
+- **The gate, 10, each by a crafted log:** the skips never asked; a skip asked of a case that failed first; the skips
+  asked in every browser; a check left out anywhere passing, or on real output; either check's unsaid answering 0; any
+  mock line taken as each skip; the two cases' `ok` lines swapped; a skip answering 1.
+
+  Of the 8 crafted logs, 5 were red first against a gate with no `mockSkip`. The other 3 are what a right gate already
+  answered, and are proved by these: a case that failed first, Chrome asked nothing, and one case failed while the
+  other passed, which the swap needs.
+- **The program, 12 of 13, each by a run:**
+  - the mock read in every browser, or on real output, each caught by the gate as a check left out where the output is
+    not Firefox's mock;
+  - the mock never read, the page route's run told real output, and each skip unsaid, each caught by the gate as unsaid;
+  - the count or the catch-up held on the mock, each caught at background priority by its own case's words ("the page
+    had 4 posts in a second of the far side", "a second after it read again, its currentTime was …");
+  - on real output the count and the catch-up each asked beyond reach, and the page reading nothing once the second is
+    over, each caught by its case, which says both still run there;
+  - on the mock, the page never reading again after the second unread, caught by the check the mock keeps ("its
+    currentTime was 0.1103 s, not past the 0.1103 s before the second unread").
+  - **The one missed is the page reading nothing in the stage after the second.** The read that ends the second
+    unread is the page's read again, and it alone moves the page's `currentTime` past the one before, which is all the
+    mock's check holds. So it is not a fault that check claims; the mutation above that removes both reads is.
 
 ### `examples/loop`'s `loop live` on the web (2026-12-13)
 

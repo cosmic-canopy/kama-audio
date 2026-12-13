@@ -82,8 +82,8 @@ fn uint8 main() {
     Optional<string> paged = browserAsked(which: "web-page");
     match (paged) {
         case Some(value: b): {
-            _ = fakeOutputAsked(which: "web-page");
-            return webPageRun(browser: copy b);
+            bool fake = fakeOutputAsked(which: "web-page");
+            return webPageRun(browser: copy b, fakeOutput: fake);
         }
         case None: { }
     };

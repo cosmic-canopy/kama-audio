@@ -30,8 +30,8 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
 (44 and 45), the buffer player's reader and the loop seam's test (46 and 47), how a buffer is written (48), the loop's
 edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53), its rate (54), how its snapshot crosses (55), how it holds its device (56), how its state is learned (57), its output timestamp's form (58), how a device's timestamp and underruns are learned (59), where a native device learns them (60), the gate's real output (61), AUD-30's two parts (62), what the web's page publishes (63), the gate's browser leg (64), how an unstamped callback is placed (65), a web close and the worklet's stack (66), `latencyHint`'s place (67), the worklet's stack's size (68), its stack in a pthreads build (69), which devices the unlock resumes (70), the page route's link (71), way back (72), buffers (73), instance (74), gate leg (75) and a copy refused (76), the output timestamp held to the render (77), AUD-40's Linux half now (78), the virtual outputs' rate bound (79), a close after the start (80), posts only with a buffer in hand (81), the null device's live case holding its wiring exactly (82), each codec a flag a program turns on (83), WAV read in kama (84), a decode polled as a request (85), a decoded buffer keeping its file's rate (86), the
 real-output leg's latency held at its longest reading (87), `examples/loop`'s WAV (88), live legs (89) and shared
-budget (90), CI's browser leg on fake outputs (91), the loop's web legs on them (92) and the stalls' ceiling left out on
-a virtual output (93),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
+budget (90), CI's browser leg on fake outputs (91), the loop's web legs on them (92), the stalls' ceiling left out on
+a virtual output (93) and the page route's two real-time checks left out on Firefox's mock (94),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
 This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
@@ -1217,8 +1217,8 @@ This repository's documents, each to one purpose:
          (decision 61), and its browser leg, which runs the web device's cases and its gesture's headless in the pinned
          Firefox and Chrome for Testing. A failed browser run keeps its evidence in `tests/out/evidence/`, and a Firefox
          run that lost its first stream is named so (RESEARCH.md § 18.3): run the gate again;
-       - read kama's log on origin's `dev` since `26c2b063` (0.9.1142, read on 2026-12-13; the pin is 0.9.1126,
-         `be2d5e8c`, and kyoten's 0.9.1136, `856223c0`): `git -C ../kama fetch origin dev`, then
+       - read kama's log on origin's `dev` since `26c2b063` (0.9.1142, read on 2026-12-13; the pin is kyoten's,
+         0.9.1136, `856223c0`, since `549ba00`): `git -C ../kama fetch origin dev`, then
          `git log 26c2b063..origin/dev`. Never read `../kama`'s own `dev`, which holds kama's Mac session's commits
          before it pushes them;
        - read this package's CI on `main`'s newest commit, and fix it first if red: GitHub's API is readable without
@@ -1226,6 +1226,46 @@ This repository's documents, each to one purpose:
          then each job's `check-runs/<id>/annotations`, which carry the FAIL lines);
        - kyoten records the sibling repositories' commits its gate builds in its `.siblings`
          (`tools/siblings.sh check`); fast-forward each clean checkout to its origin.
+
+       **At the second session of 2026-12-13** (the owner: "lets start the next session"):
+       - **Step 0:** every repository was clean and even with its origin, every sibling at kyoten's `.siblings`, and
+         kama's `dev` on origin still `26c2b063`. This package's gate was green on 0.9.1126 as the baseline (2,274 lines
+         `ok`, 13 min 7 s), and kyoten's on `3fbc9db` on 0.9.1136 (6,307 lines `ok`, none skipped, 1 h 24 min).
+       - **A power cut at about 12:55** stopped both gates and restarted the Mac. Nothing was lost: step 1's change was
+         uncommitted and intact, both repositories passed `git fsck`, and nothing was left running. kyoten's spin case
+         had written its misspelt binding into its fixture for one run and was cut off before writing it back, so the
+         fixture was restored with `git checkout` (kyoten's FIRST-SLICE records it).
+       - **Decision 93** (`b5360b0`): on a virtual output the real-output leg leaves out its stalls' 3,000-frame
+         ceiling, the owner's "Ceiling off on virtual (Rec.)", which fixed `45b2b9b`'s macOS red. A case on crafted
+         counts and the gate's `virtualSays` on crafted logs; 17 of 18 mutations caught. CI green on every runner.
+       - **The move to 0.9.1136** (`549ba00`), kyoten's pin: the gate green with no source changed (2,283 lines `ok`,
+         as on 0.9.1126 just before); KAUD-2, -19 and -20 reproduce, and KAUD-5 stands. CI green on every runner.
+       - **Decision 91 built** (`f49f836`): the browser leg on each browser's fake output under
+         `KAMA_AUDIO_BROWSER_OUTPUT_FAKE=1`, which `ci.yml` sets. Firefox's mock holds its latency to 0, which says the
+         fake output reached the browser. 27 of 29 mutations caught. The gate green on real output (2,299) and on fake
+         outputs (2,296). CI: green on Linux and Windows, red on macOS in Firefox's page route on its mock, debug and
+         release (decision 94).
+       - **`examples/loop`'s step 4** (`a11d65c`): `loop live` on the web's isolated route, on the fake outputs
+         (decision 92), read through an analyser on the worklet's node, each window held where it lies in the offline
+         render, in Firefox and Chrome for Testing, debug and release. 12 of 13 mutations caught. The gate green, 2,307
+         lines `ok`. CI: green on Linux and Windows. On macOS the loop's web legs passed in both browsers, debug and
+         release, and Firefox's page route was red again, as on `f49f836`.
+       - **Decision 94**: Firefox's mock renders 10 ms, then sleeps 10 ms, so its clock runs slower than real
+         time, about 0.2 to 0.3 of it on the runner (RESEARCH.md § 20.4). The page route's two checks that take the
+         page's seconds as the audio's are left out on it by name, the owner's "Skip 2 checks on mock (Rec.)". Red first:
+         5 of the gate's 8 new crafted logs, and the committed program's Firefox run read by the new guard. Green at
+         rest and at background priority, where both checks had failed. 22 of 23 mutations caught. The gate green on
+         fake outputs (2,315 lines `ok`, the 8 skips said) and on real output (2,315, none skipped).
+       - **Every repository is even with its origin and clean,** nothing is left running, and every sibling is at
+         kyoten's `.siblings`.
+       - **Next:**
+         1. CI on decision 94's commit, and fix it first if red.
+         2. `examples/loop`'s step 5, the page route: a build without shared memory, a `WEB_PAGE` target packing the
+            worklet's instance, as the tests' page route does (decision 75), and `loop live` on it in both browsers,
+            on the fake outputs.
+         3. Step 6: the measurement and AUD-29's *Done* (decision 90), after the owner's answer to which build is the
+            loop's: the isolated route's, which `examples/loop/kama.json`'s top-level `emSettings` now make every web
+            build of the example, or the page route's.
 
        **Readied at the owner's word at the end of the session of 2026-12-13** ("Are we ready for next session?"):
        - **CI:** the move, `0c2ac12`, is green on every runner. `00f7a90` is green on Linux and macOS and red on Windows
@@ -4180,6 +4220,39 @@ Those questions stay in kyoten's `audio.md`.
       - the ceiling is held on this Mac's real output at its full suite.
     - **Why:** a test asserts what its environment can guarantee. It is the production answer for this one bound, not a
       stopgap: the count's ceiling is a property of a real device's clock, which no virtual output in a VM has.
+
+94. **Decided on 2026-12-13: on Firefox's mock output, the page route leaves out its two checks that take the page's
+    seconds as the audio's** (AUD-29; decisions 81 and 91; RESEARCH.md § 20.4). Decision 91's first two runs on CI,
+    `f49f836` and `a11d65c`, were red on the macOS runner in Firefox's page route on its mock, debug and release:
+    - the stalled case's catch-up within a second, in 4 runs of 4, the browser's own clock 0.42 to 0.53 s after the
+      case's two seconds;
+    - the handed-back case's 100 posts a second, in 1 of 4;
+    - the close case after them, "kept -2000 more of its audio objects", in 3 of 4, not yet explained.
+
+    Firefox's mock renders 10 ms, then sleeps a fixed 10 ms, and never reads the wall clock (its `MockCubeb.cpp`), so
+    its clock runs at what the machine leaves of real time: 0.64 to 0.81 on this Mac, about 0.2 to 0.3 on the runner.
+    Chrome's fake output schedules each read against the wall clock, and passed every case on the runner.
+    - **The owner** took "Skip 2 checks on mock (Rec.)" over three others:
+      - both checks rewritten on the browser's own clock, as the Web Platform Tests' Web Audio cases avoid the wall
+        clock on a live context: more work, each new check red first, and the mock's 10 ms bursts may ask more;
+      - Firefox back on real output on CI, whose virtual device stalled its render in 3 of the 5 reds before
+        decision 91;
+      - Firefox's page route off CI, a stopgap that drops more than the two checks.
+    - **The rule:**
+      - under `KAMA_AUDIO_BROWSER_OUTPUT_FAKE=1`, in Firefox, the handed-back case's 100 posts a second and the stalled
+        case's catch-up within a second are left out by name, each case saying so, as decision 91 leaves the latency
+        out. Every other check of both cases still runs;
+      - on the mock the stalled case holds instead that, reading again, the page's `currentTime` moves past the one
+        before the second unread: the page read what waited;
+      - the gate prints each skip, and fails a Firefox run whose case passed and never said so, or a run that left one
+        out on real output or in another browser (`mockSkip`, held to crafted logs);
+      - Chrome's fake output holds both checks on every push, and this Mac's full suite holds them in Firefox on real
+        output;
+      - the close case's failure names the page's count of audio objects when it began and after, so the next red
+        says what the -2000 is.
+    - **Why:** decision 91's rule, a check a fake output cannot answer is left out by name, holds here: the mock's
+      clock is not real time, and these two checks take a second of the page's as a second of audio. It is the
+      production answer for these two checks, as decision 91's is for the latency.
 
 ## Where the truth is
 

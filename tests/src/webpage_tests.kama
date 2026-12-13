@@ -159,6 +159,7 @@ type resource WebPageCases implements App {
     Tally tally;
     string browser = "";
     string module = "";
+    bool mocked = false;      // on Firefox's mock output, whose clock runs slower than real time (decision 94)
     int32 index = 0;          // the case running
     int32 stage = 0;          // its step
     int64 began = 0;          // when the case, or its step, began, in nanoseconds on kama's clock
@@ -182,8 +183,9 @@ type resource WebPageCases implements App {
     float64 heardOther = 0.0; // a sample it read of another chunk, or another sum, 0 for none
     int64 lastRead = 0;       // the paced case's last read, which it spaces half a second apart
 
-    public unsafe ctor make(string browser, string module) {
+    public unsafe ctor make(string browser, string module, bool fakeOutput) {
         this.tally = Tally.make();
+        this.mocked = fakeOutput && browser == "firefox";
         this.browser = give browser;
         this.module = give module;
         this.counts = pagedDevice(module: "");
@@ -695,7 +697,12 @@ type resource WebPageCases implements App {
             int64 had = this.count(which: 0) - this.posts;
             int64 makes = this.count(which: 1) - this.made;
             string how = this.phase == 0 ? "idle" : "flushing every update";
-            if (this.fault.isEmpty() && had < 100) {
+            // Firefox's mock renders 10 ms at a time, then sleeps 10 ms, its clock slower than real time by what the
+            // machine adds to each: the count is left out there (decision 94; RESEARCH.md § 20.4).
+            if (this.mocked && this.phase == 0) {
+                println(s: "web-page: on Firefox's mock output, whose clock runs slower than real time, the 100 posts a second left out (decision 94)");
+            }
+            if (this.fault.isEmpty() && !this.mocked && had < 100) {
                 string read = this.reads();
                 this.fault = "${how}, the page had ${had} posts in a second of the far side, not 100 or more; ${read}";
             }
@@ -779,7 +786,17 @@ type resource WebPageCases implements App {
             if (!caught && this.fault.isEmpty() && !due) { return; }
             string why = copy this.fault;
             float64 from = this.held;
-            if (why.isEmpty() && !caught) {
+            // On Firefox's mock, whose clock runs slower than real time, a second of the page's is not a second of
+            // audio, and the catch-up within it is left out (decision 94): the page's currentTime must still move past
+            // the one before the second unread, which says it read what waited.
+            if (this.mocked) {
+                println(s: "web-page: on Firefox's mock output, whose clock runs slower than real time, the catch-up within a second left out (decision 94)");
+                if (why.isEmpty() && t <= from) {
+                    string read = this.reads();
+                    why = "on Firefox's mock, a second after it read again, its currentTime was ${t} s, not past the ${from} s before the second unread; ${read}";
+                }
+            }
+            if (why.isEmpty() && !this.mocked && !caught) {
                 string read = this.reads();
                 why = "a second after it read again, its currentTime was ${t} s, from ${from} s before the second unread, and its source's end read ${over}; ${read}";
             }
@@ -881,8 +898,12 @@ type resource WebPageCases implements App {
         string why = copy this.fault;
         if (why.isEmpty() && s != AudioContextState::Closed) { why = "after ${PAGE_LIMIT} ms its context had not closed"; }
         this.context = Optional::None;
-        int64 left = this.objects() - this.objectsAt;
-        if (why.isEmpty() && left != 0) { why = "the page kept ${left} more of its audio objects once the context went"; }
+        int64 atStart = this.objectsAt;
+        int64 atEnd = this.objects();
+        int64 left = atEnd - atStart;
+        if (why.isEmpty() && left != 0) {
+            why = "the page kept ${left} more of its audio objects once the context went: ${atStart} when the case began, ${atEnd} after";
+        }
         this.tally.verdict(name: name, why: why);
         this.next();
     }
@@ -917,10 +938,10 @@ type resource WebPageCases implements App {
 }
 
 // The page route's cases, on std::app's loop: they end the program, with 1 when any failed.
-unsafe fn uint8 webPageRun(string browser) {
+unsafe fn uint8 webPageRun(string browser, bool fakeOutput) {
     string built = buildKind();
     string module = instanceUrl();
     println(s: "web-page: ran, ${built}, in ${browser}, on the page");
-    run(app: new WebPageCases.make(browser: give browser, module: give module), pace: Pace::AtMost(hz: 100.0));
+    run(app: new WebPageCases.make(browser: give browser, module: give module, fakeOutput: fakeOutput), pace: Pace::AtMost(hz: 100.0));
     return 0;
 }

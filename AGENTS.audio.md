@@ -28,8 +28,9 @@ It is the audio half of kyoten's rule that each engine module is built on a gene
 command protocol's timing (32 and 33), its slots (34 and 35), the program's memory (36), the offline render (37),
 where a node's samples live (38), the first source (39), `AudioParam`'s timeline (40 to 43), a buffer's samples
 (44 and 45), the buffer player's reader and the loop seam's test (46 and 47), how a buffer is written (48), the loop's
-edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53), its rate (54), how its snapshot crosses (55), how it holds its device (56), how its state is learned (57), its output timestamp's form (58), how a device's timestamp and underruns are learned (59), where a native device learns them (60), the gate's real output (61), AUD-30's two parts (62), what the web's page publishes (63), the gate's browser leg (64), how an unstamped callback is placed (65), a web close and the worklet's stack (66), `latencyHint`'s place (67), the worklet's stack's size (68), its stack in a pthreads build (69), which devices the unlock resumes (70), the page route's link (71), way back (72), buffers (73), instance (74), gate leg (75) and a copy refused (76), the output timestamp held to the render (77), AUD-40's Linux half now (78), the virtual outputs' rate bound (79), a close after the start (80), posts only with a buffer in hand (81), the null device's live case holding its wiring exactly (82), each codec a flag a program turns on (83), WAV read in kama (84), a decode polled as a request (85), a decoded buffer keeping its file's rate (86), and the
-real-output leg's latency held at its longest reading (87),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
+edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53), its rate (54), how its snapshot crosses (55), how it holds its device (56), how its state is learned (57), its output timestamp's form (58), how a device's timestamp and underruns are learned (59), where a native device learns them (60), the gate's real output (61), AUD-30's two parts (62), what the web's page publishes (63), the gate's browser leg (64), how an unstamped callback is placed (65), a web close and the worklet's stack (66), `latencyHint`'s place (67), the worklet's stack's size (68), its stack in a pthreads build (69), which devices the unlock resumes (70), the page route's link (71), way back (72), buffers (73), instance (74), gate leg (75) and a copy refused (76), the output timestamp held to the render (77), AUD-40's Linux half now (78), the virtual outputs' rate bound (79), a close after the start (80), posts only with a buffer in hand (81), the null device's live case holding its wiring exactly (82), each codec a flag a program turns on (83), WAV read in kama (84), a decode polled as a request (85), a decoded buffer keeping its file's rate (86), the
+real-output leg's latency held at its longest reading (87), and `examples/loop`'s WAV (88), live legs (89) and shared
+budget (90),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
 This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
@@ -3943,6 +3944,51 @@ Those questions stay in kyoten's `audio.md`.
       soon a busy machine runs a thread.
       - Each latency mutation on record that a stamped device can show is still caught by the check, 5 of 5.
       - The 2 on the unstamped path are caught by the clock's and the null device's cases, as before.
+
+88. **Decided on 2026-12-12: `examples/loop` ships a WAV generated once from the first golden's seeded noise, committed
+    as its asset** (AUD-29's *Done*; decisions 47 and 83 to 86). The example stands for a program that loads a sound
+    file, decodes it with `decodeAudioData`, and loops it exactly through a gain: cosmic-forge's CF-24 without its page.
+    - **The owner** took "Generated, committed (Rec.)", over two others: the example writing the WAV's bytes in memory
+      at its start, which loads no file; and a recorded CC0 loop, which adds a licence record and a larger file, and
+      whose seam is harder to hold exactly.
+    - **The rule:**
+      - a script in the example writes it once: 1 s of seeded noise, stereo, 16-bit PCM, 48 kHz, about 192 KB;
+      - it is committed as the example's asset and loaded through `std::asset`, packed for the web as a game's sounds
+        are;
+      - it is rewritten only on purpose, and every frame differs from its neighbours, which the script checks.
+    - **Why:** it is deterministic, licence-free and takes the file's path a real program takes, and a wrong seam
+      shows in noise.
+
+89. **Decided on 2026-12-12: `examples/loop` holds its live output equal to its offline render, frame for frame**
+    (AUD-29's *Done*; decisions 47, 53 and 75). Its offline golden holds the samples; the live legs hold that a device
+    plays those same samples, the seam exact in real time.
+    - **The owner** took "Live equals offline (Rec.)" over a live leg that only holds that it plays (`currentTime`
+      moving, no underruns, the source played to its end).
+    - **The rule:**
+      - the example starts its source at a fixed context time, plays about two loops live, and holds every frame it
+        reads of the live output equal to its offline render's;
+      - **natively,** on the null device, which makes no sound. The example's harness hands the context a recording
+        device wrapped around it, through the `AudioDevice` contract (decision 53), so the package gains no hook;
+      - **on the web,** on both routes, in the pinned Chrome for Testing and Firefox, muted. It reads an
+        `AnalyserNode` on the worklet's node, as the page route's cases read exact values, and finds each window it
+        reads at its one place in the offline render, which noise makes unique.
+    - **Why:** a seam exact offline but not live is the failure CF-24 is about, and the device and the far side are
+      what an offline render does not run.
+
+90. **Decided on 2026-12-12: the rows `examples/loop` first builds share its measurement, as `@kama/graphics`' cube's
+    do, and a feature behind a flag is measured as what it adds** (AUD-29's *Done*; decision 27; kyoten's
+    `rendering.md` § Decided, 2026-11-20).
+    - **The owner** took "Shared, as the cube's (Rec.)" over measuring each row alone with a probe program, which would
+      split parts no loop can leave out, and which the compiler inlines together.
+    - **The rule:**
+      - the rows no loop can leave out read `<n> KB, the loop's`: the example's player build, its wasm plus its JS at
+        brotli quality 11, kept in `examples/loop/web-size.json` as a ratchet;
+      - beside it go its graph's render cost, in ms of one core per second of audio, natively and in wasm under node,
+        and its context's memory at its options;
+      - a feature behind a flag, WAV under `AUDIO_WAV`, is measured as what it adds: the player built with the flag and
+        without it, and its decode's time per second of audio.
+    - **Why:** one number the gate holds says what the slice costs, a split between inlined parts would be false, and
+      what a program turns on by name is what it pays for by name.
 
 ## Where the truth is
 

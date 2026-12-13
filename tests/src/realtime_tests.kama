@@ -31,7 +31,7 @@ import { Tally, named, takes, refuses, countedIn, bufferOf, readyOf, stereoRampO
          audio::RenderRequest, audio::PagePort, audio::DeviceRequest, audio::DeviceRender, audio::LatencyHint, audio::dsp::RateConverter,
          audio::dsp::RateError };
 
-export { realtimeTests, realtimeRowsHeldIn, realtimeAudioHeldIn, realtimeFormatIn, realtimeByMessageIn, realtimeRefusedIn,
+export { realtimeTests, contextStateNamed, realtimeRowsHeldIn, realtimeAudioHeldIn, realtimeFormatIn, realtimeByMessageIn, realtimeRefusedIn,
          routeIs, routedOf, playOn, optionsAt, contextOn, playsAsOffline,
          playheadAtUpdate, valueFromTheSnapshot, rowReusedReadsItsOwn, silentDestination, countsOf, playInto, sampleOf };
 

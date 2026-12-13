@@ -21,7 +21,7 @@ import { Tally, core::println, std::app::App, std::app::Lifecycle, std::app::Pac
          audio::DeviceRequest, audio::DeviceFormat, audio::DeviceError, audio::DeviceState, audio::AudioContext,
          audio::AudioContextOptions, audio::AudioContextState, audio::AudioTimestamp, audio::AudioError, audio::AudioBuffer,
          audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, audio::AudioDestinationNode, audio::GainNode,
-         audio::AudioParam, realtimeRefusedIn,
+         audio::AudioParam, realtimeRefusedIn, contextStateNamed,
          bufferOf, named, webPageObjectsIn, stateNamed, openedAs, buildKind };
 
 export { webPageRun, webPageCountsIn };
@@ -108,6 +108,13 @@ unsafe fn string flaglessUrl() {
 // instance: the processor's `process` throws at its first quantum.
 unsafe fn string throwingUrl() {
     string text = "var createEngine = async () => ({'_kamaaudio_far_make': () => 1, '_kamaaudio_far_deliver': () => 0, '_kamaaudio_far_fill': () => { throw new Error('the far side threw'); }});";
+    return urlOf(kind: 1, text: text);
+}
+
+// A module that loads and whose factory fails, as an instance that cannot be made does: `createEngine` throws, which
+// the processor takes as a rejection, so the far side is lost as not made, its instance failing (RESEARCH.md § 20.2).
+unsafe fn string factoryFailsUrl() {
+    string text = "var createEngine = () => { throw new Error('the factory failed'); };";
     return urlOf(kind: 1, text: text);
 }
 
@@ -274,8 +281,17 @@ type resource WebPageCases implements App {
     unsafe fn string reads() {
         int64 gap = this.count(which: 2);
         int64 most = this.count(which: 3);
+        int64 lostHow = this.count(which: 4);
+        AudioContextState cs = match (this.context) { case Some(value: c): c.state(); case None: AudioContextState::Closed; };
+        string contextState = contextStateNamed(s: cs);
+        string lost = lostHow == 0 ? "its far side not lost"
+                    : lostHow == 1 ? "its far side lost, its processor having thrown"
+                    : lostHow == 2 ? "its far side lost, its instance not made"
+                    : lostHow == 3 ? "its far side lost, its instance having none"
+                    : lostHow == 4 ? "its far side lost, not made"
+                    : lostHow == 5 ? "its far side lost, its open finding no room" : "its far side lost, as ${lostHow}";
         string clock = browserClock();
-        return "the page went at most ${gap} ms between reads, and found at most ${most} posts waiting at one; ${clock}";
+        return "the page went at most ${gap} ms between reads, and found at most ${most} posts waiting at one; its context was ${contextState}, ${lost}; ${clock}";
     }
 
     // The paced case's ear: an analyser on the far side's node, put on before anything plays, its window of 0.68 s
@@ -416,11 +432,11 @@ type resource WebPageCases implements App {
         this.fakeInstance(name: name, fake: 2);
     }
 
-    // A device over fake instance `fake` (0 one that makes no far side, 1 one with none, 2 one whose far side throws),
-    // opened and started, until it reads Closed.
+    // A device over fake instance `fake` (0 one that makes no far side, 1 one with none, 2 one whose far side throws,
+    // 3 one whose factory fails), opened and started, until it reads Closed.
     unsafe fn void fakeInstance(const ref string name, int32 fake) {
         if (this.stage == 0) {
-            string url = fake == 0 ? hostlessUrl() : fake == 1 ? flaglessUrl() : throwingUrl();
+            string url = fake == 0 ? hostlessUrl() : fake == 1 ? flaglessUrl() : fake == 2 ? throwingUrl() : factoryFailsUrl();
             Optional<WebAudioDevice> got = pagedDevice(module: url);
             WebAudioDevice d = match (give got) {
                 case Some(value: x): give x;
@@ -440,6 +456,12 @@ type resource WebPageCases implements App {
         if (s != DeviceState::Closed && this.fault.isEmpty() && !this.late()) { return; }
         string why = copy this.fault;
         if (why.isEmpty() && s != DeviceState::Closed) { string n = stateNamed(s: s); why = "after ${PAGE_LIMIT} ms it read ${n}"; }
+        // How the page learned it was lost (RESEARCH.md § 20.2): an instance that makes no far side says its far side was
+        // not made (4), one with none says so (3), one whose render throws is the node's processorerror (1), and one
+        // whose factory fails says its instance was not made (2).
+        int64 how = this.count(which: 4);
+        int64 due = fake == 0 ? 4 : fake == 1 ? 3 : fake == 2 ? 1 : 2;
+        if (why.isEmpty() && how != due) { why = "the page counted it lost as ${how}, where ${due} was due"; }
         this.tally.verdict(name: name, why: why);
         this.device = Optional::None;
         this.next();
@@ -470,6 +492,8 @@ type resource WebPageCases implements App {
                 why = "after ${PAGE_LIMIT} ms its currentTime was ${t} s, its output timestamp ${ct} s at ${pt} ms; the page had ${had} posts, and ${read}";
             }
             if (why.isEmpty() && ct > t) { why = "its output timestamp's ${ct} s is ahead of its currentTime's ${t} s"; }
+            int64 lostAs = this.count(which: 4);
+            if (why.isEmpty() && lostAs != 0) { why = "the page counted its far side lost as ${lostAs}, a far side lost before it not cleared"; }
             float64 nowMs = cast<float64>(pageNow()) / 1000000.0;
             if (why.isEmpty() && (pt > nowMs + 1000.0 || pt < nowMs - 1000.0)) { why = "its output timestamp is heard at ${pt} ms where now is ${nowMs} ms"; }
             this.tally.verdict(name: name, why: why);
@@ -818,6 +842,8 @@ type resource WebPageCases implements App {
             if (s != AudioContextState::Closed && this.fault.isEmpty() && !this.late()) { return; }
             string why = copy this.fault;
             if (why.isEmpty() && s != AudioContextState::Closed) { why = "after ${PAGE_LIMIT} ms its context had not closed"; }
+            int64 how = this.count(which: 4);
+            if (why.isEmpty() && how != 5) { why = "the page counted it lost as ${how}, where 5, its open finding no room, was due"; }
             this.tally.verdict(name: name, why: why);
             this.began = pageNow();
             this.stage = 2;
@@ -826,7 +852,13 @@ type resource WebPageCases implements App {
         this.closing();
     }
 
-    // ---- 13: the close ----
+    // ---- 13: an instance whose factory fails ----
+    unsafe fn void factoryFails() {
+        string name = "web page: a worklet instance whose factory fails leaves the device Closed, its far side lost as not made";
+        this.fakeInstance(name: name, fake: 3);
+    }
+
+    // ---- 14: the close ----
     unsafe fn void closes() {
         string name = "web page: a close stops the far side, and the page lets its context and node go";
         if (this.stage == 0) {
@@ -869,7 +901,8 @@ type resource WebPageCases implements App {
         else if (this.index == 10) { this.stalled(); }
         else if (this.index == 11) { this.noRoom(); }
         else if (this.index == 12) { this.farLost(); }
-        else if (this.index == 13) { this.closes(); }
+        else if (this.index == 13) { this.factoryFails(); }
+        else if (this.index == 14) { this.closes(); }
         else {
             int32 ran = this.tally.count();
             int32 bad = this.tally.failed();

@@ -2372,8 +2372,9 @@ route by message describes. `kama run` serves such a build unisolated, as a page
   program's memory. **A post is copied into the program's memory at `receive`.** The program reads until
   none is left, and the call that finds none ends the read: every buffer it read goes back to the far side in one
   message (decision 81), so the processor holds its posts only while its whole pool is at the page.
-- **The processor** (`$kamaAudioProcessor`, text appended, which Closure never sees): it calls the instance's factory
-  and holds what arrives until the instance is ready (RESEARCH.md § 18.4), then makes the far side for its node's
+- **The processor** (`$kamaAudioProcessor`, text appended, which Closure never sees): it calls the instance's factory,
+  a throw taken as its rejection, and holds what arrives until the instance is ready (RESEARCH.md § 18.4), then makes
+  the far side for its node's
   channels and its context's quantum, which the page passes in the node's options as the device sizes its own block
   (`renderQuantumSize` where the browser gives one, else 128). Each
   message is kept by its number while it is delivered, and after, until released, when the far side took it. The
@@ -2381,10 +2382,15 @@ route by message describes. `kama run` serves such a build unisolated, as a page
   in hand. A post goes into one, or, larger than every one in hand, into a new one of a power of two from 1 KiB that
   replaces one, the only buffer it makes after; each is transferred with the count it made (decision 81). Each quantum is filled into the far side's block and copied to the output once the far side renders; its
   first such quantum posts its `currentFrame`, which places the timestamp's frames as the worklet's first callback does
-  on the shared route (decision 58). A host of 0, or an open lost, is posted back, and the device reads `Closed`.
+  on the shared route (decision 58). A factory that fails, an instance with no far side, a host of 0, or an open that
+  finds no room is posted back, each by its own cause, and the device reads `Closed`.
   **A processor that throws** (a trap in the far side's instance, say) is reported by its node's `processorerror`,
   after which the browser renders the node as silence: the page reports the far side lost, and the device reads
   `Closed`, rather than running silent for good.
+- **The page counts how its newest device was lost, for the tests** (`kama_audio_webjs_page_count(4)`, RESEARCH.md
+  § 20.2): 0 not, 1 its processor threw, 2 its instance was not made, 3 its instance has no far side, 4 its far side
+  was not made, 5 its open found no room. So a case that finds the far side's clock stopped says whether it was lost,
+  and how.
 - **A worklet build made other than for the package's target has no far side:** the processor says so in the browser's
   console, naming the target, and posts the open lost, so the device reads `Closed` rather than waiting on a far side
   that cannot come.
@@ -2426,23 +2432,26 @@ target, `AUDIO_WORKLET_INSTANCE`, which the program adopts by name:
 
 ### Tested
 
-`tests/src/webpage_tests.kama`, the `web page` cases, 14 of them, in the gate's browser leg (decision 75):
+`tests/src/webpage_tests.kama`, the `web page` cases, 15 of them, in the gate's browser leg (decision 75):
 `kama run tests/kama.json --target WEB_PAGE --headless -- web-page <kind>`, in each browser `tools/browsers.mjs` names,
-debug and release, its instance built first for the mode and packed from `tests/instance/`, the run held to the 14
+debug and release, its instance built first for the mode and packed from `tests/instance/`, the run held to the 15
 names the file has. The tests' own JS (`tests/js/page.js`) makes the Blob URLs and reads the far side's output through
 an `AnalyserNode` on its node, its window the largest, 32,768 frames (0.68 s), read for its newest frame or scanned for
 values any frame of it holds. It also reads the browser's own clock for the newest node: its context's state, its
 `currentTime`, its own output timestamp, `performance.now()`, and its base and output latencies. Each case that waits on
-the far side names that clock in its failure, beside the page's reads, so a red says whose clock stopped, the browser's
-render or the far side's posts (RESEARCH.md § 20.2). The first 8 were seen red against a stub whose page route answered
+the far side names, in its failure, the page's reads, the program's context's state, whether and how its far side was
+lost, and that clock, so a red says whose clock stopped, the browser's render or the far side's posts, and why
+(RESEARCH.md § 20.2). The first 8 were seen red against a stub whose page route answered
 `NotSupported`; the others, and the sharpened ones, were proved by mutation (§ Proved by mutation). Each case shows:
 - the build runs unisolated, its device opens on the page route with a page port, and a device with no module is
   `NotSupported` there;
 - a module the page cannot load, an instance that makes no far side, and one not built for the package's target,
-  which has none, leave the device `Closed`;
+  which has none, leave the device `Closed`, the last two counted lost as their far side not made and as having none;
 - a far side whose processor throws, a crafted instance's render throwing at its first quantum, loses the device, which
-  reads `Closed`;
-- an `AudioContext` over it renders on the far side, its `currentTime` moving and its output timestamp mapped;
+  reads `Closed`, counted lost as having thrown;
+- an instance whose factory throws leaves the device `Closed`, counted lost as its instance not made;
+- an `AudioContext` over it renders on the far side, its `currentTime` moving and its output timestamp mapped, its far
+  side not counted lost: it runs right after the throwing case, so a count not cleared at a device's start shows;
 - a buffer crosses in its flush and its source plays to its end;
 - a buffer of 4 MiB, four times the copy budget, lands whole and plays its last chunk's samples, each chunk's value its
   own and about -108 dBFS, and a source in the flush behind it plays to its end. The ear is put on the far side's node
@@ -2459,7 +2468,8 @@ render or the far side's posts (RESEARCH.md § 20.2). The first 8 were seen red 
   reading again, it has within a second the end of a half-second source that ended meanwhile and a `currentTime` past
   the second (decision 81). Seen red against a processor that always said a buffer was in hand (380 waiting);
 - a buffer of 80 MB, where the instance may grow to 64 MB, is refused and counted, and a source made after it plays;
-- a far side of 100,000 nodes, about 100 MB of blocks there, loses the device, and its context reads `Closed`;
+- a far side of 100,000 nodes, about 100 MB of blocks there, loses the device, and its context reads `Closed`, counted
+  lost as its open finding no room;
 - a close stops the far side, and the page lets its context and node go.
 
 ## The goldens

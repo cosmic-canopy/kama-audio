@@ -2545,3 +2545,37 @@ output timestamp beside the page's `performance.now()`, and its base and output 
   - a browser context near 0.069 s, its output never heard, would be Chrome's output stream lost below the page, as
     Firefox's was in § 18.3;
   - a browser context near 8 s would be the far side, or its posts, stopped.
+
+**Again on `2d7d32e`, in Firefox 160, debug,** the first run to carry the browser's clock in its words. It read a
+`currentTime` of 0.0693 s again, the same 26 quanta and 26 posts, the page reading every 37 ms. `tools/firefox-stall.sh`
+did not name Firefox's lost stream (§ 18.3). The browser's clock was past the 300 characters CI's annotation kept of a
+FAIL line, so `.github/annotate.awk` now keeps 1,200.
+- **The same 26 quanta in two browsers looked like the package's** page route or far side, not a browser's output.
+  `1dfb9a9`'s run then failed the case twice more:
+  - Chrome for Testing, release: 0.0747 s, 28 posts, its timestamp 0 at 0, the page reading every 148 ms;
+  - Firefox, debug: 0.165 s, 62 posts, its timestamp mapped at 0.158 s at a performance time of 9,424.6 ms, the page
+    reading every 60 ms.
+
+  So the count is not fixed. In Firefox the device stayed open (its timestamp mapped), and Firefox's own context had
+  reached only about 0.16 s in 8 s: the browser's render stalled, not only the far side's posts. 28 quanta in Chrome
+  and 62 in Firefox also fit each browser filling its output buffer ahead, then waiting on a device that took nothing
+  more: the runner's audio output stalling under both, the class of § 18.3's lost stream. CI's macOS runner has failed
+  the case in three runs of four since `ef6372c`, and the Mac in none of 55.
+- **A device closed gives an output timestamp of 0 at 0** (`heard` returns nothing once `closed`), and the far side
+  lost closes it, so a far side lost after 26 to 28 quanta also fits every word of the three reds whose timestamp read
+  0 at 0:
+  - posts stopped;
+  - `currentTime` frozen at the last post's;
+  - the page still reading, finding nothing.
+
+  A far side whose processor throws is lost so, and so is one whose processor posts that it is.
+- **So the page now counts how its newest device was lost** (`kama_audio_webjs_page_count(4)`): 1 its processor threw,
+  and as the processor posts it, 2 its instance was not made, 3 its instance has no far side, 4 its far side was not
+  made, 5 its open found no room.
+  - The far-side cases' words name it with the program's context's state.
+  - The crafted cases hold each cause: the throwing instance 1, a new one whose factory throws 2, the flagless 3, the
+    hostless 4, and the 100,000-node far side 5. The rendering case holds 0, right after the throwing case.
+  - The processor's two ways for a factory to fail, a throw and a rejection, are one now: a promise whose executor
+    calls the factory, still synchronously.
+- **Starving the browser did not reach it.** The leg run at background priority beside 14 busy loops timed out at
+  400 s in its own build, twice, so it measured nothing.

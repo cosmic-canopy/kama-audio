@@ -55,8 +55,11 @@ addToLibrary({
 
   // What the page has had from the far sides, every device's alike, for the tests: 0 its posts, 1 the buffers the far
   // sides made for them, the rest being ones the page handed back (decision 72); and of the device begun last, 2 the
-  // longest the page went between two reads of its posts, in milliseconds, and 3 the most posts waiting at a read.
-  $kamaAudioPageCounts: [0, 0, 0, 0],
+  // longest the page went between two reads of its posts, in milliseconds, 3 the most posts waiting at a read, and 4
+  // how it was lost: 0 not, 1 its processor threw (the node's processorerror), and as the processor posts it, 2 its
+  // instance was not made, 3 its instance has no far side, 4 its far side was not made, 5 its open found no room. So a
+  // case that finds the far side's clock stopped says whether it was lost, and how (RESEARCH.md § 20.2).
+  $kamaAudioPageCounts: [0, 0, 0, 0, 0],
   kama_audio_webjs_page_count__deps: ['$kamaAudioPageCounts'],
   kama_audio_webjs_page_count: (which) => kamaAudioPageCounts[which] || 0,
 
@@ -78,6 +81,7 @@ addToLibrary({
     c['kamaAudioPage'] = page;
     kamaAudioPageCounts[2] = 0;
     kamaAudioPageCounts[3] = 0;
+    kamaAudioPageCounts[4] = 0;
     var url = UTF8ToString(module);
     (async () => {
       var answer = await fetch(url);
@@ -100,9 +104,15 @@ addToLibrary({
           page.farMade = d['made'];
         }
         if (d['first'] !== undefined) tell(3, d['first']);
-        if (d['lost']) tell(4, 0);
+        if (d['lost']) {
+          kamaAudioPageCounts[4] = d['lost'];
+          tell(4, 0);
+        }
       };
-      node['onprocessorerror'] = () => tell(4, 0);
+      node['onprocessorerror'] = () => {
+        kamaAudioPageCounts[4] = 1;
+        tell(4, 0);
+      };
       node['connect'](c['destination']);
       page.node = node;
       page.outbox.forEach((o) => node['port']['postMessage'](o[0], o[1]));
@@ -187,7 +197,7 @@ addToLibrary({
     "    this.o = null; this.first = false;",
     "    const channels = options.outputChannelCount[0], frames = options.processorOptions.frames;",
     "    this.port.onmessage = (e) => { if (this.m) this.take(e.data); else this.q.push(e.data); };",
-    "    const lost = () => { this.port.postMessage({lost: 1}); };",
+    "    const lost = (why) => { this.port.postMessage({lost: why}); };",
     "    const port = {",
     "      head: (n) => { const k = this.kept.get(n); return k ? new Uint8Array(k.b, 0, k.n) : null; },",
     "      samples: (n, at, floats) => {",
@@ -199,21 +209,19 @@ addToLibrary({
     "      ready: () => this.spare.length > 0,",
     "      out: (c, frames) => { this.o[c].set(frames); },",
     "    };",
-    "    let made;",
-    "    try { made = createEngine({kamaAudioFar: port}); } catch (e) { lost(); return; }",
-    "    Promise.resolve(made).then((m) => {",
+    "    new Promise((ok) => ok(createEngine({kamaAudioFar: port}))).then((m) => {",
     "      if (typeof m._kamaaudio_far_make != 'function') {",
     "        console.error('@kama/audio: the worklet instance has no far side; build it with --target AUDIO_WORKLET_INSTANCE, adopted from @kama/audio');",
-    "        lost();",
+    "        lost(3);",
     "        return;",
     "      }",
     "      this.m = m;",
     "      this.h = m._kamaaudio_far_make(channels, frames);",
-    "      if (!this.h) { lost(); return; }",
+    "      if (!this.h) { lost(4); return; }",
     "      const waiting = this.q;",
     "      this.q = [];",
     "      for (const d of waiting) this.take(d);",
-    "    }, lost);",
+    "    }, () => lost(2));",
     "  }",
     "  take(d) {",
     "    if (!this.h) return;",
@@ -223,7 +231,7 @@ addToLibrary({
     "    this.kept.set(seq, {b: d.m, n: d.n});",
     "    const r = this.m._kamaaudio_far_deliver(this.h, seq, d.n);",
     "    if (r != 2) this.kept.delete(seq);",
-    "    if (r == 1) this.port.postMessage({lost: 1});",
+    "    if (r == 1) this.port.postMessage({lost: 5});",
     "  }",
     "  post(bytes) {",
     "    const count = bytes.length;",

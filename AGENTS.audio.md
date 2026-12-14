@@ -1302,6 +1302,12 @@ This repository's documents, each to one purpose:
          13,580. Both are on kama 0.9.1136 and emcc 7.0.4. `tools/update-web-size.sh <page|isolated> "<why>"` alone
          writes an entry. Red first on the tool's absence and then on no record; 21 crafted cases and 2 crafted Closure
          files; 21 of 21 mutations caught. The gate green on real output, 2,404 lines `ok`, none skipped.
+       - **CI on the ratchet's commit** (`86c0a73`): green on Linux and macOS, the records holding there to the byte.
+         Red on Windows on 3 of the tool's crafted cases alone: each named the record by the gate's absolute path, which
+         msys hands node converted (`/d/a/...` as `D:/a/...`), so the words differed from the case's by the path, every
+         verdict right. The cases now run in their own folder on the record's bare name, as the WAV's do since
+         `45b2b9b`; a mutation naming the record by its absolute path turns all 3 red. The player's commit, `0a1fcdb`,
+         was green on Windows and Linux, its macOS job cancelled by the newer push.
        - **Every repository is even with its origin and clean,** nothing is left running, and every sibling is at
          kyoten's `.siblings`: `../kama-jolt` was fast-forwarded to `712a2c2` and `fps` to `1fe13bb`, the commits
          kyoten records. `../kama-gpu` and `../kama-graphics` stay at theirs, their origins ahead with the Linux box's
@@ -1323,6 +1329,11 @@ This repository's documents, each to one purpose:
          4. The gate's last word on itself, as `@kama/graphics`' has: a run that printed a FAIL line fails, whatever
             its status. Today a check that prints FAIL and forgets to set `failed` passes, so part 1's and part 2's
             mutations dropping `failed=1` were not counted.
+            Before it lands: on Windows's runner, which has no output, `loop play` prints its own FAIL line ("the
+            context was refused: an option is outside what Web Audio allows") before the gate skips the run, as the
+            real-output leg skipped its mode, and CI's annotation carries it. The default output opened there, and the
+            context refused what it reported, where the open should fail with no output: find what the device reports
+            on that runner, so the open says no output and the player prints no FAIL.
          5. When kama answers KAUD-21: the loop's WAV back at its root, its `FILES` group and the gate's two selects
             gone; `packsNone` and the processor's guard stay.
 

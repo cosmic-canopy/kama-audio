@@ -478,8 +478,9 @@ sizeCase() {
     local name="$1" want="$2" dir="$OUT/web-size/$((++sizeCases))" got
     rm -rf "$dir" && mkdir -p "$dir"
     [ "$3" = - ] || printf '%s' "$3" > "$dir/record.json"
-    got="$(node tools/web-size.mjs check "$dir/record.json" "$4" 7.0.4 "${@:5}" 2>&1; echo "exit $?")"
-    got="${got//$dir\//<dir>/}"
+    # Run in the case's own folder on the record's bare name, so the words name no absolute path, which msys would hand
+    # node converted on Windows (`/d/a/...` as `D:/a/...`), as the WAV's crafted cases do since 45b2b9b.
+    got="$(cd "$dir" && node "$ROOT/tools/web-size.mjs" check record.json "$4" 7.0.4 "${@:5}" 2>&1; echo "exit $?")"
     gateCase "web-size: $name" "$want" "$got"
 }
 if ! command -v node >/dev/null 2>&1; then
@@ -525,11 +526,11 @@ else
         $'FAIL the record\'s page build has no entry for emcc 7.0.4 (it has none): write one with tools/update-web-size.sh <route> "<why>"\nexit 1' \
         '{"builds":{"page":{"history":[]}}}' page loop.wasm=100 loop.js=50 loop-worklet.js=30
     sizeCase "a record without the build fails" \
-        $'FAIL the record at <dir>/record.json has no isolated build: write one with tools/update-web-size.sh <route> "<why>"\nexit 1' \
+        $'FAIL the record at record.json has no isolated build: write one with tools/update-web-size.sh <route> "<why>"\nexit 1' \
         "$one" isolated loop.wasm=90 loop.js=40
     sizeCase "no record fails" \
-        $'FAIL no record at <dir>/record.json: write one with tools/update-web-size.sh <route> "<why>"\nexit 1' - page loop.wasm=100
-    sizeCase "a record that is not JSON fails" $'FAIL the record at <dir>/record.json is not JSON\nexit 1' '{"builds": {' page loop.wasm=100
+        $'FAIL no record at record.json: write one with tools/update-web-size.sh <route> "<why>"\nexit 1' - page loop.wasm=100
+    sizeCase "a record that is not JSON fails" $'FAIL the record at record.json is not JSON\nexit 1' '{"builds": {' page loop.wasm=100
     sizeCase "a record whose entry gives no reason fails" \
         $'FAIL the page build\'s last entry for emcc 7.0.4, of 2026-12-13, gives no reason\nexit 1' \
         "{\"builds\":{\"page\":{\"history\":[$(entry "$pageParts" 180 '')]}}}" page loop.wasm=100 loop.js=50 loop-worklet.js=30

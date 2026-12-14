@@ -7,7 +7,6 @@
   "description": "A WAV loaded, decoded and looped exactly through a gain on @kama/audio, natively and in a browser, its render held to the file's own samples and to its golden",
   "entry": "src/main.kama",
   "reproducible-float": true,
-  "assets": "assets",
   "cincludes": ["csrc"],
   "jsLibraries": ["js/loop.js"],
   "emSettings": { "WASM_WORKERS": 1, "AUDIO_WORKLET": 1 },
@@ -16,6 +15,20 @@
     "PART": {
       "LOOP_HARNESS": { "assets": "goldens", "default": true },
       "LOOP_PLAYER": {}
+    },
+    "FILES": {
+      "LOOP_FILES": { "assets": "assets", "default": true },
+      "LOOP_NO_FILES": {}
+    },
+    "TARGET": {
+      "HOST": {},
+      "WASM": {},
+      "WEB_PAGE": {
+        "triple": "wasm32-emscripten-none",
+        "assets": "instance",
+        "emSettings": { "WASM_WORKERS": 0, "AUDIO_WORKLET": 0, "ALLOW_MEMORY_GROWTH": 1 }
+      },
+      "AUDIO_WORKLET_INSTANCE": { "from": "@kama/audio" }
     }
   },
   "modules": {

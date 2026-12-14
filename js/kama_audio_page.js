@@ -57,8 +57,9 @@ addToLibrary({
   // sides made for them, the rest being ones the page handed back (decision 72); and of the device begun last, 2 the
   // longest the page went between two reads of its posts, in milliseconds, 3 the most posts waiting at a read, and 4
   // how it was lost: 0 not, 1 its processor threw (the node's processorerror), and as the processor posts it, 2 its
-  // instance was not made, 3 its instance has no far side, 4 its far side was not made, 5 its open found no room. So a
-  // case that finds the far side's clock stopped says whether it was lost, and how (RESEARCH.md § 20.2).
+  // instance was not made, 3 its instance has no far side, 4 its far side was not made, 5 its open found no room, 6 its
+  // instance waited at its start (decision 95). So a case that finds the far side's clock stopped says whether it was
+  // lost, and how (RESEARCH.md § 20.2).
   $kamaAudioPageCounts: [0, 0, 0, 0, 0],
   kama_audio_webjs_page_count__deps: ['$kamaAudioPageCounts'],
   kama_audio_webjs_page_count: (which) => kamaAudioPageCounts[which] || 0,
@@ -178,6 +179,10 @@ addToLibrary({
   // Lines of a string, which Closure leaves whole: nothing in it is the page's.
   // - An instance built without the flag has no far side: the processor says so in the console and reports the open
   //   lost, so the device closes rather than waiting on a far side that cannot come.
+  // - An instance that waits at its start, adding a run dependency, waits on what a worklet cannot give it: an instance
+  //   packing the program's files does, emscripten's data loader waiting on a file a worklet cannot fetch, and in a
+  //   release build never starts (KAUD-21). The processor says so in the console and reports the open lost at once
+  //   (decision 95): an instance must start from its own bytes, as SINGLE_FILE builds it (decision 75).
   // - A message arrives as a flush, {m: a buffer, n: its head's bytes}, kept by its number while it is delivered, and
   //   after, until released, when the far side took it; or as the post buffers a read handed back, {back}.
   // - A post goes into a buffer of its pool, 32 made with the processor, never in a quantum, and is transferred as
@@ -209,7 +214,15 @@ addToLibrary({
     "      ready: () => this.spare.length > 0,",
     "      out: (c, frames) => { this.o[c].set(frames); },",
     "    };",
-    "    new Promise((ok) => ok(createEngine({kamaAudioFar: port}))).then((m) => {",
+    "    let stuck = false;",
+    "    const waits = (n) => {",
+    "      if (n < 1 || stuck) return;",
+    "      stuck = true;",
+    "      console.error('@kama/audio: the worklet instance waits at its start, as one packing the program files does, which a worklet cannot fetch; build it with none');",
+    "      lost(6);",
+    "    };",
+    "    new Promise((ok) => ok(createEngine({kamaAudioFar: port, monitorRunDependencies: waits}))).then((m) => {",
+    "      if (stuck) return;",
     "      if (typeof m._kamaaudio_far_make != 'function') {",
     "        console.error('@kama/audio: the worklet instance has no far side; build it with --target AUDIO_WORKLET_INSTANCE, adopted from @kama/audio');",
     "        lost(3);",

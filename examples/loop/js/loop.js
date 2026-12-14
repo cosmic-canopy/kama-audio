@@ -6,7 +6,23 @@
 //   the analyser mixes them, (L + R) / 2. 1 once tapped, 0 while there is no node to tap.
 // - `loop_window` copies the analyser's newest window into `samples`, `capacity` floats, writes its context's
 //   currentTime at `time`, and answers the frames copied, 0 when not tapped.
+// - `loop_url` makes a Blob URL of a packed file, once, and answers its length, -1 when nothing is packed there: the page
+//   route's worklet instance is loaded from it, as the package's tests load theirs (decision 75).
 addToLibrary({
+  $loopUrls: {},
+  loop_url__deps: ['$loopUrls', '$UTF8ToString', '$stringToUTF8', '$lengthBytesUTF8', '$FS'],
+  loop_url: (path, out, capacity) => {
+    var source = UTF8ToString(path);
+    var url = loopUrls[source];
+    if (!url) {
+      var bytes;
+      try { bytes = FS.readFile(source); } catch (e) { return -1; }
+      url = URL['createObjectURL'](new Blob([bytes], {'type': 'text/javascript'}));
+      loopUrls[source] = url;
+    }
+    if (capacity > 0) stringToUTF8(url, out, capacity);
+    return lengthBytesUTF8(url);
+  },
   $loopTap: [null],
   loop_tap__deps: ['$kamaAudioTable', '$loopTap'],
   loop_tap: () => {

@@ -2420,6 +2420,10 @@ route by message describes. `kama run` serves such a build unisolated, as a page
 - **A worklet build made other than for the package's target has no far side:** the processor says so in the browser's
   console, naming the target, and posts the open lost, so the device reads `Closed` rather than waiting on a far side
   that cannot come.
+- **An instance that waits at its start is lost at once** (decision 95): the processor hands the factory
+  `monitorRunDependencies`, and an instance that adds a run dependency waits on what a worklet cannot give it, as one
+  packing the program's files does (KAUD-21). The processor says so in the console and posts the open lost as 6, and
+  makes no far side if the factory settles after.
 - **The seam's page route** (`kama_audio_web_start_page`, `_page_post`, `_page_receive`): the device's block is the
   control block alone, and the start's events, on the page's thread, end the start, fail it, place the first frame, or
   report the far side lost. The first gesture's unlock is the shared route's. `kama_audio_web_supported()` answers the
@@ -2455,12 +2459,19 @@ target, `AUDIO_WORKLET_INSTANCE`, which the program adopts by name:
   the page finds it; kama writes a header and caches beside it.
 - **`ALLOW_MEMORY_GROWTH`** lets the instance land a buffer larger than its first memory; `MAXIMUM_MEMORY` bounds it, and
   a buffer past it is refused at its landing (decision 76).
+- **The instance carries none of the program's files** (decision 95): a worklet has no `fetch`, and kama packs a build's
+  files into its worklet build too (KAUD-21), with emscripten's data loader, which an instance waits on at its start,
+  in release forever. So, until kama leaves them out, a program names its files where its instance's build does not
+  choose them: by target, as the tests do (`HOST` and `WASM` ship the goldens, `WEB_PAGE` the instance), or by a group
+  the instance's build turns off, as `examples/loop` does. A dependency's `preloadFiles` cannot be kept out that way.
+  The gate fails each instance it builds that carries the loader (`packsNone`: its run dependency `datafile_`, or a
+  `.data` file beside it).
 
 ### Tested
 
-`tests/src/webpage_tests.kama`, the `web page` cases, 15 of them, in the gate's browser leg (decision 75):
+`tests/src/webpage_tests.kama`, the `web page` cases, 16 of them, in the gate's browser leg (decision 75):
 `kama run tests/kama.json --target WEB_PAGE --headless -- web-page <kind>`, in each browser `tools/browsers.mjs` names,
-debug and release, its instance built first for the mode and packed from `tests/instance/`, the run held to the 15
+debug and release, its instance built first for the mode and packed from `tests/instance/`, the run held to the 16
 names the file has. The tests' own JS (`tests/js/page.js`) makes the Blob URLs and reads the far side's output through
 an `AnalyserNode` on its node, its window the largest, 32,768 frames (0.68 s), read for its newest frame or scanned for
 values any frame of it holds. It also reads the browser's own clock for the newest node: its context's state, its
@@ -2499,6 +2510,8 @@ lost, and that clock, so a red says whose clock stopped, the browser's render or
 - a buffer of 80 MB, where the instance may grow to 64 MB, is refused and counted, and a source made after it plays;
 - a far side of 100,000 nodes, about 100 MB of blocks there, loses the device, and its context reads `Closed`, counted
   lost as its open finding no room;
+- an instance that waits at its start, its factory adding a run dependency and never settling, as one packing files a
+  worklet cannot fetch does in release, leaves the device `Closed`, counted lost as waiting (6; decision 95);
 - a close stops the far side, and the page lets its context and node go, a failure naming the page's audio objects
   when the case began and after. The page lets a case's context and node go once its close resolves, which on Firefox's
   mock on CI's macOS runner came after this case began, so the case first waits, within its deadline, until the page
@@ -2561,8 +2574,13 @@ gain, what cosmic-forge's page needs (its CF-24) without the page. It is a progr
     that runs the context's callback, then copies each frame into storage drawn before the open, its count published by
     a release store;
   - the first 120,037 frames the device was handed, from the context's first, are held to the offline render's.
-- **`loop live`, on the web,** on the isolated route (decisions 89 and 92; AUD-29's *Done*, step 4):
-  - one build whose memory is shared: `WASM_WORKERS` and `AUDIO_WORKLET` in the example's own `emSettings`;
+- **`loop live`, on the web,** on both routes (decisions 89 and 92; AUD-29's *Done*, steps 4 and 5):
+  - the isolated route is one build whose memory is shared: `WASM_WORKERS` and `AUDIO_WORKLET` in the example's own
+    `emSettings`;
+  - the page route is the `WEB_PAGE` build, without shared memory, its worklet's instance built first for the mode,
+    the player's with none of the loop's files (`--select PART=LOOP_PLAYER --select FILES=LOOP_NO_FILES`, decision
+    95), and packed from `examples/loop/instance/` (git-ignored); the page reads it from its files and opens the device
+    on a Blob URL of it (`js/loop.js`'s `loop_url`), as the tests do. Each run prints its route;
   - a real-time context at 48 kHz plays the loop on the package's web device, on each browser's fake output
     (`tools/browsers.mjs fake`, the switch forced on), which renders on the browser's own timer and makes no sound;
   - its output is read through an `AnalyserNode` on the worklet's node (`js/loop.js`, the example's own page JS), its
@@ -2576,8 +2594,12 @@ gain, what cosmic-forge's page needs (its CF-24) without the page. It is a progr
     first seam among them, and the start read once, at one frame;
   - what the analyser's mono mix and the browser's clock cannot hold is held natively and offline: the start's frame
     in the context, and each channel apart;
-  - in the pinned Firefox and Chrome for Testing, debug and release, after the browser leg (`kama run --headless
-    --target WASM -- live`), held as the native run is.
+  - a context that closes before the run ends fails it at once, its device lost, as one whose instance waits at its
+    start is;
+  - in the pinned Firefox and Chrome for Testing, debug and release, on each route, after the browser leg (`kama run
+    --headless --target WASM -- live`, and `--target WEB_PAGE`), held as the native run is, and to its route.
+- **Its files are named by group,** none at its root (decision 95): `FILES`'s `LOOP_FILES`, the default, ships
+  `assets/`, and `LOOP_NO_FILES` ships none, for the worklet's instance; `PART`'s harness adds its golden.
 - **The player's build, `--select PART=LOOP_PLAYER`,** carries no harness:
   - it refuses `offline` and `live` by name;
   - it ships the WAV alone, the golden left out with the harness's own `assets` (a `select` value's `assets`, kama's
@@ -3463,3 +3485,21 @@ wait, in Chrome for Testing on real output and in Firefox on its mock, debug and
 byte for byte. **2 of 2 caught, none by a hang:** the wait removed, red under the 150 ms probe; and the fault for
 objects still held at the deadline removed, which under a probe holding them 10 s let the case pass, where the case
 fails naming the 4000 held.
+
+### The page route's loop, and a worklet's instance with no files (decision 95, 2026-12-13)
+
+Red first, each: the gate's `packsNone` on the loop's instance as the manifest stood, debug and release ("packs files a
+worklet cannot fetch"); the waiting instance's case before the processor's guard ("after 8000 ms it read Running"); and
+the loop's release run on the page route, silent for its 20 s. Green: the page cases, 16, in Chrome for Testing and
+Firefox, debug and release; the loop on the page route in both browsers, release, 19 and 23 windows; and the loop's run
+on an instance packed with its files, which now fails in 6 s, its context closed, where it was silent for 20 s.
+**8 of 8 caught, none by a hang,** each file restored byte for byte after it (`.scratch/loop5/mutate95.py`,
+`.scratch/loop5/packs.sh`):
+- **The processor, 3, each by the waiting instance's case:** a wait of one not counted, lost as 4 rather than 6, and
+  the factory never handed `monitorRunDependencies`.
+- **The gate and the manifests, 5, each by `packsNone` on the gate's own build:** the check never failing, on an
+  instance packing files; the loop's instance built without `FILES=LOOP_NO_FILES`, and without `PART=LOOP_PLAYER`; the
+  loop's WAV back at its manifest's root; the tests' goldens at theirs.
+- **Not held by a case:** the processor's console line, and its making no far side when the factory settles after a
+  wait, which no instance that waits on a file reaches. The loop's failing at once when its context closes is its
+  words, measured once: 6 s and "its device lost", against 20 s and "the context closed".

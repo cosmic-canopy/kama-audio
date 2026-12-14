@@ -31,7 +31,8 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
 edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53), its rate (54), how its snapshot crosses (55), how it holds its device (56), how its state is learned (57), its output timestamp's form (58), how a device's timestamp and underruns are learned (59), where a native device learns them (60), the gate's real output (61), AUD-30's two parts (62), what the web's page publishes (63), the gate's browser leg (64), how an unstamped callback is placed (65), a web close and the worklet's stack (66), `latencyHint`'s place (67), the worklet's stack's size (68), its stack in a pthreads build (69), which devices the unlock resumes (70), the page route's link (71), way back (72), buffers (73), instance (74), gate leg (75) and a copy refused (76), the output timestamp held to the render (77), AUD-40's Linux half now (78), the virtual outputs' rate bound (79), a close after the start (80), posts only with a buffer in hand (81), the null device's live case holding its wiring exactly (82), each codec a flag a program turns on (83), WAV read in kama (84), a decode polled as a request (85), a decoded buffer keeping its file's rate (86), the
 real-output leg's latency held at its longest reading (87), `examples/loop`'s WAV (88), live legs (89) and shared
 budget (90), CI's browser leg on fake outputs (91), the loop's web legs on them (92), the stalls' ceiling left out on
-a virtual output (93) and the page route's two real-time checks left out on Firefox's mock (94),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
+a virtual output (93), the page route's two real-time checks left out on Firefox's mock (94) and a worklet's instance
+carrying none of the program's files (95),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
 This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
@@ -1262,16 +1263,23 @@ This repository's documents, each to one purpose:
          within its deadline, until the page holds none of an earlier case's. Red first with a probe holding a lost
          context's release 150 ms; green in Chrome for Testing and on Firefox's mock, debug and release; 2 of 2
          mutations caught (SPEC.md § Proved by mutation).
+       - **`examples/loop`'s step 5, the page route, and decision 95:** `loop live` on the `WEB_PAGE` build, its
+         worklet's instance packed from `examples/loop/instance/` and opened on a Blob URL, played exactly in debug
+         and was silent in release. kama packs a build's files into its worklet build too, and a worklet cannot fetch
+         them: the release instance waits on emscripten's data loader forever, and the debug one starts without them
+         (RESEARCH.md § 21). The owner took "Gap + guards (Rec.)": KAUD-21 filed; the loop's WAV named in a `FILES`
+         group, its instance the player's with none; the gate failing an instance that carries the loader; the
+         processor reporting an instance that waits at its start as lost (6), a new page case on a fake one; and
+         `loop live` failing as soon as its context closes. 8 of 8 mutations caught. The gate green on real output,
+         2,333 lines `ok`, none skipped.
        - **Every repository is even with its origin and clean,** nothing is left running, and every sibling is at
          kyoten's `.siblings`.
        - **Next:**
-         1. CI on the close case's commit, and fix it first if red.
-         2. `examples/loop`'s step 5, the page route: a build without shared memory, a `WEB_PAGE` target packing the
-            worklet's instance, as the tests' page route does (decision 75), and `loop live` on it in both browsers,
-            on the fake outputs.
-         3. Step 6: the measurement and AUD-29's *Done* (decision 90), after the owner's answer to which build is the
-            loop's: the isolated route's, which `examples/loop/kama.json`'s top-level `emSettings` now make every web
-            build of the example, or the page route's.
+         1. CI on step 5's commit, and fix it first if red.
+         2. Step 6: the measurement and AUD-29's *Done* (decision 90), after the owner's answer to which build is the
+            loop's: the isolated route's (`--target WASM`) or the page route's (`--target WEB_PAGE`), both now played.
+         3. When kama answers KAUD-21: the loop's WAV back at its root, its `FILES` group and the gate's two selects
+            gone; `packsNone` and the processor's guard stay.
 
        **Readied at the owner's word at the end of the session of 2026-12-13** ("Are we ready for next session?"):
        - **CI:** the move, `0c2ac12`, is green on every runner. `00f7a90` is green on Linux and macOS and red on Windows
@@ -4259,6 +4267,39 @@ Those questions stay in kyoten's `audio.md`.
     - **Why:** decision 91's rule, a check a fake output cannot answer is left out by name, holds here: the mock's
       clock is not real time, and these two checks take a second of the page's as a second of audio. It is the
       production answer for these two checks, as decision 91's is for the latency.
+95. **Decided on 2026-12-13: a worklet's instance carries none of the program's files; kama is asked to leave them out
+    (KAUD-21), and until then the program names its files by group, the gate refuses an instance that carries them,
+    and the processor reports an instance that waits at its start** (AUD-29's step 5; decisions 74 and 75;
+    RESEARCH.md § 21). `examples/loop` on the page route played in debug and was silent in release, its context
+    running and its far side never made. kama packs a build's files (the root's `assets`, a chosen value's, every
+    dependency's `preloadFiles`) into its worklet build too, with emscripten's data loader, which fetches
+    `<name>.data` before the module may start. A worklet has no `fetch`:
+    - in release the loader's run dependency is never removed, so the instance's factory never settles, without a word;
+    - in debug, emcc's assertions-only pre-js, which kama copies, empties `Module.preRun` in a worklet, the loader's
+      task with it, so the instance starts with none of the files.
+
+    The program cannot keep them out: an adopting entry refuses `assets`, and a dependency's `preloadFiles` join every
+    build (kyoten's engine packs its content so).
+    - **The owner** took "Gap + guards (Rec.)" over two others:
+      - the gap filed and the page route's loop parked until kama's fix, a release instance still hanging silently
+        meanwhile;
+      - the processor handing the factory an empty preloaded package (`getPreloadedPackage`), working today for every
+        program, kyoten's engine included, but leaning on the shape of emscripten's loader, and leaving each packed
+        file present and empty where it should be absent: a stopgap.
+    - **The rule:**
+      - KAUD-21 asks kama to leave every packed file out of a worklet build, or to let a target say its builds ship
+        none; kama chooses;
+      - until then `examples/loop` names its WAV in a `FILES` group (`LOOP_FILES`, the default, and `LOOP_NO_FILES`),
+        none at its root, and the gate builds its instance as the player with none (`--select PART=LOOP_PLAYER --select
+        FILES=LOOP_NO_FILES`); the tests already name theirs by target;
+      - the gate fails any worklet instance it builds that carries emscripten's data loader (`packsNone`);
+      - the processor passes the factory `monitorRunDependencies`: an instance that adds a run dependency waits on what
+        a worklet cannot give it, and the open is lost as 6 at once, said in the console, so a program that hits this
+        hears it rather than silence. An instance must start from its own bytes, as SINGLE_FILE builds it (decision 75);
+      - `loop live` fails as soon as its context closes, its device lost, rather than at its patience.
+    - **Why:** the root cause is kama's, and a program cannot work around a dependency's files, so the fix is asked of
+      kama; the guards keep the package's own builds right and make the failure loud for every program meanwhile.
+      Nothing changes in kyoten now: its page-route binding comes after kama's fix.
 
 ## Where the truth is
 

@@ -7,3 +7,6 @@ int32_t loop_tap(void);
 /* The analyser's newest window, its last `capacity` frames copied to `samples`, and its context's currentTime written at
    `time`. The frames copied, 0 when not tapped. */
 int32_t loop_window(float *samples, int32_t capacity, double *time);
+/* A Blob URL of the packed file at `path`, made once: written to `out` when `capacity` holds it, and its length in bytes
+   answered, -1 when no file is packed there. The page route's worklet instance is loaded from it. */
+int32_t loop_url(const char *path, uint8_t *out, int32_t capacity);

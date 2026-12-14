@@ -437,6 +437,18 @@ for (const e of WebAssembly.Module.exports(m)) if (/^kamaaudio_far_/.test(e.name
         echo "ok   ($mode) carries none of the far side's entry points"
     fi
 }
+# A worklet's instance packs none of the program's files (decision 95, KAUD-21): a worklet has no fetch, and an instance
+# carrying emscripten's data loader waits for its file at its start, which in a release build never comes, so its far
+# side is never made, without a word. The loader's mark is its run dependency, `datafile_<name>.data`, a string Closure
+# keeps, and the file it would fetch, written beside the instance.
+packsNone() {   # <instance> <what>
+    if grep -aq 'datafile_' "$1" || [ -e "${1%.js}.data" ]; then
+        echo "FAIL $2 packs files a worklet cannot fetch (emscripten's data loader, datafile_), so its release build never starts (decision 95, KAUD-21)"
+        failed=1
+        return 1
+    fi
+    echo "ok   $2 packs none of the program's files"
+}
 
 for mode in debug release; do
     step "tests, wasm, $mode, under node"
@@ -668,6 +680,7 @@ for mode in debug release; do
         continue
     fi
     exported "$instance" "$mode, the worklet's instance"
+    packsNone "$instance" "($mode) the worklet's instance" || true
     if grep -aq '_kama_app_wake' "$instance"; then
         echo "FAIL ($mode) the worklet's instance carries std::app, which names \`document\` as it loads"
         failed=1
@@ -1091,40 +1104,70 @@ for mode in debug release; do
     done <<< "$browsers"
 done
 
-# examples/loop's `loop live` on the web (decisions 89 and 92), on the isolated route: in each browser the leg names, debug
-# and release, always on the browser's fake output (tools/browsers.mjs fake, the switch forced on), whatever this run's
+# examples/loop's `loop live` on the web (decisions 89 and 92), on both routes: in each browser the leg names, debug and
+# release, always on the browser's fake output (tools/browsers.mjs fake, the switch forced on), whatever this run's
 # KAMA_AUDIO_BROWSER_OUTPUT_FAKE. The loop's output is read through an analyser on the worklet's node, each window found
 # at its one place in the offline render and held to it frame for frame, from before START to the render's last frame,
-# each read less than a window after the one before. The run is held as the native one is (loopHeld).
-for mode in debug release; do
-    [ -n "$browsers" ] || break
-    step "examples/loop, live on the web, $mode, in each browser (kama run --headless --target WASM -- live, on its fake output)"
-    flag=""
-    [ "$mode" = release ] && flag="--release"
-    while IFS= read -r browser; do
-        kind="$(node tools/browsers.mjs kind "$browser" | tr -d '\r')"
-        flags=()
-        while IFS= read -r f; do [ -n "$f" ] && flags+=("$f"); done < <(node tools/browsers.mjs flags "$browser" | tr -d '\r')
-        fake=()
-        while IFS= read -r f; do [ -n "$f" ] && fake+=("$f"); done < <(KAMA_AUDIO_BROWSER_OUTPUT_FAKE=1 node tools/browsers.mjs fake "$browser" | tr -d '\r')
-        if [ "${#fake[@]}" = 0 ]; then
-            echo "FAIL examples/loop, live on the web in $kind, $mode: tools/browsers.mjs names no fake output for it"
-            failed=1
-            continue
+# each read less than a window after the one before. The run is held as the native one is (loopHeld), and to the route
+# it names. The isolated route is the WASM build, one build whose memory is shared; the page route is the WEB_PAGE
+# build, its worklet's instance built first for the mode (the package's AUDIO_WORKLET_INSTANCE, which the example
+# adopts, carrying none of std::app and none of the loop's files, decision 95) and packed from examples/loop/instance/,
+# as the tests' page route is (decision 75).
+for route in isolated page; do
+    for mode in debug release; do
+        [ -n "$browsers" ] || break 2
+        target=WASM
+        [ "$route" = page ] && target=WEB_PAGE
+        step "examples/loop, live on the web, the $route route, $mode, in each browser (kama run --headless --target $target -- live, on its fake output)"
+        flag=""
+        [ "$mode" = release ] && flag="--release"
+        if [ "$route" = page ]; then
+            instance="$OUT/loop-instance-$mode/loop-worklet.js"
+            rm -f "$instance" examples/loop/instance/loop-worklet.js
+            # The instance is the player's, with none of the loop's files (FILES=LOOP_NO_FILES), which a worklet cannot
+            # fetch: kama packs a build's files into its worklet build too (KAUD-21), so the example names them by group.
+            if ! "$KAMA" build examples/loop/kama.json $flag --select PART=LOOP_PLAYER --select FILES=LOOP_NO_FILES \
+                    --target AUDIO_WORKLET_INSTANCE -o "$instance" > "$OUT/build-loop-instance-$mode.log" 2>&1; then
+                tail -n 20 "$OUT/build-loop-instance-$mode.log"
+                echo "FAIL examples/loop, the page route's worklet instance, $mode: it did not build"
+                failed=1
+                continue
+            fi
+            if grep -aq '_kama_app_wake' "$instance"; then
+                echo "FAIL examples/loop, the page route's worklet instance, $mode: it carries std::app, which names \`document\` as it loads"
+                failed=1
+                continue
+            fi
+            echo "ok   examples/loop, the page route's worklet instance, $mode: none of std::app, $(wc -c < "$instance" | tr -d ' ') bytes"
+            packsNone "$instance" "examples/loop, the page route's worklet instance, $mode," || continue
+            cp "$instance" examples/loop/instance/loop-worklet.js
         fi
-        log="$OUT/run-loop-web-$kind-$mode.log"
-        echo "-- kama run, $browser, $mode${flags[*]:+ ${flags[*]}} ${fake[*]} -- live"
-        set +e
-        KAMA_BROWSER="$browser" bounded "$KAMA" run examples/loop/kama.json $flag --target WASM --headless \
-            ${flags[@]+"${flags[@]}"} "${fake[@]}" -- live 2>&1 | live | tee "$log"
-        status=${PIPESTATUS[0]}
-        set -e
-        if [ "$status" != 0 ]; then
-            echo "FAIL examples/loop, live on the web in $kind, $mode: the run's status was $status"
-            failed=1
-        fi
-        loopHeld "$log" "live on the web in $kind, $mode" "$mode" '^ok   loop, live, web: ' '^loop: live, 0 failed$'
-    done <<< "$browsers"
+        while IFS= read -r browser; do
+            kind="$(node tools/browsers.mjs kind "$browser" | tr -d '\r')"
+            flags=()
+            while IFS= read -r f; do [ -n "$f" ] && flags+=("$f"); done < <(node tools/browsers.mjs flags "$browser" | tr -d '\r')
+            fake=()
+            while IFS= read -r f; do [ -n "$f" ] && fake+=("$f"); done < <(KAMA_AUDIO_BROWSER_OUTPUT_FAKE=1 node tools/browsers.mjs fake "$browser" | tr -d '\r')
+            if [ "${#fake[@]}" = 0 ]; then
+                echo "FAIL examples/loop, live on the web in $kind, $mode: tools/browsers.mjs names no fake output for it"
+                failed=1
+                continue
+            fi
+            log="$OUT/run-loop-web-$route-$kind-$mode.log"
+            echo "-- kama run, $browser, $mode, the $route route${flags[*]:+ ${flags[*]}} ${fake[*]} -- live"
+            set +e
+            KAMA_BROWSER="$browser" bounded "$KAMA" run examples/loop/kama.json $flag --target "$target" --headless \
+                ${flags[@]+"${flags[@]}"} "${fake[@]}" -- live 2>&1 | live | tee "$log"
+            status=${PIPESTATUS[0]}
+            set -e
+            if [ "$status" != 0 ]; then
+                echo "FAIL examples/loop, live on the web, the $route route, in $kind, $mode: the run's status was $status"
+                failed=1
+            fi
+            loopHeld "$log" "live on the web, the $route route, in $kind, $mode" "$mode" "^loop: live, web, on the $route route\$" \
+                '^ok   loop, live, web: ' '^loop: live, 0 failed$'
+        done <<< "$browsers"
+    done
 done
 
 echo

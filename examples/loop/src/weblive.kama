@@ -1,6 +1,12 @@
 // `loop live` on the web (AGENTS.audio.md decisions 89 and 92): the loop played by a real-time context on the package's
-// web device, on the isolated route (one build whose memory is shared: AUDIO_WORKLET and WASM_WORKERS in the example's
-// manifest), on each browser's fake output, which renders on the browser's own timer and makes no sound.
+// web device, on each browser's fake output, which renders on the browser's own timer and makes no sound, on either
+// route, as the build is (decisions 7 and 75):
+// - the isolated route, `--target WASM`: one build whose memory is shared (AUDIO_WORKLET and WASM_WORKERS in the
+//   example's manifest);
+// - the page route, `--target WEB_PAGE`: a build without shared memory, the device given the URL of its worklet's
+//   instance, the program built again for the package's AUDIO_WORKLET_INSTANCE, packed as an asset and loaded from a
+//   Blob URL (js/loop.js), as the package's tests load theirs.
+// The run names its route, which the gate holds.
 // - Its output is read through an AnalyserNode on the worklet's node (js/loop.js), its window the newest 32,768 frames,
 //   both channels mixed as (L + R) / 2: exact for the file's 16-bit samples halved, as the offline render's mix is.
 // - Each window read is found at its one place in the offline render, which noise makes unique: its newest frames' phase
@@ -9,13 +15,14 @@
 // - The run reads from before the start until a window passes the offline render's last frame, each read less than a
 //   window after the one before, so every frame of the render's from START on is read, its seam within one loop.
 
-file @compileFor(!LOOP_PLAYER, ARCH_WASM32);
+file @compileFor(!LOOP_PLAYER, ARCH_WASM32, !AUDIO_WORKLET_INSTANCE);
 
 import {
     core::println, std::app::App, std::app::Lifecycle, std::app::Pace, std::app::run, std::app::quit,
     std::collections::DynamicArray, std::collections::FixedArray, std::memory::Owned, std::time::monotonicNow,
+    std::encoding::utf8::decodeLossy,
     audio::AudioContext, audio::AudioContextOptions, audio::AudioError, audio::AudioBuffer, audio::AudioDevice,
-    audio::AudioMemory, audio::boxDevice, audio::WebAudioDevice, audio::WebAudioDeviceOptions, audio::DeviceError,
+    audio::AudioMemory, audio::AudioContextState, audio::boxDevice, audio::WebAudioDevice, audio::WebAudioDeviceOptions, audio::DeviceError,
     FRAMES, CHANNELS, START, RENDER_FRAMES, GAIN, Loop, fileBytes, decoded, fileSamples,
 };
 
@@ -24,6 +31,7 @@ export { live };
 extern "loop.h";
 extern fn int32 loop_tap();
 extern fn int32 loop_window(UnsafePtr<float32> samples, int32 capacity, UnsafePtr<float64> time);
+extern fn int32 loop_url(UnsafeConstPtr<cchar> path, UnsafePtr<uint8> out, int32 capacity);
 
 comptime int32 WINDOW = 32768;          // the analyser's largest window, 0.68 s at 48 kHz
 comptime int64 PATIENCE_NS = 20000000000;   // the most the run waits for the render's last frame, 8 times its length
@@ -51,6 +59,8 @@ type resource LiveWeb implements App {
     int64 startBrowser = -1;        // the browser's frame of START, from the window it was read in; -1 before
     int64 lastEnd = 0;              // the newest window's newest frame counted from START, once START was read
     int32 reads = 0;                // the windows read holding sound
+    int32 silences = 0;             // the windows read holding only silence
+    float64 lastTime = 0.0;         // the browser's currentTime at the newest window read
     string fault = "";
 
     public ctor make(FixedArray<float32> mix) {
@@ -157,8 +167,14 @@ type resource LiveWeb implements App {
             case Some(value: b): give b;
             case None: { this.fault = give why; return; }
         };
+        string module = instanceModule();
+        if (onPage() && module.isEmpty()) {
+            string path = instancePath();
+            this.fault = "the page route's worklet instance, ${path}, is not packed";
+            return;
+        }
         WebAudioDeviceOptions o = WebAudioDeviceOptions.make();
-        Result<WebAudioDevice, DeviceError> madeDevice = WebAudioDevice.make(options: o, module: "");
+        Result<WebAudioDevice, DeviceError> madeDevice = WebAudioDevice.make(options: o, module: module);
         WebAudioDevice d = match (give madeDevice) {
             case Ok(value: x): give x;
             case Err(error: e): { this.fault = "the web device was refused: " + e.message(); return; }
@@ -204,12 +220,34 @@ type resource LiveWeb implements App {
             if (!this.fault.isEmpty()) { this.end(code: 1); return false; }
             return true;
         }
-        match (this.context) { case Some(value: c): { c.update(); } case None: { } };
+        // A context that closes before the run ends had its device lost, as one whose worklet instance waits at its start
+        // is (decision 95): said at once, rather than at the run's patience.
+        bool closed = false;
+        match (this.context) { case Some(value: c): { c.update(); closed = c.state() == AudioContextState::Closed; } case None: { } };
+        if (closed) {
+            int32 heard = this.reads;
+            int32 quiet = this.silences;
+            this.fault = "the context closed before the render's last frame was read, its device lost: ${heard} windows read with sound and ${quiet} silent";
+            this.end(code: 1);
+            return false;
+        }
         int64 now = nowNs();
         if (now - this.began > PATIENCE_NS) {
             if (this.fault.isEmpty()) {
                 int64 last = this.lastEnd;
-                this.fault = "the window read last reached the render's frame ${last} after START in ${PATIENCE_NS} ns, where ${RENDER_FRAMES} were awaited";
+                string tapped = this.stage >= 2 ? "tapped" : "never tapped, no worklet node to put the analyser on";
+                int32 sounding = this.reads;
+                int32 silent = this.silences;
+                float64 clock = this.lastTime;
+                string state = "none";
+                match (this.context) {
+                    case Some(value: c): {
+                        AudioContextState st = c.state();
+                        state = st == AudioContextState::Running ? "running" : st == AudioContextState::Suspended ? "suspended" : "closed";
+                    }
+                    case None: { }
+                };
+                this.fault = "the window read last reached the render's frame ${last} after START in ${PATIENCE_NS} ns, where ${RENDER_FRAMES} were awaited: the analyser ${tapped}, ${sounding} windows read with sound and ${silent} silent, the browser's clock at ${clock} s at the newest, the context ${state}";
             }
             this.end(code: 1);
             return false;
@@ -223,10 +261,14 @@ type resource LiveWeb implements App {
         float64 time = 0;
         int32 got = loop_window(samples: addr(of: this.seen[0]), capacity: WINDOW, time: addr(of: time));
         if (got != WINDOW) { this.fault = "the analyser gave ${got} frames, where ${WINDOW} were asked"; this.end(code: 1); return false; }
+        this.lastTime = time;
         int64 browserEnd = cast<int64>(time * 48000.0 + 0.5) - 1;
         Place at = this.placed(browserEnd: browserEnd);
         if (!at.ok) { this.end(code: 1); return false; }
-        if (at.silent) { return true; }
+        if (at.silent) {
+            this.silences = this.silences + 1;
+            return true;
+        }
         this.reads = this.reads + 1;
         if (this.reads > 1 && at.endFrom < this.lastEnd) {
             int64 back = this.lastEnd - at.endFrom;
@@ -252,7 +294,41 @@ fn int64 nowNs() { return cast<int64>(monotonicNow().rawNanos); }
 
 // `loop live` on the web: the loop played on the package's web device and read through an analyser, held to the offline
 // render. The app ends the program with its status.
+// The page route's worklet instance, packed from instance/ by the page's build (WEB_PAGE's assets).
+fn string instancePath() { return "/assets/loop-worklet.js"; }
+
+// Whether this is the page route's build.
+@compileFor(WEB_PAGE)
+fn bool onPage() { return true; }
+@compileFor(!WEB_PAGE)
+fn bool onPage() { return false; }
+
+// The module the device is given: on the page route, a Blob URL of the packed instance, or "" when it is not packed; on
+// the isolated route "", which needs none.
+@compileFor(WEB_PAGE)
+unsafe fn string instanceModule() {
+    string path = instancePath();
+    int32 n = loop_url(path: path.cstr(), out: null, capacity: 0);
+    if (n <= 0) { return ""; }
+    DynamicArray<uint8> bytes = DynamicArray::<uint8>.withCapacity(capacity: cast<isize>(n) + 1);
+    int32 i = 0;
+    while (i <= n) {
+        bytes.add(item: 0);
+        i = i + 1;
+    }
+    int32 wrote = loop_url(path: path.cstr(), out: bytes.dataPtrMut(), capacity: n + 1);
+    if (wrote != n) { return ""; }
+    Optional<uint8> nul = bytes.pop();
+    string url = "";
+    borrow bytes.view() as v { url = decodeLossy(bytes: v); }
+    return url;
+}
+@compileFor(!WEB_PAGE)
+unsafe fn string instanceModule() { return ""; }
+
 unsafe fn uint8 live() {
+    string route = onPage() ? "page" : "isolated";
+    println(s: "loop: live, web, on the ${route} route");
     string why = "";
     Optional<DynamicArray<uint8>> read = fileBytes(why: why);
     DynamicArray<uint8> bytes = match (give read) {

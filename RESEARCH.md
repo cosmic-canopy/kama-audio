@@ -2667,3 +2667,33 @@ posts in a second of the far side. The far side posts each quantum it holds a bu
 quanta in each 10 ms block. At the Mac's background priority that count failed too, in both browsers.
 
 Decision 94 leaves those two checks out on Firefox's mock, and the close case's words now name its counts.
+
+## 21. A worklet's instance that packs the program's files (measured on 2026-12-13; AUD-29)
+
+`examples/loop` on the page route (AUD-29's step 5) played exactly in debug, in both browsers, and in release was
+silent: the analyser tapped, 163 windows read and all silent, the browser's clock past 19 s, the context running. A
+debug instance under a release page played, and a release instance under a debug page did not, so the instance was
+at fault.
+
+- **What it carried:** the loop's instance is the program built again with `--target AUDIO_WORKLET_INSTANCE`, and kama
+  packed the program's files into it as into any web build: the root's `assets` (`loop.wav`) and the harness's
+  `goldens`, with emscripten's file packager. Its loader is a pre-js that adds a run dependency,
+  `datafile_loop-worklet.data`, fetches the file, and removes the dependency once the files are written. The module
+  starts (`run()`) only once no dependency is left.
+- **A worklet has no `fetch`:** the loader's fetch throws, its promise rejects, and the dependency stays. Under node
+  with `fetch` removed, as an `AudioWorkletGlobalScope` stands, and `monitorRunDependencies` counting, the release
+  instance added one dependency and its factory was still pending after 3 s; the same build with no files added none
+  and resolved (`.scratch/kaud21/`, `probe.mjs`).
+- **Why debug started:** a debug build carries emcc's assertions-only check that the packed files' `preRun` tasks
+  survive a later pre-js, and its first line empties `Module.preRun` in a pthread, a Wasm Worker or an audio worklet
+  (emscripten's `tools/js_manipulation.py`, which kama copies into `preload-pre.js` where ASSERTIONS is on). The
+  loader's task goes with it, so a debug instance starts with none of the files, and a release one, without the check,
+  waits forever. Emscripten's own audio worklets share the page's memory and its files, so it drops their loader
+  there; a page-route instance shares nothing.
+- **A dependency's files too:** a program with no files of its own, depending on a library that packs some through
+  `preloadFiles`, carried the same loader and its release instance waited the same way. kyoten's engine packs its
+  content so. An adopting entry refuses `assets` beside `from`, so a program cannot even name none for the target.
+- **Built with none it plays:** the loop's release instance built with no files, 108,048 bytes against 270,908, played
+  exactly under a release page, 20 windows in Chrome for Testing.
+
+KAUD-21 asks kama for the fix, and decision 95 keeps the package's builds right meanwhile.

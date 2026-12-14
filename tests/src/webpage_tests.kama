@@ -118,6 +118,14 @@ unsafe fn string factoryFailsUrl() {
     return urlOf(kind: 1, text: text);
 }
 
+// A module that loads as an instance does and waits at its start: its factory adds a run dependency, as emscripten's
+// data loader does in an instance packed with the program's files, which a worklet cannot fetch (KAUD-21), and never
+// settles, as such an instance's release build never starts (decision 95).
+unsafe fn string waitingUrl() {
+    string text = "var createEngine = (m) => { m['monitorRunDependencies']?.(1); return new Promise(() => {}); };";
+    return urlOf(kind: 1, text: text);
+}
+
 // The paced case's samples: chunk c of the buffer's four 1 MiB chunks holds (c + 1) / 2^20 throughout, about -108 dBFS,
 // which no one hears, and each exact in a float.
 comptime int64 CHUNK = 262144;
@@ -435,10 +443,10 @@ type resource WebPageCases implements App {
     }
 
     // A device over fake instance `fake` (0 one that makes no far side, 1 one with none, 2 one whose far side throws,
-    // 3 one whose factory fails), opened and started, until it reads Closed.
+    // 3 one whose factory fails, 4 one that waits at its start), opened and started, until it reads Closed.
     unsafe fn void fakeInstance(const ref string name, int32 fake) {
         if (this.stage == 0) {
-            string url = fake == 0 ? hostlessUrl() : fake == 1 ? flaglessUrl() : fake == 2 ? throwingUrl() : factoryFailsUrl();
+            string url = fake == 0 ? hostlessUrl() : fake == 1 ? flaglessUrl() : fake == 2 ? throwingUrl() : fake == 3 ? factoryFailsUrl() : waitingUrl();
             Optional<WebAudioDevice> got = pagedDevice(module: url);
             WebAudioDevice d = match (give got) {
                 case Some(value: x): give x;
@@ -459,10 +467,10 @@ type resource WebPageCases implements App {
         string why = copy this.fault;
         if (why.isEmpty() && s != DeviceState::Closed) { string n = stateNamed(s: s); why = "after ${PAGE_LIMIT} ms it read ${n}"; }
         // How the page learned it was lost (RESEARCH.md § 20.2): an instance that makes no far side says its far side was
-        // not made (4), one with none says so (3), one whose render throws is the node's processorerror (1), and one
-        // whose factory fails says its instance was not made (2).
+        // not made (4), one with none says so (3), one whose render throws is the node's processorerror (1), one
+        // whose factory fails says its instance was not made (2), and one that waits at its start says so (6).
         int64 how = this.count(which: 4);
-        int64 due = fake == 0 ? 4 : fake == 1 ? 3 : fake == 2 ? 1 : 2;
+        int64 due = fake == 0 ? 4 : fake == 1 ? 3 : fake == 2 ? 1 : fake == 3 ? 2 : 6;
         if (why.isEmpty() && how != due) { why = "the page counted it lost as ${how}, where ${due} was due"; }
         this.tally.verdict(name: name, why: why);
         this.device = Optional::None;
@@ -875,7 +883,13 @@ type resource WebPageCases implements App {
         this.fakeInstance(name: name, fake: 3);
     }
 
-    // ---- 14: the close ----
+    // ---- 14: an instance that waits at its start ----
+    unsafe fn void waits() {
+        string name = "web page: a worklet instance that waits at its start, as one packing files a worklet cannot fetch does, leaves the device Closed, its far side lost as waiting";
+        this.fakeInstance(name: name, fake: 4);
+    }
+
+    // ---- 15: the close ----
     unsafe fn void closes() {
         string name = "web page: a close stops the far side, and the page lets its context and node go";
         if (this.stage == 0) {
@@ -933,7 +947,8 @@ type resource WebPageCases implements App {
         else if (this.index == 11) { this.noRoom(); }
         else if (this.index == 12) { this.farLost(); }
         else if (this.index == 13) { this.factoryFails(); }
-        else if (this.index == 14) { this.closes(); }
+        else if (this.index == 14) { this.waits(); }
+        else if (this.index == 15) { this.closes(); }
         else {
             int32 ran = this.tally.count();
             int32 bad = this.tally.failed();

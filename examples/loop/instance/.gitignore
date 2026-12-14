@@ -1,0 +1,4 @@
+# The worklet instance of examples/loop (its AUDIO_WORKLET_INSTANCE target, the package's, adopted), built by
+# tools/test.sh and packed into the page route's build (WEB_PAGE). Never committed.
+*
+!.gitignore

@@ -1,0 +1,13 @@
+file @compileFor(ARCH_WASM32, AUDIO_WORKLET_INSTANCE, !LOOP_PLAYER);
+
+// The worklet's instance of this program (`--target AUDIO_WORKLET_INSTANCE`, the package's target adopted; decision 74):
+// the program built again for the page route's AudioWorklet, which runs only the package's far side, through its entry
+// points. It carries none of the program's page code, since emscripten's HTML5 library, which std::app brings, names
+// `document` as it loads, and a worklet has none: src/weblive.kama is left out, and this is its twin, so `main` reaches
+// the same name in every build. Its `main` is never run. The gate builds the player's instance with none of the loop's
+// files (`--select PART=LOOP_PLAYER --select FILES=LOOP_NO_FILES`, decision 95), which a worklet cannot fetch; this
+// twin keeps the harness's instance building, which `kama check` analyzes too.
+
+export { live };
+
+unsafe fn uint8 live() { return 1; }

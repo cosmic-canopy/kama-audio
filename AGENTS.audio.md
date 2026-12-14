@@ -1250,16 +1250,22 @@ This repository's documents, each to one purpose:
          render, in Firefox and Chrome for Testing, debug and release. 12 of 13 mutations caught. The gate green, 2,307
          lines `ok`. CI: green on Linux and Windows. On macOS the loop's web legs passed in both browsers, debug and
          release, and Firefox's page route was red again, as on `f49f836`.
-       - **Decision 94**: Firefox's mock renders 10 ms, then sleeps 10 ms, so its clock runs slower than real
+       - **Decision 94** (`8e7e298`): Firefox's mock renders 10 ms, then sleeps 10 ms, so its clock runs slower than real
          time, about 0.2 to 0.3 of it on the runner (RESEARCH.md § 20.4). The page route's two checks that take the
          page's seconds as the audio's are left out on it by name, the owner's "Skip 2 checks on mock (Rec.)". Red first:
          5 of the gate's 8 new crafted logs, and the committed program's Firefox run read by the new guard. Green at
          rest and at background priority, where both checks had failed. 22 of 23 mutations caught. The gate green on
-         fake outputs (2,315 lines `ok`, the 8 skips said) and on real output (2,315, none skipped).
+         fake outputs (2,315 lines `ok`, the 8 skips said) and on real output (2,315, none skipped). CI: green on Linux
+         and Windows. On macOS both checks were left out as said, and the close case was red, debug and release.
+       - **The close case counts its own objects**: on CI's macOS runner, an earlier case's context and node were let
+         go after the close case began, so it read "-2000 more … 2000 when the case began, 0 after". The case now waits,
+         within its deadline, until the page holds none of an earlier case's. Red first with a probe holding a lost
+         context's release 150 ms; green in Chrome for Testing and on Firefox's mock, debug and release; 2 of 2
+         mutations caught (SPEC.md § Proved by mutation).
        - **Every repository is even with its origin and clean,** nothing is left running, and every sibling is at
          kyoten's `.siblings`.
        - **Next:**
-         1. CI on decision 94's commit, and fix it first if red.
+         1. CI on the close case's commit, and fix it first if red.
          2. `examples/loop`'s step 5, the page route: a build without shared memory, a `WEB_PAGE` target packing the
             worklet's instance, as the tests' page route does (decision 75), and `loop live` on it in both browsers,
             on the fake outputs.

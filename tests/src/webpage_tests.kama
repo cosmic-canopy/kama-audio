@@ -879,8 +879,18 @@ type resource WebPageCases implements App {
     unsafe fn void closes() {
         string name = "web page: a close stops the far side, and the page lets its context and node go";
         if (this.stage == 0) {
-            this.objectsAt = this.objects();
-            this.fault = this.contextUp();
+            // The page lets a case's context and node go once its close resolves, which on a slow output, Firefox's mock
+            // on CI's macOS runner, can come after the next case began: the count waits, within the case's deadline,
+            // until the page holds none of an earlier case's, so what it counts is this case's own.
+            int64 before = this.objects();
+            if (before != 0 && !this.late()) { return; }
+            string why = "";
+            if (before != 0) { why = "the page still held ${before} of its audio objects ${PAGE_LIMIT} ms after the case before ended"; }
+            this.objectsAt = before;
+            string up = this.contextUp();
+            if (why.isEmpty()) { why = copy up; }
+            this.fault = give why;
+            this.began = pageNow();
             this.stage = 1;
             return;
         }

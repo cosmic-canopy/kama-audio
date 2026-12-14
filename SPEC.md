@@ -2500,7 +2500,9 @@ lost, and that clock, so a red says whose clock stopped, the browser's render or
 - a far side of 100,000 nodes, about 100 MB of blocks there, loses the device, and its context reads `Closed`, counted
   lost as its open finding no room;
 - a close stops the far side, and the page lets its context and node go, a failure naming the page's audio objects
-  when the case began and after.
+  when the case began and after. The page lets a case's context and node go once its close resolves, which on Firefox's
+  mock on CI's macOS runner came after this case began, so the case first waits, within its deadline, until the page
+  holds none of an earlier case's, and fails naming them if it still does.
 
 ## The goldens
 
@@ -3449,3 +3451,15 @@ and the file is restored byte for byte after each. **12 of 13 are caught, none b
 
 The run was green on its first runs, in both browsers, debug and release, so these are its proof. Its red was the
 refusal it replaces ("'live' runs natively alone until the web's live legs are built").
+
+### The close case's count, its own (2026-12-13)
+
+CI's macOS job on decision 94's commit failed the close case in Firefox on its mock, debug and release: "the page kept
+-2000 more of its audio objects once the context went: 2000 when the case began, 0 after". The count is the page's
+objects × 1000 plus its contexts, so 2000 is a context and its node, the case before's, which the page let go when
+that case's close resolved, after this case had begun. Red first, here, with a probe holding the release of a context
+whose far side was lost 150 ms (`.scratch/close95/`): "-4000 … 4000 when the case began, 0 after". Green with the
+wait, in Chrome for Testing on real output and in Firefox on its mock, debug and release, and the package's JS restored
+byte for byte. **2 of 2 caught, none by a hang:** the wait removed, red under the 150 ms probe; and the fault for
+objects still held at the deadline removed, which under a probe holding them 10 s let the case pass, where the case
+fails naming the 4000 held.

@@ -2551,7 +2551,7 @@ hash pinned to one computed outside kama, and the agreement's 7 in `tools/test.s
 
 ## `examples/loop`
 
-The library's own program for AUD-29's *Done* (decisions 88 to 90): a WAV loaded, decoded and looped exactly through a
+The library's own program for AUD-29's *Done* (decisions 88 to 90, 96 and 97): a WAV loaded, decoded and looped exactly through a
 gain, what cosmic-forge's page needs (its CF-24) without the page. It is a program of its own beside the tests,
 `examples/loop/kama.json`, on the package by path, with `reproducible-float` and `AUDIO_WAV` on.
 - **Its sound is `assets/loop.wav`** (decision 88), 192,044 bytes:
@@ -2566,7 +2566,8 @@ gain, what cosmic-forge's page needs (its CF-24) without the page. It is a progr
   - the WAV is read through `std::asset` and decoded by `decodeAudioData` in one poll;
   - it plays on a source looping it whole, started at frame 24,037: 0.5 s in, so a live context is wired first, and
     37 frames past a quantum's edge;
-  - it goes through a gain of 0.5, a power of two, so each sample is exactly halved, and so is the web's mono mix.
+  - it goes through a gain of 0.5, a power of two, so each sample is exactly halved, and so is the web's mono mix; the
+    player's `play` scales it by its volume.
 - **`loop offline`:**
   - it renders 120,037 frames, two loops after the start;
   - it holds each frame, bit for bit, to the file's sample there times 0.5, the sample read from the file's own bytes,
@@ -2576,6 +2577,7 @@ gain, what cosmic-forge's page needs (its CF-24) without the page. It is a progr
   - a real-time context plays the loop on miniaudio's null device, wrapped in a recording device: an `AudioDevice`
     that runs the context's callback, then copies each frame into storage drawn before the open, its count published by
     a release store;
+  - it says the gain its node holds, read back from the node, which the gate holds at 0.5;
   - the first 120,037 frames the device was handed, from the context's first, are held to the offline render's.
 - **`loop live`, on the web,** on both routes (decisions 89 and 92; AUD-29's *Done*, steps 4 and 5):
   - the isolated route is one build whose memory is shared: `WASM_WORKERS` and `AUDIO_WORKLET` in the example's own
@@ -2606,10 +2608,31 @@ gain, what cosmic-forge's page needs (its CF-24) without the page. It is a progr
     --headless --target WASM -- live`, and `--target WEB_PAGE`), held as the native run is, and to its route.
 - **Its files are named by group,** none at its root (decision 95): `FILES`'s `LOOP_FILES`, the default, ships
   `assets/`, and `LOOP_NO_FILES` ships none, for the worklet's instance; `PART`'s harness adds its golden.
-- **The player's build, `--select PART=LOOP_PLAYER`,** carries no harness:
+- **`loop play [--volume <0 to 100>]`,** every build's run, and the player's own (decisions 96 and 97):
+  - the loop played on the platform's default output, natively miniaudio's, on the web the package's web device on
+    either route, from the context's first frame until its clock passes the render's end, 2.5 s;
+  - at the loop's gain times the volume over 100, 100 by default, as mpv's `--volume` and ffplay's `-volume` count it.
+    A volume that is not a whole number from 0 to 100, a `--volume` with none, or any other argument is refused by
+    name;
+  - it says its route on the web, and the gain its node holds, read back from the node. It holds nothing of the sound,
+    which the harness's live runs hold frame for frame;
+  - it says the clock it reached and the render's end, and fails at its patience (10 s natively, 20 s on the web) or at
+    once when its context closes, its device lost;
+  - the gate plays it natively at volume 0 on the default output, debug and release, in silence, as the real-output leg
+    writes silence: its gain held at 0, its clock held past the render's end by the gate itself (`playedThrough`, on
+    crafted lines). A machine with no output skips it only where the real-output leg skipped the same mode in that run
+    (`playSkipped`, on crafted cases); a program is given no listing of outputs, so the player says only that the output
+    could not be opened. On the web it runs at `--release`, as a player gets it, on each route in each browser, on the
+    fake outputs, at volume 0, held the same way;
+  - the gate refuses, on the debug player, `--volume 101`, `-1`, `5x` and an empty one, a `--volume` with none, `--loud`,
+    and `--volume` given twice.
+- **The player's build, `--select PART=LOOP_PLAYER`,** carries no harness, debug and release:
   - it refuses `offline` and `live` by name;
   - it ships the WAV alone, the golden left out with the harness's own `assets` (a `select` value's `assets`, kama's
     KR-432).
+- **Its worklet's instance carries none of its runs** (the template, above): `main` is gated `!AUDIO_WORKLET_INSTANCE`
+  beside a stub `main`, and `src/instance.kama` holds the twins of the runs the instance leaves out, so `main.kama`
+  imports the same names in every build.
 - **Publishing:** the package carries the example without its golden, as `@kama/graphics` carries its cube. The WAV
   ships, since the example cannot play without it.
 
@@ -3527,3 +3550,25 @@ CI's run on the close case's commit (`513ff44`) was red twice more, each a first
   says CI's words exactly. The words now add what the consumer had reported, 0 in the probe, and the producer's longest
   gap between checks, 1 ms in the probe: a late consumer, where a paused machine would show 5 s or more. No bound
   changed.
+
+### The loop's player plays, and its volume (decisions 96 and 97, 2026-12-13)
+
+The player's build refused every run, so it carried none of the package's code. It now plays: `loop play`, natively on
+the default output and on the web on either route, at `--volume`. Red first: the gate's 7 refusals and its native runs,
+debug and release, on the committed program, which named no run `play`; its web runs on both routes in both browsers,
+release; and the native live runs' gain line, with the line taken out. Green: the refusals, the native player at volume
+0 on this Mac's real output, debug and release, and the web player on both routes in Chrome for Testing and Firefox, on
+their fake outputs, besides the loop's 8 web live runs. **16 of 16 caught, none by a hang** (`.scratch/play97/mutate.py`,
+each file restored byte for byte). A native run that a mutation could make sound was stopped at its gain line, before the
+loop's source starts at 0.5 s, so none was heard:
+- the volume ignored, in `gainAt` (natively and on the web) and in each player's wiring: each by the gain line, read
+  back from the node;
+- the node's gain read as a constant: by the native live runs' gain line, at 0.5;
+- the gain never set on the node: by the offline render's frames and its golden;
+- each bound of the volume one wider, its shape unchecked, and a volume that does not parse taken as 0: each by a
+  refusal case;
+- the native player not waiting: by its own clock's verdict;
+- the web player ending at once: by the gate's own reading of the clock it reached (`playedThrough`), which the run's
+  `ok` line alone would have let through;
+- the gate's skip whatever the run's status or whichever mode the real-output leg skipped, a player held as carrying the
+  harness, and a clock short of the end passing: each by the gate's crafted cases or the native runs.

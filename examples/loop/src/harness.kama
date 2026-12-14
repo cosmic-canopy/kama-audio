@@ -115,7 +115,7 @@ unsafe fn uint8 offline() {
             return 1;
         }
     };
-    Result<Loop, AudioError> wired = Loop.wire(context: context, buffer: give buffer);
+    Result<Loop, AudioError> wired = Loop.wire(context: context, buffer: give buffer, gain: GAIN);
     Loop graph = match (give wired) {
         case Ok(value: l): give l;
         case Err(error: e): {

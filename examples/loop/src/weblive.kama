@@ -19,11 +19,11 @@ file @compileFor(!LOOP_PLAYER, ARCH_WASM32, !AUDIO_WORKLET_INSTANCE);
 
 import {
     core::println, std::app::App, std::app::Lifecycle, std::app::Pace, std::app::run, std::app::quit,
-    std::collections::DynamicArray, std::collections::FixedArray, std::memory::Owned, std::time::monotonicNow,
-    std::encoding::utf8::decodeLossy,
+    std::collections::DynamicArray, std::collections::FixedArray, std::memory::Owned,
     audio::AudioContext, audio::AudioContextOptions, audio::AudioError, audio::AudioBuffer, audio::AudioDevice,
     audio::AudioMemory, audio::AudioContextState, audio::boxDevice, audio::WebAudioDevice, audio::WebAudioDeviceOptions, audio::DeviceError,
     FRAMES, CHANNELS, START, RENDER_FRAMES, GAIN, Loop, fileBytes, decoded, fileSamples,
+    nowNs, onPage, instancePath, instanceModule,
 };
 
 export { live };
@@ -31,7 +31,6 @@ export { live };
 extern "loop.h";
 extern fn int32 loop_tap();
 extern fn int32 loop_window(UnsafePtr<float32> samples, int32 capacity, UnsafePtr<float64> time);
-extern fn int32 loop_url(UnsafeConstPtr<cchar> path, UnsafePtr<uint8> out, int32 capacity);
 
 comptime int32 WINDOW = 32768;          // the analyser's largest window, 0.68 s at 48 kHz
 comptime int64 PATIENCE_NS = 20000000000;   // the most the run waits for the render's last frame, 8 times its length
@@ -243,7 +242,7 @@ type resource LiveWeb implements App {
             case Ok(value: c): give c;
             case Err(error: e): { this.fault = "the context was refused: " + e.message(); return; }
         };
-        Result<Loop, AudioError> wired = Loop.wire(context: ctx, buffer: give buffer);
+        Result<Loop, AudioError> wired = Loop.wire(context: ctx, buffer: give buffer, gain: GAIN);
         match (give wired) {
             case Ok(value: l): { this.graph = Optional::Some(value: give l); }
             case Err(error: e): { this.fault = "the graph was refused: " + e.message(); }
@@ -341,42 +340,8 @@ type resource LiveWeb implements App {
     public fn void lifecycle(Lifecycle event) { }
 }
 
-fn int64 nowNs() { return cast<int64>(monotonicNow().rawNanos); }
-
 // `loop live` on the web: the loop played on the package's web device and read through an analyser, held to the offline
 // render. The app ends the program with its status.
-// The page route's worklet instance, packed from instance/ by the page's build (WEB_PAGE's assets).
-fn string instancePath() { return "/assets/loop-worklet.js"; }
-
-// Whether this is the page route's build.
-@compileFor(WEB_PAGE)
-fn bool onPage() { return true; }
-@compileFor(!WEB_PAGE)
-fn bool onPage() { return false; }
-
-// The module the device is given: on the page route, a Blob URL of the packed instance, or "" when it is not packed; on
-// the isolated route "", which needs none.
-@compileFor(WEB_PAGE)
-unsafe fn string instanceModule() {
-    string path = instancePath();
-    int32 n = loop_url(path: path.cstr(), out: null, capacity: 0);
-    if (n <= 0) { return ""; }
-    DynamicArray<uint8> bytes = DynamicArray::<uint8>.withCapacity(capacity: cast<isize>(n) + 1);
-    int32 i = 0;
-    while (i <= n) {
-        bytes.add(item: 0);
-        i = i + 1;
-    }
-    int32 wrote = loop_url(path: path.cstr(), out: bytes.dataPtrMut(), capacity: n + 1);
-    if (wrote != n) { return ""; }
-    Optional<uint8> nul = bytes.pop();
-    string url = "";
-    borrow bytes.view() as v { url = decodeLossy(bytes: v); }
-    return url;
-}
-@compileFor(!WEB_PAGE)
-unsafe fn string instanceModule() { return ""; }
-
 unsafe fn uint8 live() {
     string route = onPage() ? "page" : "isolated";
     println(s: "loop: live, web, on the ${route} route");

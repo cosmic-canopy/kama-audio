@@ -99,7 +99,7 @@ unsafe fn uint8 live() {
         println(s: "FAIL loop, live: the context runs at ${rate} Hz, where the file's 48000 was due");
         return 1;
     }
-    Result<Loop, AudioError> wired = Loop.wire(context: context, buffer: give buffer);
+    Result<Loop, AudioError> wired = Loop.wire(context: context, buffer: give buffer, gain: GAIN);
     Loop graph = match (give wired) {
         case Ok(value: l): give l;
         case Err(error: e): {
@@ -107,6 +107,8 @@ unsafe fn uint8 live() {
             return 1;
         }
     };
+    float32 held = graph.gain();
+    println(s: "loop: live, its gain ${held}");
     context.update();
     float64 wiredAt = context.currentTime();
     int64 waited = 0;

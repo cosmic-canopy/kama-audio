@@ -18,20 +18,27 @@
 // - Its files are named by group, none at the root: `FILES`'s default ships assets/, and the page route's worklet
 //   instance is built with none (`--select FILES=LOOP_NO_FILES`), which a worklet cannot fetch (decision 95, KAUD-21).
 //
+// - `loop play [--volume <0 to 100>]`, every build's: the loop played on the platform's default output, natively
+//   miniaudio's and on the web the package's web device on either route, to the render's end, at its gain times the volume
+//   over 100, 100 by default (decision 97). It says the gain its node holds, read back from the node, and holds nothing
+//   else: what the loop sounds like is the harness's to hold (src/play.kama, src/webplay.kama).
+//
 // The player's build, `--select PART=LOOP_PLAYER`, leaves the harness and its golden out and ships the WAV alone. It is the
-// build the gate measures (decision 90). Each run's first two lines name the build and whether the harness is in.
+// build the gate measures, on both web routes (decisions 90 and 96). Each run's first two lines name the build and whether
+// the harness is in.
 
 import {
     core::println, core::env::args, core::env::Args,
     std::asset::read, std::io::IoError, std::collections::DynamicArray, std::collections::FixedArray,
+    std::fmt::Parseable, std::fmt::ParseError,
     audio::decodeAudioData, audio::DecodeOptions, audio::DecodeRequest, audio::DecodeStatus, audio::AudioBuffer,
     audio::AudioError, audio::BaseAudioContext, audio::OfflineAudioContext, audio::OfflineAudioContextOptions,
     audio::RenderRequest, audio::RenderStatus, audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions,
     audio::GainNode, audio::AudioDestinationNode, audio::AudioParam,
-    offline, live,
+    offline, live, play,
 };
 
-export { FRAMES, CHANNELS, HEADER, START, RENDER_FRAMES, GAIN, Loop, fileBytes, decoded };
+export { FRAMES, CHANNELS, HEADER, START, RENDER_FRAMES, GAIN, Loop, fileBytes, decoded, gainAt };
 
 comptime int64 FRAMES = 48000;          // the file's frames, 1 s at 48 kHz: 375 quanta
 comptime int32 CHANNELS = 2;
@@ -46,8 +53,11 @@ comptime float32 GAIN = 0.5;            // a power of two: each output sample is
 // Seconds at frame `frame` of a 48 kHz context.
 fn float64 timeOf(int64 frame) { return cast<float64>(frame) / 48000.0; }
 
+// The loop's gain at `volume`, from 0 to 100: GAIN times the volume over 100, so 0 is silence and 100 the loop's own.
+fn float32 gainAt(int32 volume) { return GAIN * cast<float32>(volume) / 100; }
+
 // The loop's graph in a context, held while it plays: the decoded buffer on a source looping it whole, from frame START,
-// through a gain of GAIN into the context's destination.
+// through a gain, GAIN for the harness's runs, into the context's destination.
 type resource Loop {
     AudioBufferSourceNode source;
     GainNode level;
@@ -57,8 +67,8 @@ type resource Loop {
         this.level = give level;
     }
 
-    // The graph wired in `context` and its start sent, or the first step the context refused.
-    public ctor Result<Loop, AudioError> wire(BaseAudioContext context, AudioBuffer buffer) {
+    // The graph wired in `context` at `gain` and its start sent, or the first step the context refused.
+    public ctor Result<Loop, AudioError> wire(BaseAudioContext context, AudioBuffer buffer, float32 gain) {
         AudioBufferSourceOptions options = AudioBufferSourceOptions.make();
         options.loop = true;
         Result<AudioBufferSourceNode, AudioError> madeSource = AudioBufferSourceNode.make(context: context, options: options);
@@ -75,12 +85,18 @@ type resource Loop {
         AudioParam level = g.gain();
         Optional<float64> whole = Optional::None;
         Result<Unit, AudioError> step = s.setBuffer(buffer: give buffer);
-        if (taken(r: step)) { step = level.setValue(value: GAIN); }
+        if (taken(r: step)) { step = level.setValue(value: gain); }
         if (taken(r: step)) { step = s.connect(destination: g); }
         if (taken(r: step)) { step = g.connect(destination: d); }
         if (taken(r: step)) { step = s.start(when: timeOf(frame: START), offset: 0, duration: whole); }
         if (!taken(r: step)) { return Result::Err(error: refusal(r: step)); }
         return Result::Ok(value: Loop.of(source: give s, level: give g));
+    }
+
+    // The gain its node holds, read back from the node.
+    public const fn float32 gain() {
+        AudioParam p = this.level.gain();
+        return p.value();
     }
 }
 
@@ -150,6 +166,35 @@ fn bool harnessIn() { return false; }
 @compileFor(!LOOP_PLAYER)
 fn bool harnessIn() { return true; }
 
+// `play`'s volume (decision 97): 100 when it is given nothing, the whole number after `--volume` when that is all it is
+// given, from 0 to 100; else `None`, with what was refused printed.
+unsafe fn Optional<int32> volumeAsked() {
+    Args a = args();
+    int32 n = a.count();
+    if (n == 1) { return Optional::Some(value: 100); }
+    Optional<string> flag = a.get(at: 1);
+    string named = match (give flag) { case Some(value: s): give s; case None: ""; };
+    if (n != 3 || named != "--volume") {
+        println(s: "FAIL loop: play takes nothing, or --volume and a whole number from 0 to 100");
+        return Optional::None;
+    }
+    Optional<string> given = a.get(at: 2);
+    string text = match (give given) { case Some(value: s): give s; case None: ""; };
+    Result<int32, ParseError> parsed = Parseable::<int32>.parse(text: text);
+    int32 v = match (parsed) { case Ok(value: x): x; case Err(error: e): -1; };
+    if (v < 0 || v > 100) {
+        println(s: "FAIL loop: --volume takes a whole number from 0 to 100, not '${text}'");
+        return Optional::None;
+    }
+    return Optional::Some(value: v);
+}
+
+// The worklet's instance (`--target AUDIO_WORKLET_INSTANCE`, the package's target adopted, decision 74): its `main` is
+// never run, and runs nothing, so none of the program's runs is linked into it (the package's SPEC.md, *The template*).
+@compileFor(AUDIO_WORKLET_INSTANCE)
+fn uint8 main() { return 0; }
+
+@compileFor(!AUDIO_WORKLET_INSTANCE)
 fn uint8 main() {
     string built = buildKind();
     println(s: "build: ${built}");
@@ -157,6 +202,10 @@ fn uint8 main() {
     string run = runNamed();
     if (run == "offline") { return offline(); }
     if (run == "live") { return live(); }
-    println(s: "FAIL loop: no run named '${run}': the runs are 'offline' and 'live'");
+    if (run == "play") {
+        Optional<int32> volume = volumeAsked();
+        return match (volume) { case Some(value: v): play(volume: v); case None: 1; };
+    }
+    println(s: "FAIL loop: no run named '${run}': the runs are 'offline', 'live' and 'play'");
     return 1;
 }

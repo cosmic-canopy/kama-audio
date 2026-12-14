@@ -1,0 +1,96 @@
+// `loop play`, natively (AGENTS.audio.md decisions 96 and 97): the loop played on the machine's default output through
+// miniaudio, from the context's first frame to the render's end, START then LOOPS loops, at the volume asked. It is what
+// a program that plays the loop runs, the player's own path: the default output opened, played and closed. It says the
+// gain its node holds, read back from the node, and holds nothing else; what the loop sounds like is the harness's
+// `loop live` to hold, frame for frame. The gate plays it at volume 0, in silence, as the real-output leg writes silence.
+
+file @compileFor(!ARCH_WASM32);
+
+import {
+    core::println, std::collections::DynamicArray, std::time::sleep, std::time::Duration,
+    audio::AudioContext, audio::AudioContextOptions, audio::AudioContextState, audio::AudioError, audio::AudioBuffer,
+    audio::AudioDevice, audio::AudioMemory, audio::boxDevice, audio::MiniaudioDevice, audio::MiniaudioDeviceOptions,
+    audio::DeviceError,
+    CHANNELS, RENDER_FRAMES, Loop, fileBytes, decoded, gainAt,
+};
+
+export { play };
+
+comptime int64 PATIENCE_MS = 10000;   // the most the run waits for the render's end, 2.5 s of audio
+
+// The run's failure, said, and its status.
+fn uint8 failed(const ref string why) {
+    println(s: "FAIL loop, play: " + why);
+    println(s: "loop: play, 1 failed");
+    return 1;
+}
+
+// `loop play`: the loop on the default output at `volume`, from 0 to 100, to the render's end. Its exit status.
+unsafe fn uint8 play(int32 volume) {
+    println(s: "loop: play, native");
+    string why = "";
+    Optional<DynamicArray<uint8>> read = fileBytes(why: why);
+    DynamicArray<uint8> bytes = match (give read) {
+        case Some(value: b): give b;
+        case None: { return failed(why: why); }
+    };
+    Optional<AudioBuffer> made = decoded(bytes: give bytes, why: why);
+    AudioBuffer buffer = match (give made) {
+        case Some(value: b): give b;
+        case None: { return failed(why: why); }
+    };
+    Result<MiniaudioDevice, DeviceError> madeDevice = MiniaudioDevice.make(options: MiniaudioDeviceOptions.make());
+    MiniaudioDevice d = match (give madeDevice) {
+        case Ok(value: x): give x;
+        case Err(error: e): {
+            string refused = e.message();
+            return failed(why: "the default output could not be opened: " + refused);
+        }
+    };
+    Optional<Owned<AudioDevice, AudioMemory>> boxed = boxDevice(memory: AudioMemory.global(), device: give d);
+    Owned<AudioDevice, AudioMemory> device = match (give boxed) {
+        case Some(value: b): give b;
+        case None: { return failed(why: "no room to box the device"); }
+    };
+    AudioContextOptions options = AudioContextOptions.make();
+    options.numberOfChannels = CHANNELS;
+    options.sampleRate = 48000;
+    Result<AudioContext, AudioError> madeContext = AudioContext.make(options: options, device: give device);
+    AudioContext context = match (give madeContext) {
+        case Ok(value: c): give c;
+        case Err(error: e): {
+            string refused = e.message();
+            return failed(why: "the context was refused: " + refused);
+        }
+    };
+    Result<Loop, AudioError> wired = Loop.wire(context: context, buffer: give buffer, gain: gainAt(volume: volume));
+    Loop graph = match (give wired) {
+        case Ok(value: l): give l;
+        case Err(error: e): {
+            string refused = e.message();
+            return failed(why: "the graph was refused: " + refused);
+        }
+    };
+    float32 held = graph.gain();
+    println(s: "loop: play at volume ${volume}, its gain ${held}");
+    context.update();
+    float64 end = cast<float64>(RENDER_FRAMES) / 48000.0;
+    int64 waited = 0;
+    while (waited < PATIENCE_MS && context.currentTime() < end && context.state() != AudioContextState::Closed) {
+        sleep(d: Duration.fromMillis(ms: 10));
+        waited = waited + 10;
+        context.update();
+    }
+    float64 reached = context.currentTime();
+    bool lost = context.state() == AudioContextState::Closed;
+    Result<Unit, AudioError> closed = context.close();
+    if (lost) { return failed(why: "the context closed at ${reached} s, before the render's end at ${end} s: its device lost"); }
+    if (reached < end) {
+        return failed(why: "the context's clock reached ${reached} s after ${waited} ms, where the render ends at ${end} s");
+    }
+    string closing = match (closed) { case Ok(value: u): ""; case Err(error: e): e.message(); };
+    if (!closing.isEmpty()) { return failed(why: "the context did not close: " + closing); }
+    println(s: "ok   loop, play: played to ${reached} s, the render's end ${end} s, on the default output");
+    println(s: "loop: play, 0 failed");
+    return 0;
+}

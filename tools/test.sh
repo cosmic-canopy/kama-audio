@@ -35,7 +35,8 @@
 # Run it from msys2 UCRT64 on Windows (bash -lic, so emcc and node are on PATH for the wasm leg), or any shell
 # elsewhere. Which kama it runs is tools/legs.sh's. Without emcc or node the wasm leg is skipped, and says so. Nothing
 # here makes a sound the owner hears or takes the focus: every render is offline or on miniaudio's null device, but for
-# the real-output leg, which opens the default output and writes silence to it for a second or two.
+# the real-output leg, which opens the default output and writes silence to it for a second or two, and examples/loop's
+# player, which plays on it at volume 0 for 2.5 s (decision 97).
 set -euo pipefail
 
 . "$(dirname "$0")/legs.sh"
@@ -470,11 +471,12 @@ done
 # offline and held to the file's own samples and to its golden, examples/loop/goldens/loop.hash, on every leg; and natively
 # `loop live`, the loop played on miniaudio's null device through a recording device, every frame it was handed held to the
 # offline render's (decision 89); on the web, after the browser leg, below. A run is held to the build it names, to its
-# harness being in, and to every line its verdict needs, and fails on any FAIL or golden-hash line.
-loopHeld() {   # <log> <what> <mode> <pattern>...: each pattern a line the run must print
-    local log="$1" what="$2" mode="$3" pattern absent=""
-    shift 3
-    for pattern in "^build: $mode\$" '^harness: in$' "$@"; do
+# harness being in (out, for the player's build), and to every line its verdict needs, and fails on any FAIL or
+# golden-hash line.
+loopHeldAs() {   # <in or out> <log> <what> <mode> <pattern>...: each pattern a line the run must print
+    local harness="$1" log="$2" what="$3" mode="$4" pattern absent=""
+    shift 4
+    for pattern in "^build: $mode\$" "^harness: $harness\$" "$@"; do
         grep -qE "$pattern" "$log" || absent="${absent:+$absent, }'$pattern'"
     done
     if [ -z "$absent" ] && ! grep -qE '^(FAIL|golden-hash )' "$log"; then
@@ -484,6 +486,30 @@ loopHeld() {   # <log> <what> <mode> <pattern>...: each pattern a line the run m
         failed=1
     fi
 }
+loopHeld() { loopHeldAs in "$@"; }
+# The player's claim held by the gate too (decision 97): the clock its run reached is at or past the render's end it names.
+playedThrough() {   # <log> <what>
+    local said reached end
+    said="$(sed -n "s/^ok   loop, play: played to \([0-9.]*\) s, the render's end \([0-9.]*\) s.*/\1 \2/p" "$1")"
+    reached="${said% *}"
+    end="${said#* }"
+    if [ -n "$said" ] && awk -v r="$reached" -v e="$end" 'BEGIN { exit !(r + 0 >= e + 0) }'; then
+        echo "ok   examples/loop, $2: its clock reached $reached s, the render's end $end s"
+    else
+        echo "FAIL examples/loop, $2: its clock did not reach the render's end (${said:-no line saying so})"
+        failed=1
+    fi
+}
+step "the player's clock held by the gate (playedThrough, crafted)"
+mkdir -p "$OUT/played-through"
+throughCase() {   # <name> <the run's line> <ok or FAIL>
+    printf '%s\n' "$2" > "$OUT/played-through/log"
+    gateCase "playedThrough: $1" "$3" "$(failed=0; playedThrough "$OUT/played-through/log" crafted | cut -d' ' -f1)"
+}
+throughCase "a clock past the render's end passes" "ok   loop, play: played to 2.509 s, the render's end 2.5007 s, on the web device" ok
+throughCase "a clock at it passes" "ok   loop, play: played to 2.5007 s, the render's end 2.5007 s, on the default output" ok
+throughCase "a clock short of it fails" "ok   loop, play: played to 0.01 s, the render's end 2.5007 s, on the web device" FAIL
+throughCase "no line saying so fails" "loop: play, 0 failed" FAIL
 for host in native wasm; do
     for mode in debug release; do
         step "examples/loop, $host, $mode"
@@ -502,27 +528,50 @@ for host in native wasm; do
         if [ "$host" = native ]; then
             runLoopLeg native "$mode" live "$OUT/run-loop-live-$mode.log" || failed=1
             loopHeld "$OUT/run-loop-live-$mode.log" "live on the null device, $mode" "$mode" \
-                '^ok   loop, live: ' '^loop: live, 0 failed$'
+                '^loop: live, its gain 0.5$' '^ok   loop, live: ' '^loop: live, 0 failed$'
         fi
     done
 done
 
-# The player's build (decision 90): `--select PART=LOOP_PLAYER` leaves the harness out, so it refuses a harness's run by
-# name, and ships the WAV alone, its golden left out with the harness's `assets`.
-step "examples/loop's player build (--select PART=LOOP_PLAYER): no harness, the WAV its only asset"
-player="$OUT/loop-player-native"
-rm -rf "$player"
-if "$KAMA" build examples/loop/kama.json --select PART=LOOP_PLAYER -o "$player/loop$EXE" > "$OUT/build-loop-player.log" 2>&1; then
+# The player's build (decisions 90, 96 and 97), each mode: `--select PART=LOOP_PLAYER` leaves the harness out, so it
+# refuses a harness's run by name, and ships the WAV alone, its golden left out with the harness's `assets`. Its own run,
+# `loop play [--volume <0 to 100>]`, takes a whole number from 0 to 100 or nothing, and refuses anything else by name; it
+# plays natively after the real-output leg, below, and on the web after the loop's web legs.
+playRefused() {   # <the line it must refuse with> <argument>...: the debug player's run, refused by name
+    local want="$1" said
+    shift
+    said="$(cd "$OUT/loop-player-native-debug" && "./loop$EXE" "$@" 2>&1 | tr -d '\r'; echo "exit ${PIPESTATUS[0]}")"
+    gateCase "the loop's player refuses '$*' by name" "build: debug"$'\n'"harness: out"$'\n'"$want"$'\n'"exit 1" "$said"
+}
+for mode in debug release; do
+    step "examples/loop's player build, $mode (--select PART=LOOP_PLAYER): no harness, the WAV its only asset"
+    player="$OUT/loop-player-native-$mode"
+    rm -rf "$player"
+    flag=""
+    [ "$mode" = release ] && flag="--release"
+    if ! "$KAMA" build examples/loop/kama.json $flag --select PART=LOOP_PLAYER -o "$player/loop$EXE" > "$OUT/build-loop-player-$mode.log" 2>&1; then
+        tail -n 20 "$OUT/build-loop-player-$mode.log"
+        echo "FAIL examples/loop's player build, $mode, did not build"
+        failed=1
+        continue
+    fi
     said="$(cd "$player" && "./loop$EXE" offline 2>&1 | tr -d '\r'; echo "exit ${PIPESTATUS[0]}")"
-    gateCase "the loop's player build refuses a harness's run by name" \
-        "build: debug"$'\n'"harness: out"$'\n'"FAIL loop: the player's build carries no harness: the run names 'offline'"$'\n'"exit 1" \
+    gateCase "the loop's player build, $mode, refuses a harness's run by name" \
+        "build: $mode"$'\n'"harness: out"$'\n'"FAIL loop: the player's build carries no harness: the run names 'offline'"$'\n'"exit 1" \
         "$said"
-    gateCase "the loop's player build ships the WAV alone" "loop.wav" "$(ls "$player/assets" 2>&1 | tr '\n' ' ' | sed 's/ $//')"
-else
-    tail -n 20 "$OUT/build-loop-player.log"
-    echo "FAIL examples/loop's player build did not build"
-    failed=1
-fi
+    gateCase "the loop's player build, $mode, ships the WAV alone" "loop.wav" "$(ls "$player/assets" 2>&1 | tr '\n' ' ' | sed 's/ $//')"
+    if [ "$mode" = debug ]; then
+        volumeTakes="FAIL loop: --volume takes a whole number from 0 to 100"
+        playTakes="FAIL loop: play takes nothing, or --volume and a whole number from 0 to 100"
+        playRefused "$volumeTakes, not '101'" play --volume 101
+        playRefused "$volumeTakes, not '-1'" play --volume -1
+        playRefused "$volumeTakes, not '5x'" play --volume 5x
+        playRefused "$volumeTakes, not ''" play --volume ''
+        playRefused "$playTakes" play --volume
+        playRefused "$playTakes" play --loud
+        playRefused "$playTakes" play --volume 0 --volume 0
+    fi
+done
 
 # Whether this machine has an output, asked of the OS apart from the program, so a listing that wrongly answered none
 # cannot excuse a skip: on macOS, system_profiler's default output device; on Linux, a sink the sound server lists
@@ -626,12 +675,56 @@ for mode in debug release; do
         echo "ok   the real-output leg ran, on ${listed} listed output(s) ($mode)"
     elif grep -q '^real-output: skipped, no output$' "$log" && [ "${listed:-0}" -lt 1 ] && ! osHasOutput; then
         echo "skip no output here: the leg listed ${listed:-none}, and the OS reports none ($mode)"
+        noOutput="${noOutput:-} $mode"
     else
         echo "FAIL ($mode) the real-output leg did not run, where it listed ${listed:-no} output(s) or the OS reports one"
         failed=1
     fi
     # CI's runners mark their outputs virtual (decisions 79 and 93): what the leg left out there, said, or a FAIL.
     virtualSays "$log" "$mode" "$(uname -s)" || failed=1
+done
+
+# examples/loop's player plays natively at volume 0 (decisions 96 and 97), each mode: `loop play --volume 0`, the loop
+# played on the machine's default output to the render's end, in silence, as the real-output leg writes silence. It says
+# the gain its node holds, read back from the node, which is held at 0. A machine with no output skips it only where the
+# real-output leg skipped the same mode in this run, the package's own listing and the OS both reporting none: a program
+# is given no listing, so the player says only that the output could not be opened. `playSkipped <status> <mode> <the
+# modes the leg skipped>`, held to crafted cases first.
+playSkipped() { [ "$1" != 0 ] && [[ " $3 " == *" $2 "* ]]; }
+step "the native player's skip is the real-output leg's (playSkipped, crafted)"
+skipCase() {   # <name> <status> <mode> <the modes the leg skipped> <whether it must skip>
+    local said=no
+    playSkipped "$2" "$3" "$4" && said=yes
+    gateCase "the player's skip: $1" "$5" "$said"
+}
+skipCase "a run that failed where the leg skipped its mode is skipped" 1 debug " debug" yes
+skipCase "a run that failed where the leg ran is not" 1 debug "" no
+skipCase "a run that failed where the leg skipped the other mode is not" 1 debug " release" no
+skipCase "a run that passed is held, whatever the leg did" 0 debug " debug" no
+for mode in debug release; do
+    step "examples/loop's player plays natively, $mode, at volume 0 (the default output, in silence)"
+    player="$OUT/loop-player-native-$mode"
+    log="$OUT/run-loop-play-native-$mode.log"
+    if [ ! -x "$player/loop$EXE" ]; then
+        echo "FAIL examples/loop's player, native, $mode: no build to play"
+        failed=1
+        continue
+    fi
+    set +e
+    (cd "$player" && "./loop$EXE" play --volume 0) 2>&1 | tr -d '\r' | tee "$log"
+    status=${PIPESTATUS[0]}
+    set -e
+    if playSkipped "$status" "$mode" "${noOutput:-}"; then
+        echo "skip no output here: the player could not play, and the real-output leg found none ($mode)"
+        continue
+    fi
+    if [ "$status" != 0 ]; then
+        echo "FAIL examples/loop's player, native, $mode: its status was $status"
+        failed=1
+    fi
+    loopHeldAs out "$log" "the player, native, $mode, at volume 0" "$mode" '^loop: play, native$' \
+        '^loop: play at volume 0, its gain 0$' '^ok   loop, play: played to [0-9.]+ s, the render.s end ' '^loop: play, 0 failed$'
+    playedThrough "$log" "the player, native, $mode"
 done
 
 # The package's emscripten settings are its own target's alone, AUDIO_WORKLET_INSTANCE, the build a program adopts by
@@ -1167,6 +1260,32 @@ for route in isolated page; do
             loopHeld "$log" "live on the web, the $route route, in $kind, $mode" "$mode" "^loop: live, web, on the $route route\$" \
                 '^ok   loop, live, web: a window ending 1 to 64 frames after the start is placed at it$' \
                 '^ok   loop, live, web: every frame read' '^loop: live, 0 failed$'
+        done <<< "$browsers"
+        # The player (decisions 96 and 97), as a player gets it: at --release, on the same route and instance, in each
+        # browser on its fake output, at volume 0. A loop of its own, so the two builds are not rebuilt in turn.
+        [ "$mode" = release ] || continue
+        while IFS= read -r browser; do
+            kind="$(node tools/browsers.mjs kind "$browser" | tr -d '\r')"
+            flags=()
+            while IFS= read -r f; do [ -n "$f" ] && flags+=("$f"); done < <(node tools/browsers.mjs flags "$browser" | tr -d '\r')
+            fake=()
+            while IFS= read -r f; do [ -n "$f" ] && fake+=("$f"); done < <(KAMA_AUDIO_BROWSER_OUTPUT_FAKE=1 node tools/browsers.mjs fake "$browser" | tr -d '\r')
+            [ "${#fake[@]}" = 0 ] && continue   # said by the live run above
+            log="$OUT/run-loop-play-web-$route-$kind.log"
+            echo "-- kama run, $browser, release, the player, the $route route${flags[*]:+ ${flags[*]}} ${fake[*]} -- play --volume 0"
+            set +e
+            KAMA_BROWSER="$browser" bounded "$KAMA" run examples/loop/kama.json --release --select PART=LOOP_PLAYER \
+                --target "$target" --headless ${flags[@]+"${flags[@]}"} "${fake[@]}" -- play --volume 0 2>&1 | live | tee "$log"
+            status=${PIPESTATUS[0]}
+            set -e
+            if [ "$status" != 0 ]; then
+                echo "FAIL examples/loop, the player on the web, the $route route, in $kind: the run's status was $status"
+                failed=1
+            fi
+            loopHeldAs out "$log" "the player on the web, the $route route, in $kind, release, at volume 0" release \
+                "^loop: play, web, on the $route route\$" '^loop: play at volume 0, its gain 0$' \
+                '^ok   loop, play: played to [0-9.]+ s, the render.s end ' '^loop: play, 0 failed$'
+            playedThrough "$log" "the player on the web, the $route route, in $kind"
         done <<< "$browsers"
     done
 done

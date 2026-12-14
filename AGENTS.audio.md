@@ -1285,6 +1285,15 @@ This repository's documents, each to one purpose:
          the headline, the owner's "Yes, measure both, page route as the headline".
        - **Decision 97:** the player takes `--volume`, and the gate runs it natively at volume 0 on every machine, the
          owner's "yes, add --volume and run it at 0 everywhere".
+       - **Step 6's first part, the player plays** (the commit after `ed8035b`): `loop play [--volume <0 to 100>]`,
+         natively on the default output and on the web on either route, saying the gain read back from its node and the
+         clock it reached. The gate refuses 7 malformed volumes, plays it natively at volume 0, debug and release, on
+         this Mac's real output in silence, and on the web on both routes in both browsers at `--release`, and reads the
+         clock reached itself (`playedThrough`). A machine with no output skips the native run only where the
+         real-output leg skipped the same mode. The loop now follows the template: its `main` is gated out of the
+         worklet's instance beside a stub, which took the release instance from 108,048 bytes to 106,125. 16 of 16
+         mutations caught, none heard: a native run a mutation could sound was stopped at its gain line, before the
+         source starts.
        - **Every repository is even with its origin and clean,** nothing is left running, and every sibling is at
          kyoten's `.siblings`: `../kama-jolt` was fast-forwarded to `712a2c2` and `fps` to `1fe13bb`, the commits
          kyoten records. `../kama-gpu` and `../kama-graphics` stay at theirs, their origins ahead with the Linux box's
@@ -1293,9 +1302,10 @@ This repository's documents, each to one purpose:
          1. If the ring's million commands stall again, its words say which: a gap past 5 s is the machine paused, and
             a short one with 0 reported is the consumer thread late to start. Each is the owner's to decide (the window
             counting only the producer's watched time, or a longer one), with the evidence.
-         2. Step 6: the measurement and AUD-29's *Done* (decisions 90 and 96): the player plays, then both routes'
-            web code is held to its record, the page route's the headline, then the render cost, the context's memory
-            and what `AUDIO_WAV` adds, then the rows.
+         2. Step 6's rest (decisions 90 and 96): both routes' web code held to `examples/loop/web-size.json`, one
+            record a route, the page route's the headline, its parts named (`tools/web-size.mjs`, from
+            `@kama/graphics`', on crafted records; drafted in the git-ignored `.scratch/play97/web-size.draft.mjs`);
+            then the render cost, the context's memory and what `AUDIO_WAV` adds; then the rows and AUD-29's *Done*.
          3. When kama answers KAUD-21: the loop's WAV back at its root, its `FILES` group and the gate's two selects
             gone; `packsNone` and the processor's guard stay.
 

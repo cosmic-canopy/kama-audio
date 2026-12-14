@@ -1,0 +1,52 @@
+// What the web's runs share, `loop live`'s (src/weblive.kama) and `loop play`'s (src/webplay.kama): which route the build
+// is, and the module the package's web device is given on it (decisions 7 and 75).
+// - the isolated route, `--target WASM`: one build whose memory is shared, its device given no module;
+// - the page route, `--target WEB_PAGE`: the device given the URL of its worklet's instance, the program built again for
+//   the package's AUDIO_WORKLET_INSTANCE, packed as an asset and loaded from a Blob URL (js/loop.js), as the package's
+//   tests load theirs.
+
+file @compileFor(ARCH_WASM32, !AUDIO_WORKLET_INSTANCE);
+
+import {
+    std::collections::DynamicArray, std::time::monotonicNow, std::encoding::utf8::decodeLossy,
+};
+
+export { nowNs, onPage, instancePath, instanceModule };
+
+extern "loop.h";
+extern fn int32 loop_url(UnsafeConstPtr<cchar> path, UnsafePtr<uint8> out, int32 capacity);
+
+// Kama's clock, in ns.
+fn int64 nowNs() { return cast<int64>(monotonicNow().rawNanos); }
+
+// The page route's worklet instance, packed from instance/ by the page's build (WEB_PAGE's assets).
+fn string instancePath() { return "/assets/loop-worklet.js"; }
+
+// Whether this is the page route's build.
+@compileFor(WEB_PAGE)
+fn bool onPage() { return true; }
+@compileFor(!WEB_PAGE)
+fn bool onPage() { return false; }
+
+// The module the device is given: on the page route, a Blob URL of the packed instance, or "" when it is not packed; on
+// the isolated route "", which needs none.
+@compileFor(WEB_PAGE)
+unsafe fn string instanceModule() {
+    string path = instancePath();
+    int32 n = loop_url(path: path.cstr(), out: null, capacity: 0);
+    if (n <= 0) { return ""; }
+    DynamicArray<uint8> bytes = DynamicArray::<uint8>.withCapacity(capacity: cast<isize>(n) + 1);
+    int32 i = 0;
+    while (i <= n) {
+        bytes.add(item: 0);
+        i = i + 1;
+    }
+    int32 wrote = loop_url(path: path.cstr(), out: bytes.dataPtrMut(), capacity: n + 1);
+    if (wrote != n) { return ""; }
+    Optional<uint8> nul = bytes.pop();
+    string url = "";
+    borrow bytes.view() as v { url = decodeLossy(bytes: v); }
+    return url;
+}
+@compileFor(!WEB_PAGE)
+unsafe fn string instanceModule() { return ""; }

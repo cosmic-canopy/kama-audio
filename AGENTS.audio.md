@@ -1338,6 +1338,9 @@ This repository's documents, each to one purpose:
          the same bytes). Red first on the program before it, whose builds without the decoder were refused their
          decode; 10 of 10 mutations caught, and an 11th, the instance built with the flag on, shown equivalent. The cost
          step's comment, still saying times are held, is corrected.
+       - **AUD-45 added, after AUD-43 and AUD-44:** the loop's render held as the instructions it executes, which no
+         load moves, counted by Valgrind's cachegrind on CI's Linux job, so its CPU work is held as its size and memory
+         are (ROADMAP_DETAIL.md § AUD-45).
        - **CI on parts 3 and 4:** on `5cda679` green on Linux and Windows, GitHub finding its macOS job no runner ("not
          acquired"); on `44f8be9` green on every runner, macOS among them. **Every repository is even with its origin
          and clean,** nothing is left running, and every sibling is at kyoten's `.siblings`: `../kama-gpu` `e758573`,

@@ -467,6 +467,121 @@ for mode in debug release; do
     fi
 done
 
+step "the web-size ratchet holds a measurement to its record (tools/web-size.mjs, on crafted records)"
+# examples/loop's player's web code as a player gets it is held to its record, examples/loop/web-size.json, one build a
+# web route, each of named parts (decisions 90 and 96; from @kama/graphics' ratchet for its cube). A build's bytes are its
+# toolchain's as much as its source's, so each entry names the emcc that built it, and a build is held to the last entry
+# for its own emcc: above it fails, below it passes and says to lower it, and a build whose parts are not its record's
+# fails. One case: its name, what `check` must say and its status, the record ('-' for none), the build, and its parts,
+# `<name>=<bytes of brotli>`, on emcc 7.0.4.
+sizeCase() {
+    local name="$1" want="$2" dir="$OUT/web-size/$((++sizeCases))" got
+    rm -rf "$dir" && mkdir -p "$dir"
+    [ "$3" = - ] || printf '%s' "$3" > "$dir/record.json"
+    got="$(node tools/web-size.mjs check "$dir/record.json" "$4" 7.0.4 "${@:5}" 2>&1; echo "exit $?")"
+    got="${got//$dir\//<dir>/}"
+    gateCase "web-size: $name" "$want" "$got"
+}
+if ! command -v node >/dev/null 2>&1; then
+    echo "skip no node on PATH"
+else
+    sizeCases=0
+    # An entry: its parts as JSON, its code, its reason, and its emcc (7.0.4 unless named).
+    entry() {
+        printf '{"date":"2026-12-13","kama":"0.9.1136","emcc":"%s","parts":%s,"code":%s,"why":"%s"}' "${4:-7.0.4}" "$1" "$2" "$3"
+    }
+    pageParts='{"loop.wasm":100,"loop.js":50,"loop-worklet.js":30}'
+    one="{\"measures\":\"the loop\",\"builds\":{\"page\":{\"measures\":\"a build\",\"history\":[$(entry "$pageParts" 180 'the first measurement')]}}}"
+    lower='lower the record (tools/update-web-size.sh <route> "<why>")'
+    raise='raising the record takes a written reason (tools/update-web-size.sh <route> "<why>")'
+    sizeCase "a build its record's size passes" \
+        $'ok   the page build, 180 B of web code (loop.wasm 100 B, loop.js 50 B, loop-worklet.js 30 B) on emcc 7.0.4, as its record says\nexit 0' \
+        "$one" page loop.wasm=100 loop.js=50 loop-worklet.js=30
+    sizeCase "a build a byte over its record fails, saying by how much" \
+        "FAIL the page build, 181 B of web code (loop.wasm 100 B, loop.js 50 B, loop-worklet.js 31 B) on emcc 7.0.4, 1 B over its record's 180 B: $raise"$'\nexit 1' \
+        "$one" page loop.wasm=100 loop.js=50 loop-worklet.js=31
+    sizeCase "a build under its record passes, saying to lower the record" \
+        "ok   the page build, 170 B of web code (loop.wasm 100 B, loop.js 40 B, loop-worklet.js 30 B) on emcc 7.0.4, 10 B under its record's 180 B: $lower"$'\nexit 0' \
+        "$one" page loop.wasm=100 loop.js=40 loop-worklet.js=30
+    sizeCase "the record is its last entry, not its largest" \
+        "FAIL the page build, 190 B of web code (loop.wasm 100 B, loop.js 60 B, loop-worklet.js 30 B) on emcc 7.0.4, 10 B over its record's 180 B: $raise"$'\nexit 1' \
+        "{\"builds\":{\"page\":{\"history\":[$(entry '{"loop.wasm":150,"loop.js":50,"loop-worklet.js":30}' 230 'before'),$(entry "$pageParts" 180 'smaller')]}}}" \
+        page loop.wasm=100 loop.js=60 loop-worklet.js=30
+    sizeCase "the record is the last entry for the build's own emcc, not another's" \
+        $'ok   the page build, 180 B of web code (loop.wasm 100 B, loop.js 50 B, loop-worklet.js 30 B) on emcc 7.0.4, as its record says\nexit 0' \
+        "{\"builds\":{\"page\":{\"history\":[$(entry "$pageParts" 180 'here'),$(entry '{"loop.wasm":90,"loop.js":40,"loop-worklet.js":30}' 160 'another machine' 7.0.3)]}}}" \
+        page loop.wasm=100 loop.js=50 loop-worklet.js=30
+    sizeCase "each build is held to its own record" \
+        $'ok   the isolated build, 130 B of web code (loop.wasm 90 B, loop.js 40 B) on emcc 7.0.4, as its record says\nexit 0' \
+        "{\"builds\":{\"page\":{\"history\":[$(entry "$pageParts" 180 'page')]},\"isolated\":{\"history\":[$(entry '{"loop.wasm":90,"loop.js":40}' 130 'isolated')]}}}" \
+        isolated loop.wasm=90 loop.js=40
+    sizeCase "a build whose parts are not its record's fails, naming them" \
+        $'FAIL the page build\'s parts are loop.wasm, loop.js, where its record\'s are loop.wasm, loop.js, loop-worklet.js: write the change with tools/update-web-size.sh <route> "<why>"\nexit 1' \
+        "$one" page loop.wasm=100 loop.js=50
+    sizeCase "a record with no entry for the build's emcc fails" \
+        $'FAIL the record\'s page build has no entry for emcc 7.0.4 (it has 7.0.3): write one with tools/update-web-size.sh <route> "<why>"\nexit 1' \
+        "{\"builds\":{\"page\":{\"history\":[$(entry "$pageParts" 180 'another machine' 7.0.3)]}}}" page loop.wasm=100 loop.js=50 loop-worklet.js=30
+    sizeCase "a record with no entry at all fails" \
+        $'FAIL the record\'s page build has no entry for emcc 7.0.4 (it has none): write one with tools/update-web-size.sh <route> "<why>"\nexit 1' \
+        '{"builds":{"page":{"history":[]}}}' page loop.wasm=100 loop.js=50 loop-worklet.js=30
+    sizeCase "a record without the build fails" \
+        $'FAIL the record at <dir>/record.json has no isolated build: write one with tools/update-web-size.sh <route> "<why>"\nexit 1' \
+        "$one" isolated loop.wasm=90 loop.js=40
+    sizeCase "no record fails" \
+        $'FAIL no record at <dir>/record.json: write one with tools/update-web-size.sh <route> "<why>"\nexit 1' - page loop.wasm=100
+    sizeCase "a record that is not JSON fails" $'FAIL the record at <dir>/record.json is not JSON\nexit 1' '{"builds": {' page loop.wasm=100
+    sizeCase "a record whose entry gives no reason fails" \
+        $'FAIL the page build\'s last entry for emcc 7.0.4, of 2026-12-13, gives no reason\nexit 1' \
+        "{\"builds\":{\"page\":{\"history\":[$(entry "$pageParts" 180 '')]}}}" page loop.wasm=100 loop.js=50 loop-worklet.js=30
+    sizeCase "a record whose code is not its parts' sum fails" \
+        $'FAIL the page build\'s last entry for emcc 7.0.4, of 2026-12-13, says 181 B of code, where its parts are 180 B\nexit 1' \
+        "{\"builds\":{\"page\":{\"history\":[$(entry "$pageParts" 181 'off by one')]}}}" page loop.wasm=100 loop.js=50 loop-worklet.js=30
+    sizeCase "a build that is no route fails" $'FAIL \'other\' is not a build: they are page and isolated\nexit 1' "$one" other loop.wasm=100
+    sizeCase "a part of nothing fails" $'FAIL the part loop.js measured nothing\nexit 1' "$one" page loop.wasm=100 loop.js=0 loop-worklet.js=30
+    sizeCase "a part named twice fails" $'FAIL the part loop.js is named twice\nexit 1' "$one" page loop.wasm=100 loop.js=50 loop.js=30
+    sizeCase "a part without its bytes fails" $'FAIL \'loop.js\' is not a part and its bytes, <name>=<bytes>\nexit 1' "$one" page loop.wasm=100 loop.js
+    # `record` writes the record: with a reason, an entry the check then holds; with none, nothing; a second build beside
+    # the first; and a record that changes nothing, refused.
+    dir="$OUT/web-size/record"
+    rm -rf "$dir" && mkdir -p "$dir"
+    said="$(node tools/web-size.mjs record "$dir/record.json" page 0.9.1136 7.0.4 '' loop.wasm=100 loop.js=50 loop-worklet.js=30 2>&1; echo "exit $?")"
+    if [ "$said" = $'FAIL a record takes a written reason\nexit 1' ] && [ ! -e "$dir/record.json" ]; then
+        echo "ok   gate: web-size: a record with no reason is refused, and nothing is written"
+    else
+        echo "FAIL gate: web-size: a record with no reason: said '$said', or wrote a record"; failed=1
+    fi
+    node tools/web-size.mjs record "$dir/record.json" page 0.9.1136 7.0.4 'the first measurement' loop.wasm=100 loop.js=50 loop-worklet.js=30 > /dev/null 2>&1 || true
+    node tools/web-size.mjs record "$dir/record.json" page 0.9.1136 7.0.4 'smaller' loop.wasm=90 loop.js=50 loop-worklet.js=30 > /dev/null 2>&1 || true
+    node tools/web-size.mjs record "$dir/record.json" page 0.9.1136 7.0.3 'another machine' loop.wasm=95 loop.js=45 loop-worklet.js=30 > /dev/null 2>&1 || true
+    node tools/web-size.mjs record "$dir/record.json" isolated 0.9.1136 7.0.4 'the isolated route' loop.wasm=80 loop.js=40 > /dev/null 2>&1 || true
+    said="$(node tools/web-size.mjs check "$dir/record.json" page 7.0.4 loop.wasm=90 loop.js=50 loop-worklet.js=30 2>&1; echo "exit $?")"
+    entries="$(node -e 'const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); console.log(Object.entries(r.builds).map(([b, x]) => b + ":" + x.history.map(e => e.emcc + "/" + e.code + "/" + e.why).join("|")).join(","))' "$dir/record.json" 2>&1 || true)"
+    if [ "$said" = $'ok   the page build, 170 B of web code (loop.wasm 90 B, loop.js 50 B, loop-worklet.js 30 B) on emcc 7.0.4, as its record says\nexit 0' ] \
+            && [ "$entries" = "page:7.0.4/180/the first measurement|7.0.4/170/smaller|7.0.3/170/another machine,isolated:7.0.4/120/the isolated route" ]; then
+        echo "ok   gate: web-size: a record with a reason is appended as the last entry for its build and emcc, which the check then holds"
+    else
+        echo "FAIL gate: web-size: four records, then the check: said '$said', and the entries are '$entries'"; failed=1
+    fi
+    said="$(node tools/web-size.mjs record "$dir/record.json" page 0.9.1136 7.0.4 'again' loop.wasm=90 loop.js=50 loop-worklet.js=30 2>&1; echo "exit $?")"
+    gateCase "web-size: a record that changes nothing is refused" \
+        $'FAIL the record already says 170 B (loop.wasm 90 B, loop.js 50 B, loop-worklet.js 30 B) for the page build on emcc 7.0.4\nexit 1' "$said"
+fi
+# Whether Closure ran over a player's release JS, as `closured` asks of the tests': emscripten's runtime declares
+# `ENVIRONMENT_IS_NODE`, and only Closure renames it. Held to two crafted files.
+playerClosured() {   # <js> <what>
+    if grep -q 'ENVIRONMENT_IS_NODE' "$1"; then
+        echo "FAIL $2: $1 still names ENVIRONMENT_IS_NODE, so Closure never ran over it"
+        return 1
+    fi
+    echo "ok   $2: Closure ran over its JS"
+}
+mkdir -p "$OUT/web-size"
+printf 'var ENVIRONMENT_IS_NODE = typeof process == "object";\n' > "$OUT/web-size/unclosured.js"
+printf 'var a="object"==typeof process;\n' > "$OUT/web-size/closured.js"
+gateCase "a player's JS still naming ENVIRONMENT_IS_NODE was not run through Closure" "FAIL" \
+    "$(playerClosured "$OUT/web-size/unclosured.js" crafted | cut -c1-4)"
+gateCase "a player's JS that does not name it was" "ok" "$(playerClosured "$OUT/web-size/closured.js" crafted | cut -c1-2)"
+
 # examples/loop (AUD-29's Done; decisions 88 to 90) on the tests' legs (tools/legs.sh): `loop offline`, the loop rendered
 # offline and held to the file's own samples and to its golden, examples/loop/goldens/loop.hash, on every leg; and natively
 # `loop live`, the loop played on miniaudio's null device through a recording device, every frame it was handed held to the
@@ -1288,6 +1403,43 @@ for route in isolated page; do
             playedThrough "$log" "the player on the web, the $route route, in $kind"
         done <<< "$browsers"
     done
+done
+
+# examples/loop's player as a player gets it (decisions 90 and 96), each web route a build of its own, held to its record
+# in examples/loop/web-size.json (tools/web-size.mjs): the page route's wasm, JS and worklet instance, the loop's
+# headline, then the isolated route's wasm and JS, what a threaded program ships instead, each part at brotli quality 11.
+# Above its record a build fails, and raising the record takes a written reason (tools/update-web-size.sh <route>
+# "<why>"); below it, it passes and says to lower it. Each is built as the player's web runs build it, at --release with
+# its harness left out, and must have been run through Closure.
+for route in page isolated; do
+    step "examples/loop's player as a player gets it, the $route route: its web code held to its record"
+    if ! haveWasm; then
+        echo "skip no emcc or node on PATH (run from an interactive UCRT64 shell on Windows, bash -lic)"
+        continue
+    fi
+    if ! buildLoopPlayerWeb "$route"; then
+        echo "FAIL examples/loop's player, the $route route, did not build for the web"
+        failed=1
+        continue
+    fi
+    if ! playerClosured "$OUT/loop-player-web-$route/loop.js" "examples/loop's player, the $route route"; then
+        failed=1
+        continue
+    fi
+    if [ "$route" = page ]; then
+        packsNone "$OUT/loop-player-web-page/instance/loop-worklet.js" "examples/loop's player, the page route's worklet instance," || continue
+    fi
+    if parts="$(measureLoopPlayer "$route")"; then
+        said="$(node tools/web-size.mjs check "$LOOP_RECORD" "$route" "$(emccVersion)" $parts)" && code=0 || code=$?
+        echo "${said:0:5}examples/loop's player as a player gets it: ${said:5}"
+        if [ "$code" != 0 ]; then
+            [ "${said:0:4}" = FAIL ] || echo "FAIL tools/web-size.mjs check: exit $code"
+            failed=1
+        fi
+    else
+        echo "FAIL examples/loop's player, the $route route, could not be measured: $parts"
+        failed=1
+    fi
 done
 
 echo

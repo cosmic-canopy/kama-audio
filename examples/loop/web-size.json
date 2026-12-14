@@ -1,0 +1,38 @@
+{
+  "measures": "examples/loop's player as a player gets it, each web route a build of its own (AGENTS.audio.md decisions 90 and 96): each part at brotli quality 11, without the page shell or the WAV (tools/web-size.mjs). Each entry is a size the build had on the emcc it names, and why.",
+  "builds": {
+    "page": {
+      "measures": "the page route, `--target WEB_PAGE`, at --release with --select PART=LOOP_PLAYER: its wasm, its JS and its worklet's instance (`--target AUDIO_WORKLET_INSTANCE --select FILES=LOOP_NO_FILES`, which the page build packs among its files). The loop's headline (decision 96).",
+      "history": [
+        {
+          "date": "2026-12-13",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 76470,
+            "loop.js": 13722,
+            "loop-worklet.js": 33129
+          },
+          "code": 123321,
+          "why": "The loop's player enters with what it measures, the loop's headline (AUD-29's Done, step 6; decisions 90, 96 and 97): the page route's player, --target WEB_PAGE at --release with its harness left out, which plays the loop at --volume on the package's web device, a build that needs no headers. Its parts are the page's wasm and JS, and its worklet's instance, --target AUDIO_WORKLET_INSTANCE with none of the loop's files and its main a stub (106,125 B before brotli), which ships among the page build's packed files beside the WAV. The page's wasm was within 56 B of the isolated route's, measured in the same run."
+        }
+      ]
+    },
+    "isolated": {
+      "measures": "the isolated route, `--target WASM`, at --release with --select PART=LOOP_PLAYER: its wasm and its JS, what a threaded program ships instead.",
+      "history": [
+        {
+          "date": "2026-12-13",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 76414,
+            "loop.js": 13580
+          },
+          "code": 89994,
+          "why": "The loop's player on the isolated route enters with what it measures (AUD-29's Done, step 6; decisions 90, 96 and 97): --target WASM at --release with its harness left out, one build whose memory is shared, so the page must be served cross-origin isolated; its wasm and its JS. What a threaded program ships beside the page route's, and plays instead where the page is isolated."
+        }
+      ]
+    }
+  }
+}

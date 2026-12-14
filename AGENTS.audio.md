@@ -1285,7 +1285,7 @@ This repository's documents, each to one purpose:
          the headline, the owner's "Yes, measure both, page route as the headline".
        - **Decision 97:** the player takes `--volume`, and the gate runs it natively at volume 0 on every machine, the
          owner's "yes, add --volume and run it at 0 everywhere".
-       - **Step 6's first part, the player plays** (the commit after `ed8035b`): `loop play [--volume <0 to 100>]`,
+       - **Step 6's first part, the player plays** (`0a1fcdb`): `loop play [--volume <0 to 100>]`,
          natively on the default output and on the web on either route, saying the gain read back from its node and the
          clock it reached. The gate refuses 7 malformed volumes, plays it natively at volume 0, debug and release, on
          this Mac's real output in silence, and on the web on both routes in both browsers at `--release`, and reads the
@@ -1293,7 +1293,15 @@ This repository's documents, each to one purpose:
          real-output leg skipped the same mode. The loop now follows the template: its `main` is gated out of the
          worklet's instance beside a stub, which took the release instance from 108,048 bytes to 106,125. 16 of 16
          mutations caught, none heard: a native run a mutation could sound was stopped at its gain line, before the
-         source starts.
+         source starts. The gate green on real output, 2,376 lines `ok`, none skipped.
+       - **Step 6's second part, the web code held to its record** (decision 96): `tools/web-size.mjs`, from
+         `@kama/graphics`' ratchet for its cube, holds each route's player, built at `--release` as a player gets it
+         with its harness left out and run through Closure, to `examples/loop/web-size.json` at brotli quality 11. The
+         page route, the headline, is 123,321 B: its wasm 76,470, its JS 13,722 and its worklet's instance 33,129,
+         which ships among the page build's packed files. The isolated route is 89,994 B: its wasm 76,414 and its JS
+         13,580. Both are on kama 0.9.1136 and emcc 7.0.4. `tools/update-web-size.sh <page|isolated> "<why>"` alone
+         writes an entry. Red first on the tool's absence and then on no record; 21 crafted cases and 2 crafted Closure
+         files; 21 of 21 mutations caught. The gate green on real output, 2,404 lines `ok`, none skipped.
        - **Every repository is even with its origin and clean,** nothing is left running, and every sibling is at
          kyoten's `.siblings`: `../kama-jolt` was fast-forwarded to `712a2c2` and `fps` to `1fe13bb`, the commits
          kyoten records. `../kama-gpu` and `../kama-graphics` stay at theirs, their origins ahead with the Linux box's
@@ -1302,11 +1310,20 @@ This repository's documents, each to one purpose:
          1. If the ring's million commands stall again, its words say which: a gap past 5 s is the machine paused, and
             a short one with 0 reported is the consumer thread late to start. Each is the owner's to decide (the window
             counting only the producer's watched time, or a longer one), with the evidence.
-         2. Step 6's rest (decisions 90 and 96): both routes' web code held to `examples/loop/web-size.json`, one
-            record a route, the page route's the headline, its parts named (`tools/web-size.mjs`, from
-            `@kama/graphics`', on crafted records; drafted in the git-ignored `.scratch/play97/web-size.draft.mjs`);
-            then the render cost, the context's memory and what `AUDIO_WAV` adds; then the rows and AUD-29's *Done*.
-         3. When kama answers KAUD-21: the loop's WAV back at its root, its `FILES` group and the gate's two selects
+         2. Step 6's rest (decisions 90 and 96): the render cost, in ms of one core per second of audio, natively
+            and on wasm under node; the context's memory, the page route holding a buffer twice; and what
+            `AUDIO_WAV` adds, in bytes with and without it and in decode time per second of audio. Then the FEATURES
+            rows, "<n> KB, the loop's" from the page route's record with the isolated route's beside it, and AUD-29's
+            *Done*.
+         3. Measure what each build carries that it cannot run, for the owner. `audio::graph::Link` (decision 71)
+            picks in place or by message at run time, so the isolated route's and the native builds carry the
+            by-message side (`Posted`), which only the page route uses. The page build needs its in-place side, since
+            an offline context renders in place on every route. A probe with the by-message arm left out of the
+            isolated build says the bytes, and then the owner decides whether a build-time choice is worth it.
+         4. The gate's last word on itself, as `@kama/graphics`' has: a run that printed a FAIL line fails, whatever
+            its status. Today a check that prints FAIL and forgets to set `failed` passes, so part 1's and part 2's
+            mutations dropping `failed=1` were not counted.
+         5. When kama answers KAUD-21: the loop's WAV back at its root, its `FILES` group and the gate's two selects
             gone; `packsNone` and the processor's guard stay.
 
        **Readied at the owner's word at the end of the session of 2026-12-13** ("Are we ready for next session?"):

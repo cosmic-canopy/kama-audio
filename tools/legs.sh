@@ -69,3 +69,43 @@ runLoopLeg() {
         (cd "$OUT/loop-native-$mode" && "./loop$EXE" "$run") 2>&1 | tr -d '\r' | tee "$log"
     fi
 }
+
+# examples/loop's player as a player gets it (decisions 90 and 96): built for the web at --release with its harness left
+# out, on a route, into $OUT/loop-player-web-<route>/, as the player's web runs build it. The page route's worklet
+# instance is built first, with none of the loop's files (decision 95), and packed by the page's build from
+# examples/loop/instance/. Its parts are measured at brotli quality 11 and held to examples/loop/web-size.json
+# (tools/web-size.mjs), which tools/update-web-size.sh writes.
+LOOP_RECORD="examples/loop/web-size.json"
+emccVersion() { emcc -dumpversion 2>/dev/null | tr -d '\r'; }
+buildLoopPlayerWeb() {   # <page|isolated>
+    local route="$1" to="$OUT/loop-player-web-$1" target=WASM
+    rm -rf "$to"
+    if [ "$route" = page ]; then
+        target=WEB_PAGE
+        if ! "$KAMA" build examples/loop/kama.json --release --select PART=LOOP_PLAYER --select FILES=LOOP_NO_FILES \
+                --target AUDIO_WORKLET_INSTANCE -o "$to/instance/loop-worklet.js" > "$OUT/build-loop-player-web-instance.log" 2>&1; then
+            tail -n 20 "$OUT/build-loop-player-web-instance.log"
+            return 1
+        fi
+        mkdir -p examples/loop/instance
+        cp "$to/instance/loop-worklet.js" examples/loop/instance/loop-worklet.js
+    fi
+    if ! "$KAMA" build examples/loop/kama.json --release --select PART=LOOP_PLAYER --target "$target" -o "$to/loop.js" \
+            > "$OUT/build-loop-player-web-$route.log" 2>&1; then
+        tail -n 20 "$OUT/build-loop-player-web-$route.log"
+        return 1
+    fi
+}
+# The route's parts, `<name>=<bytes of brotli>` each, for tools/web-size.mjs: its wasm and its JS, and on the page route
+# its worklet's instance.
+measureLoopPlayer() {   # <page|isolated>
+    local to="$OUT/loop-player-web-$1" names=(loop.wasm loop.js) files said sizes i
+    files=("$to/loop.wasm" "$to/loop.js")
+    if [ "$1" = page ]; then
+        names+=(loop-worklet.js)
+        files+=("$to/instance/loop-worklet.js")
+    fi
+    said="$(node tools/web-size.mjs measure "${files[@]}" 2>&1)" || { echo "$said"; return 1; }
+    read -ra sizes <<< "$said"
+    for i in "${!names[@]}"; do printf '%s=%s ' "${names[$i]}" "${sizes[$i]}"; done
+}

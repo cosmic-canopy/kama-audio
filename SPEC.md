@@ -2630,6 +2630,19 @@ gain, what cosmic-forge's page needs (its CF-24) without the page. It is a progr
   - it refuses `offline` and `live` by name;
   - it ships the WAV alone, the golden left out with the harness's own `assets` (a `select` value's `assets`, kama's
     KR-432).
+- **Its web code as a player gets it is held to its record,** `examples/loop/web-size.json`, one build a web route
+  (decisions 90 and 96; `tools/web-size.mjs`, from `@kama/graphics`' ratchet for its cube):
+  - each route's player is built as its web runs build it, at `--release` with its harness left out, and must have
+    been run through Closure, its JS naming no `ENVIRONMENT_IS_NODE`;
+  - the page route's build is its wasm, its JS and its worklet's instance, which ships among the page build's packed
+    files and so is named as a part; it is the loop's headline. The isolated route's is its wasm and its JS, what a
+    threaded program ships instead;
+  - each part is measured at brotli quality 11, without the page shell or the WAV, and the build is held to the last
+    entry for its own emcc: above it the gate fails, saying by how much; below it, it passes and says to lower the
+    record; a build whose parts are not its record's fails, naming them;
+  - `tools/update-web-size.sh <page|isolated> "<why>"` alone writes an entry, with its date, its kama and emcc, each
+    part's bytes, their sum and its reason. A raise is never refused and takes its reason; so does a drop;
+  - the tool is held to 21 crafted cases, and the Closure check to 2 crafted files.
 - **Its worklet's instance carries none of its runs** (the template, above): `main` is gated `!AUDIO_WORKLET_INSTANCE`
   beside a stub `main`, and `src/instance.kama` holds the twins of the runs the instance leaves out, so `main.kama`
   imports the same names in every build.
@@ -3572,3 +3585,23 @@ loop's source starts at 0.5 s, so none was heard:
   `ok` line alone would have let through;
 - the gate's skip whatever the run's status or whichever mode the real-output leg skipped, a player held as carrying the
   harness, and a clock short of the end passing: each by the gate's crafted cases or the native runs.
+
+### The loop's web code held to its record (decision 96, 2026-12-13)
+
+The player's web code as a player gets it is measured on both routes, each held to its own record in
+`examples/loop/web-size.json`. Red first: the gate's 21 crafted cases and both routes' measurements, with
+`tools/web-size.mjs` not yet written; then both routes failed for want of a record until each was written by
+`tools/update-web-size.sh`. Green: the 21 crafted cases, the 2 crafted Closure files, and both routes "as its record
+says". **21 of 21 caught, none by a hang** (`.scratch/play97/mutate2.py`, each file restored byte for byte):
+- the tool's verdict: a build a byte over its record passing; one under it not told to lower it; the record read from
+  its first entry, or from every emcc's entries; the parts not held to the record's; an entry whose code is not its
+  parts' sum, or that gives no reason, taken; any build name taken; a part of nothing, a part named twice, and a part
+  without its bytes taken: each by a crafted case;
+- the tool's writing: a record with no reason, or one that changes nothing, written; every record written to the page
+  build: each by a crafted case;
+- the Closure check never failing: by its crafted file;
+- the measurement itself: brotli at quality 9 (133,952 B on the page route); the page route measured without its
+  worklet's instance; the instance built with the loop's files, which a worklet cannot fetch (decision 95); the
+  harness's build measured in the player's place (135,369 B); another emcc's entry asked for; and the instance carrying
+  the program's `main`, which pulls the play's parsing into it (34,815 B, 1,686 B over its stub's): each by the
+  measurement against its record.

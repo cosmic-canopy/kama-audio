@@ -1263,7 +1263,14 @@ This repository's documents, each to one purpose:
          within its deadline, until the page holds none of an earlier case's. Red first with a probe holding a lost
          context's release 150 ms; green in Chrome for Testing and on Firefox's mock, debug and release; 2 of 2
          mutations caught (SPEC.md § Proved by mutation).
-       - **`examples/loop`'s step 5, the page route, and decision 95:** `loop live` on the `WEB_PAGE` build, its
+       - **CI on the close case's commit** (`513ff44`): the page route green on macOS, and two reds elsewhere, each a
+         first. On macOS the loop's isolated route in Firefox, debug, on its mock: a read whose newest frame was the
+         start's quantum's last, 37 frames of silence then the loop's first 27, which the placement called nowhere in
+         the loop; the run now places it at the start, and holds that first on crafted windows (5 of 5 mutations
+         caught). On Windows the ring's million commands: the consumer drained nothing in the producer's 5 s, which a
+         probe starting it 6 s late reproduces word for word; the words now say what the consumer had reported and the
+         producer's longest gap between checks, so a recurrence tells a late thread from a paused machine.
+       - **`examples/loop`'s step 5, the page route, and decision 95** (`a2a8141`): `loop live` on the `WEB_PAGE` build, its
          worklet's instance packed from `examples/loop/instance/` and opened on a Blob URL, played exactly in debug
          and was silent in release. kama packs a build's files into its worklet build too, and a worklet cannot fetch
          them: the release instance waits on emscripten's data loader forever, and the debug one starts without them
@@ -1275,10 +1282,14 @@ This repository's documents, each to one purpose:
        - **Every repository is even with its origin and clean,** nothing is left running, and every sibling is at
          kyoten's `.siblings`.
        - **Next:**
-         1. CI on step 5's commit, and fix it first if red.
-         2. Step 6: the measurement and AUD-29's *Done* (decision 90), after the owner's answer to which build is the
+         1. CI on the placement's and the words' commit, and fix it first if red. Step 5's commit, `a2a8141`, ran before
+            them, so its macOS and Windows jobs may show the two reds above again.
+         2. If the ring's million commands stall again, its words say which: a gap past 5 s is the machine paused, and
+            a short one with 0 reported is the consumer thread late to start. Each is the owner's to decide (the window
+            counting only the producer's watched time, or a longer one), with the evidence.
+         3. Step 6: the measurement and AUD-29's *Done* (decision 90), after the owner's answer to which build is the
             loop's: the isolated route's (`--target WASM`) or the page route's (`--target WEB_PAGE`), both now played.
-         3. When kama answers KAUD-21: the loop's WAV back at its root, its `FILES` group and the gate's two selects
+         4. When kama answers KAUD-21: the loop's WAV back at its root, its `FILES` group and the gate's two selects
             gone; `packsNone` and the processor's guard stay.
 
        **Readied at the owner's word at the end of the session of 2026-12-13** ("Are we ready for next session?"):

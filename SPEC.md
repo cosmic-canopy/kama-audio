@@ -89,7 +89,10 @@ side pops.
     taken;
   - a million commands cross to a second thread (a pthread natively, a Wasm Worker on wasm) whole and in order;
   - a million staged in batches of 5 cross with each batch seen whole: whenever the consumer finds the ring empty, it
-    has seen a whole number of batches.
+    has seen a whole number of batches;
+  - each fails when nothing more arrives in 5 s, saying what the consumer had reported when the producer gave up and
+    the producer's own longest gap between two of its checks: 0 reported with a short gap is a consumer that never
+    ran, and a gap past 5 s is the producer not running either, as when the machine paused.
 
 ### `audio::rt::Backlog<T, A>`
 
@@ -2587,8 +2590,11 @@ gain, what cosmic-forge's page needs (its CF-24) without the page. It is a progr
     window the newest 32,768 frames, both channels mixed as `(L + R) / 2`, exact for the file's samples halved;
   - each window read is found at its one place in the loop, by the one phase whose 64 frames end it, which noise makes
     unique, and walked back to its first frame: each the loop's frame at its phase, across the seam from its last frame
-    to its first, or silence before the first frame played, which is the start. Its loops before it come from the
-    browser's clock, which its phase corrects to the frame;
+    to its first, or silence before the first frame played, which is the start. A window ending fewer than 64 frames
+    after the start, whose newest frames are the loop's first with silence before them, is placed at the start. Its
+    loops before it come from the browser's clock, which its phase corrects to the frame. The run first holds the
+    placement on crafted windows ending 1 to 64 frames after the start, each placed with the start at its frame, and
+    says so in a line the gate holds;
   - the run reads every 0.1 s from before the start until a window passes the render's last frame, 95,999 frames after
     the start: each read less than a window after the one before it, so every frame from the start on is read, the
     first seam among them, and the start read once, at one frame;
@@ -3503,3 +3509,21 @@ on an instance packed with its files, which now fails in 6 s, its context closed
 - **Not held by a case:** the processor's console line, and its making no far side when the factory settles after a
   wait, which no instance that waits on a file reaches. The loop's failing at once when its context closes is its
   words, measured once: 6 s and "its device lost", against 20 s and "the context closed".
+
+### The loop's start within a window's newest 64 frames, and the crossing case's words (2026-12-13)
+
+CI's run on the close case's commit (`513ff44`) was red twice more, each a first:
+- **macOS, the loop on the isolated route in Firefox, debug, on its mock:** "the window's newest 64 frames are nowhere
+  in the loop". A read whose newest frame is the start's quantum's last, frame 24,063, holds 37 frames of silence, then
+  the loop's first 27, which no phase of the loop is. On the runner's mock a read advances about ten quanta, so a run
+  lands on it about once in ten. Red first: the run's self-check on crafted windows, before the fix, in CI's words.
+  Green: the loop on both routes in Chrome for Testing and Firefox, debug and release. **5 of 5 caught, none by a
+  hang:** the start searched only to 31 frames, placed a frame late, and gone, each by the self-check; the self-check's
+  line and the run's own `ok` line each missing, by the gate's `loopHeld` on a log without it. The search's silence
+  check is shown equivalent: a window whose earlier frames sound is refused by the walk back without it.
+- **Windows, the ring's million commands:** "stopped at seq 256 of 1000000: nothing more arrived in 5 s". The seq is
+  the consumer's count at the join, one ring's 256, so it drained nothing until the producer had given up. A probe
+  starting the consumer 6 s late (`.scratch/flake95/`, `THR_PROBE_LATE` in `tests/csrc/thr.c`, restored byte for byte)
+  says CI's words exactly. The words now add what the consumer had reported, 0 in the probe, and the producer's longest
+  gap between checks, 1 ms in the probe: a late consumer, where a paused machine would show 5 s or more. No bound
+  changed.

@@ -69,7 +69,9 @@ type resource LiveWeb implements App {
         this.began = nowNs();
     }
 
-    // The newest window's phase in the loop: the one phase whose last 64 frames are the window's last 64, or -1.
+    // The newest window's phase in the loop: the one phase whose last 64 frames are the window's last 64; or, when the
+    // window ends fewer than 64 frames after START, m - 1 for the one m whose newest m frames are the loop's first m,
+    // every frame before them silent. -1 when none, -2 when more than one.
     fn int64 tailPhase() {
         int64 n = cast<int64>(WINDOW);
         int64 p = 0;
@@ -88,8 +90,29 @@ type resource LiveWeb implements App {
             }
             p = p + 1;
         }
+        // START within the newest 64 frames: the loop's first m frames newest, silence before them.
+        int64 m = 1;
+        while (m < 64) {
+            bool first = true;
+            int64 j = 0;
+            while (first && j < m) {
+                if (bitcast<uint32>(this.seen[cast<isize>(n - m + j)]) != bitcast<uint32>(this.mix[cast<isize>(j)])) { first = false; }
+                j = j + 1;
+            }
+            int64 k = 0;
+            while (first && k < n - m) {
+                if (this.seen[cast<isize>(k)] != 0) { first = false; }
+                k = k + 1;
+            }
+            if (first) {
+                if (found >= 0) { return -2; }
+                found = m - 1;
+            }
+            m = m + 1;
+        }
         return found;
     }
+
 
     // The window just read, placed and held frame for frame; `browserEnd` the browser's frame at the read.
     fn Place placed(int64 browserEnd) {
@@ -155,7 +178,35 @@ type resource LiveWeb implements App {
         return at;
     }
 
+    // The placement held first, on crafted windows: each ending m frames after START, from 1 to 64, silence before it,
+    // must be placed with START at its frame. A read lands on one of them when its newest frame is the start's quantum's
+    // last, which a slow output makes likely (CI's macOS runner, Firefox's mock, 2026-12-13).
+    fn string placesNearStart() {
+        int64 n = cast<int64>(WINDOW);
+        int64 m = 1;
+        while (m <= 64) {
+            int64 k = 0;
+            while (k < n) {
+                this.seen[cast<isize>(k)] = k < n - m ? 0.0 : this.mix[cast<isize>(k - (n - m))];
+                k = k + 1;
+            }
+            Place at = this.placed(browserEnd: START + m - 1);
+            int64 startAt = at.startAt;
+            string why = copy this.fault;
+            this.fault = "";
+            this.startBrowser = -1;
+            if (!why.isEmpty()) { return "a window ending ${m} frames after the start was not placed: ${why}"; }
+            int64 want = n - m;
+            if (!at.ok || startAt != want) { return "a window ending ${m} frames after the start put it at the window's frame ${startAt}, not ${want}"; }
+            m = m + 1;
+        }
+        return "";
+    }
+
     unsafe fn void begin() {
+        string placing = this.placesNearStart();
+        if (!placing.isEmpty()) { this.fault = give placing; return; }
+        println(s: "ok   loop, live, web: a window ending 1 to 64 frames after the start is placed at it");
         string why = "";
         Optional<DynamicArray<uint8>> read = fileBytes(why: why);
         DynamicArray<uint8> bytes = match (give read) {

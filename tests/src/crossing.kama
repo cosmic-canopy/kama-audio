@@ -165,12 +165,16 @@ unsafe fn void crossThrough(ref Tally t, const ref string name, int64 batch, Pro
             int64 seq = 0;
             int64 lastSeen = -1;
             int64 lastChange = thr_now_ns();
+            int64 lastCheck = lastChange;
+            int64 longestGap = 0;
             bool stalled = false;
             while (c.progress() < COUNT && !c.stoppedEarly() && !stalled) {
                 int64 before = seq;
                 seq = step(c: c, next: seq);
                 if (seq == before || seq % 4096 == 0) {
                     int64 now = thr_now_ns();
+                    if (now - lastCheck > longestGap) { longestGap = now - lastCheck; }
+                    lastCheck = now;
                     int64 seenNow = c.progress();
                     if (seenNow != lastSeen) {
                         lastSeen = seenNow;
@@ -183,6 +187,13 @@ unsafe fn void crossThrough(ref Tally t, const ref string name, int64 batch, Pro
             if (stalled) { c.giveUp(); }
             thr_join();
             string why = c.verdict();
+            // A stall's words say what the other thread had reported when the producer gave up, 0 when it had drained
+            // nothing, and the producer's own longest gap between two checks: one past the window says the producer
+            // was not running either, as when the machine itself paused.
+            if (stalled && !why.isEmpty()) {
+                int64 gapMs = longestGap / 1000000;
+                why = why + "; when the producer gave up, the other thread had reported ${lastSeen} seen, and the producer's longest gap between two of its checks was ${gapMs} ms";
+            }
             t.verdict(name: name, why: why);
         }
         case Err(error: e): {

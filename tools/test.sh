@@ -1165,7 +1165,8 @@ for route in isolated page; do
                 failed=1
             fi
             loopHeld "$log" "live on the web, the $route route, in $kind, $mode" "$mode" "^loop: live, web, on the $route route\$" \
-                '^ok   loop, live, web: ' '^loop: live, 0 failed$'
+                '^ok   loop, live, web: a window ending 1 to 64 frames after the start is placed at it$' \
+                '^ok   loop, live, web: every frame read' '^loop: live, 0 failed$'
         done <<< "$browsers"
     done
 done

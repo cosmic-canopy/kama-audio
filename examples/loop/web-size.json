@@ -56,6 +56,23 @@
           "why": "The player refuses the harness's new run, `loop cost` (decision 98), by name: one more run in main's dispatch and its refusal in src/player.kama, measured as 153 B more raw wasm on the page build and 52 B on the isolated one, from the same source change, which each build's optimizer compiles to code of its own."
         }
       ]
+    },
+    "page-no-wav": {
+      "measures": "the page route's build as `page` with AUDIO_WAV off (`--undefine AUDIO_WAV`), its buffer made from the file's samples by the example: the page build less the WAV decoder, so the two say what it adds (FEATURES.md's WAV row).",
+      "history": [
+        {
+          "date": "2026-12-14",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 75052,
+            "loop.js": 13726,
+            "loop-worklet.js": 33129
+          },
+          "code": 121907,
+          "why": "The page build with AUDIO_WAV off (decision 83), the player making its buffer from loop.wav's 16-bit samples itself (`decoded`'s twin in examples/loop/src/main.kama): 1,605 B under the page build's 123,512, its wasm 1,611 B less and its JS 6 B more, its worklet's instance the same bytes. So the WAV decoder adds 1.6 KB of web code after brotli to the page build, against a program that reads the file's samples itself (FEATURES.md's WAV row)."
+        }
+      ]
     }
   }
 }

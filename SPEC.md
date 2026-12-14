@@ -2563,7 +2563,12 @@ gain, what cosmic-forge's page needs (its CF-24) without the page. It is a progr
   The gate holds the file to the script's bytes, and holds the script to refusing a frame equal to the one after it (the
   last and the first among them), on 5 crafted copies.
 - **Its graph:**
-  - the WAV is read through `std::asset` and decoded by `decodeAudioData` in one poll;
+  - the WAV is read through `std::asset` and decoded by `decodeAudioData` in one poll. Built with `AUDIO_WAV` off
+    (decision 83), the example makes the buffer itself instead, from the file's 16-bit samples read from its bytes as
+    `loop offline` reads them, through `AudioBuffer.make` and `copyToChannel`, and says so in a line: so a build
+    without the decoder still plays, and measures what the decoder adds. The gate builds the harness that way natively
+    at release and holds its `loop offline` to the file and to the same golden, so that buffer is the decoder's to the
+    bit;
   - it plays on a source looping it whole, started at frame 24,037: 0.5 s in, so a live context is wired first, and
     37 frames past a quantum's edge;
   - it goes through a gain of 0.5, a power of two, so each sample is exactly halved, and so is the web's mono mix; the
@@ -2618,29 +2623,34 @@ gain, what cosmic-forge's page needs (its CF-24) without the page. It is a progr
     which the harness's live runs hold frame for frame;
   - it says the clock it reached and the render's end, and fails at its patience (10 s natively, 20 s on the web) or at
     once when its context closes, its device lost;
-  - the gate plays it natively at volume 0 on the default output, debug and release, in silence, as the real-output leg
-    writes silence: its gain held at 0, its clock held past the render's end by the gate itself (`playedThrough`, on
+  - the gate plays it natively at volume 0 on the default output, debug and release, and at release with `AUDIO_WAV`
+    off, which must say it made its buffer from the file's samples where the others must not, in silence, as the
+    real-output leg writes silence: its gain held at 0, its clock held past the render's end by the gate itself (`playedThrough`, on
     crafted lines). A machine with no output skips it only where the real-output leg skipped the same mode in that run
     (`playSkipped`, on crafted cases); a program is given no listing of outputs, so the player says only that the output
     could not be opened. On the web it runs at `--release`, as a player gets it, on each route in each browser, on the
     fake outputs, at volume 0, held the same way;
   - the gate refuses, on the debug player, `--volume 101`, `-1`, `5x` and an empty one, a `--volume` with none, `--loud`,
     and `--volume` given twice.
-- **The player's build, `--select PART=LOOP_PLAYER`,** carries no harness, debug and release:
+- **The player's build, `--select PART=LOOP_PLAYER`,** carries no harness, debug and release, and at release with
+  `AUDIO_WAV` off (`--undefine AUDIO_WAV`):
   - it refuses `offline`, `live` and `cost` by name;
   - it ships the WAV alone, the golden left out with the harness's own `assets` (a `select` value's `assets`, kama's
     KR-432).
-- **Its web code as a player gets it is held to its record,** `examples/loop/web-size.json`, one build a web route
-  (decisions 90 and 96; `tools/web-size.mjs`, from `@kama/graphics`' ratchet for its cube):
+- **Its web code as a player gets it is held to its record,** `examples/loop/web-size.json`, a build a web route and
+  the page route's again without the WAV decoder (decisions 90 and 96; `tools/web-size.mjs`, from `@kama/graphics`'
+  ratchet for its cube):
   - each route's player is built as its web runs build it, at `--release` with its harness left out, and must have
     been run through Closure, its JS naming no `ENVIRONMENT_IS_NODE`;
   - the page route's build is its wasm, its JS and its worklet's instance, which ships among the page build's packed
     files and so is named as a part; it is the loop's headline. The isolated route's is its wasm and its JS, what a
-    threaded program ships instead;
+    threaded program ships instead. `page-no-wav` is the page route's build with `AUDIO_WAV` off, its instance too, so
+    the two page builds say what the WAV decoder adds: 1,605 B on 2026-12-14, its wasm 1,611 B more and its JS 6 B
+    less, against the example reading the file's samples itself;
   - each part is measured at brotli quality 11, without the page shell or the WAV, and the build is held to the last
     entry for its own emcc: above it the gate fails, saying by how much; below it, it passes and says to lower the
     record; a build whose parts are not its record's fails, naming them;
-  - `tools/update-web-size.sh <page|isolated> "<why>"` alone writes an entry, with its date, its kama and emcc, each
+  - `tools/update-web-size.sh <page|page-no-wav|isolated> "<why>"` alone writes an entry, with its date, its kama and emcc, each
     part's bytes, their sum and its reason. A raise is never refused and takes its reason; so does a drop;
   - the tool is held to 21 crafted cases, and the Closure check to 2 crafted files.
 - **Its costs are measured by the harness's `loop cost`, its memory held to its record and its times compared with
@@ -3657,3 +3667,22 @@ byte for byte):
 - shown equivalent and dropped: the render's length halved, since a second is the frames the render made. The run said
   480000 frames and 1.310 ms a second, within its record. Before the run counted its second that way, the same mutation
   printed 0.668 ms for 20 s.
+
+### What the WAV decoder adds, measured (decisions 83 and 96, 2026-12-14)
+
+Built with `AUDIO_WAV` off, the loop makes its buffer from the file's samples itself, and the gate builds it that way
+three times: the harness natively at release, its `loop offline` held to the file and the golden; the native player at
+release, played at volume 0; and the page route's player, `page-no-wav`, held to its own entry in
+`examples/loop/web-size.json`. The page build is 1,605 B more with the decoder. Red first: on the program before it,
+each build without the decoder was refused its decode, the harness's render and the player's play failing on
+`EncodingError`; and the gate failed for want of a `page-no-wav` entry. **10 of 10 mutations caught, and an 11th shown
+equivalent and dropped** (`.scratch/play97/mutate4.py`, each file restored byte for byte):
+- the builds listed as "page and page-no-wav and isolated", by the tool's crafted case; `page-no-wav` no build, by that
+  case and the gate's measurement; the no-WAV page build built with the decoder, by its record (123,512 B, 1,605 over);
+  its instance left unmeasured, by its record's parts;
+- the harness, or the player, built with the decoder where it should be without, each by the line it never printed; the
+  decoder's builds saying they made their buffer without it, by the players' check that they do not;
+- the no-WAV buffer's second channel never copied, both channels the first, or the buffer at 44.1 kHz: each by
+  `loop offline`'s hold to the file, and by the golden;
+- shown equivalent and dropped: the no-WAV worklet instance built with `AUDIO_WAV` on, which is the same 106,125 bytes,
+  since the instance never decodes.

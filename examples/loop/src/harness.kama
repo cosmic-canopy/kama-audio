@@ -13,29 +13,10 @@ import {
     std::encoding::hex::encode as hexEncode, std::collections::DynamicArray, std::collections::FixedArray,
     audio::AudioBuffer, audio::AudioError, audio::OfflineAudioContext, audio::OfflineAudioContextOptions,
     audio::RenderRequest, audio::RenderStatus,
-    FRAMES, CHANNELS, HEADER, START, RENDER_FRAMES, GAIN, Loop, fileBytes, decoded,
+    FRAMES, CHANNELS, HEADER, START, RENDER_FRAMES, GAIN, Loop, fileBytes, decoded, fileSamples,
 };
 
-export { offline, fileSamples, due };
-
-// The file's own samples, read from its bytes as the format defines them, channel after channel: a 16-bit sample v is
-// v / 32768. `None` when the bytes are too few.
-fn Optional<FixedArray<float32>> fileSamples(const ref DynamicArray<uint8> bytes) {
-    if (bytes.length() != cast<isize>(HEADER + FRAMES * 4)) { return Optional::None; }
-    FixedArray<float32> s = FixedArray.make(size: cast<isize>(FRAMES * 2));
-    isize f = 0;
-    while (f < cast<isize>(FRAMES)) {
-        isize c = 0;
-        while (c < 2) {
-            isize at = cast<isize>(HEADER) + 4 * f + 2 * c;
-            uint16 word = cast<uint16>(bytes[at]) | (cast<uint16>(bytes[at + 1]) << 8);
-            s[c * cast<isize>(FRAMES) + f] = cast<float32>(bitcast<int16>(word)) / 32768.0;
-            c = c + 1;
-        }
-        f = f + 1;
-    }
-    return Optional::Some(value: give s);
-}
+export { offline, due };
 
 // The file's frame due at output frame `f`, or -1 before the start: the loop is the whole file, round and round.
 fn int64 due(int64 f) {

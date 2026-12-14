@@ -1328,6 +1328,16 @@ This repository's documents, each to one purpose:
          191 B on the page route and 72 B on the isolated route, since it refuses `cost` by name, and both records say
          so. 42 crafted cases; 37 of 38 mutations caught and one more shown equivalent and dropped. The one not caught,
          no warm-up, changes the times alone, and its run warned.
+       - **Step 6's fourth part, what the WAV decoder adds** (decisions 83 and 96): built with `AUDIO_WAV` off, the loop
+         makes its buffer from the file's samples itself (`decoded`'s twin in main.kama, beside `fileSamples`, moved
+         there from the harness) and says so. The gate builds it so three times: the harness natively at release, its
+         `loop offline` held to the file and the same golden, so that buffer is the decoder's to the bit; the native
+         player at release, played at volume 0, which must say it, where the other players must not; and the page
+         route's player, `page-no-wav`, a third build in `examples/loop/web-size.json`: 121,907 B against the page
+         build's 123,512, so the decoder adds 1,605 B (its wasm 1,611 B more, its JS 6 B less, the worklet's instance
+         the same bytes). Red first on the program before it, whose builds without the decoder were refused their
+         decode; 10 of 10 mutations caught, and an 11th, the instance built with the flag on, shown equivalent. The cost
+         step's comment, still saying times are held, is corrected.
        - **Every repository is even with its origin and clean,** nothing is left running, and every sibling is at
          kyoten's `.siblings`: `../kama-jolt` was fast-forwarded to `712a2c2` and `fps` to `1fe13bb`, the commits
          kyoten records. `../kama-gpu` and `../kama-graphics` stay at theirs, their origins ahead with the Linux box's
@@ -1337,10 +1347,7 @@ This repository's documents, each to one purpose:
             a short one with 0 reported is the consumer thread late to start. Each is the owner's to decide (the window
             counting only the producer's watched time, or a longer one), with the evidence.
          2. Step 6's rest (decisions 90, 96, 98 and 99):
-            - what `AUDIO_WAV` adds: built without it, the player must still play, its samples read by the example from
-              the file's bytes. Otherwise nothing gives it a buffer, and the optimizer drops the whole context and graph
-              (the page build's wasm falls from 76.7 KB to 31.5 KB, which is not the decoder);
-            - the FEATURES rows, "<n> KB, the loop's" from the page route's record with the isolated route's beside
+            - the FEATURES rows, the WAV row's budget 1.6 KB, the page build's less `page-no-wav`'s, "<n> KB, the loop's" from the page route's record with the isolated route's beside
               it, each row's causes from decision 99; the page route's memory holds the buffer's samples twice. Then
               AUD-29's *Done*.
          3. Measure what each build carries that it cannot run, for the owner. `audio::graph::Link` (decision 71)

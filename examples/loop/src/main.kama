@@ -3,7 +3,8 @@
 //
 // - Its sound is assets/loop.wav: 1 s of the first golden's seeded noise, stereo, 16-bit, 48 kHz, written once by
 //   tools/make-wav.mjs (decision 88). It is read through std::asset and decoded by decodeAudioData, which the program
-//   turns on with AUDIO_WAV (decision 83), as any program that loads a sound file does.
+//   turns on with AUDIO_WAV (decision 83), as any program that loads a sound file does. Built with AUDIO_WAV off, the
+//   example makes the buffer from the file's samples itself, so that build still plays and says what the decoder adds.
 // - The graph: the decoded buffer on a source looping it whole, started at frame START, through a gain of GAIN.
 // - `loop offline`, the harness's:
 //   - the graph rendered offline for LOOPS loops after START;
@@ -37,11 +38,11 @@ import {
     audio::decodeAudioData, audio::DecodeOptions, audio::DecodeRequest, audio::DecodeStatus, audio::AudioBuffer,
     audio::AudioError, audio::BaseAudioContext, audio::OfflineAudioContext, audio::OfflineAudioContextOptions,
     audio::RenderRequest, audio::RenderStatus, audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions,
-    audio::GainNode, audio::AudioDestinationNode, audio::AudioParam,
+    audio::GainNode, audio::AudioDestinationNode, audio::AudioParam, audio::AudioBufferOptions,
     offline, live, play, cost,
 };
 
-export { FRAMES, CHANNELS, HEADER, START, RENDER_FRAMES, GAIN, Loop, fileBytes, decoded, gainAt };
+export { FRAMES, CHANNELS, HEADER, START, RENDER_FRAMES, GAIN, Loop, fileBytes, decoded, fileSamples, gainAt };
 
 comptime int64 FRAMES = 48000;          // the file's frames, 1 s at 48 kHz: 375 quanta
 comptime int32 CHANNELS = 2;
@@ -124,7 +125,27 @@ unsafe fn Optional<DynamicArray<uint8>> fileBytes(ref string why) {
     };
 }
 
+// The file's own samples, read from its bytes as the format defines them, channel after channel: a 16-bit sample v is
+// v / 32768. `None` when the bytes are too few.
+fn Optional<FixedArray<float32>> fileSamples(const ref DynamicArray<uint8> bytes) {
+    if (bytes.length() != cast<isize>(HEADER + FRAMES * 4)) { return Optional::None; }
+    FixedArray<float32> s = FixedArray.make(size: cast<isize>(FRAMES * 2));
+    isize f = 0;
+    while (f < cast<isize>(FRAMES)) {
+        isize c = 0;
+        while (c < 2) {
+            isize at = cast<isize>(HEADER) + 4 * f + 2 * c;
+            uint16 word = cast<uint16>(bytes[at]) | (cast<uint16>(bytes[at + 1]) << 8);
+            s[c * cast<isize>(FRAMES) + f] = cast<float32>(bitcast<int16>(word)) / 32768.0;
+            c = c + 1;
+        }
+        f = f + 1;
+    }
+    return Optional::Some(value: give s);
+}
+
 // `bytes` decoded, in one poll since the budget is the whole file, or `None` with the reason in `why`.
+@compileFor(AUDIO_WAV)
 unsafe fn Optional<AudioBuffer> decoded(DynamicArray<uint8> bytes, ref string why) {
     DecodeOptions options = DecodeOptions.make();
     options.framesPerPoll = FRAMES;
@@ -148,6 +169,46 @@ unsafe fn Optional<AudioBuffer> decoded(DynamicArray<uint8> bytes, ref string wh
             := Optional::None;
         }
     };
+}
+
+// Without the WAV decoder (AUDIO_WAV off, decision 83), the buffer made from the file's own samples, read from its bytes
+// as the harness reads them: so the player still plays, and its build measures what the decoder adds (decision 96).
+@compileFor(!AUDIO_WAV)
+unsafe fn Optional<AudioBuffer> decoded(DynamicArray<uint8> bytes, ref string why) {
+    Optional<FixedArray<float32>> pcm = fileSamples(bytes: bytes);
+    FixedArray<float32> samples = match (give pcm) {
+        case Some(value: s): give s;
+        case None: {
+            why = "loop.wav is not the 1 s of 16-bit stereo the loop reads without the WAV decoder";
+            return Optional::None;
+        }
+    };
+    AudioBufferOptions options = AudioBufferOptions.make(length: FRAMES, sampleRate: 48000);
+    options.numberOfChannels = CHANNELS;
+    Result<AudioBuffer, AudioError> made = AudioBuffer.make(options: options);
+    AudioBuffer buffer = match (give made) {
+        case Ok(value: b): give b;
+        case Err(error: e): {
+            why = "the buffer was refused: " + e.message();
+            return Optional::None;
+        }
+    };
+    int32 c = 0;
+    while (c < CHANNELS) {
+        Result<Unit, AudioError> copied = Result::Ok(value: Unit::Unit);
+        borrow samples.view() as v {
+            copied = buffer.copyToChannel(source: v.slice(from: cast<isize>(c) * cast<isize>(FRAMES), count: cast<isize>(FRAMES)),
+                                          channelNumber: c, bufferOffset: 0);
+        }
+        if (!taken(r: copied)) {
+            AudioError e = refusal(r: copied);
+            why = "the buffer's channel ${c} was refused: " + e.message();
+            return Optional::None;
+        }
+        c = c + 1;
+    }
+    println(s: "loop: its buffer made from loop.wav's samples, with no WAV decoder (AUDIO_WAV off)");
+    return Optional::Some(value: give buffer);
 }
 
 // The run named by the program's first argument, or "" when none was given.

@@ -537,7 +537,7 @@ else
     sizeCase "a record whose code is not its parts' sum fails" \
         $'FAIL the page build\'s last entry for emcc 7.0.4, of 2026-12-13, says 181 B of code, where its parts are 180 B\nexit 1' \
         "{\"builds\":{\"page\":{\"history\":[$(entry "$pageParts" 181 'off by one')]}}}" page loop.wasm=100 loop.js=50 loop-worklet.js=30
-    sizeCase "a build that is no route fails" $'FAIL \'other\' is not a build: they are page and isolated\nexit 1' "$one" other loop.wasm=100
+    sizeCase "a build that is no route fails" $'FAIL \'other\' is not a build: they are page, page-no-wav and isolated\nexit 1' "$one" other loop.wasm=100
     sizeCase "a part of nothing fails" $'FAIL the part loop.js measured nothing\nexit 1' "$one" page loop.wasm=100 loop.js=0 loop-worklet.js=30
     sizeCase "a part named twice fails" $'FAIL the part loop.js is named twice\nexit 1' "$one" page loop.wasm=100 loop.js=50 loop.js=30
     sizeCase "a part without its bytes fails" $'FAIL \'loop.js\' is not a part and its bytes, <name>=<bytes>\nexit 1' "$one" page loop.wasm=100 loop.js
@@ -834,12 +834,24 @@ for host in native wasm; do
         fi
     done
 done
+# The harness with AUDIO_WAV off (decision 83), natively at release: its buffer made from the file's samples by the
+# example, as the player's builds without the decoder make it (`release-wav-off` and `page-no-wav`, below), its render
+# held to the file and to the same golden, so that buffer is the decoder's to the bit.
+noWav="^loop: its buffer made from loop.wav's samples, with no WAV decoder \(AUDIO_WAV off\)\$"
+step "examples/loop, native, release, AUDIO_WAV off (its buffer made from the file's samples)"
+if ! buildLoopLeg native release-wav-off; then
+    echo "FAIL examples/loop, native, release, AUDIO_WAV off: it did not build"
+    failed=1
+else
+    runLoopLeg native release-wav-off offline "$OUT/run-loop-offline-native-release-wav-off.log" || failed=1
+    loopHeld "$OUT/run-loop-offline-native-release-wav-off.log" "offline, native, release, AUDIO_WAV off" release "$noWav" \
+        '^ok   loop, offline: ' '^ok   golden loop$' '^loop: offline, 0 failed$'
+fi
 
 # examples/loop's costs (decisions 98 and 99): `loop cost`, from the harness's release builds above, natively and on wasm
-# under node. Its memory is held to examples/loop/cost.json on each leg, a pointer width. Its times are held on a machine
-# that names itself in KAMA_AUDIO_MACHINE and has a record, and printed only elsewhere. A time over what its record allows
-# is measured again, up to twice, since a machine's load only ever adds time; it fails only when every run is over, and
-# says the machine's load, so a reader can tell a busy machine from a slower render.
+# under node. Its memory is held to examples/loop/cost.json on each leg, a pointer width. Its times are compared with the
+# record of a machine that names itself in KAMA_AUDIO_MACHINE, and noted elsewhere: a time over its record warns, naming
+# the machine's load, and never fails (decision 98, amended 2026-12-14), since a time is the machine's and its load's.
 for host in native wasm; do
     step "examples/loop's costs, $host, release (loop cost)"
     if [ "$host" = wasm ] && ! haveWasm; then
@@ -873,31 +885,37 @@ done
 # The player's build (decisions 90, 96 and 97), each mode: `--select PART=LOOP_PLAYER` leaves the harness out, so it
 # refuses a harness's run by name, and ships the WAV alone, its golden left out with the harness's `assets`. Its own run,
 # `loop play [--volume <0 to 100>]`, takes a whole number from 0 to 100 or nothing, and refuses anything else by name; it
-# plays natively after the real-output leg, below, and on the web after the loop's web legs.
+# plays natively after the real-output leg, below, and on the web after the loop's web legs. A third, at release with
+# AUDIO_WAV off (`release-wav-off`), makes its buffer from the file's samples itself, as the page build measured without
+# the decoder does (`page-no-wav`, below), and plays natively beside the others.
 playRefused() {   # <the line it must refuse with> <argument>...: the debug player's run, refused by name
     local want="$1" said
     shift
     said="$(cd "$OUT/loop-player-native-debug" && "./loop$EXE" "$@" 2>&1 | tr -d '\r'; echo "exit ${PIPESTATUS[0]}")"
     gateCase "the loop's player refuses '$*' by name" "build: debug"$'\n'"harness: out"$'\n'"$want"$'\n'"exit 1" "$said"
 }
-for mode in debug release; do
-    step "examples/loop's player build, $mode (--select PART=LOOP_PLAYER): no harness, the WAV its only asset"
-    player="$OUT/loop-player-native-$mode"
+for kind in debug release release-wav-off; do
+    mode="${kind%%-*}"
+    wav=()
+    [ "$kind" = release-wav-off ] && wav=(--undefine AUDIO_WAV)
+    step "examples/loop's player build, $kind (--select PART=LOOP_PLAYER${wav[*]:+ ${wav[*]}}): no harness, the WAV its only asset"
+    player="$OUT/loop-player-native-$kind"
     rm -rf "$player"
     flag=""
     [ "$mode" = release ] && flag="--release"
-    if ! "$KAMA" build examples/loop/kama.json $flag --select PART=LOOP_PLAYER -o "$player/loop$EXE" > "$OUT/build-loop-player-$mode.log" 2>&1; then
-        tail -n 20 "$OUT/build-loop-player-$mode.log"
-        echo "FAIL examples/loop's player build, $mode, did not build"
+    if ! "$KAMA" build examples/loop/kama.json $flag --select PART=LOOP_PLAYER ${wav[@]+"${wav[@]}"} -o "$player/loop$EXE" \
+            > "$OUT/build-loop-player-$kind.log" 2>&1; then
+        tail -n 20 "$OUT/build-loop-player-$kind.log"
+        echo "FAIL examples/loop's player build, $kind, did not build"
         failed=1
         continue
     fi
     said="$(cd "$player" && "./loop$EXE" offline 2>&1 | tr -d '\r'; echo "exit ${PIPESTATUS[0]}")"
-    gateCase "the loop's player build, $mode, refuses a harness's run by name" \
+    gateCase "the loop's player build, $kind, refuses a harness's run by name" \
         "build: $mode"$'\n'"harness: out"$'\n'"FAIL loop: the player's build carries no harness: the run names 'offline'"$'\n'"exit 1" \
         "$said"
-    gateCase "the loop's player build, $mode, ships the WAV alone" "loop.wav" "$(ls "$player/assets" 2>&1 | tr '\n' ' ' | sed 's/ $//')"
-    if [ "$mode" = debug ]; then
+    gateCase "the loop's player build, $kind, ships the WAV alone" "loop.wav" "$(ls "$player/assets" 2>&1 | tr '\n' ' ' | sed 's/ $//')"
+    if [ "$kind" = debug ]; then
         volumeTakes="FAIL loop: --volume takes a whole number from 0 to 100"
         playTakes="FAIL loop: play takes nothing, or --volume and a whole number from 0 to 100"
         playRefused "$volumeTakes, not '101'" play --volume 101
@@ -1039,12 +1057,13 @@ skipCase "a run that failed where the leg skipped its mode is skipped" 1 debug "
 skipCase "a run that failed where the leg ran is not" 1 debug "" no
 skipCase "a run that failed where the leg skipped the other mode is not" 1 debug " release" no
 skipCase "a run that passed is held, whatever the leg did" 0 debug " debug" no
-for mode in debug release; do
-    step "examples/loop's player plays natively, $mode, at volume 0 (the default output, in silence)"
-    player="$OUT/loop-player-native-$mode"
-    log="$OUT/run-loop-play-native-$mode.log"
+for kind in debug release release-wav-off; do
+    mode="${kind%%-*}"
+    step "examples/loop's player plays natively, $kind, at volume 0 (the default output, in silence)"
+    player="$OUT/loop-player-native-$kind"
+    log="$OUT/run-loop-play-native-$kind.log"
     if [ ! -x "$player/loop$EXE" ]; then
-        echo "FAIL examples/loop's player, native, $mode: no build to play"
+        echo "FAIL examples/loop's player, native, $kind: no build to play"
         failed=1
         continue
     fi
@@ -1053,16 +1072,22 @@ for mode in debug release; do
     status=${PIPESTATUS[0]}
     set -e
     if playSkipped "$status" "$mode" "${noOutput:-}"; then
-        echo "skip no output here: the player could not play, and the real-output leg found none ($mode)"
+        echo "skip no output here: the player could not play, and the real-output leg found none ($kind)"
         continue
     fi
     if [ "$status" != 0 ]; then
-        echo "FAIL examples/loop's player, native, $mode: its status was $status"
+        echo "FAIL examples/loop's player, native, $kind: its status was $status"
         failed=1
     fi
-    loopHeldAs out "$log" "the player, native, $mode, at volume 0" "$mode" '^loop: play, native$' \
+    made='^loop: play, native$'
+    [ "$kind" = release-wav-off ] && made="$noWav"
+    loopHeldAs out "$log" "the player, native, $kind, at volume 0" "$mode" '^loop: play, native$' "$made" \
         '^loop: play at volume 0, its gain 0$' '^ok   loop, play: played to [0-9.]+ s, the render.s end ' '^loop: play, 0 failed$'
-    playedThrough "$log" "the player, native, $mode"
+    if [ "$kind" != release-wav-off ] && grep -qE "$noWav" "$log"; then
+        echo "FAIL examples/loop, the player, native, $kind: it made its buffer without the WAV decoder, which its build carries"
+        failed=1
+    fi
+    playedThrough "$log" "the player, native, $kind"
 done
 
 # The package's emscripten settings are its own target's alone, AUDIO_WORKLET_INSTANCE, the build a program adopts by
@@ -1630,12 +1655,14 @@ done
 
 # examples/loop's player as a player gets it (decisions 90 and 96), each web route a build of its own, held to its record
 # in examples/loop/web-size.json (tools/web-size.mjs): the page route's wasm, JS and worklet instance, the loop's
-# headline, then the isolated route's wasm and JS, what a threaded program ships instead, each part at brotli quality 11.
+# headline; the same with AUDIO_WAV off, `page-no-wav`, the player making its buffer from the file's samples, so the two
+# say what the WAV decoder adds; then the isolated route's wasm and JS, what a threaded program ships instead, each part
+# at brotli quality 11.
 # Above its record a build fails, and raising the record takes a written reason (tools/update-web-size.sh <route>
 # "<why>"); below it, it passes and says to lower it. Each is built as the player's web runs build it, at --release with
 # its harness left out, and must have been run through Closure.
-for route in page isolated; do
-    step "examples/loop's player as a player gets it, the $route route: its web code held to its record"
+for route in page page-no-wav isolated; do
+    step "examples/loop's player as a player gets it, the $route build: its web code held to its record"
     if ! haveWasm; then
         echo "skip no emcc or node on PATH (run from an interactive UCRT64 shell on Windows, bash -lic)"
         continue
@@ -1649,8 +1676,8 @@ for route in page isolated; do
         failed=1
         continue
     fi
-    if [ "$route" = page ]; then
-        packsNone "$OUT/loop-player-web-page/instance/loop-worklet.js" "examples/loop's player, the page route's worklet instance," || continue
+    if [ "$route" != isolated ]; then
+        packsNone "$OUT/loop-player-web-$route/instance/loop-worklet.js" "examples/loop's player, the $route build's worklet instance," || continue
     fi
     if parts="$(measureLoopPlayer "$route")"; then
         said="$(node tools/web-size.mjs check "$LOOP_RECORD" "$route" "$(emccVersion)" $parts)" && code=0 || code=$?

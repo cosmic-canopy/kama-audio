@@ -7,7 +7,7 @@
 # reason. A raise is never refused, and takes its reason; so does a drop, so the record keeps telling growth. Review the
 # change in its diff, then run tools/test.sh, which must pass, before committing.
 #
-#   tools/update-web-size.sh <page|isolated> "<why>"
+#   tools/update-web-size.sh <page|page-no-wav|isolated> "<why>"
 #
 # It needs emcc and node, as the gate's web legs do (run it from an interactive UCRT64 shell on Windows, bash -lic).
 set -euo pipefail
@@ -16,8 +16,8 @@ set -euo pipefail
 route="${1:-}"
 why="${2:-}"
 case "$route" in
-    page|isolated) ;;
-    *) echo "update-web-size: name a route, page or isolated: tools/update-web-size.sh <route> \"<why>\"" >&2; exit 1 ;;
+    page|page-no-wav|isolated) ;;
+    *) echo "update-web-size: name a build, page, page-no-wav or isolated: tools/update-web-size.sh <route> \"<why>\"" >&2; exit 1 ;;
 esac
 if [ -z "${why// /}" ]; then
     echo "update-web-size: a record takes a written reason: tools/update-web-size.sh $route \"<why>\"" >&2

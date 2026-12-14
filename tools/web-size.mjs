@@ -11,7 +11,8 @@
 // time, without the page shell or the program's files (kyoten's research/web-baseline.md § Method); node's brotli gives
 // the `brotli -q 11` command line's bytes. The page route's build (`--target WEB_PAGE`) is its wasm, its JS and its
 // worklet's instance, which ships inside the page build's packed files and so is named as a part; the isolated route's
-// (`--target WASM`) is its wasm and its JS. A build's bytes are its toolchain's as much as its source's, so each entry
+// (`--target WASM`) is its wasm and its JS. The page build is measured again with AUDIO_WAV off, `page-no-wav`, so the
+// two say what the WAV decoder adds. A build's bytes are its toolchain's as much as its source's, so each entry
 // names the emcc that built it, and a build is held to the last entry for its own emcc.
 //
 // `check` fails when the build is above its record, saying by how much: raising a record takes a written reason, as
@@ -28,9 +29,13 @@ const BUILDS = {
     page: "the page route, `--target WEB_PAGE`, at --release with --select PART=LOOP_PLAYER: its wasm, its JS and its " +
         "worklet's instance (`--target AUDIO_WORKLET_INSTANCE --select FILES=LOOP_NO_FILES`, which the page build packs " +
         "among its files). The loop's headline (decision 96).",
+    'page-no-wav': "the page route's build as `page` with AUDIO_WAV off (`--undefine AUDIO_WAV`), its buffer made " +
+        "from the file's samples by the example: the page build less the WAV decoder, so the two say what it adds " +
+        "(FEATURES.md's WAV row).",
     isolated: "the isolated route, `--target WASM`, at --release with --select PART=LOOP_PLAYER: its wasm and its JS, " +
         "what a threaded program ships instead.",
 };
+const listed = xs => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
 
 function brotli(file) {
     return zlib.brotliCompressSync(fs.readFileSync(file), {
@@ -59,7 +64,7 @@ const sum = parts => parts.reduce((n, p) => n + p.bytes, 0);
 // The record at `file`, its build `build` and that build's last entry for `emcc`, or why they cannot be used. With
 // `starting`, `record` may begin a record, a build, or the first entry for an emcc.
 function readRecord(file, build, emcc, starting) {
-    if (!Object.hasOwn(BUILDS, build)) return { why: `FAIL '${build}' is not a build: they are ${Object.keys(BUILDS).join(' and ')}` };
+    if (!Object.hasOwn(BUILDS, build)) return { why: `FAIL '${build}' is not a build: they are ${listed(Object.keys(BUILDS))}` };
     if (!fs.existsSync(file)) {
         return starting ? { record: null, last: null } : { why: `FAIL no record at ${file}: write one with ${RECORD_HOW}` };
     }

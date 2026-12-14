@@ -1338,18 +1338,22 @@ This repository's documents, each to one purpose:
          the same bytes). Red first on the program before it, whose builds without the decoder were refused their
          decode; 10 of 10 mutations caught, and an 11th, the instance built with the flag on, shown equivalent. The cost
          step's comment, still saying times are held, is corrected.
-       - **Every repository is even with its origin and clean,** nothing is left running, and every sibling is at
-         kyoten's `.siblings`: `../kama-jolt` was fast-forwarded to `712a2c2` and `fps` to `1fe13bb`, the commits
-         kyoten records. `../kama-gpu` and `../kama-graphics` stay at theirs, their origins ahead with the Linux box's
-         work.
+       - **CI on parts 3 and 4:** on `5cda679` green on Linux and Windows, GitHub finding its macOS job no runner ("not
+         acquired"); on `44f8be9` green on every runner, macOS among them. **Every repository is even with its origin
+         and clean,** nothing is left running, and every sibling is at kyoten's `.siblings`: `../kama-gpu` `e758573`,
+         `../kama-graphics` `ef0c73e` (0.2.0, which kyoten's engine now names), `../kama-jolt` `bf4f662` and `fps`
+         `064014a` were fast-forwarded. kyoten's `.kama-pin` was rebuilt at 0.9.1152 (`7f9c5a4b`), kyoten's since this
+         session, from a clean clone, and the workspace reinstalled on it. The package stays on 0.9.1136, kept in
+         `.scratch/kama-pin-0.9.1136` and named by `.scratch/env.sh`, until its own move.
        - **Next:**
          1. If the ring's million commands stall again, its words say which: a gap past 5 s is the machine paused, and
             a short one with 0 reported is the consumer thread late to start. Each is the owner's to decide (the window
             counting only the producer's watched time, or a longer one), with the evidence.
          2. Step 6's rest (decisions 90, 96, 98 and 99):
-            - the FEATURES rows, the WAV row's budget 1.6 KB, the page build's less `page-no-wav`'s, "<n> KB, the loop's" from the page route's record with the isolated route's beside
-              it, each row's causes from decision 99; the page route's memory holds the buffer's samples twice. Then
-              AUD-29's *Done*.
+            - the FEATURES rows, each reading `<n.n> KB · <n.nn> MB, the loop's`: the page route's web code and the
+              context's memory, the two growth records the gate already holds, which the guard holds each row to. The
+              WAV row's budget is 1.6 KB, the page build's less `page-no-wav`'s. Each row names its causes from
+              decision 99, and the page route's memory holds the buffer's samples twice. Then AUD-29's *Done*.
          3. Measure what each build carries that it cannot run, for the owner. `audio::graph::Link` (decision 71)
             picks in place or by message at run time, so the isolated route's and the native builds carry the
             by-message side (`Posted`), which only the page route uses. The page build needs its in-place side, since

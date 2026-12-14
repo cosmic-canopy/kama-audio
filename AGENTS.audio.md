@@ -1279,17 +1279,19 @@ This repository's documents, each to one purpose:
          processor reporting an instance that waits at its start as lost (6), a new page case on a fake one; and
          `loop live` failing as soon as its context closes. 8 of 8 mutations caught. The gate green on real output,
          2,333 lines `ok`, none skipped.
+       - **CI on the placement's and the words' commit** (`9cb6f8e`): green on every runner, macOS in 28 min.
+         Step 5's run, on `a2a8141`, was cancelled by it, its Linux job green.
        - **Every repository is even with its origin and clean,** nothing is left running, and every sibling is at
-         kyoten's `.siblings`.
+         kyoten's `.siblings`: `../kama-jolt` was fast-forwarded to `712a2c2` and `fps` to `1fe13bb`, the commits
+         kyoten records. `../kama-gpu` and `../kama-graphics` stay at theirs, their origins ahead with the Linux box's
+         work.
        - **Next:**
-         1. CI on the placement's and the words' commit, and fix it first if red. Step 5's commit, `a2a8141`, ran before
-            them, so its macOS and Windows jobs may show the two reds above again.
-         2. If the ring's million commands stall again, its words say which: a gap past 5 s is the machine paused, and
+         1. If the ring's million commands stall again, its words say which: a gap past 5 s is the machine paused, and
             a short one with 0 reported is the consumer thread late to start. Each is the owner's to decide (the window
             counting only the producer's watched time, or a longer one), with the evidence.
-         3. Step 6: the measurement and AUD-29's *Done* (decision 90), after the owner's answer to which build is the
+         2. Step 6: the measurement and AUD-29's *Done* (decision 90), after the owner's answer to which build is the
             loop's: the isolated route's (`--target WASM`) or the page route's (`--target WEB_PAGE`), both now played.
-         4. When kama answers KAUD-21: the loop's WAV back at its root, its `FILES` group and the gate's two selects
+         3. When kama answers KAUD-21: the loop's WAV back at its root, its `FILES` group and the gate's two selects
             gone; `packsNone` and the processor's guard stay.
 
        **Readied at the owner's word at the end of the session of 2026-12-13** ("Are we ready for next session?"):

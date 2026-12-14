@@ -14,7 +14,7 @@
 > **`AUD-<n>` is a permanent id, not a position.** It is assigned once, from the counter below, which the same edit
 > bumps. It is never reused or renumbered, and a shipped row's id retires with it.
 
-**Next id: AUD-43**
+**Next id: AUD-45**
 
 **The order is by example** (decision 28, 2026-11-15: "sounds good to me so far", so it may change). Each slice is what one of the library's examples needs, built depth-first on
 the web and natively, and every example is a test. The parts that areas 2 to 4 decided are built by the first slice
@@ -30,6 +30,8 @@ that needs each ([§ The parts](#the-parts)).
 
 | id | item | why |
 |---|---|---|
+| AUD-43 | **A quantum walks only the nodes held**: the snapshot staged and automation settled over the nodes a context holds, not every declared slot, so a render costs what its graph does; and what each declared row costs measured against the defaults (the loop: 31 % of its render, its tables 83 % of its context's memory) | [decision 99](AGENTS.audio.md#decided) · AUD-29 |
+| AUD-44 | **The offline render's output written a block at a time**: each quantum's destination block copied into the render's buffer a channel at once, not a sample at a time through two checked calls (the loop: 28 % of its offline render) | [decision 99](AGENTS.audio.md#decided) · AUD-29 |
 | AUD-30 | **A game's sounds**: the upper tier's sounds, variations, voices, stealing, buses, sends and ducking; emitters and a listener with panning and HRTF; Vorbis and Opus; the voices' resampling; a streamed bed; the reverbs. In two parts, an fps's sounds first (decision 62) | [detail](ROADMAP_DETAIL.md#sfx) |
 | AUD-31 | **Adaptive music**: a tempo and bar clock, quantized starts, transitions, playlists, layers and stingers, exact seeks, gapless hand-offs, and snapshots | [detail](ROADMAP_DETAIL.md#music) |
 | AUD-32 | **Voice chat**: the microphone with the platform's echo cancellation, a tap to the program, Opus encoded, a source the program feeds, voice activity, and the output as a media stream on the web | [detail](ROADMAP_DETAIL.md#voice) |

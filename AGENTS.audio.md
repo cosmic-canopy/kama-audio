@@ -1308,6 +1308,12 @@ This repository's documents, each to one purpose:
          verdict right. The cases now run in their own folder on the record's bare name, as the WAV's do since
          `45b2b9b`; a mutation naming the record by its absolute path turns all 3 red. The player's commit, `0a1fcdb`,
          was green on Windows and Linux, its macOS job cancelled by the newer push.
+       - **Decisions 98 and 99,** on the loop's costs, measured by a new harness run, `loop cost` (not yet committed). Natively at
+         release the render costs 1.457 ms of one core per second of audio; wasm at `-O3` 2.06, and at `-Oz` 5.44. The
+         decode costs 0.025 ms a second. The context draws 2.39 MB. Memory is held on every leg, and times on each
+         machine that has a record (98, the owner's "Memory held, times per machine (Rec.)"). A profile put 31 % of the
+         render in walks over every declared slot and 28 % in the offline output's copy, so AUD-43 and AUD-44 fix them
+         after AUD-29 records today's numbers with their causes (99).
        - **Every repository is even with its origin and clean,** nothing is left running, and every sibling is at
          kyoten's `.siblings`: `../kama-jolt` was fast-forwarded to `712a2c2` and `fps` to `1fe13bb`, the commits
          kyoten records. `../kama-gpu` and `../kama-graphics` stay at theirs, their origins ahead with the Linux box's
@@ -1316,11 +1322,16 @@ This repository's documents, each to one purpose:
          1. If the ring's million commands stall again, its words say which: a gap past 5 s is the machine paused, and
             a short one with 0 reported is the consumer thread late to start. Each is the owner's to decide (the window
             counting only the producer's watched time, or a longer one), with the evidence.
-         2. Step 6's rest (decisions 90 and 96): the render cost, in ms of one core per second of audio, natively
-            and on wasm under node; the context's memory, the page route holding a buffer twice; and what
-            `AUDIO_WAV` adds, in bytes with and without it and in decode time per second of audio. Then the FEATURES
-            rows, "<n> KB, the loop's" from the page route's record with the isolated route's beside it, and AUD-29's
-            *Done*.
+         2. Step 6's rest (decisions 90, 96, 98 and 99):
+            - `loop cost` (in the working tree, uncommitted) held as decision 98 says: memory a ratchet a pointer width,
+              times recorded for this Mac with a tolerance from the runs' spread. Its first commit raises the player's
+              web-size records with their reason, since the player now refuses `cost` by name;
+            - what `AUDIO_WAV` adds: built without it, the player must still play, its samples read by the example from
+              the file's bytes. Otherwise nothing gives it a buffer, and the optimizer drops the whole context and graph
+              (the page build's wasm falls from 76.7 KB to 31.5 KB, which is not the decoder);
+            - the FEATURES rows, "<n> KB, the loop's" from the page route's record with the isolated route's beside
+              it, each row's causes from decision 99; the page route's memory holds the buffer's samples twice. Then
+              AUD-29's *Done*.
          3. Measure what each build carries that it cannot run, for the owner. `audio::graph::Link` (decision 71)
             picks in place or by message at run time, so the isolated route's and the native builds carry the
             by-message side (`Posted`), which only the page route uses. The page build needs its in-place side, since
@@ -4411,6 +4422,45 @@ Those questions stay in kyoten's `audio.md`.
       - what the loop sounds like is held by the harness's live runs, frame for frame.
     - **Why:** the player's own path, the default output opened, played and closed, runs on every machine and is never
       heard, and a volume is a player's ordinary setting, not a test's.
+98. **Decided on 2026-12-14: the loop's memory is held as a ratchet on every leg, and its times on each machine
+    that has a record** (AUD-29's step 6; decisions 6, 90 and 96; FEATURES.md § Budget).
+    - **What is measured:** `loop cost`, the harness's run, renders the loop offline 3 times for 20 s each, after 2
+      untimed renders that let wasm's code tier up, and prints:
+      - the render's median in ms of one core per second of audio;
+      - the decode's, timed the same way;
+      - the memory the context at the loop's options and the decoded buffer draw from a counted `AudioMemory`.
+      Measured on the Mac (M4) at release: natively the render is 1.457 ms and the decode 0.025; on wasm under node at
+      `-O3`, 2.06 and 0.03; at `-Oz`, a size-first program's level, the render is 5.44. The context draws 2,394,428 B
+      natively and 2,340,496 B on wasm, beside the buffer's 384 KB.
+    - **The owner** took "Memory held, times per machine (Rec.)" over holding memory and only printing times, and over
+      holding nothing beyond the web code.
+    - **The rule:**
+      - memory is the same bytes on every run at a pointer width, so it is held as the web code is: one record a width,
+        native and wasm32, written only by a tool with its reason. Above the record fails; below it passes and asks
+        for the record to be lowered;
+      - times are printed on every leg, and recorded for each reference machine, this Mac first. On a machine with a
+        record, a median beyond a tolerance taken from the recorded runs' own spread fails; elsewhere, CI's shared
+        runners among them, the times are printed only.
+    - **Why:** a change in memory is growth to understand, which is what a record is for (the owner, decision 96:
+      these limits "are typically just a way to detect when we grow and make sure we understand why"). A time differs
+      from machine to machine and with load, so one number cannot hold everywhere. Chromium's and Firefox's
+      performance systems keep a baseline per machine, with a threshold taken from that machine's noise.
+99. **Decided on 2026-12-14: AUD-29 records the loop's costs as measured, with their causes, and two rows fix them**
+    (AUD-29's step 6; decisions 6, 9, 37 and 98).
+    - **What the profile found** (sampled natively at release over renders of 200 s), of the render's 1.46 ms a
+      second:
+      - 31 % is two walks every quantum over all 1,024 declared node slots, though the loop holds 2 nodes: one stages
+        the snapshot (20 %) and one settles automation (11 %);
+      - 28 % is the offline render copying each sample into its output through two checked calls, `blockAt` and
+        `write`. A real-time device already reads the destination's block through one pointer;
+      - 28 % is the buffer player, and the rest the mix and the gain.
+      With 8 slots instead of 1,024 the render is 1.02 ms and the context draws 414 KB instead of 2.39 MB. Its tables
+      are sized to the declared capacities, as decision 6 has them.
+    - **The owner,** asked whether to fix them first: "I assume option 1 is to record rows to fix this? it does sound
+      like we need to address it". Yes: AUD-43 and AUD-44 fix them, first in NEXT. Turned down: fixing both inside
+      AUD-29 first, which holds its *Done* on engine work outside the slice, and noting them with nothing scheduled.
+    - **Why:** AUD-29's *Done* is that its costs are measured. Once each fix lands, the ratchets show the drop and ask
+      for it to be recorded.
 
 ## Where the truth is
 

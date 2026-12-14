@@ -32,7 +32,7 @@ edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time 
 real-output leg's latency held at its longest reading (87), `examples/loop`'s WAV (88), live legs (89) and shared
 budget (90), CI's browser leg on fake outputs (91), the loop's web legs on them (92), the stalls' ceiling left out on
 a virtual output (93), the page route's two real-time checks left out on Firefox's mock (94), a worklet's instance
-carrying none of the program's files (95) and the loop's player measured on both web routes (96),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
+carrying none of the program's files (95), the loop's player measured on both web routes (96) and its volume (97),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
 This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
@@ -1283,6 +1283,8 @@ This repository's documents, each to one purpose:
          Step 5's run, on `a2a8141`, was cancelled by it, its Linux job green.
        - **Decision 96:** the loop's player measured on both web routes, each held to its own record, the page route's
          the headline, the owner's "Yes, measure both, page route as the headline".
+       - **Decision 97:** the player takes `--volume`, and the gate runs it natively at volume 0 on every machine, the
+         owner's "yes, add --volume and run it at 0 everywhere".
        - **Every repository is even with its origin and clean,** nothing is left running, and every sibling is at
          kyoten's `.siblings`: `../kama-jolt` was fast-forwarded to `712a2c2` and `fps` to `1fe13bb`, the commits
          kyoten records. `../kama-gpu` and `../kama-graphics` stay at theirs, their origins ahead with the Linux box's
@@ -4348,6 +4350,29 @@ Those questions stay in kyoten's `audio.md`.
     - **Why:** every kyoten game ships the page route, as its default single-threaded build and as a threaded game's
       fallback, so it is what a player downloads; the isolated route ships beside it in a threaded program and can grow
       on its own; and a record exists to tell growth, so each build a player gets has one.
+
+97. **Decided on 2026-12-13: the loop's player takes `--volume`, and the gate runs it natively at volume 0 on every
+    machine** (AUD-29's step 6; decisions 61, 79 and 96). Since decision 96 the player plays the loop on the platform's
+    default output, which natively is the machine's speakers: 2.5 s of noise at the loop's gain. A browser has a fake
+    output and the OS has none.
+    - **The owner** first took running it only where the output is virtual, CI's runners, this Mac's suite saying it
+      left the run out, then asked why it could not play silence, as the real-output leg does ("playing a silent sound
+      vs playing ambient is still playing something right?"), and took that: "yes, add --volume and run it at 0
+      everywhere". Turned down besides: playing it everywhere at its gain, noise while the owner works; building it and
+      never running it, its native path untested; and an option playing to the null device, which the harness's live
+      run already does, the player's own open of the default output then never run.
+    - **The rule:**
+      - `loop play [--volume <0 to 100>]`: the loop at its gain times the volume over 100, 100 by default, counted as
+        mpv's `--volume` and ffplay's `-volume` are; any other value, or a `--volume` with none, is refused by name;
+      - the run prints the gain its node holds, read back from the node, which the gate holds;
+      - the gate runs the native player at volume 0 on every machine: the default output opened, the loop played to its
+        end in silence, and closed, as the real-output leg writes silence (decision 61). A machine with no output skips
+        it, saying so, only where the OS reports none, as that leg does;
+      - on the web it runs once a route in each browser, at `--release` as a player gets it, on the fake outputs
+        (decision 92), at volume 0 as well;
+      - what the loop sounds like is held by the harness's live runs, frame for frame.
+    - **Why:** the player's own path, the default output opened, played and closed, runs on every machine and is never
+      heard, and a volume is a player's ordinary setting, not a test's.
 
 ## Where the truth is
 

@@ -567,6 +567,192 @@ else
     gateCase "web-size: a record that changes nothing is refused" \
         $'FAIL the record already says 170 B (loop.wasm 90 B, loop.js 50 B, loop-worklet.js 30 B) for the page build on emcc 7.0.4\nexit 1' "$said"
 fi
+# `costTimesSaid <leg> <log>`: a `loop cost` run's times compared with examples/loop/cost.json on this machine
+# (decision 98, amended 2026-12-14): information, never a failure, since a time is the machine's and its load's. A time
+# over its record's band says `warn`, with the machine's load; what fails is a run that never said its times, a time of
+# nothing, or a record that cannot be read. Held to crafted runs first, below.
+costTimesSaid() {
+    local leg="$1" log="$2" times said code=0
+    if ! times="$(costTimes "$log")"; then
+        echo "FAIL examples/loop's costs, $leg: the run never said its times"
+        failed=1
+        return
+    fi
+    said="$(node "$ROOT/tools/loop-cost.mjs" time check "$COST_RECORD" "${KAMA_AUDIO_MACHINE:-}" "$leg" $times 2>&1)" && code=0 || code=$?
+    case "$said" in
+        "warn "*" over its record's "*) said="$said; the machine's load: $(uptime 2>/dev/null | sed 's/.*load average[s]*: //')" ;;
+    esac
+    echo "${said:0:5}examples/loop's costs: ${said:5}"
+    if [ "$code" != 0 ]; then
+        [ "${said:0:4}" = FAIL ] || echo "FAIL tools/loop-cost.mjs time check: exit $code"
+        failed=1
+    fi
+}
+step "the loop's costs: its memory held to its record, its times compared with theirs (tools/loop-cost.mjs, on crafted records)"
+# Each case runs in its own folder on the record's bare name, so its words name no absolute path for msys to convert.
+costCase() {   # <name> <what it must say, and its status> <the record, or - for none> <the tool's arguments>...
+    local name="$1" want="$2" dir="$OUT/loop-cost/$((++costCases))" got
+    rm -rf "$dir" && mkdir -p "$dir"
+    [ "$3" = - ] || printf '%s' "$3" > "$dir/record.json"
+    got="$(cd "$dir" && node "$ROOT/tools/loop-cost.mjs" "${@:4}" 2>&1; echo "exit $?")"
+    gateCase "loop-cost: $name" "$want" "$got"
+}
+if ! command -v node >/dev/null 2>&1; then
+    echo "skip no node on PATH"
+else
+    costCases=0
+    mem() { printf '{"date":"2026-12-14","kama":"0.9.1136","context":%s,"buffer":%s,"why":"%s"}' "$1" "$2" "$3"; }
+    memOf() { printf '{"memory":{%s}}' "$1"; }
+    nativeMem() { printf '{"memory":{"native":{"history":[%s]}}}' "$1"; }   # its entries, which hold commas, apart from braces
+    oneMem="$(memOf "\"native\":{\"history\":[$(mem 100 50 first)]},\"wasm\":{\"history\":[$(mem 90 40 first)]}")"
+    raise='raising the record takes a written reason (tools/update-loop-cost.sh memory "<why>")'
+    costCase "a memory at its record passes" \
+        $'ok   the loop\'s memory on the native leg, its context 100 B and its buffer 50 B, as its record says\nexit 0' \
+        "$oneMem" memory check record.json native context=100 buffer=50
+    costCase "a byte over its record fails, saying by how much" \
+        "FAIL the loop's memory on the native leg, its context 101 B and its buffer 50 B: its context 1 B over its record's 100 B: $raise"$'\nexit 1' \
+        "$oneMem" memory check record.json native context=101 buffer=50
+    costCase "a memory under its record passes, saying to lower the record" \
+        $'ok   the loop\'s memory on the native leg, its context 100 B and its buffer 49 B: its buffer 1 B under its record\'s 50 B: lower the record (tools/update-loop-cost.sh memory "<why>")\nexit 0' \
+        "$oneMem" memory check record.json native context=100 buffer=49
+    costCase "the record is its last entry, not its largest" \
+        "FAIL the loop's memory on the native leg, its context 150 B and its buffer 50 B: its context 50 B over its record's 100 B: $raise"$'\nexit 1' \
+        "$(nativeMem "$(mem 200 50 first),$(mem 100 50 smaller)")" memory check record.json native context=150 buffer=50
+    costCase "each leg is held to its own record" \
+        "FAIL the loop's memory on the wasm leg, its context 95 B and its buffer 40 B: its context 5 B over its record's 90 B: $raise"$'\nexit 1' \
+        "$oneMem" memory check record.json wasm context=95 buffer=40
+    costCase "a leg the record lacks fails" \
+        $'FAIL the record at record.json has no memory for the wasm leg: write it with tools/update-loop-cost.sh memory "<why>"\nexit 1' \
+        "$(memOf "\"native\":{\"history\":[$(mem 100 50 first)]}")" memory check record.json wasm context=90 buffer=40
+    costCase "no record fails" $'FAIL no record at record.json: write one with tools/update-loop-cost.sh memory "<why>"\nexit 1' \
+        - memory check record.json native context=100 buffer=50
+    costCase "a record that is not JSON fails" $'FAIL the record at record.json is not JSON\nexit 1' \
+        '{"memory": {' memory check record.json native context=100 buffer=50
+    costCase "an entry that gives no reason fails" $'FAIL the native leg\'s last memory entry, of 2026-12-14, gives no reason\nexit 1' \
+        "$(memOf "\"native\":{\"history\":[$(mem 100 50 '')]}")" memory check record.json native context=100 buffer=50
+    costCase "a leg that is no leg fails" $'FAIL \'other\' is not a memory leg: they are native and wasm\nexit 1' \
+        "$oneMem" memory check record.json other context=100 buffer=50
+    costCase "a part not given fails" $'FAIL buffer not given\nexit 1' "$oneMem" memory check record.json native context=100
+    costCase "a part given twice fails" $'FAIL context is given twice\nexit 1' \
+        "$oneMem" memory check record.json native context=100 context=100 buffer=50
+    costCase "a part of no bytes fails" $'FAIL context=0 is not a byte count\nexit 1' \
+        "$oneMem" memory check record.json native context=0 buffer=50
+
+    # Times: a machine's runs, each a median in ms; a time is compared with its runs' median give or take three times
+    # their spread plus the thousandth a run is printed to, and only ever warns. Here the native render's runs are 1.0 to
+    # 1.01, so the band is 0.969 to 1.031.
+    tim() {   # <native render> <native decode> <why>
+        printf '{"date":"2026-12-14","kama":"0.9.1136","emcc":"7.0.4","legs":{"native":{"render":[%s],"decode":[%s]},"wasm":{"render":[2,2,2,2,2],"decode":[0.03,0.03,0.03,0.03,0.03]},"wasm-oz":{"render":[5,5,5,5,5],"decode":[0.1,0.1,0.1,0.1,0.1]}},"why":"%s"}' "$1" "$2" "$3"
+    }
+    timesOf() { printf '{"times":{"bench":{"about":"a crafted machine","history":[%s]}}}' "$1"; }
+    oneTime="$(timesOf "$(tim 1.0,1.0,1.01,1.0,1.0 0.02,0.02,0.02,0.02,0.02 first)")"
+    native="the loop's times on the native leg"
+    costCase "an unnamed machine's times are noted" \
+        "note $native, its render 1.500 ms and its decode 0.020 ms of one core a second of audio: no machine is named (KAMA_AUDIO_MACHINE), so they are compared with no record (decision 98)"$'\nexit 0' \
+        "$oneTime" time check record.json '' native render=1.5 decode=0.02
+    costCase "a named machine the record lacks warns, and passes" \
+        "warn $native, its render 1.000 ms and its decode 0.020 ms of one core a second of audio: the record has no times for the machine other (KAMA_AUDIO_MACHINE): write them with tools/update-loop-cost.sh times \"<why>\""$'\nexit 0' \
+        "$oneTime" time check record.json other native render=1.0 decode=0.02
+    costCase "a record of no times warns, and passes" \
+        "warn $native, its render 1.000 ms and its decode 0.020 ms of one core a second of audio: the record has no times for the machine bench (KAMA_AUDIO_MACHINE): write them with tools/update-loop-cost.sh times \"<why>\""$'\nexit 0' \
+        "$oneMem" time check record.json bench native render=1.0 decode=0.02
+    costCase "a time at the most of its record's band passes" \
+        "ok   $native, its render 1.031 ms and its decode 0.021 ms of one core a second of audio on bench, within its record's 1.031 and 0.021"$'\nexit 0' \
+        "$oneTime" time check record.json bench native render=1.031 decode=0.021
+    costCase "a render past its record's band warns, and passes" \
+        "warn $native, its render 1.032 ms and its decode 0.020 ms of one core a second of audio on bench: its render over its record's 1.031 ms (its runs' median 1.000)"$'\nexit 0' \
+        "$oneTime" time check record.json bench native render=1.032 decode=0.02
+    costCase "a decode past its record's band warns" \
+        "warn $native, its render 1.000 ms and its decode 0.022 ms of one core a second of audio on bench: its decode over its record's 0.021 ms (its runs' median 0.020)"$'\nexit 0' \
+        "$oneTime" time check record.json bench native render=1.0 decode=0.022
+    costCase "the band is the runs' own spread, three times over" \
+        "ok   $native, its render 1.300 ms and its decode 0.020 ms of one core a second of audio on bench, within its record's 1.301 and 0.021"$'\nexit 0' \
+        "$(timesOf "$(tim 1.0,1.0,1.1,1.0,1.0 0.02,0.02,0.02,0.02,0.02 wide)")" time check record.json bench native render=1.3 decode=0.02
+    costCase "the times compared are the machine's last entry" \
+        "warn $native, its render 1.500 ms and its decode 0.020 ms of one core a second of audio on bench: its render over its record's 1.031 ms (its runs' median 1.000)"$'\nexit 0' \
+        "$(timesOf "$(tim 2,2,2,2,2 0.02,0.02,0.02,0.02,0.02 slow),$(tim 1.0,1.0,1.01,1.0,1.0 0.02,0.02,0.02,0.02,0.02 faster)")" \
+        time check record.json bench native render=1.5 decode=0.02
+    costCase "the size build's times are recorded, never compared" \
+        $'FAIL \'wasm-oz\' is not a leg whose times are compared: they are native and wasm\nexit 1' \
+        "$oneTime" time check record.json bench wasm-oz render=5 decode=0.1
+    costCase "a time well under its record passes, saying to lower the record" \
+        "ok   $native, its render 0.968 ms and its decode 0.020 ms of one core a second of audio on bench, under its record's 0.969 for its render: lower the record (tools/update-loop-cost.sh times \"<why>\")"$'\nexit 0' \
+        "$oneTime" time check record.json bench native render=0.968 decode=0.02
+    costCase "a time at the least of its record's band passes as it says" \
+        "ok   $native, its render 0.969 ms and its decode 0.019 ms of one core a second of audio on bench, within its record's 1.031 and 0.021"$'\nexit 0' \
+        "$oneTime" time check record.json bench native render=0.969 decode=0.019
+    costCase "a time of nothing fails" $'FAIL render=0.000 is not ms\nexit 1' "$oneTime" time check record.json bench native render=0.000 decode=0.02
+    costCase "an entry with fewer than 3 runs fails" \
+        $'FAIL the machine bench\'s last times, of 2026-12-14, do not give the native leg\'s render as 3 or more runs in ms\nexit 1' \
+        "$(timesOf "$(tim 1.0,1.0 0.02,0.02,0.02,0.02,0.02 few)")" time check record.json bench native render=1.0 decode=0.02
+
+    # `record` writes the record: memory with a reason, an entry the check then holds; with none, nothing; a record that
+    # changes nothing, refused; times with a reason and 5 runs of every leg, compared after; with 4 runs, refused.
+    dir="$OUT/loop-cost/record"
+    rm -rf "$dir" && mkdir -p "$dir"
+    # The tool's words and status, captured: a command substitution, unlike a subshell, never inherits `set -e`, so a
+    # refusal is a case's answer, not the gate's end.
+    lc() { local said; said="$(cd "$dir" && node "$ROOT/tools/loop-cost.mjs" "$@" 2>&1; echo "exit $?")"; printf '%s\n' "$said"; }
+    said="$(lc memory record record.json native 0.9.1136 '' context=100 buffer=50)"
+    if [ "$said" = $'FAIL a record takes a written reason\nexit 1' ] && [ ! -e "$dir/record.json" ]; then
+        echo "ok   gate: loop-cost: a memory record with no reason is refused, and nothing is written"
+    else
+        echo "FAIL gate: loop-cost: a memory record with no reason: said '$said', or wrote a record"; failed=1
+    fi
+    lc memory record record.json native 0.9.1136 'the first measurement' context=100 buffer=50 > /dev/null
+    lc memory record record.json wasm 0.9.1136 'the wasm leg' context=90 buffer=40 > /dev/null
+    lc memory record record.json native 0.9.1136 'smaller' context=95 buffer=50 > /dev/null
+    gateCase "loop-cost: a memory record is the last entry for its leg, which the check then holds" \
+        $'FAIL the loop\'s memory on the native leg, its context 100 B and its buffer 50 B: its context 5 B over its record\'s 95 B: raising the record takes a written reason (tools/update-loop-cost.sh memory "<why>")\nexit 1'"|ok   the loop's memory on the wasm leg, its context 90 B and its buffer 40 B, as its record says"$'\nexit 0' \
+        "$(lc memory check record.json native context=100 buffer=50)|$(lc memory check record.json wasm context=90 buffer=40)"
+    gateCase "loop-cost: a memory record that changes nothing is refused" \
+        $'FAIL the record already says 95 B and 50 B for the native leg\nexit 1' "$(lc memory record record.json native 0.9.1136 again context=95 buffer=50)"
+    runs5=(native.render=1.0,1.0,1.01,1.0,1.0 native.decode=0.02,0.02,0.02,0.02,0.02 wasm.render=2,2,2,2,2
+           wasm.decode=0.03,0.03,0.03,0.03,0.03 wasm-oz.render=5,5,5,5,5 wasm-oz.decode=0.1,0.1,0.1,0.1,0.1)
+    gateCase "loop-cost: a time record with no reason is refused" $'FAIL a record takes a written reason\nexit 1' \
+        "$(lc time record record.json bench 'a crafted machine' 0.9.1136 7.0.4 '' "${runs5[@]}")"
+    gateCase "loop-cost: a time record of 4 runs is refused" $'FAIL native.render takes 5 runs in ms, not \'1.0,1.0,1.01,1.0\'\nexit 1' \
+        "$(lc time record record.json bench 'a crafted machine' 0.9.1136 7.0.4 why native.render=1.0,1.0,1.01,1.0 "${runs5[@]:1}")"
+    gateCase "loop-cost: a time record without every leg is refused" $'FAIL wasm-oz.render not given\nexit 1' \
+        "$(lc time record record.json bench 'a crafted machine' 0.9.1136 7.0.4 why "${runs5[@]:0:4}")"
+    lc time record record.json bench 'a crafted machine' 0.9.1136 7.0.4 'the first times' "${runs5[@]}" > /dev/null
+    gateCase "loop-cost: a time record is the check's, beside the memory" \
+        "warn the loop's times on the native leg, its render 1.032 ms and its decode 0.020 ms of one core a second of audio on bench: its render over its record's 1.031 ms (its runs' median 1.000)"$'\nexit 0'"|ok   the loop's memory on the wasm leg, its context 90 B and its buffer 40 B, as its record says"$'\nexit 0' \
+        "$(lc time check record.json bench native render=1.032 decode=0.02)|$(lc memory check record.json wasm context=90 buffer=40)"
+    # costTimesSaid on crafted runs: its lines by their first word, its verdict, and whether it named the machine's load.
+    printf '%s' "$oneTime" > "$dir/times.json"
+    costRun() {   # <render ms> <log>
+        printf 'loop: cost, render: %s ms of one core per second of audio, the median of 3\nloop: cost, decode: 0.020 ms of one core per second of audio, the median of 3\n' "$1" > "$2"
+    }
+    # Run in this shell, not a pipeline's, so its `failed` holds; the case's own command substitution keeps it the case's.
+    saidBy() {   # <machine> <record>
+        failed=0
+        COST_RECORD="$2" KAMA_AUDIO_MACHINE="$1" costTimesSaid native "$dir/run.log" > "$dir/said"
+        echo "$(cut -d' ' -f1 "$dir/said" | tr '\n' ' ')failed $failed$(grep -q "; the machine's load: " "$dir/said" && echo ', the load named')"
+    }
+    costRun 1.0 "$dir/run.log"
+    gateCase "costTimesSaid: a time within its record passes" "ok failed 0" "$(saidBy bench "$dir/times.json")"
+    costRun 1.5 "$dir/run.log"
+    gateCase "costTimesSaid: a time over its record warns, naming the machine's load, and passes" \
+        "warn failed 0, the load named" "$(saidBy bench "$dir/times.json")"
+    gateCase "costTimesSaid: a machine the record lacks warns, and passes" "warn failed 0" "$(saidBy other "$dir/times.json")"
+    gateCase "costTimesSaid: an unnamed machine's times are noted" "note failed 0" "$(saidBy '' "$dir/times.json")"
+    printf '{"times": {' > "$dir/broken.json"
+    gateCase "costTimesSaid: a record that is not JSON fails" "FAIL failed 1" "$(saidBy bench "$dir/broken.json")"
+    costRun 0.000 "$dir/run.log"
+    gateCase "costTimesSaid: a time of nothing fails" "FAIL failed 1" "$(saidBy bench "$dir/times.json")"
+    printf 'loop: cost, decode: 0.020 ms of one core per second of audio\n' > "$dir/run.log"
+    gateCase "costTimesSaid: a run that never said its times fails" "FAIL failed 1" "$(saidBy bench "$dir/times.json")"
+    # A run's numbers read as the tool takes them, from a native run's own lines (2026-12-14): its memory's two parts
+    # differ, so parts crossed or read short never pass, as a memory read smaller would against its record.
+    {
+        echo "loop: cost, render: 1.397 ms of one core per second of audio, the median of 3 renders of 960000 frames at 48000 Hz offline after 2 untimed (1.404, 1.397 and 1.328)"
+        echo "loop: cost, decode: 0.022 ms of one core per second of audio, the median of 3 decodes of the WAV's 48000 frames at 48000 Hz (0.022, 0.025 and 0.022)"
+        echo "loop: cost, memory: 2394428 bytes drawn by the offline context at the loop's options, beside the buffer's 384200 and the render's output's 7680000; 10458628 at the most"
+    } > "$dir/run.log"
+    gateCase "costTimes: a run's times read as the tool takes them" "render=1.397 decode=0.022" "$(costTimes "$dir/run.log")"
+    gateCase "costMemory: a run's memory read as the tool takes it" "context=2394428 buffer=384200" "$(costMemory "$dir/run.log")"
+fi
 # Whether Closure ran over a player's release JS, as `closured` asks of the tests': emscripten's runtime declares
 # `ENVIRONMENT_IS_NODE`, and only Closure renames it. Held to two crafted files.
 playerClosured() {   # <js> <what>
@@ -649,6 +835,41 @@ for host in native wasm; do
     done
 done
 
+# examples/loop's costs (decisions 98 and 99): `loop cost`, from the harness's release builds above, natively and on wasm
+# under node. Its memory is held to examples/loop/cost.json on each leg, a pointer width. Its times are held on a machine
+# that names itself in KAMA_AUDIO_MACHINE and has a record, and printed only elsewhere. A time over what its record allows
+# is measured again, up to twice, since a machine's load only ever adds time; it fails only when every run is over, and
+# says the machine's load, so a reader can tell a busy machine from a slower render.
+for host in native wasm; do
+    step "examples/loop's costs, $host, release (loop cost)"
+    if [ "$host" = wasm ] && ! haveWasm; then
+        echo "skip no emcc or node on PATH (run from an interactive UCRT64 shell on Windows, bash -lic)"
+        continue
+    fi
+    built="$OUT/loop-native-release/loop$EXE"
+    [ "$host" = wasm ] && built="$OUT/loop-wasm-release/loop.js"
+    if [ ! -e "$built" ]; then
+        echo "FAIL examples/loop's costs, $host: no release build to measure"
+        failed=1
+        continue
+    fi
+    log="$OUT/run-loop-cost-$host-1.log"
+    runLoopLeg "$host" release cost "$log" || failed=1
+    loopHeld "$log" "cost, $host, release" release '^loop: cost, render: ' '^loop: cost, decode: ' '^loop: cost, memory: '
+    if memory="$(costMemory "$log")"; then
+        said="$(node tools/loop-cost.mjs memory check "$COST_RECORD" "$host" $memory 2>&1)" && code=0 || code=$?
+        echo "${said:0:5}examples/loop's costs: ${said:5}"
+        if [ "$code" != 0 ]; then
+            [ "${said:0:4}" = FAIL ] || echo "FAIL tools/loop-cost.mjs memory check: exit $code"
+            failed=1
+        fi
+    else
+        echo "FAIL examples/loop's costs, $host: the run never said its memory"
+        failed=1
+    fi
+    costTimesSaid "$host" "$log"
+done
+
 # The player's build (decisions 90, 96 and 97), each mode: `--select PART=LOOP_PLAYER` leaves the harness out, so it
 # refuses a harness's run by name, and ships the WAV alone, its golden left out with the harness's `assets`. Its own run,
 # `loop play [--volume <0 to 100>]`, takes a whole number from 0 to 100 or nothing, and refuses anything else by name; it
@@ -686,6 +907,7 @@ for mode in debug release; do
         playRefused "$playTakes" play --volume
         playRefused "$playTakes" play --loud
         playRefused "$playTakes" play --volume 0 --volume 0
+        playRefused "FAIL loop: the player's build carries no harness: the run names 'cost'" cost
     fi
 done
 

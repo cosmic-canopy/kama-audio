@@ -4,7 +4,7 @@ file @compileFor(LOOP_PLAYER);
 
 import { core::println };
 
-export { offline, live };
+export { offline, live, cost };
 
 fn uint8 refused(const ref string run) {
     println(s: "FAIL loop: the player's build carries no harness: the run names '${run}'");
@@ -14,3 +14,5 @@ fn uint8 refused(const ref string run) {
 unsafe fn uint8 offline() { return refused(run: "offline"); }
 
 unsafe fn uint8 live() { return refused(run: "live"); }
+
+unsafe fn uint8 cost() { return refused(run: "cost"); }

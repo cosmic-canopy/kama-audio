@@ -57,7 +57,8 @@ is drawn from is [RESEARCH.md](RESEARCH.md) § 10.
     a refusal;
   - a rung's cost decides which rung a program's default picks, never whether the rung exists;
   - a program pays only for what it uses, since an unused feature drops out at link time;
-  - a time is compared within a tolerance measured from its own noise.
+  - a time is compared within a tolerance measured from its own noise, on each machine that records its own, and over
+    it warns, never failing: a time is the machine's and its load's (decision 98, amended 2026-12-14).
 
 ## The examples
 

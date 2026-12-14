@@ -1308,12 +1308,26 @@ This repository's documents, each to one purpose:
          verdict right. The cases now run in their own folder on the record's bare name, as the WAV's do since
          `45b2b9b`; a mutation naming the record by its absolute path turns all 3 red. The player's commit, `0a1fcdb`,
          was green on Windows and Linux, its macOS job cancelled by the newer push.
-       - **Decisions 98 and 99,** on the loop's costs, measured by a new harness run, `loop cost` (not yet committed). Natively at
-         release the render costs 1.457 ms of one core per second of audio; wasm at `-O3` 2.06, and at `-Oz` 5.44. The
-         decode costs 0.025 ms a second. The context draws 2.39 MB. Memory is held on every leg, and times on each
-         machine that has a record (98, the owner's "Memory held, times per machine (Rec.)"). A profile put 31 % of the
-         render in walks over every declared slot and 28 % in the offline output's copy, so AUD-43 and AUD-44 fix them
-         after AUD-29 records today's numbers with their causes (99).
+       - **Decisions 98 and 99,** on the loop's costs, measured by a new harness run, `loop cost`. Natively at release
+         the render costs 1.457 ms of one core per second of audio; wasm at `-O3` 2.06, and at `-Oz` 5.44. The decode
+         costs 0.025 ms a second. The context draws 2.39 MB. Memory is held on every leg, and times on each machine that
+         has a record (98, the owner's "Memory held, times per machine (Rec.)"), amended the same day to compare the
+         times and warn, never fail. A profile put 31 % of the render in walks over every declared slot and 28 % in the
+         offline output's copy, so AUD-43 and AUD-44 fix them after AUD-29 records today's numbers with their causes
+         (99).
+       - **Step 6's third part, the costs measured, memory held and times compared** (decision 98): `loop cost`, the
+         harness's run, and `examples/loop/cost.json`, written only by `tools/update-loop-cost.sh <memory|times>
+         "<why>"` and read by `tools/loop-cost.mjs`. Memory is held natively and on wasm: the context draws 2,394,428 B
+         and 2,340,496 B, the buffer 384,200 B and 384,124 B. Times are compared on this Mac, which names itself
+         `mac-mini-m4` in its own `.scratch/env.sh`: render medians of 1.339 ms natively, 1.961 on wasm and 5.121 at
+         `-Oz`, decodes of 0.022 and 0.027, at a load average of 1.6. A first recording was taken again: one of its five
+         native runs read 1.619, the others near 1.33, which would have widened that leg's band to 0.88 ms either side.
+         A time over its record warns with the machine's load and passes (decision 98, amended): while kama's suite ran
+         beside it, the native render read 1.57 to 1.84 ms. A second of audio is the frames the render or the decode
+         made over their rate, so the cost is the audio's made, whatever length was asked. The player's web code grew
+         191 B on the page route and 72 B on the isolated route, since it refuses `cost` by name, and both records say
+         so. 42 crafted cases; 37 of 38 mutations caught and one more shown equivalent and dropped. The one not caught,
+         no warm-up, changes the times alone, and its run warned.
        - **Every repository is even with its origin and clean,** nothing is left running, and every sibling is at
          kyoten's `.siblings`: `../kama-jolt` was fast-forwarded to `712a2c2` and `fps` to `1fe13bb`, the commits
          kyoten records. `../kama-gpu` and `../kama-graphics` stay at theirs, their origins ahead with the Linux box's
@@ -1323,9 +1337,6 @@ This repository's documents, each to one purpose:
             a short one with 0 reported is the consumer thread late to start. Each is the owner's to decide (the window
             counting only the producer's watched time, or a longer one), with the evidence.
          2. Step 6's rest (decisions 90, 96, 98 and 99):
-            - `loop cost` (in the working tree, uncommitted) held as decision 98 says: memory a ratchet a pointer width,
-              times recorded for this Mac with a tolerance from the runs' spread. Its first commit raises the player's
-              web-size records with their reason, since the player now refuses `cost` by name;
             - what `AUDIO_WAV` adds: built without it, the player must still play, its samples read by the example from
               the file's bytes. Otherwise nothing gives it a buffer, and the optimizer drops the whole context and graph
               (the page build's wasm falls from 76.7 KB to 31.5 KB, which is not the decoder);
@@ -4445,6 +4456,19 @@ Those questions stay in kyoten's `audio.md`.
       these limits "are typically just a way to detect when we grow and make sure we understand why"). A time differs
       from machine to machine and with load, so one number cannot hold everywhere. Chromium's and Firefox's
       performance systems keep a baseline per machine, with a threshold taken from that machine's noise.
+    - **Amended on 2026-12-14: times are compared and warn, never fail.** While kama's suite ran beside the gate in a
+      6-CPU container, the native render measured 1.57 to 1.84 ms against a recorded 1.466, and wasm 2.36 against
+      2.07, over the record on every retry with nothing wrong in the code. Real time equalled user time: the thread was
+      not waiting but ran slower on the M4's performance cores it shared, so timing CPU time would not help. Offered
+      compare and warn, holding only when quiet, or holding as decided, the owner asked: "This is just an informational
+      type gate correct? not something that we want to fail anything. It is an arbitrary gate? Is that what option 1
+      fixes?" Yes. On a machine with a record a time is compared with its band; over it prints `warn` with the machine's
+      load and passes, so a slower render shows in every run's output. A named machine the record lacks warns, and an
+      unnamed one is noted. Memory stays held, and a broken measurement still fails: a run that never said its times, a
+      time of nothing, or a record that cannot be read. Turned down: holding times only when the machine is quiet, which
+      needs a calibration timed in the same run, new work with its own noise (a build's load of 8 left the times as they
+      were, where a suite's load of 7 slowed them 20 %); and holding them as decided, which leaves this Mac's gate red
+      whenever kama's suite runs. Peers hold times only on dedicated, quiet benchmark machines.
 99. **Decided on 2026-12-14: AUD-29 records the loop's costs as measured, with their causes, and two rows fix them**
     (AUD-29's step 6; decisions 6, 9, 37 and 98).
     - **What the profile found** (sampled natively at release over renders of 200 s), of the render's 1.46 ms a

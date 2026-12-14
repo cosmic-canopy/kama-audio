@@ -109,3 +109,40 @@ measureLoopPlayer() {   # <page|isolated>
     read -ra sizes <<< "$said"
     for i in "${!names[@]}"; do printf '%s=%s ' "${names[$i]}" "${sizes[$i]}"; done
 }
+
+# examples/loop's costs (decisions 98 and 99): `loop cost`, the harness's run, prints its render's and its decode's ms of
+# one core a second of audio and the memory its offline context and buffer draw, the memory held to
+# examples/loop/cost.json and the times compared with it (tools/loop-cost.mjs), which tools/update-loop-cost.sh writes. `costTimes <log>` and `costMemory <log>` read a run's
+# numbers as the tool takes them, or print nothing when the run did not say them.
+COST_RECORD="examples/loop/cost.json"
+costTimes() {
+    local render decode
+    render="$(sed -n 's/^loop: cost, render: \([0-9.]*\) ms of one core per second of audio, .*/\1/p' "$1")"
+    decode="$(sed -n 's/^loop: cost, decode: \([0-9.]*\) ms of one core per second of audio, .*/\1/p' "$1")"
+    [ -n "$render" ] && [ -n "$decode" ] && echo "render=$render decode=$decode"
+}
+costMemory() {
+    local context buffer
+    context="$(sed -n "s/^loop: cost, memory: \([0-9]*\) bytes drawn by the offline context at the loop's options, beside the buffer's \([0-9]*\) and .*/\1/p" "$1")"
+    buffer="$(sed -n "s/^loop: cost, memory: \([0-9]*\) bytes drawn by the offline context at the loop's options, beside the buffer's \([0-9]*\) and .*/\2/p" "$1")"
+    [ -n "$context" ] && [ -n "$buffer" ] && echo "context=$context buffer=$buffer"
+}
+# The harness at --release optimized for size (-Oz), a size-first program's level, into $OUT/loop-wasm-oz/: its times are
+# recorded beside the compared ones (FEATURES.md § Budget), never compared.
+buildLoopWasmOz() {
+    if ! "$KAMA" build examples/loop/kama.json --release --target WASM_SIZE -o "$OUT/loop-wasm-oz/loop.js" \
+            > "$OUT/build-loop-wasm-oz.log" 2>&1; then
+        tail -n 20 "$OUT/build-loop-wasm-oz.log"
+        return 1
+    fi
+}
+# This machine, in a line: its processor and its OS, for its times' record.
+machineAbout() {
+    local cpu os
+    case "$(uname -s)" in
+        Darwin) cpu="$(sysctl -n machdep.cpu.brand_string 2>/dev/null)"; os="macOS $(sw_vers -productVersion 2>/dev/null)" ;;
+        Linux) cpu="$(sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo 2>/dev/null | head -n 1)"; os="Linux $(uname -r)" ;;
+        *) cpu="${PROCESSOR_IDENTIFIER:-unknown}"; os="$(uname -s)" ;;
+    esac
+    echo "${cpu:-unknown}, $(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null) cores, $os"
+}

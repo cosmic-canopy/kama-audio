@@ -1,0 +1,92 @@
+{
+  "measures": "examples/loop's costs (AGENTS.audio.md decisions 90, 98 and 99), measured by its harness's `loop cost` (tools/loop-cost.mjs): the memory the offline context at the loop's options and its decoded buffer draw, a leg a pointer width; and the render and decode in ms of one core a second of audio, a machine each. Each entry is what the loop cost when it was written, and why.",
+  "memory": {
+    "native": {
+      "measures": "a native build at --release, 64-bit",
+      "history": [
+        {
+          "date": "2026-12-14",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2394428,
+          "buffer": 384200,
+          "why": "The first measurement (decision 98): the offline context at the loop's options, its declared capacities the defaults (1,024 nodes, 4,096 events and connections, 1,024 buffers), and the 1 s WAV decoded; 83 % of the context is its tables for those capacities (decision 99, AUD-43)."
+        }
+      ]
+    },
+    "wasm": {
+      "measures": "a wasm build at --release under node, wasm32",
+      "history": [
+        {
+          "date": "2026-12-14",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2340496,
+          "buffer": 384124,
+          "why": "The first measurement (decision 98): the offline context at the loop's options, its declared capacities the defaults (1,024 nodes, 4,096 events and connections, 1,024 buffers), and the 1 s WAV decoded; 83 % of the context is its tables for those capacities (decision 99, AUD-43)."
+        }
+      ]
+    }
+  },
+  "times": {
+    "mac-mini-m4": {
+      "about": "Apple M4, 10 cores, macOS 26.7.3",
+      "history": [
+        {
+          "date": "2026-12-14",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "legs": {
+            "native": {
+              "render": [
+                1.331,
+                1.357,
+                1.328,
+                1.339,
+                1.341
+              ],
+              "decode": [
+                0.024,
+                0.022,
+                0.022,
+                0.022,
+                0.022
+              ]
+            },
+            "wasm": {
+              "render": [
+                1.961,
+                1.97,
+                1.965,
+                1.948,
+                1.944
+              ],
+              "decode": [
+                0.035,
+                0.027,
+                0.027,
+                0.027,
+                0.027
+              ]
+            },
+            "wasm-oz": {
+              "render": [
+                5.113,
+                5.121,
+                5.16,
+                5.255,
+                5.119
+              ],
+              "decode": [
+                0.029,
+                0.033,
+                0.03,
+                0.034,
+                0.03
+              ]
+            }
+          },
+          "why": "The first times (decision 98), 5 runs a leg on this Mac at a load average of 1.9, an editor and kama's idle container beside them. They are compared and never held (decision 98, amended 2026-12-14): while kama's suite ran in a 6-CPU container, the native render read 1.57 to 1.84 ms against 1.466 measured at a load of 6.8, and the wasm one 2.36 against 2.07, the thread not waiting but slowed on the performance cores it shared. Of the native render, 31 % is two walks a quantum over every declared node slot and 28 % the offline output's copy a sample at a time (decision 99, AUD-43 and AUD-44)."
+        }
+      ]
+    }
+  }
+}

@@ -15,6 +15,18 @@
           },
           "code": 123321,
           "why": "The loop's player enters with what it measures, the loop's headline (AUD-29's Done, step 6; decisions 90, 96 and 97): the page route's player, --target WEB_PAGE at --release with its harness left out, which plays the loop at --volume on the package's web device, a build that needs no headers. Its parts are the page's wasm and JS, and its worklet's instance, --target AUDIO_WORKLET_INSTANCE with none of the loop's files and its main a stub (106,125 B before brotli), which ships among the page build's packed files beside the WAV. The page's wasm was within 56 B of the isolated route's, measured in the same run."
+        },
+        {
+          "date": "2026-12-14",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 76663,
+            "loop.js": 13720,
+            "loop-worklet.js": 33129
+          },
+          "code": 123512,
+          "why": "The player refuses the harness's new run, `loop cost` (decision 98), by name: one more run in main's dispatch and its refusal in src/player.kama, measured as 153 B more raw wasm on the page build and 52 B on the isolated one, from the same source change, which each build's optimizer compiles to code of its own."
         }
       ]
     },
@@ -31,6 +43,17 @@
           },
           "code": 89994,
           "why": "The loop's player on the isolated route enters with what it measures (AUD-29's Done, step 6; decisions 90, 96 and 97): --target WASM at --release with its harness left out, one build whose memory is shared, so the page must be served cross-origin isolated; its wasm and its JS. What a threaded program ships beside the page route's, and plays instead where the page is isolated."
+        },
+        {
+          "date": "2026-12-14",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 76470,
+            "loop.js": 13596
+          },
+          "code": 90066,
+          "why": "The player refuses the harness's new run, `loop cost` (decision 98), by name: one more run in main's dispatch and its refusal in src/player.kama, measured as 153 B more raw wasm on the page build and 52 B on the isolated one, from the same source change, which each build's optimizer compiles to code of its own."
         }
       ]
     }

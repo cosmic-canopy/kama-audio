@@ -2627,7 +2627,7 @@ gain, what cosmic-forge's page needs (its CF-24) without the page. It is a progr
   - the gate refuses, on the debug player, `--volume 101`, `-1`, `5x` and an empty one, a `--volume` with none, `--loud`,
     and `--volume` given twice.
 - **The player's build, `--select PART=LOOP_PLAYER`,** carries no harness, debug and release:
-  - it refuses `offline` and `live` by name;
+  - it refuses `offline`, `live` and `cost` by name;
   - it ships the WAV alone, the golden left out with the harness's own `assets` (a `select` value's `assets`, kama's
     KR-432).
 - **Its web code as a player gets it is held to its record,** `examples/loop/web-size.json`, one build a web route
@@ -2643,6 +2643,28 @@ gain, what cosmic-forge's page needs (its CF-24) without the page. It is a progr
   - `tools/update-web-size.sh <page|isolated> "<why>"` alone writes an entry, with its date, its kama and emcc, each
     part's bytes, their sum and its reason. A raise is never refused and takes its reason; so does a drop;
   - the tool is held to 21 crafted cases, and the Closure check to 2 crafted files.
+- **Its costs are measured by the harness's `loop cost`, its memory held to its record and its times compared with
+  theirs,** `examples/loop/cost.json` (decisions 90, 98 and 99; `tools/loop-cost.mjs`):
+  - the run renders the loop offline 3 times for 20 s, after 2 untimed renders that let wasm's code tier up, and times
+    each render's update on kama's clock; it decodes the WAV before each, timing its poll. Each is printed as ms of one
+    core a second of audio, the median of the 3, a second being the frames the render or the decode made over their
+    rate, so the cost is the audio's made whatever length was asked;
+  - the offline context at the loop's options and its decoded buffer draw from a counted `AudioMemory`. The run prints
+    what the context draws, its render's output apart, and the buffer's bytes. Each render's draws are counted from the
+    last's leftovers, so memory a render kept shows as growth against the record;
+  - the gate runs it from the harness's release builds, natively and on wasm under node. Memory is held on each leg, a
+    pointer width, as the web code is: above its record fails, below it passes and asks to lower it;
+  - times are information, never a failure (decision 98, amended 2026-12-14), since a time is a machine's and its
+    load's. A machine names itself in `KAMA_AUDIO_MACHINE`, and one the record has is compared with its last entry: the
+    median of its 5 recorded runs, give or take three times their spread plus the thousandth a run is printed to. A time
+    over that says `warn` with the machine's load, and one under it asks to lower the record; both pass. A named machine
+    the record lacks warns, and an unnamed one, CI's runners among them, is noted. What fails is a broken measurement: a
+    run that never said its times, a time of nothing, or a record that cannot be read;
+  - `tools/update-loop-cost.sh memory "<why>"` writes both legs' memory; `tools/update-loop-cost.sh times "<why>"`
+    writes the named machine's times, 5 runs each natively, on wasm, and on wasm at `-Oz` (the manifest's `WASM_SIZE`
+    target), which is recorded beside them and never compared;
+  - the tool is held to 33 crafted cases, the gate's comparison (`costTimesSaid`) to 7 crafted runs, and the readers of
+    a run's numbers (`costTimes`, `costMemory`) to a run's own lines; the player refuses `cost` by name.
 - **Its worklet's instance carries none of its runs** (the template, above): `main` is gated `!AUDIO_WORKLET_INSTANCE`
   beside a stub `main`, and `src/instance.kama` holds the twins of the runs the instance leaves out, so `main.kama`
   imports the same names in every build.
@@ -3605,3 +3627,33 @@ says". **21 of 21 caught, none by a hang** (`.scratch/play97/mutate2.py`, each f
   harness's build measured in the player's place (135,369 B); another emcc's entry asked for; and the instance carrying
   the program's `main`, which pulls the play's parsing into it (34,815 B, 1,686 B over its stub's): each by the
   measurement against its record.
+
+### The loop's costs: memory held, times compared (decision 98, 2026-12-14, amended the same day)
+
+`loop cost` measures the loop's render, its decode and its memory; the gate holds the memory to `examples/loop/cost.json`
+and compares the times with it. Red first: the tool's crafted cases with `tools/loop-cost.mjs` set aside; the cost step
+on the committed program, which named no run `cost`, on both legs; then both legs for want of a record. The amendment's
+own: 11 of the 40 crafted cases red on the tool as it was when it held the times, each one whose words or status the
+amendment changes. Green: the 42 crafted cases, and both legs' memory "as its record says" and times compared with this
+Mac's record.
+**37 of 38 mutations caught, and a 39th shown equivalent and dropped** (`.scratch/play97/mutate3.py`, each file restored
+byte for byte):
+- the tool's memory: a byte over passing; one under not told to lower it; the record read from its first entry, or
+  every leg from the native one's; a part given twice, not given, or of no bytes taken; an entry with no reason taken; a
+  record with no reason, or one that changes nothing, written: each by a crafted case;
+- the tool's times: an unnamed machine compared, and a named one the record lacks failing; a record of no times read as
+  one; the band twice the spread, or without the printed thousandth; the runs' mean for their median; a time over its
+  record failing, or said as ok; the decode never compared; the size build's times compared; an entry of fewer than 3
+  runs taken; the machine's first entry compared; a time under its record not told to lower it; a time of nothing
+  taken; a time record of 4 runs, or without every leg, written: each by a crafted case;
+- the gate's comparison: the load never named, or named on every line; the machine never named to the tool; a failed
+  check passing; a run that never said its times passing: each by `costTimesSaid`'s crafted runs;
+- the run and its reading: the render or the decode untimed, each by its time of nothing; the context drawn from the
+  global heap, by the run that never said its memory; the player's build running `cost`, by its refusal's case; the
+  memory's parts, or the times', read crossed, each by the parsers' case on a run's own lines. On the built runs a
+  crossed memory passed, reading smaller than its record, so the parsers' case was added;
+- not caught: no warm-up, which changes the times alone, and a time never fails. The run said so: wasm's decode warned
+  at 0.083 ms, over its record's 0.052, and its first render took 2.716 ms;
+- shown equivalent and dropped: the render's length halved, since a second is the frames the render made. The run said
+  480000 frames and 1.310 ms a second, within its record. Before the run counted its second that way, the same mutation
+  printed 0.668 ms for 20 s.

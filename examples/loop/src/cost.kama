@@ -1,0 +1,217 @@
+// The harness's `loop cost`: what the loop costs, measured (AGENTS.audio.md decision 90; FEATURES.md § Budget).
+//
+// - Its render: the loop's graph rendered offline, 3 renders of COST_SECONDS each after WARMUPS untimed, the update that
+//   renders it timed on kama's clock, as ms of one core per second of the audio it made (its frames over its rate),
+//   the median of the 3.
+// - Its decode: the WAV decoded before each render, its poll timed the same way, a second being the frames decoded.
+// - Its memory: what the offline context at the loop's options and the decoded buffer draw from the program's memory, a
+//   counted `AudioMemory` (decision 36), with the render's own output buffer apart. Each render's draws are counted from
+//   the last's leftovers, so memory a render kept would show as growth against the record (decision 98).
+
+file @compileFor(!LOOP_PLAYER);
+
+import {
+    core::println, std::time::monotonicNow, std::collections::DynamicArray,
+    audio::AudioBuffer, audio::AudioError, audio::AudioMemory, audio::OfflineAudioContext,
+    audio::OfflineAudioContextOptions, audio::RenderRequest, audio::RenderStatus, audio::decodeAudioData,
+    audio::DecodeOptions, audio::DecodeRequest, audio::DecodeStatus,
+    FRAMES, CHANNELS, GAIN, Loop, fileBytes,
+};
+
+export { cost };
+
+comptime int64 COST_SECONDS = 20;
+comptime int64 COST_RATE = 48000;         // the loop's sample rate, as every context of the example's
+comptime int64 COST_FRAMES = COST_SECONDS * COST_RATE;
+comptime isize WARMUPS = 2;               // renders first, untimed: wasm's code is tiered up while they run
+
+fn int64 nowNs() { return cast<int64>(monotonicNow().rawNanos); }
+
+// ---- a counted memory: 0, the bytes out now; 1, the most out at once; 2, the blocks drawn -------------------------
+unsafe fn Optional<UnsafePtr> tallyAllocate(UnsafePtr user, usize bytes, usize align) {
+    UnsafePtr<int64> c = cast<UnsafePtr<int64>>(user);
+    Optional<UnsafePtr> got = GlobalAllocator.make().allocate(bytes: bytes, align: align);
+    match (got) {
+        case Some(value: p): {
+            c[0] = c[0] + cast<int64>(bytes);
+            if (c[0] > c[1]) { c[1] = c[0]; }
+            c[2] = c[2] + 1;
+        }
+        case None: { }
+    };
+    return got;
+}
+
+unsafe fn Optional<UnsafePtr> tallyReallocate(UnsafePtr user, UnsafePtr pointer, usize bytes, usize newBytes, usize align) {
+    UnsafePtr<int64> c = cast<UnsafePtr<int64>>(user);
+    Optional<UnsafePtr> got = GlobalAllocator.make().reallocate(pointer: pointer, bytes: bytes, newBytes: newBytes, align: align);
+    match (got) {
+        case Some(value: p): {
+            c[0] = c[0] - cast<int64>(bytes) + cast<int64>(newBytes);
+            if (c[0] > c[1]) { c[1] = c[0]; }
+        }
+        case None: { }
+    };
+    return got;
+}
+
+unsafe fn void tallyDeallocate(UnsafePtr user, UnsafePtr pointer, usize bytes, usize align) {
+    UnsafePtr<int64> c = cast<UnsafePtr<int64>>(user);
+    c[0] = c[0] - cast<int64>(bytes);
+    GlobalAllocator.make().deallocate(pointer: pointer, bytes: bytes, align: align);
+}
+
+// The median of three.
+fn int64 median(int64 a, int64 b, int64 c) {
+    if ((a <= b && b <= c) || (c <= b && b <= a)) { return b; }
+    if ((b <= a && a <= c) || (c <= a && a <= b)) { return a; }
+    return c;
+}
+
+// `bytes` decoded into `memory`, the poll that decodes it timed into `ns`, or `None`.
+unsafe fn Optional<AudioBuffer> timedDecode(DynamicArray<uint8> bytes, AudioMemory memory, ref int64 ns) {
+    DecodeOptions options = DecodeOptions.make();
+    options.framesPerPoll = FRAMES;
+    options.memory = memory;
+    Result<DecodeRequest, AudioError> made = decodeAudioData(audioData: give bytes, options: options);
+    DecodeRequest request = match (give made) {
+        case Ok(value: q): give q;
+        case Err(error: e): { return Optional::None; }
+    };
+    int64 began = nowNs();
+    DecodeStatus status = request.poll();
+    ns = nowNs() - began;
+    return match (give status) {
+        case Ready(buffer: b): Optional::Some(value: give b);
+        case Failed(error: e): Optional::None;
+        case Pending(framesDecoded: n): Optional::None;
+    };
+}
+
+// What one render measured: its update's and its decode's ns, the frames each made and at what rate, and its memory:
+// the buffer's bytes, all drawn before the update, and the most at once.
+type value Measured {
+    public int64 renderNs = 0;
+    public int64 rendered = 0;
+    public int64 renderRate = 0;
+    public int64 decodeNs = 0;
+    public int64 decoded = 0;
+    public int64 decodeRate = 0;
+    public int64 samples = 0;
+    public int64 drawn = 0;
+    public int64 peak = 0;
+
+    public ctor make() { }
+}
+
+// One render of COST_FRAMES of the loop on a counted memory over `cells`, what it measured into `m`. Returns "" or what
+// went wrong.
+unsafe fn string timedRender(UnsafePtr<int64> cells, ref Measured m) {
+    AudioMemory memory = AudioMemory.make(user: cast<UnsafePtr>(cells), allocate: tallyAllocate,
+                                          reallocate: tallyReallocate, deallocate: tallyDeallocate);
+    string why = "";
+    Optional<DynamicArray<uint8>> read = fileBytes(why: why);
+    DynamicArray<uint8> bytes = match (give read) {
+        case Some(value: b): give b;
+        case None: { return why; }
+    };
+    int64 before = cells[0];
+    Optional<AudioBuffer> made = timedDecode(bytes: give bytes, memory: memory, ns: m.decodeNs);
+    AudioBuffer buffer = match (give made) {
+        case Some(value: b): give b;
+        case None: { return "the WAV did not decode"; }
+    };
+    m.samples = cells[0] - before;
+    m.decoded = buffer.length();
+    m.decodeRate = cast<int64>(buffer.sampleRate());
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: COST_FRAMES, sampleRate: cast<float32>(COST_RATE));
+    o.numberOfChannels = CHANNELS;
+    o.framesPerUpdate = COST_FRAMES;
+    o.memory = memory;
+    Result<OfflineAudioContext, AudioError> madeContext = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give madeContext) {
+        case Ok(value: c): give c;
+        case Err(error: e): { return "the context was refused: " + e.message(); }
+    };
+    Result<Loop, AudioError> wired = Loop.wire(context: context, buffer: give buffer, gain: GAIN);
+    Loop graph = match (give wired) {
+        case Ok(value: l): give l;
+        case Err(error: e): { return "the graph was refused: " + e.message(); }
+    };
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest request = match (give started) {
+        case Ok(value: q): give q;
+        case Err(error: e): { return "the render was refused: " + e.message(); }
+    };
+    m.drawn = cells[0];
+    int64 began = nowNs();
+    context.update();
+    m.renderNs = nowNs() - began;
+    RenderStatus status = request.poll();
+    AudioBuffer render = match (give status) {
+        case Ready(buffer: b): give b;
+        case Pending(framesRendered: n): { return "the render was pending after an update of its whole length, at frame ${n}"; }
+        case Suspended(framesRendered: n): { return "the render was suspended at frame ${n}"; }
+    };
+    m.rendered = render.length();
+    m.renderRate = cast<int64>(render.sampleRate());
+    m.peak = cells[1];
+    return "";
+}
+
+// `ns` spent on `frames` of audio at `rate`, as ms a second of it, to the thousandth: the cost of the audio made, whatever
+// length was asked.
+fn string msPerSecond(int64 ns, int64 frames, int64 rate) {
+    int64 us = (ns * rate + frames * 500) / (frames * 1000);
+    int64 whole = us / 1000;
+    int64 part = us % 1000;
+    string pad = part < 10 ? "00" : (part < 100 ? "0" : "");
+    return "${whole}.${pad}${part}";
+}
+
+unsafe fn uint8 cost() {
+    InlineArray<int64>#(3) cells = [0; (3)];
+    UnsafePtr<int64> c = addr(of: cells[0]);
+    InlineArray<int64>#(3) renders = [0; (3)];
+    InlineArray<int64>#(3) decodes = [0; (3)];
+    Measured m = Measured.make();
+    isize run = 0;
+    while (run < WARMUPS + 3) {
+        string off = timedRender(cells: c, m: m);
+        if (!off.isEmpty()) {
+            println(s: "FAIL loop, cost: " + off);
+            return 1;
+        }
+        if (run >= WARMUPS) {
+            renders[run - WARMUPS] = m.renderNs;
+            decodes[run - WARMUPS] = m.decodeNs;
+        }
+        run = run + 1;
+    }
+    int64 rendered = m.rendered;
+    int64 renderRate = m.renderRate;
+    int64 decoded = m.decoded;
+    int64 decodeRate = m.decodeRate;
+    int64 r0 = renders[0];
+    int64 r1 = renders[1];
+    int64 r2 = renders[2];
+    string render = msPerSecond(ns: median(a: r0, b: r1, c: r2), frames: rendered, rate: renderRate);
+    string ra = msPerSecond(ns: r0, frames: rendered, rate: renderRate);
+    string rb = msPerSecond(ns: r1, frames: rendered, rate: renderRate);
+    string rc = msPerSecond(ns: r2, frames: rendered, rate: renderRate);
+    int64 d0 = decodes[0];
+    int64 d1 = decodes[1];
+    int64 d2 = decodes[2];
+    string decode = msPerSecond(ns: median(a: d0, b: d1, c: d2), frames: decoded, rate: decodeRate);
+    string da = msPerSecond(ns: d0, frames: decoded, rate: decodeRate);
+    string db = msPerSecond(ns: d1, frames: decoded, rate: decodeRate);
+    string dc = msPerSecond(ns: d2, frames: decoded, rate: decodeRate);
+    int64 buffer = m.samples;
+    int64 peak = m.peak;
+    int64 output = cast<int64>(CHANNELS) * rendered * 4;
+    int64 context = m.drawn - buffer - output;
+    println(s: "loop: cost, render: ${render} ms of one core per second of audio, the median of 3 renders of ${rendered} frames at ${renderRate} Hz offline after ${WARMUPS} untimed (${ra}, ${rb} and ${rc})");
+    println(s: "loop: cost, decode: ${decode} ms of one core per second of audio, the median of 3 decodes of the WAV's ${decoded} frames at ${decodeRate} Hz (${da}, ${db} and ${dc})");
+    println(s: "loop: cost, memory: ${context} bytes drawn by the offline context at the loop's options, beside the buffer's ${buffer} and the render's output's ${output}; ${peak} at the most");
+    return 0;
+}

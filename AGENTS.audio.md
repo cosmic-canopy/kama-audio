@@ -31,8 +31,8 @@ where a node's samples live (38), the first source (39), `AudioParam`'s timeline
 edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time context's device (53), its rate (54), how its snapshot crosses (55), how it holds its device (56), how its state is learned (57), its output timestamp's form (58), how a device's timestamp and underruns are learned (59), where a native device learns them (60), the gate's real output (61), AUD-30's two parts (62), what the web's page publishes (63), the gate's browser leg (64), how an unstamped callback is placed (65), a web close and the worklet's stack (66), `latencyHint`'s place (67), the worklet's stack's size (68), its stack in a pthreads build (69), which devices the unlock resumes (70), the page route's link (71), way back (72), buffers (73), instance (74), gate leg (75) and a copy refused (76), the output timestamp held to the render (77), AUD-40's Linux half now (78), the virtual outputs' rate bound (79), a close after the start (80), posts only with a buffer in hand (81), the null device's live case holding its wiring exactly (82), each codec a flag a program turns on (83), WAV read in kama (84), a decode polled as a request (85), a decoded buffer keeping its file's rate (86), the
 real-output leg's latency held at its longest reading (87), `examples/loop`'s WAV (88), live legs (89) and shared
 budget (90), CI's browser leg on fake outputs (91), the loop's web legs on them (92), the stalls' ceiling left out on
-a virtual output (93), the page route's two real-time checks left out on Firefox's mock (94) and a worklet's instance
-carrying none of the program's files (95),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
+a virtual output (93), the page route's two real-time checks left out on Firefox's mock (94), a worklet's instance
+carrying none of the program's files (95) and the loop's player measured on both web routes (96),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
 This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
@@ -1281,6 +1281,8 @@ This repository's documents, each to one purpose:
          2,333 lines `ok`, none skipped.
        - **CI on the placement's and the words' commit** (`9cb6f8e`): green on every runner, macOS in 28 min.
          Step 5's run, on `a2a8141`, was cancelled by it, its Linux job green.
+       - **Decision 96:** the loop's player measured on both web routes, each held to its own record, the page route's
+         the headline, the owner's "Yes, measure both, page route as the headline".
        - **Every repository is even with its origin and clean,** nothing is left running, and every sibling is at
          kyoten's `.siblings`: `../kama-jolt` was fast-forwarded to `712a2c2` and `fps` to `1fe13bb`, the commits
          kyoten records. `../kama-gpu` and `../kama-graphics` stay at theirs, their origins ahead with the Linux box's
@@ -1289,8 +1291,9 @@ This repository's documents, each to one purpose:
          1. If the ring's million commands stall again, its words say which: a gap past 5 s is the machine paused, and
             a short one with 0 reported is the consumer thread late to start. Each is the owner's to decide (the window
             counting only the producer's watched time, or a longer one), with the evidence.
-         2. Step 6: the measurement and AUD-29's *Done* (decision 90), after the owner's answer to which build is the
-            loop's: the isolated route's (`--target WASM`) or the page route's (`--target WEB_PAGE`), both now played.
+         2. Step 6: the measurement and AUD-29's *Done* (decisions 90 and 96): the player plays, then both routes'
+            web code is held to its record, the page route's the headline, then the render cost, the context's memory
+            and what `AUDIO_WAV` adds, then the rows.
          3. When kama answers KAUD-21: the loop's WAV back at its root, its `FILES` group and the gate's two selects
             gone; `packsNone` and the processor's guard stay.
 
@@ -4313,6 +4316,38 @@ Those questions stay in kyoten's `audio.md`.
     - **Why:** the root cause is kama's, and a program cannot work around a dependency's files, so the fix is asked of
       kama; the guards keep the package's own builds right and make the failure loud for every program meanwhile.
       Nothing changes in kyoten now: its page-route binding comes after kama's fix.
+
+96. **Decided on 2026-12-13: `examples/loop`'s player is measured on both web routes, each held to its own record,
+    and the page route's is the loop's headline** (AUD-29's step 6; decision 90; kyoten's web-and-native.md § Decided,
+    items 1 and 5). Decision 90 measured "the example's player build" when the loop had one web build; since step 5 it
+    has two, and both reach players:
+    - the isolated route (`--target WASM`): one wasm and one JS, the worklet running the same module on shared memory,
+      which needs the page served cross-origin isolated (COOP and COEP);
+    - the page route (`--target WEB_PAGE`): no headers, the page's wasm and JS plus a second build of the render side,
+      the worklet's instance, the two linked by messages and a buffer's samples copied across, so held on both sides.
+    - **The owner** took "measure both, page route as the headline" (the owner: "Yes, measure both, page route as the
+      headline"), over measuring either route alone: the page route alone leaves what a threaded program ships
+      unwatched, and the isolated route alone gives a smaller number than most players download. On what a record is,
+      the owner: "these 'limits' we use are typically just a way to detect when we grow and make sure we understand why
+      and if it is a good trade off".
+    - **The rule:**
+      - `examples/loop/web-size.json` holds one record a route, each with its own history: the page route's measures
+        the page's wasm and JS and the worklet's instance, which ships inside the page build's packed files and so is
+        counted by name, and the isolated route's measures its wasm and JS; each file at brotli quality 11, without
+        the page shell or the WAV;
+      - the rows read `<n> KB, the loop's` from the page route's record, the isolated route's beside it, as what a
+        threaded program ships instead;
+      - a build above its record fails the gate, saying by how much, until the record is raised with its written reason,
+        which is never refused; a build below it passes and asks for the record to be lowered, so the record keeps
+        telling growth;
+      - the player plays, as the cube's player draws: step 6 gives it a run that decodes the WAV, wires the loop and
+        plays it on the platform's device, with no harness and no check. Until then the player refused both runs and
+        its build carried none of the package's code: 15.3 KB on the isolated route and 13.5 KB on the page route,
+        the worklet's instance alone 33.9 KB (release, emcc 7.0.4, measured on 2026-12-13);
+      - the context's memory row says that the page route holds a buffer's samples twice.
+    - **Why:** every kyoten game ships the page route, as its default single-threaded build and as a threaded game's
+      fallback, so it is what a player downloads; the isolated route ships beside it in a threaded program and can grow
+      on its own; and a record exists to tell growth, so each build a player gets has one.
 
 ## Where the truth is
 

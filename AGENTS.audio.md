@@ -1221,15 +1221,86 @@ This repository's documents, each to one purpose:
          (decision 61), and its browser leg, which runs the web device's cases and its gesture's headless in the pinned
          Firefox and Chrome for Testing. A failed browser run keeps its evidence in `tests/out/evidence/`, and a Firefox
          run that lost its first stream is named so (RESEARCH.md § 18.3): run the gate again;
-       - read kama's log on origin's `dev` since `26c2b063` (0.9.1142, read on 2026-12-13; the pin is kyoten's,
-         0.9.1136, `856223c0`, since `549ba00`): `git -C ../kama fetch origin dev`, then
-         `git log 26c2b063..origin/dev`. Never read `../kama`'s own `dev`, which holds kama's Mac session's commits
+       - read kama's log on origin's `dev` since `c3ba9e37` (0.9.1161, read on 2026-12-14; the package's pin is
+         0.9.1136, `856223c0`, since `549ba00`, and kyoten's 0.9.1152, `7f9c5a4b`): `git -C ../kama fetch origin dev`,
+         then `git log c3ba9e37..origin/dev`. Never read `../kama`'s own `dev`, which holds kama's Mac session's commits
          before it pushes them;
        - read this package's CI on `main`'s newest commit, and fix it first if red: GitHub's API is readable without
          signing in, and `gh` is not on the Mac (`curl -s https://api.github.com/repos/cosmic-canopy/kama-audio/actions/runs?per_page=3`,
          then each job's `check-runs/<id>/annotations`, which carry the FAIL lines);
        - kyoten records the sibling repositories' commits its gate builds in its `.siblings`
          (`tools/siblings.sh check`); fast-forward each clean checkout to its origin.
+
+       **At the second session of 2026-12-14** (the owner: "lets start the next session"):
+       - **Step 0:** every repository was clean and even with its origin, and every sibling at kyoten's `.siblings` once
+         `fps` was fast-forwarded to `2bba424`. kyoten's pin is 0.9.1152. This package's gate was green on `0346390`
+         as the baseline: 2,464 lines `ok`, none skipped, 12 min 48 s, on 0.9.1136. CI on `0346390` was green on Linux
+         and Windows, and its macOS job was cancelled after GitHub found no runner for 28 minutes.
+       - **kama's `dev` on origin, read from `26c2b063` to `c3ba9e37`** (0.9.1143 to 0.9.1161):
+         - **0.9.1149** (KR-502's step 1): the owner walk and the `@noheap` requirement retire on a `recover` region.
+           The package has no `recover` region, and its `@noheap @noparks` callbacks are untouched by it.
+         - **0.9.1153 to 0.9.1155,** which the move to kyoten's 0.9.1152 does not reach: a raw element bound to a
+           contract is borrowed in place, a borrow's mint over a fixed array's element takes the element's place, and a
+           raw pointer is never the value it points at.
+         - **Past the pin:**
+           - 0.9.1156, KR-531: `const` is deep through a copied `Shared` or `Weak`, which the package's `const fn`s over
+             its `Shared` state must meet when it moves past it;
+           - 0.9.1157: a store through a `ref` method's place drops the old value (kyoten's KY-85).
+
+         None touches a KAUD entry.
+       - **kama-jolt `8a22a0c` on arm64,** standing in for CI's macOS job, which GitHub never ran: its gate on kyoten's
+         pin was green, 210 cases natively and 209 on wasm, debug and release, the scene's hash held under
+         `reproducible-float` (kyoten's FIRST-SLICE).
+       - **Decisions 100 and 101** (`3400c3d`, the shape `11b5298`). Mapping the loop's rows against SPEC.md found two
+         things AUD-29 lists unbuilt: the loader that picks a web route by `crossOriginIsolated`, and a device's
+         errors with their cause. The owner took building both before the *Done* ("Build it in AUD-29 (Rec.)" to
+         each). For the shape, the owner took "Events in order (Rec.)", once Web Audio 1.1's text, Chromium, miniaudio,
+         Wwise and FMOD were read at source (RESEARCH.md § 22). I had told the owner that Godot ships one web build,
+         which was wrong: it ships two templates and an export takes one. Decision 100 records it as read.
+       - **The feature map's guard** (`1379199`): a built row's test is held by its golden or by cases printed
+         `<test>: …`, and its budget by its example's records, `<n.n> KB · <n.nn> MB, the loop's` (the page build's
+         web code and the context's memory on wasm32) or `<n.n> KB, what <flag> adds to the loop's`, a cost's causes
+         after `; `. 13 crafted repositories, red first under the old rules; 22 of 22 mutations caught, one after the
+         crafted reason's brackets were made not to cancel.
+       - **The loop's 26 rows** (`a4db3d5`): 20 built and 6 partial, each `123.5 KB · 2.34 MB, the loop's`, WAV's
+         `1.6 KB, what WAV adds to the loop's`, decision 99's causes on their rows. To hold each row by name, 49
+         cases moved to their row's name and five groups were renamed whole. The gate was green on real output: 2,477
+         lines `ok`, the baseline's and the guard's 13, each old group's count the sum of its new ones.
+       - **Next:**
+         1. **CI on `a4db3d5`,** which runs the guard's crafted cases on Linux's and Windows' shells and perl; a red is
+            fixed first.
+         2. **Decision 101 built, test-first:**
+            - `DeviceEvent` (`kind`, `Failed`, `Lost` or `Rerouted`, and `nanos` on kama's monotonic clock), and
+              `AudioContextOptions.deviceEventCapacity`, 8 by default, handed to the device in its request;
+            - the contract gains a read of the events in order and a count of those dropped, each device keeping a
+              ring the size asked, the context draining it at `update()` into what `deviceEvents()` answers until the
+              next;
+            - `ManualDevice` is told each kind, which holds the context's side on every leg;
+            - `MiniaudioDevice`'s seam hooks miniaudio's `notificationCallback`:
+              - a `stopped` the program did not ask for is `Lost`, and `rerouted` is `Rerouted`;
+              - miniaudio may notify from more than one thread (a reroute comes on CoreAudio's listener thread), so
+                the seam's ring takes several producers: a slot claimed by an atomic index and published by its own
+                flag;
+              - it is tested on the null device, stopped behind the program's back, and through a test entry that
+                hands the handler a reroute;
+            - `WebAudioDevice`'s page listens for `error`:
+              - Chromium dispatches it before it sets the state, so the page sorts the event once that task is done:
+                suspended or closed is `Failed`, and still running is `Rerouted`;
+              - it is held in Chrome for Testing with a dispatched `error`, once running (`Rerouted`) and once
+                suspended (`Failed`), and in Firefox, which has no `onerror`, by none arriving;
+            - the loop's records are raised with their reasons where the code grows. The `Device errors` row is then
+              built, its second rung ✓, and SPEC.md says what is built.
+         3. **Decision 100 built:** `examples/loop`'s page picks its build by `crossOriginIsolated`. The gate serves one
+            folder with the headers and without them, in Firefox and Chrome for Testing, and holds the route each
+            picked and that it played. The `web routes` row is then built.
+         4. **AUD-29's *Done*:** check each item; "its FEATURES.md rows are `built`" reads "`built`, or `partial` with
+            every rung the loop builds ✓". The row closes as `check-roadmap.sh` has it: its id retires, the `loop`
+            example reads `shipped`, `#loop` goes, every `AUD-29` citation is rewritten, and each parts row the loop
+            finished retires with it.
+         5. **The move to 0.9.1152,** kyoten's pin, as a commit of its own, its records rewritten where they move. Then
+            AUD-43 and AUD-44, each claimed first, then AUD-45.
+         6. The second session of 2026-12-13's items 1, 3, 4 and 5 stand: the ring's words if it stalls again, what
+            each build carries that it cannot run, the gate's last word on itself, and KAUD-21.
 
        **At the second session of 2026-12-13** (the owner: "lets start the next session"):
        - **Step 0:** every repository was clean and even with its origin, every sibling at kyoten's `.siblings`, and

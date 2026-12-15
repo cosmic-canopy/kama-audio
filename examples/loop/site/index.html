@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>loop</title>
+<!--
+  examples/loop's page, its loader (@kama/audio's decisions 12 and 100): it picks the program's web route at start by
+  `crossOriginIsolated`, and loads that route's build from the folder beside it.
+
+  - A page its host serves with COOP `same-origin` and COEP `require-corp` is cross-origin isolated, and plays on the
+    isolated route: `isolated/loop.js`, one build whose memory is shared (`kama build --target WASM`).
+  - Any other page plays on the page route: `page/loop.js`, the `WEB_PAGE` build, its memory not shared, its worklet's
+    instance packed in its files (`--target AUDIO_WORKLET_INSTANCE`, built first).
+
+  Each folder holds its build's files as `kama build -o <folder>/loop.js` writes them. A program copies this page, naming
+  its own build where `program` names the loop's, until kama builds both routes as one artifact (KAUD-5).
+-->
+</head>
+<body>
+<script>
+(function () {
+  var program = 'loop';
+  var route = self.crossOriginIsolated ? 'isolated' : 'page';
+  // A page may define its Module before this (its print, its canvas): emscripten's glue keeps the page's.
+  var m = self.Module = self.Module || {};
+  // The program's arguments are the page's query, as `kama run` and emrun pass them (`?play&--volume&50`); with none,
+  // `play`, the loop's player.
+  if (!m.arguments)
+    m.arguments = location.search.length > 1 ? location.search.slice(1).split('&').map(decodeURIComponent) : ['play'];
+  // Every file a build fetches comes from its route's folder: its wasm, its packed files, which emscripten fetches
+  // relative to the page and not to its script, and the isolated route's worklet module.
+  m.locateFile = function (file) { return route + '/' + file; };
+  var s = document.createElement('script');
+  s.src = route + '/' + program + '.js';
+  document.body.appendChild(s);
+})();
+</script>
+</body>
+</html>

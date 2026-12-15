@@ -115,7 +115,7 @@ that kind needs.
 | Output timestamps and latency | `getOutputTimestamp()`, `outputLatency`, `baseLatency` | — | built | loop | output-timestamp | 123.7 KB · 2.34 MB, the loop's |
 | Device errors | `onerror` (1.1) | a lost device read in `state()` · its cause on the context, from the browser's `onerror` (`1.1`) and the OS's notifications | built | loop | device-error | 123.7 KB · 2.34 MB, the loop's |
 | Playback statistics | `playbackStats` (1.1) | the engine's own counts · the platform's underruns (`1.1` on the web) | built | loop | playback-stats | 123.7 KB · 2.34 MB, the loop's |
-| The web's two routes, picked by the loader | — | the page route, the worklet's own instance ✓ · the shared route (`sab`) ✓ · picked at start by `crossOriginIsolated` | partial | loop | web-routes | 123.7 KB · 2.34 MB, the loop's |
+| The web's two routes, picked by the loader | — | the page route, the worklet's own instance · the shared route (`sab`) · picked at start by `crossOriginIsolated` | built | loop | web-routes | 123.7 KB · 2.34 MB, the loop's |
 | The same samples on every leg | — | the program's `reproducible-float` | built | loop | same-samples | 123.7 KB · 2.34 MB, the loop's |
 | Render workers | — | the device's thread · declared workers joined to its workgroup (`workers`) | planned | session | render-workers | — |
 | An iOS audio session | — | — | planned | asked | ios-session | — |

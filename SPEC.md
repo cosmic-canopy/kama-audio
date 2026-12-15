@@ -2772,6 +2772,27 @@ gain, what cosmic-forge's page needs (its CF-24) without the page. It is a progr
   - `tools/update-web-size.sh <page|page-no-wav|isolated> "<why>"` alone writes an entry, with its date, its kama and emcc, each
     part's bytes, their sum and its reason. A raise is never refused and takes its reason; so does a drop;
   - the tool is held to 21 crafted cases, and the Closure check to 2 crafted files.
+- **Its page, the loader, picks the route at start** (decisions 12 and 100): `examples/loop/site/index.html`, what a
+  program copies, naming its own build, until kama builds both routes as one artifact (KAUD-5):
+  - it reads `crossOriginIsolated`: an isolated page, its host sending COOP `same-origin` and COEP `require-corp`, loads
+    `isolated/loop.js`, the `--target WASM` build; any other loads `page/loop.js`, the `WEB_PAGE` build, its worklet's
+    instance among its packed files. Each folder holds its build's files as `kama build -o <folder>/loop.js` writes
+    them;
+  - every file a build fetches comes from its route's folder, through `Module.locateFile`: its wasm, its packed files,
+    which emscripten fetches relative to the page and not to its script, and the isolated route's worklet module;
+  - the program's arguments are the page's query, as `kama run` and emrun pass them, and `play` with none. A `Module`
+    the page defines first is kept, with its hooks;
+  - the gate assembles the site from the player's two builds above, each in its route's folder, and serves it with
+    `tools/route-page.mjs`, since `kama run` serves only its own build's folder, isolated by its memory alone. The tool
+    is `kama run`'s runner's shape: a server on 127.0.0.1 under a random token, a reporter put first in the page that
+    says whether the page is cross-origin isolated and then what `kama run`'s pre-js says, and the browser started
+    headless with `kama run`'s flags and the ones `tools/browsers.mjs` names. In Firefox and Chrome for Testing, on the
+    fake outputs, the site served with COOP and COEP must say it is cross-origin isolated and play the loop through on
+    the isolated route at volume 0, from the query, and served without them must say it is not and play it through on
+    the page route at volume 100, the loader's default, each held as the player's runs are;
+  - the tool is held first on 4 crafted pages in each browser: a program's status is the run's, its lines printed
+    before it; an abort ends the run with 134; a file the page cannot load ends it at once with 1, naming it; and the
+    page's batches are printed in the order it sent them, one that arrives early held until those before it have.
 - **Its costs are measured by the harness's `loop cost`, its memory held to its record and its times compared with
   theirs,** `examples/loop/cost.json` (decisions 90, 98 and 99; `tools/loop-cost.mjs`):
   - the run renders the loop offline 3 times for 20 s, after 2 untimed renders that let wasm's code tier up, and times
@@ -3909,3 +3930,22 @@ built and run in Chrome for Testing 157, debug, `main` on the page, `csrc/kama_a
 
   The reading's wait for the task that fired the `error` to end is held by review against Chromium's source (RESEARCH.md
   § 22): a dispatched `error` changes no state, so no case can tell a reading made in the listener from one made after.
+
+### The loader that picks a web route (decision 100, 2026-12-14)
+
+`examples/loop/site/index.html` picks the route by `crossOriginIsolated`, and the gate serves one site both ways with
+`tools/route-page.mjs`. Red first: the gate's step with no loader there, both servings failing in Firefox. The tool's
+crafted pages were green on their first run. **21 of 21 caught, three by a hang** (`.scratch/routes100/mutate.py`, the
+gate's own step run in Firefox 160 under a 60 s bound, `examples/loop/site/index.html` and `tools/route-page.mjs`
+restored byte for byte after each):
+- **the loader:** the page route always, the isolated route always, the pick inverted, and the page build loaded on
+  either route, each by the route named or the run's status; no `locateFile`, or one leaving the route's folder out, by
+  the run's status, the packed files not found; no default arguments, by the player's refusal of no run; the query
+  ignored, by the gain; and the page's `Module` replaced, which loses the reporter's hooks and hangs;
+- **the tool:** COOP or COEP not sent, both sent on the plain serving, the page's isolation reported as true, and
+  `--plain` served isolated, each by the served line; the program's status or an abort's dropped, a file the page cannot
+  load not named, and the program's lines dropped, each by a crafted page; and the error listener not captured, or the
+  reporter not put in the page, each of which hangs;
+- **one was missed at first and the cases sharpened:** the batches printed as they arrive, not in the order sent. No
+  run's posts arrived out of order, so a crafted page now posts its second batch before its first, each synchronously,
+  and the run must print them in order: caught in Firefox and in Chrome for Testing.

@@ -4594,6 +4594,13 @@ Those questions stay in kyoten's `audio.md`.
        - Godot 4, by contrast, ships a threaded and a `_nothreads` template, an export takes one, and a threaded
          export's page refuses to start where the page is not isolated, with nothing to fall back on (RESEARCH.md
          § 22).
+     - **Made precise on building it (2026-12-14):**
+       - the page is `examples/loop/site/index.html`, served beside its two builds' folders, `isolated/` and `page/`;
+       - every file a build fetches is located in its route's folder (`Module.locateFile`), since emscripten fetches a
+         build's packed files relative to the page and not to its script;
+       - the program's arguments are the page's query, as `kama run` passes them, and `play` with none;
+       - the gate serves it with a tool of the package's own, `tools/route-page.mjs`, in `kama run`'s runner's shape,
+         since `kama run` serves only its own build's folder and isolates it by its memory alone.
 101. **Decided on 2026-12-14: a device's errors are reported on the context with their cause, built in AUD-29 before
      its *Done*** (AUD-29; decisions 15 and 57).
      - **What was found:** when the output device fails (a Bluetooth device drops, headphones are unplugged with

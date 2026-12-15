@@ -1844,6 +1844,98 @@ for route in page page-no-wav isolated; do
     fi
 done
 
+# examples/loop's page (decisions 12 and 100): its loader, examples/loop/site/index.html, picks the program's route at
+# start by `crossOriginIsolated`. The site a host serves is assembled from it and the player's two builds above, each in
+# its route's folder, `isolated/` and `page/`, and served by tools/route-page.mjs in each browser the leg names, once
+# with COOP and COEP, where the page must be isolated and pick the isolated route, and once without, where it must not
+# be and must pick the page route; each must play the loop through on the browser's fake output, as the player's runs
+# above do. The isolated serving passes the player's arguments in the page's query, `play --volume 0`, as `kama run` does,
+# and the plain one passes none, as a player's page is opened, where the loader's default must play `play`, at volume
+# 100 on the fake output, its gain 0.5, as the live runs above play it.
+step "examples/loop's page: its loader picks the route by crossOriginIsolated, served with COOP and COEP and without, in each browser"
+if [ -z "$browsers" ]; then
+    echo "skip examples/loop's page: no browser leg here (said above)"
+elif [ ! -f "$OUT/loop-player-web-isolated/loop.js" ] || [ ! -f "$OUT/loop-player-web-page/loop.js" ]; then
+    echo "FAIL examples/loop's page: the player's two builds are not there to serve (said above)"
+    failed=1
+elif [ ! -f examples/loop/site/index.html ]; then
+    echo "FAIL examples/loop's page: examples/loop/site/index.html, its loader, is not there"
+    failed=1
+else
+    # tools/route-page.mjs held first on crafted sites, in each browser, so a run that fails says so: a program's status
+    # is the run's, its lines printed before it; an abort ends the run with 134; a file the page cannot load, a loader
+    # naming a build that is not there, ends it at once with 1, saying which; and the page's batches are printed in the
+    # order it sent them, one that arrives early held until those before it have, since an asynchronous post can
+    # overtake an earlier one. That page posts its own two batches, the second first, each synchronously.
+    crafted="$OUT/route-page-crafted"
+    rm -rf "$crafted"
+    mkdir -p "$crafted/exit" "$crafted/abort" "$crafted/missing" "$crafted/order"
+    craftedPage() {   # <folder> <its script>
+        printf '<!doctype html>\n<html>\n<head><meta charset="utf-8"></head>\n<body><script>%s</script></body>\n</html>\n' "$2" > "$1/index.html"
+    }
+    craftedPage "$crafted/exit" "Module.print('crafted: its own line'); Module.onExit(3);"
+    craftedPage "$crafted/abort" "Module.onAbort('crafted');"
+    craftedPage "$crafted/missing" "var s = document.createElement('script'); s.src = 'page/loop.js'; document.body.appendChild(s);"
+    craftedPage "$crafted/order" "function post(seq, items) { var x = new XMLHttpRequest(); x.open('POST', '__route_page', false); \
+x.send(JSON.stringify({ 'seq': seq, 'items': items })); } post(2, [['out', 'crafted: second'], ['exit', '0']]); \
+post(1, [['out', 'crafted: first']]);"
+    routeCase() {   # <name> <folder> <what it must say, its lines then its status, |-joined, the page's address as <page>>
+        local said
+        said="$(set +e; bounded node tools/route-page.mjs "$2" "$browser" --plain ${flags[@]+"${flags[@]}"} 2>&1 | live \
+                | sed -E 's#http://127\.0\.0\.1:[0-9]+/[0-9a-f]{32}/#<page>/#g'; echo "exit ${PIPESTATUS[0]}")"
+        gateCase "tools/route-page.mjs in $kind: $1" "$3" "$(tr '\n' '|' <<< "$said" | sed 's/|$//')"
+    }
+    unisolated="route-page: served without COOP and COEP, crossOriginIsolated false"
+    site="$OUT/loop-site"
+    rm -rf "$site"
+    mkdir -p "$site/isolated" "$site/page"
+    cp examples/loop/site/index.html "$site/"
+    for route in isolated page; do
+        cp "$OUT/loop-player-web-$route/loop.js" "$OUT/loop-player-web-$route/loop.wasm" \
+            "$OUT/loop-player-web-$route/loop.data" "$site/$route/"
+    done
+    while IFS= read -r browser; do
+        kind="$(node tools/browsers.mjs kind "$browser" | tr -d '\r')"
+        flags=()
+        while IFS= read -r f; do [ -n "$f" ] && flags+=("$f"); done < <(node tools/browsers.mjs flags "$browser" | tr -d '\r')
+        fake=()
+        while IFS= read -r f; do [ -n "$f" ] && fake+=("$f"); done < <(KAMA_AUDIO_BROWSER_OUTPUT_FAKE=1 node tools/browsers.mjs fake "$browser" | tr -d '\r')
+        if [ "${#fake[@]}" = 0 ]; then
+            echo "FAIL examples/loop's page in $kind: tools/browsers.mjs names no fake output for it"
+            failed=1
+            continue
+        fi
+        routeCase "a program's status is the run's, its lines printed first" "$crafted/exit" "$unisolated|crafted: its own line|exit 3"
+        routeCase "an abort ends the run with 134" "$crafted/abort" "$unisolated|exit 134"
+        routeCase "a file the page cannot load ends the run with 1, saying which" "$crafted/missing" \
+            "$unisolated|the page could not load <page>/page/loop.js|exit 1"
+        routeCase "the page's batches are printed in the order it sent them" "$crafted/order" \
+            "$unisolated|crafted: first|crafted: second|exit 0"
+        for served in isolated plain; do
+            if [ "$served" = isolated ]; then
+                how="with COOP and COEP"; seen=true; route=isolated; asked=(play --volume 0); gain='at volume 0, its gain 0'
+            else
+                how="without COOP and COEP"; seen=false; route=page; asked=(); gain='at volume 100, its gain 0.5'
+            fi
+            log="$OUT/run-loop-site-$served-$kind.log"
+            echo "-- tools/route-page.mjs, $browser, served $how${flags[*]:+ ${flags[*]}} ${fake[*]} --${asked[*]:+ ${asked[*]}}"
+            set +e
+            bounded node tools/route-page.mjs "$site" "$browser" "--$served" ${flags[@]+"${flags[@]}"} "${fake[@]}" \
+                -- ${asked[@]+"${asked[@]}"} 2>&1 | live | tee "$log"
+            status=${PIPESTATUS[0]}
+            set -e
+            if [ "$status" != 0 ]; then
+                echo "FAIL examples/loop's page served $how, in $kind: the run's status was $status"
+                failed=1
+            fi
+            loopHeldAs out "$log" "its page served $how, in $kind: the loader picked the $route route and the player played it" \
+                release "^route-page: served $how, crossOriginIsolated $seen\$" "^loop: play, web, on the $route route\$" \
+                "^loop: play $gain\$" '^ok   loop, play: played to [0-9.]+ s, the render.s end ' '^loop: play, 0 failed$'
+            playedThrough "$log" "its page served $how, in $kind"
+        done
+    done <<< "$browsers"
+fi
+
 echo
 if [ "$failed" = 0 ]; then echo "test: all passed"; else echo "test: FAILED"; fi
 exit "$failed"

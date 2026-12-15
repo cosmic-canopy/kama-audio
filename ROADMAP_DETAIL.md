@@ -20,71 +20,6 @@ samples, `AudioParam`'s pool of events, a buffer's samples from the program's me
 cost are set by its first measurement. A ratchet fails only when something built gets costlier without a written
 reason.
 
-<a id="loop"></a>
-## AUD-29: a sample-exact loop
-
-**What drives it:** cosmic-forge's CF-24. Its page cannot judge a loop's seam by ear, because a media element comes
-round a loop near its end, not exact to the sample. Web Audio's `AudioBufferSourceNode` (`loop`, `loopStart`,
-`loopEnd`) plays one exactly, and natively the same wants a mixer that wraps a buffer. The library's own
-`examples/loop` is that page's need without the page.
-
-- **What it builds:**
-  - the parts it is first to need:
-    - the command protocol (AUD-1);
-    - the slots (AUD-2);
-    - the way back (AUD-3);
-    - the context's options and memory (AUD-4);
-    - `update()` (AUD-5);
-    - the render path as `@noheap @noparks`, with the FIFO natively (AUD-6);
-    - both web routes and the loader (AUD-7);
-    - the declared block (AUD-9);
-    - starting (AUD-10);
-    - miniaudio natively (AUD-11), handed to the context as an `AudioDevice` (decision 53);
-    - the band-limited rung of AUD-23, converting the context's rate to the device's natively (decision 54);
-    - `reproducible-float` in the tests (AUD-14);
-    - WAV read in kama, a decode the program polls, its buffer at the file's own rate (AUD-21; decisions 83 to 86);
-  - `AudioContext` and `OfflineAudioContext`, `AudioBuffer`, `AudioBufferSourceNode` with `loop`, `loopStart`, `loopEnd`
-    and sub-sample `start(when:, offset:, duration:)`, `GainNode`, and `AudioParam`'s whole automation timeline;
-  - output timestamps, device errors and playback statistics, each reported where the platform has it;
-  - the package's frame: `tests/` as one program, and `tools/test.sh` running natively in debug and release and on
-    wasm under node, with the guards;
-  - the first golden: a 2 s buffer looped 8 times through a gain with a ramp, rendered offline. Its hash must be the
-    same on every leg, and its seam equal to the buffer's own samples, frame for frame.
-- **It starts from** the probes of areas 2 and 3: the ring (`aud-probe-ring`), the commands and the way back
-  (`aud-probe-cmd`), the unisolated route (`aud-probe-noiso`, `aud-probe-routes`), the device (`aud-probe-device`) and
-  the context (`aud-probe-context`).
-- **Questions for when it comes up:**
-  - the first cut of `audio::` (its modules, and which names are exported): decided, 31;
-  - where a call scheduled ahead waits, and whether a frame's calls land together: decided, 32 and 33;
-  - the slots' (AUD-2): what keeps a node's count, what a drop does when the backlog is full, the generation's
-    width, and the table's storage: decided, 34 and 35;
-  - how an offline render runs without promises or a thread of its own: decided, 37;
-  - where a node's output samples live while a quantum renders: decided, 38;
-  - which source makes the render's first samples: decided, 39;
-  - `AudioParam`'s: where its events live, its rate, how the program side counts the events held, and when the curve
-    comes: decided, 40 to 43;
-  - how an `AudioBuffer`'s samples, and a `setValueCurveAtTime` curve's values, count against decision 6's sample memory,
-    and what a write into a playing buffer does: decided, 44 and 45;
-  - how the program side learns the audio side has finished with a curve's values: decided, 51;
-  - how the buffer player reads between frames: decided, 46;
-  - whether cosmic-forge's page is isolated, which decides the route it tests first: **it is not** (read on 2026-11-22:
-    cosmic-forge `dabbeb7`, `@kama/ui` `a381992` and `@kama/http` `a43c5a8` send neither `Cross-Origin-Opener-Policy`
-    nor `Cross-Origin-Embedder-Policy`, and none names `SharedArrayBuffer`), so its loop takes the page route first,
-    unless cosmic-forge sends the two headers;
-  - the loop seam's test: its fixture, and how a seam is compared: decided, 47;
-  - `disconnect`'s forms and their names, since kama has no overloading: decided, 52;
-  - how the real-time context gets its device, so its own logic is tested without hardware: decided, 53;
-  - who converts natively when the device's rate is not the context's: decided, 54.
-  - how decision 9's snapshot crosses from the audio thread to the program's: decided, 55.
-  - `examples/loop`'s WAV, what its live legs hold, and how the rows it first builds are budgeted: decided, 88 to 90.
-  - found unbuilt at the *Done*, the loader that picks a web route and a device's errors with their cause: decided, 100
-    and 101, both built before it.
-- **Done:**
-  - `examples/loop` plays from one source natively and in both pinned browsers, muted, on both web routes;
-  - its golden passes on every leg;
-  - its wasm and render cost are measured, and its FEATURES.md rows are `built`;
-  - cosmic-forge can drop its seam file (CF-24), which is that project's to do.
-
 <a id="sfx"></a>
 ## AUD-30: a game's sounds
 
@@ -99,7 +34,7 @@ kyoten's fps example (KYR-65).
     - buses;
     - an emitter and a listener, with equal-power panning and distance attenuation.
 
-    They play on AUD-29's WAV and buffer player.
+    They play on the loop's WAV and buffer player (SPEC.md).
   - **then the rest of the list below,** unchanged.
 
   Nothing is dropped, and the Done below is the second part's. Which part each feature falls in is settled with this

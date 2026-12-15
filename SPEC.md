@@ -6,17 +6,13 @@ tested.
 - The decided design and the library's departures from kama's are [AGENTS.audio.md](AGENTS.audio.md).
 - Its history is the git log and [CHANGELOG.md](CHANGELOG.md).
 
-**Where it stands** (2026-11-18, kama 0.9.978): the first slice, AUD-29 (a sample-exact loop), is under way. The command
-protocol's two halves are built (AUD-1): the ring it runs on, which publishes a batch with one store, and the backlog in
-front of it. So is the slot table that a command names a node by (AUD-2), and the first node over it: an
-`OfflineAudioContext` made from the program's memory, handed over as callbacks, and a `GainNode` counted in its table.
-A node's make, its connections and its release travel as commands: the backlog, then a flush into the ring. The audio
-side applies them: an engine stepped a quantum at a time keeps each node at its id's slot in an array of its own, with
-the connections between them, keeps a released node while a node that can sound feeds it, and frees it once nothing
-does, reporting it on the way back, whose read gives the row back to the table. An offline context renders its length
-as a request the program polls, advanced by `update()`, into an `AudioBuffer`, and stops at a suspend's frame until
-resumed. Each is tested natively and on wasm
-under node, in debug and release. No node renders samples yet, so a render is silence. Not published.
+**Where it stands** (2026-12-15, kama 0.9.1136): the first slice, a sample-exact loop (`examples/loop`), has shipped. A
+WAV decoded in kama loops exactly through a gain, rendered offline and played by a real-time context, natively on
+miniaudio's device and on the web on either route, its page picking the route; every leg makes the same samples, held to
+the loop's golden. Under it: the command ring and its backlog, the slot table, the way back, every capacity declared
+over the program's memory, `update()`, the engine's declared block, the start on the first gesture, a device's events
+with their cause, and natively the band-limited conversion to the device's rate. What each is, exactly, follows. Not
+published.
 
 ## The modules
 
@@ -24,7 +20,7 @@ Decision 31 sets the first cut:
 
 | Module | What it holds |
 |---|---|
-| `audio` | the lower tier, Web Audio's graph under Web Audio's names: `AudioMemory`, `BaseAudioContext`, `OfflineAudioContext`, `OfflineAudioContextOptions`, `AudioError`, `AudioNode`, `AudioDestinationNode`, `GainNode`, `ConstantSourceNode`, `ConstantSourceOptions`, `AudioBuffer`, `RenderRequest`, `RenderStatus`; the decode, `decodeAudioData`, `DecodeRequest`, `DecodeStatus` and `DecodeOptions`; the real-time context, `AudioContext`, `AudioContextOptions` and `AudioContextState`; and the device it is handed (decisions 53 and 56), `AudioDevice`, `boxDevice`, `DeviceRender`, `DeviceRequest`, `LatencyHint`, `DeviceFormat`, `DeviceError`, `DeviceState`, `ManualDevice`, `ManualDeviceOptions`, natively `MiniaudioDevice` and `MiniaudioDeviceOptions`, and on the web `WebAudioDevice` and `WebAudioDeviceOptions` |
+| `audio` | the lower tier, Web Audio's graph under Web Audio's names: `AudioMemory`, with the callbacks a program's allocator is handed over as (`AllocateFn`, `ReallocateFn`, `DeallocateFn`), `BaseAudioContext`, `OfflineAudioContext`, `OfflineAudioContextOptions`, `AudioError`, `AudioNode`, `AudioDestinationNode`, `AudioParam`, `GainNode`, `ConstantSourceNode`, `ConstantSourceOptions`, `AudioBufferSourceNode`, `AudioBufferSourceOptions`, `AudioBuffer`, `AudioBufferOptions`, its write window (`SamplesWritable`, `ChannelsMut`), `RenderRequest`, `RenderStatus`; the decode, `decodeAudioData`, `DecodeRequest`, `DecodeStatus` and `DecodeOptions`; the real-time context, `AudioContext`, `AudioContextOptions`, `AudioContextState`, `AudioTimestamp` and `AudioPlaybackStats`; and the device it is handed (decisions 53 and 56), `AudioDevice`, `boxDevice`, `DeviceRender`, `DeviceRequest`, `LatencyHint`, `DeviceFormat`, `DeviceError`, `DeviceState`, `DeviceTimestamp`, `DeviceUnderruns`, `DeviceEvent`, `DeviceEventKind`, `ManualDevice`, `ManualDeviceOptions`, the page route's port (`PagePort`, `PageSegment`, `PagePostFn`, `PageReceiveFn`), natively `MiniaudioDevice` and `MiniaudioDeviceOptions`, and on the web `WebAudioDevice` and `WebAudioDeviceOptions` |
 | `audio::sound` | the upper tier: sounds, voices, buses, snapshots and emitters. Not made yet |
 | `audio::rt` | the real-time primitives that the engine and a program's own DSP share: `Ring`, `Backlog`, `SlotTable`, `SlotArray`, `TripleBuffer`, `OutputClock`, `CapacityError`, `slotOf`, `generationOf` |
 | `audio::dsp` | the DSP that the engine and a program's own share, public for `audio::rt`'s reasons (the tests program, and the DAW and speech packages, reach only public modules): `RateConverter` and `RateError` |

@@ -86,7 +86,7 @@ that kind needs.
 
 | Example | What it is | Row |
 |---|---|---|
-| loop | a sample-exact loop on the web and natively: a decoded buffer looped through a gain, its seam exact | AUD-29 |
+| loop | a sample-exact loop on the web and natively: a decoded buffer looped through a gain, its seam exact | shipped |
 | sfx | a game's sounds: one-shots with variations, voices limited and stolen, buses and ducking, sounds placed around a listener, a streamed bed | AUD-30 |
 | music | adaptive music: sections and layers joined on the beat, stingers, and the music ducked under dialogue | AUD-31 |
 | voice | voice chat: the microphone in with echo cancellation, encoded; remote voices decoded, placed and tapped for captions | AUD-32 |

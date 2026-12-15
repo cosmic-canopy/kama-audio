@@ -43,7 +43,10 @@ This repository's documents, each to one purpose:
   reasoning;
 - [SPEC.md](SPEC.md) is what is built.
 
-**Now: AUD-29, a sample-exact loop, the first slice,** built test-first, depth-first, on the web and natively.
+**Now: the move to kyoten's pin, 0.9.1152, then the loop's costs, AUD-43 and AUD-44, then AUD-45** (ROADMAP.md § NOW).
+
+**AUD-29, a sample-exact loop, the first slice, shipped on 2026-12-15,** built test-first, depth-first, on the web and
+natively. What it built is SPEC.md; how, session by session, follows.
 - **Built** ([SPEC.md](SPEC.md)):
   - on 2026-11-15:
     - the modules' first cut (decision 31);

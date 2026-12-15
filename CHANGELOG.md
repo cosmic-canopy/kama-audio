@@ -5,6 +5,19 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- The first slice, a sample-exact loop (`examples/loop`), has shipped: a WAV decoded in kama looped exactly through a
+  gain, offline and in real time, natively and on either web route, the same samples on every leg (2026-12-15).
+- `examples/loop/site/index.html`, the page a program copies to ship both web routes: it picks one at start by
+  `crossOriginIsolated`, and loads that route's build from the folder beside it, `isolated/` or `page/` (decisions 12
+  and 100), until kama builds both as one artifact (KAUD-5) (2026-12-14).
+- A device's events, with their cause (decision 101): `DeviceEvent`, its `kind` and its `nanos` on kama's monotonic
+  clock, and `DeviceEventKind`, `Failed`, `Lost` or `Rerouted`. `AudioContextOptions.deviceEventCapacity`, 8 by default,
+  is handed to the device as `DeviceRequest.eventCapacity`, and the context reads them at each `update()`:
+  `deviceEventCount()`, `deviceEvent(index:)` and `deviceEventsDropped()`. `AudioDevice` gains `takeEvent()` and
+  `eventsDropped()`, which a program's own device implements. `ManualDevice` is told one by `happens(kind:, at:)`,
+  `MiniaudioDevice` keeps miniaudio's notifications, and `WebAudioDevice` its page's context's `error`, where the
+  browser fires one (2026-12-14).
+- kama 0.9.1136 is the floor (2026-12-13).
 - `decodeAudioData`, `DecodeRequest`, `DecodeStatus` and `DecodeOptions`, Web Audio's `decodeAudioData` as a request
   the program polls (decisions 83 to 86): the bytes taken in, the header read and the buffer's samples drawn from the
   program's memory at the call, then up to `framesPerPoll` frames decoded at each `poll()`, which answers `Pending`, then

@@ -39,6 +39,18 @@
           },
           "code": 123560,
           "why": "decision 101's first part: the real-time context reads its device's events at each update (deviceEventCount, deviceEvent, deviceEventsDropped), the web device answering none until its part"
+        },
+        {
+          "date": "2026-12-14",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 76839,
+            "loop.js": 13762,
+            "loop-worklet.js": 33129
+          },
+          "code": 123730,
+          "why": "Decision 101's web part: the web device keeps its page context's errors in its block's ring, read once the task that fired each has ended, and its open asks for the events' room; the seam's take, drops and listener, and the page JS's listener and quiet mark"
         }
       ]
     },
@@ -77,6 +89,17 @@
           },
           "code": 90005,
           "why": "decision 101's first part, the same code as the page builds: after brotli the isolated build comes out 61 B smaller"
+        },
+        {
+          "date": "2026-12-14",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 76654,
+            "loop.js": 13657
+          },
+          "code": 90311,
+          "why": "Decision 101's web part: the web device keeps its page context's errors in its block's ring, read once the task that fired each has ended, and its open asks for the events' room; the seam's take, drops and listener, and the page JS's listener and quiet mark"
         }
       ]
     },
@@ -106,6 +129,18 @@
           },
           "code": 122042,
           "why": "decision 101's first part: the real-time context reads its device's events at each update (deviceEventCount, deviceEvent, deviceEventsDropped), the web device answering none until its part"
+        },
+        {
+          "date": "2026-12-14",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 75474,
+            "loop.js": 13770,
+            "loop-worklet.js": 33129
+          },
+          "code": 122373,
+          "why": "Decision 101's web part: the web device keeps its page context's errors in its block's ring, read once the task that fired each has ended, and its open asks for the events' room; the seam's take, drops and listener, and the page JS's listener and quiet mark"
         }
       ]
     }

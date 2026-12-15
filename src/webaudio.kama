@@ -37,7 +37,7 @@ file @compileFor(ARCH_WASM32);
 //     open, whose latest copy the program's thread takes without waiting. Every call that acts on the page (the open,
 //     `start`, `stop`, `close`) goes there through emscripten's synchronous proxy.
 
-import { AudioMemory, AudioDevice, PagePort, PageSegment, DeviceRender, DeviceRequest, LatencyHint, DeviceFormat, DeviceError, DeviceState, DeviceEvent,
+import { AudioMemory, AudioDevice, PagePort, PageSegment, DeviceRender, DeviceRequest, LatencyHint, DeviceFormat, DeviceError, DeviceState, DeviceEvent, DeviceEventKind,
          DeviceTimestamp, DeviceUnderruns, audio::graph::MOST_CHANNELS, audio::rt::TripleBuffer, audio::rt::CapacityError,
          std::memory::Owned };
 
@@ -57,13 +57,13 @@ extern "kama_audio_web.h";
 
 extern fn int32 kama_audio_web_supported();
 extern fn int32 kama_audio_web_on_page();
-extern fn int64 kama_audio_web_block_bytes(int32 channels, int64 quantum, int64 reserve);
-extern fn int64 kama_audio_web_control_bytes();
+extern fn int64 kama_audio_web_block_bytes(int32 channels, int64 quantum, int64 reserve, int64 events);
+extern fn int64 kama_audio_web_head_bytes(int64 events);
 extern fn int32 kama_audio_web_make(int64 rate, int32 hint, float64 seconds, int64 period, int32 channels,
                                     UnsafePtr<int64> out);
 extern fn void kama_audio_web_forget(int32 context);
-extern fn void kama_audio_web_start(int32 context, UnsafePtr block, int64 bytes, int32 channels, DeviceRender render,
-                                    UnsafePtr user, PagePublish publish, UnsafePtr reading);
+extern fn void kama_audio_web_start(int32 context, UnsafePtr block, int64 bytes, int32 channels, int64 events,
+                                    DeviceRender render, UnsafePtr user, PagePublish publish, UnsafePtr reading);
 extern fn void kama_audio_web_unwatch(UnsafePtr block);
 extern fn int64 kama_audio_web_room(UnsafeConstPtr<uint8> block);
 extern fn int32 kama_audio_web_objects();
@@ -81,7 +81,12 @@ extern fn void kama_audio_web_timestamp(int32 context, UnsafeConstPtr<uint8> blo
 extern fn void kama_audio_web_underruns(int32 context, UnsafePtr<int64> out);
 extern fn void kama_audio_web_hint(int32 context, UnsafePtr<float64> out);
 extern fn int64 kama_audio_web_page_count(int32 which);
-extern fn void kama_audio_web_start_page(int32 context, UnsafePtr block, int32 channels, UnsafeConstPtr<cchar> module);
+extern fn void kama_audio_web_start_page(int32 context, UnsafePtr block, int32 channels, int64 events,
+                                         UnsafeConstPtr<cchar> module);
+extern fn int32 kama_audio_web_take_event(UnsafePtr block, UnsafePtr<int64> out);
+extern fn int64 kama_audio_web_events_dropped(UnsafeConstPtr<uint8> block);
+extern fn void kama_audio_web_tell_error(int32 context);
+extern fn void kama_audio_web_suspend_behind(int32 context);
 extern fn void kama_audio_web_page_post(UnsafePtr block, UnsafeConstPtr<uint8> head, isize bytes,
                                         UnsafeConstPtr<PageSegment> segments, isize count);
 extern fn isize kama_audio_web_page_receive(UnsafePtr block, UnsafePtr<uint8> into, isize capacity);
@@ -161,6 +166,7 @@ type resource WebAudioDevice implements AudioDevice {
     int32 context = 0;           // the page's AudioContext, 0 before the open
     UnsafePtr block = null;      // the worklet's control block and stack, drawn at the open
     int64 bytes = 0;
+    int64 events = 0;            // the events its block keeps (decision 101), as the open asked
     bool closing = false;        // closed by the program: every call after is InvalidState
     int64 destination = 0;       // the most channels the page's destination took, as the last open read it
     // Where `main` runs in a worker: what the page publishes, drawn at the open, and the program's thread's way to it.
@@ -180,6 +186,8 @@ type resource WebAudioDevice implements AudioDevice {
     friend audiotests::webPageCountsIn[pageCounts];
     friend audiotests::webStartStepIn[startStep];
     friend audiotests::webClosedAtIn[closedAtStep];
+    friend audiotests::webTellErrorIn[tellError];
+    friend audiotests::webSuspendBehindIn[suspendBehind];
 
     private unsafe ctor adopt(WebAudioDeviceOptions options, const ref string module) {
         this.memory = options.memory;
@@ -187,6 +195,7 @@ type resource WebAudioDevice implements AudioDevice {
         this.context = 0;
         this.block = null;
         this.bytes = 0;
+        this.events = 0;
         this.closing = false;
         this.destination = 0;
         this.crossing = Optional::None;
@@ -210,7 +219,7 @@ type resource WebAudioDevice implements AudioDevice {
         if (this.context != 0 || this.closing) { return Result::Err(error: DeviceError::InvalidState); }
         float64 seconds = hintSeconds(hint: request.latencyHint);
         int32 route = kama_audio_web_supported();
-        if (request.channels < 1 || request.channels > MOST_CHANNELS || request.period < 1
+        if (request.channels < 1 || request.channels > MOST_CHANNELS || request.period < 1 || request.eventCapacity < 1
             || (request.sampleRate != 0 && (request.sampleRate < LOWEST || request.sampleRate > HIGHEST))
             || seconds - seconds != 0.0 || route == 0 || (route == PAGED && this.module.isEmpty())) {
             return Result::Err(error: DeviceError::NotSupported);
@@ -223,9 +232,12 @@ type resource WebAudioDevice implements AudioDevice {
         if (made <= 0) { return Result::Err(error: DeviceError::NotSupported); }
         int64 rate = got[0];
         int64 quantum = got[1];
-        // The page route's block is the control block alone: the far side renders in the worklet's own instance.
-        int64 size = route == PAGED ? kama_audio_web_control_bytes()
-                                    : kama_audio_web_block_bytes(channels: request.channels, quantum: quantum, reserve: this.reserve);
+        // The page route's block is its head alone, the control block and its events' ring: the far side renders in the
+        // worklet's own instance.
+        int64 kept = cast<int64>(request.eventCapacity);
+        int64 size = route == PAGED ? kama_audio_web_head_bytes(events: kept)
+                                    : kama_audio_web_block_bytes(channels: request.channels, quantum: quantum,
+                                                                 reserve: this.reserve, events: kept);
         if (rate < LOWEST || rate > HIGHEST || size < 0) {
             kama_audio_web_forget(context: made);
             return Result::Err(error: DeviceError::NotSupported);
@@ -248,13 +260,15 @@ type resource WebAudioDevice implements AudioDevice {
         this.context = made;
         this.block = at;
         this.bytes = size;
+        this.events = kept;
         this.paged = route == PAGED;
         if (this.paged) {
-            kama_audio_web_start_page(context: made, block: at, channels: request.channels, module: this.module.cstr());
+            kama_audio_web_start_page(context: made, block: at, channels: request.channels, events: this.events,
+                                      module: this.module.cstr());
         } else {
             PagePublish publish = publishReading;
-            kama_audio_web_start(context: made, block: at, bytes: size, channels: request.channels, render: render,
-                                 user: user, publish: publish, reading: reading);
+            kama_audio_web_start(context: made, block: at, bytes: size, channels: request.channels, events: this.events,
+                                 render: render, user: user, publish: publish, reading: reading);
         }
         return Result::Ok(value: DeviceFormat.make(sampleRate: rate, channels: request.channels, period: quantum));
     }
@@ -333,9 +347,21 @@ type resource WebAudioDevice implements AudioDevice {
         return Optional::Some(value: PagePort.make(user: this.block, post: webPagePost, receive: webPageReceive));
     }
 
-    public fn Optional<DeviceEvent> takeEvent() { return Optional::None; }
+    // The oldest of its events not yet taken (decision 101): the page's context fired `error`, Rerouted where it still
+    // runs, or the program has it stopped, and Failed where it left stopped a device the program started. Kept on the
+    // page's thread in its block's ring from the open until the close.
+    public unsafe fn Optional<DeviceEvent> takeEvent() {
+        if (this.block == null) { return Optional::None; }
+        InlineArray<int64>#(2) got = [0; (2)];
+        if (kama_audio_web_take_event(block: this.block, out: addr(of: got[0])) == 0) { return Optional::None; }
+        DeviceEventKind kind = got[0] == 2 ? DeviceEventKind::Rerouted : DeviceEventKind::Failed;
+        return Optional::Some(value: DeviceEvent.make(kind: kind, nanos: got[1]));
+    }
 
-    public fn int64 eventsDropped() { return 0; }
+    public unsafe const fn int64 eventsDropped() {
+        if (this.block == null) { return 0; }
+        return kama_audio_web_events_dropped(block: cast<UnsafeConstPtr<uint8>>(this.block));
+    }
 
     public unsafe fn DeviceUnderruns underruns() {
         DeviceUnderruns u = DeviceUnderruns.make();
@@ -372,8 +398,20 @@ type resource WebAudioDevice implements AudioDevice {
         return kama_audio_web_closed_at(block: cast<UnsafeConstPtr<uint8>>(this.block));
     }
 
-    // The control block's bytes at the block's base, before the worklet's stack.
-    private unsafe const fn int64 controlBytes() { return kama_audio_web_control_bytes(); }
+    // The block's head, the control block and its events' ring, before the worklet's stack: 0 before the open.
+    private unsafe const fn int64 controlBytes() {
+        return this.events < 1 ? 0 : kama_audio_web_head_bytes(events: this.events);
+    }
+
+    // An `error` fired at the page's context, as a browser fires one; and the page's context suspended behind the
+    // program's back, its wish left as it was.
+    private unsafe fn void tellError() {
+        if (this.context != 0) { kama_audio_web_tell_error(context: this.context); }
+    }
+
+    private unsafe fn void suspendBehind() {
+        if (this.context != 0) { kama_audio_web_suspend_behind(context: this.context); }
+    }
 
     // The most channels the page's destination took, as the last open read it, 0 before.
     private const fn int64 destinationChannels() { return this.destination; }

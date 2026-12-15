@@ -1789,8 +1789,8 @@ hand. Built before the context, which is its first user, so the context's own lo
     request's `latencyHint` (decision 67) and its period as `renderSizeHint`, asked again without the hint where a
     browser refuses it, with the channels asked set on its destination. A rate the page refuses is `NotSupported`, and
     so are more channels than the destination's `maxChannelCount`, the context closed;
-  - **it draws one block of the program's memory** (decision 36), 16-aligned: a control block, then the worklet
-    thread's stack, sized for the context's quantum (decision 68): emscripten's copy of each quantum's frames
+  - **it draws one block of the program's memory** (decision 36), 16-aligned: a control block and the ring its events
+    are kept in (decision 101), `eventCapacity` slots of 16 bytes, then the worklet thread's stack, sized for the context's quantum (decision 68): emscripten's copy of each quantum's frames
     (`channels × quantum × 4` bytes) and its one output's `AudioSampleFrame`, 16-aligned, then the reserve, then what
     sits below the render's stack (RESEARCH.md § 18.3): the worker's TLS (`__builtin_wasm_tls_size()`, 16-aligned), in a
     build with pthreads 1 KiB for the worklet thread's record and its TSD slots (656 bytes on emsdk 7.0.0), and 256
@@ -1842,13 +1842,30 @@ hand. Built before the context, which is its first user, so the context's own lo
   - it is unknown until a callback has run and the page says a frame was heard, and after the close.
 - **`underruns()` are Web Audio 1.1's `playbackStats`** where the page has them (Chrome): their events, and their
   durations at the context's rate as frames; unknown where it has none (Firefox).
+- **Its events are the page's context's `error`** (decision 101), which Web Audio 1.1 fires with no cause where the page
+  has it: Chrome since 128. Firefox has none, so a device there tells of none.
+  - **The start adds a listener for it** on the page's context, on either route. Nothing is kept after the program's
+    close: the close first marks the context quiet, in a synchronous call on the page, and a reading made after keeps
+    nothing and touches nothing, though the page's own close may wait for the start under way (decision 80). So no
+    reading reaches a block a drop gives back once the page's close resolves.
+  - **Its time is read as it fires,** on kama's clock (the page's `emscripten_get_now()`, as the timestamp's), and the
+    state it left once the task that fired it has ended: Chromium sets the state after the event's dispatch
+    (RESEARCH.md § 22).
+  - **It is `Rerouted` where the context still runs,** as Chromium's does once it moved to a new default output, or
+    where the program has it stopped, and **`Failed` where it left stopped a device the program started.** A device
+    started before the page's first gesture is held stopped by the browser, so an error then is `Failed`, though the
+    gesture would run it.
+  - **They are kept in the block's ring,** on the page's thread, and taken on the program's, one writer and one reader,
+    oldest first; one told to a full ring is counted dropped, and nothing waits. A request to keep none is
+    `NotSupported`, and leaves it unopened with nothing drawn.
 - **The tests' seams** (`friend`s): the block's bytes, the destination's channels as the last open read them, the
   latency hint the page's context was made with, the guard alone, the page's context still running, the stack left
-  below the worklet's first callback, and what the open drew for the page's published copy, in bytes and blocks.
-- **Tested** (`tests/src/webdevice_tests.kama`, the `web device` cases, 13 of them) in the gate's browser leg (decision
+  below the worklet's first callback, what the open drew for the page's published copy, in bytes and blocks, an `error`
+  fired at the page's context as a browser fires one, and the page's context suspended behind the program's back.
+- **Tested** (`tests/src/webdevice_tests.kama`, the `web device` cases, 15 of them) in the gate's browser leg (decision
   64): `kama run tests/kama.json --target WASM --headless -- web-device <kind>`, in each browser `tools/browsers.mjs`
   names, debug and release, each with `main` on the page and in a worker (`--define MAIN_IN_WORKER`, a build that
-  spawns), on std::app's loop, each case within 8 s, the run held to the 13 names the file has and to the build and
+  spawns), on std::app's loop, each case within 8 s, the run held to the 15 names the file has and to the build and
   placement it says it ran. A run that fails keeps its evidence in `tests/out/evidence/web-<kind>-<mode>-<device or gesture>-<where>/`, and
   one that passes leaves none: what `tools/stall-watch.sh` took at its first failed case (the run's processes, their
   threads and their CPU, and on macOS a sample of each, while the later cases wait out their seconds), and in Firefox its
@@ -1876,10 +1893,11 @@ hand. Built before the context, which is its first user, so the context's own lo
     (`fakeSays` and `mockSkip`, held to 18 crafted logs);
   - 0 or unset is real output, and another value fails the leg (`fake`, held to 6 crafted cases). Real output in the
     browsers is held at this Mac's full suite.
-  With `main` in a worker, all 13 were seen red first, every open `NotSupported`, since the
+  With `main` in a worker, the first 13 were seen red first, every open `NotSupported`, since the
   worker has no `AudioContext`. The
   first 12 were seen red against a stub first, the tests program built without `AUDIO_WORKLET` so that every open was
-  `NotSupported`; the guard's case was written for the mutations the first pass missed. Each case shows:
+  `NotSupported`; the guard's case was written for the mutations the first pass missed. The two error cases (decision
+  101) were seen red against the device that kept no event. Each case shows:
   - a request of no channel, 33 channels, 2,999 Hz, 768,001 Hz, a period of 0 or a latency of +∞ seconds, and 32
     channels on a destination that takes fewer, are `NotSupported`; it stays unopened, drew nothing, and left none of
     the page's audio objects (seams count emscripten's table, contexts and nodes, and the page's contexts the package
@@ -1915,7 +1933,15 @@ hand. Built before the context, which is its first user, so the context's own lo
   - its underruns are known in Chrome for Testing and unknown in Firefox, the leg told which browser it runs in, with
     no more frames missed than played, and so are a running device's read alone, no timestamp read before them;
   - an `AudioContext` made over it renders: its `currentTime` past 0.25 s, and its output timestamp after 0 s, no later
-    than its `currentTime`, and heard within a second of now.
+    than its `currentTime`, and heard within a second of now;
+  - its errors (decision 101), each an `error` fired at the page's context as a browser fires one, its kind read once
+    the task that fired it has ended, and stamped between kama's clock reads around it: opened and not started it tells
+    of none, then an error is `Rerouted`; started and running, `Rerouted`; its context suspended behind the program's
+    back and read `Stopped`, `Failed`; none counted dropped;
+  - a request to keep no event is `NotSupported`, unopened with nothing drawn; one keeping 2 draws a block 96 bytes
+    smaller than one keeping 8, the ring's 16 bytes an event; told of three, it keeps two and counts one dropped, and
+    once taken keeps one more; after its close an error is kept as nothing, and so it is by a device closed at once
+    after its open, its start under way.
 - **The gesture's cases** (`tests/src/webgesture_tests.kama`, the `web gesture` cases, 5 of them) run in the leg's
   gesture runs, `-- web-gesture <kind>`, debug and release in each browser, with `main` on the page and in a worker
   (decision 63): kama's runner makes the trusted click in either placement since 0.9.1097 (KR-484, KAUD-16's fix).
@@ -2516,9 +2542,10 @@ route by message describes. `kama run` serves such a build unisolated, as a page
   `monitorRunDependencies`, and an instance that adds a run dependency waits on what a worklet cannot give it, as one
   packing the program's files does (KAUD-21). The processor says so in the console and posts the open lost as 6, and
   makes no far side if the factory settles after.
-- **The seam's page route** (`kama_audio_web_start_page`, `_page_post`, `_page_receive`): the device's block is the
-  control block alone, and the start's events, on the page's thread, end the start, fail it, place the first frame, or
-  report the far side lost. The first gesture's unlock is the shared route's. `kama_audio_web_supported()` answers the
+- **The seam's page route** (`kama_audio_web_start_page`, `_page_post`, `_page_receive`): the device's block is its
+  head alone, the control block and its events' ring, and the start's events, on the page's thread, end the start, fail
+  it, place the first frame, or report the far side lost. The first gesture's unlock and the `error` listener are the
+  shared route's. `kama_audio_web_supported()` answers the
   route: 1 shared, 2 page, 0 neither.
 
 ### The template: a program's worklet instance
@@ -2561,9 +2588,9 @@ target, `AUDIO_WORKLET_INSTANCE`, which the program adopts by name:
 
 ### Tested
 
-`tests/src/webpage_tests.kama`, the `web page` cases, 16 of them, in the gate's browser leg (decision 75):
+`tests/src/webpage_tests.kama`, the `web page` cases, 17 of them, in the gate's browser leg (decision 75):
 `kama run tests/kama.json --target WEB_PAGE --headless -- web-page <kind>`, in each browser `tools/browsers.mjs` names,
-debug and release, its instance built first for the mode and packed from `tests/instance/`, the run held to the 16
+debug and release, its instance built first for the mode and packed from `tests/instance/`, the run held to the 17
 names the file has. The tests' own JS (`tests/js/page.js`) makes the Blob URLs and reads the far side's output through
 an `AnalyserNode` on its node, its window the largest, 32,768 frames (0.68 s), read for its newest frame or scanned for
 values any frame of it holds. It also reads the browser's own clock for the newest node: its context's state, its
@@ -2571,7 +2598,8 @@ values any frame of it holds. It also reads the browser's own clock for the newe
 the far side names, in its failure, the page's reads, the program's context's state, whether and how its far side was
 lost, and that clock, so a red says whose clock stopped, the browser's render or the far side's posts, and why
 (RESEARCH.md § 20.2). The first 8 were seen red against a stub whose page route answered
-`NotSupported`; the others, and the sharpened ones, were proved by mutation (§ Proved by mutation). Each case shows:
+`NotSupported`, and the error case against the device that kept no event; the others, and the sharpened ones, were
+proved by mutation (§ Proved by mutation). Each case shows:
 - the build runs unisolated, its device opens on the page route with a page port, and a device with no module is
   `NotSupported` there;
 - a module the page cannot load, an instance that makes no far side, and one not built for the package's target,
@@ -2607,7 +2635,9 @@ lost, and that clock, so a red says whose clock stopped, the browser's render or
 - a close stops the far side, and the page lets its context and node go, a failure naming the page's audio objects
   when the case began and after. The page lets a case's context and node go once its close resolves, which on Firefox's
   mock on CI's macOS runner came after this case began, so the case first waits, within its deadline, until the page
-  holds none of an earlier case's, and fails naming them if it still does.
+  holds none of an earlier case's, and fails naming them if it still does;
+- an `error` fired at the page's context of a device opened on the page route and not started is kept as on the shared
+  route: `Rerouted`, stamped between kama's clock reads around it (decision 101).
 
 ## The goldens
 
@@ -3855,3 +3885,27 @@ answering none; the two that want no event, and the one taking events as another
 
   The slots' release and acquire pairs are held by review, as the command ring's are: a weak-memory race no
   deterministic case holds.
+
+### The web device's events (decision 101's third part, 2026-12-14)
+
+The page listens for its context's `error` on either route and keeps each in the block's ring, read once the task that
+fired it has ended. Red first: the two `web device` cases and the page route's, against the device that kept no event.
+**18 of 19 caught, one by an abort and none by a hang, the other equivalent** (`.scratch/events101/mutate_web.py`, each
+built and run in Chrome for Testing 157, debug, `main` on the page, `csrc/kama_audio_web.c`, `js/kama_audio_web.js` and
+`src/webaudio.kama` restored byte for byte after each):
+- **the kind:** an error while the program has it stopped, or one while it runs, taken as `Failed`; every error
+  `Rerouted`; every context read as stopped; and `Rerouted` and `Failed` swapped;
+- **the ring:** one kept past the capacity, a full ring's error not counted, the capacity not kept at the start, an
+  error not stamped, its time not read, its drops answered as 0, and the head not counting the ring (by the two devices'
+  blocks 96 bytes apart). A taken event not let go grows the case's list until the page aborts;
+- **the listener:** the shared route's start or the page route's adding none, a reading after the close kept, the
+  program's close not marking the context quiet, and the reading checking the page's close rather than the program's.
+  That last was the gate's own find: in Firefox, debug, `main` in a worker, a device closed while its start was under
+  way kept an error told after, since the page's close waited for the start (decision 80). A device closed at once after
+  its open now holds it on every run;
+- **the equivalent one:** the open's own refusal of a capacity below 1 removed. The seam's head refuses it just after,
+  so the answer is the same `NotSupported`, and the page's context made for it is forgotten at once, nothing left on
+  the page. The refusal stays before the make, with the request's other checks.
+
+  The reading's wait for the task that fired the `error` to end is held by review against Chromium's source (RESEARCH.md
+  § 22): a dispatched `error` changes no state, so no case can tell a reading made in the listener from one made after.

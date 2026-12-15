@@ -128,6 +128,44 @@ addToLibrary({
     c['kamaAudioUnlock'] = off;
   },
 
+  // The device's events (decision 101): a listener for the context's `error`, which Web Audio 1.1 fires where the page
+  // has it (Chrome) with no cause. Its time is read as it fires, on emscripten_get_now()'s clock, and the state it left
+  // once the task that fired it has ended, since Chromium sets the state after the event's dispatch: `told(block,
+  // running, ms)`, the seam's, on this thread. A reading made once the program's close has marked the context quiet
+  // keeps nothing and touches nothing, so nothing is kept after the close, and no reading reaches a block a drop may
+  // give back once the page's close resolves.
+  kama_audio_webjs_errors__proxy: 'sync',
+  kama_audio_webjs_errors__deps: ['$kamaAudioTable', 'emscripten_get_now'],
+  kama_audio_webjs_errors: (context, told, block) => {
+    var c = kamaAudioTable()[context];
+    if (!c) return;
+    var on = () => {
+      var ms = _emscripten_get_now();
+      setTimeout(() => {
+        if (c['kamaAudioQuiet']) return;
+        {{{ makeDynCall('vpid', 'told') }}}(block, c['state'] == 'running' ? 1 : 0, ms);
+      }, 0);
+    };
+    c['addEventListener']('error', on);
+  },
+
+  // The program's close (decision 101), in a synchronous call on this thread before anything else of it: the context's
+  // errors are kept no more. The page's own close may come later, once the start under way has ended (decision 80).
+  kama_audio_webjs_quiet__proxy: 'sync',
+  kama_audio_webjs_quiet__deps: ['$kamaAudioTable'],
+  kama_audio_webjs_quiet: (context) => {
+    var c = kamaAudioTable()[context];
+    if (c) c['kamaAudioQuiet'] = true;
+  },
+
+  // For the tests: an `error` fired at the context, as a browser fires one.
+  kama_audio_webjs_tell_error__proxy: 'sync',
+  kama_audio_webjs_tell_error__deps: ['$kamaAudioTable'],
+  kama_audio_webjs_tell_error: (context) => {
+    var c = kamaAudioTable()[context];
+    if (c) c['dispatchEvent'](new Event('error'));
+  },
+
   kama_audio_webjs_suspend__proxy: 'sync',
   kama_audio_webjs_suspend__deps: ['$kamaAudioTable'],
   kama_audio_webjs_suspend: (context) => {

@@ -14,11 +14,13 @@ import { Tally, countedIn, core::println, std::app::App, std::app::Lifecycle, st
          std::time::monotonicNow, audio::AudioMemory, audio::AudioDevice, audio::boxDevice, audio::WebAudioDevice,
          audio::WebAudioDeviceOptions, audio::DeviceRequest, audio::DeviceFormat, audio::DeviceError, audio::DeviceState,
          audio::DeviceTimestamp, audio::DeviceUnderruns, audio::LatencyHint, audio::AudioContext,
-         audio::AudioContextOptions, audio::AudioContextState, audio::AudioTimestamp, audio::AudioError };
+         audio::AudioContextOptions, audio::AudioContextState, audio::AudioTimestamp, audio::AudioError,
+         audio::DeviceEvent, audio::DeviceEventKind };
 
 export { webDeviceRun, webBlockBytesIn, webDestinationChannelsIn, webHintGivenIn, webGuardIn, webControlBytesIn,
-         webStackRoomIn, webPublishedIn, webPageObjectsIn, webStartStepIn, webClosedAtIn, Recorder, silence, webDevice,
-         stateNamed, calledAs, openedAs, buildKind, placement };
+         webStackRoomIn, webPublishedIn, webPageObjectsIn, webStartStepIn, webClosedAtIn, webTellErrorIn,
+         webSuspendBehindIn, Recorder, silence, webDevice, stateNamed, calledAs, openedAs, buildKind, placement,
+         eventsTakenFrom };
 
 // The package's seams into a web device (`friend` grants in `src/webaudio.kama`).
 fn int64 webBlockBytesIn(ref WebAudioDevice device) { return device.blockBytes(); }
@@ -36,6 +38,10 @@ unsafe fn int64 webStackRoomIn(ref WebAudioDevice device) { return device.stackR
 unsafe fn int32 webStartStepIn(ref WebAudioDevice device) { return device.startStep(); }
 
 unsafe fn int32 webClosedAtIn(ref WebAudioDevice device) { return device.closedAtStep(); }
+
+unsafe fn void webTellErrorIn(ref WebAudioDevice device) { device.tellError(); }
+
+unsafe fn void webSuspendBehindIn(ref WebAudioDevice device) { device.suspendBehind(); }
 
 // The page's audio objects in emscripten's table, contexts and nodes, and the page's contexts no close reached, as one
 // count each a case holds: the table's times 1,000, plus the contexts.
@@ -88,6 +94,34 @@ fn string openedAs(const ref Result<DeviceFormat, DeviceError> r) {
         case Ok(value: f): "";
         case Err(error: e): errorNamed(e: e);
     };
+}
+
+fn string eventKindNamed(DeviceEventKind k) {
+    return match (k) {
+        case Failed: "Failed";
+        case Lost: "Lost";
+        case Rerouted: "Rerouted";
+    };
+}
+
+// Every event the device kept, taken in order and named, "Rerouted, Failed"; any stamped outside `from` to `to`, on
+// kama's clock, is named with its time.
+unsafe fn string eventsTakenFrom(ref WebAudioDevice d, int64 from, int64 to) {
+    string out = "";
+    bool more = true;
+    while (more) {
+        Optional<DeviceEvent> e = d.takeEvent();
+        match (e) {
+            case Some(value: x): {
+                string k = eventKindNamed(k: x.kind);
+                int64 at = x.nanos;
+                if (at < from || at > to) { k = k + " at ${at} ns, outside ${from} to ${to}"; }
+                out = out.isEmpty() ? copy k : out + ", " + k;
+            }
+            case None: { more = false; }
+        };
+    }
+    return out;
 }
 
 // A web device drawing from `memory`, keeping `reserve` bytes of its worklet's stack for the render.
@@ -307,6 +341,7 @@ type resource WebCases implements App {
     string quiet = "";       // what the device did between its open and its start, if anything
     Optional<WebAudioDevice> device = Optional::None;
     Optional<WebAudioDevice> other = Optional::None;
+    Optional<WebAudioDevice> third = Optional::None;   // the error case's: closed while its start is under way
     Optional<AudioContext> context = Optional::None;
     DeviceFormat format;
     InlineArray<int64>#(4) cells;    // the counted memory's: blocks out, bytes out, allocations, the budget
@@ -1031,6 +1066,190 @@ type resource WebCases implements App {
         }
     }
 
+    // The first device's events, taken: "" while none has come, until the case is late.
+    unsafe fn string taken() {
+        return match (this.device) { case Some(value: d): eventsTakenFrom(d: d, from: this.mark, to: nowNs()); case None: ""; };
+    }
+
+    // ---- 10: the page context's `error` (decision 101) ----
+    unsafe fn void errors() {
+        string name = "web device: an error its page's context fires is Rerouted while the program has it stopped and while it runs, and Failed where it leaves stopped a device the program started, each at its time";
+        string capacity = "web device: it keeps the request's eventCapacity of errors, one past it dropped and counted, none asked NotSupported, and none kept after the close, its start under way or ended";
+        if (this.stage == 0) {
+            // Opened and not started: the program has it stopped.
+            Optional<WebAudioDevice> made = webDevice(memory: AudioMemory.global(), reserve: RESERVE);
+            match (made) {
+                case Some(value: d): {
+                    string got = openedAs(r: d.open(request: DeviceRequest.make(channels: 2), render: silence,
+                                                    user: cast<UnsafePtr>(addr(of: this.rec))));
+                    if (got != "") { this.fault = "the open: '${got}'"; }
+                    string none = eventsTakenFrom(d: d, from: 0, to: 0);
+                    if (this.fault.isEmpty() && !none.isEmpty()) { this.fault = "an open told of [${none}]"; }
+                    this.mark = nowNs();
+                    webTellErrorIn(device: d);
+                }
+                case None: { this.fault = "no device"; }
+            };
+            this.device = give made;
+            this.stage = 1;
+            return;
+        }
+        if (this.stage == 1) {
+            string got = this.taken();
+            if (got.isEmpty() && this.fault.isEmpty() && !this.late()) { return; }
+            if (this.fault.isEmpty() && got != "Rerouted") { this.fault = "an error while the program had it stopped told of [${got}], not [Rerouted]"; }
+            match (this.device) {
+                case Some(value: d): {
+                    string st = calledAs(r: d.start());
+                    if (this.fault.isEmpty() && st != "") { this.fault = "the start: '${st}'"; }
+                }
+                case None: { }
+            };
+            this.stage = 2;
+            return;
+        }
+        if (this.stage == 2) {
+            bool running = this.deviceState() == DeviceState::Running;
+            if (!running && this.fault.isEmpty() && !this.late()) { return; }
+            if (this.fault.isEmpty() && !running) { this.fault = "it never ran"; }
+            this.mark = nowNs();
+            match (this.device) { case Some(value: d): { webTellErrorIn(device: d); } case None: { } };
+            this.stage = 3;
+            return;
+        }
+        if (this.stage == 3) {
+            string got = this.taken();
+            if (got.isEmpty() && this.fault.isEmpty() && !this.late()) { return; }
+            if (this.fault.isEmpty() && got != "Rerouted") { this.fault = "an error while it ran told of [${got}], not [Rerouted]"; }
+            // The page's context suspended behind the program's back, as Web Audio leaves one an error stopped.
+            match (this.device) { case Some(value: d): { webSuspendBehindIn(device: d); } case None: { } };
+            this.stage = 4;
+            return;
+        }
+        if (this.stage == 4) {
+            bool stopped = this.deviceState() == DeviceState::Stopped;
+            if (!stopped && this.fault.isEmpty() && !this.late()) { return; }
+            if (this.fault.isEmpty() && !stopped) { this.fault = "suspended behind the program's back, it never read Stopped"; }
+            this.mark = nowNs();
+            match (this.device) { case Some(value: d): { webTellErrorIn(device: d); } case None: { } };
+            this.stage = 5;
+            return;
+        }
+        if (this.stage == 5) {
+            string got = this.taken();
+            if (got.isEmpty() && this.fault.isEmpty() && !this.late()) { return; }
+            if (this.fault.isEmpty() && got != "Failed") { this.fault = "an error leaving stopped a device the program started told of [${got}], not [Failed]"; }
+            int64 dropped = match (this.device) { case Some(value: d): d.eventsDropped(); case None: 0; };
+            if (this.fault.isEmpty() && dropped != 0) { this.fault = "${dropped} were counted dropped where none was"; }
+            this.tally.verdict(name: name, why: this.fault);
+            match (this.device) { case Some(value: d): { d.close(); } case None: { } };
+            // A request to keep no event is refused; one to keep 2, opened and not started, is told of three.
+            this.fault = "";
+            Optional<WebAudioDevice> refused = webDevice(memory: AudioMemory.global(), reserve: RESERVE);
+            match (refused) {
+                case Some(value: r): {
+                    DeviceRequest none = DeviceRequest.make(channels: 2);
+                    none.eventCapacity = 0;
+                    string o = openedAs(r: r.open(request: none, render: silence, user: null));
+                    string rs = stateNamed(s: r.state());
+                    int64 drawn = webBlockBytesIn(device: r);
+                    if (o != "NotSupported" || rs != "Unopened" || drawn != 0) {
+                        this.fault = "an open to keep no event answered '${o}', left it ${rs}, and drew ${drawn} bytes";
+                    }
+                }
+                case None: { this.fault = "no device"; }
+            };
+            Optional<WebAudioDevice> two = webDevice(memory: AudioMemory.global(), reserve: RESERVE);
+            match (two) {
+                case Some(value: d): {
+                    DeviceRequest request = DeviceRequest.make(channels: 2);
+                    request.eventCapacity = 2;
+                    string opened = openedAs(r: d.open(request: request, render: silence, user: null));
+                    if (this.fault.isEmpty() && opened != "") { this.fault = "the open keeping 2: '${opened}'"; }
+                    // The ring is 16 bytes an event in the block's head: 6 fewer than the first device's 8.
+                    int64 eight = match (this.device) { case Some(value: e): webBlockBytesIn(device: e); case None: 0; };
+                    int64 room = webBlockBytesIn(device: d);
+                    if (this.fault.isEmpty() && eight - room != 96) {
+                        this.fault = "a device keeping 2 events drew ${room} bytes, one keeping 8 ${eight}, where the ring's 16 bytes an event put them 96 apart";
+                    }
+                    this.mark = nowNs();
+                    webTellErrorIn(device: d);
+                    webTellErrorIn(device: d);
+                    webTellErrorIn(device: d);
+                }
+                case None: { this.fault = "no device"; }
+            };
+            this.other = give two;
+            this.stage = 6;
+            return;
+        }
+        if (this.stage == 6) {
+            int64 dropped = match (this.other) { case Some(value: d): d.eventsDropped(); case None: 0; };
+            if (dropped < 1 && this.fault.isEmpty() && !this.late()) { return; }
+            string got = match (this.other) { case Some(value: d): eventsTakenFrom(d: d, from: this.mark, to: nowNs()); case None: ""; };
+            if (this.fault.isEmpty() && (got != "Rerouted, Rerouted" || dropped != 1)) {
+                this.fault = "three told to a capacity of 2 were taken as [${got}], ${dropped} counted dropped";
+            }
+            this.mark = nowNs();
+            match (this.other) { case Some(value: d): { webTellErrorIn(device: d); } case None: { } };
+            this.stage = 7;
+            return;
+        }
+        if (this.stage == 7) {
+            string got = match (this.other) { case Some(value: d): eventsTakenFrom(d: d, from: this.mark, to: nowNs()); case None: ""; };
+            if (got.isEmpty() && this.fault.isEmpty() && !this.late()) { return; }
+            if (this.fault.isEmpty() && got != "Rerouted") { this.fault = "once taken, one more was taken as [${got}]"; }
+            match (this.other) {
+                case Some(value: d): {
+                    d.close();
+                    webTellErrorIn(device: d);
+                }
+                case None: { }
+            };
+            // Closed at once after its open, its start still under way, so the page's own close waits for it (decision
+            // 80): an error told then is kept as nothing all the same.
+            Optional<WebAudioDevice> early = webDevice(memory: AudioMemory.global(), reserve: RESERVE);
+            match (early) {
+                case Some(value: d): {
+                    string opened = openedAs(r: d.open(request: DeviceRequest.make(channels: 2), render: silence, user: null));
+                    if (this.fault.isEmpty() && opened != "") { this.fault = "the third open: '${opened}'"; }
+                    d.close();
+                    webTellErrorIn(device: d);
+                }
+                case None: { this.fault = "no device"; }
+            };
+            this.third = give early;
+            this.seen = nowNs();
+            this.stage = 8;
+            return;
+        }
+        if (this.stage == 8) {
+            if (nowNs() - this.seen < 300 * MS) { return; }
+            string got = match (this.other) { case Some(value: d): eventsTakenFrom(d: d, from: 0, to: nowNs()); case None: ""; };
+            int64 dropped = match (this.other) { case Some(value: d): d.eventsDropped(); case None: 0; };
+            if (this.fault.isEmpty() && (!got.isEmpty() || dropped != 1)) {
+                this.fault = "an error after the close was kept as [${got}], ${dropped} counted dropped";
+            }
+            string early = match (this.third) { case Some(value: d): eventsTakenFrom(d: d, from: 0, to: nowNs()); case None: ""; };
+            if (this.fault.isEmpty() && !early.isEmpty()) {
+                this.fault = "an error told to a device closed while its start was under way was kept as [${early}]";
+            }
+            this.tally.verdict(name: capacity, why: this.fault);
+            this.began = nowNs();
+            this.stage = 9;
+            return;
+        }
+        DeviceState second = match (this.other) { case Some(value: d): d.state(); case None: DeviceState::Closed; };
+        DeviceState last = match (this.third) { case Some(value: d): d.state(); case None: DeviceState::Closed; };
+        if ((this.deviceState() == DeviceState::Closed && second == DeviceState::Closed && last == DeviceState::Closed)
+            || this.late()) {
+            this.device = Optional::None;
+            this.other = Optional::None;
+            this.third = Optional::None;
+            this.next();
+        }
+    }
+
     public unsafe fn bool tick() {
         if (this.index == 0) { this.refused(); }
         else if (this.index == 1) { this.inOrder(); }
@@ -1042,6 +1261,7 @@ type resource WebCases implements App {
         else if (this.index == 7) { this.heard(); }
         else if (this.index == 8) { this.guarded(); }
         else if (this.index == 9) { this.overContext(); }
+        else if (this.index == 10) { this.errors(); }
         else {
             int32 ran = this.tally.count();
             int32 bad = this.tally.failed();

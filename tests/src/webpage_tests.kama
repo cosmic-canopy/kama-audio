@@ -22,7 +22,7 @@ import { Tally, core::println, std::app::App, std::app::Lifecycle, std::app::Pac
          audio::AudioContextOptions, audio::AudioContextState, audio::AudioTimestamp, audio::AudioError, audio::AudioBuffer,
          audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, audio::AudioDestinationNode, audio::GainNode,
          audio::AudioParam, realtimeRefusedIn, contextStateNamed,
-         bufferOf, named, webPageObjectsIn, stateNamed, openedAs, buildKind };
+         bufferOf, named, webPageObjectsIn, stateNamed, openedAs, buildKind, webTellErrorIn, eventsTakenFrom };
 
 export { webPageRun, webPageCountsIn };
 
@@ -190,6 +190,7 @@ type resource WebPageCases implements App {
     bool heardLast = false;   // it read the sample due: the paced case's last chunk's, or the two sources' sum
     float64 heardOther = 0.0; // a sample it read of another chunk, or another sum, 0 for none
     int64 lastRead = 0;       // the paced case's last read, which it spaces half a second apart
+    int64 toldAt = 0;         // the error case's moment before it fired one, on kama's clock
 
     public unsafe ctor make(string browser, string module, bool fakeOutput) {
         this.tally = Tally.make();
@@ -932,6 +933,38 @@ type resource WebPageCases implements App {
         this.next();
     }
 
+    // ---- 16: the page context's `error` (decision 101) ----
+    unsafe fn void errored() {
+        string name = "web page: an error its page's context fires is kept on the page route as on the shared one, Rerouted while the program has it stopped, at its time";
+        if (this.stage == 0) {
+            Optional<WebAudioDevice> got = pagedDevice(module: this.module);
+            WebAudioDevice d = match (give got) {
+                case Some(value: x): give x;
+                case None: { this.tally.verdict(name: name, why: "no device"); this.next(); return; }
+            };
+            string how = openedAs(r: d.open(request: DeviceRequest.make(channels: 2), render: unused, user: null));
+            if (!how.isEmpty()) { this.fault = "its open answered ${how}"; }
+            this.toldAt = pageNow();
+            webTellErrorIn(device: d);
+            this.device = Optional::Some(value: give d);
+            this.stage = 1;
+            return;
+        }
+        if (this.stage == 1) {
+            string got = match (this.device) { case Some(value: d): eventsTakenFrom(d: d, from: this.toldAt, to: pageNow()); case None: ""; };
+            if (got.isEmpty() && this.fault.isEmpty() && !this.late()) { return; }
+            if (this.fault.isEmpty() && got != "Rerouted") { this.fault = "an error while the program had it stopped told of [${got}], not [Rerouted]"; }
+            match (this.device) { case Some(value: d): { d.close(); } case None: { } };
+            this.stage = 2;
+            return;
+        }
+        DeviceState s = match (this.device) { case Some(value: d): d.state(); case None: DeviceState::Closed; };
+        if (s != DeviceState::Closed && !this.late()) { return; }
+        this.device = Optional::None;
+        this.tally.verdict(name: name, why: this.fault);
+        this.next();
+    }
+
     public unsafe fn bool tick() {
         if (this.index == 0) { this.routed(); }
         else if (this.index == 1) { this.unloadable(); }
@@ -949,6 +982,7 @@ type resource WebPageCases implements App {
         else if (this.index == 13) { this.factoryFails(); }
         else if (this.index == 14) { this.waits(); }
         else if (this.index == 15) { this.closes(); }
+        else if (this.index == 16) { this.errored(); }
         else {
             int32 ran = this.tally.count();
             int32 bad = this.tally.failed();

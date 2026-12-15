@@ -28,12 +28,13 @@ int32_t kama_audio_web_supported(void);
    runs there (decision 63). */
 int32_t kama_audio_web_on_page(void);
 
-/* The block a device draws for the worklet: the control block's bytes, a multiple of 16, then the stack's for
-   `channels` channels of `quantum` frames and a render reserve of `reserve` bytes: emscripten's copy of the frames and
-   their structs, each quantum, below the render's own (decision 68), and what emscripten and the seam keep below the
-   render (RESEARCH.md § 18.3), a multiple of 16. -1 when it would not fit. */
-int64_t kama_audio_web_block_bytes(int32_t channels, int64_t quantum, int64_t reserve);
-int64_t kama_audio_web_control_bytes(void);
+/* The block a device draws for the worklet: its head, then the stack's bytes for `channels` channels of `quantum` frames
+   and a render reserve of `reserve` bytes: emscripten's copy of the frames and their structs, each quantum, below the
+   render's own (decision 68), and what emscripten and the seam keep below the render (RESEARCH.md § 18.3), a multiple
+   of 16. The head is the control block and the ring of `events` events after it (decision 101), a multiple of 16, and
+   the whole block on the page route. -1 when it would not fit, or for no event. */
+int64_t kama_audio_web_block_bytes(int32_t channels, int64_t quantum, int64_t reserve, int64_t events);
+int64_t kama_audio_web_head_bytes(int64_t events);
 
 /* Makes the page's context, suspended: `rate` 0 for the page's own, `hint` 0 interactive, 1 balanced, 2 playback or 3
    for `seconds`, `period` as its renderSizeHint, `channels` on its destination. Writes its rate, its quantum and its
@@ -47,20 +48,21 @@ void kama_audio_web_forget(int32_t context);
 /* Starts the worklet's thread on `block` (`bytes` long), then its processor and a node of `channels` channels to the
    destination, each asynchronously; once the node is up, each quantum calls `render` with `user`, unless closed. It
    adds the page's one-shot listener for the first gesture, which resumes the context if the device was started then
-   (decision 70). Given
-   `reading`, for a device opened off the page, the page calls `publish` with it once each animation frame (once a
-   second while hidden) until its close has resolved, and the device's state is the page's as it last published; with
-   `reading` NULL, on the page, nothing is published and every read is made at the call. */
-void kama_audio_web_start(int32_t context, void *block, int64_t bytes, int32_t channels, kama_audio_web_render render,
-                          void *user, kama_audio_web_publish publish, void *reading);
+   (decision 70), and its listener for the context's `error`, which keeps the device's events in the head's ring until
+   the close (decision 101). Given `reading`, for a device opened off the page, the page calls `publish` with it once
+   each animation frame (once a second while hidden) until its close has resolved, and the device's state is the page's
+   as it last published; with `reading` NULL, on the page, nothing is published and every read is made at the call. */
+void kama_audio_web_start(int32_t context, void *block, int64_t bytes, int32_t channels, int64_t events,
+                          kama_audio_web_render render, void *user, kama_audio_web_publish publish, void *reading);
 
 /* The page route's start (decisions 71 to 75), on a block that is the control block alone: the page fetches the
    program's worklet instance from `module`, appends the package's processor, loads it, and makes its node of
    `channels` channels to the destination, asynchronously. The device's audio side is the far side in that instance,
-   reached by the page port below; nothing of the program's memory is rendered. It adds the first gesture's listener,
-   as the shared route's start does. The far side's first rendered frame places the timestamp, as the worklet's first
-   callback does on the shared route; a module the page cannot load, or a far side whose open was lost, closes it. */
-void kama_audio_web_start_page(int32_t context, void *block, int32_t channels, const char *module);
+   reached by the page port below; nothing of the program's memory is rendered. It adds the first gesture's listener
+   and the `error` listener, as the shared route's start does. The far side's first rendered frame places the
+   timestamp, as the worklet's first callback does on the shared route; a module the page cannot load, or a far side
+   whose open was lost, closes it. */
+void kama_audio_web_start_page(int32_t context, void *block, int32_t channels, int64_t events, const char *module);
 
 /* The page port's two calls (audio::PagePort), `block` the device's: a flush posted to the far side, its segments
    (audio::PageSegment) appended; and the next post the far side made, copied in, its bytes or 0. */
@@ -109,6 +111,18 @@ void kama_audio_web_timestamp(int32_t context, const void *block, int64_t *out);
 /* What the page counts of its underruns (decision 15), at `out`: known (0 or 1, Web Audio 1.1's playbackStats), the
    events, the frames missed and the frames played, the missed among them. */
 void kama_audio_web_underruns(int32_t context, int64_t *out);
+
+/* The device's events (decision 101), on the program's thread: the oldest not yet taken, its kind (0 Failed, 2
+   Rerouted) and its nanoseconds on kama's clock at `out`, answering 1, or 0 for none; and those the page had no room to
+   keep. The page keeps one when its context fires `error`, once the task that fired it has ended: Rerouted where the
+   context still runs, or the program has it stopped, and Failed where it left stopped a device the program started. */
+int32_t kama_audio_web_take_event(void *block, int64_t *out);
+int64_t kama_audio_web_events_dropped(const void *block);
+
+/* For the tests: an `error` fired at the page's context, as a browser fires one; and the page's context suspended
+   behind the program's back, its wish left as it was. */
+void kama_audio_web_tell_error(int32_t context);
+void kama_audio_web_suspend_behind(int32_t context);
 
 /* Ends the page's publishing for `block`: once it returns, `publish` is not called again. Nothing for a device opened on
    the page. */

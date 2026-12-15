@@ -4637,6 +4637,12 @@ Those questions stay in kyoten's `audio.md`.
          - `update()` reads them, and the context answers those it read, oldest first, as it reads a source's end;
          - `state()` reads `Suspended` or `Closed` as it does today;
          - an interruption is not an error: it shows in the state, as Web Audio's `"interrupted"` does.
+     - **Made precise on building it (2026-12-14):** a reroute or an `error` on a device the program has stopped, or
+       not yet started, is `Rerouted`, not `Failed`: nothing it asked to play has stopped, and the device plays at its
+       next start. `Failed` is a device the program started left stopped. On the web the state an `error` left is read
+       once the task that fired it has ended, since Chromium sets it after the event's dispatch. A device started
+       before the page's first gesture is held stopped by the browser, so an `error` then reads `Failed`, though the
+       gesture would run it; no page can tell the two apart.
 102. **Decided on 2026-12-14: a second thread's start is held to its own bound, and the 5 s window counts from it**
      (the gate; `tests/src/crossing.kama`).
      - **What was found:** the command ring's crossing, a million commands to a second thread, gives up when the other

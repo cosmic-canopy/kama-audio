@@ -4519,7 +4519,10 @@ Those questions stay in kyoten's `audio.md`.
      - **Why:**
        - decision 12 decided it, and nothing since moved it;
        - kyoten's loader does the same for a whole game, picking a threaded build or its single-threaded one, so the
-         package's page is the same pattern for a program on its own.
+         package's page is the same pattern for a program on its own;
+       - Godot 4, by contrast, ships a threaded and a `_nothreads` template, an export takes one, and a threaded
+         export's page refuses to start where the page is not isolated, with nothing to fall back on (RESEARCH.md
+         § 22).
 101. **Decided on 2026-12-14: a device's errors are reported on the context with their cause, built in AUD-29 before
      its *Done*** (AUD-29; decisions 15 and 57).
      - **What was found:** when the output device fails (a Bluetooth device drops, headphones are unplugged with
@@ -4538,11 +4541,31 @@ Those questions stay in kyoten's `audio.md`.
      - **The rule:**
        - the web device listens for `onerror` where the browser has it;
        - the native device hooks miniaudio's notifications;
-       - the context reports each with its cause. The shape of that report is a question asked on the way, once Web
-         Audio 1.1's text and Wwise's and FMOD's surfaces are read at their source;
+       - the context reports each with its cause, as events in order, the shape asked on the way (below);
        - it is tested natively with a fake device and in Chrome with a dispatched `error` event.
      - **Why:** AUD-29 lists device errors "reported where the platform has it", and decision 15 has `onerror` used
        where present and reported on the context.
+     - **The report's shape, asked on the way** (RESEARCH.md § 22, each read at its source):
+       - **What the platforms give:**
+         - Web Audio 1.1's `error` is a plain `Event` with no cause, and leaves the context suspended. Chromium, which
+           alone has it, fires it also when the default device is lost, then plays on the new default, still running.
+         - miniaudio tells of `stopped`, `rerouted` (to a new default, still playing) and interruptions.
+         - Peers: FMOD calls its device and error callbacks from its own `System::update`; Wwise calls one on its
+           audio thread with the device, `Initialization`, `Removal` or `SystemRemoval`, and a result.
+       - **The owner** took "Events in order (Rec.)". Turned down: the latest error alone with a count, read like
+         `state()`, where a reroute and a loss in one frame would read as the loss.
+       - **The rule** (decision 9 already puts errors on the way back, polled in `update()`, with no call into the
+         program):
+         - each device event is kept in order with its kind and its time on kama's monotonic clock:
+           - `Failed`: the web's `error` that leaves the context suspended, or a device that would not start;
+           - `Lost`: the device stopped, the program not having asked (miniaudio's `stopped`);
+           - `Rerouted`: moved to a new default output and still playing (miniaudio's `rerouted`, and the web's
+             `error` that leaves the context running);
+         - the events are held in a declared ring, `deviceEventCapacity`, 8 by default; one past it is counted as
+           dropped, and never waits;
+         - `update()` reads them, and the context answers those it read, oldest first, as it reads a source's end;
+         - `state()` reads `Suspended` or `Closed` as it does today;
+         - an interruption is not an error: it shows in the state, as Web Audio's `"interrupted"` does.
 
 ## Where the truth is
 

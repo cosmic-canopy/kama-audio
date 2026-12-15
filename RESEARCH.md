@@ -2697,3 +2697,51 @@ at fault.
   exactly under a release page, 20 windows in Chrome for Testing.
 
 KAUD-21 asks kama for the fix, and decision 95 keeps the package's builds right meanwhile.
+
+## 22. A device's errors and a page's route, read at source (2026-12-14; AUD-29, decisions 100 and 101)
+
+**Web Audio 1.1** (editor's draft of 2026-11-17, <https://webaudio.github.io/web-audio-api/>, § 2.8 "Handling an error
+from System Audio Resources on the AudioContext"):
+- **It fires** "When initializing and activating a selected audio device encounters failures. When the audio output
+  device associated with an AudioContext is disconnected while the context is running. When the operating system
+  reports an audio device malfunction."
+- **On the rendering thread**, a running or interrupted context releases its resources and is set suspended. A task
+  then fires `error` at the context and sets its `state` to `"suspended"`, firing `statechange`. On an already
+  suspended context the `error` fires alone. A start whose resources cannot be had fires `error` and stops there.
+- **The event is a plain `Event`:** no cause, type or message.
+- **An interruption is not an error** (§ 2.7): the state goes to `"interrupted"`, and back when it ends.
+
+**Chromium** (main at `a574b230`):
+- `third_party/blink/renderer/modules/webaudio/audio_context.cc`'s `HandleRenderError()` follows the spec: on running
+  or interrupted, it stops rendering, dispatches `error` and sets the state suspended; on suspended, it dispatches
+  `error` alone; on closed, nothing.
+- **A default device lost** (`OnDevicesChanged`, the page having chosen no `sinkId`): Chromium fires `error`, then
+  falls back to the new default device "to keep the audio playing", so the state does not change. With a `sinkId`, it
+  calls `HandleRenderError()`.
+- Firefox has no `onerror` (§ 7.2's table).
+
+**miniaudio 0.11.26** (`third_party/miniaudio/miniaudio.h`, `ma_device_notification_type`): `started`, `stopped`,
+`rerouted`, `interruption_began`, `interruption_ended` and `unlocked`, through the device config's
+`notificationCallback`.
+
+**Wwise** (audiokinetic.com refused every fetch; read from Wayback copies of its SDK pages, 2022.1.9 and 2024.1.3):
+- `AK::SoundEngine::RegisterAudioDeviceStatusCallback(AK::AkDeviceStatusCallbackFunc)`;
+- the callback takes the plug-in context, the device's shareset and id, an `AkAudioDeviceEvent` and an `AKRESULT`. The
+  event is `Initialization` ("Initialization might have failed, check the AKRESULT"), `Removal` (an explicit
+  `RemoveOutput` or `Term`) or `SystemRemoval` ("a system event (disconnection), hardware or driver problem");
+- it is called from the audio thread, read only in a 2017.2.1 copy of the header.
+
+**FMOD Core API 2.04** (<https://www.fmod.com/docs/2.04/api/core-api-system.html#fmod_system_callback_type>):
+- `DEVICELISTCHANGED` and `DEVICEREINITIALIZE` (its output type and driver index) are called from `System::update`,
+  on the program's thread;
+- `ERROR` is called as an API function returns its error, carrying `FMOD_ERRORCALLBACK_INFO`: the result, the
+  instance, the function's name and parameters;
+- `DEVICELOST` is "Deprecated".
+
+**Godot 4's web export** (master at `2940f79`):
+- it ships two templates, threaded and `_nothreads` (`platform/web/export/export_plugin.cpp`, `variant/thread_support`,
+  off by default), and an export picks one;
+- `platform/web/js/engine/features.js`'s `getMissingFeatures` lists "Cross-Origin Isolation" among what a threaded
+  build lacks, and the default shell (`misc/dist/html/full-size.html`) refuses to start on that list, after trying its
+  service worker for the headers when the progressive web app option asks;
+- nothing falls back to the other build at run time.

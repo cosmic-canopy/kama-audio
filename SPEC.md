@@ -3686,3 +3686,21 @@ equivalent and dropped** (`.scratch/play97/mutate4.py`, each file restored byte 
   `loop offline`'s hold to the file, and by the golden;
 - shown equivalent and dropped: the no-WAV worklet instance built with `AUDIO_WAV` on, which is the same 106,125 bytes,
   since the instance never decodes.
+
+### The feature map's guard: each built row held by name and to its example's records (AUD-29's step 6, 2026-12-14)
+
+`tools/check-features.sh` takes a root, and the gate holds it to 13 crafted repositories, each a map of three built
+rows and the loop's two records as their tools write them, with one change. Red first: under the old guard, which read
+no record and took a word anywhere in `tests/` as holding a test, every case failed. **22 of 22 caught, none by a
+hang** (`.scratch/rows/mutate_features.py`, the guard restored byte for byte after each):
+- the hold by name: a golden that no longer holds, a word anywhere in `tests/` holding, and the hold never asked: each
+  by the crafted map whose test nothing holds, or the one whose golden is gone;
+- the records' reading: an entry's keys read at the wrong depth, a reason's brackets counted (sharpened: the crafted
+  reason first held a `{` and a `]`, which cancel, so it now opens two and closes none), the first entry an emcc has
+  read as its record, the wasm memory's first entry, and the native memory: each by the pass case or the KB's and the
+  MB's cases;
+- the forms: a flag's build without it not lowered, the difference reversed, the KB to two places, the MB to one, a
+  row's causes after `; ` kept, and a budget of neither form going on to be read: each by its case;
+- the refusals: another example's measurement, no web-size record, no cost record, a flag with no build without it,
+  the KB and the MB unchecked, and the root operand ignored: each by its case;
+- a `partial` row's budget left unread: by the pass case, whose WAV row is `partial`.

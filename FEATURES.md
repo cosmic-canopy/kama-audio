@@ -14,8 +14,10 @@ is drawn from is [RESEARCH.md](RESEARCH.md) § 10.
 > **`tools/check-features.sh` holds every row complete:**
 > - a status from the fixed set;
 > - an example from the table below, or `asked`;
-> - a test name, unique, which `tests/` has once a rung is built;
-> - a budget once a rung is built, and none before;
+> - a test name, unique, which something holds by that name once a rung is built: its golden,
+>   `tests/goldens/<test>.hash`, or cases printed `<test>: …` or `<test>, …`;
+> - a budget once a rung is built, and none before: the measurement its example's rows share, held to that example's
+>   records (§ How to read a row, *Budget*);
 > - every example scheduled by a live roadmap row.
 
 ## How to read a row

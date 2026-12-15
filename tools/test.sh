@@ -117,6 +117,158 @@ fetchCases() {
 step "the feature map"
 tools/check-features.sh || failed=1
 
+step "the feature map's guard holds each built row by name and to its example's records (on crafted maps)"
+# A crafted repository: a map of three built rows, Gain held by its named cases, Loop points by its golden and WAV by
+# what its flag adds, each budget the loop's; and the loop's two records as their tools write them, a reason opening
+# brackets it never closes, the page build's entries on two emcc, and the wasm memory's second entry its last.
+featureRoot() {
+    mkdir -p "$1/tests/src" "$1/tests/goldens" "$1/examples/loop"
+    printf '| id | item | why |\n|---|---|---|\n| AUD-29 | the loop | detail |\n' > "$1/ROADMAP.md"
+    cat > "$1/FEATURES.md" <<'MAP'
+| Example | What it is | Row |
+|---|---|---|
+| loop | a sample-exact loop | AUD-29 |
+
+| Feature | Web Audio's name | Rungs, cheap to best (needs) | Status | Example | Test | Budget |
+|---|---|---|---|---|---|---|
+| Gain | `GainNode` | — | built | loop | gain | 123.5 KB · 2.34 MB, the loop's |
+| Loop points, exact | `loop` | — | built | loop | loop-exact | 123.5 KB · 2.34 MB, the loop's; its causes, unread |
+| WAV | `decodeAudioData` | the file's own rate ✓ · another | partial | loop | decode-wav | 1.6 KB, what WAV adds to the loop's |
+MAP
+    printf '// an amplifier, the word in a comment\ntally.verdict(name: "gain: a gain carries its input", why: "");\ntally.verdict(name: "decode-wav, AUDIO_WAV off: refused", why: "");\n' > "$1/tests/src/cases.kama"
+    : > "$1/tests/goldens/loop-exact.hash"
+    cat > "$1/examples/loop/web-size.json" <<'SIZES'
+{
+  "measures": "the loop's player",
+  "builds": {
+    "page": {
+      "measures": "the page route",
+      "history": [
+        {
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 76470
+          },
+          "code": 123321,
+          "why": "the first, its words opening a { and a [ that nothing closes"
+        },
+        {
+          "emcc": "7.0.3",
+          "code": 120049,
+          "why": "another machine's"
+        },
+        {
+          "emcc": "7.0.4",
+          "code": 123512,
+          "why": "the second"
+        }
+      ]
+    },
+    "page-no-wav": {
+      "history": [
+        {
+          "emcc": "7.0.4",
+          "code": 121907,
+          "why": "without the decoder"
+        }
+      ]
+    }
+  }
+}
+SIZES
+    cat > "$1/examples/loop/cost.json" <<'COSTS'
+{
+  "memory": {
+    "native": {
+      "history": [
+        {
+          "context": 2394428,
+          "why": "native"
+        }
+      ]
+    },
+    "wasm": {
+      "history": [
+        {
+          "context": 2300000,
+          "why": "the first"
+        },
+        {
+          "context": 2340496,
+          "why": "the second"
+        }
+      ]
+    }
+  },
+  "times": {
+    "mac": {
+      "history": [
+        {
+          "legs": {
+            "wasm": {
+              "render": [
+                1.0
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}
+COSTS
+}
+featureCases=0
+# One case: its name, what the guard must say and its status, and a perl edit of one file of the crafted repository
+# (`<file> <perl expression>`, or `rm <file>`), made before the guard runs.
+featureCase() {
+    local name="$1" want="$2" file="$3" edit="$4" dir="$OUT/feature-cases/$featureCases"
+    featureCases=$((featureCases + 1))
+    rm -rf "$dir"
+    featureRoot "$dir"
+    if [ "$file" = rm ]; then rm "$dir/$edit"; elif [ -n "$file" ]; then perl -pi -e "$edit" "$dir/$file"; fi
+    gateCase "check-features: $name" "$want" "$(tools/check-features.sh "$dir" 2>&1; echo "exit $?")"
+}
+featureFail() { printf 'check-features: FAIL —\n    line %s\nexit 1' "$1"; }
+featureCase "a map whose built rows are held by name and say their records passes" \
+    $'check-features: OK (3 features: 2 built, 1 partial, 0 planned; 0 asked for by\n                    no example yet; 1 examples, each scheduled by a row; every test name unique, each built one\n                    held by its golden or its named cases, and its budget by its example\'s records)\nexit 0' "" ""
+featureCase "a built row whose test nothing holds fails, naming it" \
+    "$(featureFail '7: test "amplifier" is claimed built, and nothing holds it by that name: no golden tests/goldens/amplifier.hash, no case named "amplifier: …"')" \
+    FEATURES.md 's/\| gain \|/| amplifier |/'
+featureCase "a golden holds its test, and without it the test is held by nothing" \
+    "$(featureFail '8: test "loop-exact" is claimed built, and nothing holds it by that name: no golden tests/goldens/loop-exact.hash, no case named "loop-exact: …"')" \
+    rm tests/goldens/loop-exact.hash
+featureCase "a KB the page build's records do not say fails, naming theirs" \
+    "$(featureFail $'7: "Gain" says 123.4 KB, the loop\'s, and examples/loop/web-size.json\'s page build says 120.0 123.5 KB')" \
+    FEATURES.md 's/\| 123\.5 KB · 2\.34 MB, the loop.s \|$/| 123.4 KB · 2.34 MB, the loop\x27s |/'
+featureCase "the KB is the page build's last entry for its emcc, not an earlier one" \
+    "$(featureFail $'7: "Gain" says 123.3 KB, the loop\'s, and examples/loop/web-size.json\'s page build says 120.0 123.5 KB')" \
+    FEATURES.md 's/\| 123\.5 KB · 2\.34 MB, the loop.s \|$/| 123.3 KB · 2.34 MB, the loop\x27s |/'
+featureCase "an MB that is not the wasm memory's last entry fails, naming it" \
+    "$(featureFail $'7: "Gain" says 2.39 MB, the loop\'s, and examples/loop/cost.json\'s wasm memory says 2.34 MB')" \
+    FEATURES.md 's/\| 123\.5 KB · 2\.34 MB, the loop.s \|$/| 123.5 KB · 2.39 MB, the loop\x27s |/'
+featureCase "an MB that is the wasm memory's first entry fails" \
+    "$(featureFail $'7: "Gain" says 2.30 MB, the loop\'s, and examples/loop/cost.json\'s wasm memory says 2.34 MB')" \
+    FEATURES.md 's/\| 123\.5 KB · 2\.34 MB, the loop.s \|$/| 123.5 KB · 2.30 MB, the loop\x27s |/'
+featureCase "a row with no cost record fails, naming it" \
+    "$(printf 'check-features: FAIL —\n    line 7: "Gain" shares the loop\x27s measurement, and examples/loop/cost.json does not exist\n    line 8: "Loop points, exact" shares the loop\x27s measurement, and examples/loop/cost.json does not exist\nexit 1')" \
+    rm examples/loop/cost.json
+featureCase "a row with no web-size record fails, naming it" \
+    "$(printf 'check-features: FAIL —\n    line 7: "Gain" shares the loop\x27s measurement, and examples/loop/web-size.json does not exist\n    line 8: "Loop points, exact" shares the loop\x27s measurement, and examples/loop/web-size.json does not exist\n    line 9: "WAV" shares the loop\x27s measurement, and examples/loop/web-size.json does not exist\nexit 1')" \
+    rm examples/loop/web-size.json
+featureCase "what a flag adds is the page build less the build without it" \
+    "$(featureFail $'9: "WAV" says 1.5 KB, what WAV adds to the loop\'s, and the page build less page-no-wav is 1.6 KB')" \
+    FEATURES.md 's/\| 1\.6 KB, what WAV/| 1.5 KB, what WAV/'
+featureCase "a flag with no build without it fails" \
+    "$(featureFail '9: "WAV" says what MP3 adds, and examples/loop/web-size.json has no page-no-mp3 build for an emcc its page build has')" \
+    FEATURES.md 's/what WAV adds/what MP3 adds/'
+featureCase "a budget of neither form fails, naming both" \
+    "$(featureFail $'7: "Gain"\'s budget "123.5 KB, the loop\'s" is neither <n.n> KB · <n.nn> MB, the <example>\'s, nor <n.n> KB, what <flag> adds to the <example>\'s')" \
+    FEATURES.md 's/\| 123\.5 KB · 2\.34 MB, the loop.s \|$/| 123.5 KB, the loop\x27s |/'
+featureCase "a budget naming another example's measurement fails" \
+    "$(featureFail $'7: "Gain"\'s budget is the sfx\'s, where its example is loop')" \
+    FEATURES.md 's/\| 123\.5 KB · 2\.34 MB, the loop.s \|$/| 123.5 KB · 2.34 MB, the sfx\x27s |/'
+
 step "the roadmap"
 tools/check-roadmap.sh || failed=1
 

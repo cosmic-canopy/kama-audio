@@ -25,7 +25,7 @@ file @compileFor(!ARCH_WASM32);
 // - **It is native only:** the file is gated `!ARCH_WASM32`, and the web's device is the Wasm Audio Worklet's.
 
 import { AudioMemory, AudioDevice, PagePort, DeviceRender, DeviceRequest, DeviceFormat, DeviceError, DeviceState, DeviceTimestamp,
-         DeviceUnderruns, audio::rt::OutputClock, audio::rt::TripleBuffer, audio::rt::CapacityError,
+         DeviceUnderruns, DeviceEvent, audio::rt::OutputClock, audio::rt::TripleBuffer, audio::rt::CapacityError,
          audio::graph::MOST_CHANNELS, std::memory::Shared, std::time::monotonicNow };
 
 export { MiniaudioDevice, MiniaudioDeviceOptions };
@@ -257,6 +257,10 @@ type resource MiniaudioDevice implements AudioDevice {
 
     // None: its callback reaches the context's audio side in the program's own memory (decision 71).
     public fn Optional<PagePort> pagePort() { return Optional::None; }
+
+    public fn Optional<DeviceEvent> takeEvent() { return Optional::None; }
+
+    public fn int64 eventsDropped() { return 0; }
 
     // ---- the tests' seam ----
 

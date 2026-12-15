@@ -19,8 +19,8 @@
 import { audio::graph::ContextState, audio::graph::ContextKey, audio::graph::FarOptions, PagePort, audio::graph::Feed, audio::graph::renderFeed,
          audio::graph::Snapshot, audio::graph::stateFrom, audio::graph::MOST_CHANNELS, audio::graph::QUANTUM,
          audio::dsp::RateConverter, audio::dsp::RateError, AudioMemory, AudioError, BaseAudioContext, AudioDestinationNode, AudioDevice,
-         DeviceRequest, LatencyHint, DeviceFormat, DeviceError, DeviceState, DeviceTimestamp, DeviceUnderruns,
-         std::memory::Shared, std::memory::Owned };
+         DeviceRequest, LatencyHint, DeviceFormat, DeviceError, DeviceState, DeviceTimestamp, DeviceUnderruns, DeviceEvent,
+         audio::store::Slots, audio::rt::CapacityError, std::memory::Shared, std::memory::Owned };
 
 export { AudioContext, AudioContextOptions, AudioContextState, AudioTimestamp, AudioPlaybackStats };
 
@@ -39,6 +39,7 @@ type value AudioContextOptions {
     public isize eventCapacity = 4096;       // the automation events every parameter holds at once (decision 40)
     public isize bufferCapacity = 1024;      // the buffers its sources play and the curves its parameters hold (decisions 44 and 51)
     public LatencyHint latencyHint = LatencyHint::Interactive;   // Web Audio's, handed to the device (decision 67)
+    public isize deviceEventCapacity = 8;    // the device's events an update reads, and its device keeps between two (decision 101)
     // On the page route, the bytes of a buffer's samples the far side copies in a quantum, at least one sample's
     // (decision 73): a large buffer delays its own flush by its copy, never a quantum.
     public int64 copyBudget = 1048576;
@@ -144,6 +145,9 @@ type resource AudioContext implements BaseAudioContext {
     int64 latencySum = 0;        // most across them, in nanoseconds
     int64 latencyLeast = 0;
     int64 latencyMost = 0;
+    Slots<DeviceEvent, AudioMemory> deviceEvents;   // its device's events the last update read, oldest first (decision 101)
+    int64 eventsRead = 0;
+    int64 eventsDropped = 0;                        // those its device had no room to keep, as the last update read it
 
     friend audiotests::realtimeRowsHeldIn[rowsHeld];
     friend audiotests::realtimeAudioHeldIn[audioHeld];
@@ -153,7 +157,8 @@ type resource AudioContext implements BaseAudioContext {
 
     private ctor adopt(Shared<ContextState, AudioMemory> state, Owned<AudioDevice, AudioMemory> device,
                        Owned<Feed, AudioMemory> feed, Optional<Owned<RateConverter, AudioMemory>> converter,
-                       DeviceFormat format, int32 channels, int64 before, float64 added) {
+                       DeviceFormat format, int32 channels, int64 before, float64 added,
+                       Slots<DeviceEvent, AudioMemory> deviceEvents) {
         this.graph = give state;
         this.device = give device;
         this.feed = give feed;
@@ -170,6 +175,9 @@ type resource AudioContext implements BaseAudioContext {
         this.latencySum = 0;
         this.latencyLeast = 0;
         this.latencyMost = 0;
+        this.deviceEvents = give deviceEvents;
+        this.eventsRead = 0;
+        this.eventsDropped = 0;
     }
 
     // A context of `options.numberOfChannels` channels on `device`, its state drawn from `options.memory`, running from
@@ -182,7 +190,8 @@ type resource AudioContext implements BaseAudioContext {
         if (!rateOk || options.numberOfChannels < 1 || options.numberOfChannels > MOST_CHANNELS || options.nodeCapacity < 1
             || options.ringCapacity < 1 || options.backlogCapacity < 1 || options.connectionCapacity < 1
             || options.channelCapacity < 1 || options.channelCapacity > MOST_CHANNELS || options.eventCapacity < 1
-            || options.bufferCapacity < 1 || options.copyBudget < 4 || !hintSupported(hint: options.latencyHint)) {
+            || options.bufferCapacity < 1 || options.copyBudget < 4 || !hintSupported(hint: options.latencyHint)
+            || options.deviceEventCapacity < 1) {
             return Result::Err(error: AudioError::NotSupported);
         }
         Optional<Owned<Feed, AudioMemory>> fed = try new(allocator: options.memory) Feed.make();
@@ -190,10 +199,17 @@ type resource AudioContext implements BaseAudioContext {
             case Some(value: f): give f;
             case None: { return Result::Err(error: AudioError::OutOfMemory); }
         };
+        Result<Slots<DeviceEvent, AudioMemory>, CapacityError> eventsTaken =
+            Slots::<DeviceEvent, AudioMemory>.take(allocator: options.memory, capacity: options.deviceEventCapacity);
+        Slots<DeviceEvent, AudioMemory> deviceEvents = match (give eventsTaken) {
+            case Ok(value: s): give s;
+            case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
+        };
         DeviceRequest request = DeviceRequest.make(channels: options.numberOfChannels);
         request.sampleRate = cast<int64>(asked);
         request.period = QUANTUM;
         request.latencyHint = options.latencyHint;
+        request.eventCapacity = options.deviceEventCapacity;
         Result<DeviceFormat, DeviceError> opened = device.open(request: request, render: renderFeed,
                                                                user: cast<UnsafePtr>(feed.where()));
         DeviceFormat format = match (opened) {
@@ -270,7 +286,8 @@ type resource AudioContext implements BaseAudioContext {
         };
         return Result::Ok(value: AudioContext.adopt(state: give state, device: give device, feed: give feed,
                                                      converter: give converter, format: format,
-                                                     channels: options.numberOfChannels, before: before, added: added));
+                                                     channels: options.numberOfChannels, before: before, added: added,
+                                                     deviceEvents: give deviceEvents));
     }
 
     public const fn float32 sampleRate() { return this.graph.sampleRate(); }
@@ -286,6 +303,21 @@ type resource AudioContext implements BaseAudioContext {
         // the output timestamp never runs ahead of currentTime, however long the program's thread pauses between them.
         // Where the two come from different moments, as on the page route, getOutputTimestamp() holds it (decision 77).
         this.current = contextStateOf(s: this.device.state());
+        // Its events since the last update, oldest first, up to the capacity: any past it wait for the next.
+        int64 read = 0;
+        bool more = true;
+        while (more && read < this.deviceEvents.count()) {
+            Optional<DeviceEvent> next = this.device.takeEvent();
+            match (next) {
+                case Some(value: e): {
+                    this.deviceEvents[read] = e;
+                    read = read + 1;
+                }
+                case None: { more = false; }
+            };
+        }
+        this.eventsRead = read;
+        this.eventsDropped = this.device.eventsDropped();
         this.heard = this.device.timestamp();
         this.missed = this.device.underruns();
         if (this.heard.known) {
@@ -378,6 +410,18 @@ type resource AudioContext implements BaseAudioContext {
         this.latencies = 0;
         this.latencySum = 0;
     }
+
+    // What happened to its device that the program did not ask for, as the last update read it (decision 101): how many
+    // events, each by its place, oldest first, and how many the device had no room to keep, since the make.
+    public const fn isize deviceEventCount() { return cast<isize>(this.eventsRead); }
+
+    public const fn Optional<DeviceEvent> deviceEvent(isize index) {
+        int64 at = cast<int64>(index);
+        if (at < 0 || at >= this.eventsRead) { return Optional::None; }
+        return Optional::Some(value: this.deviceEvents[at]);
+    }
+
+    public const fn int64 deviceEventsDropped() { return this.eventsDropped; }
 
     // Web Audio's `currentTime`: the frames the snapshot the last update took says were rendered, over the sample rate.
     public const fn float64 currentTime() { return this.graph.currentTime(); }

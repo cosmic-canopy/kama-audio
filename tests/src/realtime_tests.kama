@@ -24,7 +24,8 @@ import { Tally, named, takes, refuses, countedIn, bufferOf, readyOf, stereoRampO
          std::collections::DynamicArray, std::memory::Owned, std::concurrent::Atomic, std::concurrent::MemoryOrder,
          audio::AudioMemory, audio::AudioError, audio::AudioContext, audio::AudioContextOptions, audio::AudioDevice,
          audio::boxDevice, audio::AudioContextState, audio::DeviceFormat, audio::DeviceState, audio::ManualDevice, audio::ManualDeviceOptions,
-         audio::DeviceError, audio::DeviceTimestamp, audio::DeviceUnderruns, audio::AudioTimestamp,
+         audio::DeviceError, audio::DeviceTimestamp, audio::DeviceUnderruns, audio::DeviceEvent, audio::DeviceEventKind,
+         audio::AudioTimestamp,
          audio::AudioPlaybackStats, audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioBuffer,
          audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, audio::ConstantSourceNode,
          audio::ConstantSourceOptions, audio::AudioDestinationNode, audio::BaseAudioContext, audio::GainNode,
@@ -536,7 +537,7 @@ unsafe fn string refusals() {
 unsafe fn string noRoom(bool converting) {
     InlineArray<int64>#(4) cells = [0; (4)];
     UnsafePtr<int64> c = addr(of: cells[0]);
-    int64 parts = converting ? 37 : 33;
+    int64 parts = converting ? 38 : 34;
     InlineArray<bool>#(40) refusedAfter = [false; (40)];
     int64 budget = 0;
     while (budget <= 400000) {
@@ -628,6 +629,8 @@ type value Script {
     public int32 runOnAtTimestamp = 0;    // quanta its thread renders while timestamp() is read, then a frame heard a
                                           // quantum behind the frames asked: its thread running on while the program's
                                           // thread pauses between two reads of an update
+    public bool floodsEvents = false;     // an event at every take, never running out: its thread telling of them
+                                          // while an update reads them
 
     public ctor make() { }
 }
@@ -646,6 +649,7 @@ type resource ScriptedDevice implements AudioDevice {
     Script script;
     UnsafePtr<int64> report;
     int32 starts = 0;
+    int64 told = 0;
 
     public unsafe ctor make(ManualDevice inner, Script script, UnsafePtr<int64> report) {
         this.inner = give inner;
@@ -720,6 +724,14 @@ type resource ScriptedDevice implements AudioDevice {
     public fn DeviceUnderruns underruns() { return this.inner.underruns(); }
 
     public fn Optional<PagePort> pagePort() { return Optional::None; }
+
+    public fn Optional<DeviceEvent> takeEvent() {
+        if (!this.script.floodsEvents) { return this.inner.takeEvent(); }
+        this.told = this.told + 1;
+        return Optional::Some(value: DeviceEvent.make(kind: DeviceEventKind::Rerouted, nanos: this.told));
+    }
+
+    public fn int64 eventsDropped() { return this.inner.eventsDropped(); }
 }
 
 // A context made with `options` on a scripted device over a copy of `device`, boxed in the global heap.
@@ -1546,6 +1558,140 @@ unsafe fn string refusesAHintNotFinite() {
     return "";
 }
 
+// ---- a device's events (decision 101) ---------------------------------------------------------------------------------
+
+fn string kindNamed(DeviceEventKind k) {
+    return match (k) {
+        case Failed: "Failed";
+        case Lost: "Lost";
+        case Rerouted: "Rerouted";
+    };
+}
+
+// The context's events as the last update read them, named with their times: "Lost@2000, Failed@3000".
+fn string eventsIn(ref AudioContext context) {
+    string out = "";
+    isize n = context.deviceEventCount();
+    isize i = 0;
+    while (i < n) {
+        Optional<DeviceEvent> got = context.deviceEvent(index: i);
+        string one = match (got) {
+            case Some(value: e): { string k = kindNamed(k: e.kind); int64 at = e.nanos; := "${k}@${at}"; }
+            case None: "none";
+        };
+        out = i == 0 ? copy one : out + ", " + one;
+        i = i + 1;
+    }
+    return out;
+}
+
+fn string eventsAre(ref AudioContext context, const ref string want, const ref string moment) {
+    string got = eventsIn(context: context);
+    return got == want ? "" : "${moment}, the context's device events were [${got}], not [${want}]";
+}
+
+// What a device tells of between two updates is read at the next, oldest first, and answered until the update after,
+// which answers those told since; none before the first update, nor past the last, nor before the device is opened.
+unsafe fn string eventsReadInOrder() {
+    Optional<ManualDevice> md = manualOf(rate: 48000, keeps: false, interleaved: true);
+    ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    if (device.happens(kind: DeviceEventKind::Lost, at: 500)) { return "a device not yet opened kept an event"; }
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: optionsAt(rate: 0, memory: AudioMemory.global()));
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    string why = eventsAre(context: context, want: "", moment: "made");
+    if (!why.isEmpty()) { return why; }
+    if (!device.happens(kind: DeviceEventKind::Rerouted, at: 1000)) { return "the device kept no first event"; }
+    if (!device.happens(kind: DeviceEventKind::Lost, at: 2000)) { return "the device kept no second event"; }
+    if (!device.happens(kind: DeviceEventKind::Failed, at: 3000)) { return "the device kept no third event"; }
+    why = eventsAre(context: context, want: "", moment: "told of three, before an update");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    why = eventsAre(context: context, want: "Rerouted@1000, Lost@2000, Failed@3000", moment: "after the update");
+    if (!why.isEmpty()) { return why; }
+    Optional<DeviceEvent> past = context.deviceEvent(index: 3);
+    Optional<DeviceEvent> before = context.deviceEvent(index: -1);
+    if (past.isSome() || before.isSome()) { return "an event was answered at a place outside the three read"; }
+    context.update();
+    why = eventsAre(context: context, want: "", moment: "at the update after, told of none since");
+    if (!why.isEmpty()) { return why; }
+    if (!device.happens(kind: DeviceEventKind::Lost, at: 4000)) { return "the device kept no fourth event"; }
+    context.update();
+    why = eventsAre(context: context, want: "Lost@4000", moment: "told of one more");
+    if (!why.isEmpty()) { return why; }
+    int64 dropped = context.deviceEventsDropped();
+    return dropped == 0 ? "" : "the context counted ${dropped} events dropped where the device had room for each";
+}
+
+// The device is asked to keep the context's `deviceEventCapacity` between two updates. One past it is not kept, and is
+// counted as dropped from then on; once an update has read those kept, there is room again.
+unsafe fn string eventsPastTheCapacity() {
+    Optional<ManualDevice> md = manualOf(rate: 48000, keeps: false, interleaved: true);
+    ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    AudioContextOptions o = optionsAt(rate: 0, memory: AudioMemory.global());
+    o.deviceEventCapacity = 2;
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: o);
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    DeviceRequest asked = device.openedWith();
+    isize capacity = asked.eventCapacity;
+    if (capacity != 2) { return "the device was asked to keep ${capacity} events, not the context's 2"; }
+    if (!device.happens(kind: DeviceEventKind::Rerouted, at: 10)) { return "the device kept no first event"; }
+    if (!device.happens(kind: DeviceEventKind::Rerouted, at: 20)) { return "the device kept no second event"; }
+    if (device.happens(kind: DeviceEventKind::Lost, at: 30)) { return "the device kept a third event past its capacity of 2"; }
+    context.update();
+    string why = eventsAre(context: context, want: "Rerouted@10, Rerouted@20", moment: "past the capacity");
+    if (!why.isEmpty()) { return why; }
+    int64 dropped = context.deviceEventsDropped();
+    if (dropped != 1) { return "the context counted ${dropped} events dropped, not the 1 past the capacity"; }
+    if (!device.happens(kind: DeviceEventKind::Failed, at: 40)) { return "once read, the device had no room for an event"; }
+    context.update();
+    why = eventsAre(context: context, want: "Failed@40", moment: "once read, told of one more");
+    if (!why.isEmpty()) { return why; }
+    dropped = context.deviceEventsDropped();
+    return dropped == 1 ? "" : "the context counted ${dropped} events dropped after one more kept, not the 1 before";
+}
+
+// An update reads no more than the context's capacity, however many the device has: one telling of them as fast as
+// they are read leaves the rest for the next update, and the update ends.
+unsafe fn string eventsReadToTheCapacity() {
+    Optional<ManualDevice> md = manualOf(rate: 48000, keeps: false, interleaved: true);
+    ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    Script flood = Script.make();
+    flood.floodsEvents = true;
+    InlineArray<int64>#(1) report = [0; (1)];
+    AudioContextOptions o = optionsAt(rate: 0, memory: AudioMemory.global());
+    o.deviceEventCapacity = 3;
+    Result<AudioContext, AudioError> made = scriptedContext(device: device, script: flood, report: addr(of: report[0]), options: o);
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    context.update();
+    string why = eventsAre(context: context, want: "Rerouted@1, Rerouted@2, Rerouted@3", moment: "the first update");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    return eventsAre(context: context, want: "Rerouted@4, Rerouted@5, Rerouted@6", moment: "the next");
+}
+
+// A deviceEventCapacity below 1 is NotSupported, the device never opened.
+unsafe fn string eventCapacityRefused() {
+    Optional<ManualDevice> md = manualOf(rate: 48000, keeps: false, interleaved: true);
+    ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    AudioContextOptions o = optionsAt(rate: 0, memory: AudioMemory.global());
+    o.deviceEventCapacity = 0;
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: o);
+    string n = match (made) { case Ok(value: c): "taken"; case Err(error: e): named(e: e); };
+    if (n != "NotSupported") { return "a deviceEventCapacity of 0 was ${n}, not NotSupported"; }
+    DeviceState s = device.state();
+    string sn = stateNamed(s: s);
+    return s == DeviceState::Unopened ? "" : "a refused deviceEventCapacity left the device ${sn}";
+}
+
 unsafe fn void realtimeTests(ref Tally t) {
     t.verdict(name: "realtime: a make opens the device at the context's channels, a quantum and the device's rate, and starts it",
               why: opensAndStarts());
@@ -1617,4 +1763,12 @@ unsafe fn void realtimeTests(ref Tally t) {
               why: handsTheLatencyHint());
     t.verdict(name: "realtime: a latencyHint of seconds not finite is NotSupported, the device never opened",
               why: refusesAHintNotFinite());
+    t.verdict(name: "device-error: what the device tells of between two updates is read at the next, in order, with its kind and time, until the update after",
+              why: eventsReadInOrder());
+    t.verdict(name: "device-error: the device keeps the context's deviceEventCapacity between two updates, and counts one past it as dropped",
+              why: eventsPastTheCapacity());
+    t.verdict(name: "device-error: an update reads no more than the capacity, leaving the rest for the next",
+              why: eventsReadToTheCapacity());
+    t.verdict(name: "device-error: a deviceEventCapacity below 1 is NotSupported, the device never opened",
+              why: eventCapacityRefused());
 }

@@ -23,11 +23,11 @@
 //   did not write is seen.
 
 import { AudioMemory, AudioError, PagePort, PageSegment, audio::graph::FarHost, audio::graph::FarPort,
-         audio::graph::Delivery, std::collections::Deque, std::memory::AllocError, audio::store::Slots, audio::rt::CapacityError, audio::graph::MOST_CHANNELS, std::memory::Shared,
+         audio::graph::Delivery, std::collections::Deque, std::memory::AllocError, audio::store::Slots, audio::rt::CapacityError, audio::rt::Ring, audio::graph::MOST_CHANNELS, std::memory::Shared,
          std::memory::Owned, std::concurrent::Atomic, std::concurrent::MemoryOrder };
 
 export { AudioDevice, DeviceRender, DeviceRequest, LatencyHint, DeviceFormat, DeviceError, DeviceState, DeviceTimestamp,
-         DeviceUnderruns, ManualDevice, ManualDeviceOptions, boxDevice };
+         DeviceUnderruns, DeviceEvent, DeviceEventKind, ManualDevice, ManualDeviceOptions, boxDevice };
 
 comptime int64 LOWEST_RATE = 3000;     // Web Audio's range for a sample rate, in whole Hz
 comptime int64 HIGHEST_RATE = 768000;
@@ -62,6 +62,7 @@ type value DeviceRequest {
     public int32 channels = 2;
     public int64 period = 128;     // the frames a callback is asked for: the engine's block by default (decision 15)
     public LatencyHint latencyHint = LatencyHint::Interactive;   // Web Audio's, handed on where the platform takes it
+    public isize eventCapacity = 8;   // the events it keeps for the program between two reads (decision 101)
 
     public ctor make(int32 channels) { this.channels = channels; }
 }
@@ -106,6 +107,21 @@ type value DeviceUnderruns {
     public ctor make() { }
 }
 
+// What happened to a device that the program did not ask for (decision 101): it failed, and stopped; it was lost, its
+// output gone; or it moved to a new default output, and plays on there.
+type enum DeviceEventKind { Failed, Lost, Rerouted; }
+
+// One such event, and when, in nanoseconds on kama's monotonic clock (`std::time`'s `monotonicNow`).
+type value DeviceEvent {
+    public DeviceEventKind kind = DeviceEventKind::Failed;
+    public int64 nanos = 0;
+
+    public ctor make(DeviceEventKind kind, int64 nanos) {
+        this.kind = kind;
+        this.nanos = nanos;
+    }
+}
+
 type contract AudioDevice for resource {
     // Opens the device for `request`, its callback `render` handed `user` on every call, and answers what it gave.
     // `NotSupported` for a request it cannot play, and `InvalidState` once it has been opened or closed.
@@ -135,6 +151,14 @@ type contract AudioDevice for resource {
     // the far side's, reached by messages over it, and the device's callback never runs the context's; with none, the
     // callback reaches the audio side in the program's own memory. Asked once, after the open.
     fn Optional<PagePort> pagePort();
+
+    // The oldest of its events not yet taken, or none (decision 101): what happened to it that the program did not ask
+    // for, kept in order from the open, up to the request's `eventCapacity`, each taken once. What a context reads at
+    // each `update()`.
+    fn Optional<DeviceEvent> takeEvent();
+
+    // The events it had no room to keep, since the open.
+    fn int64 eventsDropped();
 }
 
 // `device` boxed in a block drawn from `memory`, behind a box over the contract, as `AudioContext.make` takes its
@@ -283,6 +307,8 @@ type resource ManualState {
     int64 readNotBack = 0;   // posts the page read in the read under way, their buffers handed back at its end
     int64 posts = 0;         // posts the far side made
     int64 unbuffered = 0;    // of them, those made with no buffer in hand
+    Optional<Ring<DeviceEvent, AudioMemory>> told;   // the events it was told of, kept from the open (decision 101)
+    int64 notKept = 0;                               // and those it had no room to keep
 
     public unsafe ctor make(Slots<float32, AudioMemory> frames, ManualDeviceOptions options) {
         this.frames = give frames;
@@ -312,6 +338,8 @@ type resource ManualState {
         this.toPage = Deque::<FarMessage, AudioMemory>.withAllocator(allocator: options.memory);
         this.inHand = options.farBuffers;
         this.messages = 0;
+        this.told = Optional::None;
+        this.notKept = 0;
     }
 
     // ---- the page route's fake port: a message with no room loses the device, which then reads closed ----
@@ -487,6 +515,15 @@ type resource ManualState {
             || (request.sampleRate != 0 && (request.sampleRate < LOWEST_RATE || request.sampleRate > HIGHEST_RATE))) {
             return Result::Err(error: DeviceError::NotSupported);
         }
+        // Its events kept in a ring of the capacity asked, drawn from its memory: none is NotSupported, no room OutOfMemory.
+        Result<Ring<DeviceEvent, AudioMemory>, CapacityError> ring =
+            Ring::<DeviceEvent, AudioMemory>.withCapacityAndAllocator(allocator: this.memory, capacity: request.eventCapacity);
+        match (give ring) {
+            case Ok(value: r): { this.told = Optional::Some(value: give r); }
+            case Err(error: e): {
+                return Result::Err(error: e == CapacityError::OutOfMemory ? DeviceError::OutOfMemory : DeviceError::NotSupported);
+            }
+        };
         int64 rate = request.sampleRate == 0 || this.keeps ? this.own : request.sampleRate;
         int64 period = request.period > this.most ? this.most : request.period;
         this.callback = render;
@@ -611,6 +648,24 @@ type resource ManualState {
 
     public const fn int64 farUnbuffered() { return this.unbuffered; }
 
+    public fn bool happens(DeviceEventKind kind, int64 at) {
+        bool kept = match (this.told) {
+            case Some(value: r): r.push(item: DeviceEvent.make(kind: kind, nanos: at));
+            case None: { := false; }
+        };
+        if (!kept && this.told.isSome()) { this.notKept = this.notKept + 1; }
+        return kept;
+    }
+
+    public fn Optional<DeviceEvent> takeEvent() {
+        return match (this.told) {
+            case Some(value: r): r.pop();
+            case None: Optional::None;
+        };
+    }
+
+    public const fn int64 eventsDropped() { return this.notKept; }
+
     public fn DeviceUnderruns underruns() {
         DeviceUnderruns u = DeviceUnderruns.make();
         if (!this.counts) { return u; }
@@ -709,6 +764,16 @@ type resource ManualDevice implements AudioDevice, Copyable<This>(bare: give) {
     // Tells it that it ran dry for `frames` frames, as a real device learns it: true when taken, false for no frame or on a
     // device made not to count what it misses. Told on the thread that reads it.
     public fn bool misses(int64 frames) { return this.inner.misses(frames: frames); }
+
+    // Tells it that `kind` happened at `at` nanoseconds on kama's monotonic clock, as a real device learns it (decision
+    // 101): kept for `takeEvent()` in order, true when kept, false before its open or with no room, which counts it as
+    // dropped. It changes nothing else: a case moves its state as the event would, by `stop()` or `close()`. Told on the
+    // thread that reads it.
+    public fn bool happens(DeviceEventKind kind, int64 at) { return this.inner.happens(kind: kind, at: at); }
+
+    public fn Optional<DeviceEvent> takeEvent() { return this.inner.takeEvent(); }
+
+    public fn int64 eventsDropped() { return this.inner.eventsDropped(); }
 
     // Its port on the page route, or none (`ManualDeviceOptions.byMessage`).
     public unsafe fn Optional<PagePort> pagePort() { return this.inner.pagePort(); }

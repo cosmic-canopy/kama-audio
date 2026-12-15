@@ -12,7 +12,7 @@ file @compileFor(!LOOP_PLAYER, !ARCH_WASM32);
 import {
     std::collections::FixedArray, std::concurrent::Atomic, std::concurrent::MemoryOrder,
     audio::AudioDevice, audio::DeviceRender, audio::DeviceRequest, audio::DeviceFormat, audio::DeviceError,
-    audio::DeviceState, audio::DeviceTimestamp, audio::DeviceUnderruns, audio::PagePort, audio::MiniaudioDevice,
+    audio::DeviceState, audio::DeviceTimestamp, audio::DeviceUnderruns, audio::DeviceEvent, audio::PagePort, audio::MiniaudioDevice,
 };
 
 export { Tape, RecordingDevice };
@@ -104,4 +104,8 @@ type resource RecordingDevice implements AudioDevice {
     public fn DeviceUnderruns underruns() { return this.inner.underruns(); }
 
     public fn Optional<PagePort> pagePort() { return Optional::None; }
+
+    public fn Optional<DeviceEvent> takeEvent() { return this.inner.takeEvent(); }
+
+    public fn int64 eventsDropped() { return this.inner.eventsDropped(); }
 }

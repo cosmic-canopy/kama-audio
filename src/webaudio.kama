@@ -37,7 +37,7 @@ file @compileFor(ARCH_WASM32);
 //     open, whose latest copy the program's thread takes without waiting. Every call that acts on the page (the open,
 //     `start`, `stop`, `close`) goes there through emscripten's synchronous proxy.
 
-import { AudioMemory, AudioDevice, PagePort, PageSegment, DeviceRender, DeviceRequest, LatencyHint, DeviceFormat, DeviceError, DeviceState,
+import { AudioMemory, AudioDevice, PagePort, PageSegment, DeviceRender, DeviceRequest, LatencyHint, DeviceFormat, DeviceError, DeviceState, DeviceEvent,
          DeviceTimestamp, DeviceUnderruns, audio::graph::MOST_CHANNELS, audio::rt::TripleBuffer, audio::rt::CapacityError,
          std::memory::Owned };
 
@@ -332,6 +332,10 @@ type resource WebAudioDevice implements AudioDevice {
         if (!this.paged || this.context == 0) { return Optional::None; }
         return Optional::Some(value: PagePort.make(user: this.block, post: webPagePost, receive: webPageReceive));
     }
+
+    public fn Optional<DeviceEvent> takeEvent() { return Optional::None; }
+
+    public fn int64 eventsDropped() { return 0; }
 
     public unsafe fn DeviceUnderruns underruns() {
         DeviceUnderruns u = DeviceUnderruns.make();

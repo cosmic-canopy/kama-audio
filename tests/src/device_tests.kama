@@ -329,6 +329,37 @@ unsafe fn string refusesARequest() {
     return "";
 }
 
+// An open asking to keep no event is NotSupported, and one whose memory has no room for the ring its events are kept in
+// is OutOfMemory (decision 101): each leaves the device unopened and nothing more drawn, so an open with room is then
+// taken, the ring its one more block.
+unsafe fn string refusesItsEvents() {
+    InlineArray<int64>#(4) mem = [0; (4)];
+    UnsafePtr<int64> c = addr(of: mem[0]);
+    mem[3] = -1;
+    InlineArray<int64>#(8) cells = [0; (8)];
+    Optional<ManualDevice> made = countedDevice(cells: c);
+    ManualDevice d = match (give made) { case Some(value: x): give x; case None: { return "the device was refused"; } };
+    int64 blocks = mem[0];
+    int64 bytes = mem[1];
+    DeviceRequest none = DeviceRequest.make(channels: 2);
+    none.eventCapacity = 0;
+    string n = openedAs(r: d.open(request: none, render: record, user: cast<UnsafePtr>(addr(of: cells[0]))));
+    if (n != "NotSupported") { return "an open asking to keep no event answered '${n}' where NotSupported was due"; }
+    string s = stateNamed(s: d.state());
+    if (s != "Unopened") { return "an open asking to keep no event left the device ${s}"; }
+    mem[3] = bytes;
+    n = openedAs(r: d.open(request: DeviceRequest.make(channels: 2), render: record, user: cast<UnsafePtr>(addr(of: cells[0]))));
+    if (n != "OutOfMemory") { return "an open with no room for its events answered '${n}' where OutOfMemory was due"; }
+    s = stateNamed(s: d.state());
+    if (s != "Unopened") { return "an open with no room for its events left the device ${s}"; }
+    if (mem[0] != blocks || mem[1] != bytes) { return "the refused opens left ${mem[0]} blocks of ${mem[1]} bytes out, where ${blocks} of ${bytes} were"; }
+    mem[3] = -1;
+    n = openedAs(r: d.open(request: DeviceRequest.make(channels: 2), render: record, user: cast<UnsafePtr>(addr(of: cells[0]))));
+    if (n != "") { return "after the refusals, an open with room answered '${n}'"; }
+    int64 now = mem[0];
+    return now == blocks + 1 ? "" : "the open drew ${now} blocks in all where the device's ${blocks} and its events' ring were due";
+}
+
 // ---- the order of its calls ---------------------------------------------------------------------------------------
 
 // Start and stop only while open, a second open refused, start and stop each taken twice, and after close every call
@@ -568,9 +599,11 @@ unsafe fn string copiesAreOneDevice() {
             if (s != "Running") { return "a copy of a device started through another was ${s}"; }
             string bad = recorded(d: d, channels: 2, frames: 64);
             if (bad != "") { return "read through the first handle, ${bad}"; }
-            if (mem[2] != 2) { return "copies drew ${mem[2]} blocks in all where the device's 2 were due"; }
+            if (mem[2] != 3) {
+                return "copies drew ${mem[2]} blocks in all where the device's 3 were due: its frames, the block sharing them, and the ring its events are kept in, drawn at the open";
+            }
         }
-        if (mem[0] != 2) { return "the copies' drops gave back blocks the first handle still held: ${mem[0]} left"; }
+        if (mem[0] != 3) { return "the copies' drops gave back blocks the first handle still held: ${mem[0]} left"; }
         if (!d.render(frames: 32)) { return "once the copies were dropped, a render did not run"; }
         if (cells[0] != 2) { return "the callback ran ${cells[0]} times where 2 were due"; }
     }
@@ -791,6 +824,8 @@ fn void deviceTests(ref Tally t) {
     t.verdict(name: "device: open answers the rate asked, or its own when it keeps it, and a period it can give",
               why: answersWhatItGave());
     t.verdict(name: "device: a request it cannot play is NotSupported, and leaves it unopened", why: refusesARequest());
+    t.verdict(name: "device-error: an open asking to keep no event is NotSupported, one with no room for its events OutOfMemory, each leaving it unopened",
+              why: refusesItsEvents());
     t.verdict(name: "device: its calls answer in order", why: callsInOrder());
     t.verdict(name: "device: the callback runs once a render, only while started", why: runsOnlyWhileStarted());
     t.verdict(name: "device: the callback has its user pointer, the channels asked and the frames", why: hasItsUserAndFrames());

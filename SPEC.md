@@ -1437,7 +1437,8 @@ hand. Built before the context, which is its first user, so the context's own lo
 - **`close()`** stops it for good: every call after it is `InvalidState`, and a second close changes nothing.
 - **`DeviceRequest.make(channels:)`** is what a program asks for: `channels`, `sampleRate` in whole hertz, 0 by default
   for the device's own (miniaudio's convention), `period`, the frames a callback is asked for, 128 by default, the
-  engine's block (decision 15), and `latencyHint` (decision 67). A request only: **`DeviceFormat`** is what the device gave, its `sampleRate`, `channels`
+  engine's block (decision 15), `latencyHint` (decision 67), and `eventCapacity`, the events it keeps for the program
+  between two reads, 8 by default (decision 101). A request only: **`DeviceFormat`** is what the device gave, its `sampleRate`, `channels`
   and `period`. A device may keep its own rate whatever is asked, as one in shared mode does, and the context converts
   (decision 54).
 - **`LatencyHint`** is Web Audio's `latencyHint` (decision 67): `Interactive`, `Balanced` or `Playback`, its
@@ -1468,6 +1469,16 @@ hand. Built before the context, which is its first user, so the context's own lo
   reading side moves (an atomic's load, a triple buffer's take).
 - **`pagePort()`** answers the port it carries on a page that cannot be isolated, or none (decision 71): with one, the
   context's audio side is the far side's, reached by messages over it (§ The page route by message).
+- **`takeEvent()`** answers the oldest of its events not yet taken, or none (decision 101): what happened to it that the
+  program did not ask for, kept in order from the open up to the request's `eventCapacity`, each taken once. A
+  **`DeviceEvent`** is its `kind` and `nanos`, when, on kama's monotonic clock. **`DeviceEventKind`** is:
+  - `Failed`: it failed, and stopped, as a page's `AudioContext` fires `error` and is left suspended, or it would not
+    start again;
+  - `Lost`: its output went, a stop the program did not ask for;
+  - `Rerouted`: it moved to a new default output, and plays on there.
+
+  **`eventsDropped()`** counts those it had no room to keep, since the open; one past the capacity is dropped, and
+  never waits. An interruption is not an event: it shows in `state()`.
 - **`DeviceError`** is `NotSupported`, `InvalidState` or `OutOfMemory`; **`DeviceState`** is `Unopened`, `Stopped`,
   `Running` or `Closed`.
 
@@ -1491,13 +1502,19 @@ hand. Built before the context, which is its first user, so the context's own lo
   reads what the last callback left, `None` outside the channels and frames it was handed. `callbacks()` counts the
   callbacks run, `openedWith()` is the request it was opened with (before the open, one of its own channels with every
   default), and `state()` is its `DeviceState`.
+- **Its open draws a ring of the request's `eventCapacity` events** from its memory (decision 101): a capacity below one
+  is `NotSupported`, and no room for the ring `OutOfMemory`, each leaving it unopened and nothing more drawn.
 - **It is told what a real device learns** (decision 59):
   - **`hears(frame:, at:, latency:)`** sets what `timestamp()` answers until it is told again: that frame of its
     callbacks' stream is heard at `at` nanoseconds, with that latency;
   - **`misses(frames:)`** adds a miss of that many frames, an event, answering whether it was taken. It is refused for
     no frame, and on a device made not to count, whose `underruns()` is then unknown.
 
-  Both are told on the thread that reads them. It counts every frame its callbacks were asked for through an atomic
+  **`happens(kind:, at:)`** keeps an event of that kind at `at` nanoseconds for `takeEvent()`, answering whether it was
+  kept: false before the open, and with no room, which counts it dropped (decision 101). It changes nothing else, so a
+  case moves its state as the event would, by `stop()` or `close()`.
+
+  All are told on the thread that reads them. It counts every frame its callbacks were asked for through an atomic
   that the rendering thread adds to, so `underruns()`' `total` can be read from any thread.
 - **On the page route** (`byMessage`), it carries a port and a far side, run by `renderFar(frames:)` (§ The page route by
   message), and `render` answers false.
@@ -1525,7 +1542,8 @@ hand. Built before the context, which is its first user, so the context's own lo
   - a render runs at 1, 127, 128, 129, 441, 4,096 and 255 frames, each as asked, and refuses 4,097, 0 and -1;
   - a callback that writes a channel on odd calls only leaves it NaN on the even ones, in either layout;
   - opened through one copy, started through another and rendered through a third, each sees one device; it draws two
-    blocks, at least its frames' 4,096 bytes, the copies' drops give none back, and the last drop gives back both;
+    blocks at the make, at least its frames' 4,096 bytes, and a third at the open, the ring its events are kept in; the
+    copies' drops give none back, and the last drop gives back all three;
   - `boxDevice` boxes it in one block of the program's memory, the same device behind the box as a copy kept outside it,
     and the box's drop gives back that block and the device's two; with no room it answers `None` and drops the device,
     nothing left out of either memory;
@@ -1535,6 +1553,10 @@ hand. Built before the context, which is its first user, so the context's own lo
   - it counts the frames its callbacks were asked for (128, 100 and 1 make 229) and each miss it is told of, an event
     and its frames in all it played. A miss of 0 or -3 frames is refused, and a render it does not run counts nothing;
   - one made not to count answers unknown, and takes no miss.
+
+  And a `device-error` case (decision 101): an open asking to keep no event is `NotSupported`, and one whose memory has
+  no room for its events' ring `OutOfMemory`, each leaving it unopened and nothing more drawn, so an open with room is
+  then taken, the ring its one more block.
 
 ### `audio::MiniaudioDevice`
 
@@ -2004,7 +2026,8 @@ front of it, the converter when the rates differ, and the snapshot the program r
   defaults, `nodeCapacity`, `ringCapacity`, `backlogCapacity`, `connectionCapacity`, `channelCapacity`, `eventCapacity`
   and `bufferCapacity`; `latencyHint`, Web Audio's, `Interactive` by default, handed to the device in its request
   (decision 67); `copyBudget`, on the page route the bytes of a buffer's samples the far side copies a quantum, 1 MiB
-  by default (decision 73); and `memory`, the global heap by default.
+  by default (decision 73); `deviceEventCapacity`, the device's events an update reads and its device keeps between two,
+  8 by default, handed to the device in its request (decision 101); and `memory`, the global heap by default.
 - **Its device is any `AudioDevice`, boxed in the program's memory** (decision 56): `device` is an
   `Owned<AudioDevice, AudioMemory>`, which **`boxDevice(memory:, device:)`** makes from any implementation, boxing it in
   a block of `memory` (`try new(allocator:) give`) and answering `None`, the device dropped, with no room. A ctor cannot
@@ -2016,8 +2039,9 @@ front of it, the converter when the rates differ, and the snapshot the program r
   then. The state is drawn at the rate asked, or the device's, and, when the device gave another, a converter
   (`RateConverter`, its rates whole, pulled at most the device's period at a time) boxed in a block of the memory; the
   feed is filled in, and the device started.
-- **What a make takes:** the feed's block, the state's thirty-two parts (the offline context's, less the offline
-  render's), and with a converter its three parts and its block: thirty-three or thirty-seven allocations.
+- **What a make takes:** the feed's block, the block the device's events are read into, the state's thirty-two parts
+  (the offline context's, less the offline render's), and with a converter its three parts and its block: thirty-four or
+  thirty-eight allocations.
 - **What a make answers instead:** `NotSupported` for channels outside 1 to 32, a node's channels outside 1 to 32, a
   capacity below one, a rate outside 3,000 to 768,000 Hz or not whole, a `latencyHint` in seconds that is not finite (Web
   Audio's IDL `TypeError`, folded in as for a rate; a negative one is handed on, the user agent's to clamp), a request
@@ -2025,7 +2049,7 @@ front of it, the converter when the rates differ, and the snapshot the program r
   theirs. A refusal before the open leaves the device unopened; after it, the device is closed. Either way it is dropped.
 - **`update()`,** the program's once a frame (decisions 9, 10, 57 and 59) does these in order:
   1. the flush;
-  2. the device's state, timestamp and underruns read, its latency counted when it knows it;
+  2. the device's state, its events, its timestamp and its underruns read, its latency counted when it knows it;
   3. the way back read;
   4. the freshest snapshot taken;
   5. each parameter's timeline dropping what the snapshot's playhead has passed.
@@ -2036,6 +2060,11 @@ front of it, the converter when the rates differ, and the snapshot the program r
   **`state()`** is what the device last reported at an update, through the contract's `state()`: so a stop, a start or a
   close nobody asked of the context, an interruption or a lost device, shows as one the program asked for does. It is
   `Running` from the make.
+- **Its device's events** (decision 101): **`deviceEventCount()`** is how many an update read, oldest first, and
+  **`deviceEvent(index:)`** each by its place, `None` outside them; they are answered until the next update, which reads
+  those since. An update reads no more than `deviceEventCapacity`, and any past it wait for the next.
+  **`deviceEventsDropped()`** is the device's count of those it had no room to keep, as the last update read it. `state()`
+  is read as before: an event says why it changed, the state what it is.
 - **`suspend()` and `resume()`** stop and start the device at the call, answering `Result<Unit, AudioError>` at once:
   the device's refusal as its name, so `InvalidState` after `close()`, as a device's contract has every call after its
   close answer; a suspend while suspended and a resume while running are taken. The state shows each at the next update.
@@ -2168,8 +2197,8 @@ front of it, the converter when the rates differ, and the snapshot the program r
     `InvalidState`, and the playhead stays where the device left it;
   - a suspend a scripted device refuses answers `OutOfMemory`, its refusal, and the context stays running; a resume it
     refuses answers `InvalidState`, and the context stays suspended;
-  - memory with no room is `OutOfMemory` at every budget short of the context, each of its thirty-three parts in turn
-    the one refused, leaving nothing out; and so with a converter's, thirty-seven; the drop closes the device and gives
+  - memory with no room is `OutOfMemory` at every budget short of the context, each of its thirty-four parts in turn
+    the one refused, leaving nothing out; and so with a converter's, thirty-eight; the drop closes the device and gives
     back every block;
   - while another thread renders the device, a call at a time of 441, 1, 128 or 300 frames, every update reads one
     whole quantum:
@@ -2203,6 +2232,16 @@ front of it, the converter when the rates differ, and the snapshot the program r
   - a latency of NaN, +∞ or −∞ seconds is `NotSupported`, and the device is never opened;
   - a device whose thread renders 20 quanta while its timestamp is read, then says a frame a quantum behind the frames
     asked is heard, leaves the output timestamp's `contextTime` no later than `currentTime`.
+
+  And four `device-error` cases (decision 101), each seen red against a stub first:
+  - a device told of a reroute, a loss and a failure at 1, 2 and 3 µs between two updates answers them at the next, in
+    that order with those times, none before it nor at a place past them, none at the update after, and one told
+    since at the one after that; a device not yet opened keeps none, and none is counted dropped;
+  - a context of a `deviceEventCapacity` of 2 asks its device for 2; the device keeps two of three told, the update reads
+    those two, and the context counts one dropped; once read, the device has room again;
+  - a scripted device telling of events as fast as they are read gives a context of 3 its first three at an update and
+    the next three at the next, and the update ends;
+  - a `deviceEventCapacity` of 0 is `NotSupported`, and the device is never opened.
 - **The order on each side is held by review and by that last case:** the audio side's publish of the snapshot before
   the reports, and `update()`'s read of the reports before the snapshot, can be seen wrong only by the other thread
   running between the two, so no case can force it. A parameter's value never depends on it, since a row names its
@@ -3734,3 +3773,18 @@ stall case was green on its first run, since it holds the window as it was. **15
   pauses or its give-up no sooner than 2.2 s after the start was asked;
 - the window opened at the producer's sight of the start is shown equivalent, and dropped: without it the window opens
   at the next check, a check's gap later, since what the consumer last reported starts at -1, which no count equals.
+
+### A device's events read by the context (decision 101's first part, 2026-12-14)
+
+The contract gains `takeEvent()` and `eventsDropped()`, the manual device keeps what it is told in a ring drawn at its
+open, and the context reads them at each update. Red first: each of the five `device-error` cases on the contract's
+methods answering none, every device's the same, and the context answering no event. **19 of 19 caught, none by a
+hang** (`.scratch/events101/mutate.py`, `src/device.kama` and `src/realtime.kama` restored byte for byte after each):
+- the manual device: the ring not kept at the open, no room answered as `NotSupported`, a refused ring not refusing the
+  open, an event kept counted as dropped, an event before the open counted as dropped, a dropped event not counted, its
+  drops answered as 0, and an event's kind or time not kept: each by the events' order, their capacity, or the open's
+  refusals;
+- the context: the capacity not asked of the device, a capacity below 1 taken, an update reading one past the
+  capacity, the events read added to the update before's, never answered, or each read into the first place, the
+  device's drops not read, an event answered one past those read or at a negative place, and the storage drawn from the
+  global heap rather than the program's memory (by the count of the context's parts with no room).

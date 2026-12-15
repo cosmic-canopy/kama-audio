@@ -60,13 +60,13 @@ type resource AudioBufferSourceNode implements AudioNode, Copyable<This>(bare: g
     public ctor copy(ref AudioBufferSourceNode source) { this.hold = copy source.hold; }
 
     // Web Audio's `playbackRate`: 1 by default, unbounded, k-rate.
-    public const fn AudioParam playbackRate() {
+    public fn AudioParam playbackRate() {
         NodeHold h = copy this.hold;
         return AudioParam.of(hold: give h, index: 0, defaultValue: 1);
     }
 
     // Web Audio's `detune`, in cents: 0 by default, unbounded, k-rate.
-    public const fn AudioParam detune() {
+    public fn AudioParam detune() {
         NodeHold h = copy this.hold;
         return AudioParam.of(hold: give h, index: 1, defaultValue: 0);
     }

@@ -98,7 +98,7 @@ type resource Loop {
     }
 
     // The gain its node holds, read back from the node.
-    public const fn float32 gain() {
+    public fn float32 gain() {
         AudioParam p = this.level.gain();
         return p.value();
     }

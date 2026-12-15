@@ -5,6 +5,10 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **Breaking:** `GainNode.gain()`, `ConstantSourceNode.offset()`, `AudioBufferSourceNode.playbackRate()` and `detune()`
+  are no longer `const fn`. Each hands back an `AudioParam` whose calls change the context, and since kama 0.9.1156
+  (KR-531) a `const fn` hands back nothing writable, so a `const` node no longer reaches its parameters. Built on kama
+  0.9.1136 and on 0.9.1165 alike (2026-12-15).
 - The first slice, a sample-exact loop (`examples/loop`), has shipped: a WAV decoded in kama looped exactly through a
   gain, offline and in real time, natively and on either web route, the same samples on every leg (2026-12-15).
 - `examples/loop/site/index.html`, the page a program copies to ship both web routes: it picks one at start by

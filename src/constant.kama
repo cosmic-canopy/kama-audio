@@ -47,7 +47,7 @@ type resource ConstantSourceNode implements AudioNode, Copyable<This>(bare: give
 
     // Web Audio's `offset`: an a-rate parameter, 1 by default, unbounded (decision 41), its value at the make the
     // options' `offset`. The source's output is its value at every frame it plays.
-    public const fn AudioParam offset() {
+    public fn AudioParam offset() {
         NodeHold h = copy this.hold;
         return AudioParam.of(hold: give h, index: 0, defaultValue: 1);
     }

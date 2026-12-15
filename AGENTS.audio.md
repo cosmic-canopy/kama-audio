@@ -34,8 +34,8 @@ budget (90), CI's browser leg on fake outputs (91), the loop's web legs on them 
 a virtual output (93), the page route's two real-time checks left out on Firefox's mock (94), a worklet's instance
 carrying none of the program's files (95), the loop's player measured on both web routes (96), its volume (97), its
 memory held and its times compared (98), its costs recorded with their causes (99), the loader that picks a web route
-(100) and a device's errors with their cause (101),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it
-could be.
+(100), a device's errors with their cause (101) and a second thread's start held to its own bound (102),** on the
+evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
 This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
@@ -4637,6 +4637,24 @@ Those questions stay in kyoten's `audio.md`.
          - `update()` reads them, and the context answers those it read, oldest first, as it reads a source's end;
          - `state()` reads `Suspended` or `Closed` as it does today;
          - an interruption is not an error: it shows in the state, as Web Audio's `"interrupted"` does.
+102. **Decided on 2026-12-14: a second thread's start is held to its own bound, and the 5 s window counts from it**
+     (the gate; `tests/src/crossing.kama`).
+     - **What was found:** the command ring's crossing, a million commands to a second thread, gives up when the other
+       thread's count stays still for 5 s, so a broken ring fails instead of hanging the gate. Twice on GitHub's
+       Windows runner (on `513ff44`, 2026-12-13, and `a4db3d5`) the other thread had reported 0 seen when the 5 s ran
+       out, while the producer checked every 82 ms or less: the thread was made and not yet run. A late start read as
+       a ring that never delivers.
+     - **The owner** took "Separate start bound (Rec.)". Turned down: a 30 s window for everything, where a real stall
+       takes 30 s to fail and a start past it still reads as one; and leaving it, with a red of these words taken as
+       the runner's.
+     - **The rule:**
+       - the consumer says it has started at its first call; the window, 5 s, counts from when the producer sees that,
+         and holds a started ring exactly as before;
+       - the start has its own bound, 60 s, failing in its own words: "the second thread never started in 60000 ms";
+       - a stall's words say how long the start took.
+     - **Why:** a late start and a stall are two causes, and each fails in its own words; neither bound is loosened
+       for the other. The triple buffer's and the real-time context's second-thread cases hold their whole run to
+       20 s, which a late start eats into; neither has gone red, and each moves to the same bound if one does.
 
 ## Where the truth is
 

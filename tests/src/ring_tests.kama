@@ -6,7 +6,7 @@
 // - Its pop allocates nothing and never waits (decision 5): the drain is `@noheap`, called from another thread
 //   (crossing.kama).
 
-import { Tally, Probe, Crossing, Counting, crossing, COUNT, audio::rt::Ring, audio::rt::CapacityError };
+import { Tally, Probe, Crossing, Counting, Plan, Times, crossing, crossingWhy, COUNT, audio::rt::Ring, audio::rt::CapacityError };
 
 export { ringTests, expectSeq, expectEmpty };
 
@@ -305,6 +305,61 @@ unsafe fn void tooManyBytes(ref Tally t) {
               why: why);
 }
 
+// A second thread that starts after a window's length is waited for, its start held to its own bound: the window
+// counts from its start, so a thread late to start is not taken for a ring that stopped delivering.
+unsafe fn void lateStart(ref Tally t) {
+    Plan plan = Plan.make();
+    plan.windowMs = 2000;
+    plan.startMs = 30000;
+    plan.holdMs = 3000;
+    Times times = Times.make();
+    string why = crossingWhy(batch: 1, step: pushOne, plan: plan, times: times);
+    t.verdict(name: "command-ring: a second thread that starts after the window's length is waited for, the window counting from its start",
+              why: why);
+}
+
+// One that does not start within that bound fails in its own words, not as a stall.
+unsafe fn void neverStarted(ref Tally t) {
+    Plan plan = Plan.make();
+    plan.startMs = 200;
+    plan.holdMs = 400;
+    Times times = Times.make();
+    string why = crossingWhy(batch: 1, step: pushOne, plan: plan, times: times);
+    string want = "the second thread never started in 200 ms";
+    t.verdict(name: "command-ring: a second thread that has not started within its bound fails in its own words",
+              why: why == want ? "" : (why.isEmpty() ? "it was not refused" : "its words were: ${why}"));
+}
+
+// And one that stops draining once started fails a window after the last it drained, in a stall's words: its two
+// pauses, each shorter than the window and together longer, are each waited for, and the producer gives up no sooner
+// than both and the window, and at most one of its checks' gaps past the window. So the window is as tight as before.
+unsafe fn void stopsDraining(ref Tally t) {
+    Plan plan = Plan.make();
+    plan.windowMs = 1000;
+    plan.startMs = 30000;
+    plan.pauseEvery = 1024;
+    plan.pauseCount = 2;
+    plan.pauseMs = 600;
+    plan.stopAt = 3500;
+    Times times = Times.make();
+    string why = crossingWhy(batch: 1, step: pushOne, plan: plan, times: times);
+    string want = "stopped at seq 3500 of 1000000: nothing more arrived in 1000 ms; the other thread started ";
+    string bad = why.startsWith(prefix: want) ? "" : (why.isEmpty() ? "it was not refused" : "its words were: ${why}");
+    int64 quietMs = times.quietNs / 1000000;
+    int64 gapMs = times.gapNs / 1000000;
+    if (bad.isEmpty() && (times.quietNs <= 1000000000 || times.quietNs > 1000000000 + times.gapNs)) {
+        bad = "the producer gave up after ${quietMs} ms with nothing new, not within its longest gap, ${gapMs} ms, past the 1000 ms window";
+    }
+    int64 pauses = times.pauses;
+    if (bad.isEmpty() && pauses != 2) { bad = "the consumer took ${pauses} pauses, not its 2"; }
+    int64 gaveUpMs = times.gaveUpNs / 1000000;
+    if (bad.isEmpty() && times.gaveUpNs < 2200000000) {
+        bad = "the producer gave up ${gaveUpMs} ms after asking for the start, before the two pauses' 1200 ms and the window's 1000 ms";
+    }
+    t.verdict(name: "command-ring: a second thread that stops draining once started fails a window after the last it drained, in a stall's words",
+              why: bad);
+}
+
 unsafe fn void ringTests(ref Tally t) {
     withRing(t: t, name: "command-ring: a fresh ring is empty, at its declared capacity", capacity: 4, body: freshIsEmpty);
     withRing(t: t, name: "command-ring: what is pushed is popped in order", capacity: 8, body: inOrder);
@@ -325,4 +380,7 @@ unsafe fn void ringTests(ref Tally t) {
              step: pushOne);
     crossing(t: t, name: "command-ring: a million commands staged in batches of 5 cross to another thread, each batch whole",
              batch: 5, step: stageInBatches);
+    lateStart(t: t);
+    neverStarted(t: t);
+    stopsDraining(t: t);
 }

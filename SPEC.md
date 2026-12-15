@@ -90,9 +90,17 @@ side pops.
   - a million commands cross to a second thread (a pthread natively, a Wasm Worker on wasm) whole and in order;
   - a million staged in batches of 5 cross with each batch seen whole: whenever the consumer finds the ring empty, it
     has seen a whole number of batches;
-  - each fails when nothing more arrives in 5 s, saying what the consumer had reported when the producer gave up and
-    the producer's own longest gap between two of its checks: 0 reported with a short gap is a consumer that never
-    ran, and a gap past 5 s is the producer not running either, as when the machine paused.
+  - each fails when nothing more arrives in 5 s, counted from the moment the producer sees the second thread has
+    started, saying how long the start took, what the consumer had reported when the producer gave up and the
+    producer's own longest gap between two of its checks: a gap past 5 s is the producer not running either, as when
+    the machine paused;
+  - the second thread's start has its own bound, 60 s, and fails in its own words, "the second thread never started
+    in 60000 ms" (decision 102). Three cases hold the bounds, each on a crossing of its own `Plan`:
+    - a consumer started 3 s late is waited for under a 2 s window;
+    - one held 400 ms past a start bound of 200 ms fails in the start's words;
+    - one that pauses 600 ms at seq 1024 and again at 2048, then stops draining at 3500, under a 1 s window, fails at
+      3500 in a stall's words, having taken both pauses; the producer gives up no sooner than both pauses and the
+      window, 2.2 s after it asked for the start, and at most its longest gap between two checks past the window.
 
 ### `audio::rt::Backlog<T, A>`
 
@@ -3704,3 +3712,25 @@ hang** (`.scratch/rows/mutate_features.py`, the guard restored byte for byte aft
 - the refusals: another example's measurement, no web-size record, no cost record, a flag with no build without it,
   the KB and the MB unchecked, and the root operand ignored: each by its case;
 - a `partial` row's budget left unread: by the pass case, whose WAV row is `partial`.
+
+### A second thread's start held to its own bound, and the window counted from it (decision 102, 2026-12-14)
+
+CI's run on `a4db3d5` was red on Windows, the crossing's second occurrence: "stopped at seq 256 of 1000000: nothing
+more arrived in 5 s; when the producer gave up, the other thread had reported 0 seen, and the producer's longest gap
+between two of its checks was 82 ms". The thread had been made and not run. The consumer now says it has started, the
+window counts from the producer seeing that, and the start has its own bound (§ The command ring). Red first: under the
+old crossing, given a `Plan`, a consumer started 3 s late under a 2 s window failed in CI's very words, "reported 0
+seen", and one held past a start bound of 200 ms was not refused. Green natively, then on every leg in the gate. The
+stall case was green on its first run, since it holds the window as it was. **15 of 16 caught, none by a hang**
+(`.scratch/start102/mutate.py`, `crossing.kama` restored byte for byte after each):
+- the start: its bound never reached, in microseconds, its branch never taken, the start said before the hold or never,
+  the hold not applied, and the start's own words not given: each by the late start or the start not refused;
+- the window: ten times its length after the start, by the stall case's give-up at most a check's gap past the window
+  (sharpened: it first held only the stall's words, and a window a thousand times its length waited 300 s and passed);
+  counting from the start rather than the last progress, by the stall case's two pauses, each shorter than the window
+  and together longer (sharpened, for the same reason); and its words with a fixed bound, by the stall's words;
+- the stall case's own consumer: the stop not applied, the pauses not counted, the drain not stopped at a pause (caught
+  in 4 of 4 runs), the pause not waited, and the give-up's moment not measured: each by the stall case's words, its 2
+  pauses or its give-up no sooner than 2.2 s after the start was asked;
+- the window opened at the producer's sight of the start is shown equivalent, and dropped: without it the window opens
+  at the next check, a check's gap later, since what the consumer last reported starts at -1, which no count equals.

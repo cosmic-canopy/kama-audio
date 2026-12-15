@@ -43,7 +43,8 @@ This repository's documents, each to one purpose:
   reasoning;
 - [SPEC.md](SPEC.md) is what is built.
 
-**Now: the move to kyoten's pin, 0.9.1152, then the loop's costs, AUD-43 and AUD-44, then AUD-45** (ROADMAP.md § NOW).
+**Now: the loop's costs, AUD-43 and AUD-44, then AUD-45** (ROADMAP.md § NOW). The move to kyoten's pin, 0.9.1165, waits
+on KAMA_GAPS.md KAUD-22, its KR-531 port made (`7550801`).
 
 **AUD-29, a sample-exact loop, the first slice, shipped on 2026-12-15,** built test-first, depth-first, on the web and
 natively. What it built is SPEC.md; how, session by session, follows.
@@ -1269,41 +1270,48 @@ natively. What it built is SPEC.md; how, session by session, follows.
          `1.6 KB, what WAV adds to the loop's`, decision 99's causes on their rows. To hold each row by name, 49
          cases moved to their row's name and five groups were renamed whole. The gate was green on real output: 2,477
          lines `ok`, the baseline's and the guard's 13, each old group's count the sum of its new ones.
+       - **Decision 102** (`2978109`): CI on `a4db3d5` was red on Windows, the ring's million commands stopped at 256
+         with the consumer reporting 0 seen, its thread made and not yet run. At the owner's "Separate start bound
+         (Rec.)", the consumer says it has started, the window counts from the producer seeing that, and the start has
+         a bound of its own. 15 of 16 mutations caught, the other shown equivalent; CI green on Linux, Windows and macOS.
+       - **Decision 101, built in three parts, each red first:**
+         - the context reads its device's events at each update (`10b59a8`): 19 of 19 mutations caught, CI green on
+           all three;
+         - the miniaudio device's, from miniaudio's notifications, in a ring of many writers (`5e8c24a`): 25 of 25, one
+           by a hang, two after their cases were sharpened;
+         - the web device's, from its page context's `error`, read once the task that fired it has ended (`ab1e1a4`):
+           18 of 19, the other shown equivalent. The gate found the last bug: in Firefox, debug, `main` in a worker, a
+           device closed while its start was under way kept an error told after, since the page's close waits for the
+           start (decision 80); the program's close now marks the context quiet. Holding Firefox by no `error`
+           arriving was dropped: a dispatched `error` reaches the listener in every browser, so each case runs in both.
+
+         The loop's web code grew 170 to 331 B a build, its records rewritten with the reason. The gate was green on
+         `ab1e1a4`: 2,543 lines `ok`, none skipped, 18 min 12 s, its two times warning under the machine's load.
+       - **Decision 100, built** (`66caee0`): `examples/loop/site/index.html` picks `isolated/` or `page/` by
+         `crossOriginIsolated`, and the gate serves one site both ways with `tools/route-page.mjs` in Firefox and
+         Chrome for Testing, after 4 crafted pages hold the tool. 21 of 21 mutations caught, three by a hang, one after
+         a crafted page made the batches arrive out of order.
+       - **AUD-29's *Done*** (`927626f`): each item held by the gate; the row retired with AUD-2, AUD-4, AUD-7, AUD-9
+         and AUD-14, the other parts rows naming their next slice; NOW is AUD-43 and AUD-44, then AUD-45. Writing the
+         CHANGELOG found SPEC.md's modules table 19 exported names short, decision 101's among them.
+       - **The move to kyoten's pin, stopped by a bug in kama's std.** kyoten moved to 0.9.1165 during the session
+         (`15d7d5d`), so the Mac's pin was rebuilt at it, and a gate already under way on 0.9.1152 was stopped, its
+         `kama check` green first. KR-531's deep `const` refused six sites. Five were the nodes' parameter getters, now
+         plain `fn`s, which builds on both compilers (`7550801`, a breaking CHANGELOG entry; the native tests' 512
+         cases on 0.9.1136). The sixth is std's: `FixedArray`'s fill with copies is refused for an element that holds a
+         `Shared`, though nothing calls it (KAMA_GAPS.md KAUD-22). So the package builds on no kama from 0.9.1156 and
+         stays on 0.9.1136. On 0.9.1165, KAUD-20 is fixed (0.9.1150), and KAUD-2, KAUD-19 and KAUD-21 reproduce.
        - **Next:**
-         1. **CI on `a4db3d5`,** which runs the guard's crafted cases on Linux's and Windows' shells and perl; a red is
-            fixed first.
-         2. **Decision 101 built, test-first:**
-            - `DeviceEvent` (`kind`, `Failed`, `Lost` or `Rerouted`, and `nanos` on kama's monotonic clock), and
-              `AudioContextOptions.deviceEventCapacity`, 8 by default, handed to the device in its request;
-            - the contract gains a read of the events in order and a count of those dropped, each device keeping a
-              ring the size asked, the context draining it at `update()` into what `deviceEvents()` answers until the
-              next;
-            - `ManualDevice` is told each kind, which holds the context's side on every leg;
-            - `MiniaudioDevice`'s seam hooks miniaudio's `notificationCallback`:
-              - a `stopped` the program did not ask for is `Lost`, and `rerouted` is `Rerouted`;
-              - miniaudio may notify from more than one thread (a reroute comes on CoreAudio's listener thread), so
-                the seam's ring takes several producers: a slot claimed by an atomic index and published by its own
-                flag;
-              - it is tested on the null device, stopped behind the program's back, and through a test entry that
-                hands the handler a reroute;
-            - `WebAudioDevice`'s page listens for `error`:
-              - Chromium dispatches it before it sets the state, so the page sorts the event once that task is done:
-                suspended or closed is `Failed`, and still running is `Rerouted`;
-              - it is held in Chrome for Testing with a dispatched `error`, once running (`Rerouted`) and once
-                suspended (`Failed`), and in Firefox, which has no `onerror`, by none arriving;
-            - the loop's records are raised with their reasons where the code grows. The `Device errors` row is then
-              built, its second rung ✓, and SPEC.md says what is built.
-         3. **Decision 100 built:** `examples/loop`'s page picks its build by `crossOriginIsolated`. The gate serves one
-            folder with the headers and without them, in Firefox and Chrome for Testing, and holds the route each
-            picked and that it played. The `web routes` row is then built.
-         4. **AUD-29's *Done*:** check each item; "its FEATURES.md rows are `built`" reads "`built`, or `partial` with
-            every rung the loop builds ✓". The row closes as `check-roadmap.sh` has it: its id retires, the `loop`
-            example reads `shipped`, `#loop` goes, every `AUD-29` citation is rewritten, and each parts row the loop
-            finished retires with it.
-         5. **The move to 0.9.1152,** kyoten's pin, as a commit of its own, its records rewritten where they move. Then
-            AUD-43 and AUD-44, each claimed first, then AUD-45.
-         6. The second session of 2026-12-13's items 1, 3, 4 and 5 stand: the ring's words if it stalls again, what
-            each build carries that it cannot run, the gate's last word on itself, and KAUD-21.
+         1. **CI on `7550801`** and on the records' commit; a red is fixed first.
+         2. **KAUD-22, for the owner:** wait for kama's fix, or a stopgap that keeps the package building on current
+            kama, each of the two `FixedArray`s of optional buffers holding a row type that is not `Copyable`, so std's
+            fill is never instantiated, removed with kama's fix. It matters once a program on kama 0.9.1156 or later
+            builds the package: kyoten's audio module, or cosmic-forge's CF-24.
+         3. **AUD-43, then AUD-44,** each claimed first, red first; then AUD-45.
+         4. **The move to kyoten's pin** once KAUD-22 is answered, a commit of its own on `7550801`'s port.
+         5. The second session of 2026-12-13's items 3, 4 and 5 stand: what each build carries that it cannot run, the
+            gate's last word on itself, and KAUD-21.
+         6. A guard holding SPEC.md's modules table to each module's exports, which drifted 19 names unseen.
 
        **At the second session of 2026-12-13** (the owner: "lets start the next session"):
        - **Step 0:** every repository was clean and even with its origin, every sibling at kyoten's `.siblings`, and
@@ -4209,8 +4217,8 @@ Those questions stay in kyoten's `audio.md`.
       - the decode that recognises a format tries only the codecs turned on (decision 85);
       - the tests program turns every codec on, and the package's own `kama check` analyses each gated file, an error
         there tagged with the flag;
-      - a program that calls a codec it did not turn on is refused at `kama check`; for this package, named with a
-        scope, kama's words name no flag yet (KAMA_GAPS.md KAUD-20).
+      - a program that calls a codec it did not turn on is refused at `kama check`, kama's words naming the flag's
+        gate since 0.9.1150 (KAMA_GAPS.md KAUD-20, fixed; before it, for a package named with a scope, they named none).
 84. **Decided on 2026-12-12: WAV is read by kama code, with no C, its loops at C's speed** (AUD-21; revises decision
     23 for WAV, which named dr_wav; RESEARCH.md § 19.2).
     - **Measured:** a reader in kama of about 120 lines (RIFF and RF64; PCM at 8, 16, 24 and 32 bits, float at 32 and

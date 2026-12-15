@@ -77,6 +77,8 @@ round a loop near its end, not exact to the sample. Web Audio's `AudioBufferSour
   - who converts natively when the device's rate is not the context's: decided, 54.
   - how decision 9's snapshot crosses from the audio thread to the program's: decided, 55.
   - `examples/loop`'s WAV, what its live legs hold, and how the rows it first builds are budgeted: decided, 88 to 90.
+  - found unbuilt at the *Done*, the loader that picks a web route and a device's errors with their cause: decided, 100
+    and 101, both built before it.
 - **Done:**
   - `examples/loop` plays from one source natively and in both pinned browsers, muted, on both web routes;
   - its golden passes on every leg;

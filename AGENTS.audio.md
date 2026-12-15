@@ -32,7 +32,10 @@ edges (49 and 50), a curve's end (51), `disconnect`'s names (52), the real-time 
 real-output leg's latency held at its longest reading (87), `examples/loop`'s WAV (88), live legs (89) and shared
 budget (90), CI's browser leg on fake outputs (91), the loop's web legs on them (92), the stalls' ceiling left out on
 a virtual output (93), the page route's two real-time checks left out on Firefox's mock (94), a worklet's instance
-carrying none of the program's files (95), the loop's player measured on both web routes (96) and its volume (97),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
+carrying none of the program's files (95), the loop's player measured on both web routes (96), its volume (97), its
+memory held and its times compared (98), its costs recorded with their causes (99), the loader that picks a web route
+(100) and a device's errors with their cause (101),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it
+could be.
 This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
@@ -4499,6 +4502,47 @@ Those questions stay in kyoten's `audio.md`.
       AUD-29 first, which holds its *Done* on engine work outside the slice, and noting them with nothing scheduled.
     - **Why:** AUD-29's *Done* is that its costs are measured. Once each fix lands, the ratchets show the drop and ask
       for it to be recorded.
+100. **Decided on 2026-12-14: the loader that picks a web route is built in AUD-29, before its *Done*** (AUD-29; AUD-7;
+     decision 12; kyoten's web-and-native.md § Decided, item 5).
+     - **What was found:** AUD-29 lists "both web routes and the loader", and decision 12 has the loader pick a route at
+       start by `crossOriginIsolated`. Both routes are built (steps 4 and 5), but each plays only when a page loads its
+       build by name, and no page picks. A page served without the headers that loads the isolated build plays nothing.
+     - **The owner** took "Build it in AUD-29 (Rec.)". Turned down: closing AUD-29 with a new row for the loader, to be
+       built when a program first ships both builds (kyoten's KYR-15).
+     - **The rule:**
+       - `examples/loop`'s page checks `crossOriginIsolated` at start, and loads the isolated build
+         (`--target WASM`) or the page build (`--target WEB_PAGE`);
+       - the gate serves the same folder twice, with COOP and COEP and without them, in Firefox and Chrome for Testing,
+         and holds that each served page picked its route and played;
+       - the package ships that page as what a program copies until kama builds both artifacts (KAUD-5), as decision
+         12 has it.
+     - **Why:**
+       - decision 12 decided it, and nothing since moved it;
+       - kyoten's loader does the same for a whole game, picking a threaded build or its single-threaded one, so the
+         package's page is the same pattern for a program on its own.
+101. **Decided on 2026-12-14: a device's errors are reported on the context with their cause, built in AUD-29 before
+     its *Done*** (AUD-29; decisions 15 and 57).
+     - **What was found:** when the output device fails (a Bluetooth device drops, headphones are unplugged with
+       nowhere to fall back, the OS's audio service restarts), the context's `state()` reads `Suspended` or `Closed`
+       at the next update, on every leg, so the program sees that it stopped and never why. Two sources of the cause
+       are not wired:
+       - on the web, Web Audio 1.1's `AudioContext.onerror`, in Chrome since 128 and not in Firefox
+         (RESEARCH.md § 7.2's table);
+       - natively, miniaudio's notification callback, which tells of a stop, a reroute to a new default device and an
+         interruption; the package's seam does not hook it.
+
+       Wwise's `RegisterAudioDeviceStatusCallback` and FMOD's device and error system callbacks each report a device's
+       status with its cause.
+     - **The owner** took "Build it in AUD-29 (Rec.)". Turned down: closing AUD-29 with a lost device shown in
+       `state()` alone, and a new row adding the cause before AUD-30's first part.
+     - **The rule:**
+       - the web device listens for `onerror` where the browser has it;
+       - the native device hooks miniaudio's notifications;
+       - the context reports each with its cause. The shape of that report is a question asked on the way, once Web
+         Audio 1.1's text and Wwise's and FMOD's surfaces are read at their source;
+       - it is tested natively with a fake device and in Chrome with a dispatched `error` event.
+     - **Why:** AUD-29 lists device errors "reported where the platform has it", and decision 15 has `onerror` used
+       where present and reported on the context.
 
 ## Where the truth is
 

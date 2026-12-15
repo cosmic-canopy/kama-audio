@@ -343,14 +343,14 @@ fn void audioSideTests(ref Tally t) {
                  backlog: 8, body: releaseLater);
     withCommands(t: t, name: "audio side: a copy's drop sends nothing, and the audio side keeps the node", nodes: 2,
                  ring: 8, backlog: 8, body: copyKeeps);
-    withCommands(t: t, name: "audio side: every row released in one quantum is reported, the way back holding a report for each",
+    withCommands(t: t, name: "way-back: every row released in one quantum is reported, the way back holding a report for each",
                  nodes: 4, ring: 8, backlog: 8, body: everyRowAtOnce);
     withCommands(t: t, name: "audio side: a freed slot's next node takes the next generation, and the earlier one's release cannot reach it",
                  nodes: 1, ring: 8, backlog: 8, body: slotReused);
     withCommands(t: t, name: "audio side: a command naming a node it does not hold, or making one into a held slot, is refused and counted",
                  nodes: 2, ring: 8, backlog: 8, body: strangersRefused);
-    withCommands(t: t, name: "audio side: a refused release reports nothing, so it takes no room on the way back", nodes: 1,
+    withCommands(t: t, name: "way-back: a refused release reports nothing, so it takes no room on the way back", nodes: 1,
                  ring: 8, backlog: 8, body: refusedTakesNoRoom);
-    withCommands(t: t, name: "audio side: the way back holds a report for every row, whatever the command ring's size",
+    withCommands(t: t, name: "way-back: the way back holds a report for every row, whatever the command ring's size",
                  nodes: 4, ring: 1, backlog: 8, body: wayBackOfEveryRow);
 }

@@ -1,6 +1,6 @@
-// by message: a real-time context whose device carries a page port (decisions 71 to 73; AUD-29 step 2.4's second
-// part), as on a page that cannot be isolated, where the audio side is the worklet's own instance and the context
-// reaches it only by messages.
+// web-routes, the page route by message: a real-time context whose device carries a page port (decisions 71 to 73;
+// AUD-29 step 2.4's second part), as on a page that cannot be isolated, where the audio side is the worklet's own
+// instance and the context reaches it only by messages.
 // - The make posts the far side its options, and the far side is an ordinary audio side, drawn from memory of its own.
 // - Each flush posts its commands as their bytes, an install's samples appended; the far side posts after every quantum
 //   what it drained, its events, its snapshot's header and the rows that changed. The device plays what the same graph
@@ -671,47 +671,47 @@ unsafe fn string loopExactByMessage() {
 }
 
 unsafe fn void byMessageTests(ref Tally t) {
-    t.verdict(name: "by message: the make posts the far side its options, made at the device's first callback in memory of its own, and given back after",
+    t.verdict(name: "web-routes: the make posts the far side its options, made at the device's first callback in memory of its own, and given back after",
               why: opensTheFarSide());
     DynamicArray<int64> quantum = countsOf(a: 128, b: 0, c: 0, d: 0, e: 0, f: 0);
     DynamicArray<int64> odd = countsOf(a: 441, b: 0, c: 0, d: 0, e: 0, f: 0);
     DynamicArray<int64> changing = countsOf(a: 127, b: 1, c: 1, d: 129, e: 4096, f: 255);
-    t.verdict(name: "by message: at 128 frames a callback, in either layout, the device plays the offline render's samples, its buffer crossing in the flush",
+    t.verdict(name: "web-routes: at 128 frames a callback, in either layout, the device plays the offline render's samples, its buffer crossing in the flush",
               why: playsAsOffline(interleaved: true, counts: quantum, total: 2560, byMessage: true)
                    + playsAsOffline(interleaved: false, counts: quantum, total: 2560, byMessage: true));
-    t.verdict(name: "by message: at 441 frames a callback, in either layout, the device plays the offline render's samples",
+    t.verdict(name: "web-routes: at 441 frames a callback, in either layout, the device plays the offline render's samples",
               why: playsAsOffline(interleaved: true, counts: odd, total: 2646, byMessage: true)
                    + playsAsOffline(interleaved: false, counts: odd, total: 2646, byMessage: true));
-    t.verdict(name: "by message: at counts changing call to call, in either layout, the device plays the offline render's samples",
+    t.verdict(name: "web-routes: at counts changing call to call, in either layout, the device plays the offline render's samples",
               why: playsAsOffline(interleaved: true, counts: changing, total: 4900, byMessage: true)
                    + playsAsOffline(interleaved: false, counts: changing, total: 4900, byMessage: true));
-    t.verdict(name: "by message: a destination nothing feeds plays silence, in either layout",
+    t.verdict(name: "web-routes: a destination nothing feeds plays silence, in either layout",
               why: silentDestination(interleaved: true, byMessage: true) + silentDestination(interleaved: false, byMessage: true));
-    t.verdict(name: "by message: the loop-exact golden's graph plays as offline, bit for bit, all its 768,037 frames",
+    t.verdict(name: "web-routes: the loop-exact golden's graph plays as offline, bit for bit, all its 768,037 frames",
               why: loopExactByMessage());
-    t.verdict(name: "by message: the playhead is the quanta the far side rendered, read at an update", why: playheadAtUpdate(byMessage: true));
-    t.verdict(name: "by message: a parameter's value is the far side's snapshot's, at its quantum's first frame",
+    t.verdict(name: "web-routes: the playhead is the quanta the far side rendered, read at an update", why: playheadAtUpdate(byMessage: true));
+    t.verdict(name: "web-routes: a parameter's value is the far side's snapshot's, at its quantum's first frame",
               why: valueFromTheSnapshot(byMessage: true));
-    t.verdict(name: "by message: a node made in a row the snapshot holds another in reads its own value",
+    t.verdict(name: "web-routes: a node made in a row the snapshot holds another in reads its own value",
               why: rowReusedReadsItsOwn(byMessage: true));
-    t.verdict(name: "by message: a flush's room is the ring's capacity less what was sent and not drained, so nothing crossing is refused",
+    t.verdict(name: "web-routes: a flush's room is the ring's capacity less what was sent and not drained, so nothing crossing is refused",
               why: roomInFlight());
-    t.verdict(name: "by message: a source's end and a node's freeing read as in place",
+    t.verdict(name: "web-routes: a source's end and a node's freeing read as in place",
               why: endsAndFrees(byMessage: false) + endsAndFrees(byMessage: true));
-    t.verdict(name: "by message: a buffer's copy is paced at the budget a quantum, its flush landing whole once copied and the next flush behind it",
+    t.verdict(name: "web-routes: a buffer's copy is paced at the budget a quantum, its flush landing whole once copied and the next flush behind it",
               why: pacedCopy());
-    t.verdict(name: "by message: two installs in one flush each play their own samples", why: twoInstalls());
-    t.verdict(name: "by message: a buffer's block on the far side is given back once the quantum that applied its forgetting has run",
+    t.verdict(name: "web-routes: two installs in one flush each play their own samples", why: twoInstalls());
+    t.verdict(name: "web-routes: a buffer's block on the far side is given back once the quantum that applied its forgetting has run",
               why: blockFreed());
-    t.verdict(name: "by message: the far side posts only the rows that changed since its last post", why: changedRows());
-    t.verdict(name: "by message: a far side with no buffer in hand posts nothing, and its next post carries what the quanta it held reported and changed",
+    t.verdict(name: "web-routes: the far side posts only the rows that changed since its last post", why: changedRows());
+    t.verdict(name: "web-routes: a far side with no buffer in hand posts nothing, and its next post carries what the quanta it held reported and changed",
               why: heldPosts());
-    t.verdict(name: "by message: a buffer the far side has no room for is refused at its landing, counted with the refusals, and nothing after it is held back",
+    t.verdict(name: "web-routes: a buffer the far side has no room for is refused at its landing, counted with the refusals, and nothing after it is held back",
               why: refusedCopy());
-    t.verdict(name: "by message: a budget under a sample, and a page route not at the context's rate, are NotSupported",
+    t.verdict(name: "web-routes: a budget under a sample, and a page route not at the context's rate, are NotSupported",
               why: refusals());
-    t.verdict(name: "by message: a far side its own memory has no room for loses the device, which reads closed, and leaves nothing drawn",
+    t.verdict(name: "device-error: a far side its own memory has no room for loses the device, which reads closed, and leaves nothing drawn",
               why: farSideLost());
-    t.verdict(name: "by message: a message before the far side's open, or an open too short for its options, is dropped, and the open after them makes it",
+    t.verdict(name: "web-routes: a message before the far side's open, or an open too short for its options, is dropped, and the open after them makes it",
               why: unreadableDropped());
 }

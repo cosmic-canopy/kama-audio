@@ -1556,9 +1556,9 @@ unsafe fn void realtimeTests(ref Tally t) {
               why: playsAsOffline(interleaved: true, counts: quantum, total: 2560, byMessage: false));
     t.verdict(name: "realtime: at 128 frames a callback, planar, the device plays the offline render's samples",
               why: playsAsOffline(interleaved: false, counts: quantum, total: 2560, byMessage: false));
-    t.verdict(name: "realtime: at 441 frames a callback, in either layout, the device plays the offline render's samples",
+    t.verdict(name: "block: at 441 frames a callback, in either layout, the device plays the offline render's samples",
               why: playsAsOffline(interleaved: true, counts: odd, total: 2646, byMessage: false) + playsAsOffline(interleaved: false, counts: odd, total: 2646, byMessage: false));
-    t.verdict(name: "realtime: at counts changing call to call, 1 to 4,096, a call ending a frame short of a quantum, in either layout, the device plays the offline render's samples",
+    t.verdict(name: "block: at counts changing call to call, 1 to 4,096, a call ending a frame short of a quantum, in either layout, the device plays the offline render's samples",
               why: playsAsOffline(interleaved: true, counts: changing, total: 4900, byMessage: false) + playsAsOffline(interleaved: false, counts: changing, total: 4900, byMessage: false));
     t.verdict(name: "realtime: a rate asked that the device gives runs with no converter, as offline at that rate",
               why: askedRateGiven());
@@ -1566,9 +1566,9 @@ unsafe fn void realtimeTests(ref Tally t) {
               why: convertsAsAConverter(interleaved: true));
     t.verdict(name: "realtime: a device keeping 44.1 kHz under a 48 kHz context plays the converter's samples, planar",
               why: convertsAsAConverter(interleaved: false));
-    t.verdict(name: "realtime: a device giving 64 frames a period, called for up to 441, plays the converter's samples pulled 64 at a time",
+    t.verdict(name: "block: a device giving 64 frames a period, called for up to 441, plays the converter's samples pulled 64 at a time",
               why: convertsAtPeriod(interleaved: true, period: 64));
-    t.verdict(name: "realtime: a device giving 512 frames a period plays the converter's samples pulled up to 441 at a time",
+    t.verdict(name: "block: a device giving 512 frames a period plays the converter's samples pulled up to 441 at a time",
               why: convertsAtPeriod(interleaved: false, period: 512));
     t.verdict(name: "realtime: a destination nothing feeds plays silence, never what its block held, in either layout",
               why: silentDestination(interleaved: true, byMessage: false) + silentDestination(interleaved: false, byMessage: false));
@@ -1581,12 +1581,12 @@ unsafe fn void realtimeTests(ref Tally t) {
               why: scriptedRefusals());
     t.verdict(name: "realtime: a device that runs its callback at its open, before the start, hears silence", why: primedAtOpen());
     t.verdict(name: "realtime: a device calling back for a channel the context lacks hears silence there", why: aChannelTheContextLacks());
-    t.verdict(name: "realtime: running from the make, a suspend and a resume stop and start the device at the call, each shown at the next update",
+    t.verdict(name: "context-states: running from the make, a suspend and a resume stop and start the device at the call, each shown at the next update",
               why: suspendsAndResumes());
-    t.verdict(name: "realtime: the device's own stop, start and close each show at the next update", why: theDevicesOwnChanges());
-    t.verdict(name: "realtime: a close closes the device at the call, shown at the next update, and every call after it is InvalidState",
+    t.verdict(name: "context-states: the device's own stop, start and close each show at the next update", why: theDevicesOwnChanges());
+    t.verdict(name: "context-states: a close closes the device at the call, shown at the next update, and every call after it is InvalidState",
               why: closes());
-    t.verdict(name: "realtime: a suspend or a resume the device refuses answers its refusal, and the context stays as it was",
+    t.verdict(name: "context-states: a suspend or a resume the device refuses answers its refusal, and the context stays as it was",
               why: aRefusedSuspend() + aRefusedResume());
     t.verdict(name: "realtime: memory with no room is OutOfMemory at every budget short of the context, leaving nothing out, and the drop closes the device",
               why: noRoom(converting: false));
@@ -1594,24 +1594,24 @@ unsafe fn void realtimeTests(ref Tally t) {
               why: noRoom(converting: true));
     t.verdict(name: "realtime: while another thread renders, every update reads one whole quantum, and the audio side never holds more nodes than the rows",
               why: whileAnotherThreadRenders());
-    t.verdict(name: "realtime: getOutputTimestamp and outputLatency are 0 until the device says it heard a frame, then what it last said at an update",
+    t.verdict(name: "output-timestamp: getOutputTimestamp and outputLatency are 0 until the device says it heard a frame, then what it last said at an update",
               why: timestampAtUpdate());
-    t.verdict(name: "realtime: a 44.1 kHz device's frame heard is on a 48 kHz context's clock by the rates", why: timestampAcrossRates());
-    t.verdict(name: "realtime: a device's frames before the context's first are left out, one of them heard none of the context's",
+    t.verdict(name: "output-timestamp: a 44.1 kHz device's frame heard is on a 48 kHz context's clock by the rates", why: timestampAcrossRates());
+    t.verdict(name: "output-timestamp: a device's frames before the context's first are left out, one of them heard none of the context's",
               why: timestampPastFramesBeforeTheContext());
-    t.verdict(name: "realtime: after a suspend and a resume the device's frames map on, and a suspended context answers what it last heard",
+    t.verdict(name: "output-timestamp: after a suspend and a resume the device's frames map on, and a suspended context answers what it last heard",
               why: timestampAcrossASuspend());
-    t.verdict(name: "realtime: baseLatency is the rest of a quantum a period leaves, the most the context holds ahead of its device",
+    t.verdict(name: "output-timestamp: baseLatency is the rest of a quantum a period leaves, the most the context holds ahead of its device",
               why: baseLatencyAtThePeriod());
-    t.verdict(name: "realtime: with a converter, baseLatency is its reach and a quantum less an output frame, the most it holds, come within a frame of",
+    t.verdict(name: "output-timestamp: with a converter, baseLatency is its reach and a quantum less an output frame, the most it holds, come within a frame of",
               why: baseLatencyWithAConverter());
-    t.verdict(name: "realtime: playbackStats are the device's underruns at an update, and its latency across the updates since resetLatency",
+    t.verdict(name: "playback-stats: playbackStats are the device's underruns at an update, and its latency across the updates since resetLatency",
               why: playbackStatsFromTheDevice());
-    t.verdict(name: "realtime: a device that cannot count what it misses gives no playback statistics", why: noStatsWhereTheDeviceCannotCount());
-    t.verdict(name: "realtime: a timestamp the device does not know is none, whatever its fields hold", why: anUnknownTimestampIsNone());
-    t.verdict(name: "realtime: the output timestamp never runs ahead of currentTime, however far the device runs on between an update's reads",
+    t.verdict(name: "playback-stats: a device that cannot count what it misses gives no playback statistics", why: noStatsWhereTheDeviceCannotCount());
+    t.verdict(name: "output-timestamp: a timestamp the device does not know is none, whatever its fields hold", why: anUnknownTimestampIsNone());
+    t.verdict(name: "output-timestamp: the output timestamp never runs ahead of currentTime, however far the device runs on between an update's reads",
               why: timestampNeverAhead());
-    t.verdict(name: "realtime: a frame heard past the last rendered is held to it, its moment moved back with it, until the render passes it",
+    t.verdict(name: "output-timestamp: a frame heard past the last rendered is held to it, its moment moved back with it, until the render passes it",
               why: timestampHeldToTheRender());
     t.verdict(name: "realtime: the context hands its device the latencyHint asked, interactive by default",
               why: handsTheLatencyHint());

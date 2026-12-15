@@ -1,4 +1,4 @@
-// constant: Web Audio's `ConstantSourceNode`, the render's first samples, and the render over a block per node (AUD-29;
+// constant-source: Web Audio's `ConstantSourceNode`, the render's first samples, and the render over a block per node (AUD-29;
 // AGENTS.audio.md decisions 3, 4, 32, 38 and 39).
 // - A started constant renders its offset, one channel, from its start's frame: inside a quantum or at its edge, a time
 //   between two frames landing on the later (decision 3's rule). Before its start, and never started, it is silence.
@@ -510,21 +510,21 @@ fn string sendsItsFrame() {
 }
 
 unsafe fn void constantTests(ref Tally t) {
-    t.verdict(name: "constant: the offset is 1 by default", why: defaults());
-    t.verdict(name: "constant: a started constant renders its offset into the destination, through every quantum", why: renders());
-    t.verdict(name: "constant: inputs sum, at the destination and at a gain that passes them", why: sums());
-    t.verdict(name: "constant: one channel reaches the destination's by Web Audio's speaker rules", why: upMixed());
-    t.verdict(name: "constant: a start begins at its frame, inside a quantum, at its edge, or the later of two frames",
+    t.verdict(name: "constant-source: the offset is 1 by default", why: defaults());
+    t.verdict(name: "constant-source: a started constant renders its offset into the destination, through every quantum", why: renders());
+    t.verdict(name: "constant-source: inputs sum, at the destination and at a gain that passes them", why: sums());
+    t.verdict(name: "constant-source: one channel reaches the destination's by Web Audio's speaker rules", why: upMixed());
+    t.verdict(name: "constant-source: a start begins at its frame, inside a quantum, at its edge, or the later of two frames",
               why: startsAtItsFrame());
-    t.verdict(name: "constant: unstarted, unconnected or feeding a cycle, a constant is silence", why: silent());
-    t.verdict(name: "constant: start's refusals change nothing: InvalidState first, then Range, then TooManyCommands",
+    t.verdict(name: "constant-source: unstarted, unconnected or feeding a cycle, a constant is silence", why: silent());
+    t.verdict(name: "constant-source: start's refusals change nothing: InvalidState first, then Range, then TooManyCommands",
               why: startRefusals());
-    t.verdict(name: "constant: a start already past begins at once, counted late", why: lateStart());
-    t.verdict(name: "constant: a released constant that started is kept and sounds; one never started is freed",
+    t.verdict(name: "constant-source: a start already past begins at once, counted late", why: lateStart());
+    t.verdict(name: "node-lifetime: a released constant that started is kept and sounds; one never started is freed",
               why: startedKept());
-    t.verdict(name: "constant: a source has no input, so a connect to it is IndexSize; another context's is InvalidAccess first",
+    t.verdict(name: "constant-source: a source has no input, so a connect to it is IndexSize; another context's is InvalidAccess first",
               why: noInput());
-    t.verdict(name: "constant: a node feeding two feeds both", why: feedsTwo());
-    t.verdict(name: "constant: a destination a cycle takes in mid-render falls silent", why: mutedMidRender());
-    t.verdict(name: "constant: a make sends its kind, and a start and a stop their frames", why: sendsItsFrame());
+    t.verdict(name: "constant-source: a node feeding two feeds both", why: feedsTwo());
+    t.verdict(name: "constant-source: a destination a cycle takes in mid-render falls silent", why: mutedMidRender());
+    t.verdict(name: "constant-source: a make sends its kind, and a start and a stop their frames", why: sendsItsFrame());
 }

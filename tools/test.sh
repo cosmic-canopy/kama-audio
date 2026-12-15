@@ -525,7 +525,7 @@ if "$KAMA" build tests/kama.json --undefine AUDIO_WAV -o "$wavOff" > "$OUT/build
     KAMA_AUDIO_TESTS=decode "$wavOff" > "$OUT/run-native-wavoff.log" 2>&1
     status=$?
     tr -d '\r' < "$OUT/run-native-wavoff.log"
-    if [ "$status" != 0 ] || [ "$(grep -c '^ok   decode, AUDIO_WAV off: ' "$OUT/run-native-wavoff.log")" != 3 ]; then
+    if [ "$status" != 0 ] || [ "$(grep -c '^ok   decode-wav, AUDIO_WAV off: ' "$OUT/run-native-wavoff.log")" != 3 ]; then
         echo "FAIL tests, native, AUDIO_WAV off: the decode's three cases for that build did not all pass (status $status)"
         failed=1
     fi

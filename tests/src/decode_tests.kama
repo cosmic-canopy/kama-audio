@@ -542,43 +542,43 @@ unsafe fn string wavOff() { return refused(spec: wavSpec(format: 1, bytes: 2, ch
 
 @compileFor(!AUDIO_WAV)
 fn void decodeTests(ref Tally t) {
-    t.verdict(name: "decode, AUDIO_WAV off: a WAV is Encoding, nothing drawn", why: wavOff());
-    t.verdict(name: "decode, AUDIO_WAV off: bytes in no format are Encoding", why: notAWav());
-    t.verdict(name: "decode, AUDIO_WAV off: no bytes are Encoding", why: noBytes());
+    t.verdict(name: "decode-wav, AUDIO_WAV off: a WAV is Encoding, nothing drawn", why: wavOff());
+    t.verdict(name: "decode-wav, AUDIO_WAV off: bytes in no format are Encoding", why: notAWav());
+    t.verdict(name: "decode-wav, AUDIO_WAV off: no bytes are Encoding", why: noBytes());
 }
 
 @compileFor(AUDIO_WAV)
 fn void decodeTests(ref Tally t) {
-    t.verdict(name: "decode: 8-bit mono, every sample dr_wav's", why: u8Mono());
-    t.verdict(name: "decode: 16-bit stereo past a fact, an odd LIST and a junk chunk, every sample dr_wav's", why: s16Chunks());
-    t.verdict(name: "decode: 24-bit stereo of an odd length, every sample dr_wav's", why: s24Odd());
-    t.verdict(name: "decode: 32-bit mono, every sample dr_wav's", why: s32Mono());
-    t.verdict(name: "decode: float32 stereo, every sample dr_wav's", why: f32Stereo());
-    t.verdict(name: "decode: float64 mono, each rounded as dr_wav rounds it", why: f64Mono());
-    t.verdict(name: "decode: WAVE_FORMAT_EXTENSIBLE, 24-bit in 6 channels, every sample dr_wav's", why: extS24());
-    t.verdict(name: "decode: WAVE_FORMAT_EXTENSIBLE, float32 stereo, every sample dr_wav's", why: extF32());
-    t.verdict(name: "decode: RF64, its sizes in its ds64 chunk, every sample dr_wav's", why: rf64Sizes());
-    t.verdict(name: "decode: an RF64 with a chunk after its data, its data's size its ds64's, every sample dr_wav's", why: rf64Trailer());
-    t.verdict(name: "decode: a RIFF with a chunk after its data, every sample dr_wav's", why: riffTrailer());
-    t.verdict(name: "decode: 12-bit samples in two bytes, every sample dr_wav's", why: twelveBit());
-    t.verdict(name: "decode: a file cut partway through a frame holds the whole frames before the cut, as dr_wav", why: cutMidFrame());
-    t.verdict(name: "decode: polled 7 frames at a time, every sample still dr_wav's", why: polledInPieces());
-    t.verdict(name: "decode: polled 300 at a time, Pending at 300, 600 and 900, then Ready, and Ready again", why: pendingThenReady());
-    t.verdict(name: "decode: a budget of the whole length decodes in one poll", why: wholeInOnePoll());
-    t.verdict(name: "decode: a WAV at 44,100 Hz keeps its rate (decision 86), every sample dr_wav's", why: keepsItsRate());
-    t.verdict(name: "decode: its samples come from the options' memory and go back once nothing holds them", why: drawnFromTheMemory());
-    t.verdict(name: "decode: with no room it is OutOfMemory, nothing left drawn", why: noRoom());
-    t.verdict(name: "decode: bytes in no format are Encoding", why: notAWav());
-    t.verdict(name: "decode: no bytes are Encoding", why: noBytes());
-    t.verdict(name: "decode: a WAV of MS ADPCM, which the reader does not read, is Encoding", why: adpcm());
-    t.verdict(name: "decode: a float of 16 bits is Encoding", why: floatOf16());
-    t.verdict(name: "decode: a file cut before its data is Encoding", why: cutBeforeTheData());
-    t.verdict(name: "decode: a RIFF that is not a WAVE is Encoding", why: notAWave());
-    t.verdict(name: "decode: an RF64 whose ds64 says 2^63 bytes of data is Encoding", why: ds64PastInt64());
-    t.verdict(name: "decode: a WAV of no channels is Encoding", why: noChannels());
-    t.verdict(name: "decode: a WAV of no frames is NotSupported, as an AudioBuffer of none is", why: noFrames());
-    t.verdict(name: "decode: 33 channels are NotSupported", why: tooManyChannels());
-    t.verdict(name: "decode: a rate below 3,000 Hz is NotSupported", why: rateTooLow());
-    t.verdict(name: "decode: a rate of 16,777,217 Hz, past what a float32 holds whole, is NotSupported", why: rateTooHigh());
-    t.verdict(name: "decode: a framesPerPoll below 1 is NotSupported", why: noBudget());
+    t.verdict(name: "decode-wav: 8-bit mono, every sample dr_wav's", why: u8Mono());
+    t.verdict(name: "decode-wav: 16-bit stereo past a fact, an odd LIST and a junk chunk, every sample dr_wav's", why: s16Chunks());
+    t.verdict(name: "decode-wav: 24-bit stereo of an odd length, every sample dr_wav's", why: s24Odd());
+    t.verdict(name: "decode-wav: 32-bit mono, every sample dr_wav's", why: s32Mono());
+    t.verdict(name: "decode-wav: float32 stereo, every sample dr_wav's", why: f32Stereo());
+    t.verdict(name: "decode-wav: float64 mono, each rounded as dr_wav rounds it", why: f64Mono());
+    t.verdict(name: "decode-wav: WAVE_FORMAT_EXTENSIBLE, 24-bit in 6 channels, every sample dr_wav's", why: extS24());
+    t.verdict(name: "decode-wav: WAVE_FORMAT_EXTENSIBLE, float32 stereo, every sample dr_wav's", why: extF32());
+    t.verdict(name: "decode-wav: RF64, its sizes in its ds64 chunk, every sample dr_wav's", why: rf64Sizes());
+    t.verdict(name: "decode-wav: an RF64 with a chunk after its data, its data's size its ds64's, every sample dr_wav's", why: rf64Trailer());
+    t.verdict(name: "decode-wav: a RIFF with a chunk after its data, every sample dr_wav's", why: riffTrailer());
+    t.verdict(name: "decode-wav: 12-bit samples in two bytes, every sample dr_wav's", why: twelveBit());
+    t.verdict(name: "decode-wav: a file cut partway through a frame holds the whole frames before the cut, as dr_wav", why: cutMidFrame());
+    t.verdict(name: "decode-wav: polled 7 frames at a time, every sample still dr_wav's", why: polledInPieces());
+    t.verdict(name: "decode-wav: polled 300 at a time, Pending at 300, 600 and 900, then Ready, and Ready again", why: pendingThenReady());
+    t.verdict(name: "decode-wav: a budget of the whole length decodes in one poll", why: wholeInOnePoll());
+    t.verdict(name: "decode-wav: a WAV at 44,100 Hz keeps its rate (decision 86), every sample dr_wav's", why: keepsItsRate());
+    t.verdict(name: "decode-wav: its samples come from the options' memory and go back once nothing holds them", why: drawnFromTheMemory());
+    t.verdict(name: "decode-wav: with no room it is OutOfMemory, nothing left drawn", why: noRoom());
+    t.verdict(name: "decode-wav: bytes in no format are Encoding", why: notAWav());
+    t.verdict(name: "decode-wav: no bytes are Encoding", why: noBytes());
+    t.verdict(name: "decode-wav: a WAV of MS ADPCM, which the reader does not read, is Encoding", why: adpcm());
+    t.verdict(name: "decode-wav: a float of 16 bits is Encoding", why: floatOf16());
+    t.verdict(name: "decode-wav: a file cut before its data is Encoding", why: cutBeforeTheData());
+    t.verdict(name: "decode-wav: a RIFF that is not a WAVE is Encoding", why: notAWave());
+    t.verdict(name: "decode-wav: an RF64 whose ds64 says 2^63 bytes of data is Encoding", why: ds64PastInt64());
+    t.verdict(name: "decode-wav: a WAV of no channels is Encoding", why: noChannels());
+    t.verdict(name: "decode-wav: a WAV of no frames is NotSupported, as an AudioBuffer of none is", why: noFrames());
+    t.verdict(name: "decode-wav: 33 channels are NotSupported", why: tooManyChannels());
+    t.verdict(name: "decode-wav: a rate below 3,000 Hz is NotSupported", why: rateTooLow());
+    t.verdict(name: "decode-wav: a rate of 16,777,217 Hz, past what a float32 holds whole, is NotSupported", why: rateTooHigh());
+    t.verdict(name: "decode-wav: a framesPerPoll below 1 is NotSupported", why: noBudget());
 }

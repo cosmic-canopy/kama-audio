@@ -1,4 +1,4 @@
-// render: an offline render, a request the program polls, advanced by `update()` (AUD-29, AUD-5 and AUD-9;
+// offline-render: an offline render, a request the program polls, advanced by `update()` (AUD-29, AUD-5 and AUD-9;
 // AGENTS.audio.md decision 37, with decisions 6, 9, 10 and 32).
 // - `startRendering()` answers a request and renders nothing; a second start is `InvalidState`, Web Audio's
 //   InvalidStateError.
@@ -375,7 +375,7 @@ unsafe fn void outlives(ref Tally t) {
     };
     int64 left = cells[0];
     if (why.isEmpty() && left != 0) { why = "${left} blocks were still out after the buffer's last drop"; }
-    t.verdict(name: "render: the buffer outlives its context and request, and its blocks go back at its last drop", why: why);
+    t.verdict(name: "offline-render: the buffer outlives its context and request, and its blocks go back at its last drop", why: why);
 }
 
 // The last quantum stops at the length: it writes nothing past it, so a mark at frame 0 of each channel, made once the
@@ -472,7 +472,7 @@ unsafe fn void bytesPerChannel(ref Tally t) {
             why = "three channels took ${most} bytes more than two where 6,560 were due, 1,000 frames of output and a quantum for each of 5 slots";
         }
     }
-    t.verdict(name: "render: each channel adds its length to the output, and each a node carries a quantum to every slot",
+    t.verdict(name: "offline-render: each channel adds its length to the output, and each a node carries a quantum to every slot",
               why: why);
 }
 
@@ -492,25 +492,25 @@ unsafe fn string readsAlone(AudioBuffer b, UnsafePtr<int64> c) {
 }
 
 unsafe fn void renderTests(ref Tally t) {
-    t.verdict(name: "render: the options declare 8,192 frames an update by default", why: defaults());
-    withRender(t: t, name: "render: a start renders nothing, and the request is pending at 0", channels: 1, length: 1000,
+    t.verdict(name: "offline-render: the options declare 8,192 frames an update by default", why: defaults());
+    withRender(t: t, name: "offline-render: a start renders nothing, and the request is pending at 0", channels: 1, length: 1000,
                framesPerUpdate: 256, body: startRendersNothing);
-    withRender(t: t, name: "render: each update renders whole quanta up to its declared frames, and the last stops at the length",
+    withRender(t: t, name: "offline-render: each update renders whole quanta up to its declared frames, and the last stops at the length",
                channels: 1, length: 1000, framesPerUpdate: 256, body: updatesAdvance);
-    withRender(t: t, name: "render: an update of frames that are not a whole number of quanta renders whole quanta past them",
+    withRender(t: t, name: "offline-render: an update of frames that are not a whole number of quanta renders whole quanta past them",
                channels: 1, length: 1000, framesPerUpdate: 200, body: wholeQuanta);
-    withRender(t: t, name: "render: the ready buffer holds the context's channels, length and rate, every sample silence",
+    withRender(t: t, name: "offline-render: the ready buffer holds the context's channels, length and rate, every sample silence",
                channels: 2, length: 300, framesPerUpdate: 300, body: readyBufferSilent);
-    withRender(t: t, name: "render: a second start is InvalidState, and the first request still renders", channels: 1,
+    withRender(t: t, name: "offline-render: a second start is InvalidState, and the first request still renders", channels: 1,
                length: 1000, framesPerUpdate: 128, body: startTwice);
-    withRender(t: t, name: "render: an update flushes, renders and reads the way back", channels: 1, length: 4096,
+    withRender(t: t, name: "offline-render: an update flushes, renders and reads the way back", channels: 1, length: 4096,
                framesPerUpdate: 128, body: updateDrives);
-    withRender(t: t, name: "render: copyFromChannel copies what fits from its offset, and refuses a channel or offset out of range",
+    withRender(t: t, name: "offline-render: copyFromChannel copies what fits from its offset, and refuses a channel or offset out of range",
                channels: 2, length: 300, framesPerUpdate: 300, body: copyRules);
     outlives(t: t);
-    withRender(t: t, name: "render: the last quantum stops at the length, writing nothing past it", channels: 2, length: 1000,
+    withRender(t: t, name: "offline-render: the last quantum stops at the length, writing nothing past it", channels: 2, length: 1000,
                framesPerUpdate: 256, body: lastQuantumStops);
-    withRender(t: t, name: "render: with less than a quantum left the render is still pending", channels: 1, length: 300,
+    withRender(t: t, name: "offline-render: with less than a quantum left the render is still pending", channels: 1, length: 300,
                framesPerUpdate: 128, body: lessThanAQuantumLeft);
     bytesPerChannel(t: t);
 }

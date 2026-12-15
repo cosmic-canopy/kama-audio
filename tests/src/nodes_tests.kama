@@ -647,13 +647,13 @@ fn string thousand(ref OfflineAudioContext context) {
 }
 
 fn void nodesTests(ref Tally t) {
-    t.verdict(name: "nodes: the ready-made callbacks draw from the global heap and from an Arena", why: readyMade());
-    t.verdict(name: "nodes: a context takes its table and state from the program's memory once, and the last hold gives them back",
+    t.verdict(name: "capacities: the ready-made callbacks draw from the global heap and from an Arena", why: readyMade());
+    t.verdict(name: "capacities: a context takes its table and state from the program's memory once, and the last hold gives them back",
               why: lastHold());
-    t.verdict(name: "nodes: nothing is drawn from the global heap behind the program's back", why: globalHeap());
+    t.verdict(name: "capacities: nothing is drawn from the global heap behind the program's back", why: globalHeap());
     t.verdict(name: "nodes: a context answers the channels, length and sample rate it was made with", why: properties());
     t.verdict(name: "nodes: an option outside Web Audio's ranges is NotSupported, and allocates nothing", why: ranges());
-    t.verdict(name: "nodes: memory with no room is OutOfMemory at every budget short of the context, leaving nothing out",
+    t.verdict(name: "capacities: memory with no room is OutOfMemory at every budget short of the context, leaving nothing out",
               why: noRoom());
     withContext(t: t, name: "nodes: a make takes a row, held after the last drop until the audio side frees it", nodes: 4,
                 body: takesRow);

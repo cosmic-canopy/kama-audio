@@ -529,17 +529,17 @@ fn void connectTests(ref Tally t) {
               nodes: 4, backlog: 16, connections: 1, body: fullConnections);
     withLinks(t: t, name: "connect: a full backlog is TooManyCommands, checked first, and the refusal takes no connection",
               nodes: 4, backlog: 2, connections: 1, body: fullBacklog);
-    withLinks(t: t, name: "connect: a released node fed by a held one is kept, and freed with its feeder", nodes: 4,
+    withLinks(t: t, name: "node-lifetime: a released node fed by a held one is kept, and freed with its feeder", nodes: 4,
               backlog: 16, connections: 4, body: liveInputKeeps);
-    withLinks(t: t, name: "connect: a chain of released nodes is kept while its head is held, and freed whole after it",
+    withLinks(t: t, name: "node-lifetime: a chain of released nodes is kept while its head is held, and freed whole after it",
               nodes: 4, backlog: 16, connections: 4, body: chainKept);
-    withLinks(t: t, name: "connect: a node's own outputs keep nothing alive", nodes: 4, backlog: 16, connections: 4,
+    withLinks(t: t, name: "node-lifetime: a node's own outputs keep nothing alive", nodes: 4, backlog: 16, connections: 4,
               body: outputKeepsNothing);
-    withLinks(t: t, name: "connect: a released cycle nothing feeds is freed whole", nodes: 4, backlog: 16, connections: 4,
+    withLinks(t: t, name: "node-lifetime: a released cycle nothing feeds is freed whole", nodes: 4, backlog: 16, connections: 4,
               body: releasedCycleFreed);
-    withLinks(t: t, name: "connect: a released cycle fed by a held node is kept, and freed whole with its feeder", nodes: 4,
+    withLinks(t: t, name: "node-lifetime: a released cycle fed by a held node is kept, and freed whole with its feeder", nodes: 4,
               backlog: 16, connections: 4, body: cycleFedKept);
-    withLinks(t: t, name: "connect: a released node connected only to itself is freed", nodes: 4, backlog: 16,
+    withLinks(t: t, name: "node-lifetime: a released node connected only to itself is freed", nodes: 4, backlog: 16,
               connections: 4, body: selfLoopFreed);
     withLinks(t: t, name: "connect: a freed node's connections go with it on both sides, once the way back is read",
               nodes: 4, backlog: 16, connections: 1, body: connectionsComeBack);

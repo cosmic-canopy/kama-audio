@@ -524,7 +524,7 @@ unsafe fn string negativeZeroKept() {
 }
 
 unsafe fn void mixTests(ref Tally t) {
-    t.verdict(name: "mix: a stereo buffer's channels stay apart through a gain, which carries both", why: throughAGain());
+    t.verdict(name: "gain: a stereo buffer's channels stay apart through a gain, which carries both", why: throughAGain());
     t.verdict(name: "mix: a sum of one channel is mixed up when a node of two joins it", why: sumMixedUp());
     t.verdict(name: "mix: a constant in the slot a stereo source left carries its own one channel",
               why: constantInAStereoSlot());

@@ -1,4 +1,4 @@
-// buffer source: Web Audio's `AudioBufferSourceNode` (AUD-29, the buffer player; AGENTS.audio.md decisions 3, 4, 32,
+// buffer-source: Web Audio's `AudioBufferSourceNode` (AUD-29, the buffer player; AGENTS.audio.md decisions 3, 4, 32,
 // 41, 44 and 46).
 // - `AudioBufferSourceOptions` take Web Audio's defaults: no loop, loop points of 0, a `playbackRate` of 1 and a
 //   `detune` of 0. The options are a value, so they carry no buffer: a buffer is set with `setBuffer(buffer:)`.
@@ -1434,176 +1434,176 @@ unsafe fn string detuneAutomated() {
 }
 
 unsafe fn void bufferSourceTests(ref Tally t) {
-    t.verdict(name: "buffer source: the options take Web Audio's defaults", why: defaults());
-    t.verdict(name: "buffer source: a make sends its parameters' values, and the source has no input and one output",
+    t.verdict(name: "buffer-source: the options take Web Audio's defaults", why: defaults());
+    t.verdict(name: "buffer-source: a make sends its parameters' values, and the source has no input and one output",
               why: makes());
-    t.verdict(name: "buffer source: its two parameters are its own and apart", why: parametersApart());
-    t.verdict(name: "buffer source: its buffer is set once, on every copy, a second set InvalidState", why: setOnce());
-    t.verdict(name: "buffer source: the row lets its buffer go once the audio side frees it", why: letsGo());
+    t.verdict(name: "buffer-source: its two parameters are its own and apart", why: parametersApart());
+    t.verdict(name: "buffer-source: its buffer is set once, on every copy, a second set InvalidState", why: setOnce());
+    t.verdict(name: "buffer-source: the row lets its buffer go once the audio side frees it", why: letsGo());
     Optional<float64> none = Optional::None;
-    t.verdict(name: "buffer source: it plays its buffer from its start's frame, frame for frame, and ends at its end",
+    t.verdict(name: "buffer-source: it plays its buffer from its start's frame, frame for frame, and ends at its end",
               why: playing(frames: 300, length: 1000, when: 100.0 / 48000.0, offset: 0, duration: none, stopAt: none,
                            check: fromItsStart));
-    t.verdict(name: "buffer source: an offset starts it that far into its buffer",
+    t.verdict(name: "buffer-source: an offset starts it that far into its buffer",
               why: playing(frames: 300, length: 1000, when: 0, offset: 50.0 / 48000.0, duration: none, stopAt: none,
                            check: fromItsOffset));
-    t.verdict(name: "buffer source: an offset of 0.1 s at 48 kHz is frame 4,800 exactly",
+    t.verdict(name: "sub-sample-start: an offset of 0.1 s at 48 kHz is frame 4,800 exactly",
               why: playing(frames: 6000, length: 1400, when: 0, offset: 0.1, duration: none, stopAt: none,
                            check: fromATenth));
     Optional<float64> hundred = Optional::Some(value: 100.0 / 48000.0);
-    t.verdict(name: "buffer source: a duration plays that much of its buffer, then it ends",
+    t.verdict(name: "buffer-source: a duration plays that much of its buffer, then it ends",
               why: playing(frames: 300, length: 1000, when: 0, offset: 10.0 / 48000.0, duration: hundred, stopAt: none,
                            check: forItsDuration));
     Optional<float64> at150 = Optional::Some(value: 150.0 / 48000.0);
-    t.verdict(name: "buffer source: a stop ends it before its buffer does",
+    t.verdict(name: "buffer-source: a stop ends it before its buffer does",
               why: playing(frames: 300, length: 1000, when: 0, offset: 0, duration: none, stopAt: at150, check: toItsStop));
-    t.verdict(name: "buffer source: a buffer of one quantum ends in the quantum it fills",
+    t.verdict(name: "buffer-source: a buffer of one quantum ends in the quantum it fills",
               why: playing(frames: 128, length: 256, when: 0, offset: 0, duration: none, stopAt: none,
                            check: onAQuantumEdge));
-    t.verdict(name: "buffer source: its refusals change nothing, in Web Audio's order", why: refusals());
-    t.verdict(name: "buffer source: with no buffer it plays silence, and one set after the start plays from its offset",
+    t.verdict(name: "buffer-source: its refusals change nothing, in Web Audio's order", why: refusals());
+    t.verdict(name: "buffer-source: with no buffer it plays silence, and one set after the start plays from its offset",
               why: setAfterStart());
-    t.verdict(name: "buffer source: the context holds a buffer once for its sources, and lets it go when the last ends",
+    t.verdict(name: "buffer-source: the context holds a buffer once for its sources, and lets it go when the last ends",
               why: holdsUntilDone());
-    t.verdict(name: "buffer source: a start sends its buffer's install once, its cue and its start; a set after it an attach",
+    t.verdict(name: "buffer-source: a start sends its buffer's install once, its cue and its start; a set after it an attach",
               why: startSends());
-    t.verdict(name: "buffer source: a write into a buffer it plays goes to a copy, every handle seeing the copy",
+    t.verdict(name: "buffer-source: a write into a buffer it plays goes to a copy, every handle seeing the copy",
               why: writeGoesToACopy());
-    t.verdict(name: "buffer source: a write into a held buffer with no room for the copy is OutOfMemory, changing nothing",
+    t.verdict(name: "buffer-source: a write into a held buffer with no room for the copy is OutOfMemory, changing nothing",
               why: writeWithoutRoom());
-    t.verdict(name: "buffer source: a write window writes every channel in place, a channel a slice", why: windowWrites());
-    t.verdict(name: "buffer source: while a write window is open a start or a set of its buffer is InvalidState",
+    t.verdict(name: "buffer-source: a write window writes every channel in place, a channel a slice", why: windowWrites());
+    t.verdict(name: "buffer-source: while a write window is open a start or a set of its buffer is InvalidState",
               why: windowRefuses());
-    t.verdict(name: "buffer source: a write window on a playing buffer writes a copy, and with no room opens empty",
+    t.verdict(name: "buffer-source: a write window on a playing buffer writes a copy, and with no room opens empty",
               why: windowCopies());
-    t.verdict(name: "buffer source: its loop attributes are its options', set through any copy, a time not finite Range",
+    t.verdict(name: "buffer-source: its loop attributes are its options', set through any copy, a time not finite Range",
               why: loopAttributes());
     AudioBufferSourceOptions whole = AudioBufferSourceOptions.make();
     whole.loop = true;
-    t.verdict(name: "buffer source: looping with no points plays its whole buffer round and round, and never ends",
+    t.verdict(name: "buffer-source: looping with no points plays its whole buffer round and round, and never ends",
               why: looping(frames: 100, length: 1000, options: whole, offset: 0, duration: -1, check: wholeLoop));
-    t.verdict(name: "buffer source: a loop's seam is spliced at loopEnd: the frame after its last is loopStart's",
+    t.verdict(name: "buffer-source: a loop's seam is spliced at loopEnd: the frame after its last is loopStart's",
               why: looping(frames: 100, length: 1000, options: loopFrom(start: 20, end: 50), offset: 0, duration: -1,
                            check: pointsLoop));
-    t.verdict(name: "buffer source: a start past loopEnd enters the loop at loopStart",
+    t.verdict(name: "buffer-source: a start past loopEnd enters the loop at loopStart",
               why: looping(frames: 100, length: 1000, options: loopFrom(start: 20, end: 50), offset: 70, duration: -1,
                            check: enteredLoop));
-    t.verdict(name: "buffer source: loopStart at or after loopEnd, or a loopEnd past the buffer, loops the whole buffer",
+    t.verdict(name: "buffer-source: loopStart at or after loopEnd, or a loopEnd past the buffer, loops the whole buffer",
               why: looping(frames: 100, length: 1000, options: loopFrom(start: 50, end: 20), offset: 0, duration: -1,
                            check: wholeLoop));
-    t.verdict(name: "buffer source: a loopEnd past the buffer's end loops to the buffer's end",
+    t.verdict(name: "buffer-source: a loopEnd past the buffer's end loops to the buffer's end",
               why: looping(frames: 100, length: 1000, options: loopFrom(start: 0, end: 500), offset: 0, duration: -1,
                            check: wholeLoop));
-    t.verdict(name: "buffer source: a duration counts what its loop plays, then it ends",
+    t.verdict(name: "buffer-source: a duration counts what its loop plays, then it ends",
               why: looping(frames: 100, length: 1000, options: loopFrom(start: 20, end: 50), offset: 0, duration: 100,
                            check: loopForDuration));
-    t.verdict(name: "buffer source: a loop's points and the loop itself change while it plays", why: loopChanges());
-    t.verdict(name: "buffer source: a playbackRate of 2 reads every other frame, and it ends at its buffer's end",
+    t.verdict(name: "buffer-source: a loop's points and the loop itself change while it plays", why: loopChanges());
+    t.verdict(name: "buffer-source: a playbackRate of 2 reads every other frame, and it ends at its buffer's end",
               why: pitched(frames: 300, rate: 48000, length: 400, options: rated(playbackRate: 2, detune: 0), when: 0, offset: 0,
                            duration: -1, check: everyOther));
-    t.verdict(name: "buffer source: a detune of 1,200 cents doubles the rate",
+    t.verdict(name: "buffer-source: a detune of 1,200 cents doubles the rate",
               why: pitched(frames: 300, rate: 48000, length: 400, options: rated(playbackRate: 1, detune: 1200), when: 0,
                            offset: 0, duration: -1, check: everyOther));
-    t.verdict(name: "buffer source: a rate of 0.5 reads between frames linearly, and past the last frame extrapolates",
+    t.verdict(name: "resample-voice: a rate of 0.5 reads between frames linearly, and past the last frame extrapolates",
               why: pitched(frames: 300, rate: 48000, length: 700, options: rated(playbackRate: 0.5, detune: 0), when: 0,
                            offset: 0, duration: -1, check: halves));
-    t.verdict(name: "buffer source: a buffer at half the context's rate is read between its frames",
+    t.verdict(name: "resample-voice: a buffer at half the context's rate is read between its frames",
               why: pitched(frames: 300, rate: 24000, length: 700, options: rated(playbackRate: 1, detune: 0), when: 0, offset: 0,
                            duration: -1, check: halves));
-    t.verdict(name: "buffer source: a start between frames keeps its fraction",
+    t.verdict(name: "sub-sample-start: a start between frames keeps its fraction",
               why: pitched(frames: 600, rate: 48000, length: 400, options: rated(playbackRate: 1, detune: 0), when: 100.5,
                            offset: 0, duration: -1, check: startBetween));
-    t.verdict(name: "buffer source: an offset between frames reads between them",
+    t.verdict(name: "sub-sample-start: an offset between frames reads between them",
               why: pitched(frames: 600, rate: 48000, length: 200, options: rated(playbackRate: 1, detune: 0), when: 0,
                            offset: 10.25, duration: -1, check: offsetBetween));
-    t.verdict(name: "buffer source: a negative rate plays backwards from its offset, and ends at its buffer's start",
+    t.verdict(name: "buffer-source: a negative rate plays backwards from its offset, and ends at its buffer's start",
               why: pitched(frames: 300, rate: 48000, length: 300, options: rated(playbackRate: -1, detune: 0), when: 0,
                            offset: 50, duration: -1, check: backwards));
-    t.verdict(name: "buffer source: a duration counts the buffer it plays at its rate",
+    t.verdict(name: "buffer-source: a duration counts the buffer it plays at its rate",
               why: pitched(frames: 300, rate: 48000, length: 400, options: rated(playbackRate: 2, detune: 0), when: 0, offset: 0,
                            duration: 100, check: forHalfItsDuration));
     AudioBufferSourceOptions slowLoop = loopFrom(start: 20, end: 50);
     slowLoop.playbackRate = 0.5;
-    t.verdict(name: "buffer source: between the loop's last frame and its start, the reader reads loopStart's",
+    t.verdict(name: "buffer-source: between the loop's last frame and its start, the reader reads loopStart's",
               why: pitched(frames: 100, rate: 48000, length: 200, options: slowLoop, when: 0, offset: 0, duration: -1,
                            check: seamBetween));
-    t.verdict(name: "buffer source: the rate is read once a quantum, at its first frame", why: kRate());
-    t.verdict(name: "buffer source: a rate past 1,024 is clamped to it, as Chromium's and WebKit's are",
+    t.verdict(name: "buffer-source: the rate is read once a quantum, at its first frame", why: kRate());
+    t.verdict(name: "buffer-source: a rate past 1,024 is clamped to it, as Chromium's and WebKit's are",
               why: pitched(frames: 5000, rate: 48000, length: 100, options: rated(playbackRate: 2000, detune: 0), when: 0,
                            offset: 0, duration: -1, check: clamped));
-    t.verdict(name: "buffer source: going backwards, a duration counts what it plays too",
+    t.verdict(name: "buffer-source: going backwards, a duration counts what it plays too",
               why: pitched(frames: 300, rate: 48000, length: 300, options: rated(playbackRate: -1, detune: 0), when: 0,
                            offset: 50, duration: 20, check: backwardsForItsDuration));
-    t.verdict(name: "buffer source: a rate past -1,024 is clamped to it",
+    t.verdict(name: "buffer-source: a rate past -1,024 is clamped to it",
               why: pitched(frames: 5000, rate: 48000, length: 100, options: rated(playbackRate: -2000, detune: 0), when: 0,
                            offset: 4999, duration: -1, check: clampedBackwards));
-    t.verdict(name: "buffer source: a duration made from frame 51, whose time multiplies back past it, plays 51 frames",
+    t.verdict(name: "sub-sample-start: a duration made from frame 51, whose time multiplies back past it, plays 51 frames",
               why: pitched(frames: 300, rate: 48000, length: 200, options: rated(playbackRate: 1, detune: 0), when: 0, offset: 0,
                            duration: 51, check: fiftyOne));
-    t.verdict(name: "buffer source: a start made from frame 51 plays from it, its time multiplying back past it",
+    t.verdict(name: "sub-sample-start: a start made from frame 51 plays from it, its time multiplying back past it",
               why: pitched(frames: 300, rate: 48000, length: 200, options: rated(playbackRate: 1, detune: 0), when: 51,
                            offset: 0, duration: -1, check: fromFrame51));
-    t.verdict(name: "buffer source: a loopStart past the buffer's end loops it whole",
+    t.verdict(name: "buffer-source: a loopStart past the buffer's end loops it whole",
               why: looping(frames: 100, length: 1000, options: loopFrom(start: 150, end: 200), offset: 0, duration: -1,
                            check: loopStartPastTheEnd));
     AudioBufferSourceOptions fastLoop = loopFrom(start: 20, end: 50);
     fastLoop.playbackRate = 1.5;
-    t.verdict(name: "buffer source: a step over the loop's end wraps by the remainder",
+    t.verdict(name: "buffer-source: a step over the loop's end wraps by the remainder",
               why: pitched(frames: 100, rate: 48000, length: 200, options: fastLoop, when: 0, offset: 0, duration: -1,
                            check: overTheSeam));
-    t.verdict(name: "buffer source: going backwards, a loop wraps from loopStart round to loopEnd, and never ends",
+    t.verdict(name: "buffer-source: going backwards, a loop wraps from loopStart round to loopEnd, and never ends",
               why: pitched(frames: 100, rate: 48000, length: 1000, options: loopRated(start: 20, end: 50, playbackRate: -1),
                            when: 0, offset: 40, duration: -1, check: backwardLoop));
-    t.verdict(name: "buffer source: a loopStart below 0 loops from 0",
+    t.verdict(name: "buffer-source: a loopStart below 0 loops from 0",
               why: looping(frames: 100, length: 1000, options: loopFrom(start: -10, end: 50), offset: 0, duration: -1,
                            check: loopFromZero));
-    t.verdict(name: "buffer source: a loopEnd of 0, with loopStart set, loops to the buffer's end",
+    t.verdict(name: "buffer-source: a loopEnd of 0, with loopStart set, loops to the buffer's end",
               why: looping(frames: 100, length: 1000, options: loopFrom(start: 20, end: 0), offset: 0, duration: -1,
                            check: loopToTheEnd));
-    t.verdict(name: "buffer source: a loopEnd below 0 loops to the buffer's end",
+    t.verdict(name: "buffer-source: a loopEnd below 0 loops to the buffer's end",
               why: looping(frames: 100, length: 1000, options: loopFrom(start: 20, end: -10), offset: 0, duration: -1,
                            check: loopToTheEnd));
-    t.verdict(name: "buffer source: a step longer than the loop wraps by whole loops",
+    t.verdict(name: "buffer-source: a step longer than the loop wraps by whole loops",
               why: pitched(frames: 100, rate: 48000, length: 1000, options: loopRated(start: 20, end: 50, playbackRate: 100),
                            when: 0, offset: 30, duration: -1, check: wrapsForwards));
-    t.verdict(name: "buffer source: going backwards, a step longer than the loop wraps by whole loops, landing on loopStart",
+    t.verdict(name: "buffer-source: going backwards, a step longer than the loop wraps by whole loops, landing on loopStart",
               why: pitched(frames: 100, rate: 48000, length: 1000, options: loopRated(start: 20, end: 50, playbackRate: -100),
                            when: 0, offset: 30, duration: -1, check: wrapsBackwards));
-    t.verdict(name: "buffer source: going backwards, a start below loopStart begins at it",
+    t.verdict(name: "buffer-source: going backwards, a start below loopStart begins at it",
               why: pitched(frames: 100, rate: 48000, length: 1000, options: loopRated(start: 20, end: 50, playbackRate: -1),
                            when: 0, offset: 10, duration: -1, check: backwardsFromBelow));
-    t.verdict(name: "buffer source: going backwards, a loopStart moved above the playhead takes it to loopStart",
+    t.verdict(name: "buffer-source: going backwards, a loopStart moved above the playhead takes it to loopStart",
               why: loopStartMovedAbove());
-    t.verdict(name: "buffer source: going backwards, a start past loopEnd plays the tail down into the loop",
+    t.verdict(name: "buffer-source: going backwards, a start past loopEnd plays the tail down into the loop",
               why: pitched(frames: 100, rate: 48000, length: 1000, options: loopRated(start: 20, end: 50, playbackRate: -1),
                            when: 0, offset: 70, duration: -1, check: backwardsFromPast));
-    t.verdict(name: "buffer source: going backwards, the tail past loopEnd reads between its own frames",
+    t.verdict(name: "buffer-source: going backwards, the tail past loopEnd reads between its own frames",
               why: pitched(frames: 100, rate: 48000, length: 200, options: loopRated(start: 20, end: 50, playbackRate: -0.5),
                            when: 0, offset: 70, duration: -1, check: tailBetween));
-    t.verdict(name: "buffer source: going backwards from the buffer's end, a silent frame, then all of it, and it ends",
+    t.verdict(name: "buffer-source: going backwards from the buffer's end, a silent frame, then all of it, and it ends",
               why: pitched(frames: 100, rate: 48000, length: 300, options: rated(playbackRate: -1, detune: 0), when: 0,
                            offset: 100, duration: -1, check: backwardsFromTheEnd));
-    t.verdict(name: "buffer source: an offset past the buffer's end is clamped to it",
+    t.verdict(name: "buffer-source: an offset past the buffer's end is clamped to it",
               why: pitched(frames: 100, rate: 48000, length: 300, options: rated(playbackRate: -1, detune: 0), when: 0,
                            offset: 150, duration: -1, check: backwardsFromTheEnd));
-    t.verdict(name: "buffer source: going backwards from the buffer's end, a duration counts no silent frame",
+    t.verdict(name: "buffer-source: going backwards from the buffer's end, a duration counts no silent frame",
               why: pitched(frames: 100, rate: 48000, length: 300, options: rated(playbackRate: -1, detune: 0), when: 0,
                            offset: 100, duration: 10, check: backwardsFromTheEndForTen));
-    t.verdict(name: "buffer source: looping backwards from past the buffer's end, the tail down into the loop",
+    t.verdict(name: "buffer-source: looping backwards from past the buffer's end, the tail down into the loop",
               why: pitched(frames: 100, rate: 48000, length: 1000, options: loopRated(start: 20, end: 50, playbackRate: -1),
                            when: 0, offset: 150, duration: -1, check: loopFromTheEnd));
-    t.verdict(name: "buffer source: backwards from a stereo buffer's end, each channel's frame past its last is silent",
+    t.verdict(name: "buffer-source: backwards from a stereo buffer's end, each channel's frame past its last is silent",
               why: stereoFromTheEnd());
-    t.verdict(name: "buffer source: a source that fills one quantum ends in it, read by that quantum's update",
+    t.verdict(name: "buffer-source: a source that fills one quantum ends in it, read by that quantum's update",
               why: endsInItsQuantum());
-    t.verdict(name: "buffer source: a whole frame is read exactly beside a frame that is not finite", why: wholeBesideInfinity());
-    t.verdict(name: "buffer source: a detune automated while it plays takes effect from its quantum", why: detuneAutomated());
-    t.verdict(name: "buffer source: a rate that is not a number holds its frame, as a rate of 0 does",
+    t.verdict(name: "resample-voice: a whole frame is read exactly beside a frame that is not finite", why: wholeBesideInfinity());
+    t.verdict(name: "buffer-source: a detune automated while it plays takes effect from its quantum", why: detuneAutomated());
+    t.verdict(name: "buffer-source: a rate that is not a number holds its frame, as a rate of 0 does",
               why: pitched(frames: 300, rate: 48000, length: 300, options: rated(playbackRate: 0, detune: 2000000), when: 0,
                            offset: 0, duration: -1, check: heldStill));
-    t.verdict(name: "buffer source: reading between frames makes the same bits on every leg",
+    t.verdict(name: "same-samples: reading between frames makes the same bits on every leg",
               why: pitched(frames: 2000, rate: 24000, length: 1000, options: rated(playbackRate: 0.75, detune: 37), when: 0,
                            offset: 0, duration: -1, check: sameBits));
-    t.verdict(name: "buffer source: a context declares 1,024 buffers by default, and each takes 184 bytes (160 on wasm32)",
+    t.verdict(name: "buffer-source: a context declares 1,024 buffers by default, and each takes 184 bytes (160 on wasm32)",
               why: bufferCapacity());
 }

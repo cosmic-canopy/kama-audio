@@ -1576,6 +1576,8 @@ hand. Built before the context, which is its first user, so the context's own lo
   - the clock's three copies, in two: their headers and their rows;
   - the state the handle holds.
 
+  A fifth is drawn at the open: the ring its events are kept in, `eventCapacity` slots of the seam's size.
+
   miniaudio's own small allocations inside its open go to the C heap: its converter, and its device list. miniaudio
   also makes them on CoreAudio's thread when it follows a new default device, where the program's memory may not be
   called.
@@ -1594,7 +1596,27 @@ hand. Built before the context, which is its first user, so the context's own lo
   closed.
 - **A start or a stop miniaudio refuses is `InvalidState`:** it refuses a device it has not initialized, or has let go
   of, so before the open and after the close, and on its own account.
-  `state()` is miniaudio's own state, read from any thread, through a read-only pointer, so it stays `const`.
+  `state()` is miniaudio's own state, read from any thread, through a read-only pointer, so it stays `const`, but
+  `Stopped` after a loss until the program starts it again (below).
+- **Its events are miniaudio's notifications** (decision 101), hooked at the open (`notificationCallback`), and told on
+  whichever of miniaudio's threads tells of one, CoreAudio's own among them:
+  - **`stopped` is `Lost`** where the program did not ask for the stop. miniaudio tells of the stops it is asked for
+    too, so the seam marks a stop asked from the make until the first start, and from the program's stop and close
+    until its next start. A loss makes `state()` read `Stopped` until the program starts the device: CoreAudio's loss
+    of a device that is not the default is told while miniaudio leaves its own state started;
+  - **`rerouted` is `Rerouted`** where the device plays on at the new default, or the program has it stopped, and
+    **`Failed`** where it leaves stopped a device the program started: miniaudio could not start it again there. A
+    start miniaudio refuses leaves a device that should run, so a reroute after one is `Failed` too;
+  - **a start, an interruption and an unlock are no event.** An interruption shows in miniaudio's state.
+
+  **They cross in the ring the open draws,** a bounded queue of many writers and one reader. Each slot is a count, a
+  kind and a time. A writer claims the slot whose count says it is free for its place by moving the index past it with
+  a compare-and-swap, writes it, then publishes it by its count, so two of miniaudio's threads telling at once each
+  keep theirs whole. The program takes them on its own thread, oldest first, freeing each slot for the lap after. A
+  slot not yet taken from the lap before is a full ring: the event is counted dropped, and nothing waits. Each is
+  stamped on kama's monotonic clock as it is told, by a `@noheap` reader of it the open hands the seam. A request to
+  keep none is `NotSupported`, and memory with no room for the ring `OutOfMemory`, each leaving it unopened with
+  nothing drawn.
 - **Its callback is miniaudio's data callback.** It hands the context's render interleaved frames (a frame stride of the
   channels, a channel stride of 1). It leaves the floating-point state as the program's (`noDisableDenormals`), so a
   real-time render makes the samples the offline render makes (decision 14).
@@ -1632,7 +1654,8 @@ hand. Built before the context, which is its first user, so the context's own lo
   - on Linux, `pthread`, `m` and `dl` linked.
 - **Tested** (`tests/src/miniaudio_tests.kama`, the `miniaudio` cases, 10 of them on the native legs, each seen red
   against a stub first but the running device's drop, which the mutation pass holds, and decision 65's, seen red against
-  the rule before it):
+  the rule before it, and eight `device-error` cases, each seen red against the seam's empty entries but the two that
+  want no event and the one taking events as another thread tells them, which the mutation pass holds):
   - a make on the null device draws its four blocks from the program's memory, refused at every budget short of them
     with nothing left out, and gives them back at the drop;
   - it opens at the null device's 48 kHz when 44.1 kHz is asked, with the channels asked (2, and 1) and the period
@@ -1659,15 +1682,34 @@ hand. Built before the context, which is its first user, so the context's own lo
     clock or behind it, and a start not beginning a new run;
   - a real-time `AudioContext` on it runs at 48 kHz, `Running`, its `currentTime` advancing across updates, with an
     output latency;
-  - a running device dropped, with no stop and no close, holds four blocks while it runs, gives them all back, and runs
-    no callback after the drop;
+  - a running device dropped, with no stop and no close, holds five blocks while it runs, its make's four and its
+    events' ring, gives them all back, and runs no callback after the drop;
   - on macOS, the host clock CoreAudio stamps with, converted as it converts them, reads between two reads of kama's
     monotonic clock, 1,000 times;
   - PulseAudio's timing info places a callback's frame (decision 78), on every platform, as arithmetic: 384 frames
     past the read one at 48 kHz, the transport 33 µs, are heard 8 ms less 33 µs after the reply, and behind a sink of
     1,989,739 µs that much later; 4,410 frames at 44.1 kHz, 100 ms; a frame 384 before the read one, 8 ms before the
     reply; an hour into the stream, the same as at its start; 72,001 frames, 1.5 s and a frame; and with no bytes a
-    frame, the reply's own moment.
+    frame, the reply's own moment;
+  - its events (decision 101), on the null device, miniaudio's notifications told through a test entry of the seam's
+    and a stop made through miniaudio alone, as the OS makes one:
+    - a stop told between the open and the first start, the stops and starts the program asks for, and its close, tell
+      of no event, and none is counted dropped;
+    - a stop nobody asked for is `Lost`, stamped between kama's clock reads around it, and the device reads `Stopped`;
+      the program's start then runs it, and tells of none;
+    - a stop told while miniaudio says the device runs is `Lost`, and it reads `Stopped` until the program's start;
+    - a reroute before the first start, one running, one while the program has it stopped, then a stop nobody asked for
+      and a reroute, tell of `Rerouted, Rerouted, Rerouted, Lost, Failed`;
+    - a start, an interruption begun and ended, and an unlock tell of none, and leave it `Running`;
+    - three told to a capacity of 2 are taken as two, one counted dropped, and once taken there is room for one more;
+      a request to keep none is `NotSupported`, and memory with no room for the ring `OutOfMemory`, each leaving it
+      `Unopened`, the latter with no block added;
+    - two threads telling of a thousand reroutes each at once have all 2,000 taken, none dropped, each `Rerouted` and
+      stamped between kama's clock reads around the run;
+    - a million reroutes told on another thread to a capacity of 8, taken as they come, as a context's update takes them
+      while one of miniaudio's threads tells, are each whole: `Rerouted`, stamped no earlier than the one taken before
+      and no later than kama's clock after the run, and each taken or counted dropped. A slot taken before its writer
+      wrote it reads as an older event's time, or none.
 - **The real-output leg** (decision 61): `tools/test.sh` runs each native build again with `KAMA_AUDIO_TESTS` set to
   `real-output`. That runs only `real output`'s case, on the machine's default output, writing silence:
   - the default output opens at a rate in the range, runs, and is heard on kama's clock ahead of the read (−10 to
@@ -3788,3 +3830,28 @@ hang** (`.scratch/events101/mutate.py`, `src/device.kama` and `src/realtime.kama
   capacity, the events read added to the update before's, never answered, or each read into the first place, the
   device's drops not read, an event answered one past those read or at a negative place, and the storage drawn from the
   global heap rather than the program's memory (by the count of the context's parts with no room).
+
+### The miniaudio device's events (decision 101's second part, 2026-12-14)
+
+The seam hooks miniaudio's notifications and keeps the device's events in a ring of many writers the open draws from
+the program's memory. Red first: five of the eight `device-error` cases on miniaudio, against the seam's entries
+answering none; the two that want no event, and the one taking events as another thread tells them, were green first.
+**25 of 25 caught, one by a hang** (`.scratch/events101/mutate2.py`, `csrc/kama_audio_miniaudio.c` and
+`src/miniaudio.kama` restored byte for byte after each):
+- **the handler:** every stop taken as a loss, a loss not marked or not read by the state, a start not ending a loss or
+  not making the next stop unasked, a stop or a close not asking its stop, every reroute `Rerouted`, a reroute stopped
+  by the program or one running taken as `Failed`, an interruption taken as a stop, and the handler not set at the open;
+- **the ring:** a slot claimed by a plain store rather than a compare-and-swap (by the two threads' case), a full ring's
+  event not counted, a slot's count not set at the open, a taken slot not freed for the next lap, an event not stamped,
+  and a full ring's writer reloading its place for ever, which hangs (caught at the run's 400 s bound);
+- **the kama side:** `Lost` and `Rerouted` swapped, an event's time not read, a capacity of none taken, the ring drawn
+  from the global heap rather than the program's memory, and its drops answered as 0;
+- **two were missed at first and the cases sharpened:**
+  - the device taken as running from its make rather than from its first start. No case told of an event before the
+    first start, so a stop and a reroute told then now are, wanting none and `Rerouted`;
+  - a take trusting the index rather than the slot's own count, which reads a slot claimed and not yet written. The
+    case taking a million reroutes as another thread tells them catches it, 13 to 403 taken out of order in each of 5
+    runs of 5.
+
+  The slots' release and acquire pairs are held by review, as the command ring's are: a weak-memory race no
+  deterministic case holds.

@@ -19,8 +19,15 @@ typedef void (*kama_audio_ma_render)(void *user, float *output, int32_t channels
    frame reaches the device (`stamped`), at `at` nanoseconds on the host clock, at `position` on its own count of frames. */
 typedef void (*kama_audio_ma_note)(void *user, int64_t frames, int32_t stamped, int64_t at, double position);
 
+/* kama's monotonic clock, in nanoseconds: what a device's events are stamped with (decision 101). */
+typedef int64_t (*kama_audio_ma_now)(void);
+
 int64_t kama_audio_ma_size(void);
 int64_t kama_audio_ma_align(void);
+
+/* The bytes one of a device's events takes in the ring they are kept in, a multiple of 8 and aligned to 8: the program's
+   side draws `capacity` of them (decision 101). */
+int64_t kama_audio_ma_event_bytes(void);
 
 /* Makes the context in the block at `at`: miniaudio's null backend alone when `nullOutput`, else every backend this
    platform has but the null one, so a machine with no output refuses the open instead of playing to nothing.
@@ -34,6 +41,28 @@ int32_t kama_audio_ma_outputs(void *at);
    for. 0 when opened, 1 when refused. */
 int32_t kama_audio_ma_open(void *at, int32_t channels, int64_t period, kama_audio_ma_render render, void *user,
                            kama_audio_ma_note note, void *noteUser);
+
+/* Hands the seam the ring the device's events are kept in (decision 101), before the open: `capacity` events at `ring`,
+   drawn from the program's memory and never moved, and the clock each is stamped with. miniaudio's notifications are
+   handed to the seam from the open: a stop the program did not ask for is a loss, and the device reads stopped until
+   the program starts it; a reroute is one, or a failure when it leaves the device stopped that should run; an
+   interruption is none. miniaudio may tell of one on any of its threads, so the ring takes several writers, each
+   event's slot claimed by an atomic index and published by its own count, and one past the capacity is counted as
+   dropped, never waited for. */
+void kama_audio_ma_events(void *at, void *ring, int64_t capacity, kama_audio_ma_now now);
+
+/* The oldest event not yet taken, on the program's thread: 1 with its kind (0 failed, 1 lost, 2 rerouted) and its time
+   written to `out[0]` and `out[1]`, or 0. */
+int32_t kama_audio_ma_take_event(void *at, int64_t *out);
+
+/* The events it had no room to keep, since the open. */
+int64_t kama_audio_ma_events_dropped(const void *at);
+
+/* The tests' seam: hands the seam a notification of miniaudio's `type` (1 stopped, 2 rerouted, 3 and 4 an interruption
+   begun and ended) as a backend does, and stops the device through miniaudio alone, as the OS would, the program not
+   having asked (0 when stopped). */
+void kama_audio_ma_notify(void *at, int32_t type);
+int32_t kama_audio_ma_stop_behind(void *at);
 
 int64_t kama_audio_ma_rate(const void *at);     /* the device's rate, in whole Hz */
 int64_t kama_audio_ma_period(const void *at);   /* the frames a callback asks for */

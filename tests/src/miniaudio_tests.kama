@@ -25,9 +25,11 @@ import { Tally, countedIn, core::println, core::env::envOr, std::time::monotonic
          std::memory::Owned, audio::AudioMemory, audio::AudioDevice, audio::boxDevice, audio::AudioContext,
          audio::AudioContextOptions, audio::AudioContextState, audio::AudioError, audio::DeviceRequest, audio::DeviceFormat,
          audio::DeviceError, audio::DeviceState, audio::DeviceTimestamp, audio::DeviceUnderruns,
-         audio::MiniaudioDevice, audio::MiniaudioDeviceOptions };
+         audio::MiniaudioDevice, audio::MiniaudioDeviceOptions, audio::DeviceEvent, audio::DeviceEventKind, thr_start,
+         thr_join };
 
-export { miniaudioTests, realOutputTests, miniaudioOutputsIn, miniaudioEntryLatencyIn, miniaudioStampedIn, miniaudioClockedIn };
+export { miniaudioTests, realOutputTests, miniaudioOutputsIn, miniaudioEntryLatencyIn, miniaudioStampedIn, miniaudioClockedIn,
+         miniaudioNotifyIn, miniaudioStopBehindIn };
 
 // The package's seams into a miniaudio device (`friend` grants in `src/miniaudio.kama`).
 fn int32 miniaudioOutputsIn(ref MiniaudioDevice device) { return device.outputs(); }
@@ -37,6 +39,10 @@ fn int64 miniaudioEntryLatencyIn(ref MiniaudioDevice device) { return device.ent
 fn int64 miniaudioStampedIn(ref MiniaudioDevice device) { return device.stampedCalls(); }
 
 fn int32 miniaudioClockedIn(ref MiniaudioDevice device) { return device.clockedBackend(); }
+
+@noheap fn void miniaudioNotifyIn(ref MiniaudioDevice device, int32 type) { device.notify(type: type); }
+
+fn bool miniaudioStopBehindIn(ref MiniaudioDevice device) { return device.stopBehind(); }
 
 // The seam's host clock, as CoreAudio converts its stamps: -1 off Apple.
 extern "kama_audio_miniaudio.h";
@@ -524,7 +530,9 @@ unsafe fn string droppedWhileRunning() {
         DeviceTimestamp t = heardPast(device: d, beyond: 512, ms: 3000);
         if (!t.known) { return "no callback ran within 3 s of the start"; }
         int64 held = c[0];
-        if (held != 4) { return "a running device held ${held} blocks where four were due"; }
+        if (held != 5) {
+            return "a running device held ${held} blocks where five were due: its make's four and the ring its events are kept in, drawn at the open";
+        }
     }
     int64 calls = cells[0];
     sleep(d: Duration.fromMillis(ms: 60));
@@ -589,6 +597,310 @@ unsafe fn string pulseTimingPlacesAFrame() {
     return "";
 }
 
+// ---- a device's events (decision 101) ---------------------------------------------------------------------------------
+
+// miniaudio's notifications, as the seam's tests' entry numbers them.
+comptime int32 STARTED = 0;
+comptime int32 STOPPED = 1;
+comptime int32 REROUTED = 2;
+comptime int32 INTERRUPTION_BEGAN = 3;
+comptime int32 INTERRUPTION_ENDED = 4;
+comptime int32 UNLOCKED = 5;
+
+fn string kindNamed(DeviceEventKind k) {
+    return match (k) {
+        case Failed: "Failed";
+        case Lost: "Lost";
+        case Rerouted: "Rerouted";
+    };
+}
+
+// Every event the device kept, taken in order and named: "Lost, Rerouted".
+unsafe fn string takenFrom(ref MiniaudioDevice d) {
+    string out = "";
+    bool more = true;
+    while (more) {
+        Optional<DeviceEvent> e = d.takeEvent();
+        match (e) {
+            case Some(value: x): {
+                string k = kindNamed(k: x.kind);
+                out = out.isEmpty() ? copy k : out + ", " + k;
+            }
+            case None: { more = false; }
+        };
+    }
+    return out;
+}
+
+// The null device opened, keeping `capacity` events, its callback writing silence into `cells`, and started: what went
+// wrong, or "".
+unsafe fn string openAndStart(ref MiniaudioDevice d, isize capacity, UnsafePtr<int64> cells) {
+    DeviceRequest request = DeviceRequest.make(channels: 2);
+    request.eventCapacity = capacity;
+    string o = openedAs(r: openRecording(device: d, request: request, cells: cells));
+    if (o != "") { return "the open answered '${o}'"; }
+    string st = calledAs(r: d.start());
+    return st == "" ? "" : "the start answered '${st}'";
+}
+
+// A stop told between the open and the first start, the stops and starts the program asks for, and its close, tell of
+// no event.
+unsafe fn string askedStopsTellNone() {
+    Optional<MiniaudioDevice> made = deviceWith(options: nullOptions());
+    MiniaudioDevice d = match (give made) { case Some(value: x): give x; case None: { return "the null device was refused"; } };
+    InlineArray<int64>#(8) cells = [0; (8)];
+    string o = openedAs(r: openRecording(device: d, request: DeviceRequest.make(channels: 2), cells: addr(of: cells[0])));
+    if (o != "") { return "the open answered '${o}'"; }
+    miniaudioNotifyIn(device: d, type: STOPPED);
+    string early = takenFrom(d: d);
+    if (!early.isEmpty()) { return "a stop told before the first start told of [${early}]"; }
+    string first = calledAs(r: d.start());
+    if (first != "") { return "the start answered '${first}'"; }
+    string a = calledAs(r: d.stop());
+    string b = calledAs(r: d.start());
+    string c = calledAs(r: d.stop());
+    string e = calledAs(r: d.start());
+    if (a != "" || b != "" || c != "" || e != "") { return "a stop, a start, a stop and a start answered '${a}', '${b}', '${c}' and '${e}'"; }
+    d.close();
+    string events = takenFrom(d: d);
+    if (!events.isEmpty()) { return "the stops and starts the program asked for, and its close, told of [${events}]"; }
+    int64 dropped = d.eventsDropped();
+    return dropped == 0 ? "" : "${dropped} events were counted dropped where none was told of";
+}
+
+// A stop through miniaudio alone, as the OS makes one, is Lost, at a time between kama's clock reads around it, and the
+// device reads stopped; the program's start then runs it, and tells of none.
+unsafe fn string unaskedStopIsLost() {
+    Optional<MiniaudioDevice> made = deviceWith(options: nullOptions());
+    MiniaudioDevice d = match (give made) { case Some(value: x): give x; case None: { return "the null device was refused"; } };
+    InlineArray<int64>#(8) cells = [0; (8)];
+    string why = openAndStart(d: d, capacity: 8, cells: addr(of: cells[0]));
+    if (!why.isEmpty()) { return why; }
+    int64 before = nowNanos();
+    if (!miniaudioStopBehindIn(device: d)) { return "miniaudio refused the stop"; }
+    int64 after = nowNanos();
+    Optional<DeviceEvent> got = d.takeEvent();
+    DeviceEvent e = match (got) { case Some(value: x): x; case None: { return "a stop nobody asked for told of no event"; } };
+    string k = kindNamed(k: e.kind);
+    if (k != "Lost") { return "a stop nobody asked for told of ${k}, not Lost"; }
+    int64 at = e.nanos;
+    if (at < before || at > after) { return "the loss was stamped ${at} ns, outside kama's clock reads around it, ${before} to ${after}"; }
+    string s = stateNamed(s: d.state());
+    if (s != "Stopped") { return "after a stop nobody asked for the device read ${s}, not Stopped"; }
+    string st = calledAs(r: d.start());
+    if (st != "") { return "the program's start after the loss answered '${st}'"; }
+    s = stateNamed(s: d.state());
+    if (s != "Running") { return "the program's start after the loss left it ${s}"; }
+    string more = takenFrom(d: d);
+    return more.isEmpty() ? "" : "the program's start after the loss told of [${more}]";
+}
+
+// A stop miniaudio tells of while it still says the device runs, as CoreAudio's loss of a device that is not the default
+// is told, is Lost, and the device reads stopped until the program starts it; the program's stop then tells of none.
+unsafe fn string stopToldWhileRunning() {
+    Optional<MiniaudioDevice> made = deviceWith(options: nullOptions());
+    MiniaudioDevice d = match (give made) { case Some(value: x): give x; case None: { return "the null device was refused"; } };
+    InlineArray<int64>#(8) cells = [0; (8)];
+    string why = openAndStart(d: d, capacity: 8, cells: addr(of: cells[0]));
+    if (!why.isEmpty()) { return why; }
+    miniaudioNotifyIn(device: d, type: STOPPED);
+    string events = takenFrom(d: d);
+    if (events != "Lost") { return "a stop told while miniaudio says it runs told of [${events}], not [Lost]"; }
+    string s = stateNamed(s: d.state());
+    if (s != "Stopped") { return "after a stop told while miniaudio says it runs the device read ${s}, not Stopped"; }
+    string st = calledAs(r: d.start());
+    s = stateNamed(s: d.state());
+    if (st != "" || s != "Running") { return "the program's start after the loss answered '${st}' and left it ${s}"; }
+    string sp = calledAs(r: d.stop());
+    events = takenFrom(d: d);
+    return events.isEmpty() ? "" : "the program's start and stop after the loss told of [${events}]";
+}
+
+// A reroute is Rerouted before the first start, while the device runs, and while the program has it stopped, and Failed
+// when it leaves stopped a device that should run.
+unsafe fn string reroutes() {
+    Optional<MiniaudioDevice> made = deviceWith(options: nullOptions());
+    MiniaudioDevice d = match (give made) { case Some(value: x): give x; case None: { return "the null device was refused"; } };
+    InlineArray<int64>#(8) cells = [0; (8)];
+    string o = openedAs(r: openRecording(device: d, request: DeviceRequest.make(channels: 2), cells: addr(of: cells[0])));
+    if (o != "") { return "the open answered '${o}'"; }
+    miniaudioNotifyIn(device: d, type: REROUTED);
+    string first = calledAs(r: d.start());
+    if (first != "") { return "the start answered '${first}'"; }
+    miniaudioNotifyIn(device: d, type: REROUTED);
+    string a = calledAs(r: d.stop());
+    miniaudioNotifyIn(device: d, type: REROUTED);
+    string b = calledAs(r: d.start());
+    if (!miniaudioStopBehindIn(device: d)) { return "miniaudio refused the stop"; }
+    miniaudioNotifyIn(device: d, type: REROUTED);
+    if (a != "" || b != "") { return "the program's stop and start answered '${a}' and '${b}'"; }
+    string events = takenFrom(d: d);
+    string want = "Rerouted, Rerouted, Rerouted, Lost, Failed";
+    return events == want ? "" : "a reroute before the start, running, stopped by the program, then after a loss told of [${events}], not [${want}]";
+}
+
+// A start, an interruption begun or ended, and an unlock tell of none.
+unsafe fn string notificationsThatAreNoEvent() {
+    Optional<MiniaudioDevice> made = deviceWith(options: nullOptions());
+    MiniaudioDevice d = match (give made) { case Some(value: x): give x; case None: { return "the null device was refused"; } };
+    InlineArray<int64>#(8) cells = [0; (8)];
+    string why = openAndStart(d: d, capacity: 8, cells: addr(of: cells[0]));
+    if (!why.isEmpty()) { return why; }
+    miniaudioNotifyIn(device: d, type: STARTED);
+    miniaudioNotifyIn(device: d, type: INTERRUPTION_BEGAN);
+    miniaudioNotifyIn(device: d, type: INTERRUPTION_ENDED);
+    miniaudioNotifyIn(device: d, type: UNLOCKED);
+    string events = takenFrom(d: d);
+    if (!events.isEmpty()) { return "a start, an interruption begun and ended, and an unlock told of [${events}]"; }
+    string s = stateNamed(s: d.state());
+    return s == "Running" ? "" : "they left the device ${s}, not Running";
+}
+
+// It keeps the request's eventCapacity: one past it is dropped and counted, and once taken there is room again; a
+// request to keep none is NotSupported, and memory with no room for them OutOfMemory, each leaving it unopened.
+unsafe fn string eventsToItsCapacity() {
+    Optional<MiniaudioDevice> refused = deviceWith(options: nullOptions());
+    MiniaudioDevice r = match (give refused) { case Some(value: x): give x; case None: { return "the null device was refused"; } };
+    InlineArray<int64>#(8) cells = [0; (8)];
+    DeviceRequest none = DeviceRequest.make(channels: 2);
+    none.eventCapacity = 0;
+    string o = openedAs(r: openRecording(device: r, request: none, cells: addr(of: cells[0])));
+    string rs = stateNamed(s: r.state());
+    if (o != "NotSupported" || rs != "Unopened") { return "an open to keep no event answered '${o}' and left it ${rs}"; }
+    InlineArray<int64>#(4) counted = [0; (4)];
+    counted[3] = -1;
+    MiniaudioDeviceOptions tight = nullOptions();
+    tight.memory = countedIn(cells: addr(of: counted[0]));
+    Optional<MiniaudioDevice> roomless = deviceWith(options: tight);
+    MiniaudioDevice n = match (give roomless) { case Some(value: x): give x; case None: { return "the null device was refused"; } };
+    int64 blocks = counted[0];
+    counted[3] = counted[1];
+    o = openedAs(r: openRecording(device: n, request: DeviceRequest.make(channels: 2), cells: addr(of: cells[0])));
+    string ns = stateNamed(s: n.state());
+    if (o != "OutOfMemory" || ns != "Unopened" || counted[0] != blocks) {
+        return "an open with no room for its events answered '${o}', left it ${ns}, and ${counted[0]} blocks out where ${blocks} were";
+    }
+    Optional<MiniaudioDevice> made = deviceWith(options: nullOptions());
+    MiniaudioDevice d = match (give made) { case Some(value: x): give x; case None: { return "the null device was refused"; } };
+    string why = openAndStart(d: d, capacity: 2, cells: addr(of: cells[0]));
+    if (!why.isEmpty()) { return why; }
+    miniaudioNotifyIn(device: d, type: REROUTED);
+    miniaudioNotifyIn(device: d, type: REROUTED);
+    miniaudioNotifyIn(device: d, type: REROUTED);
+    string events = takenFrom(d: d);
+    if (events != "Rerouted, Rerouted") { return "three told to a capacity of 2 were taken as [${events}]"; }
+    int64 dropped = d.eventsDropped();
+    if (dropped != 1) { return "${dropped} were counted dropped, not the 1 past the capacity"; }
+    miniaudioNotifyIn(device: d, type: REROUTED);
+    events = takenFrom(d: d);
+    return events == "Rerouted" ? "" : "once taken, one more was taken as [${events}]";
+}
+
+comptime int32 TOLD = 1000;
+
+// The second thread's half of `twoThreadsAtOnce`: a thousand reroutes told, then done.
+@noheap @onPanic(recover: 0)
+unsafe fn int32 rerouteOnAnotherThread(UnsafePtr user) {
+    UnsafePtr<MiniaudioDevice> d = cast<UnsafePtr<MiniaudioDevice>>(user);
+    int32 i = 0;
+    while (i < TOLD) {
+        miniaudioNotifyIn(device: d[0], type: REROUTED);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Two threads telling of a thousand events each at once, as miniaudio may on two of its threads, have every one kept
+// whole: two thousand taken, each Rerouted at a time on kama's clock, none dropped.
+unsafe fn string twoThreadsAtOnce() {
+    Optional<MiniaudioDevice> made = deviceWith(options: nullOptions());
+    MiniaudioDevice d = match (give made) { case Some(value: x): give x; case None: { return "the null device was refused"; } };
+    InlineArray<int64>#(8) cells = [0; (8)];
+    string why = openAndStart(d: d, capacity: 4096, cells: addr(of: cells[0]));
+    if (!why.isEmpty()) { return why; }
+    int64 before = nowNanos();
+    if (thr_start(cb: rerouteOnAnotherThread, user: cast<UnsafePtr>(addr(of: d))) != 0) { return "no second thread"; }
+    int32 i = 0;
+    while (i < TOLD) {
+        miniaudioNotifyIn(device: d, type: REROUTED);
+        i = i + 1;
+    }
+    thr_join();
+    int64 after = nowNanos();
+    int64 taken = 0;
+    int64 odd = 0;
+    bool more = true;
+    while (more) {
+        Optional<DeviceEvent> e = d.takeEvent();
+        match (e) {
+            case Some(value: x): {
+                taken = taken + 1;
+                if (x.kind != DeviceEventKind::Rerouted || x.nanos < before || x.nanos > after) { odd = odd + 1; }
+            }
+            case None: { more = false; }
+        };
+    }
+    int64 dropped = d.eventsDropped();
+    if (taken != 2 * cast<int64>(TOLD) || dropped != 0) { return "of 2000 told at once, ${taken} were taken and ${dropped} counted dropped"; }
+    return odd == 0 ? "" : "${odd} of them were not a reroute stamped between kama's clock reads around them";
+}
+
+comptime int32 STREAM = 1000000;
+
+// The second thread's half of `takenWhileTold`: a million reroutes told, then done.
+@noheap @onPanic(recover: 0)
+unsafe fn int32 streamOnAnotherThread(UnsafePtr user) {
+    UnsafePtr<MiniaudioDevice> d = cast<UnsafePtr<MiniaudioDevice>>(user);
+    int32 i = 0;
+    while (i < STREAM) {
+        miniaudioNotifyIn(device: d[0], type: REROUTED);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Events taken while another thread tells of them, as the program's update takes them while one of miniaudio's threads
+// tells, are each whole: every one Rerouted, stamped no earlier than the one taken before it and no later than kama's
+// clock read after the run, and every one told taken or counted dropped. A slot taken before its writer had written it
+// would read as an older event's time, or as none.
+unsafe fn string takenWhileTold() {
+    Optional<MiniaudioDevice> made = deviceWith(options: nullOptions());
+    MiniaudioDevice d = match (give made) { case Some(value: x): give x; case None: { return "the null device was refused"; } };
+    InlineArray<int64>#(8) cells = [0; (8)];
+    string why = openAndStart(d: d, capacity: 8, cells: addr(of: cells[0]));
+    if (!why.isEmpty()) { return why; }
+    int64 before = nowNanos();
+    if (thr_start(cb: streamOnAnotherThread, user: cast<UnsafePtr>(addr(of: d))) != 0) { return "no second thread"; }
+    int64 taken = 0;
+    int64 odd = 0;
+    int64 last = before;
+    int64 firstOdd = 0;
+    bool done = false;
+    while (!done) {
+        Optional<DeviceEvent> e = d.takeEvent();
+        match (e) {
+            case Some(value: x): {
+                taken = taken + 1;
+                if (x.kind != DeviceEventKind::Rerouted || x.nanos < last) {
+                    if (odd == 0) { firstOdd = taken; }
+                    odd = odd + 1;
+                }
+                if (x.nanos > last) { last = x.nanos; }
+            }
+            case None: {
+                int64 dropped = d.eventsDropped();
+                if (taken + dropped >= cast<int64>(STREAM) || nowNanos() - before > 20000000000) { done = true; }
+            }
+        };
+    }
+    thr_join();
+    int64 after = nowNanos();
+    int64 dropped = d.eventsDropped();
+    if (taken + dropped != cast<int64>(STREAM)) { return "of a million told, ${taken} were taken and ${dropped} counted dropped"; }
+    if (last > after) { return "the newest taken was stamped ${last} ns, after kama's clock read after the run, ${after}"; }
+    return odd == 0 ? "" : "${odd} of the ${taken} taken were not a reroute stamped no earlier than the one before, the first the ${firstOdd}th";
+}
+
 unsafe fn void miniaudioTests(ref Tally t) {
     t.verdict(name: "miniaudio: PulseAudio's timing info places a callback's frame by the frames written past the read one, less the transport, plus the sink",
               why: pulseTimingPlacesAFrame());
@@ -611,6 +923,21 @@ unsafe fn void miniaudioTests(ref Tally t) {
     t.verdict(name: "miniaudio: three stalls are counted, at least one underrun of one frame, and on real output 3,000 frames at most, a refusal naming the device's rate and period",
               why: stallsAreCountedAsAnOutputCan());
     hostClockCase(t: t);
+    t.verdict(name: "device-error: on miniaudio, a stop told before the first start, the stops and starts the program asks for, and its close, tell of no event",
+              why: askedStopsTellNone());
+    t.verdict(name: "device-error: on miniaudio, a stop nobody asked for is Lost at its time, and the device reads stopped until started",
+              why: unaskedStopIsLost());
+    t.verdict(name: "device-error: on miniaudio, a stop told while miniaudio says the device runs is Lost, and it reads stopped",
+              why: stopToldWhileRunning());
+    t.verdict(name: "device-error: on miniaudio, a reroute is Rerouted before the start, running, or stopped by the program, and Failed where it leaves stopped a device that should run",
+              why: reroutes());
+    t.verdict(name: "device-error: on miniaudio, a start, an interruption and an unlock tell of no event", why: notificationsThatAreNoEvent());
+    t.verdict(name: "device-error: on miniaudio, it keeps the request's eventCapacity, one past it dropped and counted, none asked NotSupported, no room OutOfMemory",
+              why: eventsToItsCapacity());
+    t.verdict(name: "device-error: on miniaudio, events taken while another thread tells of a million are each whole and in order, every one taken or counted dropped",
+              why: takenWhileTold());
+    t.verdict(name: "device-error: on miniaudio, two threads telling of a thousand events each at once have every one kept",
+              why: twoThreadsAtOnce());
 }
 
 // ---- the real-output leg (decision 61) --------------------------------------------------------------------------------

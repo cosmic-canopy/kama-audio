@@ -25,7 +25,7 @@ file @compileFor(!ARCH_WASM32);
 // - **It is native only:** the file is gated `!ARCH_WASM32`, and the web's device is the Wasm Audio Worklet's.
 
 import { AudioMemory, AudioDevice, PagePort, DeviceRender, DeviceRequest, DeviceFormat, DeviceError, DeviceState, DeviceTimestamp,
-         DeviceUnderruns, DeviceEvent, audio::rt::OutputClock, audio::rt::TripleBuffer, audio::rt::CapacityError,
+         DeviceUnderruns, DeviceEvent, DeviceEventKind, audio::store::Slots, audio::rt::OutputClock, audio::rt::TripleBuffer, audio::rt::CapacityError,
          audio::graph::MOST_CHANNELS, std::memory::Shared, std::time::monotonicNow };
 
 export { MiniaudioDevice, MiniaudioDeviceOptions };
@@ -38,7 +38,16 @@ extern "kama_audio_miniaudio.h";
 // What the seam's data callback tells the device's clock before each render (the header's `kama_audio_ma_note`).
 @foreignEntry @noheap @noparks fnptr void ClockNote(UnsafePtr user, int64 frames, int32 stamped, int64 at, float64 position);
 
+// kama's monotonic clock, which the seam stamps a device's events with (the header's `kama_audio_ma_now`).
+@foreignEntry @noheap @noparks fnptr int64 EventClock();
+
 extern fn int64 kama_audio_ma_size();
+extern fn int64 kama_audio_ma_event_bytes();
+extern fn void kama_audio_ma_events(UnsafePtr at, UnsafePtr ring, int64 capacity, EventClock now);
+extern fn int32 kama_audio_ma_take_event(UnsafePtr at, UnsafePtr<int64> out);
+extern fn int64 kama_audio_ma_events_dropped(UnsafeConstPtr<uint8> at);
+extern fn void kama_audio_ma_notify(UnsafePtr at, int32 type);
+extern fn int32 kama_audio_ma_stop_behind(UnsafePtr at);
 extern fn int64 kama_audio_ma_align();
 extern fn int32 kama_audio_ma_make(UnsafePtr at, int32 nullOutput);
 extern fn int32 kama_audio_ma_outputs(UnsafePtr at);
@@ -93,13 +102,17 @@ type resource MiniaudioState {
     TripleBuffer<OutputClock, uint8, AudioMemory> crossing;   // the clock, from the device's thread to the program's
     OutputClock clock;      // the device's thread's own once it starts; the program's until then
     bool counts = false;    // whether the OS's own clock is read, so its underruns are known
+    AudioMemory memory;
+    Optional<Slots<int64, AudioMemory>> eventRing;   // the seam's ring of the device's events, from the open (decision 101)
     SeamBlock seam;
 
-    public unsafe ctor make(SeamBlock seam, TripleBuffer<OutputClock, uint8, AudioMemory> crossing) {
+    public unsafe ctor make(SeamBlock seam, TripleBuffer<OutputClock, uint8, AudioMemory> crossing, AudioMemory memory) {
         this.seam = give seam;
         this.crossing = give crossing;
         this.clock = OutputClock.make(rate: 1, heardAfter: 0, entryLatency: 0);
         this.counts = false;
+        this.memory = memory;
+        this.eventRing = Optional::None;
     }
 
     public unsafe fn Result<DeviceFormat, DeviceError> open(DeviceRequest request, DeviceRender render, UnsafePtr user) {
@@ -109,6 +122,32 @@ type resource MiniaudioState {
             || (request.sampleRate != 0 && (request.sampleRate < LOWEST || request.sampleRate > HIGHEST))) {
             return Result::Err(error: DeviceError::NotSupported);
         }
+        // Its events' ring, drawn from the program's memory and handed to the seam before the open (decision 101): one of
+        // no event is NotSupported, no room OutOfMemory.
+        if (request.eventCapacity < 1) { return Result::Err(error: DeviceError::NotSupported); }
+        if (this.eventRing.isNone()) {
+            int64 words = kama_audio_ma_event_bytes() / 8;
+            if (cast<int64>(request.eventCapacity) > 9223372036854775807 / words) {
+                return Result::Err(error: DeviceError::OutOfMemory);
+            }
+            Optional<isize> count = try cast<isize>(cast<int64>(request.eventCapacity) * words);
+            isize cells = match (count) {
+                case Some(value: n): n;
+                case None: { return Result::Err(error: DeviceError::OutOfMemory); }
+            };
+            Result<Slots<int64, AudioMemory>, CapacityError> took =
+                Slots::<int64, AudioMemory>.take(allocator: this.memory, capacity: cells);
+            match (give took) {
+                case Ok(value: s): { this.eventRing = Optional::Some(value: give s); }
+                case Err(error: e): { return Result::Err(error: DeviceError::OutOfMemory); }
+            };
+        }
+        UnsafePtr ring = match (this.eventRing) {
+            case Some(value: s): cast<UnsafePtr>(s.firstMut());
+            case None: null;
+        };
+        EventClock stamp = eventNow;
+        kama_audio_ma_events(at: this.seam.place(), ring: ring, capacity: cast<int64>(request.eventCapacity), now: stamp);
         ClockNote note = noteClock;
         int32 opened = kama_audio_ma_open(at: this.seam.place(), channels: request.channels, period: request.period,
                                           render: render, user: user, note: note,
@@ -180,6 +219,21 @@ type resource MiniaudioState {
         return u;
     }
 
+    // The oldest of its events the seam kept, or none (decision 101).
+    public unsafe fn Optional<DeviceEvent> takeEvent() {
+        InlineArray<int64>#(2) got = [0; (2)];
+        if (kama_audio_ma_take_event(at: this.seam.place(), out: addr(of: got[0])) == 0) { return Optional::None; }
+        DeviceEventKind kind = got[0] == 1 ? DeviceEventKind::Lost
+                             : (got[0] == 2 ? DeviceEventKind::Rerouted : DeviceEventKind::Failed);
+        return Optional::Some(value: DeviceEvent.make(kind: kind, nanos: got[1]));
+    }
+
+    public unsafe const fn int64 eventsDropped() { return kama_audio_ma_events_dropped(at: this.seam.reading()); }
+
+    public unsafe fn void notify(int32 type) { kama_audio_ma_notify(at: this.seam.place(), type: type); }
+
+    public unsafe fn bool stopBehind() { return kama_audio_ma_stop_behind(at: this.seam.place()) == 0; }
+
     public unsafe fn int32 outputs() { return kama_audio_ma_outputs(at: this.seam.place()); }
 
     public unsafe const fn int64 entryLatency() { return kama_audio_ma_entry_latency(at: this.seam.reading()); }
@@ -191,6 +245,9 @@ type resource MiniaudioState {
     // The device stopped for good before what its callbacks write goes: its clock and the crossing.
     unsafe ~MiniaudioState() { kama_audio_ma_close(at: this.seam.place()); }
 }
+
+// kama's monotonic clock, for the seam's events, on whichever thread miniaudio tells of one.
+@noheap unsafe fn int64 eventNow() { return cast<int64>(monotonicNow().rawNanos); }
 
 // The seam's note, on the device's thread: its user pointer is the device's state.
 @noheap unsafe fn void noteClock(UnsafePtr user, int64 frames, int32 stamped, int64 at, float64 position) {
@@ -206,6 +263,8 @@ type resource MiniaudioDevice implements AudioDevice {
     friend audiotests::miniaudioEntryLatencyIn[entryLatency];
     friend audiotests::miniaudioStampedIn[stampedCalls];
     friend audiotests::miniaudioClockedIn[clockedBackend];
+    friend audiotests::miniaudioNotifyIn[notify];
+    friend audiotests::miniaudioStopBehindIn[stopBehind];
 
     private ctor adopt(Shared<MiniaudioState, AudioMemory> inner) { this.inner = give inner; }
 
@@ -232,7 +291,8 @@ type resource MiniaudioDevice implements AudioDevice {
             case Err(error: e): { return Result::Err(error: DeviceError::OutOfMemory); }
         };
         Optional<Shared<MiniaudioState, AudioMemory>> state =
-            try new(allocator: options.memory) MiniaudioState.make(seam: give seam, crossing: give crossing);
+            try new(allocator: options.memory) MiniaudioState.make(seam: give seam, crossing: give crossing,
+                                                                   memory: options.memory);
         return match (give state) {
             case Some(value: s): Result::Ok(value: MiniaudioDevice.adopt(inner: give s));
             case None: Result::Err(error: DeviceError::OutOfMemory);
@@ -258,9 +318,9 @@ type resource MiniaudioDevice implements AudioDevice {
     // None: its callback reaches the context's audio side in the program's own memory (decision 71).
     public fn Optional<PagePort> pagePort() { return Optional::None; }
 
-    public fn Optional<DeviceEvent> takeEvent() { return Optional::None; }
+    public fn Optional<DeviceEvent> takeEvent() { return this.inner.takeEvent(); }
 
-    public fn int64 eventsDropped() { return 0; }
+    public fn int64 eventsDropped() { return this.inner.eventsDropped(); }
 
     // ---- the tests' seam ----
 
@@ -276,4 +336,9 @@ type resource MiniaudioDevice implements AudioDevice {
     // gives one: 1 CoreAudio, 2 PulseAudio, 0 any other.
     private const fn int64 stampedCalls() { return this.inner.stampedCalls(); }
     private const fn int32 clockedBackend() { return this.inner.clockedBackend(); }
+
+    // Hands the seam a notification of miniaudio's `type` as a backend does (1 stopped, 2 rerouted, 3 and 4 an
+    // interruption begun and ended), and stops the device through miniaudio alone, as the OS would (decision 101).
+    private fn void notify(int32 type) { this.inner.notify(type: type); }
+    private fn bool stopBehind() { return this.inner.stopBehind(); }
 }

@@ -77,6 +77,13 @@ typedef const kama_audio_pa_timing *(*kama_audio_pa_info)(ma_pa_stream *);
 typedef struct { void *m; int64_t seq; } kama_audio_pa_ask;
 #endif
 
+/* One of a device's events (decision 101): its kind and time, and its slot's count, which says whether it is published. */
+typedef struct {
+    _Atomic int64_t seq;
+    int64_t kind;
+    int64_t nanos;
+} kama_audio_ma_event;
+
 typedef struct {
     ma_context context;
     ma_device device;
@@ -99,6 +106,16 @@ typedef struct {
     _Atomic int64_t overloads;
     /* the callbacks the OS's own clock stamped, counted on the device's thread */
     _Atomic int64_t stampedCalls;
+    /* the device's events (decision 101): the ring the program's side drew, its writers' index and its reader's */
+    kama_audio_ma_event *events;
+    int64_t eventCapacity;
+    kama_audio_ma_now now;
+    _Atomic int64_t eventHead;
+    int64_t eventTail;
+    _Atomic int64_t eventsDropped;
+    /* whether the device is stopped by the program's asking (or not yet started), and lost since its last start */
+    _Atomic int32_t stopAsked;
+    _Atomic int32_t lost;
 #if defined(__APPLE__)
     AudioUnit unit;
     AudioObjectID object;
@@ -127,6 +144,95 @@ typedef struct {
 
 int64_t kama_audio_ma_size(void) { return (int64_t)sizeof(kama_audio_ma); }
 int64_t kama_audio_ma_align(void) { return (int64_t)_Alignof(kama_audio_ma); }
+int64_t kama_audio_ma_event_bytes(void) { return (int64_t)sizeof(kama_audio_ma_event); }
+
+enum { KAMA_AUDIO_FAILED = 0, KAMA_AUDIO_LOST = 1, KAMA_AUDIO_REROUTED = 2 };
+
+void kama_audio_ma_events(void *at, void *ring, int64_t capacity, kama_audio_ma_now now) {
+    kama_audio_ma *m = (kama_audio_ma *)at;
+    m->events = (kama_audio_ma_event *)ring;
+    m->eventCapacity = capacity;
+    m->now = now;
+    for (int64_t i = 0; i < capacity; i++) {
+        atomic_init(&m->events[i].seq, i);
+        m->events[i].kind = 0;
+        m->events[i].nanos = 0;
+    }
+    atomic_init(&m->eventHead, 0);
+    m->eventTail = 0;
+}
+
+/* Keeps an event of `kind`, stamped now, on whichever thread miniaudio tells of it: a slot whose count says it is free
+   for this place is claimed by moving the index past it, written, then published by its count. A slot not yet taken
+   from a lap before is a full ring, and the event is counted dropped. */
+static void keepEvent(kama_audio_ma *m, int64_t kind) {
+    if (m->events == NULL || m->eventCapacity < 1) { return; }
+    int64_t nanos = m->now != NULL ? m->now() : 0;
+    int64_t place = atomic_load_explicit(&m->eventHead, memory_order_relaxed);
+    for (;;) {
+        kama_audio_ma_event *e = &m->events[place % m->eventCapacity];
+        int64_t seq = atomic_load_explicit(&e->seq, memory_order_acquire);
+        if (seq == place) {
+            if (atomic_compare_exchange_weak_explicit(&m->eventHead, &place, place + 1, memory_order_relaxed,
+                                                      memory_order_relaxed)) {
+                e->kind = kind;
+                e->nanos = nanos;
+                atomic_store_explicit(&e->seq, place + 1, memory_order_release);
+                return;
+            }
+        } else if (seq < place) {
+            atomic_fetch_add_explicit(&m->eventsDropped, 1, memory_order_relaxed);
+            return;
+        } else {
+            place = atomic_load_explicit(&m->eventHead, memory_order_relaxed);
+        }
+    }
+}
+
+int32_t kama_audio_ma_take_event(void *at, int64_t *out) {
+    kama_audio_ma *m = (kama_audio_ma *)at;
+    if (m->events == NULL || m->eventCapacity < 1) { return 0; }
+    kama_audio_ma_event *e = &m->events[m->eventTail % m->eventCapacity];
+    if (atomic_load_explicit(&e->seq, memory_order_acquire) != m->eventTail + 1) { return 0; }
+    out[0] = e->kind;
+    out[1] = e->nanos;
+    atomic_store_explicit(&e->seq, m->eventTail + m->eventCapacity, memory_order_release);
+    m->eventTail = m->eventTail + 1;
+    return 1;
+}
+
+int64_t kama_audio_ma_events_dropped(const void *at) {
+    return atomic_load_explicit(&((kama_audio_ma *)at)->eventsDropped, memory_order_relaxed);
+}
+
+/* miniaudio's notification, on whichever of its threads tells of it (decision 101). */
+static void onNotification(const ma_device_notification *notification) {
+    kama_audio_ma *m = (kama_audio_ma *)notification->pDevice->pUserData;
+    if (notification->type == ma_device_notification_type_stopped) {
+        /* A stop the program asked for is none; one nobody asked for is a loss, and the device reads stopped until the
+           program starts it, since miniaudio leaves its own state started where CoreAudio loses a device that is not
+           the default. */
+        if (!atomic_load_explicit(&m->stopAsked, memory_order_acquire)) {
+            atomic_store_explicit(&m->lost, 1, memory_order_release);
+            keepEvent(m, KAMA_AUDIO_LOST);
+        }
+    } else if (notification->type == ma_device_notification_type_rerouted) {
+        /* A reroute that leaves stopped a device that should run is a failure: miniaudio could not start it again. */
+        int32_t running = ma_device_get_state(notification->pDevice) == ma_device_state_started;
+        int32_t asked = atomic_load_explicit(&m->stopAsked, memory_order_acquire);
+        keepEvent(m, running || asked ? KAMA_AUDIO_REROUTED : KAMA_AUDIO_FAILED);
+    }
+}
+
+void kama_audio_ma_notify(void *at, int32_t type) {
+    kama_audio_ma *m = (kama_audio_ma *)at;
+    ma_device_notification n = ma_device_notification_init(&m->device, (ma_device_notification_type)type);
+    onNotification(&n);
+}
+
+int32_t kama_audio_ma_stop_behind(void *at) {
+    return ma_device_stop(&((kama_audio_ma *)at)->device) == MA_SUCCESS ? 0 : 1;
+}
 
 #if defined(__APPLE__)
 static const AudioObjectPropertyAddress overloadAddress = {
@@ -305,6 +411,10 @@ int32_t kama_audio_ma_make(void *at, int32_t nullOutput) {
     kama_audio_ma *m = (kama_audio_ma *)at;
     memset(m, 0, sizeof *m);
     atomic_init(&m->overloads, 0);
+    atomic_init(&m->eventsDropped, 0);
+    atomic_init(&m->eventHead, 0);
+    atomic_init(&m->stopAsked, 1);
+    atomic_init(&m->lost, 0);
     ma_backend backends[MA_BACKEND_COUNT];
     size_t count = 0;
     if (nullOutput) {
@@ -345,6 +455,7 @@ int32_t kama_audio_ma_open(void *at, int32_t channels, int64_t period, kama_audi
     config.noFixedSizedCallback = MA_TRUE;
     config.noDisableDenormals = MA_TRUE;
     config.dataCallback = onData;
+    config.notificationCallback = onNotification;
     config.pUserData = m;
     m->render = render;
     m->user = user;
@@ -389,15 +500,22 @@ int32_t kama_audio_ma_start(void *at) {
     m->pulseAskedAt = 0;
     m->pulseKnown = 0;
 #endif
+    /* From here a stop is one nobody asked for, and a loss told before is over. A start miniaudio refuses leaves a device
+       that should run: a reroute that finds it stopped is then a failure. */
+    atomic_store_explicit(&m->stopAsked, 0, memory_order_release);
+    atomic_store_explicit(&m->lost, 0, memory_order_release);
     return ma_device_start(&m->device) == MA_SUCCESS ? 0 : 1;
 }
 
 int32_t kama_audio_ma_stop(void *at) {
-    return ma_device_stop(&((kama_audio_ma *)at)->device) == MA_SUCCESS ? 0 : 1;
+    kama_audio_ma *m = (kama_audio_ma *)at;
+    atomic_store_explicit(&m->stopAsked, 1, memory_order_release);
+    return ma_device_stop(&m->device) == MA_SUCCESS ? 0 : 1;
 }
 
 void kama_audio_ma_close(void *at) {
     kama_audio_ma *m = (kama_audio_ma *)at;
+    atomic_store_explicit(&m->stopAsked, 1, memory_order_release);
     if (m->opened) {
 #if defined(__APPLE__)
         letGoOfCoreAudio(m);
@@ -416,6 +534,7 @@ int32_t kama_audio_ma_state(const void *at) {
     const kama_audio_ma *m = (const kama_audio_ma *)at;
     if (m->closed) { return 3; }
     if (!m->opened) { return 0; }
+    if (atomic_load_explicit(&((kama_audio_ma *)at)->lost, memory_order_acquire)) { return 1; }
     return ma_device_get_state(&m->device) == ma_device_state_started ? 2 : 1;
 }
 

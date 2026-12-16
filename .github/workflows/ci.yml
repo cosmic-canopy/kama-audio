@@ -76,7 +76,10 @@ jobs:
           key: kama-${{ runner.os }}-${{ runner.arch }}-${{ steps.pin.outputs.build }}
 
       # On Windows the gate runs in msys2 UCRT64, as on the machine that develops it, with the Windows PATH inherited
-      # so emsdk's and node's own setup steps reach it.
+      # so emsdk's and node's own setup steps reach it. perl is msys2's, named: the gate's perl forks, sets a process
+      # group and edits files by msys2's paths, which a Windows perl next on the inherited PATH cannot ("The setpgrp
+      # function is unimplemented"). msys2's git brought it until git 2.56.1-2 (2026-12-16) moved it to git-perl, and
+      # the gate's step refuses any other perl before it starts.
       - uses: msys2/setup-msys2@v2
         if: runner.os == 'Windows'
         with:
@@ -84,7 +87,7 @@ jobs:
           update: true
           path-type: inherit
           install: >-
-            make bison flex diffutils git unzip curl procps-ng mingw-w64-ucrt-x86_64-curl
+            make bison flex diffutils git perl unzip curl procps-ng mingw-w64-ucrt-x86_64-curl
             mingw-w64-ucrt-x86_64-clang
 
       # Unprivileged user namespaces for an unzipped Chrome for Testing's sandbox, which Ubuntu's AppArmor refuses. apt
@@ -183,6 +186,9 @@ jobs:
           for t in emcc node; do
             command -v "$t" >/dev/null || { echo "::error title=gate (${{ matrix.name }})::no $t on PATH, so the wasm legs would be skipped"; exit 1; }
           done
+          if [ "$RUNNER_OS" = Windows ] && [ "$(perl -e 'print $^O')" != msys ]; then
+            echo "::error title=gate (${{ matrix.name }})::perl is $(command -v perl), not msys2's, which the gate's forks, process groups and paths need"; exit 1
+          fi
           tools/test.sh 2>&1 | tee ../gate.log | awk -v title="gate (${{ matrix.name }})" -f .github/annotate.awk
 
       # What failed, as annotations: a setup step's last lines when the gate never started, else the gate's FAIL lines

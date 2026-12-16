@@ -35,8 +35,8 @@ a virtual output (93), the page route's two real-time checks left out on Firefox
 carrying none of the program's files (95), the loop's player measured on both web routes (96), its volume (97), its
 memory held and its times compared (98), its costs recorded with their causes (99), the loader that picks a web route
 (100), a device's errors with their cause (101), a second thread's start held to its own bound (102), the upper tier's
-voices, stealing, limit and variations (103), its mixer, emitters, fade and levels (104) and a node's parameters past
-two (105),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
+voices, stealing, limit and variations (103), its mixer, emitters, fade and levels (104), a node's parameters past
+two (105) and its attributes (106),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
 This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
@@ -4946,7 +4946,8 @@ Those questions stay in kyoten's `audio.md`.
      - **The rule:**
        - a node's first two parameters stay in its own row, as now, so no gain or source changes;
        - the rest come from `parameterCapacity`, a declared capacity of both contexts' options, 512 by default (a
-         panner's four for each of 128 panners), drawn once at the make and never grown (decision 6);
+         panner's four for each of 128 panners; 1,280 since decision 106), drawn once at the make and never grown
+         (decision 6);
        - the pool hands them out in chunks of two, a node's chunks chained from its row, so any free chunk serves any
          node and the pool never fragments: N nodes of a kind need N × ⌈(count − 2) / 2⌉ chunks, always enough. That is
          the correction: nodes taking runs of different lengths from one pool would fragment it, and a program's
@@ -4958,6 +4959,31 @@ Those questions stay in kyoten's `audio.md`.
        - the `Mixer` checks its context's capacities against what its voices need at its make (decision 104).
      - **Why:** a footprint calculated up front holds for every node kind to come, a program's own among them, and a
        program pays for the parameters it uses, not for the widest node's in every row.
+     - **Made precise the same day (decision 106):** a node's attributes are parameters from the pool too, so the
+       default is 1,280, a panner's nine past its two for each of 128 panners, the reason kept.
+106. **Decided on 2026-12-16: a node's attributes are parameters past its public ones, from decision 105's pool, the
+     program setting them and never automating them** (AUD-30's first part, building `PannerNode`).
+     - **The problem.** Besides its six parameters, Web Audio's panner has attributes a program sets and cannot
+       automate: `panningModel`, `distanceModel`, `refDistance`, `maxDistance` and `rolloffFactor` (the cones come with
+       their row), the distances doubles in the spec. Kept a row each, as the buffer source's loop attributes are (48
+       bytes a row), every node row pays about 64 bytes more (4 %), the cost decision 105 turned down for parameters.
+     - **The peers:** FMOD treats every DSP setting as a parameter (`DSP::setParameterFloat`, `Int`, `Bool` and `Data`)
+       and takes its distances as floats (`ChannelControl::set3DMinMaxDistance(float mindistance, float maxdistance)`);
+       Chromium keeps the spec's doubles.
+     - **The owner** took "Parameters from the pool". Turned down: a row each, exact doubles on both sides, every node
+       row 64 bytes more and more again with each later kind's attributes; and typed records in the pool, a chunk
+       holding two parameters or one attribute record, every chunk 32 bytes to 40 and the automation's one array of
+       parameters split in two.
+     - **The rule:**
+       - a node's attributes are parameters past its public ones, in the same pool, reset to their defaults at its make,
+         set by a command of their own and never by a timeline, and no `AudioParam` answers them;
+       - a getter answers the exact double the program set, which the program side keeps (a `[[current value]]` holds a
+         float64 in the 16 bytes its float32 took with its padding), and the render computes with it rounded to a
+         float32, as FMOD's are, the same on every leg;
+       - a panner takes eleven parameters, two in its row and nine from the pool, so `parameterCapacity`'s default is
+         1,280, 128 panners, as decision 105 had it for their four.
+     - **Why:** what a node of one kind needs is paid by that kind alone, and every later kind's attributes fit the same
+       pool with no new mechanism.
 
 ## Where the truth is
 

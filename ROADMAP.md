@@ -28,7 +28,7 @@ render's work held as a record.
 
 | id | item | why |
 |---|---|---|
-| AUD-44 | **The offline render's output written a block at a time**: each quantum's destination block copied into the render's buffer a channel at once, not a sample at a time through two checked calls (the loop: 28 % of its offline render) | [decision 99](AGENTS.audio.md#decided) |
+| AUD-44 | *Claimed: the Mac, 2026-12-16* **The offline render's output written a block at a time**: each quantum's destination block copied into the render's buffer a channel at once, not a sample at a time through two checked calls (the loop: 28 % of its offline render) | [decision 99](AGENTS.audio.md#decided) |
 | AUD-45 | **The render's CPU work held as a record**: the loop's offline render counted in instructions executed, which no load moves, and held as its size and memory are, a rise failing until written down; on CI's Linux job under Valgrind's cachegrind, after AUD-44 so it starts from the faster render's numbers | [detail](ROADMAP_DETAIL.md#instructions) |
 
 ## NEXT: a slice per example

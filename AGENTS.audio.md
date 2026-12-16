@@ -1478,7 +1478,21 @@ natively. What it built is SPEC.md; how, session by session, follows.
          them, the gain into the destination past the master, for step 5's cases to hold once the master's level can
          be set. 571 cases natively in debug, none failed. The loop's web code re-recorded: `TooManyVoices` and
          `InvalidAccess`' new text, 160 to 179 B raw.
-       - **Next:** CI on the push; this Mac's whole gate, macOS's leg; then step 2c, a stop's fade.
+       - **CI on 4aa70a5:** Linux and Windows green.
+       - **This Mac's gate on 4aa70a5,** macOS's leg (21 min 48 s, a load average up to 122 from kama's own suite):
+         2,849 lines `ok` and two red, neither in what the session touched.
+         - The triple case's "only 1 takes were made" on the wasm release leg, as once before under load: run three
+           times alone on the gate's build at a load of 4, it passed each time.
+         - The web device's errors case in Firefox, debug, main in a worker: an event stamped at
+           1,797,450,460,890,359,808 ns, 256 ns before its window's start. Both are multiples of 256 ns, float64's step
+           at epoch nanoseconds: under pthreads emscripten's `emscripten_get_now()` is `timeOrigin + performance.now()`,
+           each thread reading its own `timeOrigin` once (`src/lib/libcore.js:1442`), so the page's stamp and the
+           worker's mark agree only to that rounding and the browser's timer. Run three times alone, it passed each
+           time. AUD-46 holds the decision: the bound the cases hold two threads' times to, or one clock for both.
+         The loop's times warned at that load and were not re-recorded.
+       - **Next:** step 2c, a stop's fade, whose timing is a question for the owner: commands cross at the next
+         update's flush, so a fade scheduled from `currentTime` in a real-time context lands about a frame late, and a
+         ramp landing late takes effect at once (decision 32), a click.
        - **The empty `kama.lock` at the package's root,** dated 2026-12-15 and untracked, is not this session's, and is
          left as found.
 

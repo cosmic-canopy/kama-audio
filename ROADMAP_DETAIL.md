@@ -37,8 +37,41 @@ kyoten's fps example (KYR-65).
     They play on the loop's WAV and buffer player (SPEC.md).
   - **then the rest of the list below,** unchanged.
 
-  Nothing is dropped, and the Done below is the second part's. Which part each feature falls in is settled with this
-  slice's layout.
+  Nothing is dropped, and the Done below is the second part's.
+- **The first part, laid out** (decisions 103 and 104, 2026-12-16):
+  - **its rows** (FEATURES.md), each `built`, or `partial` with its first-part rungs ✓; every other row of the list
+    below is the second part's:
+    - Listener, its one listener (several, later);
+    - Emitter;
+    - Panning, equal power (HRTF with AUD-15 to AUD-18);
+    - Distance attenuation, linear, inverse and exponential (a curve, later);
+    - Playback rate and detune at the voices' linear rung, which a sound's random pitch rides;
+    - Sounds and their variations, Voices, Voice limits and stealing, Priority, and Buses.
+  - **the lower tier first, in Web Audio's names** (decision 3), each held by goldens checked against the spec's
+    formulas in float64:
+    - `PannerNode`: the `"equalpower"` model and the three distance models at Web Audio's defaults (inverse,
+      `refDistance` 1, `maxDistance` 10,000, `rolloffFactor` 1), its position and orientation as `AudioParam`s, mono and
+      stereo inputs as the spec's equal-power algorithm takes them. Its cone attributes come with Cones' row;
+    - `AudioListener`, the context's one: `listener()` joins `BaseAudioContext`, beside `currentTime()` and `update()`,
+      since the mixer drives either context through it;
+    - a start at 0, Web Audio's "now", applied in the quantum it lands in and never counted late, which the upper
+      tier's plays use (decision 32's call with no time of its own).
+  - **then the upper tier, the public module `audio::sound`,** on the lower tier's public API alone (decision 2):
+    - `Mixer`, owning its context (decision 104). Its options declare the voices (64), emitters, buses and sounds, and
+      the seed its random picks draw from, so one seed picks the same on every leg;
+    - `Sound`: its variations, weighted, and how it picks (random never the last twice, shuffle, sequential, random);
+      its priority (128), `gain`, random pitch in cents and volume in ±dB, limit and steal rule, fade (10 ms) and bus;
+      and whether it is placed, with its panner's distance settings;
+    - `play`, returning a `Voice` (decision 103): at an emitter, at a fixed place, or unplaced. A voice's stop and
+      setters return an error once it ended or was stolen;
+    - `Bus`, the master the mixer's own and the rest under it, and `Emitter`, its voices following it as it moves;
+    - the conversions between dB and `gain`.
+  - **its check, `examples/sfx`'s first form:** a scripted scene, footsteps with variations around a listener and shots
+    past a limit stolen, on two buses under the master. It is rendered offline to its golden on every leg, and played
+    live natively and on both web routes, muted, as the loop is, its costs recorded as the loop's are.
+  - **asked on the way:** whether a level changed while a voice plays ramps, and over how long, when Buses' row is
+    built (Godot interpolates every change across its 512-frame step, and FMOD Core ramps one by default); and how far
+    ahead of the update's playhead a frame's plays are stamped on each route, measured.
 - **What it builds:**
   - the upper tier: sounds and their variations, sound definitions as data, voices, limits and stealing, virtual voices,
     priority, cooldown, buses, sends, ducking, game parameters and built-in parameters;
@@ -51,8 +84,7 @@ kyoten's fps example (KYR-65).
   - biquads, the compressor and the stereo panner;
   - meters, the channel rules, and choosing the device and following it.
 - **Questions for when it comes up:**
-  - a `Sound`'s record, laid out with the first part (a voice's handle, stealing's default, the voice count and how a
-    sound picks its variation are decision 103);
+  - a `Sound`'s record past the first part's (decisions 103 and 104 shaped the first);
   - each sound's default resampling rung;
   - the algorithmic reverb's design: a feedback delay network, and which reference.
 - **Done:**

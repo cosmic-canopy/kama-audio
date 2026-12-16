@@ -34,9 +34,9 @@ budget (90), CI's browser leg on fake outputs (91), the loop's web legs on them 
 a virtual output (93), the page route's two real-time checks left out on Firefox's mock (94), a worklet's instance
 carrying none of the program's files (95), the loop's player measured on both web routes (96), its volume (97), its
 memory held and its times compared (98), its costs recorded with their causes (99), the loader that picks a web route
-(100), a device's errors with their cause (101), a second thread's start held to its own bound (102) and the upper
-tier's voices, stealing, limit and variations (103),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where
-it could be.
+(100), a device's errors with their cause (101), a second thread's start held to its own bound (102), the upper tier's
+voices, stealing, limit and variations (103) and its mixer, emitters, fade and levels (104),** on the evidence in
+[RESEARCH.md](RESEARCH.md), measured where it could be.
 This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
@@ -46,10 +46,12 @@ This repository's documents, each to one purpose:
 
 **Now: AUD-30's first part, the sounds an fps needs** (ROADMAP.md § NOW; decision 62): sounds and their variations,
 voices with limits and stealing, priority, buses, and an emitter and a listener with equal-power panning and distance
-attenuation, which kyoten's audio module binds. Its questions were answered on 2026-12-16 (decision 103): a voice is a
-value id safe when stale, a limit steals the lowest priority then the quietest, a context holds 64 voices, and a sound
-never plays the same variation twice running. Its layout comes next, then its build, test-first. AUD-43 to AUD-45
-shipped on 2026-12-16. The move to kyoten's pin, 0.9.1165, waits for kama's fix of KAMA_GAPS.md KAUD-22, as the owner chose on
+attenuation, which kyoten's audio module binds. Its questions were answered and it was laid out on 2026-12-16
+(decisions 103 and 104; ROADMAP_DETAIL.md § AUD-30): a `Mixer` owns its context and runs it in one `update()`; a voice
+is a value id safe when stale, an emitter, a bus and a sound counted resources; a limit steals the lowest priority then
+the quietest, a context holds 64 voices, a voice cut short fades over 10 ms, a sound never plays the same variation
+twice running, and levels are linear gains. Its build is next, test-first, the lower tier's `PannerNode` and
+`AudioListener` first. AUD-43 to AUD-45 shipped on 2026-12-16. The move to kyoten's pin, 0.9.1165, waits for kama's fix of KAMA_GAPS.md KAUD-22, as the owner chose on
 2026-12-16, its KR-531 port made (`7550801`).
 
 **AUD-29, a sample-exact loop, the first slice, shipped on 2026-12-15,** built test-first, depth-first, on the web and
@@ -1323,10 +1325,17 @@ natively. What it built is SPEC.md; how, session by session, follows.
          stolen; a limit steals the lowest priority, 0 to 256 and 128 by default, then the quietest as heard; a context
          holds 64 voices by default, a sound unlimited unless it says; and a sound picks its variation by weighted
          random, never the last twice. Priority joins the first part.
-       - **Next:** AUD-30's first part's layout, then its build, test-first: the `audio::sound` module on the lower
-         tier's public API, run in `update()` on the program's thread (decisions 2, 3, 10 and 62), its rows settled
-         (whether random pitch brings `playbackRate` and `detune` into the part, and which of distance's models), its
-         row claimed and pushed first.
+       - **AUD-30's first part claimed** (`3aeab9b`) **and laid out** (ROADMAP_DETAIL.md § AUD-30): laying it out
+         found four more questions, put with the peers read at source (RESEARCH.md § 23.5), and the owner decided each
+         (decision 104): a `Mixer` owns its context; an emitter is a counted resource, asked twice, since the first
+         proposal, a value id, leaned on kyoten's components, and the owner holds the package to the general answer for
+         any engine, kyoten binding it as kyoten needs; a voice cut short fades over 10 ms; and levels are linear
+         gains, dB beside them. By the emitter's reasons a bus and a sound are counted resources too. Its rows are
+         settled: the listener, the emitter, equal-power panning, the three distance models, playback rate and detune
+         at the linear rung, sounds and their variations, voices, limits and stealing, priority and buses.
+       - **Next:** AUD-30's first part's build, test-first, in the layout's order: the lower tier's `PannerNode`,
+         `AudioListener` and a start at 0 never late, each held by goldens against the spec's formulas in float64; then
+         `audio::sound`; then `examples/sfx`'s first form.
        - **The empty `kama.lock` at the package's root,** dated 2026-12-15 and untracked, is not this session's, and is
          left as found.
 
@@ -4866,6 +4875,54 @@ Those questions stay in kyoten's `audio.md`.
      - **Why:** where the peers agree each takes their shipped default, and where they differ the choice that leaves
        the game least to handle; none limits what a later rung adds, since virtual voices, cooldown, sends and the rest
        of AUD-30's second part join as options on the same sound and voice.
+     - **Made precise the same day (decision 104):** a `Voice` is a value id for the general reason above, a voice
+       ending or stolen without the program, so a handle to it must answer "gone" safely wherever it is kept. That kyoten
+       keeps one in a component is kyoten's binding, not the reason.
+104. **Decided on 2026-12-16: a `Mixer` owns its context and runs the upper tier in its one `update()`, an emitter is a
+     counted resource, a voice stopped or stolen fades over 10 ms, and levels are linear gains with dB beside them**
+     (AUD-30's first part; decisions 2, 4, 6, 10 and 103; RESEARCH.md § 23).
+     - **What was asked:** laying out the first part found four questions of the API decision 103 left open: what holds
+       the voices, buses and emitters and runs them each frame; how a program holds an emitter; how a voice cut short
+       ends; and what unit a level is in. Each was put with how it works and what the peers do, read at their source:
+       Godot's audio server at `ca637b8` (`servers/audio/audio_server.cpp`), miniaudio 0.11.26, FMOD Core's manual,
+       Wwise's 2017.2 SDK headers, and Unreal 5.0's `SoundConcurrencySettings`.
+     - **"A Mixer owning its context":** `audio::sound::Mixer.make(context:, options:)` takes either context by `give`.
+       Its `update()` runs the context's, reads which voices ended, then steals, places and turns the frame's plays into
+       commands stamped from that update (decision 10). `context()` reaches the graph for a program that also wires
+       nodes. So a frame is one call, as FMOD Studio's system owns its Core system and takes one `update()`, and
+       miniaudio's `ma_engine` owns its node graph and, by default, its device. Turned down: a `Mixer` handed the context
+       at each update, which owns nothing but asks two calls in order, a missed or reversed one playing the frame's
+       sounds a frame late.
+     - **"Counted resource" for an emitter, asked twice.** First proposed as a value id removed explicitly, as Wwise's
+       game objects are, for kyoten's components' sake. The owner: "I assume option 1 is the production grade solution?
+       This is also a kyoten question and not just a general audio question right? We always want to lean on the general
+       purpose library being general enough for other engiens and kyoten can be specific for it's purpose." Asked again
+       on decision 4's own reasons, the owner took the counted resource:
+       - an `Emitter` is made from a mixer and owned by the program, as a node is; copies share it and the last drop frees
+         its slot, so it cannot leak and needs no remove call. A voice still playing on it holds where it last was;
+       - its table is a declared capacity, and a make past it returns an error (decision 6);
+       - turned down: a value id removed explicitly, which holds a forgotten emitter's slot until the mixer drops; and
+         no emitter, FMOD's 3D attributes on each instance, which leaves a moving thing's every voice to the program and
+         drops decision 3's word;
+       - **by the same reasons a `Bus` and a `Sound` are counted resources:** each is long-lived, made and owned by the
+         program, and a `Sound` holds its variations' `AudioBuffer`s. The master bus is the mixer's own;
+       - how kyoten binds an emitter, a component holding it or kyoten's own table, is kyoten's (KYR-15).
+     - **"10 ms fade, per sound":** a voice the program stops or a limit steals ramps its gain linearly to 0 over 10 ms,
+       then its source stops, so its output never steps to silence, a click. A sound may set its own fade, 0 included.
+       Its slot is free at once for the voice that took it; its nodes play out the fade, so a context's node capacity
+       covers the voices fading as well as the playing. Godot fades a stopped voice over one 512-frame mix step, 10.7 ms
+       at 48 kHz, and FMOD Core ramps a volume change "to avoid a pop" by default. Turned down: a cut, with a fade on
+       request, Unreal's `voice_steal_release_time` of 0 and miniaudio's `ma_sound_stop`.
+     - **"Linear gain, with dB helpers":** a sound's and a bus's level is `gain`, linear, 1 unchanged and 0 silence, as
+       the graph's `GainNode` is, with conversions from dB and back beside it; the random spread stays ±dB (decision
+       103). FMOD Core's `setVolume` is "Units: Linear… Default: 1", Wwise's API takes "a multiplier where 0 means
+       silence and 1 means no change", and miniaudio's `ma_sound_set_volume` is linear with `ma_volume_db_to_linear`
+       beside it; dB is the authoring tools' unit, and Godot's. Turned down: dB throughout the upper tier, where a
+       program using both tiers converts between them.
+     - **Why:** each is the general answer for any program, the package's own rules applied: one call a frame owns what
+       it drives, as the peers' upper tiers own their lower; what a program makes and owns is a counted resource
+       (decision 4), a voice excepted because it ends without the program; a cut is a defect, not a choice; and one
+       unit runs through both tiers.
 
 ## Where the truth is
 

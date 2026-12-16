@@ -2824,3 +2824,31 @@ refused every fetch, and its public SDK headers stop at 2017.2 (`AK_DEFAULT_PRIO
   L = √((1 − f·cos θ)/2), R = √((1 + f·cos θ)/2), "the most standard implementation" (`audio_stream_player_3d.cpp`,
   lines 153–163), at a project strength of 0.5; Unreal offers linear or equal power; miniaudio's is linear, each
   channel max((d·s + 1)/2, 0.2), its comment saying a sound ahead loses power.
+
+### 23.5 What holds the voices, how a voice cut short ends, and a level's unit (decision 104)
+
+Read the same day for the first part's layout, at Godot's `ca637b8` (`servers/audio/audio_server.cpp`), miniaudio
+0.11.26, FMOD Core's manual, Wwise's 2017.2 headers and Unreal 5.0's `SoundConcurrencySettings`.
+- **The upper tier owns the lower:** FMOD Studio's system owns its Core system (`Studio::System::getCoreSystem`), and
+  the program calls one `update()`. miniaudio's `ma_engine` owns its node graph and opens the default device itself,
+  unless handed one (`pDevice`) or told to open none (`noDevice`, the program then reading its frames)
+  (`miniaudio.h`, lines 1040–1091). Wwise's sound engine is one `RenderAudio()` a frame.
+- **What a program holds for an emitter:** Wwise registers a game object by a 64-bit id and unregisters it explicitly
+  (`RegisterGameObj`, `UnregisterGameObj`, `AkSoundEngine.h`, lines 1366–1399). FMOD has no emitter: each instance and
+  channel takes its own 3D attributes (`ChannelControl::set3DAttributes`). Unity's and Godot's emitters are scene
+  objects, living as long as their node.
+- **A voice cut short:**
+  - Godot's stop sets its playback fading out to deletion (`stop_playback_stream`, lines 1097–1127), and the mix step
+    takes its volume to 0 across one mix step, 512 frames (`buffer_size = 512`, line 1339), 10.7 ms at 48 kHz,
+    linearly; every volume change is interpolated across a step the same way "to avoid pops" (lines 175–295, 470–495).
+    A stream that ends early decays over its 64-frame lookahead by 0.94 a frame (lines 206–216);
+  - FMOD Core ramps a volume change while not paused "to avoid a pop sound", on by default (`setVolumeRamp`); its
+    `stop` says nothing of a fade;
+  - Unreal's `voice_steal_release_time`, "time taken to fade out if voice is evicted or culled due to another voice in
+    the group starting", defaults to 0.0;
+  - miniaudio's `ma_sound_stop` "will stop the sound immediately", and `ma_sound_stop_with_fade_in_pcm_frames`
+    schedules the stop a fade's length ahead (lines 79048–79071); its volume smoothing defaults to 0 frames.
+- **A level's unit:** FMOD Core's `setVolume` is "Units: Linear … Default: 1"; Wwise's API takes "a multiplier where 0
+  means silence and 1 means no change" (`SetGameObjectOutputBusVolume`); miniaudio's `ma_sound_set_volume` is linear,
+  with `ma_volume_db_to_linear` and `ma_engine_set_gain_db` beside it; Unity's `AudioSource.volume` and Unreal's
+  multipliers are linear. Godot's API (`volume_db`) and the authoring tools' faders are dB.

@@ -52,10 +52,11 @@ is a value id safe when stale, an emitter, a bus and a sound counted resources; 
 the quietest, a context holds 64 voices, a voice cut short fades over 10 ms, a sound never plays the same variation
 twice running, and levels are linear gains; a node's parameters past two come from a declared pool (decision 105), and
 its attributes are parameters from that pool, set at once and never automated (decision 106). Its build is under way,
-test-first: the pool, the lower tier's `PannerNode`, its parameters and attributes, and `AudioListener` were built on
-2026-12-16 (SPEC.md § Space: the panner and the listener); their render is next, then a start at 0 never late. AUD-43
-to AUD-45 shipped on 2026-12-16. The move to kyoten's pin, 0.9.1165, waits for kama's fix of KAMA_GAPS.md KAUD-22, as
-the owner chose on 2026-12-16, its KR-531 port made (`7550801`).
+test-first: the pool, the lower tier's `PannerNode`, its parameters and attributes, `AudioListener`, and the panner's
+render, `"equalpower"` and the three distance models, were built on 2026-12-16 (SPEC.md § Space: the panner and the
+listener); a start at 0 never late is next, then `audio::sound`. AUD-43 to AUD-45 shipped on 2026-12-16. The move
+to kyoten's pin, 0.9.1165, waits for kama's fix of KAMA_GAPS.md KAUD-22, as the owner chose on 2026-12-16, its KR-531
+port made (`7550801`).
 
 **AUD-29, a sample-exact loop, the first slice, shipped on 2026-12-15,** built test-first, depth-first, on the web and
 natively. What it built is SPEC.md; how, session by session, follows.
@@ -1371,9 +1372,33 @@ natively. What it built is SPEC.md; how, session by session, follows.
            (`EMCC_CFLAGS=--profiling-funcs`, which emscripten reads on every call), it is 10,020 B of raw code, all
            of it the pool's machinery and none of it the panner's. Each was re-recorded with its reason, and the
            loop's FEATURES rows' budgets with them, 129.9 KB · 2.48 MB, WAV's 1.7 KB.
-       - **Next:** the panner's render, `"equalpower"` and the three distance models with its attributes as float32s,
-         held by goldens checked against the spec's formulas in float64; then a start at 0 never late; then
-         `audio::sound`; then `examples/sfx`'s first form.
+       - **The panner's render, built** (SPEC.md § Space, The panner's render): the spec's azimuth in float64 from the
+         float32 parameters, `"equalpower"` for a mono and a stereo input, the three distance models with linear's
+         rolloff clamped, the pan once a quantum when its twelve positions hold still and each frame when any moves,
+         a quad input down-mixed first (clamped-max, a byte in the output state's padding, so a node row stays 1,557
+         and 1,529 bytes), and in nodes of one channel the stereo output carried down-mixed and counted. Cones and
+         HRTF are not built.
+         - **its cases, `tests/src/spatial_tests.kama`,** each held to a reference the test writes from the spec's
+           formulas in float64, apart from the engine's code: eight were seen red against the input passed through;
+           the rest, written with the render, were proved by mutation with it: 61 mutations, 60 caught, one shown
+           equivalent (no right vector carried on, which the fold makes the same). Five missed at first sharpened
+           the cases: the listener's up leaning forward, linear under `refDistance`, and the clamped-max bound, which
+           contexts of two channels hid, now held in a quad context.
+         - **the `panning` golden:** a second of two sources and a listener rising and turning, within 2e-15 of the
+           reference's power (1.6e-15 measured, −148.0 dB), its hash the same on every leg under `reproducible-float`.
+         - **the loop's web code rose,** the render compiled into every program on the engine: after brotli 9,012 B on
+           the page route, 9,153 B without WAV and 2,105 B isolated. Measured apart with names kept, the isolated
+           program's raw code is 7,152 B more: musl's `__rem_pio2`, which `sin` and `cos` reach, 5,221 B; `panOf`
+           2,825 B; the render's quantum 3,610 B more, the player's tick 5,681 B less. Each re-recorded with its
+           reason, the loop's FEATURES budgets with them, 138.9 KB, WAV's 1.6 KB.
+       - **CI on `8106574`:** Linux counted the loop's render at 17,243,874 instructions a second, 6.19 % over its
+         record, the listener's nine parameters ended every quantum; recorded with its reason (`d6ff3e4`). Windows
+         had been red since `586cd5a`, a docs commit: msys2's git 2.56.1-2, built that morning, stopped bringing perl,
+         so a Windows perl on the inherited PATH ran the gate's. msys2's perl is installed by name (`66dc2b1`), and the
+         gate's step refuses a perl that cannot set a process group or see msys2's paths (`217f336`), after a first
+         guard that matched `$^O` to "msys" refused msys2's own, which is built as Cygwin's.
+       - **Next:** CI on commit B (Linux's count again, the render's state read in `mixInto`); then a start at 0 never
+         late; then `audio::sound`; then `examples/sfx`'s first form.
        - **The empty `kama.lock` at the package's root,** dated 2026-12-15 and untracked, is not this session's, and is
          left as found.
 

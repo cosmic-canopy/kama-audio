@@ -1,0 +1,848 @@
+// panning, distance, listener: the panner's render (AUD-30's first part; AGENTS.audio.md decisions 3, 105 and 106; Web
+// Audio's § Spatialization/Panning, read from its editor's draft at `afa7542e`).
+// - A panner's input takes at most two channels, a wider one down-mixed to stereo first, and its output is stereo.
+// - "equalpower": the azimuth of the source around the listener, from the panner's position and the listener's
+//   position, forward and up, pans a mono input by cos and sin of its place in [-90, 90], and a stereo input by the
+//   spec's stereo rule on either side. A source at the listener, straight above or below it, or a listener whose
+//   forward lies along its up, is at azimuth 0, as Chromium and Gecko answer where the spec's normalize is undefined.
+// - The distance gain is the model's, its rolloffFactor clamped to the model's nominal range ([0, 1] for "linear").
+// - Every parameter is a-rate: a position or a listener's vector automated inside a quantum pans each frame.
+// Each is held to a reference written here from the spec's formulas in float64, apart from the engine's code.
+
+import { Tally, takes, timeOf, rendered, golden, idAt, refusedIn, downMixedIn, forgePannerIn, forgeConnectIn, gainIn,
+         audio::GainNode, audio::OfflineAudioContext, audio::OfflineAudioContextOptions,
+         audio::AudioError, audio::AudioBuffer, audio::AudioBufferOptions, audio::AudioDestinationNode,
+         audio::RenderRequest, audio::RenderStatus,
+         audio::ConstantSourceNode, audio::ConstantSourceOptions, audio::AudioBufferSourceNode,
+         audio::AudioBufferSourceOptions, audio::PannerNode, audio::PannerOptions, audio::DistanceModelType,
+         audio::AudioListener, audio::AudioParam, std::collections::ConstView, std::math::cos, std::math::sin,
+         std::math::acos, std::math::sqrt, std::math::pow };
+
+export { spatialTests };
+
+// ---- the reference, from the spec's formulas in float64 ---------------------------------------------------------------
+
+type value Vec {
+    public float64 x = 0;
+    public float64 y = 0;
+    public float64 z = 0;
+
+    public ctor of(float64 x, float64 y, float64 z) {
+        this.x = x;
+        this.y = y;
+        this.z = z;
+    }
+}
+
+fn Vec minus(Vec a, Vec b) { return Vec.of(x: a.x - b.x, y: a.y - b.y, z: a.z - b.z); }
+
+fn Vec scaled(Vec a, float64 k) { return Vec.of(x: a.x * k, y: a.y * k, z: a.z * k); }
+
+fn float64 dot(Vec a, Vec b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+
+fn Vec cross(Vec a, Vec b) { return Vec.of(x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x); }
+
+fn float64 magnitude(Vec a) { return sqrt(x: dot(a: a, b: a)); }
+
+// `a` over its length; the zero vector stays zero, as Chromium's GetNormalized leaves it.
+fn Vec unit(Vec a) {
+    float64 m = magnitude(a: a);
+    return m == 0 ? a : scaled(a: a, k: 1.0 / m);
+}
+
+fn float64 clampUnit(float64 v) { return v < -1 ? -1 : (v > 1 ? 1 : v); }
+
+// The spec's § Azimuth and Elevation: the source's azimuth around the listener, in degrees; 0 where it is undefined.
+fn float64 azimuthOf(Vec source, Vec listener, Vec forward, Vec up) {
+    Vec sl = minus(a: source, b: listener);
+    if (magnitude(a: sl) == 0) { return 0; }
+    sl = unit(a: sl);
+    Vec right = cross(a: forward, b: up);
+    if (magnitude(a: right) == 0) { return 0; }
+    Vec rightNorm = unit(a: right);
+    Vec forwardNorm = unit(a: forward);
+    Vec upNorm = cross(a: rightNorm, b: forwardNorm);
+    Vec projected = unit(a: minus(a: sl, b: scaled(a: upNorm, k: dot(a: sl, b: upNorm))));
+    float64 azimuth = 180 * acos(x: clampUnit(v: dot(a: projected, b: rightNorm))) / 3.141592653589793;
+    if (dot(a: projected, b: forwardNorm) < 0) { azimuth = 360 - azimuth; }
+    if (azimuth >= 0 && azimuth <= 270) { azimuth = 90 - azimuth; } else { azimuth = 450 - azimuth; }
+    return azimuth;
+}
+
+// The spec's equal-power panning of one frame: `l` and `r` the input (`r` unused for mono), the output into `out`.
+fn void panFrame(float64 azimuth, bool stereo, float64 l, float64 r, ref InlineArray<float64>#(2) out) {
+    float64 a = azimuth < -180 ? -180 : (azimuth > 180 ? 180 : azimuth);
+    if (a < -90) { a = -180 - a; } else if (a > 90) { a = 180 - a; }
+    float64 x = 0;
+    if (!stereo) { x = (a + 90) / 180; } else if (a <= 0) { x = (a + 90) / 90; } else { x = a / 90; }
+    float64 gl = cos(x: x * 3.141592653589793 / 2);
+    float64 gr = sin(x: x * 3.141592653589793 / 2);
+    if (!stereo) {
+        out[0] = l * gl;
+        out[1] = l * gr;
+    } else if (a <= 0) {
+        out[0] = l + r * gl;
+        out[1] = r * gr;
+    } else {
+        out[0] = l * gl;
+        out[1] = r + l * gr;
+    }
+}
+
+// The spec's distance models: 0 linear, 1 inverse, 2 exponential; rolloffFactor clamped to the model's nominal range.
+fn float64 distanceGainOf(int32 model, float64 d, float64 near, float64 most, float64 rolloff) {
+    if (model == 0) {
+        float64 f = rolloff > 1 ? 1 : rolloff;
+        float64 lo = near < most ? near : most;
+        float64 hi = near < most ? most : near;
+        if (lo == hi) { return 1 - f; }
+        float64 c = d < lo ? lo : (d > hi ? hi : d);
+        return 1 - f * (c - lo) / (hi - lo);
+    }
+    if (near == 0) { return 0; }
+    float64 c = d < near ? near : d;
+    if (model == 1) { return near / (near + rolloff * (c - near)); }
+    return pow(x: c / near, y: -rolloff);
+}
+
+fn int32 modelNumber(DistanceModelType m) { return match (m) { case Linear: 0; case Inverse: 1; case Exponential: 2; }; }
+
+// ---- helpers ----------------------------------------------------------------------------------------------------------
+
+// A context of `channels` channels and `length` frames at 48 kHz, rendering `perUpdate` frames an update.
+fn Optional<OfflineAudioContext> spaceOf(int32 channels, int64 length, int64 perUpdate) {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: length, sampleRate: 48000);
+    o.numberOfChannels = channels;
+    o.framesPerUpdate = perUpdate;
+    o.nodeCapacity = 8;
+    o.ringCapacity = 256;
+    o.backlogCapacity = 256;
+    o.connectionCapacity = 16;
+    o.eventCapacity = 64;
+    o.bufferCapacity = 8;
+    o.parameterCapacity = 40;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    return match (give made) {
+        case Ok(value: c): Optional::Some(value: give c);
+        case Err(error: e): Optional::None;
+    };
+}
+
+// A panner made with `options` and connected to the destination, or `None` when a step was refused.
+fn Optional<PannerNode> pannerTo(ref OfflineAudioContext context, PannerOptions options) {
+    Result<PannerNode, AudioError> made = PannerNode.make(context: context, options: options);
+    PannerNode p = match (give made) { case Ok(value: n): give n; case Err(error: e): { return Optional::None; } };
+    AudioDestinationNode d = context.destination();
+    Result<Unit, AudioError> linked = p.connect(destination: d);
+    bool joined = match (linked) { case Ok(value: u): true; case Err(error: e): false; };
+    if (!joined) { return Optional::None; }
+    return Optional::Some(value: give p);
+}
+
+// A constant of `offset` started at frame 0 and connected to `p`, or `None` when a step was refused.
+fn Optional<ConstantSourceNode> constantInto(ref OfflineAudioContext context, ref PannerNode p, float32 offset) {
+    ConstantSourceOptions o = ConstantSourceOptions.make();
+    o.offset = offset;
+    Result<ConstantSourceNode, AudioError> made = ConstantSourceNode.make(context: context, options: o);
+    ConstantSourceNode c = match (give made) { case Ok(value: n): give n; case Err(error: e): { return Optional::None; } };
+    Result<Unit, AudioError> linked = c.connect(destination: p);
+    Result<Unit, AudioError> begun = c.start(when: 0.0);
+    bool ok = match (linked) { case Ok(value: u): true; case Err(error: e): false; };
+    bool started = match (begun) { case Ok(value: u): true; case Err(error: e): false; };
+    if (!ok || !started) { return Optional::None; }
+    return Optional::Some(value: give c);
+}
+
+// A source looping a buffer of 128 frames whose channel k holds `values[k]` throughout, started at frame 0 and
+// connected to `p`, or `None` when a step was refused.
+unsafe fn Optional<AudioBufferSourceNode> heldInto(ref OfflineAudioContext context, ref PannerNode p, ConstView<float32> values) {
+    Optional<AudioBufferSourceNode> made = heldOf(context: context, values: values);
+    AudioBufferSourceNode s = match (give made) { case Some(value: n): give n; case None: { return Optional::None; } };
+    Result<Unit, AudioError> linked = s.connect(destination: p);
+    bool joined = match (linked) { case Ok(value: u): true; case Err(error: e): false; };
+    if (!joined) { return Optional::None; }
+    return Optional::Some(value: give s);
+}
+
+// The same source, connected to nothing yet.
+unsafe fn Optional<AudioBufferSourceNode> heldOf(ref OfflineAudioContext context, ConstView<float32> values) {
+    AudioBufferOptions bo = AudioBufferOptions.make(length: 128, sampleRate: 48000);
+    bo.numberOfChannels = cast<int32>(values.length());
+    Result<AudioBuffer, AudioError> rb = AudioBuffer.make(options: bo);
+    AudioBuffer b = match (give rb) { case Ok(value: x): give x; case Err(error: e): { return Optional::None; } };
+    isize ch = 0;
+    while (ch < values.length()) {
+        InlineArray<float32>#(128) run = [values[ch]; (128)];
+        bool copied = false;
+        borrow run.view() as v {
+            Result<Unit, AudioError> w = b.copyToChannel(source: v, channelNumber: cast<int32>(ch), bufferOffset: 0);
+            copied = match (w) { case Ok(value: u): true; case Err(error: e): false; };
+        }
+        if (!copied) { return Optional::None; }
+        ch = ch + 1;
+    }
+    AudioBufferSourceOptions so = AudioBufferSourceOptions.make();
+    so.loop = true;
+    Result<AudioBufferSourceNode, AudioError> made = AudioBufferSourceNode.make(context: context, options: so);
+    AudioBufferSourceNode s = match (give made) { case Ok(value: n): give n; case Err(error: e): { return Optional::None; } };
+    Result<Unit, AudioError> set = s.setBuffer(buffer: give b);
+    Result<Unit, AudioError> begun = s.start(when: 0.0, offset: 0.0, duration: Optional::None);
+    bool ok = match (set) { case Ok(value: u): true; case Err(error: e): false; };
+    bool started = match (begun) { case Ok(value: u): true; case Err(error: e): false; };
+    if (!ok || !started) { return Optional::None; }
+    return Optional::Some(value: give s);
+}
+
+// The sample at `frame` of `channel`, or 7 when the buffer refused the copy.
+unsafe fn float32 sampleIn(ref AudioBuffer b, int32 channel, int64 frame) {
+    InlineArray<float32>#(1) sink = [7.0; (1)];
+    borrow sink.viewMut() as v {
+        Result<Unit, AudioError> r = b.copyFromChannel(destination: v, channelNumber: channel, bufferOffset: frame);
+    }
+    return sink[0];
+}
+
+// "" when the sample at `frame` of `channel` is within 1e-6 of `want`, or what it held.
+unsafe fn string holdsNear(ref AudioBuffer b, int32 channel, int64 frame, float64 want, const ref string what) {
+    float32 x = sampleIn(b: b, channel: channel, frame: frame);
+    float64 off = cast<float64>(x) - want;
+    if (off < 0) { off = -off; }
+    if (off <= 0.000001) { return ""; }
+    return "${what}: channel ${channel} at frame ${frame} held ${x} where ${want} was due";
+}
+
+// "" when frame `frame` holds the reference's panning of a mono 1 or a stereo `l`, `r` from `source` around the
+// listener at `listener` facing `forward` with `up`, times `gain`.
+unsafe fn string pannedAt(ref AudioBuffer b, int64 frame, Vec source, Vec listener, Vec forward, Vec up, bool stereo,
+                          float64 l, float64 r, float64 gain, const ref string what) {
+    InlineArray<float64>#(2) want = [0.0; (2)];
+    panFrame(azimuth: azimuthOf(source: source, listener: listener, forward: forward, up: up), stereo: stereo, l: l, r: r,
+             out: want);
+    string why = holdsNear(b: b, channel: 0, frame: frame, want: want[0] * gain, what: what);
+    if (!why.isEmpty()) { return why; }
+    return holdsNear(b: b, channel: 1, frame: frame, want: want[1] * gain, what: what);
+}
+
+fn Vec origin() { return Vec.of(x: 0, y: 0, z: 0); }
+
+fn Vec facing() { return Vec.of(x: 0, y: 0, z: -1); }
+
+fn Vec upright() { return Vec.of(x: 0, y: 1, z: 0); }
+
+// Sets `p`'s position at `frame`.
+fn string placeAt(ref PannerNode p, float64 x, float64 y, float64 z, int64 frame) {
+    AudioParam px = p.positionX();
+    AudioParam py = p.positionY();
+    AudioParam pz = p.positionZ();
+    string why = takes(r: px.setValueAtTime(value: cast<float32>(x), startTime: timeOf(frame: frame)), what: "positionX");
+    if (why.isEmpty()) { why = takes(r: py.setValueAtTime(value: cast<float32>(y), startTime: timeOf(frame: frame)), what: "positionY"); }
+    if (why.isEmpty()) { why = takes(r: pz.setValueAtTime(value: cast<float32>(z), startTime: timeOf(frame: frame)), what: "positionZ"); }
+    return why;
+}
+
+// ---- cases ------------------------------------------------------------------------------------------------------------
+
+// A mono constant of 1 panned to the listener's left, front, right, behind, and behind on its left, mirrored in front,
+// a quantum each, at a distance within the refDistance of 2.
+unsafe fn string monoAround() {
+    Optional<OfflineAudioContext> got = spaceOf(channels: 2, length: 640, perUpdate: 640);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    PannerOptions o = PannerOptions.make();
+    o.refDistance = 2.0;
+    Optional<PannerNode> rp = pannerTo(context: context, options: o);
+    PannerNode p = match (give rp) { case Some(value: n): give n; case None: { return "the panner was refused"; } };
+    Optional<ConstantSourceNode> c = constantInto(context: context, p: p, offset: 1);
+    if (c.isNone()) { return "the constant was refused"; }
+    string why = placeAt(p: p, x: -1, y: 0, z: 0, frame: 0);
+    if (why.isEmpty()) { why = placeAt(p: p, x: 0, y: 0, z: -1, frame: 128); }
+    if (why.isEmpty()) { why = placeAt(p: p, x: 1, y: 0, z: 0, frame: 256); }
+    if (why.isEmpty()) { why = placeAt(p: p, x: 0, y: 0, z: 1, frame: 384); }
+    if (why.isEmpty()) { why = placeAt(p: p, x: -1, y: 0, z: 1, frame: 512); }
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> rb = rendered(context: context);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = pannedAt(b: b, frame: 64, source: Vec.of(x: -1, y: 0, z: 0), listener: origin(), forward: facing(), up: upright(),
+                   stereo: false, l: 1, r: 0, gain: 1, what: "on the left");
+    if (why.isEmpty()) {
+        why = pannedAt(b: b, frame: 192, source: Vec.of(x: 0, y: 0, z: -1), listener: origin(), forward: facing(),
+                       up: upright(), stereo: false, l: 1, r: 0, gain: 1, what: "in front");
+    }
+    if (why.isEmpty()) {
+        why = pannedAt(b: b, frame: 320, source: Vec.of(x: 1, y: 0, z: 0), listener: origin(), forward: facing(),
+                       up: upright(), stereo: false, l: 1, r: 0, gain: 1, what: "on the right");
+    }
+    if (why.isEmpty()) {
+        why = pannedAt(b: b, frame: 448, source: Vec.of(x: 0, y: 0, z: 1), listener: origin(), forward: facing(),
+                       up: upright(), stereo: false, l: 1, r: 0, gain: 1, what: "behind");
+    }
+    if (why.isEmpty()) {
+        why = pannedAt(b: b, frame: 576, source: Vec.of(x: -1, y: 0, z: 1), listener: origin(), forward: facing(),
+                       up: upright(), stereo: false, l: 1, r: 0, gain: 1, what: "behind on the left");
+    }
+    return why;
+}
+
+// A stereo source of 0.5 and 0.25 at azimuth -45, then 45, within its refDistance of 2, so its gain is 1.
+unsafe fn string stereoEitherSide() {
+    Optional<OfflineAudioContext> got = spaceOf(channels: 2, length: 256, perUpdate: 256);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    PannerOptions o = PannerOptions.make();
+    o.refDistance = 2.0;
+    Optional<PannerNode> rp = pannerTo(context: context, options: o);
+    PannerNode p = match (give rp) { case Some(value: n): give n; case None: { return "the panner was refused"; } };
+    InlineArray<float32>#(2) values = [0.5, 0.25];
+    bool made = false;
+    borrow values.view() as v { made = heldInto(context: context, p: p, values: v).isSome(); }
+    if (!made) { return "the stereo source was refused"; }
+    string why = placeAt(p: p, x: -1, y: 0, z: -1, frame: 0);
+    if (why.isEmpty()) { why = placeAt(p: p, x: 1, y: 0, z: -1, frame: 128); }
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> rb = rendered(context: context);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = pannedAt(b: b, frame: 64, source: Vec.of(x: -1, y: 0, z: -1), listener: origin(), forward: facing(), up: upright(),
+                   stereo: true, l: 0.5, r: 0.25, gain: 1, what: "at -45");
+    if (why.isEmpty()) {
+        why = pannedAt(b: b, frame: 192, source: Vec.of(x: 1, y: 0, z: -1), listener: origin(), forward: facing(),
+                       up: upright(), stereo: true, l: 0.5, r: 0.25, gain: 1, what: "at 45");
+    }
+    return why;
+}
+
+// In a context of four channels, whose nodes carry four, a quad source of 0.8, 0.4, 0.2 and 0.1 down-mixed to stereo,
+// 0.5 and 0.25, before it is panned to azimuth -45, the output's fronts the pan's and its surrounds silent; and in a
+// context of one channel, a mono constant panned right heard as its stereo output's half sum.
+unsafe fn string twoChannelsAtMost() {
+    Optional<OfflineAudioContext> got = spaceOf(channels: 4, length: 128, perUpdate: 128);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    PannerOptions o = PannerOptions.make();
+    o.refDistance = 2.0;
+    o.positionX = -1;
+    o.positionZ = -1;
+    Optional<PannerNode> rp = pannerTo(context: context, options: o);
+    PannerNode p = match (give rp) { case Some(value: n): give n; case None: { return "the panner was refused"; } };
+    InlineArray<float32>#(4) quad = [0.8, 0.4, 0.2, 0.1];
+    bool made = false;
+    borrow quad.view() as v { made = heldInto(context: context, p: p, values: v).isSome(); }
+    if (!made) { return "the quad source was refused"; }
+    Optional<AudioBuffer> rb = rendered(context: context);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    string why = pannedAt(b: b, frame: 64, source: Vec.of(x: -1, y: 0, z: -1), listener: origin(), forward: facing(),
+                          up: upright(), stereo: true, l: 0.5, r: 0.25, gain: 1, what: "a quad input");
+    if (why.isEmpty()) { why = holdsNear(b: b, channel: 2, frame: 64, want: 0, what: "a quad input's surround"); }
+    if (why.isEmpty()) { why = holdsNear(b: b, channel: 3, frame: 64, want: 0, what: "a quad input's surround"); }
+    if (!why.isEmpty()) { return why; }
+    Optional<OfflineAudioContext> gotMono = spaceOf(channels: 1, length: 128, perUpdate: 128);
+    OfflineAudioContext mono = match (give gotMono) { case Some(value: c): give c; case None: { return "the mono context was refused"; } };
+    PannerOptions right = PannerOptions.make();
+    right.positionX = 1;
+    Optional<PannerNode> rq = pannerTo(context: mono, options: right);
+    PannerNode q = match (give rq) { case Some(value: n): give n; case None: { return "the mono context's panner was refused"; } };
+    Optional<ConstantSourceNode> c = constantInto(context: mono, p: q, offset: 1);
+    if (c.isNone()) { return "the mono context's constant was refused"; }
+    Optional<AudioBuffer> rm = rendered(context: mono);
+    AudioBuffer m = match (give rm) { case Some(value: x): give x; case None: { return "the mono render was not ready"; } };
+    InlineArray<float64>#(2) want = [0.0; (2)];
+    panFrame(azimuth: 90, stereo: false, l: 1, r: 0, out: want);
+    return holdsNear(b: m, channel: 0, frame: 64, want: 0.5 * (want[0] + want[1]), what: "the stereo output down-mixed to mono");
+}
+
+// The gain of one model at one distance straight ahead: channel 0 of a mono 1 in front, cos(pi/4) times the gain.
+unsafe fn string gainAhead(DistanceModelType model, float64 near, float64 most, float64 rolloff, float64 d) {
+    Optional<OfflineAudioContext> got = spaceOf(channels: 2, length: 128, perUpdate: 128);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    PannerOptions o = PannerOptions.make();
+    o.distanceModel = model;
+    o.refDistance = near;
+    o.maxDistance = most;
+    o.rolloffFactor = rolloff;
+    o.positionZ = cast<float32>(-d);
+    Optional<PannerNode> rp = pannerTo(context: context, options: o);
+    PannerNode p = match (give rp) { case Some(value: n): give n; case None: { return "the panner was refused"; } };
+    Optional<ConstantSourceNode> c = constantInto(context: context, p: p, offset: 1);
+    if (c.isNone()) { return "the constant was refused"; }
+    Optional<AudioBuffer> rb = rendered(context: context);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    int32 n = modelNumber(m: model);
+    float64 g = distanceGainOf(model: n, d: cast<float64>(cast<float32>(d)), near: near, most: most, rolloff: rolloff);
+    return holdsNear(b: b, channel: 0, frame: 64, want: cos(x: 3.141592653589793 / 4) * g,
+                     what: "model ${n}, ref ${near}, max ${most}, rolloff ${rolloff}, at ${d}");
+}
+
+// Each model's gain by the spec's formula, at distances under, inside and past its range.
+unsafe fn string distanceModels() {
+    string why = gainAhead(model: DistanceModelType::Inverse, near: 1, most: 10000, rolloff: 1, d: 4);
+    if (why.isEmpty()) { why = gainAhead(model: DistanceModelType::Inverse, near: 1, most: 10000, rolloff: 1, d: 0.5); }
+    if (why.isEmpty()) { why = gainAhead(model: DistanceModelType::Inverse, near: 2, most: 10000, rolloff: 0.5, d: 6); }
+    if (why.isEmpty()) { why = gainAhead(model: DistanceModelType::Inverse, near: 0, most: 10000, rolloff: 1, d: 3); }
+    if (why.isEmpty()) { why = gainAhead(model: DistanceModelType::Inverse, near: 0, most: 10000, rolloff: 1, d: 0); }
+    if (why.isEmpty()) { why = gainAhead(model: DistanceModelType::Linear, near: 1, most: 10, rolloff: 1, d: 4); }
+    if (why.isEmpty()) { why = gainAhead(model: DistanceModelType::Linear, near: 1, most: 10, rolloff: 2, d: 4); }
+    if (why.isEmpty()) { why = gainAhead(model: DistanceModelType::Linear, near: 1, most: 10, rolloff: 1, d: 20); }
+    if (why.isEmpty()) { why = gainAhead(model: DistanceModelType::Linear, near: 2, most: 10, rolloff: 1, d: 1); }
+    if (why.isEmpty()) { why = gainAhead(model: DistanceModelType::Linear, near: 5, most: 5, rolloff: 0.25, d: 3); }
+    if (why.isEmpty()) { why = gainAhead(model: DistanceModelType::Linear, near: 5, most: 5, rolloff: 3, d: 3); }
+    if (why.isEmpty()) { why = gainAhead(model: DistanceModelType::Linear, near: 10, most: 2, rolloff: 1, d: 4); }
+    if (why.isEmpty()) { why = gainAhead(model: DistanceModelType::Exponential, near: 2, most: 10000, rolloff: 1.5, d: 8); }
+    if (why.isEmpty()) { why = gainAhead(model: DistanceModelType::Exponential, near: 2, most: 10000, rolloff: 1.5, d: 1); }
+    if (why.isEmpty()) { why = gainAhead(model: DistanceModelType::Exponential, near: 0, most: 10000, rolloff: 1, d: 3); }
+    if (why.isEmpty()) { why = gainAhead(model: DistanceModelType::Exponential, near: 0, most: 10000, rolloff: 1, d: 0); }
+    return why;
+}
+
+// A setter's value is the render's from the quantum it lands in: inverse at 4, a quarter, then linear to 10.
+unsafe fn string setterNextQuantum() {
+    Optional<OfflineAudioContext> got = spaceOf(channels: 2, length: 256, perUpdate: 128);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    PannerOptions o = PannerOptions.make();
+    o.positionZ = -4;
+    o.maxDistance = 10.0;
+    Optional<PannerNode> rp = pannerTo(context: context, options: o);
+    PannerNode p = match (give rp) { case Some(value: n): give n; case None: { return "the panner was refused"; } };
+    Optional<ConstantSourceNode> c = constantInto(context: context, p: p, offset: 1);
+    if (c.isNone()) { return "the constant was refused"; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the start was refused"; } };
+    context.update();
+    string why = takes(r: p.setDistanceModel(distanceModel: DistanceModelType::Linear), what: "setDistanceModel(linear)");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    RenderStatus s = r.poll();
+    Optional<AudioBuffer> rb = match (give s) {
+        case Ready(buffer: x): Optional::Some(value: give x);
+        case Pending(framesRendered: n): Optional::None;
+        case Suspended(framesRendered: n): Optional::None;
+    };
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    float64 ahead = cos(x: 3.141592653589793 / 4);
+    why = holdsNear(b: b, channel: 0, frame: 64, want: ahead * distanceGainOf(model: 1, d: 4, near: 1, most: 10, rolloff: 1),
+                    what: "inverse before the setter");
+    if (!why.isEmpty()) { return why; }
+    return holdsNear(b: b, channel: 0, frame: 192, want: ahead * distanceGainOf(model: 0, d: 4, near: 1, most: 10, rolloff: 1),
+                     what: "linear after it");
+}
+
+// The listener moved, turned to face +x, turned upside down, turned to face (1, 0, -2), and facing -z with its up
+// leaning forward to (0, 1, 1), a quantum each, a mono 1 heard from each by the "inverse" model from its refDistance of
+// 1, so the distance is the listener's. Facing (1, 0, -2) puts the source at (2, 0, 1) on its right, where the
+// projection's dot product with the right vector rounds to 1.0000000000000002, whose acos would be no number; the up
+// leaning forward is made square to the forward first, as the spec makes it, so the source at (1, 0, -1) is at 45.
+unsafe fn string listenerTurns() {
+    Optional<OfflineAudioContext> got = spaceOf(channels: 2, length: 640, perUpdate: 640);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<PannerNode> rp = pannerTo(context: context, options: PannerOptions.make());
+    PannerNode p = match (give rp) { case Some(value: n): give n; case None: { return "the panner was refused"; } };
+    Optional<ConstantSourceNode> c = constantInto(context: context, p: p, offset: 1);
+    if (c.isNone()) { return "the constant was refused"; }
+    AudioListener l = context.listener();
+    AudioParam lx = l.positionX();
+    AudioParam fx = l.forwardX();
+    AudioParam fz = l.forwardZ();
+    AudioParam uy = l.upY();
+    // Quantum 0: the listener at (5, 0, 0), the source at (5, 0, -1), ahead of it.
+    string why = takes(r: lx.setValueAtTime(value: 5, startTime: 0.0), what: "the listener's positionX 5");
+    if (why.isEmpty()) { why = placeAt(p: p, x: 5, y: 0, z: -1, frame: 0); }
+    // Quantum 1: the listener at the origin facing +x, the source at (0, 0, 1), on its right.
+    if (why.isEmpty()) { why = takes(r: lx.setValueAtTime(value: 0, startTime: timeOf(frame: 128)), what: "the listener's positionX 0"); }
+    if (why.isEmpty()) { why = takes(r: fx.setValueAtTime(value: 1, startTime: timeOf(frame: 128)), what: "forwardX 1"); }
+    if (why.isEmpty()) { why = takes(r: fz.setValueAtTime(value: 0, startTime: timeOf(frame: 128)), what: "forwardZ 0"); }
+    if (why.isEmpty()) { why = placeAt(p: p, x: 0, y: 0, z: 1, frame: 128); }
+    // Quantum 2: facing -z again, upside down, the source at (1, 0, 0), on its left.
+    if (why.isEmpty()) { why = takes(r: fx.setValueAtTime(value: 0, startTime: timeOf(frame: 256)), what: "forwardX 0"); }
+    if (why.isEmpty()) { why = takes(r: fz.setValueAtTime(value: -1, startTime: timeOf(frame: 256)), what: "forwardZ -1"); }
+    if (why.isEmpty()) { why = takes(r: uy.setValueAtTime(value: -1, startTime: timeOf(frame: 256)), what: "upY -1"); }
+    if (why.isEmpty()) { why = placeAt(p: p, x: 1, y: 0, z: 0, frame: 256); }
+    // Quantum 3: upright again, facing (1, 0, -2), the source at (2, 0, 1), on its right.
+    if (why.isEmpty()) { why = takes(r: fx.setValueAtTime(value: 1, startTime: timeOf(frame: 384)), what: "forwardX 1"); }
+    if (why.isEmpty()) { why = takes(r: fz.setValueAtTime(value: -2, startTime: timeOf(frame: 384)), what: "forwardZ -2"); }
+    if (why.isEmpty()) { why = takes(r: uy.setValueAtTime(value: 1, startTime: timeOf(frame: 384)), what: "upY 1"); }
+    if (why.isEmpty()) { why = placeAt(p: p, x: 2, y: 0, z: 1, frame: 384); }
+    // Quantum 4: facing -z, its up leaning forward to (0, 1, 1), the source at (1, 0, -1), ahead on its right.
+    AudioParam uz = l.upZ();
+    if (why.isEmpty()) { why = takes(r: fx.setValueAtTime(value: 0, startTime: timeOf(frame: 512)), what: "forwardX 0"); }
+    if (why.isEmpty()) { why = takes(r: fz.setValueAtTime(value: -1, startTime: timeOf(frame: 512)), what: "forwardZ -1"); }
+    if (why.isEmpty()) { why = takes(r: uz.setValueAtTime(value: 1, startTime: timeOf(frame: 512)), what: "upZ 1"); }
+    if (why.isEmpty()) { why = placeAt(p: p, x: 1, y: 0, z: -1, frame: 512); }
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> rb = rendered(context: context);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = pannedAt(b: b, frame: 64, source: Vec.of(x: 5, y: 0, z: -1), listener: Vec.of(x: 5, y: 0, z: 0), forward: facing(),
+                   up: upright(), stereo: false, l: 1, r: 0, gain: 1, what: "the listener moved");
+    if (why.isEmpty()) {
+        why = pannedAt(b: b, frame: 192, source: Vec.of(x: 0, y: 0, z: 1), listener: origin(), forward: Vec.of(x: 1, y: 0, z: 0),
+                       up: upright(), stereo: false, l: 1, r: 0, gain: 1, what: "the listener facing +x");
+    }
+    if (why.isEmpty()) {
+        why = pannedAt(b: b, frame: 320, source: Vec.of(x: 1, y: 0, z: 0), listener: origin(), forward: facing(),
+                       up: Vec.of(x: 0, y: -1, z: 0), stereo: false, l: 1, r: 0, gain: 1, what: "the listener upside down");
+    }
+    if (why.isEmpty()) {
+        Vec at = Vec.of(x: 2, y: 0, z: 1);
+        float64 g = distanceGainOf(model: 1, d: magnitude(a: at), near: 1, most: 10000, rolloff: 1);
+        why = pannedAt(b: b, frame: 448, source: at, listener: origin(), forward: Vec.of(x: 1, y: 0, z: -2), up: upright(),
+                       stereo: false, l: 1, r: 0, gain: g, what: "the listener facing (1, 0, -2)");
+    }
+    if (why.isEmpty()) {
+        Vec ahead = Vec.of(x: 1, y: 0, z: -1);
+        float64 g = distanceGainOf(model: 1, d: magnitude(a: ahead), near: 1, most: 10000, rolloff: 1);
+        why = pannedAt(b: b, frame: 576, source: ahead, listener: origin(), forward: facing(), up: Vec.of(x: 0, y: 1, z: 1),
+                       stereo: false, l: 1, r: 0, gain: g, what: "the listener's up leaning forward");
+    }
+    return why;
+}
+
+// A source at the listener, straight above it, and below and beside a listener whose forward is its up: azimuth 0, the
+// gain 1 within the refDistance of 5.
+unsafe fn string undefinedAzimuth() {
+    Optional<OfflineAudioContext> got = spaceOf(channels: 2, length: 384, perUpdate: 384);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    PannerOptions o = PannerOptions.make();
+    o.refDistance = 5.0;
+    Optional<PannerNode> rp = pannerTo(context: context, options: o);
+    PannerNode p = match (give rp) { case Some(value: n): give n; case None: { return "the panner was refused"; } };
+    Optional<ConstantSourceNode> c = constantInto(context: context, p: p, offset: 1);
+    if (c.isNone()) { return "the constant was refused"; }
+    AudioListener l = context.listener();
+    AudioParam fy = l.forwardY();
+    AudioParam fz = l.forwardZ();
+    string why = placeAt(p: p, x: 0, y: 0, z: 0, frame: 0);
+    if (why.isEmpty()) { why = placeAt(p: p, x: 0, y: 3, z: 0, frame: 128); }
+    if (why.isEmpty()) { why = placeAt(p: p, x: 1, y: -2, z: 0, frame: 256); }
+    if (why.isEmpty()) { why = takes(r: fy.setValueAtTime(value: 1, startTime: timeOf(frame: 256)), what: "forwardY 1"); }
+    if (why.isEmpty()) { why = takes(r: fz.setValueAtTime(value: 0, startTime: timeOf(frame: 256)), what: "forwardZ 0"); }
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> rb = rendered(context: context);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    InlineArray<float64>#(2) want = [0.0; (2)];
+    panFrame(azimuth: 0, stereo: false, l: 1, r: 0, out: want);
+    int64 frame = 64;
+    while (frame < 384) {
+        why = holdsNear(b: b, channel: 0, frame: frame, want: want[0], what: "azimuth 0");
+        if (why.isEmpty()) { why = holdsNear(b: b, channel: 1, frame: frame, want: want[1], what: "azimuth 0"); }
+        if (!why.isEmpty()) { return why; }
+        frame = frame + 128;
+    }
+    return "";
+}
+
+// positionX ramped from -1 at frame 0 to 1 at frame 128 a metre ahead: every frame of the quantum panned by its own
+// position.
+unsafe fn string everyFrame() {
+    Optional<OfflineAudioContext> got = spaceOf(channels: 2, length: 128, perUpdate: 128);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    PannerOptions o = PannerOptions.make();
+    o.refDistance = 2.0;
+    o.positionZ = -1;
+    Optional<PannerNode> rp = pannerTo(context: context, options: o);
+    PannerNode p = match (give rp) { case Some(value: n): give n; case None: { return "the panner was refused"; } };
+    Optional<ConstantSourceNode> c = constantInto(context: context, p: p, offset: 1);
+    if (c.isNone()) { return "the constant was refused"; }
+    AudioParam px = p.positionX();
+    string why = takes(r: px.setValueAtTime(value: -1, startTime: 0.0), what: "positionX -1");
+    if (why.isEmpty()) { why = takes(r: px.linearRampToValueAtTime(value: 1, endTime: timeOf(frame: 128)), what: "the ramp"); }
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> rb = rendered(context: context);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    int64 f = 0;
+    while (f < 128) {
+        float64 x = cast<float64>(cast<float32>(-1.0 + 2.0 * cast<float64>(f) / 128.0));
+        why = pannedAt(b: b, frame: f, source: Vec.of(x: x, y: 0, z: -1), listener: origin(), forward: facing(), up: upright(),
+                       stereo: false, l: 1, r: 0, gain: 1, what: "the ramp");
+        if (!why.isEmpty()) { return why; }
+        f = f + 1;
+    }
+    return "";
+}
+
+// In nodes of one channel, a mono constant of 1 at azimuth 45 within the refDistance of 2: the panner's stereo output
+// carried down-mixed, half of each, and counted once a quantum.
+unsafe fn string foldedToOne() {
+    OfflineAudioContextOptions co = OfflineAudioContextOptions.make(length: 256, sampleRate: 48000);
+    co.numberOfChannels = 1;
+    co.channelCapacity = 1;
+    co.framesPerUpdate = 256;
+    co.nodeCapacity = 8;
+    co.ringCapacity = 256;
+    co.backlogCapacity = 256;
+    co.connectionCapacity = 16;
+    co.eventCapacity = 64;
+    co.parameterCapacity = 40;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: co);
+    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return "the context was refused"; } };
+    PannerOptions o = PannerOptions.make();
+    o.refDistance = 2.0;
+    o.positionX = 1;
+    o.positionZ = -1;
+    Optional<PannerNode> rp = pannerTo(context: context, options: o);
+    PannerNode p = match (give rp) { case Some(value: n): give n; case None: { return "the panner was refused"; } };
+    Optional<ConstantSourceNode> c = constantInto(context: context, p: p, offset: 1);
+    if (c.isNone()) { return "the constant was refused"; }
+    Optional<AudioBuffer> rb = rendered(context: context);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    InlineArray<float64>#(2) want = [0.0; (2)];
+    panFrame(azimuth: 45, stereo: false, l: 1, r: 0, out: want);
+    string why = holdsNear(b: b, channel: 0, frame: 64, want: 0.5 * (want[0] + want[1]), what: "the down-mix");
+    if (!why.isEmpty()) { return why; }
+    int64 counted = downMixedIn(context: context);
+    return counted == 2 ? "" : "the panner's down-mix was counted ${counted} times where twice, a quantum each, was due";
+}
+
+// A panner made with no chunks chained to it, which no make sends, fed a constant and feeding the destination: it sounds
+// nothing, and reads no parameter it does not hold.
+unsafe fn string shortChainSilent() {
+    Optional<OfflineAudioContext> got = spaceOf(channels: 2, length: 128, perUpdate: 128);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    ConstantSourceOptions co = ConstantSourceOptions.make();
+    Result<ConstantSourceNode, AudioError> rc = ConstantSourceNode.make(context: context, options: co);
+    ConstantSourceNode c = match (give rc) { case Ok(value: n): give n; case Err(error: e): { return "the constant was refused"; } };
+    string why = takes(r: c.start(when: 0.0), what: "the start");
+    if (!why.isEmpty()) { return why; }
+    int64 forged = idAt(slot: 5, generation: 1);
+    if (!forgePannerIn(context: context, node: forged)) { return "the backlog refused the forged panner"; }
+    if (!forgeConnectIn(context: context, from: idAt(slot: 0, generation: 1), to: forged)) { return "the backlog refused a forged connect"; }
+    if (!forgeConnectIn(context: context, from: forged, to: idAt(slot: 8, generation: 1))) { return "the backlog refused a forged connect"; }
+    Optional<AudioBuffer> rb = rendered(context: context);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    int64 refused = refusedIn(context: context);
+    if (refused != 0) { return "the audio side refused ${refused} of the forged commands, so the case proves nothing"; }
+    why = holdsNear(b: b, channel: 0, frame: 64, want: 0, what: "a panner with no chunks");
+    if (why.isEmpty()) { why = holdsNear(b: b, channel: 1, frame: 64, want: 0, what: "a panner with no chunks"); }
+    return why;
+}
+
+// In a context of four channels and two slots, a panner made in the first and freed, a quad source of 0.8, 0.4, 0.2
+// and 0.1 in the second, then a gain made in the panner's slot, the only one free, between them and the destination:
+// the gain takes all four, the panner's bound of two gone with it.
+unsafe fn string slotForgetsTheBound() {
+    OfflineAudioContextOptions co = OfflineAudioContextOptions.make(length: 256, sampleRate: 48000);
+    co.numberOfChannels = 4;
+    co.framesPerUpdate = 128;
+    co.nodeCapacity = 2;
+    co.ringCapacity = 256;
+    co.backlogCapacity = 256;
+    co.connectionCapacity = 16;
+    co.eventCapacity = 64;
+    co.bufferCapacity = 8;
+    co.parameterCapacity = 40;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: co);
+    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return "the context was refused"; } };
+    {
+        Optional<PannerNode> first = pannerTo(context: context, options: PannerOptions.make());
+        if (first.isNone()) { return "the panner was refused"; }
+    }
+    InlineArray<float32>#(4) quad = [0.8, 0.4, 0.2, 0.1];
+    Optional<AudioBufferSourceNode> held = Optional::None;
+    borrow quad.view() as v { held = heldOf(context: context, values: v); }
+    AudioBufferSourceNode s = match (give held) { case Some(value: n): give n; case None: { return "the quad source was refused"; } };
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the start was refused"; } };
+    context.update();
+    Optional<GainNode> rg = gainIn(context: context);
+    GainNode g = match (give rg) { case Some(value: n): give n; case None: { return "the gain on the panner's slot was refused"; } };
+    AudioDestinationNode d = context.destination();
+    string why = takes(r: s.connect(destination: g), what: "the source's connect");
+    if (why.isEmpty()) { why = takes(r: g.connect(destination: d), what: "the gain's connect"); }
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    RenderStatus st = r.poll();
+    Optional<AudioBuffer> rb = match (give st) {
+        case Ready(buffer: x): Optional::Some(value: give x);
+        case Pending(framesRendered: n): Optional::None;
+        case Suspended(framesRendered: n): Optional::None;
+    };
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = holdsNear(b: b, channel: 2, frame: 192, want: 0.2, what: "the gain in the panner's slot");
+    if (why.isEmpty()) { why = holdsNear(b: b, channel: 3, frame: 192, want: 0.1, what: "the gain in the panner's slot"); }
+    return why;
+}
+
+// A panner nothing feeds sounds nothing.
+unsafe fn string silentWithoutInput() {
+    Optional<OfflineAudioContext> got = spaceOf(channels: 2, length: 128, perUpdate: 128);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<PannerNode> rp = pannerTo(context: context, options: PannerOptions.make());
+    PannerNode p = match (give rp) { case Some(value: n): give n; case None: { return "the panner was refused"; } };
+    Optional<AudioBuffer> rb = rendered(context: context);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    string why = holdsNear(b: b, channel: 0, frame: 64, want: 0, what: "no input");
+    if (why.isEmpty()) { why = holdsNear(b: b, channel: 1, frame: 64, want: 0, what: "no input"); }
+    return why;
+}
+
+// ---- the golden -------------------------------------------------------------------------------------------------------
+
+// A looped buffer of `frames` frames, `channels` channels, channel k a sine of `amplitude` (k + 1) / channels and k + 1
+// cycles over it, started at frame 0 and connected to `p`; or `None` when a step was refused.
+unsafe fn Optional<AudioBufferSourceNode> waveInto(ref OfflineAudioContext context, ref PannerNode p, int32 channels,
+                                                   int64 frames, float64 amplitude) {
+    AudioBufferOptions bo = AudioBufferOptions.make(length: frames, sampleRate: 48000);
+    bo.numberOfChannels = channels;
+    Result<AudioBuffer, AudioError> rb = AudioBuffer.make(options: bo);
+    AudioBuffer b = match (give rb) { case Ok(value: x): give x; case Err(error: e): { return Optional::None; } };
+    int32 ch = 0;
+    while (ch < channels) {
+        int64 f = 0;
+        while (f < frames) {
+            InlineArray<float32>#(1) one = [waveAt(channel: ch, channels: channels, frame: f, frames: frames, amplitude: amplitude); (1)];
+            bool copied = false;
+            borrow one.view() as v {
+                Result<Unit, AudioError> w = b.copyToChannel(source: v, channelNumber: ch, bufferOffset: f);
+                copied = match (w) { case Ok(value: u): true; case Err(error: e): false; };
+            }
+            if (!copied) { return Optional::None; }
+            f = f + 1;
+        }
+        ch = ch + 1;
+    }
+    AudioBufferSourceOptions so = AudioBufferSourceOptions.make();
+    so.loop = true;
+    Result<AudioBufferSourceNode, AudioError> made = AudioBufferSourceNode.make(context: context, options: so);
+    AudioBufferSourceNode s = match (give made) { case Ok(value: n): give n; case Err(error: e): { return Optional::None; } };
+    Result<Unit, AudioError> set = s.setBuffer(buffer: give b);
+    Result<Unit, AudioError> linked = s.connect(destination: p);
+    Result<Unit, AudioError> begun = s.start(when: 0.0, offset: 0.0, duration: Optional::None);
+    bool ok = match (set) { case Ok(value: u): true; case Err(error: e): false; };
+    bool joined = match (linked) { case Ok(value: u): true; case Err(error: e): false; };
+    bool started = match (begun) { case Ok(value: u): true; case Err(error: e): false; };
+    if (!ok || !joined || !started) { return Optional::None; }
+    return Optional::Some(value: give s);
+}
+
+fn float32 waveAt(int32 channel, int32 channels, int64 frame, int64 frames, float64 amplitude) {
+    float64 k = cast<float64>(channel + 1);
+    float64 x = 2 * 3.141592653589793 * k * cast<float64>(frame) / cast<float64>(frames);
+    return cast<float32>(amplitude * k / cast<float64>(channels) * sin(x: x));
+}
+
+// The value at `frame` of a parameter set to `points[0]` at frame 0, then ramped linearly to each next point every
+// `step` frames, as the automation computes it, rounded to the parameter's float32.
+fn float64 rampedAt(ConstView<float64> points, int64 step, int64 frame) {
+    int64 segment = frame / step;
+    if (segment + 1 >= cast<int64>(points.length())) { return cast<float64>(cast<float32>(points[points.length() - 1])); }
+    float64 v0 = cast<float64>(cast<float32>(points[cast<isize>(segment)]));
+    float64 v1 = cast<float64>(cast<float32>(points[cast<isize>(segment + 1)]));
+    float64 x = (cast<float64>(frame) - cast<float64>(segment * step)) / cast<float64>(step);
+    return cast<float64>(cast<float32>(v0 + (v1 - v0) * x));
+}
+
+// Sets `param` to `points[0]` at frame 0, then ramps it linearly to each next point every `step` frames.
+fn string rampThrough(AudioParam param, ConstView<float64> points, int64 step, int64 from, const ref string what) {
+    string why = takes(r: param.setValueAtTime(value: cast<float32>(points[0]), startTime: timeOf(frame: from)), what: what);
+    isize k = 1;
+    while (why.isEmpty() && k < points.length()) {
+        int64 end = from + step * cast<int64>(k);
+        why = takes(r: param.linearRampToValueAtTime(value: cast<float32>(points[k]), endTime: timeOf(frame: end)), what: what);
+        k = k + 1;
+    }
+    return why;
+}
+
+// The panner's golden: a second of two sources around a listener that rises and turns. A mono wave goes round the
+// listener on a diamond 3 m out, every corner a ramp's end, by the "exponential" model; a stereo wave stands at
+// (2, 1, -4) by the "linear" one; the listener rises 1.5 m over the second and, over its second half, turns from facing
+// -z to facing +x. Held to a float64 reference of the spec's formulas, then to its golden. Measured, the error's power
+// is 1.6e-15 of the reference's (-148.0 dB), the float32 samples' own rounding; held within 2e-15.
+unsafe fn void panningGolden(ref Tally t) {
+    string name = "panning: a scene of two sources and a moving listener is a float64 reference's within the stated level";
+    Optional<OfflineAudioContext> got = spaceOf(channels: 2, length: 48000, perUpdate: 48000);
+    OfflineAudioContext context = match (give got) {
+        case Some(value: c): give c;
+        case None: { t.verdict(name: name, why: "the context was refused"); return; }
+    };
+    PannerOptions circling = PannerOptions.make();
+    circling.distanceModel = DistanceModelType::Exponential;
+    circling.refDistance = 1.5;
+    circling.rolloffFactor = 1.2;
+    Optional<PannerNode> r1 = pannerTo(context: context, options: circling);
+    PannerNode p1 = match (give r1) { case Some(value: n): give n; case None: { t.verdict(name: name, why: "the first panner was refused"); return; } };
+    PannerOptions standing = PannerOptions.make();
+    standing.distanceModel = DistanceModelType::Linear;
+    standing.maxDistance = 20.0;
+    standing.rolloffFactor = 0.7;
+    standing.positionX = 2;
+    standing.positionY = 1;
+    standing.positionZ = -4;
+    Optional<PannerNode> r2 = pannerTo(context: context, options: standing);
+    PannerNode p2 = match (give r2) { case Some(value: n): give n; case None: { t.verdict(name: name, why: "the second panner was refused"); return; } };
+    Optional<AudioBufferSourceNode> s1 = waveInto(context: context, p: p1, channels: 1, frames: 480, amplitude: 0.8);
+    Optional<AudioBufferSourceNode> s2 = waveInto(context: context, p: p2, channels: 2, frames: 320, amplitude: 0.6);
+    if (s1.isNone() || s2.isNone()) { t.verdict(name: name, why: "a wave was refused"); return; }
+    InlineArray<float64>#(5) xs = [0.0, 3.0, 0.0, -3.0, 0.0];
+    InlineArray<float64>#(5) zs = [-3.0, 0.0, 3.0, 0.0, -3.0];
+    InlineArray<float64>#(2) rise = [0.0, 1.5];
+    InlineArray<float64>#(2) turnX = [0.0, 1.0];
+    InlineArray<float64>#(2) turnZ = [-1.0, 0.0];
+    AudioListener l = context.listener();
+    string why = "";
+    borrow xs.view() as v { why = rampThrough(param: p1.positionX(), points: v, step: 12000, from: 0, what: "the circle's x"); }
+    if (why.isEmpty()) { borrow zs.view() as v { why = rampThrough(param: p1.positionZ(), points: v, step: 12000, from: 0, what: "the circle's z"); } }
+    if (why.isEmpty()) { borrow rise.view() as v { why = rampThrough(param: l.positionY(), points: v, step: 48000, from: 0, what: "the rise"); } }
+    if (why.isEmpty()) { borrow turnX.view() as v { why = rampThrough(param: l.forwardX(), points: v, step: 24000, from: 24000, what: "the turn's x"); } }
+    if (why.isEmpty()) { borrow turnZ.view() as v { why = rampThrough(param: l.forwardZ(), points: v, step: 24000, from: 24000, what: "the turn's z"); } }
+    if (!why.isEmpty()) { t.verdict(name: name, why: why); return; }
+    Optional<AudioBuffer> rb = rendered(context: context);
+    AudioBuffer b = match (give rb) {
+        case Some(value: x): give x;
+        case None: { t.verdict(name: name, why: "the render was not ready"); return; }
+    };
+    float64 error = 0;
+    float64 power = 0;
+    InlineArray<float64>#(2) one = [0.0; (2)];
+    InlineArray<float64>#(2) two = [0.0; (2)];
+    int64 f = 0;
+    while (f < 48000) {
+        Vec listener = Vec.of(x: 0, y: 0, z: 0);
+        Vec forward = Vec.of(x: 0, y: 0, z: -1);
+        borrow rise.view() as v { listener.y = rampedAt(points: v, step: 48000, frame: f); }
+        if (f >= 24000) {
+            borrow turnX.view() as v { forward.x = rampedAt(points: v, step: 24000, frame: f - 24000); }
+            borrow turnZ.view() as v { forward.z = rampedAt(points: v, step: 24000, frame: f - 24000); }
+        }
+        Vec at = Vec.of(x: 0, y: 0, z: 0);
+        borrow xs.view() as v { at.x = rampedAt(points: v, step: 12000, frame: f); }
+        borrow zs.view() as v { at.z = rampedAt(points: v, step: 12000, frame: f); }
+        float64 d1 = magnitude(a: minus(a: at, b: listener));
+        panFrame(azimuth: azimuthOf(source: at, listener: listener, forward: forward, up: upright()), stereo: false,
+                 l: cast<float64>(waveAt(channel: 0, channels: 1, frame: f % 480, frames: 480, amplitude: 0.8)), r: 0, out: one);
+        float64 g1 = distanceGainOf(model: 2, d: d1, near: 1.5, most: 10000, rolloff: 1.2);
+        Vec still = Vec.of(x: 2, y: 1, z: -4);
+        float64 d2 = magnitude(a: minus(a: still, b: listener));
+        panFrame(azimuth: azimuthOf(source: still, listener: listener, forward: forward, up: upright()), stereo: true,
+                 l: cast<float64>(waveAt(channel: 0, channels: 2, frame: f % 320, frames: 320, amplitude: 0.6)),
+                 r: cast<float64>(waveAt(channel: 1, channels: 2, frame: f % 320, frames: 320, amplitude: 0.6)), out: two);
+        float64 g2 = distanceGainOf(model: 0, d: d2, near: 1, most: 20, rolloff: 0.7);
+        int32 ch = 0;
+        while (ch < 2) {
+            float64 want = one[cast<isize>(ch)] * g1 + two[cast<isize>(ch)] * g2;
+            float64 off = cast<float64>(sampleIn(b: b, channel: ch, frame: f)) - want;
+            error = error + off * off;
+            power = power + want * want;
+            ch = ch + 1;
+        }
+        f = f + 1;
+    }
+    float64 ratio = error / power;
+    t.verdict(name: name, why: ratio <= 0.000000000000002 ? "" : "the error's power over the reference's is ${ratio}, above 2e-15");
+    golden(t: t, test: "panning", buffer: b);
+}
+
+unsafe fn void spatialTests(ref Tally t) {
+    t.verdict(name: "panning: a mono input is panned equal-power by its azimuth, on the left, in front, on the right and behind",
+              why: monoAround());
+    t.verdict(name: "panning: a stereo input is panned by the spec's stereo rule on either side", why: stereoEitherSide());
+    t.verdict(name: "panning: the input takes at most two channels, a wider one down-mixed first, and the output is stereo",
+              why: twoChannelsAtMost());
+    t.verdict(name: "panning: a source at the listener, straight above it, or a listener facing along its up, is at azimuth 0",
+              why: undefinedAzimuth());
+    t.verdict(name: "panning: a position automated inside a quantum pans every frame", why: everyFrame());
+    t.verdict(name: "panning: a panner nothing feeds sounds nothing", why: silentWithoutInput());
+    t.verdict(name: "panning: in nodes of one channel, its stereo output is carried down-mixed, half of each, and counted",
+              why: foldedToOne());
+    t.verdict(name: "panning: a panner whose chain is shorter than its parameters, which no make leaves, sounds nothing",
+              why: shortChainSilent());
+    t.verdict(name: "panning: a node made in a freed panner's slot takes the most of its inputs' channels, not the panner's two",
+              why: slotForgetsTheBound());
+    t.verdict(name: "distance: each model's gain is the spec's, rolloffFactor clamped to linear's [0, 1]", why: distanceModels());
+    t.verdict(name: "distance: an attribute set is the render's from the quantum it lands in", why: setterNextQuantum());
+    t.verdict(name: "listener: its position, forward and up turn the azimuth", why: listenerTurns());
+    panningGolden(t: t);
+}

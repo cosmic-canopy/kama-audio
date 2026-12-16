@@ -81,6 +81,18 @@ type enum NodeKind {
             case Panner: pannerInitial(index: index);
         };
     }
+
+    // The most channels the node's input takes when it is not fixed: Web Audio's "clamped-max" at a panner's
+    // `channelCount` of 2, and 0 for every other's "max", the most of its inputs'.
+    @noheap public const fn uint8 mostInputs() {
+        return match (this) {
+            case Gain: 0;
+            case Destination: 0;
+            case Constant(offset: o): 0;
+            case BufferSource(playbackRate: r, detune: d): 0;
+            case Panner: 2;
+        };
+    }
 }
 
 // A panner's parameters (decisions 105 and 106): `positionX` to `orientationZ`, 0 to 5, then its attributes,

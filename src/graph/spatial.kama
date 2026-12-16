@@ -1,0 +1,131 @@
+// audio::graph's space (AUD-30's first part; Web Audio's § Spatialization/Panning, read at its editor's draft
+// `afa7542e`): where a panner's source is around the listener, and what the "equalpower" model and the three distance
+// models make of it. The engine's `renderPanner` applies them.
+//
+// - **The geometry is float64,** from the parameters' float32 values: Chromium's azimuth is double and Gecko's whole
+//   computation is, so a source a few metres off a long way from the origin still pans where it is.
+// - **Where the spec's normalizing is undefined, the azimuth is 0:** a source at the listener, straight above or below
+//   it, or a listener whose forward lies along its up. Chromium answers so: a vector it cannot normalize stays zero, so
+//   every dot product with it is 0. Each dot product is clamped to [-1, 1] before `acos`, as Chromium's is, so a
+//   rounding just past 1 is never a NaN.
+// - **`rolloffFactor` is clamped to its model's nominal range** while processing, [0, 1] for "linear" and [0, ∞) for
+//   the others, in every case, as the spec says and Gecko does; Chromium leaves "linear"'s unclamped where its two
+//   distances are equal.
+// - **The cones come with their rung:** at their defaults, 360 degrees inside and out, the cone gain is 1, so the
+//   panner's orientation changes nothing yet.
+
+import { std::math::sqrt, std::math::acos, std::math::cos, std::math::sin, std::math::pow };
+
+export { Vec3, Pan, panOf };
+
+comptime float64 PI = 3.141592653589793;
+
+// A point or a direction in the listener's space.
+type value Vec3 {
+    public float64 x = 0;
+    public float64 y = 0;
+    public float64 z = 0;
+
+    public ctor of(float64 x, float64 y, float64 z) {
+        this.x = x;
+        this.y = y;
+        this.z = z;
+    }
+}
+
+@noheap fn Vec3 minus(Vec3 a, Vec3 b) { return Vec3.of(x: a.x - b.x, y: a.y - b.y, z: a.z - b.z); }
+
+@noheap fn Vec3 scaled(Vec3 a, float64 k) { return Vec3.of(x: a.x * k, y: a.y * k, z: a.z * k); }
+
+@noheap fn float64 dot(Vec3 a, Vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+
+@noheap fn Vec3 cross(Vec3 a, Vec3 b) {
+    return Vec3.of(x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x);
+}
+
+@noheap fn float64 magnitude(Vec3 a) { return sqrt(x: dot(a: a, b: a)); }
+
+// `a` over its length; the zero vector stays zero (the file's head).
+@noheap fn Vec3 unit(Vec3 a) {
+    float64 m = magnitude(a: a);
+    return m == 0 ? a : scaled(a: a, k: 1.0 / m);
+}
+
+// The source at `source`'s azimuth around the listener at `listener` facing `forward` with `up`, in degrees from -180
+// to 180, 0 ahead and 90 on the right (Web Audio's § Azimuth and Elevation); 0 where it is undefined (the file's head).
+@noheap fn float64 azimuthOf(Vec3 source, Vec3 listener, Vec3 forward, Vec3 up) {
+    Vec3 toSource = minus(a: source, b: listener);
+    if (magnitude(a: toSource) == 0) { return 0; }
+    toSource = unit(a: toSource);
+    Vec3 right = cross(a: forward, b: up);
+    if (magnitude(a: right) == 0) { return 0; }
+    Vec3 rightNorm = unit(a: right);
+    Vec3 forwardNorm = unit(a: forward);
+    Vec3 upNorm = cross(a: rightNorm, b: forwardNorm);
+    Vec3 projected = unit(a: minus(a: toSource, b: scaled(a: upNorm, k: dot(a: toSource, b: upNorm))));
+    float64 across = dot(a: projected, b: rightNorm);
+    if (across < -1) { across = -1; } else if (across > 1) { across = 1; }
+    float64 azimuth = 180 * acos(x: across) / PI;
+    if (dot(a: projected, b: forwardNorm) < 0) { azimuth = 360 - azimuth; }
+    if (azimuth >= 0 && azimuth <= 270) { return 90 - azimuth; }
+    return 450 - azimuth;
+}
+
+// The distance model's gain at `distance` (Web Audio's § Distance Effects): `model` 0 "linear", 1 "inverse" and 2
+// "exponential" (decision 106), between `near` (refDistance) and `most` (maxDistance), `rolloff` clamped (the file's
+// head). An "inverse" or "exponential" one at a refDistance of 0 is 0, as the spec says.
+@noheap fn float64 distanceGain(float64 model, float64 distance, float64 near, float64 most, float64 rolloff) {
+    if (model == 0) {
+        float64 f = rolloff > 1 ? 1 : rolloff;
+        float64 lo = near < most ? near : most;
+        float64 hi = near < most ? most : near;
+        if (lo == hi) { return 1 - f; }
+        float64 d = distance < lo ? lo : (distance > hi ? hi : distance);
+        return 1 - f * (d - lo) / (hi - lo);
+    }
+    if (near == 0) { return 0; }
+    float64 d = distance < near ? near : distance;
+    if (model == 1) { return near / (near + rolloff * (d - near)); }
+    return pow(x: d / near, y: -rolloff);
+}
+
+// One frame's pan (Web Audio's § Equal-power Panning, then § Distance Effects): a mono input `x` goes out as
+// `x * left * gain` and `x * right * gain`. A stereo one, with the source on the left (`leftSide`, an azimuth at or
+// below 0), keeps its left and adds its right times `left`, and its right is times `right`; on the right, the other way
+// round. Both are then times `gain`, the distance gain.
+type value Pan {
+    public float64 left = 0;
+    public float64 right = 0;
+    public float64 gain = 1;
+    public bool leftSide = true;
+
+    public ctor make() { }
+}
+
+// The pan of the source at `values` 0 to 2 for the listener at 3 to 5, facing 6 to 8 with up 9 to 11, of a `stereo`
+// input or a mono one, its distance gain by `model`, `near`, `most` and `rolloff`.
+@noheap fn Pan panOf(const ref InlineArray<float64>#(12) values, bool stereo, float64 model, float64 near, float64 most,
+                     float64 rolloff) {
+    Vec3 source = Vec3.of(x: values[0], y: values[1], z: values[2]);
+    Vec3 listener = Vec3.of(x: values[3], y: values[4], z: values[5]);
+    Vec3 forward = Vec3.of(x: values[6], y: values[7], z: values[8]);
+    Vec3 up = Vec3.of(x: values[9], y: values[10], z: values[11]);
+    float64 azimuth = azimuthOf(source: source, listener: listener, forward: forward, up: up);
+    // Folded into [-90, 90]: a source behind is panned as its mirror in front.
+    if (azimuth < -90) { azimuth = -180 - azimuth; } else if (azimuth > 90) { azimuth = 180 - azimuth; }
+    float64 x = 0;
+    if (!stereo) {
+        x = (azimuth + 90) / 180;
+    } else if (azimuth <= 0) {
+        x = (azimuth + 90) / 90;
+    } else {
+        x = azimuth / 90;
+    }
+    Pan pan = Pan.make();
+    pan.left = cos(x: x * PI / 2);
+    pan.right = sin(x: x * PI / 2);
+    pan.leftSide = azimuth <= 0;
+    pan.gain = distanceGain(model: model, distance: magnitude(a: minus(a: source, b: listener)), near: near, most: most,
+                            rolloff: rolloff);
+    return pan;
+}

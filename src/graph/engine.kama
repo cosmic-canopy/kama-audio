@@ -66,7 +66,8 @@ import { audio::AudioMemory, audio::AudioError, audio::rt::Ring, audio::rt::Slot
          audio::rt::TripleBuffer, Snapshot, SnapshotRow,
          audio::rt::slotOf, audio::store::Slots, Command, NodeKind, Connections, NO_CONNECTION, Automation, Cursor,
          Chains, NO_CHUNK, CHUNK, chunksFor, rowsFor, FIRST_GENERATION_ID, LISTENER_PARAMETERS, listenerInitial,
-         SET_VALUE, LINEAR_RAMP, EXPONENTIAL_RAMP, SET_TARGET, CURVE_END, std::math::floor, std::math::fmod, std::math::pow };
+         SET_VALUE, LINEAR_RAMP, EXPONENTIAL_RAMP, SET_TARGET, CURVE_END, PANNER_PARAMETERS, Pan, panOf, std::math::floor,
+         std::math::fmod, std::math::pow };
 
 export { Engine, Event, EngineNode, Output, Mark, BufferView, Player, engineFrom, positionAt, QUANTUM };
 
@@ -153,17 +154,22 @@ type value Player {
 }
 
 // A slot's block this quantum, and the node's place in the render: the channels its block holds, the channels its input
-// is fixed to (0 for the most of its inputs'), whether the block holds nothing, and whether the node is muted, in a
-// cycle.
+// is fixed to (0 for the most of its inputs'), the most its input takes when it is not fixed (0 for no bound below the
+// capacity), whether the block holds nothing, and whether the node is muted, in a cycle. Web Audio's three
+// `channelCountMode`s are "explicit", `fixed`; "max", neither; and "clamped-max", `most`. A count is at most
+// MOST_CHANNELS, 32, so `most` is a byte, which fits beside the two flags in the room a row already pads to, and a node
+// row costs no more for it.
 type value Output {
     public int32 channels = 1;
     public int32 fixed = 0;
+    public uint8 most = 0;
     public bool silent = true;
     public bool muted = false;
 
     public ctor make(int32 fixed) {
         this.channels = 1;
         this.fixed = fixed;
+        this.most = 0;
         this.silent = true;
         this.muted = false;
     }
@@ -487,7 +493,9 @@ type resource Engine {
                             }
                         }
                         case Destination: { }
-                        case Panner: { }   // its render comes with the next commit: until then its input passes through
+                        case Panner: {
+                            if (!this.outputs[slot].silent) { this.renderPanner(slot: slot); }
+                        }
                     };
                 }
                 case None: { }
@@ -748,6 +756,103 @@ type resource Engine {
         }
     }
 
+    // A panner (AUD-30's first part; Web Audio's § Spatialization/Panning, `spatial.kama`): its input, at most two
+    // channels (its `most`), panned to stereo by the equal-power model at the source's azimuth around the listener, then
+    // times the distance model's gain. Each frame's comes from the parameters' values at it, every one a-rate: the pan
+    // is computed once for the quantum when none of the twelve that place the source and the listener moves inside it,
+    // as Chromium computes once while none has sample-accurate values, and at every frame otherwise. Its attributes,
+    // parameters 7 to 10, change only by an `Assign` (decision 106), so their values at the quantum's first frame hold
+    // through it. Each sample is computed in float64 and rounded once. Its output is stereo, and in a node of one
+    // channel its down-mix, half of each, counted as any down-mix to the capacity (decision 38). A panner whose chain is
+    // shorter than its parameters, which no make leaves, sounds nothing.
+    @noheap fn void renderPanner(int64 slot) {
+        InlineArray<int64>#(20) ps = [-1; (20)];   // its eleven parameters, then the listener's nine
+        this.parametersOf(owner: slot, count: PANNER_PARAMETERS, into: ps, offset: 0);
+        this.parametersOf(owner: this.chains.listener(), count: LISTENER_PARAMETERS, into: ps, offset: 11);
+        isize k = 0;
+        while (k < 20) {
+            if (ps[k] < 0) {
+                this.outputs[slot].silent = true;
+                return;
+            }
+            k = k + 1;
+        }
+        // Positions 0 to 2, then the listener's nine, 11 to 19.
+        InlineArray<Cursor>#(12) cursors = [Cursor.make(first: -1); (12)];
+        InlineArray<float64>#(12) values = [0.0; (12)];
+        bool steady = true;
+        k = 0;
+        while (k < 12) {
+            int64 p = ps[k < 3 ? k : k + 8];
+            cursors[k] = this.automation.cursorAt(parameter: p, frame: this.clock);
+            steady = steady && this.automation.steady(c: cursors[k], frame: this.clock, frames: QUANTUM);
+            values[k] = cast<float64>(cast<float32>(this.automation.valueOf(c: cursors[k], parameter: p, frame: this.clock)));
+            k = k + 1;
+        }
+        float64 model = this.automation.valueAt(parameter: ps[7], frame: this.clock);
+        float64 near = this.automation.valueAt(parameter: ps[8], frame: this.clock);
+        float64 most = this.automation.valueAt(parameter: ps[9], frame: this.clock);
+        float64 rolloff = this.automation.valueAt(parameter: ps[10], frame: this.clock);
+        bool stereo = this.outputs[slot].channels > 1;
+        bool folded = this.capacity < 2;
+        int64 left = this.sampleAt(slot: slot, channel: 0);
+        int64 right = this.sampleAt(slot: slot, channel: 1);
+        Pan pan = panOf(values: values, stereo: stereo, model: model, near: near, most: most, rolloff: rolloff);
+        int64 i = 0;
+        while (i < QUANTUM) {
+            if (!steady) {
+                int64 frame = this.clock + i;
+                k = 0;
+                while (k < 12) {
+                    int64 p = ps[k < 3 ? k : k + 8];
+                    this.automation.advance(c: cursors[k], parameter: p, frame: frame);
+                    values[k] = cast<float64>(cast<float32>(this.automation.valueOf(c: cursors[k], parameter: p, frame: frame)));
+                    k = k + 1;
+                }
+                pan = panOf(values: values, stereo: stereo, model: model, near: near, most: most, rolloff: rolloff);
+            }
+            float64 inL = cast<float64>(this.blocks[left + i]);
+            float64 inR = stereo ? cast<float64>(this.blocks[right + i]) : 0;
+            float64 outL = 0;
+            float64 outR = 0;
+            if (!stereo) {
+                outL = inL * pan.left;
+                outR = inL * pan.right;
+            } else if (pan.leftSide) {
+                outL = inL + inR * pan.left;
+                outR = inR * pan.right;
+            } else {
+                outL = inL * pan.left;
+                outR = inR + inL * pan.right;
+            }
+            if (folded) {
+                this.blocks[left + i] = cast<float32>(0.5 * (outL + outR) * pan.gain);
+            } else {
+                this.blocks[left + i] = cast<float32>(outL * pan.gain);
+                this.blocks[right + i] = cast<float32>(outR * pan.gain);
+            }
+            i = i + 1;
+        }
+        this.outputs[slot].channels = folded ? 1 : 2;
+        if (folded) { this.downMixedCount = this.downMixedCount + 1; }
+    }
+
+    // `owner`'s first `count` parameters, its own row's then its chunks' in order, into `into` from `offset`; -1 for each
+    // past a chain that is shorter.
+    @noheap fn void parametersOf(int64 owner, int64 count, ref InlineArray<int64>#(20) into, isize offset) {
+        int64 row = owner;
+        int64 c = this.chains.first(owner: owner);
+        int64 index = 0;
+        while (index < count) {
+            into[offset + cast<isize>(index)] = row < 0 ? -1 : row * CHUNK + index % CHUNK;
+            index = index + 1;
+            if (index % CHUNK == 0) {
+                row = c == NO_CHUNK ? -1 : this.chains.rowOfChunk(chunk: c);
+                if (c != NO_CHUNK) { c = this.chains.next(chunk: c); }
+            }
+        }
+    }
+
     // The end of the quantum for each parameter of every node held, rendered or not (decision 42): its value kept, and
     // the events the rule has passed dropped. It walks the nodes held, never the declared slots (AUD-43).
     @noheap fn void automate() {
@@ -824,14 +929,17 @@ type resource Engine {
     }
 
     // Adds `from`'s output into `to`'s input, mixed to the channels `to` takes: its fixed count, or the most of its
-    // inputs', at most `capacity`. A sum that takes more channels than it held is first mixed up to them, which
-    // is the same as mixing each input up to them before summing, since every rule is linear.
+    // inputs', at most its `most` when it has one, and at most `capacity`. A sum that takes more channels than it held is
+    // first mixed up to them, which is the same as mixing each input up to them before summing, since every rule is
+    // linear.
     @noheap fn void mixInto(int64 from, int64 to) {
         int32 inputs = this.outputs[from].channels;
         bool first = this.outputs[to].silent;
         int32 had = first ? 0 : this.outputs[to].channels;
         int32 fixed = this.outputs[to].fixed;
+        int32 most = cast<int32>(this.outputs[to].most);
         int32 count = fixed > 0 ? fixed : (inputs > had ? inputs : had);
+        if (most > 0 && count > most) { count = most; }
         if (count > this.capacity) { count = this.capacity; }
         if (!first && count > had) { this.mixUp(slot: to, from: had, count: count); }
         int32 target = 0;
@@ -893,6 +1001,7 @@ type resource Engine {
         match (command) {
             case Made(node: id, kind: k): {
                 if (this.nodes.put(id: id, value: EngineNode.make(kind: k))) {
+                    this.outputs[slotOf(id: id)].most = k.mostInputs();
                     int64 count = k.parameters();
                     int64 i = 0;
                     while (i < count && i < CHUNK) {

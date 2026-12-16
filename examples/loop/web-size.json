@@ -99,6 +99,18 @@
           },
           "code": 129884,
           "why": "Decisions 105 and 106: the parameter pool's machinery, which every build carries though the loop makes no panner. Measured apart on the isolated route with names kept (EMCC_CFLAGS=--profiling-funcs), the code is 10,020 B more raw, none of it PannerNode's: the chains' make (1,541 B) and the context's make that draws them, inlined into the player's tick with the drops each refusal now makes of the four new parts and its parameters' calls resolved through a chain (2,996 B); a node's make taking its chunks and resetting its parameters through them (NodeHold.take, 1,526 B); the update giving a freed node's chunks back (AudioContext.update, 1,190 B); the snapshot's and the automation's walks over each node's chunks and the listener's rows (1,337 B); and the chains' take, a parameter's row and the audio side's lookup (1,080 B). After brotli the page build is 5,360 B more: its wasm 3,267 B and its worklet's instance, the audio side's share, 2,092 B."
+        },
+        {
+          "date": "2026-12-16",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 82462,
+            "loop.js": 13768,
+            "loop-worklet.js": 42666
+          },
+          "code": 138896,
+          "why": "AUD-30's first part, the panner's render (Web Audio's equal-power panning and its three distance models), which every build carries in the engine's render though the loop makes no panner. Measured apart with names kept (EMCC_CFLAGS=--profiling-funcs), against the build before it: on the isolated route the wasm's code is 7,152 B more raw, musl's __rem_pio2 (5,221 B, the argument reduction sin and cos need under reproducible-float), the render inlined into renderQuantum (3,610 B), panOf (2,825 B), sin (732 B) and parametersOf (438 B), less 5,681 B in PlayWeb.tick, into which renderQuantum is no longer inlined; the worklet's own wasm is 12,977 B more raw, __rem_pio2 (5,220 B), the render inlined into far_fill (3,616 B), panOf (3,541 B), parametersOf (430 B) and scalbn (168 B). The worklet's JS carries its wasm as a string of byte-valued characters, each byte from 0x80 two bytes of UTF-8, which brotli compresses less well than the wasm itself, so its brotli grows 6,967 B where the isolated wasm's grows 2,105 B."
         }
       ]
     },
@@ -192,6 +204,17 @@
           },
           "code": 93712,
           "why": "Decisions 105 and 106: the parameter pool's machinery, which every build carries though the loop makes no panner. Measured apart on the isolated route with names kept (EMCC_CFLAGS=--profiling-funcs), the code is 10,020 B more raw, none of it PannerNode's: the chains' make (1,541 B) and the context's make that draws them, inlined into the player's tick with the drops each refusal now makes of the four new parts and its parameters' calls resolved through a chain (2,996 B); a node's make taking its chunks and resetting its parameters through them (NodeHold.take, 1,526 B); the update giving a freed node's chunks back (AudioContext.update, 1,190 B); the snapshot's and the automation's walks over each node's chunks and the listener's rows (1,337 B); and the chains' take, a parameter's row and the audio side's lookup (1,080 B). After brotli the isolated build is 3,096 B more: its wasm 3,098 B, its JS 2 B less."
+        },
+        {
+          "date": "2026-12-16",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 82152,
+            "loop.js": 13665
+          },
+          "code": 95817,
+          "why": "AUD-30's first part, the panner's render (Web Audio's equal-power panning and its three distance models), which every build carries in the engine's render though the loop makes no panner. Measured apart with names kept (EMCC_CFLAGS=--profiling-funcs), against the build before it: on the isolated route the wasm's code is 7,152 B more raw, musl's __rem_pio2 (5,221 B, the argument reduction sin and cos need under reproducible-float), the render inlined into renderQuantum (3,610 B), panOf (2,825 B), sin (732 B) and parametersOf (438 B), less 5,681 B in PlayWeb.tick, into which renderQuantum is no longer inlined; the worklet's own wasm is 12,977 B more raw, __rem_pio2 (5,220 B), the render inlined into far_fill (3,616 B), panOf (3,541 B), parametersOf (430 B) and scalbn (168 B). The worklet's JS carries its wasm as a string of byte-valued characters, each byte from 0x80 two bytes of UTF-8, which brotli compresses less well than the wasm itself, so its brotli grows 6,967 B where the isolated wasm's grows 2,105 B."
         }
       ]
     },
@@ -281,6 +304,18 @@
           },
           "code": 128142,
           "why": "Decisions 105 and 106: the parameter pool's machinery, which every build carries though the loop makes no panner. Measured apart on the isolated route with names kept (EMCC_CFLAGS=--profiling-funcs), the code is 10,020 B more raw, none of it PannerNode's: the chains' make (1,541 B) and the context's make that draws them, inlined into the player's tick with the drops each refusal now makes of the four new parts and its parameters' calls resolved through a chain (2,996 B); a node's make taking its chunks and resetting its parameters through them (NodeHold.take, 1,526 B); the update giving a freed node's chunks back (AudioContext.update, 1,190 B); the snapshot's and the automation's walks over each node's chunks and the listener's rows (1,337 B); and the chains' take, a parameter's row and the audio side's lookup (1,080 B). After brotli the page build without WAV is 5,150 B more: its wasm 3,050 B, its JS 8 B and its worklet's instance 2,092 B."
+        },
+        {
+          "date": "2026-12-16",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 80858,
+            "loop.js": 13771,
+            "loop-worklet.js": 42666
+          },
+          "code": 137295,
+          "why": "AUD-30's first part, the panner's render (Web Audio's equal-power panning and its three distance models), which every build carries in the engine's render though the loop makes no panner. Measured apart with names kept (EMCC_CFLAGS=--profiling-funcs), against the build before it: on the isolated route the wasm's code is 7,152 B more raw, musl's __rem_pio2 (5,221 B, the argument reduction sin and cos need under reproducible-float), the render inlined into renderQuantum (3,610 B), panOf (2,825 B), sin (732 B) and parametersOf (438 B), less 5,681 B in PlayWeb.tick, into which renderQuantum is no longer inlined; the worklet's own wasm is 12,977 B more raw, __rem_pio2 (5,220 B), the render inlined into far_fill (3,616 B), panOf (3,541 B), parametersOf (430 B) and scalbn (168 B). The worklet's JS carries its wasm as a string of byte-valued characters, each byte from 0x80 two bytes of UTF-8, which brotli compresses less well than the wasm itself, so its brotli grows 6,967 B where the isolated wasm's grows 2,105 B."
         }
       ]
     }

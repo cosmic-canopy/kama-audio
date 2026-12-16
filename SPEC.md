@@ -940,15 +940,18 @@ Audio's `AudioDestinationNode`, its `destination` attribute, and its rendering a
 
 - **A block per node** (decision 38): each slot has `capacity` channels of 128 frames, drawn with the context at the
   make, where `capacity` is `channelCapacity`, or the context's channels when more; and a state: the channels its
-  block holds this quantum, the channels its input is fixed to, whether it is silent, and whether it is muted.
+  block holds this quantum, the channels its input is fixed to, the most its input takes when it is not fixed, whether
+  it is silent, and whether it is muted. The most is a byte, a count being at most 32, and fits beside the two flags in
+  the room the state already pads to, so a node row costs no more for it.
 - **Each quantum, every node in the order starts silent;** then each in turn renders into its block (a source), or
   leaves its input there (a gain, which multiplies it by its `gain` at each frame, and the destination), and adds
   its output into the block of every node it feeds that is not muted. So when a node's turn comes, its block holds the
   sum of its inputs, and the destination's is the quantum's output.
 - **A silent node writes nothing and adds nothing,** Chromium's silent flag, so silence costs a flag. A muted node, out
   of the order, renders nothing and is fed nothing.
-- **Channels, Web Audio's way:** a node's input carries the most channels of its inputs (Web Audio's `max`), the
-  destination's the context's (`explicit`), at most `capacity`. **An input reaches them by Web Audio's speaker rules**
+- **Channels, Web Audio's way:** a node's input carries the most channels of its inputs (Web Audio's `max`), a
+  panner's at most 2 (`clamped-max`), the destination's the context's (`explicit`), at most `capacity`. Each node's
+  mode is set at its make, so a slot keeps no other node's. **An input reaches them by Web Audio's speaker rules**
   (its § Up Mixing and § Down Mixing Speaker Layouts) between mono, stereo, quad (L, R, SL, SR) and 5.1 (L, R, C,
   LFE, SL, SR), each output channel the sum, in the input's channel order, of each input channel times its weight:
   - equal counts channel by channel;
@@ -967,8 +970,9 @@ Audio's `AudioDestinationNode`, its `destination` attribute, and its rendering a
   render: each frame reads every channel, and each output channel is their sum in order, each times its weight,
   starting from its first part as a mix into a node does, so the bits are a mix's, a zero's sign with them. It is
   counted once a quantum it plays, read through the tests' seam (`audiotests::downMixedIn`, as `late()` is), and made
-  public with playback statistics. Only a buffer can carry more channels than a node: a sum carries at most its
-  inputs' most, so the mix's own bound at the capacity only guards the slot's block.
+  public with playback statistics. Only a buffer, and a panner's stereo output in nodes of one channel, can carry more
+  channels than a node: a sum carries at most its inputs' most, so the mix's own bound at the capacity only guards the
+  slot's block.
 - **Tested with more than one channel** (`tests/src/mix_tests.kama`, the `mix` cases, 20 of them: the first 3 written
   for the render's mutations that waited for a node of more than one channel besides the destination, § Proved by
   mutation, the rest for the speaker rules and the capacity's down-mix, each seen red first but the two discrete ones,
@@ -1447,10 +1451,9 @@ Web Audio's § AudioBufferSourceNode).
 ## Space: the panner and the listener
 
 **Web Audio's `PannerNode` and `AudioListener`, the first part of the sounds an fps needs** (AUD-30's first part;
-decisions 3, 103, 105 and 106; Web Audio's § PannerNode and § AudioListener, read from its editor's draft at
-`afa7542e`). This part holds their parameters and attributes; **their render comes with the next commit:** until
-then a panner's input passes through unchanged. The cones come with their row, and HRTF with its rungs (AUD-15 to
-AUD-18).
+decisions 3, 103, 105 and 106; Web Audio's § PannerNode, § AudioListener and § Spatialization/Panning, read from
+its editor's draft at `afa7542e`): their parameters and attributes, and the panner's render, its "equalpower" model
+and the three distance models. The cones come with their row, and HRTF with its rungs (AUD-15 to AUD-18).
 
 ### `audio::PannerNode`
 
@@ -1477,8 +1480,38 @@ AUD-18).
   - then a setter's `TooManyCommands`, with the backlog full; and the make's own, `TooManyCommands` with no room for
     its make, its chunks and its options' values, `TooManyParameters` with the pool short of five chunks, then
     `TooManyNodes`.
-- **Its render's input and output** are a node's (§ Connections); Web Audio's channel rules for a panner, its input
-  clamped to stereo and its output stereo, come with its render.
+- **Its input takes at most two channels,** Web Audio's `channelCount` of 2 at `clamped-max`, a wider sum down-mixed
+  to stereo by the speaker rules (§ The render), and **its output is stereo,** in nodes of one channel its down-mix,
+  half of each, counted as a buffer's is.
+
+### The panner's render
+
+Web Audio's § Spatialization/Panning, in `audio::graph`'s `spatial.kama` and the engine's `renderPanner`:
+- **The azimuth** is the source's around the listener, from the panner's position and the listener's position,
+  forward and up, by the spec's steps: the source's direction projected onto the listener's horizontal plane, its
+  angle from the right vector, 0 ahead and 90 on the right. The geometry is float64 from the parameters' float32
+  values, as Chromium's azimuth and all of Gecko's are.
+- **Where the spec's normalizing is undefined, the azimuth is 0:** a source at the listener, straight above or below
+  it, or a listener whose forward lies along its up. A vector that cannot be normalized stays zero, as Chromium's
+  does, so every dot product with it is 0; and each dot product is clamped to [−1, 1] before `acos`, as Chromium's is,
+  since a direction exactly on the right can round to 1.0000000000000002.
+- **Equal power:** the azimuth folded into [−90, 90], a source behind panned as its mirror in front; a mono input at
+  x = (azimuth + 90) / 180 goes out as its value times cos(x π/2) on the left and sin(x π/2) on the right; a stereo one,
+  at x = (azimuth + 90) / 90 on the left and azimuth / 90 on the right, keeps the channel on the source's side and adds
+  the other times that side's gain, the other channel times its own.
+- **The distance gain** multiplies both: "linear" 1 − f (d − d₀) / (d₁ − d₀), the distance clamped between d₀ and d₁,
+  the lesser and the greater of `refDistance` and `maxDistance`, and 1 − f where they are equal; "inverse"
+  ref / (ref + f (max(d, ref) − ref)); "exponential" (max(d, ref) / ref)^−f; and 0 for the last two at a `refDistance` of
+  0. `rolloffFactor` is clamped to its model's nominal range, [0, 1] for "linear", in every case, as the spec says and
+  Gecko does (Chromium leaves it unclamped where the two distances are equal).
+- **Every parameter is a-rate:** the pan is computed once for a quantum in which none of the twelve that place the
+  source and the listener moves, as Chromium computes once while none has sample-accurate values, and at every frame
+  otherwise. The attributes, which only a setter changes, hold through a quantum. Each sample is computed in float64
+  and rounded once to a float32.
+- **The orientation changes nothing yet:** the cones' gain is 1 at their defaults, 360 degrees inside and out, until
+  their row.
+- **A panner nothing feeds sounds nothing,** and one whose chain is shorter than its parameters, which no make
+  leaves, sounds nothing and reads no parameter it does not hold.
 
 ### `audio::AudioListener`
 
@@ -1512,6 +1545,31 @@ the listener):
 - a forged chunk, chained, past the pool or for a node with none left, and a forged value for a parameter a node does
   not have, are refused and counted, and the chains stay whole;
 - the listener's nine parameters at their defaults, each its own, read back once rendered, none from the pool.
+
+`tests/src/spatial_tests.kama`, the `panning`, `distance` and `listener` cases of the render, 13 of them, the last
+the golden's reference, and the `panning` golden, each held to a reference written in the test from the spec's
+formulas in float64, apart from the engine's code. Eight were seen red against the input passed through; the silent
+panner, green with it, the four written with the render (the mono context's down-mix, the short chain, the slot's
+bound and the golden), and the sharpenings the mutations asked for were proved by mutation (§ Proved by mutation, The
+panner's render):
+- a mono constant panned on the left, in front, on the right, behind, and behind on the left, mirrored in front;
+- a stereo source of 0.5 and 0.25 at −45 and at 45, by the spec's stereo rule on each side;
+- in a quad context, a quad source down-mixed to stereo before it is panned and the output's two surrounds silent,
+  and in a mono context the stereo output down-mixed by the destination;
+- azimuth 0 for a source at the listener, straight above it, and below and beside a listener facing along its up;
+- a position ramped inside a quantum, every frame panned by its own position;
+- a panner nothing feeds, and one forged with no chunks fed a constant, both silent, nothing refused;
+- in nodes of one channel, the stereo output carried down-mixed and counted once a quantum;
+- a gain made in a freed panner's slot takes all four channels of a quad source, the panner's bound gone;
+- each model's gain within, under and past its range, at a `refDistance` of 0, at the listener with it, at equal
+  distances with `rolloffFactor` 0.25 and 3, and with `refDistance` above `maxDistance`;
+- a setter's attribute is the render's from the quantum it lands in;
+- the listener moved, turned to face +x, upside down, facing (1, 0, −2) with the source exactly on its right, where
+  the dot product rounds past 1, and facing −z with its up leaning forward, (0, 1, 1), made square to it;
+- the golden: a second of a mono wave going round the listener 3 m out by the "exponential" model and a stereo wave
+  standing at (2, 1, −4) by the "linear" one, the listener rising 1.5 m and, over the second half, turning from −z to
+  +x. Its error's power is 1.6e-15 of the reference's (−148.0 dB), the float32 samples' own rounding, held within
+  2e-15, then to `tests/goldens/panning.hash`, the same on every leg under `reproducible-float`.
 
 ## Decoding
 
@@ -4305,3 +4363,39 @@ wasm leg by hand):
   connections' heads, so the make answers `OutOfMemory` either way. It is kept, so that answer does not lean on the
   parts' order. Not mutated: the far side's own check of the pool in the open's options, which only the real-time
   context's make sends, having checked them first.
+
+### The panner's render (AUD-30's first part, 2026-12-16)
+
+The cases of `tests/src/spatial_tests.kama` that were green with the input passed through, those written with the
+render, and the render itself. **61 mutations, 60 caught, none by a trap or a hang, and one shown equivalent**
+(`.scratch/aud30-pool/`, the native tests built in debug, four copies run side by side, each file restored byte for
+byte after each mutation):
+- **the azimuth:** a zero vector made unit by dividing, no clamp before `acos` or none above 1, the azimuth
+  mirrored, no projection onto the listener's plane, the forward or the right vector not made unit, the cross product
+  reversed, and the distance taken from the origin, by the panning, undefined-azimuth and listener cases and the
+  golden's reference;
+- **the equal-power pan:** no fold, a fold on one side only, the mono position taken as the stereo's or the stereo's
+  as the mono's on either side, sine and cosine swapped on either channel, the stereo rule's sides reversed, either
+  side dropping its own input or leaving the other's ungained, the mono right as the left, and the right without the
+  distance gain;
+- **the distances:** linear's rolloff not clamped, its distance's lower or upper bound, equal distances divided by,
+  the clamp to `maxDistance`, a `refDistance` of 0 not 0, inverse and exponential under it, the two swapped,
+  exponential's sign, and linear's number in the model's enum;
+- **the render:** the panner passing its input through, a short chain read or passed through, the listener's
+  parameters off by one, every quantum steady, the listener never moving inside one, the pan computed once a quantum,
+  the cursors never advanced, the model, `refDistance`, `maxDistance` or rolloff read from the wrong attribute, a
+  stereo input as mono, the one-channel output never folded, not counted, or folded to its left, the output keeping
+  its input's channels, a frame's values not rounded to float32, which the golden's hash alone catches, and
+  `parametersOf` taking an index outside its chunk or staying on the first;
+- **the clamped-max bound:** applied to every node, which a disconnect case catches, and a `Made` never clearing one;
+- **five were missed at first, and sharpened the cases:** the listener's up not made square to its forward, which
+  no case leaned, now (0, 1, 1) behind a source facing −z; the linear model not clamped to `refDistance` below it,
+  which no linear case stood under, now at 1 m with 2 m; and no clamped-max, a `Made` setting no bound, and the
+  panner unbounded, all three hidden while the cases' contexts had two channels, so `twoChannelsAtMost` now runs in a
+  quad context and holds the surrounds silent;
+- **one is equivalent:** going on with no right vector, a forward along the up, where the early return gives azimuth
+  0. The spec's steps then give 0 or −180, and the equal-power fold takes −180 to 0, so the pan is the same. It is
+  kept, as the spec's guard and HRTF's. Not mutated, equivalent by construction: the steady quantum forced off, which
+  computes each frame's pan from the same values; the silent guard around the render, whose silent output is never
+  read; a source at the listener's own early return, as a zero vector stays zero; the front and back flip's other
+  side and the 270 split, which the fold makes the same.

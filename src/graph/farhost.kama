@@ -91,4 +91,6 @@ type resource FarHost {
     public const fn int64 rendered() { return match (this.far) { case Some(value: f): f.rendered(); case None: 0; }; }
 
     public const fn int64 rowsPosted() { return match (this.far) { case Some(value: f): f.rowsPosted(); case None: 0; }; }
+
+    public const fn int64 rowsWalked() { return match (this.far) { case Some(value: f): f.rowsWalked(); case None: 0; }; }
 }

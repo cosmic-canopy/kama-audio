@@ -327,6 +327,103 @@ fn string idAtNames(ref SlotArray<int64, GlobalAllocator> a) {
     return gone == 0 ? "" : "a removed slot named ${gone}";
 }
 
+// The ids a walk over the held positions answers, in walk order, as text: "" for none. Each position from 0 below
+// `length()` is asked once, so a value walked twice or a position that answers 0 shows.
+fn string walkedIds(ref SlotArray<int64, GlobalAllocator> a) {
+    string out = "";
+    isize position = 0;
+    while (position < a.length()) {
+        int64 id = a.idHeldAt(position: position);
+        int64 slot = id & 4294967295;
+        int64 generation = id >> 32;
+        string one = "${slot}g${generation}";
+        out = out.isEmpty() ? copy one : "${out} ${one}";
+        position = position + 1;
+    }
+    return out;
+}
+
+// Whether `walked` names exactly the slots in `want`, each once, in any order: both as "<slot>g<generation>" words.
+fn bool sameIds(const ref string walked, const ref string want) {
+    isize words = 0;
+    isize i = 0;
+    while (i <= want.length()) {
+        if (i == want.length() || want[i] == 32) { words = words + 1; }
+        i = i + 1;
+    }
+    if (want.isEmpty()) { words = 0; }
+    isize have = 0;
+    i = 0;
+    while (i <= walked.length()) {
+        if (i == walked.length() || walked[i] == 32) { have = have + 1; }
+        i = i + 1;
+    }
+    if (walked.isEmpty()) { have = 0; }
+    if (have != words) { return false; }
+    string padded = " ${walked} ";
+    isize start = 0;
+    i = 0;
+    while (i <= want.length()) {
+        if (i == want.length() || want[i] == 32) {
+            string word = want.substring(start: start, end: i);
+            string needle = " ${word} ";
+            if (!padded.contains(substring: needle)) { return false; }
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+// A walk over the held positions, 0 below `length()`, visits each value held once, whatever slots hold them and in
+// whatever order they were put and removed, so the audio side walks what it holds and never its declared slots
+// (AUD-43). A removal moves the last position into the one it empties; a position outside [0, length()) answers 0,
+// -5 among them, which the storage's index would wrap onto the first place, as `idAtNames` asks -3.
+fn string walksHeld(ref SlotArray<int64, GlobalAllocator> a) {
+    string none = walkedIds(a: a);
+    if (!none.isEmpty()) { return "a fresh array walked ${none}"; }
+    if (!a.put(id: idAt(slot: 4, generation: 1), value: 40) || !a.put(id: idAt(slot: 0, generation: 3), value: 0)
+        || !a.put(id: idAt(slot: 2, generation: 1), value: 20)) { return "a put was refused"; }
+    string three = walkedIds(a: a);
+    if (!sameIds(walked: three, want: "4g1 0g3 2g1")) { return "holding slots 4, 0 and 2, a walk visited ${three}"; }
+    if (!a.remove(id: idAt(slot: 4, generation: 1))) { return "the removal of slot 4 was refused"; }
+    string two = walkedIds(a: a);
+    if (!sameIds(walked: two, want: "0g3 2g1")) { return "once slot 4 was removed, a walk visited ${two}"; }
+    if (!a.put(id: idAt(slot: 4, generation: 2), value: 41) || !a.put(id: idAt(slot: 1, generation: 1), value: 10)) {
+        return "a put after the removal was refused";
+    }
+    string four = walkedIds(a: a);
+    if (!sameIds(walked: four, want: "0g3 2g1 4g2 1g1")) { return "holding slots 0, 2, 4 and 1, a walk visited ${four}"; }
+    if (!a.remove(id: idAt(slot: 0, generation: 3)) || !a.remove(id: idAt(slot: 1, generation: 1))) {
+        return "a removal was refused";
+    }
+    string left = walkedIds(a: a);
+    if (!sameIds(walked: left, want: "2g1 4g2")) { return "once slots 0 and 1 were removed, a walk visited ${left}"; }
+    int64 past = a.idHeldAt(position: 2);
+    if (past != 0) { return "the position just past the held answered ${past}"; }
+    int64 below = a.idHeldAt(position: -1);
+    if (below != 0) { return "position -1 answered ${below}"; }
+    int64 wrapped = a.idHeldAt(position: -5);
+    if (wrapped != 0) { return "position -5 answered ${wrapped}"; }
+    if (!a.remove(id: idAt(slot: 2, generation: 1)) || !a.remove(id: idAt(slot: 4, generation: 2))) {
+        return "a last removal was refused";
+    }
+    string empty = walkedIds(a: a);
+    if (!empty.isEmpty()) { return "once every value was removed, a walk visited ${empty}"; }
+    int64 first = a.idHeldAt(position: 0);
+    return first == 0 ? "" : "an empty array's position 0 answered ${first}";
+}
+
+// A refused put or removal leaves the walk as it was: a put into a held slot, a removal of another generation's id.
+fn string refusalsKeepTheWalk(ref SlotArray<int64, GlobalAllocator> a) {
+    if (!a.put(id: idAt(slot: 1, generation: 2), value: 12)) { return "the put was refused"; }
+    if (a.put(id: idAt(slot: 1, generation: 3), value: 13)) { return "a put into the held slot was taken"; }
+    if (a.remove(id: idAt(slot: 1, generation: 1))) { return "a removal of another generation was taken"; }
+    if (a.remove(id: idAt(slot: 0, generation: 1))) { return "a removal of an empty slot was taken"; }
+    string one = walkedIds(a: a);
+    return one == "1g2" ? "" : "after the refusals, a walk visited ${one}";
+}
+
 unsafe fn void slotArrayTests(ref Tally t) {
     withArray(t: t, name: "slot array: a fresh array is empty, at its declared capacity", capacity: 4, body: freshIsEmpty);
     badCapacity(t: t);
@@ -348,4 +445,8 @@ unsafe fn void slotArrayTests(ref Tally t) {
     withArray(t: t, name: "slot array: a set replaces the value at the generation it was put at, and only there", capacity: 2,
               body: setReplaces);
     withArray(t: t, name: "slot array: each slot names the id it holds a value at, or 0", capacity: 3, body: idAtNames);
+    withArray(t: t, name: "slot array: a walk over the held positions visits each value held once, through puts and removals",
+              capacity: 5, body: walksHeld);
+    withArray(t: t, name: "slot array: a refused put or removal leaves the walk over the held as it was", capacity: 2,
+              body: refusalsKeepTheWalk);
 }

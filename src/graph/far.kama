@@ -125,6 +125,7 @@ type resource Far {
     int64 quanta = 0;
     int64 served = 128;
     int64 lastRows = 0;
+    int64 lastWalked = 0;    // the rows the last post walked to find those that changed (AUD-43)
 
     private ctor adopt(AudioSide side, AudioMemory memory, FarOptions options, Slots<int64, AudioMemory> arrival,
                        Slots<Command, AudioMemory> pending, Slots<Arrived, AudioMemory> flushes,
@@ -477,31 +478,42 @@ type resource Far {
         bool fresh = this.side.takeSnapshot();
         Snapshot head = this.side.snapshot();
         head.refused = head.refused + this.refusedHere;
+        // The rows of the nodes held, each against the row the last post left (AUD-43): a row the audio side no longer
+        // stages, its slot freed, keeps its last node's id, which no node has again (decision 34), so it is never posted
+        // again, and the page reads it as none.
         int64 rows = 0;
-        int64 slot = 0;
-        while (slot < this.nodes) {
-            Optional<SnapshotRow> now = this.side.rowAt(slot: slot);
-            match (now) {
-                case Some(value: r): {
-                    SnapshotRow was = this.posted[slot];
-                    if (r.id != was.id || bitcast<uint32>(r.first) != bitcast<uint32>(was.first)
-                        || bitcast<uint32>(r.second) != bitcast<uint32>(was.second)) {
-                        putAt::<int64>(bytes: out, at: at, item: slot);
-                        putAt::<SnapshotRow>(bytes: out, at: at + 8, item: r);
-                        at = at + 8 + cast<int64>(sizeof(SnapshotRow));
-                        this.posted[slot] = r;
-                        rows = rows + 1;
+        int64 walked = 0;
+        isize position = 0;
+        int64 id = this.side.heldIdAt(position: position);
+        while (id != 0) {
+            walked = walked + 1;
+            int64 slot = slotOf(id: id);
+            if (slot < this.nodes) {
+                Optional<SnapshotRow> now = this.side.rowAt(slot: slot);
+                match (now) {
+                    case Some(value: r): {
+                        SnapshotRow was = this.posted[slot];
+                        if (r.id != was.id || bitcast<uint32>(r.first) != bitcast<uint32>(was.first)
+                            || bitcast<uint32>(r.second) != bitcast<uint32>(was.second)) {
+                            putAt::<int64>(bytes: out, at: at, item: slot);
+                            putAt::<SnapshotRow>(bytes: out, at: at + 8, item: r);
+                            at = at + 8 + cast<int64>(sizeof(SnapshotRow));
+                            this.posted[slot] = r;
+                            rows = rows + 1;
+                        }
                     }
-                }
-                case None: { }
-            };
-            slot = slot + 1;
+                    case None: { }
+                };
+            }
+            position = position + 1;
+            id = this.side.heldIdAt(position: position);
         }
         putAt::<int64>(bytes: out, at: 0, item: this.drained);
         putAt::<int64>(bytes: out, at: 8, item: events);
         putAt::<int64>(bytes: out, at: 16, item: rows);
         putAt::<Snapshot>(bytes: out, at: POST_HEAD, item: head);
         this.lastRows = rows;
+        this.lastWalked = walked;
         port.post(bytes: cast<UnsafeConstPtr<uint8>>(out), count: cast<isize>(at));
     }
 
@@ -509,4 +521,7 @@ type resource Far {
     public const fn int64 rendered() { return this.quanta; }
 
     public const fn int64 rowsPosted() { return this.lastRows; }
+
+    // The rows the last post walked to find those that changed: the nodes held, never the declared rows (AUD-43).
+    public const fn int64 rowsWalked() { return this.lastWalked; }
 }

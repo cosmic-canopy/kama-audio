@@ -644,6 +644,8 @@ type resource ManualState {
 
     public const fn int64 farRows() { return this.host.rowsPosted(); }
 
+    public const fn int64 farWalked() { return this.host.rowsWalked(); }
+
     public const fn int64 farPosts() { return this.posts; }
 
     public const fn int64 farUnbuffered() { return this.unbuffered; }
@@ -783,6 +785,9 @@ type resource ManualDevice implements AudioDevice, Copyable<This>(bare: give) {
 
     // The snapshot's rows its far side's last post carried: those that changed since the post before (decision 72).
     public const fn int64 farRows() { return this.inner.farRows(); }
+
+    // The rows the far side's last post walked to find those that changed (AUD-43).
+    public const fn int64 farWalked() { return this.inner.farWalked(); }
 
     // The posts its far side made on the page route, and of them those it made with no buffer in hand, which a far side
     // never makes (decision 81).

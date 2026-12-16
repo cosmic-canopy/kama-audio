@@ -5,6 +5,12 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- A render quantum walks the nodes a context holds, never every slot it declared (AUD-43, decision 99): settling
+  automation, staging the snapshot and, on the page route, finding the rows that changed, so a render costs what its
+  graph does. `SlotArray.idHeldAt(position:)` lists the values held, `ManualDevice.farWalked()` counts what the far
+  side's post walked. A freed slot's snapshot row is no longer rewritten each quantum: it keeps its last node's id,
+  which no node has again, and reads as none. A node row costs 8 bytes more, 1,541 in stereo (1,513 on wasm32), and a
+  buffer's place 192 (168), for that list (2026-12-16).
 - **Breaking:** `GainNode.gain()`, `ConstantSourceNode.offset()`, `AudioBufferSourceNode.playbackRate()` and `detune()`
   are no longer `const fn`. Each hands back an `AudioParam` whose calls change the context, and since kama 0.9.1156
   (KR-531) a `const fn` hands back nothing writable, so a `const` node no longer reaches its parameters. Built on kama

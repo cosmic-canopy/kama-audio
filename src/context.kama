@@ -103,6 +103,7 @@ type resource OfflineAudioContext implements BaseAudioContext {
     friend audiotests::mutedIn[muted];
     friend audiotests::lateIn[late];
     friend audiotests::downMixedIn[downMixed];
+    friend audiotests::walkedIn[walked];
     friend audiotests::eventsHeldIn[eventsHeld];
     friend audiotests::audioEventsIn[audioEvents];
     friend audiotests::buffersHeldIn[buffersHeld];
@@ -239,6 +240,8 @@ type resource OfflineAudioContext implements BaseAudioContext {
     // How many times the audio side down-mixed a node's channels to the most a node carries, once a quantum each
     // (decision 38). Public with playback statistics.
     private const fn int64 downMixed() { return this.state.downMixed(); }
+
+    private const fn Optional<int64> walked() { return this.state.walked(); }
 
     // The automation events the program side counts, and those the audio side holds (decision 42).
     private const fn isize eventsHeld() { return this.state.eventsHeld(); }

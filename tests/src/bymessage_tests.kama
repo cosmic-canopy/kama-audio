@@ -428,6 +428,49 @@ unsafe fn string changedRows() {
     return detune == 100 ? "" : "the detune reads ${detune} once its row came back, not 100";
 }
 
+// What the far side's post walked to find the rows that changed, on the page route, in a quantum after the one that
+// made three gains, on a context of `nodes` declared rows; or why it was not read.
+unsafe fn string farWalkedAt(isize nodes, ref int64 walked) {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    Optional<ManualDevice> md = pagedIn(far: countedIn(cells: addr(of: cells[0])));
+    ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    AudioContextOptions o = optionsAt(rate: 0, memory: AudioMemory.global());
+    o.nodeCapacity = nodes;
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: o);
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context of ${nodes} nodes was refused: ${n}"; }
+    };
+    string route = routeIs(context: context, byMessage: true);
+    if (!route.isEmpty()) { return route; }
+    Result<GainNode, AudioError> ma = GainNode.make(context: context);
+    Result<GainNode, AudioError> mb = GainNode.make(context: context);
+    Result<GainNode, AudioError> mc = GainNode.make(context: context);
+    if (!ma.isOk() || !mb.isOk() || !mc.isOk()) { return "a gain was refused"; }
+    context.update();
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+    int64 made3 = device.farRows();
+    if (made3 != 3) { return "the quantum that made the gains posted ${made3} rows, not 3"; }
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+    walked = device.farWalked();
+    return "";
+}
+
+// The far side walks the nodes held to find the rows that changed, never every declared row (AUD-43; decision 72):
+// holding three gains, its post walks the same at 1,024 declared nodes as at 8, each node held and the destination
+// once.
+unsafe fn string farWalksHeld() {
+    int64 few = -1;
+    string why = farWalkedAt(nodes: 8, walked: few);
+    if (!why.isEmpty()) { return why; }
+    int64 many = -1;
+    why = farWalkedAt(nodes: 1024, walked: many);
+    if (!why.isEmpty()) { return why; }
+    if (many != few) { return "holding 3 gains, the far side's post walked ${many} rows at 1,024 declared nodes and ${few} at 8"; }
+    return many == 4 ? "" : "holding 3 gains, the far side's post walked ${many} rows, where each node and the destination once, 4, were due";
+}
+
 // A far side of one buffer (decision 81): it posts once, then holds its posts until the page's next read hands the
 // buffer back. Four quanta between two updates post once, the first quantum's; the constant's end and the gain's set,
 // in quanta it held, come in its next post, with that quantum's own header, and nothing is posted with no buffer.
@@ -704,6 +747,8 @@ unsafe fn void byMessageTests(ref Tally t) {
     t.verdict(name: "web-routes: a buffer's block on the far side is given back once the quantum that applied its forgetting has run",
               why: blockFreed());
     t.verdict(name: "web-routes: the far side posts only the rows that changed since its last post", why: changedRows());
+    t.verdict(name: "web-routes: the far side walks the nodes held for the rows that changed, the same at 1,024 declared nodes as at 8 (AUD-43)",
+              why: farWalksHeld());
     t.verdict(name: "web-routes: a far side with no buffer in hand posts nothing, and its next post carries what the quanta it held reported and changed",
               why: heldPosts());
     t.verdict(name: "web-routes: a buffer the far side has no room for is refused at its landing, counted with the refusals, and nothing after it is held back",

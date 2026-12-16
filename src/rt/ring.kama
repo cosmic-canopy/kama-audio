@@ -402,9 +402,13 @@ type resource SlotTable<A: Allocator = GlobalAllocator> {
 
 // ---- the audio side's array of slots (AUD-2; decisions 4, 5, 34) ----------------------------------------------------
 
-// One slot of a `SlotArray`: the generation its value was put at, or 0 while it holds none.
+// One slot of a `SlotArray`: the generation its value was put at, or 0 while it holds none; where the slot sits among
+// the held while it holds one; and, as the held are listed in the cells' own order, the slot listed at this cell's
+// place. Both fit 32 bits, as no array has more than 2^32 slots.
 type value SlotCell<T: value> {
     public int64 generation = 0;
+    public uint32 position = 0;   // while it holds a value: its place among the held, below `held`
+    public uint32 listed = 0;     // for a cell below `held`: the slot held at this place
     public T value;
 }
 
@@ -417,6 +421,9 @@ type value SlotCell<T: value> {
 // - **A read, a set or a removal names the generation the value was put at.** An id of any other generation is
 //   refused, so a command that names a node the audio side no longer holds never reaches the node now in its slot
 //   (decision 34). `idAt(slot:)` answers the id a slot holds, so a walk over the slots visits every value.
+// - **The held are listed, so a walk visits only them** (AUD-43): `idHeldAt(position:)` answers the id at each place
+//   from 0 below `length()`, in no set order. A put lists its slot last, and a removal moves the last into the place it
+//   empties, each in constant time, and the list lives in the cells, so the array is still one block.
 // - **An id that names no slot of the array, or generation 0, is refused** with `false` or `None`, never a trap: no
 //   live id has generation 0, which marks an empty slot.
 type resource SlotArray<T: value, A: Allocator = GlobalAllocator> {
@@ -428,7 +435,7 @@ type resource SlotArray<T: value, A: Allocator = GlobalAllocator> {
         int64 n = this.cells.count();
         int64 i = 0;
         while (i < n) {
-            this.cells[i].generation = 0;
+            this.cells[i].generation = 0;   // a cell's place and listing are written before either is read
             i = i + 1;
         }
         this.held = 0;
@@ -469,6 +476,8 @@ type resource SlotArray<T: value, A: Allocator = GlobalAllocator> {
         if (this.cells[slot].generation != 0) { return false; }
         this.cells[slot].value = value;
         this.cells[slot].generation = generation;
+        this.cells[slot].position = truncate<uint32>(this.held);   // below the slots, so below 2^32
+        this.cells[this.held].listed = truncate<uint32>(slot);
         this.held = this.held + 1;
         return true;
     }
@@ -485,8 +494,13 @@ type resource SlotArray<T: value, A: Allocator = GlobalAllocator> {
     public fn bool remove(int64 id) {
         int64 slot = this.cellOf(id: id);
         if (slot == NONE) { return false; }
+        int64 place = cast<int64>(this.cells[slot].position);
+        int64 last = this.held - 1;
+        int64 moved = cast<int64>(this.cells[last].listed);
+        this.cells[place].listed = truncate<uint32>(moved);
+        this.cells[moved].position = truncate<uint32>(place);
         this.cells[slot].generation = 0;
-        this.held = this.held - 1;
+        this.held = last;
         return true;
     }
 
@@ -506,6 +520,14 @@ type resource SlotArray<T: value, A: Allocator = GlobalAllocator> {
         int64 generation = this.cells[slot].generation;
         if (generation == 0) { return 0; }
         return idOf(slot: slot, generation: generation);
+    }
+
+    // The id of the value held at `position`, from 0 below `length()`, in no set order, which a removal changes; 0
+    // outside them. A walk over the positions visits every value held once.
+    public const fn int64 idHeldAt(isize position) {
+        int64 place = cast<int64>(position);
+        if (place < 0 || place >= this.held) { return 0; }
+        return this.idAt(slot: cast<int64>(this.cells[place].listed));
     }
 
     // How many slots hold a value.

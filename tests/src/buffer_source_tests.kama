@@ -505,8 +505,9 @@ unsafe fn int64 bytesFor(isize buffers) {
 }
 
 // The options declare 1,024 buffers by default, one for each of the default node rows; a capacity below one is
-// NotSupported; and each buffer a context can hold costs 184 bytes on a 64-bit target and 160 on wasm32, for a
-// program's budget (decisions 44 and 51): the table's row (32), the audio side's view of it (32), its curve there (40),
+// NotSupported; and each buffer a context can hold costs 192 bytes on a 64-bit target and 168 on wasm32, for a
+// program's budget (decisions 44 and 51): the table's row (32), the audio side's view of it (40, its place among the
+// held 8 of them, as every slot array lists its held since AUD-43), its curve there (40),
 // its report on the way back (16), and the hold, its id and the
 // optional's tag (16) and the `Shared`'s six pointers (its own two, and its allocator's user pointer and three
 // functions).
@@ -524,7 +525,7 @@ unsafe fn string bufferCapacity() {
     if (four < 0 || five < 0) { return "a context of 4 or 5 buffers was refused"; }
     int64 each = five - four;
     int64 pointer = cast<int64>(sizeof(UnsafePtr<uint8>));
-    int64 due = 136 + 6 * pointer;
+    int64 due = 144 + 6 * pointer;
     return each == due ? "" : "a buffer took ${each} bytes where ${due} were due, with pointers of ${pointer}";
 }
 
@@ -1604,6 +1605,6 @@ unsafe fn void bufferSourceTests(ref Tally t) {
     t.verdict(name: "same-samples: reading between frames makes the same bits on every leg",
               why: pitched(frames: 2000, rate: 24000, length: 1000, options: rated(playbackRate: 0.75, detune: 37), when: 0,
                            offset: 0, duration: -1, check: sameBits));
-    t.verdict(name: "buffer-source: a context declares 1,024 buffers by default, and each takes 184 bytes (160 on wasm32)",
+    t.verdict(name: "buffer-source: a context declares 1,024 buffers by default, and each takes 192 bytes (168 on wasm32)",
               why: bufferCapacity());
 }

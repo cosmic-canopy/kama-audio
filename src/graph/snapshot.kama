@@ -3,12 +3,16 @@
 // side of a real-time context never reads the engine.
 //
 // - **The header** is the playhead, the frames rendered after the quantum, and the counts the tests' seams read.
-// - **A row for each of the program's slots,** the destination having no parameter: the id of the node it holds, 0 for
-//   none, beside its parameters' values at the quantum's first frame, Web Audio's `[[current value]]`. A row whose id is not a node's, because the
-//   audio side does not hold it yet or the row was taken again since, says nothing of that node, so the program side
-//   reads its own `[[current value]]` instead.
-// - **Every row is written every quantum,** since a publish is of the whole copy: 16 bytes a row, 16 KiB at the default
-//   1,024 rows, three copies of it: 48 bytes a node row.
+// - **A row for each of the program's slots,** the destination having no parameter: the id of the node it holds beside
+//   its parameters' values at the quantum's first frame, Web Audio's `[[current value]]`. A row whose id is not a
+//   node's, because the audio side does not hold it yet or the row was taken again since, says nothing of that node, so
+//   the program side reads its own `[[current value]]` instead.
+// - **The row of each node held is written every quantum,** since a publish is of the whole copy and the copy the audio
+//   side gets back is stale, walking the nodes held and never the declared slots (AUD-43). A slot holding no node is
+//   not written: a slot never used keeps the empty row, 0, that each copy was made with; a freed one, its last node's
+//   row, whose id no node has again, since the slot comes back at the next generation (decision 34), so it says
+//   nothing of a later node, as above. 16 bytes a row, 16 KiB at the default 1,024 rows, three copies of it: 48 bytes a
+//   node row.
 
 export { Snapshot, SnapshotRow };
 

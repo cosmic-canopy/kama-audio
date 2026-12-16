@@ -268,6 +268,7 @@ type resource Engine {
     int64 ordered = 0;
     bool walkDue = false;    // a release, a released source's end or a cut from all, so the walk is due
     bool changed = true;     // the graph changed since the order was found, so the search is due
+    int64 walkedCount = 0;   // the slots the last quantum's walks over its nodes visited (AUD-43)
 
     public ctor make(SlotArray<EngineNode, AudioMemory> nodes, Connections edges, Slots<Mark, AudioMemory> marks,
                      Slots<int64, AudioMemory> order, Slots<Output, AudioMemory> outputs,
@@ -294,6 +295,7 @@ type resource Engine {
         this.ordered = 0;
         this.walkDue = false;
         this.changed = true;
+        this.walkedCount = 0;
         int64 slots = this.outputs.count();
         int64 slot = 0;
         while (slot < slots) {
@@ -309,6 +311,7 @@ type resource Engine {
     // blocks; then the end of the quantum for every parameter; then its reports staged on the way back, which the audio
     // side publishes with one store once it has published the quantum's snapshot. Answers how many commands it applied.
     @noheap public fn isize renderQuantum(ref Ring<Command, AudioMemory> commands, ref Ring<Event, AudioMemory> events) {
+        this.walkedCount = 0;
         isize applied = 0;
         bool more = true;
         while (more) {
@@ -341,10 +344,13 @@ type resource Engine {
     }
 
     // Stages the snapshot of the quantum just rendered (decisions 9 and 55): the frames rendered and the counts, then a
-    // row for each of the program's slots, the id it holds, or 0, beside its parameters' values at the quantum's first
-    // frame. The destination, past them, has no parameter and no row. A slot that holds no node stages the empty row,
-    // never its parameters' state, which nothing has written for a slot never used: so the far side posts a slot's row
-    // only when a node changes it (decision 72).
+    // row for each node it holds, its id beside its parameters' values at the quantum's first frame, walking the nodes
+    // held and never the declared slots (AUD-43). The destination, past the program's slots, has no parameter and no
+    // row. A slot that holds no node is not staged: a slot never used keeps the empty row every copy was made with, never
+    // its parameters' state, which nothing has written; a freed one keeps its last node's row, whose id no node has
+    // again, since the slot comes back at the next generation (decision 34). The program side reads a row only for the
+    // node it names, so a row naming another reads as none (decision 55), and the far side posts the rows of the nodes
+    // held when they change (decision 72).
     @noheap public fn void stageSnapshot(ref TripleBuffer<Snapshot, SnapshotRow, AudioMemory> into) {
         Snapshot head = Snapshot.make();
         head.rendered = this.clock;
@@ -355,18 +361,19 @@ type resource Engine {
         head.events = cast<int64>(this.automation.length());
         head.buffers = cast<int64>(this.views.length());
         into.stageHeader(header: head);
-        int64 slots = into.count();
-        int64 slot = 0;
-        while (slot < slots) {
-            int64 id = this.nodes.idAt(slot: slot);
-            float32 first = 0;
-            float32 second = 0;
-            if (id != 0) {
-                first = this.automation.snapshot(parameter: this.automation.parameterOf(slot: slot, index: 0));
-                second = this.automation.snapshot(parameter: this.automation.parameterOf(slot: slot, index: 1));
+        int64 rows = into.count();
+        isize held = this.nodes.length();
+        isize position = 0;
+        while (position < held) {
+            this.walkedCount = this.walkedCount + 1;
+            int64 id = this.nodes.idHeldAt(position: position);
+            int64 slot = slotOf(id: id);
+            if (slot < rows) {
+                float32 first = this.automation.snapshot(parameter: this.automation.parameterOf(slot: slot, index: 0));
+                float32 second = this.automation.snapshot(parameter: this.automation.parameterOf(slot: slot, index: 1));
+                bool staged = into.stageRow(index: slot, row: SnapshotRow.make(id: id, first: first, second: second));
             }
-            bool staged = into.stageRow(index: slot, row: SnapshotRow.make(id: id, first: first, second: second));
-            slot = slot + 1;
+            position = position + 1;
         }
     }
 
@@ -706,23 +713,23 @@ type resource Engine {
     }
 
     // The end of the quantum for each parameter of every node held, rendered or not (decision 42): its value kept, and
-    // the events the rule has passed dropped.
+    // the events the rule has passed dropped. It walks the nodes held, never the declared slots (AUD-43).
     @noheap fn void automate() {
-        int64 slots = this.marks.count();
-        int64 slot = 0;
-        while (slot < slots) {
-            int64 id = this.nodes.idAt(slot: slot);
-            if (id != 0) {
-                Optional<EngineNode> held = this.nodes.at(id: id);
-                int64 count = match (held) { case Some(value: n): n.kind.parameters(); case None: 0; };
-                int64 index = 0;
-                while (index < count) {
-                    this.automation.endQuantum(parameter: this.automation.parameterOf(slot: slot, index: index),
-                                               clock: this.clock, frames: QUANTUM);
-                    index = index + 1;
-                }
+        isize held = this.nodes.length();
+        isize position = 0;
+        while (position < held) {
+            this.walkedCount = this.walkedCount + 1;
+            int64 id = this.nodes.idHeldAt(position: position);
+            int64 slot = slotOf(id: id);
+            Optional<EngineNode> node = this.nodes.at(id: id);
+            int64 count = match (node) { case Some(value: n): n.kind.parameters(); case None: 0; };
+            int64 index = 0;
+            while (index < count) {
+                this.automation.endQuantum(parameter: this.automation.parameterOf(slot: slot, index: index),
+                                           clock: this.clock, frames: QUANTUM);
+                index = index + 1;
             }
-            slot = slot + 1;
+            position = position + 1;
         }
     }
 
@@ -1252,6 +1259,10 @@ type resource Engine {
     // How many times a node's channels were down-mixed to the capacity, once a quantum each (decision 38).
     public const fn int64 downMixed() { return this.downMixedCount; }
 
+    // The slots the last quantum's walks over its nodes visited: settling automation and staging the snapshot. What a
+    // quantum costs beside its render, held by the tests to what the context holds, never what it declared (AUD-43).
+    public const fn int64 walked() { return this.walkedCount; }
+
     // How many automation events it holds (decision 42).
     public const fn isize events() { return this.automation.length(); }
 
@@ -1267,6 +1278,10 @@ type resource Engine {
 
     // How many of the program's nodes the audio side holds: the destination, the context's own, is not one.
     public const fn isize held() { return this.nodes.length() - 1; }
+
+    // The id of the node held at `position`, the destination among them, in no set order; 0 past the last, so a walk
+    // from 0 until it answers 0 visits each node held once (AUD-43).
+    public const fn int64 heldIdAt(isize position) { return this.nodes.idHeldAt(position: position); }
 
     // How many commands it has refused.
     public const fn int64 refused() { return this.refusedCount; }

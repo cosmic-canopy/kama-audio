@@ -1249,6 +1249,19 @@ natively. What it built is SPEC.md; how, session by session, follows.
          `const` place and accepted from a writable one, the shape the fills could take (KAMA_GAPS.md KAUD-22). No
          way out of a `const` place through std was found. The owner relays it, since this Mac cannot message the
          Linux box.
+       - **AUD-43's walks** (claimed in `ba1e072`, decision 99 made precise): `SlotArray` lists what it holds in its
+         slots' own block, and the engine's two walks a quantum and the far side's post walk that list, so a quantum
+         visits the nodes a context holds, never its declared slots. Red first: the walks' counts, 2,049 slots at 1,024
+         declared nodes against 17 at 8 holding three gains, and the far side's 1,024 against 8. Cases held to exact
+         counts: 2 slot array, 2 audio side, 1 by message. 22 mutations, 19 caught and 3 shown equivalent, two caught
+         only once the cases were sharpened (SPEC.md § Proved by mutation). The records moved, each with its reason:
+         the context 16,400 B more natively and on wasm32, 8 bytes a slot for the list, and the page route's code
+         932 B more; on this Mac the loop's render fell from 1.339 to 1.002 ms of one core a second of audio natively,
+         1.961 to 1.433 on wasm and 5.121 to 4.212 at `-Oz`. The two gates ran green, 2,575 and 2,583 lines `ok`,
+         but for the first's records and, once, the triple case's "only 1 takes were made" on the wasm release leg
+         while 22 mutation builds ran beside it: run three times alone on that build, it passed each time.
+       - **The empty `kama.lock` at the package's root,** dated 2026-12-15 and untracked, is not this session's, and is
+         left as found.
 
        **At the second session of 2026-12-14** (the owner: "lets start the next session"):
        - **Step 0:** every repository was clean and even with its origin, and every sibling at kyoten's `.siblings` once
@@ -4599,6 +4612,26 @@ Those questions stay in kyoten's `audio.md`.
       AUD-29 first, which holds its *Done* on engine work outside the slice, and noting them with nothing scheduled.
     - **Why:** AUD-29's *Done* is that its costs are measured. Once each fix lands, the ratchets show the drop and ask
       for it to be recorded.
+    - **Made precise on building AUD-43's walks (2026-12-16):**
+      - `SlotArray` lists what it holds, in its slots' own block, so it is still drawn once: each slot keeps its place
+        in the list and each place the slot listed there, two 32-bit fields, 8 bytes a slot. A put lists its slot last
+        and a removal moves the last into the place it empties, as EnTT's sparse set and Rust's `slotmap`'s dense map
+        do. `idHeldAt(position:)` walks it. Every slot array pays the 8 bytes, the buffers' views among them, where
+        nothing walks them yet: one type, not a second for the walked.
+      - The engine's two walks a quantum, automation settled and the snapshot staged, walk that list, and so does the
+        far side's post for the rows that changed, on the page route.
+      - **A freed slot's snapshot row is no longer rewritten.** It keeps its last node's row, whose id no node has
+        again, since a slot comes back at the next generation (decision 34). Every reader already reads a row only
+        for the node it names, so it reads as none, in place and on the page. Rejected: clearing the row in each of
+        the triple buffer's three copies as that copy comes round, a per-copy record of pending rows that no reader
+        needs.
+      - The walks are counted, the engine's through the offline context's test seam and the far side's through
+        `ManualDevice.farWalked()`, and the cases hold the counts exactly, so a walk over the declared slots or one left
+        out shows.
+      - **Not walked by the list yet:** the lifetime walk and the order's search still pass over the declared slots,
+        each only in a quantum that changes the graph (a release, a released source's end, a make, a connection),
+        never in a quantum that does not. Moving them changes the order freed nodes are reported in and the order
+        independent branches render, so it is its own change, measured first.
 100. **Decided on 2026-12-14: the loader that picks a web route is built in AUD-29, before its *Done*** (AUD-29; AUD-7;
      decision 12; kyoten's web-and-native.md § Decided, item 5).
      - **What was found:** AUD-29 lists "both web routes and the loader", and decision 12 has the loader pick a route at

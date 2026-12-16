@@ -129,7 +129,11 @@ type resource AudioSide {
 
     public const fn int64 downMixed() { return this.engine.downMixed(); }
 
+    public const fn int64 walked() { return this.engine.walked(); }
+
     public const fn isize held() { return this.engine.held(); }
+
+    public const fn int64 heldIdAt(isize position) { return this.engine.heldIdAt(position: position); }
 
     public const fn int64 refused() { return this.engine.refused(); }
 

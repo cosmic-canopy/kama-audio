@@ -201,11 +201,15 @@ way.
 - **`remove(id:)`** empties the slot when it holds a value at the id's generation, and otherwise answers `false`.
 - **`idAt(slot:)`** answers the id of the value a slot holds, its slot and the generation the value was put at, or 0
   for an empty slot or one that is not the array's. A walk over the slots visits every value this way.
+- **`idHeldAt(position:)`** answers the id of the value at each place from 0 below `length()`, in no set order, and 0
+  outside them, so a walk visits the values held and never the declared slots (AUD-43). A put lists its slot last and
+  a removal moves the last into the place it empties, each in constant time. The list lives in the slots' own block,
+  two 32-bit places a slot, so the array is still drawn once.
 - **So a command naming a node the audio side no longer holds never reaches the node now in its slot.** An id of any
   other generation is refused, as is a slot past the array, generation 0 (which marks an empty slot, and no live id
   has) and −1. Every refusal is an answer, never a trap.
 - **What it answers:** `length()`, the slots holding a value, and `capacity()`, the slots it was made with.
-- **Tested** (`tests/src/slot_array_tests.kama`, the `slot array` cases, 14 of them, each seen red against a stub first
+- **Tested** (`tests/src/slot_array_tests.kama`, the `slot array` cases, 16 of them, each seen red against a stub first
   but the no-room case, which the mutations prove):
   - a fresh array is empty at its declared capacity;
   - both refusals, and more slots than 32 bits can name refused as `BadCapacity` before the allocator is asked;
@@ -221,7 +225,12 @@ way.
   - a set replaces the value at the generation it was put at, and only there: another generation, an empty slot and a
     stranger are refused, changing nothing;
   - each slot names the id it holds a value at, or 0, and a slot past the array or below 0 names 0, with slot 0 held,
-    onto which the storage's index would wrap slots 3 and −3 of an array of 3.
+    onto which the storage's index would wrap slots 3 and −3 of an array of 3;
+  - a walk over the held positions visits each value held once, in any order, through puts into slots 4, 0 and 2, a
+    removal from the middle, puts into a freed slot and a fresh one, and removals down to none; a position past the
+    last, −1 and −5, which the storage's index would wrap onto the first place, answer 0 (AUD-43);
+  - a refused put into a held slot, and refused removals of another generation's id and of an empty slot, leave the
+    walk as it was.
 
 ## The latest value
 
@@ -335,7 +344,7 @@ it. Its members:
   - `eventCapacity`, the automation events every parameter of the context holds at once, 4,096 by default, four for
     each node row (decision 40);
   - `bufferCapacity`, 1,024 by default, the buffers its sources play and the curves its parameters hold at once, held for
-    its audio side (decisions 44 and 51): 184 bytes each on a 64-bit target, 160 on wasm32;
+    its audio side (decisions 44 and 51): 192 bytes each on a 64-bit target, 168 on wasm32;
   - `memory`, `AudioMemory.global()` by default.
 - **What a make takes:** thirty-seven parts, drawn from `options.memory` once each and in this order: the slot table,
   the command ring, the backlog, the way back, the program side's connections (the connections and a list head for
@@ -488,8 +497,9 @@ so a quantum is a call.
 - **The program side's read,** `ContextState.poll()`, takes each report in the order the audio side made them, and a
   node freed gives its row back to the table at the next generation. Its public caller is `update()` (AUD-5). Until the
   read, the row stays held, so a context whose rows are all released refuses a make.
-- **Tested** (`tests/src/audio_side_tests.kama`, the `audio side` cases, 9 of them, each seen red against a stub first,
-  or, for the last two, against the mutation each was written for):
+- **Tested** (`tests/src/audio_side_tests.kama`, the `audio side` cases, 11 of them: the first seven seen red against a
+  stub first, the next two against the mutation each was written for, and AUD-43's two, the walks' against the walks
+  over every slot and the last against the mutation it was written for):
   - a quantum applies what a flush published before it, each command once, and nothing still in the backlog; the ring
     it empties takes the next flush;
   - a gain released is freed at once, its report read only after the quantum, and its row back only after the read;
@@ -501,7 +511,12 @@ so a quantum is a call.
     counted, and change nothing;
   - a refused release reports nothing, so with one row the node's own report still fits beside it;
   - the way back holds a report for every row whatever the command ring's size: with a ring of 1, four releases in four
-    quanta wait, unread, until one read frees all four rows.
+    quanta wait, unread, until one read frees all four rows;
+  - a quantum walks the nodes held, never the declared slots (AUD-43): holding three gains, its two walks, automation
+    settled and the snapshot staged, visit 8 slots at 1,024 declared nodes as at 8, each node and the destination once
+    a walk, and 4 once two of the gains are freed (they visited 2,049 and 17 before);
+  - a node in a slot past as many as are held settles its automation: once two of three gains are freed, a new one
+    takes slot 3 while three nodes are held, and its first set leaves once its second has begun.
 
   The `nodes` cases cover the state's two new parts, six allocations in all, each in turn refused with what came before
   it given back.
@@ -1137,8 +1152,9 @@ index the node does not have.
   - a freed node's events come back, one at frame 0 too;
   - a node the render does not run passes its events all the same;
   - each call sends its frame, a ramp with nothing before it its anchor first;
-  - an event takes 72 bytes (64 until the curve), and a node row 1,533 in stereo on a 64-bit target and 1,505 on wasm32,
-    the snapshot's three copies of its row 48 of them (1,485 and 1,457 until the real-time context; 1,277 on every
+  - an event takes 72 bytes (64 until the curve), and a node row 1,541 in stereo on a 64-bit target and 1,513 on wasm32,
+    the snapshot's three copies of its row 48 of them and its place in the audio side's list of the held 8 (1,533 and
+    1,505 until that list, AUD-43; 1,485 and 1,457 until the real-time context; 1,277 on every
     leg until the buffer player's second parameter, the rows' buffers, playback and loops, the buffer the first part a
     row whose size follows the pointer's).
 - **`tests/src/automation_tests.kama`, the `param-automation` cases,** 11 of them, each seen red against a stub first,
@@ -1280,8 +1296,8 @@ Web Audio's § AudioBufferSourceNode).
     handle is dropped; once both have ended, both sides let it go and the samples are freed;
   - a start sends `install`, `cue` and `start`, a second source of the buffer no install, and a set after a start
     `attach`;
-  - the options declare 1,024 buffers, none is `NotSupported`, and each takes 184 bytes on a 64-bit target, 160 on
-    wasm32;
+  - the options declare 1,024 buffers, none is `NotSupported`, and each takes 192 bytes on a 64-bit target, 168 on
+    wasm32 (184 and 160 until every slot array listed its held, AUD-43);
   - a write into a buffer a source plays goes to a copy: the source plays the ramp it took, every handle reads the
     write, a later source plays it, and the old block is freed once the source is done; with no room for the copy the
     write is `OutOfMemory`, the buffer unchanged, and taken with room; before any start a write draws nothing;
@@ -2212,14 +2228,19 @@ front of it, the converter when the rates differ, and the snapshot the program r
   read from a snapshot older than its freeing.
 - **The header** is the frames rendered, the playhead, and the counts a test reads: the nodes the audio side holds, the
   commands it refused and applied late, the quanta it down-mixed, and the automation events and buffers it holds.
-- **A row** is the id of the node its slot holds, 0 for none, beside its two parameters' values at the quantum's first
-  frame. A slot holding no node stages the empty row, its values 0, never its parameters' state, which nothing has
-  written for a slot never used: found on wasm, where the far side posted such rows as changed, then natively on the
-  tests' poisoned memory. A parameter's `value()` is the row's when the row holds that node, and the snapshot's quantum is at or after
-  the node's last `setValue`; otherwise what `setValue` set.
+- **A row** is the id of the node its slot holds beside its two parameters' values at the quantum's first frame. The
+  audio side stages the row of each node it holds, walking the nodes held and never the declared slots (AUD-43), and
+  stages no other: a slot never used keeps the empty row each copy was made with, its id and values 0, never its
+  parameters' state, which nothing has written (found on wasm, where the far side posted such rows as changed, then
+  natively on the tests' poisoned memory); a freed slot keeps its last node's row, whose id no node has again, since
+  the slot comes back at the next generation (decision 34). A parameter's `value()` is the row's when the row holds
+  that node, and the snapshot's quantum is at or after the node's last `setValue`; otherwise what `setValue` set, so a
+  row naming another node, not yet made or freed, reads as none.
 - **What it costs:** 16 bytes a row, three copies, so 48 bytes a node row (§ Parameters' bytes), 48 KiB at the default
-  1,024 rows. Staging its rows costs about 2 µs a quantum at 1,024 rows, natively and on wasm, under 0.1% of a 2.67 ms
-  quantum: a 128-frame callback on an empty graph took 2.5 to 3.0 µs natively and 3.4 to 4.1 µs on wasm as built, and
+  1,024 rows. Staging walks the nodes held since AUD-43, so its time follows the graph, not the rows declared: with the
+  automation's walk beside it, it was 31 % of the loop's render at the default 1,024 rows holding 2 nodes (decision 99),
+  and the render fell a quarter without it (`examples/loop/cost.json`, 2026-12-16). Staging every row cost about 2 µs a
+  quantum at 1,024 rows, natively and on wasm, under 0.1% of a 2.67 ms quantum: a 128-frame callback on an empty graph took 2.5 to 3.0 µs natively and 3.4 to 4.1 µs on wasm as built, and
   0.6 to 1.1 and 1.6 to 2.1 with the rows' loop cut, at a load average of 6 to 10 (`.scratch/aud29-rtcost/`). An offline context takes the same snapshot at the end of each update, so both contexts read parameters
   one way.
 - **Tested** (`tests/src/realtime_tests.kama`, the `realtime` cases, 37 of them):
@@ -2373,7 +2394,9 @@ page route on the web). Both run the far side through one host, `audio::graph::F
   3. it renders the quantum;
   4. it gives back each block whose buffer's forgetting the quantum applied;
   5. it posts what it has drained, the reports since its last post, the snapshot's header, and each row that changed
-     since its last post, beside its slot (decision 72). "Drained" counts every command taken off a flush, applied or
+     since its last post, beside its slot (decision 72), walking the nodes the audio side holds and never the declared
+     rows (AUD-43): a freed slot's row, which the audio side no longer stages, is never posted again, and reads as none
+     on the page as in place. "Drained" counts every command taken off a flush, applied or
      refused, so the page's room comes back for each.
 - **It posts only with a buffer in hand** (decision 81): it asks its port first, and a quantum whose port holds none
   posts nothing and loses nothing. Its reports wait in the audio side's ring, which a slot's freeing bounds (decision 9),
@@ -2417,9 +2440,10 @@ page route on the web). Both run the far side through one host, `audio::graph::F
 
 ### Tested
 
-`tests/src/bymessage_tests.kama`, the `by message` cases, 20 of them, each seen red against a stub that left every
+`tests/src/bymessage_tests.kama`, the `by message` cases, 21 of them, each seen red against a stub that left every
 context in place first, but the refused copy's, the two installs' and the `loop-exact` graph's, written after the first
-build, and the two the third part added for `FarHost`, each proved by mutation (§ Proved by mutation):
+build, and the two the third part added for `FarHost`, each proved by mutation (§ Proved by mutation), and the far
+side's walk, seen red against its walk over every row (AUD-43):
 - the make posts the far side its options, made at the device's first callback from its own memory, nothing rendered
   before and a quantum a callback of 128 after, and every block of it given back once the context and the device go;
 - the `loop-exact` golden's graph, 2 s of noise looped whole through a ramping gain from frame 37, plays by message as
@@ -2438,6 +2462,8 @@ build, and the two the third part added for `FarHost`, each proved by mutation (
 - a buffer's 1,024-byte block on the far side is given back by the quantum that applied its forgetting;
 - the far side posts only the rows that changed, its memory poisoned: a gain's make one, a quantum changing nothing
   none, each of two value sets one, and a buffer source's `detune`, its second parameter, set at a quantum of its own;
+- the far side walks the nodes held for the rows that changed (AUD-43): holding three gains, its post walks 4 rows at
+  1,024 declared nodes as at 8, each node and the destination once (it walked 1,024 and 8 before);
 - a far side of one buffer posts once in four quanta between two updates, the first quantum's, and none with no buffer
   in hand; its next post, once the read handed the buffer back, carries a constant's end and a gain's set from quanta it
   held, with its own quantum's `currentTime` (decision 81). Seen red against a far side that never asked;
@@ -3945,3 +3971,25 @@ restored byte for byte after each):
 - **one was missed at first and the cases sharpened:** the batches printed as they arrive, not in the order sent. No
   run's posts arrived out of order, so a crafted page now posts its second batch before its first, each synchronously,
   and the run must print them in order: caught in Firefox and in Chrome for Testing.
+
+### A quantum walks the nodes held (AUD-43, 2026-12-16)
+
+`SlotArray` lists what it holds, and the engine's two walks a quantum, automation settled and the snapshot staged, and
+the far side's for the rows that changed, walk that list. Red first: the walks' counts, 2,049 slots at 1,024 declared
+nodes and 17 at 8 holding three gains, and the far side's 1,024 and 8; the slot array's walk against a stub answering 0.
+**22 mutations, 19 caught, one by a hang, and 3 shown equivalent** (`.scratch/aud43/mutate.py`, the native tests built
+in debug in a worktree, the file restored byte for byte after each):
+- **the list:** a put not placing or not listing its slot, a removal not moving the last into the place it empties or
+  not re-placing the one it moved or moving the first, and a held position answered past the last or by slot, each
+  by the slot array's walk, the last two by up to 11 cases;
+- **the walks:** the snapshot staged by slot or its last node not staged, automation's last node not settled, and the
+  engine's held answered by slot, by the walks' counts and up to 25 cases; each walk not counted and the count not
+  reset a quantum, by the counts held exactly; the far side's walk never advancing, by a hang, and walking from the
+  second, by its count;
+- **two were missed at first and the cases sharpened:** a held position below 0 answered, read at −1 before the block,
+  which happened to answer 0, now also at −5, which the storage wraps onto the first place; and automation settled by
+  slot, which every case's contiguous slots hid, now a gain in slot 3 while three nodes are held;
+- **three are equivalent:** the make clearing each cell's place and listing, which a put writes before either is read,
+  so both stores were taken out (the make's clearing of the generations is caught, by a crash); and the snapshot's and
+  the far side's guard letting the destination through, which the triple buffer refuses at its row past the rows and
+  `rowAt` answers as none.

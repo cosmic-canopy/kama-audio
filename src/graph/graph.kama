@@ -428,6 +428,12 @@ type resource ContextState {
         return match (this.link) { case InPlace(side: s): s.isMuted(id: id); case ByMessage(posted: p): false; };
     }
 
+    // The slots the audio side's last quantum walked over its nodes (AUD-43): here, or none where the audio side is the
+    // far side's, which counts its own walk over the rows it posts.
+    public const fn Optional<int64> walked() {
+        return match (this.link) { case InPlace(side: s): Optional::Some(value: s.walked()); case ByMessage(posted: p): Optional::None; };
+    }
+
     public const fn float32 sampleRate() { return this.rate; }
 
     // A row for a new node, counted once, its source state cleared, or `None` when every row is held.

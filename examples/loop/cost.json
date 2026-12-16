@@ -10,6 +10,13 @@
           "context": 2394428,
           "buffer": 384200,
           "why": "The first measurement (decision 98): the offline context at the loop's options, its declared capacities the defaults (1,024 nodes, 4,096 events and connections, 1,024 buffers), and the 1 s WAV decoded; 83 % of the context is its tables for those capacities (decision 99, AUD-43)."
+        },
+        {
+          "date": "2026-12-16",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2410828,
+          "buffer": 384200,
+          "why": "AUD-43: a quantum walks the nodes held, never the declared slots, so every slot array lists what it holds in its slots' own block, 8 bytes a slot: the engine's nodes (1,025 slots, the destination's among them) and its buffers' views (1,024), 16,392 B, and the engine's count of what its walks visited, 8. The render's own memory is otherwise unchanged."
         }
       ]
     },
@@ -22,6 +29,13 @@
           "context": 2340496,
           "buffer": 384124,
           "why": "The first measurement (decision 98): the offline context at the loop's options, its declared capacities the defaults (1,024 nodes, 4,096 events and connections, 1,024 buffers), and the 1 s WAV decoded; 83 % of the context is its tables for those capacities (decision 99, AUD-43)."
+        },
+        {
+          "date": "2026-12-16",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2356896,
+          "buffer": 384124,
+          "why": "AUD-43: a quantum walks the nodes held, never the declared slots, so every slot array lists what it holds in its slots' own block, 8 bytes a slot: the engine's nodes (1,025 slots, the destination's among them) and its buffers' views (1,024), 16,392 B, and the engine's count of what its walks visited, 8. The render's own memory is otherwise unchanged."
         }
       ]
     }
@@ -85,6 +99,62 @@
             }
           },
           "why": "The first times (decision 98), 5 runs a leg on this Mac at a load average of 1.9, an editor and kama's idle container beside them. They are compared and never held (decision 98, amended 2026-12-14): while kama's suite ran in a 6-CPU container, the native render read 1.57 to 1.84 ms against 1.466 measured at a load of 6.8, and the wasm one 2.36 against 2.07, the thread not waiting but slowed on the performance cores it shared. Of the native render, 31 % is two walks a quantum over every declared node slot and 28 % the offline output's copy a sample at a time (decision 99, AUD-43 and AUD-44)."
+        },
+        {
+          "date": "2026-12-16",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "legs": {
+            "native": {
+              "render": [
+                1.002,
+                1.003,
+                0.996,
+                1.017,
+                0.996
+              ],
+              "decode": [
+                0.024,
+                0.025,
+                0.024,
+                0.024,
+                0.025
+              ]
+            },
+            "wasm": {
+              "render": [
+                1.433,
+                1.436,
+                1.426,
+                1.431,
+                1.439
+              ],
+              "decode": [
+                0.031,
+                0.028,
+                0.028,
+                0.028,
+                0.028
+              ]
+            },
+            "wasm-oz": {
+              "render": [
+                4.203,
+                4.198,
+                4.212,
+                4.214,
+                4.213
+              ],
+              "decode": [
+                0.032,
+                0.032,
+                0.032,
+                0.032,
+                0.032
+              ]
+            }
+          },
+          "why": "AUD-43: a quantum walks the nodes held, never the 1,024 declared slots, where decision 99's profile found 31 % of the render, staging the snapshot and settling automation over every slot. Measured at a load average of 3 to 4 on 10 cores, kama's own suite running beside it."
         }
       ]
     }

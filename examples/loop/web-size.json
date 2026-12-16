@@ -51,6 +51,18 @@
           },
           "code": 123730,
           "why": "Decision 101's web part: the web device keeps its page context's errors in its block's ring, read once the task that fired each has ended, and its open asks for the events' room; the seam's take, drops and listener, and the page JS's listener and quiet mark"
+        },
+        {
+          "date": "2026-12-16",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 77272,
+            "loop.js": 13784,
+            "loop-worklet.js": 33606
+          },
+          "code": 124662,
+          "why": "AUD-43: a quantum walks the nodes held, never the declared slots: the slot array's list of its held kept by each put and removal and walked by idHeldAt, the engine's two walks over it and the far side's for the rows that changed, each counted."
         }
       ]
     },
@@ -100,6 +112,17 @@
           },
           "code": 90311,
           "why": "Decision 101's web part: the web device keeps its page context's errors in its block's ring, read once the task that fired each has ended, and its open asks for the events' room; the seam's take, drops and listener, and the page JS's listener and quiet mark"
+        },
+        {
+          "date": "2026-12-16",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 76908,
+            "loop.js": 13657
+          },
+          "code": 90565,
+          "why": "AUD-43: a quantum walks the nodes held, never the declared slots: the slot array's list of its held kept by each put and removal and walked by idHeldAt, and the engine's two walks over it, each counted; the far side, the page route's alone, is not in this build."
         }
       ]
     },
@@ -141,6 +164,18 @@
           },
           "code": 122373,
           "why": "Decision 101's web part: the web device keeps its page context's errors in its block's ring, read once the task that fired each has ended, and its open asks for the events' room; the seam's take, drops and listener, and the page JS's listener and quiet mark"
+        },
+        {
+          "date": "2026-12-16",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 75606,
+            "loop.js": 13769,
+            "loop-worklet.js": 33606
+          },
+          "code": 122981,
+          "why": "AUD-43: a quantum walks the nodes held, never the declared slots: the slot array's list of its held kept by each put and removal and walked by idHeldAt, the engine's two walks over it and the far side's for the rows that changed, each counted."
         }
       ]
     }

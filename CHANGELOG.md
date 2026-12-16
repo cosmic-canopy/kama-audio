@@ -5,6 +5,10 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- `examples/loop`'s render is held as the instructions it executes, which no load moves (AUD-45, 2026-12-16): the
+  harness's `loop count <seconds>` renders it once, and the gate counts it under Valgrind's cachegrind at two lengths
+  and holds the count a second of audio to `examples/loop/cost.json`, a toolchain's count to the instruction, where
+  Valgrind runs, Linux; `tools/update-loop-cost.sh instructions` writes it.
 - An offline render copies each quantum's block into its output a channel at a time, one `memcpy` a channel, where a
   sample at a time went through two checked calls: the loop's offline render on the Mac fell from 1.034 to 0.627 ms
   of one core a second of audio natively (AUD-44, decision 99, 2026-12-16).

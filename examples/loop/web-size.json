@@ -75,6 +75,18 @@
           },
           "code": 124503,
           "why": "AUD-44 changes nothing the player runs: the offline render's copy, and a sample read only that copy used, removed. The player's code moves with where lines fall in the package's sources, since every overflow check carries its file and line as constants in the emitted C: built from the same two sources, the page route without WAV was 107 B more raw with the gate's flags and 107 B less with --no-line."
+        },
+        {
+          "date": "2026-12-16",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 77136,
+            "loop.js": 13781,
+            "loop-worklet.js": 33607
+          },
+          "code": 124524,
+          "why": "AUD-45: the program's main dispatches `count`, the harness's run the loop's instructions are counted on, which the player's build refuses by name with a stub, as it does `cost`; measured apart against the build before it, the same with --no-line, that code is 77 to 81 B of raw wasm on every route and 10 B of the isolated route's JS; after brotli the page build is 21 B more."
         }
       ]
     },
@@ -146,6 +158,17 @@
           },
           "code": 90526,
           "why": "AUD-44 changes nothing the player runs: the offline render's copy, and a sample read only that copy used, removed. The player's code moves with where lines fall in the package's sources, since every overflow check carries its file and line as constants in the emitted C: built from the same two sources, the page route without WAV was 107 B more raw with the gate's flags and 107 B less with --no-line."
+        },
+        {
+          "date": "2026-12-16",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 76949,
+            "loop.js": 13667
+          },
+          "code": 90616,
+          "why": "AUD-45: the program's main dispatches `count`, the harness's run the loop's instructions are counted on, which the player's build refuses by name with a stub, as it does `cost`; measured apart against the build before it, the same with --no-line, that code is 77 to 81 B of raw wasm on every route and 10 B of the isolated route's JS; after brotli the isolated build is 90 B more."
         }
       ]
     },
@@ -211,6 +234,18 @@
           },
           "code": 123085,
           "why": "AUD-44 changes nothing the player runs: the offline render's copy, and a sample read only that copy used, removed. The player's code moves with where lines fall in the package's sources, since every overflow check carries its file and line as constants in the emitted C: built from the same two sources, the page route without WAV was 107 B more raw with the gate's flags and 107 B less with --no-line."
+        },
+        {
+          "date": "2026-12-16",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 75614,
+            "loop.js": 13771,
+            "loop-worklet.js": 33607
+          },
+          "code": 122992,
+          "why": "AUD-45: the program's main dispatches `count`, the harness's run the loop's instructions are counted on, which the player's build refuses by name with a stub, as it does `cost`; measured apart against the build before it, the same with --no-line, that code is 77 to 81 B of raw wasm on every route and 10 B of the isolated route's JS; after brotli the page build without WAV is 93 B less, the same code compressed in another layout."
         }
       ]
     }

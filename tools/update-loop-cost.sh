@@ -7,17 +7,21 @@
 #   tools/update-loop-cost.sh memory "<why>"   # the memory, natively and on wasm, each a pointer width
 #   tools/update-loop-cost.sh times "<why>"    # this machine's times, KAMA_AUDIO_MACHINE naming it: 5 runs a leg,
 #                                              # natively, on wasm and on wasm at -Oz, on a quiet machine
+#   tools/update-loop-cost.sh instructions "<why>"   # the native render's instructions a second of audio on this
+#                                              # machine's toolchain, under Valgrind's cachegrind: Linux (AUD-45)
 #
-# A raise is never refused, and takes its reason; so does a drop, so the record keeps telling growth. It needs emcc and
-# node, as the gate's web legs do (run it from an interactive UCRT64 shell on Windows, bash -lic).
+# A raise is never refused, and takes its reason; so does a drop, so the record keeps telling growth. Memory and times
+# need emcc and node, as the gate's web legs do (run it from an interactive UCRT64 shell on Windows, bash -lic);
+# instructions need valgrind and node. A toolchain no machine here has, CI's Linux job's, is recorded from that job's
+# runs, which its gate prints: `node tools/loop-cost.mjs instructions record` with the toolchain and runs it names.
 set -euo pipefail
 . "$(dirname "$0")/legs.sh"
 
 kind="${1:-}"
 why="${2:-}"
 case "$kind" in
-    memory|times) ;;
-    *) echo "update-loop-cost: name what to record, memory or times: tools/update-loop-cost.sh <memory|times> \"<why>\"" >&2; exit 1 ;;
+    memory|times|instructions) ;;
+    *) echo "update-loop-cost: name what to record, memory, times or instructions: tools/update-loop-cost.sh <memory|times|instructions> \"<why>\"" >&2; exit 1 ;;
 esac
 if [ -z "${why// /}" ]; then
     echo "update-loop-cost: a record takes a written reason: tools/update-loop-cost.sh $kind \"<why>\"" >&2
@@ -27,12 +31,24 @@ if [ "$kind" = times ] && [ -z "${KAMA_AUDIO_MACHINE:-}" ]; then
     echo "update-loop-cost: times are a machine's: name this one in KAMA_AUDIO_MACHINE, as its gate runs will" >&2
     exit 1
 fi
+version="$("$KAMA" --version | tr -d '\r' | sed 's/^kama //')"
+if [ "$kind" = instructions ]; then
+    for tool in valgrind node; do
+        command -v "$tool" > /dev/null || { echo "update-loop-cost: instructions need $tool on PATH (Valgrind runs on Linux)" >&2; exit 1; }
+    done
+    "$KAMA" pkg install examples/loop/kama.json > /dev/null
+    mkdir -p "$OUT"
+    buildLoopLeg native release
+    runs="$(countLoopRuns "$OUT/loop-native-release/loop$EXE" valgrind)" || { echo "$runs" >&2; echo "update-loop-cost: the count failed" >&2; exit 1; }
+    node tools/loop-cost.mjs instructions record "$COST_RECORD" "$(uname -m)" "$(countCc)" "$(countLibc)" \
+        "$(valgrind --version | head -n 1)" "$version" "$why" "$runs"
+    exit 0
+fi
 if ! haveWasm; then
     echo "update-loop-cost: needs emcc and node on PATH (run from an interactive UCRT64 shell, bash -lic)" >&2
     exit 1
 fi
 "$KAMA" pkg install examples/loop/kama.json > /dev/null
-version="$("$KAMA" --version | tr -d '\r' | sed 's/^kama //')"
 mkdir -p "$OUT"
 
 # One `loop cost` run of a leg's build into <log>, or the build's own words and a failure.

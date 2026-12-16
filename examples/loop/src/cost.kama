@@ -7,18 +7,24 @@
 // - Its memory: what the offline context at the loop's options and the decoded buffer draw from the program's memory, a
 //   counted `AudioMemory` (decision 36), with the render's own output buffer apart. Each render's draws are counted from
 //   the last's leftovers, so memory a render kept would show as growth against the record (decision 98).
+//
+// The harness's `loop count <seconds>`: the loop rendered offline once, for that many whole seconds, nothing timed, the
+// same render as each of `cost`'s. The gate counts the instructions it executes under Valgrind's cachegrind at two
+// lengths, so their difference is the render's alone, the program's start, the decode and the make the same in both
+// (AUD-45).
 
 file @compileFor(!LOOP_PLAYER);
 
 import {
-    core::println, std::time::monotonicNow, std::collections::DynamicArray,
+    core::println, core::env::args, core::env::Args, std::time::monotonicNow, std::collections::DynamicArray,
+    std::fmt::Parseable, std::fmt::ParseError,
     audio::AudioBuffer, audio::AudioError, audio::AudioMemory, audio::OfflineAudioContext,
     audio::OfflineAudioContextOptions, audio::RenderRequest, audio::RenderStatus, audio::decodeAudioData,
     audio::DecodeOptions, audio::DecodeRequest, audio::DecodeStatus,
     FRAMES, CHANNELS, GAIN, Loop, fileBytes,
 };
 
-export { cost };
+export { cost, count };
 
 comptime int64 COST_SECONDS = 20;
 comptime int64 COST_RATE = 48000;         // the loop's sample rate, as every context of the example's
@@ -104,9 +110,9 @@ type value Measured {
     public ctor make() { }
 }
 
-// One render of COST_FRAMES of the loop on a counted memory over `cells`, what it measured into `m`. Returns "" or what
-// went wrong.
-unsafe fn string timedRender(UnsafePtr<int64> cells, ref Measured m) {
+// One render of `frames` of the loop on a counted memory over `cells`, what it measured into `m`. Returns "" or what went
+// wrong.
+unsafe fn string timedRender(UnsafePtr<int64> cells, ref Measured m, int64 frames) {
     AudioMemory memory = AudioMemory.make(user: cast<UnsafePtr>(cells), allocate: tallyAllocate,
                                           reallocate: tallyReallocate, deallocate: tallyDeallocate);
     string why = "";
@@ -124,9 +130,9 @@ unsafe fn string timedRender(UnsafePtr<int64> cells, ref Measured m) {
     m.samples = cells[0] - before;
     m.decoded = buffer.length();
     m.decodeRate = cast<int64>(buffer.sampleRate());
-    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: COST_FRAMES, sampleRate: cast<float32>(COST_RATE));
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: frames, sampleRate: cast<float32>(COST_RATE));
     o.numberOfChannels = CHANNELS;
-    o.framesPerUpdate = COST_FRAMES;
+    o.framesPerUpdate = frames;
     o.memory = memory;
     Result<OfflineAudioContext, AudioError> madeContext = OfflineAudioContext.make(options: o);
     OfflineAudioContext context = match (give madeContext) {
@@ -177,7 +183,7 @@ unsafe fn uint8 cost() {
     Measured m = Measured.make();
     isize run = 0;
     while (run < WARMUPS + 3) {
-        string off = timedRender(cells: c, m: m);
+        string off = timedRender(cells: c, m: m, frames: COST_FRAMES);
         if (!off.isEmpty()) {
             println(s: "FAIL loop, cost: " + off);
             return 1;
@@ -213,5 +219,42 @@ unsafe fn uint8 cost() {
     println(s: "loop: cost, render: ${render} ms of one core per second of audio, the median of 3 renders of ${rendered} frames at ${renderRate} Hz offline after ${WARMUPS} untimed (${ra}, ${rb} and ${rc})");
     println(s: "loop: cost, decode: ${decode} ms of one core per second of audio, the median of 3 decodes of the WAV's ${decoded} frames at ${decodeRate} Hz (${da}, ${db} and ${dc})");
     println(s: "loop: cost, memory: ${context} bytes drawn by the offline context at the loop's options, beside the buffer's ${buffer} and the render's output's ${output}; ${peak} at the most");
+    return 0;
+}
+
+// `count`'s seconds: the one argument after it, a whole number from 1 to COUNT_MOST; else `None`, with what was refused
+// printed: no argument or more than one, or one that is not such a number.
+comptime int32 COUNT_MOST = 600;
+unsafe fn Optional<int32> secondsAsked() {
+    Args a = args();
+    if (a.count() != 2) {
+        println(s: "FAIL loop: count takes one whole number of seconds, from 1 to ${COUNT_MOST}, and nothing else");
+        return Optional::None;
+    }
+    Optional<string> given = a.get(at: 1);
+    string text = match (give given) { case Some(value: s): give s; case None: ""; };
+    Result<int32, ParseError> parsed = Parseable::<int32>.parse(text: text);
+    int32 n = match (parsed) { case Ok(value: x): x; case Err(error: e): -1; };
+    if (n < 1 || n > COUNT_MOST) {
+        println(s: "FAIL loop: count takes a whole number of seconds from 1 to ${COUNT_MOST}, not '${text}'");
+        return Optional::None;
+    }
+    return Optional::Some(value: n);
+}
+
+unsafe fn uint8 count() {
+    Optional<int32> asked = secondsAsked();
+    int32 seconds = match (asked) { case Some(value: n): n; case None: { return 1; } };
+    InlineArray<int64>#(3) cells = [0; (3)];
+    UnsafePtr<int64> c = addr(of: cells[0]);
+    Measured m = Measured.make();
+    string off = timedRender(cells: c, m: m, frames: cast<int64>(seconds) * COST_RATE);
+    if (!off.isEmpty()) {
+        println(s: "FAIL loop, count: " + off);
+        return 1;
+    }
+    int64 rendered = m.rendered;
+    int64 rate = m.renderRate;
+    println(s: "loop: count, rendered ${rendered} frames at ${rate} Hz offline, once");
     return 0;
 }

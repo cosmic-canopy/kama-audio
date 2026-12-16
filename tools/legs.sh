@@ -132,6 +132,49 @@ costMemory() {
     buffer="$(sed -n "s/^loop: cost, memory: \([0-9]*\) bytes drawn by the offline context at the loop's options, beside the buffer's \([0-9]*\) and .*/\2/p" "$1")"
     [ -n "$context" ] && [ -n "$buffer" ] && echo "context=$context buffer=$buffer"
 }
+# examples/loop's instructions (AUD-45): `loop count <seconds>`, the harness's, renders the loop offline once, and
+# Valgrind's cachegrind counts every instruction it executes on a simulated processor, which no load moves. A count at 2 s
+# and one at 4 s, three times over: each run's difference over the 2 s between them is the render's instructions a second
+# of audio, what a run costs once (the program's start, the WAV's decode and the context's make) falling out of it.
+# `countInstructions <log>` reads cachegrind's count from a run's log, or prints nothing.
+countInstructions() { sed -n 's/^==[0-9]*== I *refs: *\([0-9,]*\)$/\1/p' "$1" | tr -d ,; }
+# `countLoopRuns <loop> <valgrind>`: runs=<n>,<n>,<n>, each run's instructions a second of audio, as tools/loop-cost.mjs
+# takes them; or the failing run's last lines, then what went wrong, and a failure.
+countLoopRuns() {
+    local loop="$1" valgrind="$2" run seconds log frames counted at2 at4 runs=()
+    for run in 1 2 3; do
+        for seconds in 2 4; do
+            log="$OUT/count-loop-$seconds-$run.log"
+            if ! (cd "$(dirname "$loop")" && "$valgrind" --tool=cachegrind --cache-sim=no --cachegrind-out-file=/dev/null \
+                    "./$(basename "$loop")" count "$seconds") > "$log" 2>&1; then
+                tail -n 20 "$log"
+                echo "its run $run of $seconds s failed"
+                return 1
+            fi
+            frames=$((seconds * 48000))
+            if ! tr -d '\r' < "$log" | grep -qx "loop: count, rendered $frames frames at 48000 Hz offline, once"; then
+                tail -n 20 "$log"
+                echo "its run $run of $seconds s did not say it rendered its $frames frames"
+                return 1
+            fi
+            counted="$(countInstructions "$log")"
+            if [ -z "$counted" ]; then
+                tail -n 20 "$log"
+                echo "its run $run of $seconds s printed no count"
+                return 1
+            fi
+            if [ "$seconds" = 2 ]; then at2="$counted"; else at4="$counted"; fi
+        done
+        runs+=("$(((at4 - at2) / 2))")
+    done
+    echo "runs=$(IFS=,; echo "${runs[*]}")"
+}
+# The toolchain a count is made with, beside the processor's architecture (`uname -m`) and Valgrind's own version: the C
+# compiler kama builds with, clang, by its version, and the C library, glibc, by its own. Each prints nothing where it
+# cannot tell, which the count's record refuses.
+countCc() { clang --version 2>/dev/null | sed -n '1s/.*clang version \([0-9][0-9.]*\).*/clang \1/p'; }
+countLibc() { getconf GNU_LIBC_VERSION 2>/dev/null || true; }
+
 # The harness at --release optimized for size (-Oz), a size-first program's level, into $OUT/loop-wasm-oz/: its times are
 # recorded beside the compared ones (FEATURES.md § Budget), never compared.
 buildLoopWasmOz() {

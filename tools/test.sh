@@ -905,6 +905,220 @@ else
     gateCase "costTimes: a run's times read as the tool takes them" "render=1.397 decode=0.022" "$(costTimes "$dir/run.log")"
     gateCase "costMemory: a run's memory read as the tool takes it" "context=2394428 buffer=384200" "$(costMemory "$dir/run.log")"
 fi
+# `instructionsCounted <loop> <record> <valgrind> <arch> <cc> <libc>`: examples/loop's render counted in the instructions it
+# executes (AUD-45), `loop count` under Valgrind's cachegrind (countLoopRuns), and held to the record's last count on this
+# toolchain, the processor's architecture, the C compiler kama builds with, the C library and Valgrind: a rise fails until
+# it is written down, as the memory's does. Where KAMA_AUDIO_INSTRUCTIONS=1, as on CI's Linux job, a machine with no
+# valgrind fails, and so does a toolchain the record lacks; elsewhere each says so and passes. Held to a fake valgrind
+# first, below.
+instructionsCounted() {
+    local loop="$1" record="$2" valgrind="$3" need=optional runs said code=0
+    [ "${KAMA_AUDIO_INSTRUCTIONS:-}" = 1 ] && need=required
+    if ! command -v "$valgrind" > /dev/null 2>&1; then
+        if [ "$need" = required ]; then
+            echo "FAIL examples/loop's instructions: no $valgrind on PATH, and KAMA_AUDIO_INSTRUCTIONS=1 asks for them"
+            failed=1
+        else
+            echo "skip no $valgrind on PATH: the loop's instructions are counted where Valgrind runs, Linux (AUD-45)"
+        fi
+        return
+    fi
+    if [ ! -e "$loop" ]; then
+        echo "FAIL examples/loop's instructions: no release build to count"
+        failed=1
+        return
+    fi
+    if ! runs="$(countLoopRuns "$loop" "$valgrind")"; then
+        printf '%s\n' "$runs" | sed '$d'
+        echo "FAIL examples/loop's instructions: $(printf '%s\n' "$runs" | tail -n 1)"
+        failed=1
+        return
+    fi
+    said="$(node "$ROOT/tools/loop-cost.mjs" instructions check "$record" "$need" "$4" "$5" "$6" \
+        "$("$valgrind" --version 2>&1 | head -n 1)" "$runs" 2>&1)" && code=0 || code=$?
+    echo "${said:0:5}examples/loop's instructions: ${said:5}"
+    if [ "$code" != 0 ]; then
+        [ "${said:0:4}" = FAIL ] || echo "FAIL tools/loop-cost.mjs instructions check: exit $code"
+        failed=1
+    fi
+}
+step "the loop's instructions: held to the record's count on a toolchain (tools/loop-cost.mjs and a fake valgrind, on crafted records)"
+if ! command -v node >/dev/null 2>&1; then
+    echo "skip no node on PATH"
+else
+    # The render's instructions a second of audio, three runs; a count is held to the last entry counted on its own
+    # toolchain, its runs' median give or take three times their spread, which is none where the count is exact.
+    tc=(x86_64 'clang 20.1.8' 'glibc 2.42' 'valgrind-3.25.1')
+    toolchain='x86_64, clang 20.1.8, glibc 2.42 and valgrind-3.25.1'
+    ins() {   # <runs> <why> [<cc>]
+        printf '{"date":"2026-12-16","kama":"0.9.1136","arch":"x86_64","cc":"%s","libc":"glibc 2.42","valgrind":"valgrind-3.25.1","runs":[%s],"why":"%s"}' \
+            "${3:-clang 20.1.8}" "$1" "$2"
+    }
+    insOf() { printf '{"instructions":{"history":[%s]}}' "$1"; }
+    oneIns="$(insOf "$(ins 1000,1000,1000 first)")"
+    howIns='tools/update-loop-cost.sh instructions "<why>"'
+    render="the loop's render"
+    costCase "a count at its record passes" \
+        "ok   $render, 1000 instructions a second of audio on $toolchain, as its record says"$'\nexit 0' \
+        "$oneIns" instructions check record.json required "${tc[@]}" runs=1000,1000,1000
+    costCase "an instruction over its record fails, saying by how much" \
+        "FAIL $render, 1001 instructions a second of audio on $toolchain: 1 over its record's 1000 (0.10 %): raising the record takes a written reason ($howIns)"$'\nexit 1' \
+        "$oneIns" instructions check record.json required "${tc[@]}" runs=1001,1001,1001
+    costCase "a count under its record passes, saying to lower the record" \
+        "ok   $render, 999 instructions a second of audio on $toolchain: 1 under its record's 1000 (0.10 %): lower the record ($howIns)"$'\nexit 0' \
+        "$oneIns" instructions check record.json required "${tc[@]}" runs=999,999,999
+    costCase "a rise smaller than a hundredth of a percent says it to two figures" \
+        "FAIL $render, 1000003 instructions a second of audio on $toolchain: 3 over its record's 1000000 (0.00030 %): raising the record takes a written reason ($howIns)"$'\nexit 1' \
+        "$(insOf "$(ins 1000000,1000000,1000000 large)")" instructions check record.json required "${tc[@]}" runs=1000003,1000003,1000003
+    costCase "an optional count over its record fails all the same" \
+        "FAIL $render, 1001 instructions a second of audio on $toolchain: 1 over its record's 1000 (0.10 %): raising the record takes a written reason ($howIns)"$'\nexit 1' \
+        "$oneIns" instructions check record.json optional "${tc[@]}" runs=1001,1001,1001
+    costCase "the count held is its toolchain's last entry, not its largest" \
+        "FAIL $render, 1001 instructions a second of audio on $toolchain: 1 over its record's 1000 (0.10 %): raising the record takes a written reason ($howIns)"$'\nexit 1' \
+        "$(insOf "$(ins 1200,1200,1200 first),$(ins 1000,1000,1000 second)")" instructions check record.json required "${tc[@]}" runs=1001,1001,1001
+    costCase "each toolchain is held to its own last entry" \
+        "ok   $render, 1000 instructions a second of audio on $toolchain, as its record says"$'\nexit 0' \
+        "$(insOf "$(ins 1000,1000,1000 first),$(ins 500,500,500 other 'clang 21.1.0')")" instructions check record.json required "${tc[@]}" runs=1000,1000,1000
+    costCase "the band is the runs' own spread, three times over" \
+        "ok   $render, 1007 instructions a second of audio on $toolchain, within its record's 995 to 1007"$'\nexit 0' \
+        "$(insOf "$(ins 1000,1002,1001 spread)")" instructions check record.json required "${tc[@]}" runs=1007,1007,1007
+    costCase "a count past the band fails" \
+        "FAIL $render, 1008 instructions a second of audio on $toolchain: 1 over its record's 1007 (0.10 %): raising the record takes a written reason ($howIns)"$'\nexit 1' \
+        "$(insOf "$(ins 1000,1002,1001 spread)")" instructions check record.json required "${tc[@]}" runs=1008,1008,1008
+    costCase "a count's runs that differ are said, and their median is held" \
+        "ok   $render, 1000 instructions a second of audio (its runs 1003, 1000 and 999) on $toolchain, as its record says"$'\nexit 0' \
+        "$oneIns" instructions check record.json required "${tc[@]}" runs=1003,1000,999
+    costCase "a toolchain the record lacks fails where the count is required, naming the last" \
+        "FAIL $render, 1000 instructions a second of audio on x86_64, clang 21.1.0, glibc 2.42 and valgrind-3.25.1: the record has no count on that toolchain, its last on $toolchain: write one with $howIns"$'\nexit 1' \
+        "$oneIns" instructions check record.json required x86_64 'clang 21.1.0' 'glibc 2.42' valgrind-3.25.1 runs=1000,1000,1000
+    costCase "a toolchain the record lacks warns, and passes, where it is not" \
+        "warn $render, 1000 instructions a second of audio on aarch64, clang 20.1.8, glibc 2.42 and valgrind-3.25.1: the record has no count on that toolchain, its last on $toolchain: write one with $howIns"$'\nexit 0' \
+        "$oneIns" instructions check record.json optional aarch64 'clang 20.1.8' 'glibc 2.42' valgrind-3.25.1 runs=1000,1000,1000
+    costCase "a count on another C library lacks its toolchain" \
+        "FAIL $render, 1000 instructions a second of audio on x86_64, clang 20.1.8, glibc 2.43 and valgrind-3.25.1: the record has no count on that toolchain, its last on $toolchain: write one with $howIns"$'\nexit 1' \
+        "$oneIns" instructions check record.json required x86_64 'clang 20.1.8' 'glibc 2.43' valgrind-3.25.1 runs=1000,1000,1000
+    costCase "a count on another Valgrind lacks its toolchain" \
+        "FAIL $render, 1000 instructions a second of audio on x86_64, clang 20.1.8, glibc 2.42 and valgrind-3.26.0: the record has no count on that toolchain, its last on $toolchain: write one with $howIns"$'\nexit 1' \
+        "$oneIns" instructions check record.json required x86_64 'clang 20.1.8' 'glibc 2.42' valgrind-3.26.0 runs=1000,1000,1000
+    costCase "a record with no count at all lacks every toolchain" \
+        "FAIL $render, 1000 instructions a second of audio on $toolchain: the record has no count on that toolchain: write one with $howIns"$'\nexit 1' \
+        "$oneMem" instructions check record.json required "${tc[@]}" runs=1000,1000,1000
+    costCase "no record fails, even where the count is not required" "FAIL no record at record.json: write one with $howIns"$'\nexit 1' \
+        - instructions check record.json optional "${tc[@]}" runs=1000,1000,1000
+    costCase "an entry that gives no reason fails" "FAIL the last count on $toolchain, of 2026-12-16, gives no reason"$'\nexit 1' \
+        "$(insOf "$(ins 1000,1000,1000 '')")" instructions check record.json required "${tc[@]}" runs=1000,1000,1000
+    costCase "an entry without 3 runs fails" \
+        "FAIL the last count on $toolchain, of 2026-12-16, does not give 3 runs, each a whole number of instructions"$'\nexit 1' \
+        "$(insOf "$(ins 1000,1000 two)")" instructions check record.json required "${tc[@]}" runs=1000,1000,1000
+    costCase "a need that is neither required nor optional fails" $'FAIL \'maybe\' is neither required nor optional\nexit 1' \
+        "$oneIns" instructions check record.json maybe "${tc[@]}" runs=1000,1000,1000
+    costCase "a toolchain not named in full fails" \
+        $'FAIL the toolchain is not named: its architecture, C compiler, C library and Valgrind are each given\nexit 1' \
+        "$oneIns" instructions check record.json required x86_64 '' 'glibc 2.42' valgrind-3.25.1 runs=1000,1000,1000
+    costCase "runs not given fail" $'FAIL runs not given\nexit 1' "$oneIns" instructions check record.json required "${tc[@]}"
+    costCase "2 runs fail" $'FAIL runs takes 3 counts, each a whole number of instructions, not \'1000,1000\'\nexit 1' \
+        "$oneIns" instructions check record.json required "${tc[@]}" runs=1000,1000
+    costCase "4 runs fail" $'FAIL runs takes 3 counts, each a whole number of instructions, not \'1000,1000,1000,1000\'\nexit 1' \
+        "$oneIns" instructions check record.json required "${tc[@]}" runs=1000,1000,1000,1000
+    costCase "a run of nothing fails" $'FAIL runs takes 3 counts, each a whole number of instructions, not \'0,1000,1000\'\nexit 1' \
+        "$oneIns" instructions check record.json required "${tc[@]}" runs=0,1000,1000
+
+    # `record` writes a count: with a reason, an entry the check then holds on its toolchain alone; with none, nothing;
+    # one that changes nothing, refused.
+    dir="$OUT/loop-cost/instructions"
+    rm -rf "$dir" && mkdir -p "$dir"
+    said="$(lc instructions record record.json "${tc[@]}" 0.9.1136 '' runs=1000,1000,1000)"
+    if [ "$said" = $'FAIL a record takes a written reason\nexit 1' ] && [ ! -e "$dir/record.json" ]; then
+        echo "ok   gate: loop-cost: an instructions record with no reason is refused, and nothing is written"
+    else
+        echo "FAIL gate: loop-cost: an instructions record with no reason: said '$said', or wrote a record"; failed=1
+    fi
+    gateCase "loop-cost: an instructions record of 2 runs is refused" \
+        $'FAIL runs takes 3 counts, each a whole number of instructions, not \'1000,1000\'\nexit 1' \
+        "$(lc instructions record record.json "${tc[@]}" 0.9.1136 why runs=1000,1000)"
+    gateCase "loop-cost: the first instructions record says what it wrote" \
+        "recorded $render on $toolchain, 1200 instructions a second of audio, in record.json"$'\nexit 0' \
+        "$(lc instructions record record.json "${tc[@]}" 0.9.1136 'the first count' runs=1200,1200,1200)"
+    gateCase "loop-cost: a lower instructions record says what it replaced" \
+        "recorded $render on $toolchain, 1000 instructions a second of audio, in record.json, where it said 1200"$'\nexit 0' \
+        "$(lc instructions record record.json "${tc[@]}" 0.9.1136 'smaller' runs=1000,1000,1000)"
+    lc instructions record record.json aarch64 'clang 18.1.3' 'glibc 2.39' valgrind-3.22.0 0.9.1136 'a second toolchain' runs=900,900,900 > /dev/null
+    lc memory record record.json native 0.9.1136 'beside it' context=100 buffer=50 > /dev/null
+    gateCase "loop-cost: an instructions record is held on its toolchain alone, beside the memory" \
+        "FAIL $render, 1001 instructions a second of audio on $toolchain: 1 over its record's 1000 (0.10 %): raising the record takes a written reason ($howIns)"$'\nexit 1'"|ok   $render, 900 instructions a second of audio on aarch64, clang 18.1.3, glibc 2.39 and valgrind-3.22.0, as its record says"$'\nexit 0'"|ok   the loop's memory on the native leg, its context 100 B and its buffer 50 B, as its record says"$'\nexit 0' \
+        "$(lc instructions check record.json required "${tc[@]}" runs=1001,1001,1001)|$(lc instructions check record.json required aarch64 'clang 18.1.3' 'glibc 2.39' valgrind-3.22.0 runs=900,900,900)|$(lc memory check record.json native context=100 buffer=50)"
+    gateCase "loop-cost: an instructions record that changes nothing is refused" \
+        "FAIL the record already says 1000, 1000 and 1000 on $toolchain"$'\nexit 1' \
+        "$(lc instructions record record.json "${tc[@]}" 0.9.1136 again runs=1000,1000,1000)"
+
+    # A count's line as cachegrind prints it, read as the leg takes it.
+    printf '==4242== Cachegrind, a high-precision tracing profiler\n==4242== \n==4242== I refs:        22,710,755\n' > "$dir/count.log"
+    gateCase "countInstructions: a count read from cachegrind's line" "22710755" "$(countInstructions "$dir/count.log")"
+    printf '==4242== I   refs:      47,247,859\n' > "$dir/count.log"
+    gateCase "countInstructions: a count read from the older line's spacing" "47247859" "$(countInstructions "$dir/count.log")"
+    printf '==4242== Cachegrind, a high-precision tracing profiler\n' > "$dir/count.log"
+    gateCase "countInstructions: no count read from a run that printed none" "" "$(countInstructions "$dir/count.log")"
+
+    # The leg on a fake valgrind: it prints the line `loop count <s>` prints, its frames FAKE_RATE a second, and a count
+    # of FAKE_START plus FAKE_PER a second, on its exit status FAKE_EXIT; so a run of the leg is held without Valgrind,
+    # and the count's start falls out of the two lengths or the case fails.
+    mkdir -p "$dir/bin" "$dir/loop"
+    : > "$dir/loop/loop"
+    cat > "$dir/bin/valgrind" <<'FAKE'
+#!/usr/bin/env bash
+[ "$1" = --version ] && { echo valgrind-3.25.1; exit 0; }
+s="${@: -1}"
+echo "loop: count, rendered $((s * ${FAKE_RATE:-48000})) frames at 48000 Hz offline, once"
+n=$((${FAKE_START:-123457} + s * ${FAKE_PER:-1000}))
+n="$(echo "$n" | awk '{ s = ""; while (length($0) > 3) { s = "," substr($0, length($0) - 2) s; $0 = substr($0, 1, length($0) - 3) } print $0 s }')"
+[ -n "${FAKE_SILENT:-}" ] || echo "==4242== I refs:        $n" >&2
+exit "${FAKE_EXIT:-0}"
+FAKE
+    chmod +x "$dir/bin/valgrind"
+    printf '%s' "$oneIns" > "$dir/counts.json"
+    # Its lines by their first word and its verdict, run in this shell so its `failed` holds.
+    countSaid() {   # <KAMA_AUDIO_INSTRUCTIONS> <valgrind> <cc> [<env>=<value>...]
+        local need="$1" vg="$2" cc="$3"
+        shift 3
+        failed=0
+        (export "$@"; KAMA_AUDIO_INSTRUCTIONS="$need" instructionsCounted "$dir/loop/loop" "$dir/counts.json" "$vg" x86_64 "$cc" 'glibc 2.42' \
+            > "$dir/said"; echo "$failed" > "$dir/failed")
+        echo "$(cut -d' ' -f1 "$dir/said" | tr '\n' ' ')failed $(cat "$dir/failed")"
+    }
+    fake="$dir/bin/valgrind"
+    gateCase "instructionsCounted: a count at its record passes, its start falling out" "ok failed 0" \
+        "$(countSaid 1 "$fake" 'clang 20.1.8' FAKE_PER=1000)"
+    gateCase "instructionsCounted: an instruction more a second fails" "FAIL failed 1" \
+        "$(countSaid 1 "$fake" 'clang 20.1.8' FAKE_PER=1001)"
+    gateCase "instructionsCounted: a toolchain the record lacks fails where required" "FAIL failed 1" \
+        "$(countSaid 1 "$fake" 'clang 21.1.0' FAKE_PER=1000)"
+    gateCase "instructionsCounted: a toolchain the record lacks warns, and passes, where not" "warn failed 0" \
+        "$(countSaid 0 "$fake" 'clang 21.1.0' FAKE_PER=1000)"
+    gateCase "instructionsCounted: no valgrind fails where required" "FAIL failed 1" \
+        "$(countSaid 1 "$dir/bin/no-valgrind" 'clang 20.1.8' FAKE_PER=1000)"
+    gateCase "instructionsCounted: no valgrind is skipped, saying so, where not" "skip failed 0" \
+        "$(countSaid 0 "$dir/bin/no-valgrind" 'clang 20.1.8' FAKE_PER=1000)"
+    gateCase "instructionsCounted: a run that rendered other frames than asked fails, printing its last lines" "loop: ==4242== FAIL failed 1" \
+        "$(countSaid 1 "$fake" 'clang 20.1.8' FAKE_PER=1000 FAKE_RATE=44100)"
+    gateCase "instructionsCounted: a run that failed fails, printing its last lines" "loop: ==4242== FAIL failed 1" \
+        "$(countSaid 1 "$fake" 'clang 20.1.8' FAKE_PER=1000 FAKE_EXIT=1)"
+    gateCase "instructionsCounted: a run that printed no count fails, printing its last lines" "loop: FAIL failed 1" \
+        "$(countSaid 1 "$fake" 'clang 20.1.8' FAKE_PER=1000 FAKE_SILENT=1)"
+    rm -f "$dir/loop/loop"
+    gateCase "instructionsCounted: no release build to count fails" "FAIL failed 1" \
+        "$(countSaid 0 "$fake" 'clang 20.1.8' FAKE_PER=1000)"
+fi
+# CI's annotations (.github/annotate.awk), on crafted output: a FAIL line an error carrying the lines after it up to the
+# next verdict, and a warn line a warning of its own, each readable without signing in; every line passed through.
+step "CI's annotations: a FAIL line an error with what follows it, a warn line a warning (.github/annotate.awk, on crafted output)"
+said="$(printf 'ok   a\nFAIL b\nits line\nwarn c, 50%% over\nits own line\nok   d\nFAIL e\nits e line\nnote f\n' |
+    awk -v title=t -f "$ROOT/.github/annotate.awk" 2>&1)"
+gateCase "annotate: a FAIL line an error carrying what follows it, a warn line a warning, every line passed through" \
+    "ok   a"$'\n'"FAIL b"$'\n'"its line"$'\n'"::error title=t::FAIL b%0Aits line"$'\n'"warn c, 50% over"$'\n'"::warning title=t::warn c, 50%25 over"$'\n'"its own line"$'\n'"ok   d"$'\n'"FAIL e"$'\n'"its e line"$'\n'"::error title=t::FAIL e%0Aits e line"$'\n'"note f" \
+    "$said"
+long="warn $(printf '%01300d' 0)"
+said="$(printf '%s\n' "$long" | awk -v title=t -f "$ROOT/.github/annotate.awk" 2>&1 | sed -n 2p)"
+gateCase "annotate: a warning keeps its line's first 1,200 characters, as an error does" "::warning title=t::${long:0:1200}" "$said"
 # Whether Closure ran over a player's release JS, as `closured` asks of the tests': emscripten's runtime declares
 # `ENVIRONMENT_IS_NODE`, and only Closure renames it. Held to two crafted files.
 playerClosured() {   # <js> <what>
@@ -1033,6 +1247,40 @@ for host in native wasm; do
     fi
     costTimesSaid "$host" "$log"
 done
+# `loop count <seconds>` (AUD-45), the run the loop's instructions are counted on, natively at release on every machine,
+# so it is held where Valgrind does not run: the loop rendered once for that many whole seconds, saying its frames; any
+# other shape, and a number of seconds outside 1 to 600, refused by name.
+step "examples/loop's count run, native, release (loop count)"
+countRefused() {   # <the line it must refuse with> <argument>...
+    local want="$1" said
+    shift
+    said="$(cd "$OUT/loop-native-release" && "./loop$EXE" count "$@" 2>&1 | tr -d '\r'; echo "exit ${PIPESTATUS[0]}")"
+    local shown="no seconds"
+    [ "$#" = 0 ] || shown="$(printf "'%s' " "$@" | sed 's/ $//')"
+    gateCase "the loop's count refuses $shown by name" "build: release"$'\n'"harness: in"$'\n'"$want"$'\n'"exit 1" "$said"
+}
+if [ ! -e "$OUT/loop-native-release/loop$EXE" ]; then
+    echo "FAIL examples/loop's count run: no release build to run"
+    failed=1
+else
+    said="$(cd "$OUT/loop-native-release" && "./loop$EXE" count 2 2>&1 | tr -d '\r'; echo "exit ${PIPESTATUS[0]}")"
+    gateCase "the loop's count renders 2 s once, saying its frames" \
+        "build: release"$'\n'"harness: in"$'\n'"loop: count, rendered 96000 frames at 48000 Hz offline, once"$'\n'"exit 0" "$said"
+    countTakes="FAIL loop: count takes a whole number of seconds from 1 to 600"
+    countShape="FAIL loop: count takes one whole number of seconds, from 1 to 600, and nothing else"
+    countRefused "$countTakes, not '0'" 0
+    countRefused "$countTakes, not '601'" 601
+    countRefused "$countTakes, not '2x'" 2x
+    countRefused "$countTakes, not ''" ''
+    countRefused "$countShape"
+    countRefused "$countShape" 2 3
+fi
+
+# examples/loop's instructions (AUD-45): the native release build's render counted under Valgrind's cachegrind and held to
+# examples/loop/cost.json on this toolchain (instructionsCounted, above). Valgrind runs on Linux; on macOS and Windows the
+# leg is skipped, saying so, and CI's Linux job requires it (KAMA_AUDIO_INSTRUCTIONS=1).
+step "examples/loop's instructions, native, release (loop count, under Valgrind's cachegrind)"
+instructionsCounted "$OUT/loop-native-release/loop$EXE" "$COST_RECORD" valgrind "$(uname -m)" "$(countCc)" "$(countLibc)"
 
 # The player's build (decisions 90, 96 and 97), each mode: `--select PART=LOOP_PLAYER` leaves the harness out, so it
 # refuses a harness's run by name, and ships the WAV alone, its golden left out with the harness's `assets`. Its own run,
@@ -1078,6 +1326,7 @@ for kind in debug release release-wav-off; do
         playRefused "$playTakes" play --loud
         playRefused "$playTakes" play --volume 0 --volume 0
         playRefused "FAIL loop: the player's build carries no harness: the run names 'cost'" cost
+        playRefused "FAIL loop: the player's build carries no harness: the run names 'count'" count 2
     fi
 done
 

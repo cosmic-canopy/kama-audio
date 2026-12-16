@@ -1284,8 +1284,26 @@ natively. What it built is SPEC.md; how, session by session, follows.
          says why: every overflow check carries its kama file and line as constants, so lines moving in the package's
          sources change the code. Built from the same two sources, the page route without WAV was 107 B more raw with
          the gate's flags and 107 B less with `--no-line`. All three records were written with that reason.
-       - **Next:** AUD-45, the render's instructions held as a record, measured on Linux under Valgrind's cachegrind,
-         this Mac's podman for its development and CI's Linux job for its record.
+       - **CI:** on `2db960f` its macOS job failed the real-output leg once: the longest of 21 latencies was 4,224,167
+         ns, 525,833 ns under the open's 4,750,000, outside decision 87's ±0.5 ms, every reading under it (the median
+         3,811,958 ns), with no code of the latency's changed. On `30d132d`, carrying AUD-44's code, every runner was
+         green, macOS's among them, so it is left as decision 87 has it; if it recurs, the owner chooses between keeping
+         it, a bound on one side on a virtual output, and more readings.
+       - **AUD-45's count and its leg** (claimed in `30d132d`, decision 98 made precise): the harness's `loop count
+         <seconds>` renders the loop once, and the gate counts it under Valgrind's cachegrind at 2 s and at 4 s, three
+         runs, and holds a toolchain's count a second of audio to `examples/loop/cost.json`. Valgrind runs neither here
+         nor on Windows, so the leg was held to a fake `valgrind` and run in a podman container on this Mac (aarch64,
+         clang 18.1.3, glibc 2.39, Valgrind 3.22.0): 12,268,552 instructions a second of audio, the same on every run.
+         Red first: the tool's 30 cases with no `instructions` command, the leg's with no counter, the run's two of
+         shape, and CI's annotations, where a warn line was no warning. 64 mutations, 61 caught and 3 shown equivalent;
+         on the real Valgrind, one count more a quantum, 1,125 a second, failed the leg. CI's Linux job installs Valgrind
+         and counts, warning for want of its toolchain's record; a warn line is now a warning annotation, readable without
+         signing in, as a job's log is not. The player's build carries the dispatch of `count`, refused by its stub,
+         77 to 81 B of raw wasm on every route measured against the build before it, the same with `--no-line`, so the
+         web code's records moved after brotli: the page build 21 B more, without WAV 93 B less, the isolated 90 B
+         more, and the WAV row reads 1.5 KB.
+       - **Next:** AUD-45's second part: CI's count recorded from that warning, then `KAMA_AUDIO_INSTRUCTIONS=1` on its
+         Linux job and the row retired.
        - **The empty `kama.lock` at the package's root,** dated 2026-12-15 and untracked, is not this session's, and is
          left as found.
 
@@ -4622,6 +4640,33 @@ Those questions stay in kyoten's `audio.md`.
       needs a calibration timed in the same run, new work with its own noise (a build's load of 8 left the times as they
       were, where a suite's load of 7 slowed them 20 %); and holding them as decided, which leaves this Mac's gate red
       whenever kama's suite runs. Peers hold times only on dedicated, quiet benchmark machines.
+    - **Made precise on building AUD-45 (2026-12-16): the render's CPU work held as the instructions it executes,**
+      which no load moves, so a rise fails until it is written down, as memory's does, where a time only warns:
+      - **What is counted:** the harness's `loop count <seconds>` renders the loop once, untimed, and the gate runs it
+        under Valgrind's cachegrind (`--cache-sim=no`) at 2 s and at 4 s, three times each. Each run's difference over
+        the 2 s between them is the render's instructions a second of audio, so what a run costs once (the program's
+        start, the WAV's decode, the context's make) falls out, and no function's name is needed to find the render.
+        Measured in a Linux container on the Mac: 12,268,552 a second, the same to the instruction on every run, and a
+        single count more a quantum, 1,125 a second, failed it.
+      - **A count is a toolchain's:** the processor's architecture, clang's version, glibc's version and Valgrind's,
+        since another compiler or C library makes another program. It is held to the record's last entry on its own
+        toolchain, as a web build is to its emcc's: the median of the entry's 3 runs give or take three times their
+        spread, which is none where the count is exact. The versions leave out Ubuntu's package revision, so an image's
+        security update that moves no count fails nothing, and one that moves it fails as a rise.
+      - **Why CI's runners agree:** on x86-64, Valgrind answers the guest's CPUID with one processor's, Intel's Core
+        i7-4910MQ with AVX2, on any host that has AVX2, so glibc's `memcpy` and `memset` are the same routines on an AMD
+        runner as on an Intel one (read at source, Valgrind 3.22.0's `VEX/priv/guest_amd64_helpers.c`,
+        `amd64g_dirtyhelper_CPUID_avx2`).
+      - **Where:** Valgrind runs on Linux, not on macOS on Apple silicon or on Windows, whose gates skip the leg, saying
+        so. CI's Linux job sets `KAMA_AUDIO_INSTRUCTIONS=1`, so a missing Valgrind or a toolchain the record lacks fails
+        there; elsewhere each warns. Its first count is recorded from that job's own run, its gate printing the
+        toolchain and the count.
+      - **Turned down:** callgrind's `--toggle-collect` on the render's function, which needs the C's mangled name and
+        loses the function to inlining at `-O3`; counting the commit before in the same job, as `iai-callgrind` can,
+        which keeps no record and so can ask for no written reason; and a tolerance in percent, since the count is
+        exact and any rise is the code's.
+      - **Peers:** the Rust compiler's performance suite holds instructions as its primary measure, and `iai-callgrind`
+        gives Rust benchmarks the same count in CI.
 99. **Decided on 2026-12-14: AUD-29 records the loop's costs as measured, with their causes, and two rows fix them**
     (AUD-29's step 6; decisions 6, 9, 37 and 98).
     - **What the profile found** (sampled natively at release over renders of 200 s), of the render's 1.46 ms a

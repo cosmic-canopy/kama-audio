@@ -56,7 +56,8 @@ is drawn from is [RESEARCH.md](RESEARCH.md) § 10.
   - its memory for one instance at its default options (decision 6). A footprint you can calculate needs it.
 
   A row shows the two a ratchet holds, its web code and its memory. Its times are each machine's, so they live in
-  its example's record and only warn.
+  its example's record and only warn. Its render's instructions are a toolchain's, held in the same record where
+  Valgrind runs, CI's Linux job (AUD-45).
   - **The loop's rows share its measurement,** `124.5 KB · 2.36 MB, the loop's` (decisions 90, 96 and 98):
     - the KB is the page route's player as a player gets it, its wasm, its JS and its worklet's instance at brotli
       quality 11 (`examples/loop/web-size.json`, its `page` build);
@@ -79,7 +80,9 @@ is drawn from is [RESEARCH.md](RESEARCH.md) § 10.
   - a rung's cost decides which rung a program's default picks, never whether the rung exists;
   - a program pays only for what it uses, since an unused feature drops out at link time;
   - a time is compared within a tolerance measured from its own noise, on each machine that records its own, and over
-    it warns, never failing: a time is the machine's and its load's (decision 98, amended 2026-12-14).
+    it warns, never failing: a time is the machine's and its load's (decision 98, amended 2026-12-14). The CPU work a
+    time cannot hold is held as the instructions a render executes, counted under Valgrind, which no load moves
+    (AUD-45).
 
 ## The examples
 
@@ -204,7 +207,7 @@ that kind needs.
 
 | Feature | Web Audio's name | Rungs, cheap to best (needs) | Status | Example | Test | Budget |
 |---|---|---|---|---|---|---|
-| WAV | `decodeAudioData` | — | built | loop | decode-wav | 1.4 KB, what WAV adds to the loop's |
+| WAV | `decodeAudioData` | — | built | loop | decode-wav | 1.5 KB, what WAV adds to the loop's |
 | FLAC | — | — | planned | session | decode-flac | — |
 | MP3 | — | the encoder's delay and padding trimmed | planned | asked | decode-mp3 | — |
 | Vorbis | — | — | planned | sfx | decode-vorbis | — |

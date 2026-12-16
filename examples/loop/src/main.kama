@@ -19,6 +19,8 @@
 // - `loop cost`, the harness's: what the loop costs (decisions 90, 98 and 99): its render's and its decode's ms of one core
 //   a second of audio, and the memory its offline context and its buffer draw from a counted memory, which the gate holds
 //   to examples/loop/cost.json (src/cost.kama).
+// - `loop count <seconds>`, the harness's: the loop rendered offline once for that many seconds, nothing timed, which the
+//   gate counts the instructions of under Valgrind's cachegrind (AUD-45, src/cost.kama).
 // - Its files are named by group, none at the root: `FILES`'s default ships assets/, and the page route's worklet
 //   instance is built with none (`--select FILES=LOOP_NO_FILES`), which a worklet cannot fetch (decision 95, KAUD-21).
 //
@@ -39,7 +41,7 @@ import {
     audio::AudioError, audio::BaseAudioContext, audio::OfflineAudioContext, audio::OfflineAudioContextOptions,
     audio::RenderRequest, audio::RenderStatus, audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions,
     audio::GainNode, audio::AudioDestinationNode, audio::AudioParam, audio::AudioBufferOptions,
-    offline, live, play, cost,
+    offline, live, play, cost, count,
 };
 
 export { FRAMES, CHANNELS, HEADER, START, RENDER_FRAMES, GAIN, Loop, fileBytes, decoded, fileSamples, gainAt };
@@ -267,10 +269,11 @@ fn uint8 main() {
     if (run == "offline") { return offline(); }
     if (run == "live") { return live(); }
     if (run == "cost") { return cost(); }
+    if (run == "count") { return count(); }
     if (run == "play") {
         Optional<int32> volume = volumeAsked();
         return match (volume) { case Some(value: v): play(volume: v); case None: 1; };
     }
-    println(s: "FAIL loop: no run named '${run}': the runs are 'offline', 'live', 'cost' and 'play'");
+    println(s: "FAIL loop: no run named '${run}': the runs are 'offline', 'live', 'cost', 'count' and 'play'");
     return 1;
 }

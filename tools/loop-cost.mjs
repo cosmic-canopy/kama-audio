@@ -6,6 +6,8 @@
 //   node tools/loop-cost.mjs memory record <record.json> <leg> <kama> <why> context=<bytes> buffer=<bytes>
 //   node tools/loop-cost.mjs time check <record.json> <machine> <leg> render=<ms> decode=<ms>
 //   node tools/loop-cost.mjs time record <record.json> <machine> <about> <kama> <emcc> <why> <leg>.<what>=<ms>,<ms>,...
+//   node tools/loop-cost.mjs instructions check <record.json> <required|optional> <arch> <cc> <libc> <valgrind> runs=<n>,<n>,<n>
+//   node tools/loop-cost.mjs instructions record <record.json> <arch> <cc> <libc> <valgrind> <kama> <why> runs=<n>,<n>,<n>
 //
 // **Memory** is what the offline context at the loop's options and its decoded buffer draw from a counted `AudioMemory`:
 // the same bytes on every run at a pointer width, so a leg is a width, `native` (64-bit) or `wasm` (wasm32). It is held as
@@ -19,9 +21,21 @@
 // median of its runs give or take three times their spread plus the thousandth a run is printed to: over it says `warn`,
 // under it says to lower the record, and either way the check passes. A named machine the record lacks warns; an unnamed
 // one, CI's shared runners among them, is noted. What fails is a broken measurement: no time, or a time of nothing.
+//
+// **Instructions** hold the render's CPU work where a time cannot (AUD-45): the instructions the render executes a second
+// of audio, counted by Valgrind's cachegrind on a simulated processor, which no load moves, three runs a count. A count
+// is a toolchain's: the processor's architecture, the C compiler kama builds with, the C library and Valgrind, each as it
+// names itself, since another compiler or C library makes another program. It is held to the record's last entry on its
+// own toolchain, as the memory is to its leg's, the entry's runs' median give or take three times their spread, which is
+// none where the count is exact: above it fails, saying by how much; below it passes and says to lower the record. A
+// toolchain the record lacks fails where the count is `required`, as on CI's Linux job, and warns elsewhere.
 import fs from 'node:fs';
 
-const RECORD_HOW = { memory: 'tools/update-loop-cost.sh memory "<why>"', time: 'tools/update-loop-cost.sh times "<why>"' };
+const RECORD_HOW = {
+    memory: 'tools/update-loop-cost.sh memory "<why>"',
+    time: 'tools/update-loop-cost.sh times "<why>"',
+    instructions: 'tools/update-loop-cost.sh instructions "<why>"',
+};
 const MEMORY_LEGS = {
     native: 'a native build at --release, 64-bit',
     wasm: 'a wasm build at --release under node, wasm32',
@@ -211,14 +225,129 @@ function timeRecord(file, machine, about, kama, emcc, why, args) {
     return [`recorded the loop's times on ${machine}, its render's medians ${said} ms of one core a second of audio, in ${file}`, 0];
 }
 
+// ---- instructions -------------------------------------------------------------------------------------------------------
+
+const COUNTED_RUNS = 3;
+const TOOLCHAIN = ['arch', 'cc', 'libc', 'valgrind'];
+const toolchainOf = (arch, cc, libc, valgrind) => ({ arch, cc, libc, valgrind });
+const saidToolchain = t => `${t.arch}, ${t.cc}, ${t.libc} and ${t.valgrind}`;
+const sameToolchain = (a, b) => TOOLCHAIN.every(k => a[k] === b[k]);
+const countOf = s => (/^[0-9]+$/.test(s) && Number(s) > 0 && Number.isSafeInteger(Number(s)) ? Number(s) : undefined);
+const listed = xs => `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
+
+// `runs=<n>,<n>,<n>`, the only argument a count takes: COUNTED_RUNS whole numbers of instructions.
+function countedRuns(args) {
+    if (args.length === 0) return { why: 'FAIL runs not given' };
+    const m = args.length === 1 ? /^runs=(.*)$/.exec(args[0]) : null;
+    if (!m) return { why: `FAIL '${args.join(' ')}' is not runs=<n>,<n>,<n>` };
+    const runs = m[1].split(',').map(countOf);
+    if (runs.length !== COUNTED_RUNS || runs.some(x => x === undefined)) {
+        return { why: `FAIL runs takes ${COUNTED_RUNS} counts, each a whole number of instructions, not '${m[1]}'` };
+    }
+    return { runs };
+}
+
+function namedToolchain(t) {
+    if (!TOOLCHAIN.every(k => typeof t[k] === 'string' && t[k].trim() !== '')) {
+        return 'FAIL the toolchain is not named: its architecture, C compiler, C library and Valgrind are each given';
+    }
+    return '';
+}
+
+// The record's last count on toolchain `t`, or null; or why the record cannot be used.
+function lastCount(record, t) {
+    const h = record && record.instructions && record.instructions.history;
+    const mine = Array.isArray(h) ? h.filter(e => e && sameToolchain(e, t)) : [];
+    if (mine.length === 0) {
+        const all = Array.isArray(h) ? h.filter(e => e && TOOLCHAIN.every(k => typeof e[k] === 'string')) : [];
+        return { last: null, other: all.length > 0 ? all[all.length - 1] : null };
+    }
+    const last = mine[mine.length - 1];
+    const of = `the last count on ${saidToolchain(t)}, of ${last.date},`;
+    if (!Array.isArray(last.runs) || last.runs.length !== COUNTED_RUNS || !last.runs.every(x => Number.isSafeInteger(x) && x > 0)) {
+        return { why: `FAIL ${of} does not give ${COUNTED_RUNS} runs, each a whole number of instructions` };
+    }
+    if (typeof last.why !== 'string' || last.why.trim() === '') return { why: `FAIL ${of} gives no reason` };
+    return { last };
+}
+
+function countBand(runs) {
+    const spread = Math.max(...runs) - Math.min(...runs);
+    const mid = median(runs);
+    return { mid, limit: mid + 3 * spread, least: mid - 3 * spread };
+}
+// A difference as a percentage of what it differs from: to a hundredth, or to two figures where it is smaller.
+const percent = (d, of) => {
+    const p = (100 * d) / of;
+    return `${p >= 0.01 ? p.toFixed(2) : p.toPrecision(2)} %`;
+};
+
+function instructionsCheck(file, need, t, args) {
+    if (need !== 'required' && need !== 'optional') return [`FAIL '${need}' is neither required nor optional`, 1];
+    const named = namedToolchain(t);
+    if (named) return [named, 1];
+    const c = countedRuns(args);
+    if (c.why) return [c.why, 1];
+    const f = readFile(file, RECORD_HOW.instructions, false);
+    if (f.why) return [f.why, 1];
+    const r = lastCount(f.record, t);
+    if (r.why) return [r.why, 1];
+    const mid = median(c.runs);
+    const differ = Math.max(...c.runs) !== Math.min(...c.runs) ? ` (its runs ${listed(c.runs)})` : '';
+    const at = `the loop's render, ${mid} instructions a second of audio${differ} on ${saidToolchain(t)}`;
+    if (!r.last) {
+        const word = need === 'required' ? 'FAIL' : 'warn';
+        const other = r.other ? `, its last on ${saidToolchain(r.other)}` : '';
+        return [`${word} ${at}: the record has no count on that toolchain${other}: write one with ${RECORD_HOW.instructions}`, need === 'required' ? 1 : 0];
+    }
+    const band = countBand(r.last.runs);
+    if (mid > band.limit) {
+        return [`FAIL ${at}: ${mid - band.limit} over its record's ${band.limit} (${percent(mid - band.limit, band.limit)}): raising the record takes a written reason (${RECORD_HOW.instructions})`, 1];
+    }
+    if (mid < band.least) {
+        return [`ok   ${at}: ${band.least - mid} under its record's ${band.least} (${percent(band.least - mid, band.least)}): lower the record (${RECORD_HOW.instructions})`, 0];
+    }
+    if (band.limit === band.least) return [`ok   ${at}, as its record says`, 0];
+    return [`ok   ${at}, within its record's ${band.least} to ${band.limit}`, 0];
+}
+
+function instructionsRecord(file, t, kama, why, args) {
+    if (typeof why !== 'string' || why.trim() === '') return ['FAIL a record takes a written reason', 1];
+    const named = namedToolchain(t);
+    if (named) return [named, 1];
+    const c = countedRuns(args);
+    if (c.why) return [c.why, 1];
+    // A record that cannot be read is never overwritten, nor one whose last count here is broken: a person looks at it.
+    const f = readFile(file, RECORD_HOW.instructions, true);
+    if (f.why) return [f.why, 1];
+    const r = lastCount(f.record, t);
+    if (r.why) return [r.why, 1];
+    if (r.last && r.last.runs.every((x, i) => x === c.runs[i])) {
+        return [`FAIL the record already says ${listed(c.runs)} on ${saidToolchain(t)}`, 1];
+    }
+    const rec = f.record || fresh();
+    if (!rec.instructions) rec.instructions = { measures: INSTRUCTIONS_MEASURE, history: [] };
+    if (!Array.isArray(rec.instructions.history)) rec.instructions.history = [];
+    rec.instructions.history.push({ date: today(), kama, ...t, runs: c.runs, why: why.trim() });
+    fs.writeFileSync(file, JSON.stringify(rec, null, 2) + '\n');
+    const before = r.last ? `, where it said ${median(r.last.runs)}` : '';
+    return [`recorded the loop's render on ${saidToolchain(t)}, ${median(c.runs)} instructions a second of audio, in ${file}${before}`, 0];
+}
+
+const INSTRUCTIONS_MEASURE = "the instructions the loop's offline render executes a second of audio, counted by " +
+    "Valgrind's cachegrind (`loop count` at 2 s and at 4 s, the difference over the 2 s between them), three runs an " +
+    'entry, each entry a toolchain\'s: the processor\'s architecture, the C compiler, the C library and Valgrind (AUD-45)';
+
 function fresh() {
     return {
         measures: "examples/loop's costs (AGENTS.audio.md decisions 90, 98 and 99), measured by its harness's `loop cost` " +
             '(tools/loop-cost.mjs): the memory the offline context at the loop\'s options and its decoded buffer draw, ' +
-            'a leg a pointer width; and the render and decode in ms of one core a second of audio, a machine each. Each ' +
-            'entry is what the loop cost when it was written, and why.',
+            'a leg a pointer width; the render and decode in ms of one core a second of audio, a machine each; and the ' +
+            "render's instructions a second of audio, a toolchain each. Each entry is what the loop cost when it was " +
+            'written, and why.',
         memory: {},
         times: {},
+        instructions: { measures: INSTRUCTIONS_MEASURE, history: [] },
     };
 }
 
@@ -228,10 +357,17 @@ if (kind === 'memory' && cmd === 'check' && args.length >= 2) out = memoryCheck(
 else if (kind === 'memory' && cmd === 'record' && args.length >= 4) out = memoryRecord(args[0], args[1], args[2], args[3], args.slice(4));
 else if (kind === 'time' && cmd === 'check' && args.length >= 3) out = timeCheck(args[0], args[1], args[2], args.slice(3));
 else if (kind === 'time' && cmd === 'record' && args.length >= 6) out = timeRecord(args[0], args[1], args[2], args[3], args[4], args[5], args.slice(6));
+else if (kind === 'instructions' && cmd === 'check' && args.length >= 6) {
+    out = instructionsCheck(args[0], args[1], toolchainOf(args[2], args[3], args[4], args[5]), args.slice(6));
+} else if (kind === 'instructions' && cmd === 'record' && args.length >= 7) {
+    out = instructionsRecord(args[0], toolchainOf(args[1], args[2], args[3], args[4]), args[5], args[6], args.slice(7));
+}
 else {
     out = ['usage: node tools/loop-cost.mjs memory check <record> <leg> context=<B> buffer=<B> | memory record <record> <leg> ' +
         '<kama> <why> context=<B> buffer=<B> | time check <record> <machine> <leg> render=<ms> decode=<ms> | time record ' +
-        '<record> <machine> <about> <kama> <emcc> <why> <leg>.<what>=<ms>,...', 2];
+        '<record> <machine> <about> <kama> <emcc> <why> <leg>.<what>=<ms>,... | instructions check <record> <required|optional> ' +
+        '<arch> <cc> <libc> <valgrind> runs=<n>,<n>,<n> | instructions record <record> <arch> <cc> <libc> <valgrind> <kama> ' +
+        '<why> runs=<n>,<n>,<n>', 2];
 }
 console.log(out[0]);
 process.exit(out[1]);

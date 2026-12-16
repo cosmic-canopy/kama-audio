@@ -2885,6 +2885,35 @@ gain, what cosmic-forge's page needs (its CF-24) without the page. It is a progr
     target), which is recorded beside them and never compared;
   - the tool is held to 33 crafted cases, the gate's comparison (`costTimesSaid`) to 7 crafted runs, and the readers of
     a run's numbers (`costTimes`, `costMemory`) to a run's own lines; the player refuses `cost` by name.
+- **Its render's CPU work is held as the instructions it executes,** which no load moves, where a time cannot be held
+  (AUD-45; decision 98, made precise; `examples/loop/cost.json`, `tools/loop-cost.mjs`):
+  - the harness's `loop count <seconds>` renders the loop offline once for that many whole seconds, from 1 to 600, as
+    each of `loop cost`'s renders does, untimed, and says the frames it rendered. No argument or more than one, and a
+    number outside 1 to 600, are refused by name;
+  - the gate runs it from the native release build under Valgrind's cachegrind, which runs the program on a simulated
+    processor and counts each instruction it executes, at 2 s and at 4 s, three times each. Each run's difference over
+    the 2 s between them is the render's instructions a second of audio, so what a run costs once, the program's start,
+    the WAV's decode and the context's make, falls out of it;
+  - a count is a toolchain's: the processor's architecture, the C compiler kama builds with (clang, by its version), the
+    C library (glibc, by its version) and Valgrind's version, since another compiler or C library makes another program.
+    It is held to the record's last entry on its own toolchain, the median of its 3 runs give or take three times their
+    spread, which is none where the count is exact: above it fails, saying by how much; below it passes and asks to
+    lower the record. On x86-64, Valgrind's simulated processor answers the same CPUID on any host with AVX2, so glibc
+    picks the same `memcpy` and `memset` on any runner, AMD's or Intel's;
+  - where `KAMA_AUDIO_INSTRUCTIONS=1`, as on CI's Linux job, a machine with no Valgrind fails, and so does a toolchain
+    the record lacks; elsewhere each is said and passes. Valgrind does not run on macOS on Apple silicon or on Windows,
+    whose gates skip the leg, saying so. The times stay measured beside it, since a cache miss or a stall costs time
+    without adding an instruction;
+  - `tools/update-loop-cost.sh instructions "<why>"` writes the count on this machine's toolchain. CI's is written from
+    its own gate's run, which prints the toolchain and the count: `node tools/loop-cost.mjs instructions record` with
+    them and the reason. CI's job makes each warn line a warning annotation, as it makes each FAIL line an error, so
+    that count is read without signing in (`.github/annotate.awk`, held to 2 crafted outputs);
+  - measured on 2026-12-16 in a Linux container on the Mac (aarch64, clang 18.1.3, glibc 2.39, Valgrind 3.22.0):
+    12,268,552 instructions a second of audio, the same to the instruction on each of 3 runs at each length. Counted at
+    1 s and 3 s it is 354 more, and at 3 s and 5 s 5 fewer;
+  - the tool's count is held to 30 crafted cases, the gate's leg (`instructionsCounted`) to 10 runs of a fake
+    `valgrind`, its reader (`countInstructions`) to cachegrind's own lines, and `loop count` to 7 cases natively; the
+    player refuses `count` by name.
 - **Its worklet's instance carries none of its runs** (the template, above): `main` is gated `!AUDIO_WORKLET_INSTANCE`
   beside a stub `main`, and `src/instance.kama` holds the twins of the runs the instance leaves out, so `main.kama`
   imports the same names in every build.
@@ -3877,6 +3906,41 @@ byte for byte):
 - shown equivalent and dropped: the render's length halved, since a second is the frames the render made. The run said
   480000 frames and 1.310 ms a second, within its record. Before the run counted its second that way, the same mutation
   printed 0.668 ms for 20 s.
+
+### The loop's instructions: the render counted, a toolchain's count held (AUD-45, 2026-12-16)
+
+`loop count` renders the loop once; the gate counts its instructions under Valgrind's cachegrind and holds the count to
+`examples/loop/cost.json` on its toolchain. Red first: the tool's 30 crafted cases with no `instructions` command, each
+answered by its usage; the leg's on its fake `valgrind` with no counter in `tools/legs.sh`; `loop count`'s two cases of
+shape, against a run that refused every shape alike (`count 2 3` said "not '2'"); and CI's annotations' case, where a
+warn line was no warning but was carried into the FAIL before it, so CI's first count, a warning, could not be read
+without signing in. Green: the 45 crafted cases and `loop count`'s 7, and in the container the leg's warning, then its
+"as its record says" once a scratch record held the count. **61 of 64 mutations caught, and the other 3 shown
+equivalent and dropped** (`.scratch/aud45/`, its
+runners, and its `linux/` in the container, each file restored byte for byte):
+- the tool: a count one over its record passing, or one under not told to lower it; the band twice the spread, at
+  either end; a toolchain matched without its architecture, compiler, C library or Valgrind, each its own mutation; the
+  first entry held for the last; every entry held whatever its toolchain; a toolchain the record lacks warning where
+  required, or failing nowhere; the first run, or the largest, held for the median; 4 runs, or 2, taken; a run of
+  nothing taken; a record that changes nothing, or has no reason, written; the C library left out of what a record
+  writes; what a record replaced not said; no record taken as none; an entry with no reason, or without 3 runs,
+  taken; a need that is neither taken; a toolchain named in part taken; an exact count said as a band; runs that differ
+  not said; the last toolchain not named; a small rise said as 0.00 %: each by a crafted case;
+- the leg: the commas left in a count, or the older line's spacing unread; the count over 4 s taken whole, or the
+  difference not halved; the frames a run says not checked; a run's failure, or its missing count, passed; the need
+  read from the wrong value; no Valgrind passing where required, or failing where not; no release build counted; a
+  count over its record, or a count that failed, leaving the gate green; a failing run's last lines not printed: each
+  by the fake's runs;
+- the run: one argument or more than one taken; 0 or 601 seconds taken; half the frames rendered; one frame more said;
+  `count` running `cost`; the player's build naming another run: each by `loop count`'s cases or the player's refusal;
+- CI's annotations (`.github/annotate.awk`): a warn line, or a note line, not ending the FAIL before it; a warn line no
+  warning, or an error; a warning not escaped, or cut short: each by its crafted output;
+- on a real Valgrind, in the container, against the unmutated render's count: its graph sorted every quantum, 17,701,177
+  a second (44.28 % over); one count more a quantum, 1,125 a second over (0.0092 %); the count made at 1 s and 3 s, 354
+  over: each failing the leg;
+- shown equivalent and dropped: the 4 s count kept from the 2 s run too, which the 4 s run overwrites before it is read;
+  the warning's line handed on to the rules after it, where the FAIL it ended is already cleared; and the count made at
+  3 s and 5 s, the same steady render, 5 a second under its record, which the leg said and passed.
 
 ### What the WAV decoder adds, measured (decisions 83 and 96, 2026-12-14)
 

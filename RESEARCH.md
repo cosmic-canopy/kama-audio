@@ -2745,3 +2745,82 @@ from System Audio Resources on the AudioContext"):
   build lacks, and the default shell (`misc/dist/html/full-size.html`) refuses to start on that list, after trying its
   service worker for the headers when the progressive web app option asks;
 - nothing falls back to the other build at run time.
+
+## 23. The upper tier's first part: what the peers give a game, read at source (2026-12-16; AUD-30, decision 62)
+
+What AUD-30's first part must decide first (ROADMAP_DETAIL.md § AUD-30's questions): what a sound's definition and its
+variations are, what a program holds for a playing voice, and what happens at a voice limit, with the peers' defaults.
+Read on 2026-12-16 at each one's own pages or source: FMOD 2.03's manual (build 2.03.16), Godot's `master` at
+`ca637b8`, miniaudio 0.11.26 at `877ea4a`, Unreal 5's and Unity 6's documentation. Wwise is not here: audiokinetic.com
+refused every fetch, and its public SDK headers stop at 2017.2 (`AK_DEFAULT_PRIORITY` 50 of 0 to 100 there).
+
+### 23.1 A sound and its variations
+
+- **FMOD's multi instrument** picks Shuffle, Randomize, or Sequential, and "Playlists are set to shuffle by default".
+  Shuffle never picks the same entry twice in a row once the list holds three or more and no play percentages, which
+  weight the pick (<https://www.fmod.com/docs/2.03/studio/instrument-reference.html>). A random modulator draws at each
+  start; on a level in dB it only lowers it, from the set value down by its amount, and elsewhere it is centred
+  (<https://www.fmod.com/docs/2.03/studio/modulator-reference.html>).
+- **Godot's `AudioStreamRandomizer`** is a stream any player plays. Its default mode is `PLAYBACK_RANDOM_NO_REPEATS`, a
+  weighted pick that leaves out only the last stream played, kept on the resource, so every player of it shares it.
+  Pitch is drawn log-uniformly in [1/r, r], "to avoid an upward bias", and volume uniformly in ±dB; both default to no
+  variation (`scene/resources/audio/audio_stream_randomizer.h`, lines 53–69; `.cpp`, lines 173–192 and 332–349).
+- **Unreal's Sound Cue Random node** weights its pick, and "Randomize Without Replacement" exhausts the list before a
+  repeat; MetaSound's Random Get has weights and "No Repeats", the number of picks to avoid repeating
+  (<https://dev.epicgames.com/documentation/en-us/unreal-engine/sound-cue-reference-for-unreal-engine>, and its
+  MetaSound function node reference).
+- **Unity's Audio Random Container** is Sequential, Shuffle ("avoids repetition until all audio clips have played") or
+  Random with "Avoid Repeating Last" N, with volume and pitch ranges
+  (<https://docs.unity.com/en-us/engine/6000.6/manual/audio/random-container/ui>). miniaudio has none.
+
+### 23.2 What a program holds for a playing voice
+
+- **FMOD Studio:** `createInstance`, `start`, then `release`, which "can be done at any point while the event is
+  playing" and frees the instance once it stops, so it plays to its end; a call after it stops returns
+  `ERR_INVALID_HANDLE`, and `isValid` says whether a handle still names one
+  (<https://www.fmod.com/docs/2.03/api/studio-guide.html>, `studio-api-eventinstance.html`). In the Core API a stolen
+  channel's handle returns `FMOD_ERR_INVALID_HANDLE` from then on
+  (<https://www.fmod.com/docs/2.03/api/managing-resources-in-the-core-api.html>).
+- **Godot's `AudioStreamPlaybackPolyphonic.play_stream`** returns an `int64`: the slot's index shifted 32 bits, with a
+  count of plays below it, so an id from an earlier play of the slot resolves to nothing, and "becomes invalid when the
+  stream ends" or is stopped (`scene/resources/audio/audio_stream_polyphonic.cpp`, lines 208–282).
+- **Fire and forget is the common call:** Unreal's `PlaySoundAtLocation` and Unity's `PlayOneShot` and
+  `PlayClipAtPoint` return nothing; miniaudio's `ma_engine_play_sound` gives no handle and keeps a pool its own comment
+  says "doesn't scale well" (`miniaudio.h`, lines 78527–78588). Unreal's `SpawnSoundAtLocation` returns a component
+  that cleans itself up when the sound ends.
+
+### 23.3 Limits, stealing and priority
+
+- **FMOD:** an event's Max Instances is 1 to 64 or ∞, stealing Oldest, Furthest, Quietest, Virtualize or None, its
+  defaults not stated; a group bus allows "infinite simultaneous instances" by default
+  (<https://www.fmod.com/docs/2.03/studio/event-macro-controls-reference.html>, `mixing.html`). A higher priority is
+  never stolen by a lower one, and among equals the quietest goes. The Core API mixes 64 real voices by default
+  (`System::setSoftwareChannels`, "Default: 64"), a channel's priority is 0, the most important, to 256, "Default: 128",
+  and within one priority the lowest audibility is stolen first (`core-api-system.html`, `core-api-channel.html`).
+- **Unreal's Sound Concurrency:** Max Count, Limit to Owner, Retrigger Time, a ducking volume scale, and a Resolution
+  Rule: PreventNew, StopOldest, StopFarthestThenPreventNew, StopFarthestThenOldest, StopLowestPriority, StopQuietest or
+  StopLowestPriorityThenPreventNew. 5.0's documented defaults are a Max Count of 16 and StopFarthestThenOldest
+  (<https://dev.epicgames.com/documentation/en-us/unreal-engine/python-api/class/SoundConcurrencySettings?application_version=5.0>).
+  A sound's priority is 0 to 100, the higher winning.
+- **Unity** keeps the loudest voices real each frame; a source's priority is 0, the highest, to 256, default 128, and
+  over the real voices the lowest priority, then the quieter, is made virtual, muted with its position kept. A
+  Unity-authored project file sets 32 real and 512 virtual voices
+  (<https://docs.unity.com/en-us/engine/6000.7/manual/audio/reference/class-audio-source/source-reference>).
+- **Godot:** a player's `max_polyphony` is 1, and a play past it stops its oldest
+  (`scene/audio/audio_stream_player_internal.cpp`, `ensure_playback_limit`); a polyphonic stream holds 32 and refuses a
+  play past it, stealing nothing. No global cap and no priority were found. miniaudio has none of these.
+
+### 23.4 Buses, and where a sound is heard from
+
+- **Every peer routes to a master bus by default:** FMOD's events, Godot's players ("Master"), Unreal's sounds (the
+  Master Submix), and miniaudio's sounds with no group; Unity's sources go straight to the listener unless a mixer group
+  is named. FMOD's VCAs scale without being in the path.
+- **Attenuation defaults:** FMOD's Core API inverse, minimum 1 and maximum 10,000 (`core-api-channelcontrol.html`,
+  `core-api-common.html`), as Web Audio's `PannerNode` defaults are; FMOD Studio's spatializer linear squared over 1 to
+  20; Godot's player inverse at a unit size of 10, no maximum; Unreal's linear, inner radius 400 and falloff 3,600
+  (5.0's documented defaults); miniaudio's inverse, 1 to `FLT_MAX`, rolloff 1 (`ma_spatializer_config_init`, lines
+  52250–52275).
+- **The panning law:** FMOD pans mono "using constant power panning (non linear fade)"; Godot's stereo is equal power,
+  L = √((1 − f·cos θ)/2), R = √((1 + f·cos θ)/2), "the most standard implementation" (`audio_stream_player_3d.cpp`,
+  lines 153–163), at a project strength of 0.5; Unreal offers linear or equal power; miniaudio's is linear, each
+  channel max((d·s + 1)/2, 0.2), its comment saying a sound ahead loses power.

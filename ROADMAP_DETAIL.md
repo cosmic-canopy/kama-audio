@@ -51,10 +51,10 @@ kyoten's fps example (KYR-65).
   - biquads, the compressor and the stereo panner;
   - meters, the channel rules, and choosing the device and following it.
 - **Questions for when it comes up:**
-  - the upper tier's API (a `Sound`'s record, a `Voice`'s handle);
+  - a `Sound`'s record, laid out with the first part (a voice's handle, stealing's default, the voice count and how a
+    sound picks its variation are decision 103);
   - each sound's default resampling rung;
-  - the algorithmic reverb's design: a feedback delay network, and which reference;
-  - voice stealing's defaults.
+  - the algorithmic reverb's design: a feedback delay network, and which reference.
 - **Done:**
   - `examples/sfx` runs natively and on the web, with 64 voices placed and a bed streamed;
   - every row's golden passes, and each rung's cost is measured on both legs.

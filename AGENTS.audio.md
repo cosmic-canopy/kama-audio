@@ -34,8 +34,9 @@ budget (90), CI's browser leg on fake outputs (91), the loop's web legs on them 
 a virtual output (93), the page route's two real-time checks left out on Firefox's mock (94), a worklet's instance
 carrying none of the program's files (95), the loop's player measured on both web routes (96), its volume (97), its
 memory held and its times compared (98), its costs recorded with their causes (99), the loader that picks a web route
-(100), a device's errors with their cause (101) and a second thread's start held to its own bound (102),** on the
-evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
+(100), a device's errors with their cause (101), a second thread's start held to its own bound (102) and the upper
+tier's voices, stealing, limit and variations (103),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where
+it could be.
 This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
@@ -44,10 +45,11 @@ This repository's documents, each to one purpose:
 - [SPEC.md](SPEC.md) is what is built.
 
 **Now: AUD-30's first part, the sounds an fps needs** (ROADMAP.md § NOW; decision 62): sounds and their variations,
-voices with limits and stealing, buses, and an emitter and a listener with equal-power panning and distance attenuation,
-which kyoten's audio module binds. Its questions come first, the upper tier's API and voice stealing's defaults among
-them (ROADMAP_DETAIL.md § AUD-30), proposed with what the peers do, for the owner to decide. AUD-43 to AUD-45 shipped on
-2026-12-16. The move to kyoten's pin, 0.9.1165, waits for kama's fix of KAMA_GAPS.md KAUD-22, as the owner chose on
+voices with limits and stealing, priority, buses, and an emitter and a listener with equal-power panning and distance
+attenuation, which kyoten's audio module binds. Its questions were answered on 2026-12-16 (decision 103): a voice is a
+value id safe when stale, a limit steals the lowest priority then the quietest, a context holds 64 voices, and a sound
+never plays the same variation twice running. Its layout comes next, then its build, test-first. AUD-43 to AUD-45
+shipped on 2026-12-16. The move to kyoten's pin, 0.9.1165, waits for kama's fix of KAMA_GAPS.md KAUD-22, as the owner chose on
 2026-12-16, its KR-531 port made (`7550801`).
 
 **AUD-29, a sample-exact loop, the first slice, shipped on 2026-12-15,** built test-first, depth-first, on the web and
@@ -1311,9 +1313,20 @@ natively. What it built is SPEC.md; how, session by session, follows.
          from its warning without signing in. That count is the record's first entry, and the job now sets
          `KAMA_AUDIO_INSTRUCTIONS=1`. The Done's mutation, work added to each quantum, was shown failing the leg on the
          container's toolchain; the comparison is the same code on every toolchain. AUD-30 moves into NOW.
-       - **Next:** AUD-30's first part (decision 62), its questions first: the upper tier's API, a `Sound`'s record and a
-         `Voice`'s handle, and voice stealing's defaults, each proposed with what FMOD, Wwise, Unity, Godot, Unreal and
-         miniaudio's engine do, for the owner to decide before any of its code.
+       - **CI on `1c062a2`:** Linux, now requiring its count, and Windows green; macOS was cancelled after 15 minutes
+         with no step run, no runner having taken it, which is no failure of the code. This Mac's gate on the same code
+         was green.
+       - **AUD-30's first part, its questions answered** (decision 103): what FMOD, Unreal, Unity, Godot and miniaudio
+         give a game, read at their pages and source, is RESEARCH.md § 23. Wwise's pages could not be read, every fetch
+         refused, so nothing is said of it. The owner took the four proposals: `play` hands back a `Voice`, a slot and a
+         generation, which a program may drop without stopping the sound and which errs once its voice ended or was
+         stolen; a limit steals the lowest priority, 0 to 256 and 128 by default, then the quietest as heard; a context
+         holds 64 voices by default, a sound unlimited unless it says; and a sound picks its variation by weighted
+         random, never the last twice. Priority joins the first part.
+       - **Next:** AUD-30's first part's layout, then its build, test-first: the `audio::sound` module on the lower
+         tier's public API, run in `update()` on the program's thread (decisions 2, 3, 10 and 62), its rows settled
+         (whether random pitch brings `playbackRate` and `detune` into the part, and which of distance's models), its
+         row claimed and pushed first.
        - **The empty `kama.lock` at the package's root,** dated 2026-12-15 and untracked, is not this session's, and is
          left as found.
 
@@ -4816,6 +4829,43 @@ Those questions stay in kyoten's `audio.md`.
      - **Why:** a late start and a stall are two causes, and each fails in its own words; neither bound is loosened
        for the other. The triple buffer's and the real-time context's second-thread cases hold their whole run to
        20 s, which a late start eats into; neither has gone red, and each moves to the same bound if one does.
+103. **Decided on 2026-12-16: the upper tier's voice is a value id safe when stale, a limit steals the lowest priority
+     then the quietest, a context holds 64 voices, and a sound's variations never repeat the last** (AUD-30's first
+     part; decisions 2, 3, 4, 6, 10 and 62; RESEARCH.md § 23).
+     - **What was asked:** AUD-30's questions that its first part cannot be laid out without (ROADMAP_DETAIL.md §
+       AUD-30): what a program holds for a playing voice, which voice goes at a limit, how many voices by default, and
+       how a sound picks among its variations. Each was put with how it works and what FMOD, Unreal, Unity, Godot and
+       miniaudio do, read at their pages and source (§ 23). Wwise's could not be read: audiokinetic.com refused every
+       fetch.
+     - **The owner took each recommendation:**
+       - **"A value id, safe when stale":** `play` returns a `Voice`, a slot index and a generation, as Godot's
+         `play_stream` id is. A program copies it or ignores it, and dropping it never stops the sound, so a one-shot
+         asks nothing more of the program, as Unreal's `PlaySoundAtLocation` and Unity's `PlayOneShot` return nothing
+         and FMOD's instance may be released as soon as it starts. A call on a voice that ended or was stolen returns
+         an error and never reaches another voice, as FMOD's `ERR_INVALID_HANDLE` does. It is plain data, so kyoten
+         keeps it in a component. A voice's own nodes stay the lower tier's counted resources (decision 4), held by the
+         context's voices, not by the program. Turned down: a `Voice` that is itself a counted resource, which adds a
+         count a voice, is not plain data, and still needs a generation once its voice is stolen; and no handle, fire
+         and forget only, where a looping or moving sound could not be stopped or moved.
+       - **"Lowest priority, then quietest":** each sound has a priority, 0 the most important to 256, 128 by default,
+         as FMOD's Core API and Unity have. At a limit the voice of the lowest priority goes, and among equals the
+         quietest as heard, its gain times its bus's times its distance attenuation, which `update()` computes
+         (decision 10). A sound may choose oldest, farthest, quietest or refusing the new voice instead. So the
+         Priority row joins this part. Turned down as the default: farthest then oldest (Unreal 5.0's), which ignores
+         loudness; oldest (Godot's player), which can cut a loud near sound for a faint one; and refusing the new
+         voice (Godot's polyphonic stream, FMOD's None), which leaves every refusal to the game.
+       - **"64 voices, no per-sound limit":** the context's declared voice capacity is 64 by default (decision 6), FMOD
+         Core's real voices and AUD-30's Done, and a sound limits itself only when the program says so, as FMOD's buses
+         allow any number by default. Turned down: 16 a sound (Unreal 5.0's), which cuts a sound the program never
+         meant to limit; and 32 voices (Unity's), half the Done's.
+       - **"Random, never the last twice":** a weighted random pick that leaves out the variation played last, Godot's
+         default and FMOD's shuffle. Shuffle, every variation before any repeats (Unreal's and Unity's), and sequential
+         are the other modes. A sound's random pitch, in cents, and volume, in dB, default to none. Turned down as the
+         default: shuffle, which waits for every variation before any repeats, so a sound of two alternates them
+         strictly; and plain random, which can play one footstep twice running.
+     - **Why:** where the peers agree each takes their shipped default, and where they differ the choice that leaves
+       the game least to handle; none limits what a later rung adds, since virtual voices, cooldown, sends and the rest
+       of AUD-30's second part join as options on the same sound and voice.
 
 ## Where the truth is
 

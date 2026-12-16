@@ -35,8 +35,8 @@ a virtual output (93), the page route's two real-time checks left out on Firefox
 carrying none of the program's files (95), the loop's player measured on both web routes (96), its volume (97), its
 memory held and its times compared (98), its costs recorded with their causes (99), the loader that picks a web route
 (100), a device's errors with their cause (101), a second thread's start held to its own bound (102), the upper tier's
-voices, stealing, limit and variations (103) and its mixer, emitters, fade and levels (104),** on the evidence in
-[RESEARCH.md](RESEARCH.md), measured where it could be.
+voices, stealing, limit and variations (103), its mixer, emitters, fade and levels (104) and a node's parameters past
+two (105),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
 This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
@@ -50,8 +50,8 @@ attenuation, which kyoten's audio module binds. Its questions were answered and 
 (decisions 103 and 104; ROADMAP_DETAIL.md § AUD-30): a `Mixer` owns its context and runs it in one `update()`; a voice
 is a value id safe when stale, an emitter, a bus and a sound counted resources; a limit steals the lowest priority then
 the quietest, a context holds 64 voices, a voice cut short fades over 10 ms, a sound never plays the same variation
-twice running, and levels are linear gains. Its build is next, test-first, the lower tier's `PannerNode` and
-`AudioListener` first. AUD-43 to AUD-45 shipped on 2026-12-16. The move to kyoten's pin, 0.9.1165, waits for kama's fix of KAMA_GAPS.md KAUD-22, as the owner chose on
+twice running, and levels are linear gains; a node's parameters past two come from a declared pool (decision 105).
+Its build is next, test-first, the pool and the lower tier's `PannerNode` and `AudioListener` first. AUD-43 to AUD-45 shipped on 2026-12-16. The move to kyoten's pin, 0.9.1165, waits for kama's fix of KAMA_GAPS.md KAUD-22, as the owner chose on
 2026-12-16, its KR-531 port made (`7550801`).
 
 **AUD-29, a sample-exact loop, the first slice, shipped on 2026-12-15,** built test-first, depth-first, on the web and
@@ -1333,9 +1333,13 @@ natively. What it built is SPEC.md; how, session by session, follows.
          gains, dB beside them. By the emitter's reasons a bus and a sound are counted resources too. Its rows are
          settled: the listener, the emitter, equal-power panning, the three distance models, playback rate and detune
          at the linear rung, sounds and their variations, voices, limits and stealing, priority and buses.
-       - **Next:** AUD-30's first part's build, test-first, in the layout's order: the lower tier's `PannerNode`,
-         `AudioListener` and a start at 0 never late, each held by goldens against the spec's formulas in float64; then
-         `audio::sound`; then `examples/sfx`'s first form.
+       - **Where a panner's parameters live** (decision 105): every slot holds two; measured in a worktree, widening
+         every slot to six made a node row 1,733 bytes from 1,541 (8 % more at the defaults). The owner asked whether a
+         pool can be calculated up front and is the production answer; told yes, once it hands out chunks of two a node
+         chains so it never fragments, the owner took the pool.
+       - **Next:** AUD-30's first part's build, test-first, in the layout's order: the parameter pool, then the lower
+         tier's `PannerNode`, `AudioListener` and a start at 0 never late, each held by goldens against the spec's
+         formulas in float64; then `audio::sound`; then `examples/sfx`'s first form.
        - **The empty `kama.lock` at the package's root,** dated 2026-12-15 and untracked, is not this session's, and is
          left as found.
 
@@ -4923,6 +4927,37 @@ Those questions stay in kyoten's `audio.md`.
        it drives, as the peers' upper tiers own their lower; what a program makes and owns is a counted resource
        (decision 4), a voice excepted because it ends without the program; a cut is a defect, not a choice; and one
        unit runs through both tiers.
+105. **Decided on 2026-12-16: a node's parameters past its own two come from a pool the context declares, two at a
+     time in chunks a node chains** (AUD-30's first part, building `PannerNode`; decisions 6, 34, 40 and 41).
+     - **The problem.** Every node slot has room for exactly two parameters (`PARAMETERS`, a gain's one and a buffer
+       source's two), drawn with the context. A `PannerNode` has six, its position and orientation, and the listener
+       nine; later a biquad has four, a compressor five, and a program's own worklet node any number (decision 11).
+       Measured at `586cd5a` with the stride raised: each parameter's room is 48 bytes a slot, a list head and a state
+       on each side, so a node row is 1,733 bytes at six, up from 1,541, and 1,877 at nine, before the snapshot carries
+       the values. At the default 1,024 rows that is 197 KB (8 %) or 344 KB (14 %) more in every context, gains and
+       sources included.
+     - **The peers:** Chromium and WebKit allocate each node's parameters on the heap at its make. Game middleware
+       declares its memory up front: FMOD's `Memory_Initialize` takes "a user supplied memory buffer with a fixed size",
+       and Wwise 2017.2's init settings carry `uDefaultPoolSize`, "Size of the default memory pool, in bytes".
+     - **The owner** asked, of the pool: "can that be calculated up front at build time? Is that the production answer?"
+       Told yes, with one correction (below), the owner took "Declared pool, chunks of two". Turned down: every slot
+       widened to six, where every node row pays for a panner's parameters and a worklet node still needs a pool; and a
+       table of panners, where each later kind with more than two adds a table and a capacity of its own.
+     - **The rule:**
+       - a node's first two parameters stay in its own row, as now, so no gain or source changes;
+       - the rest come from `parameterCapacity`, a declared capacity of both contexts' options, 512 by default (a
+         panner's four for each of 128 panners), drawn once at the make and never grown (decision 6);
+       - the pool hands them out in chunks of two, a node's chunks chained from its row, so any free chunk serves any
+         node and the pool never fragments: N nodes of a kind need N × ⌈(count − 2) / 2⌉ chunks, always enough. That is
+         the correction: nodes taking runs of different lengths from one pool would fragment it, and a program's
+         computed number could be refused;
+       - the program side picks a node's chunks at its make, as it picks its slot, and sends them with the make; they
+         go back with its row, when the way back reports it freed (decisions 9 and 34);
+       - a make the pool has no room for is `TooManyParameters`, changing nothing;
+       - the listener's nine are the context's own, past the pool, as the destination's slot is past the table's rows;
+       - the `Mixer` checks its context's capacities against what its voices need at its make (decision 104).
+     - **Why:** a footprint calculated up front holds for every node kind to come, a program's own among them, and a
+       program pays for the parameters it uses, not for the widest node's in every row.
 
 ## Where the truth is
 

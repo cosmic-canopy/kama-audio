@@ -49,6 +49,7 @@ kyoten's fps example (KYR-65).
     - Sounds and their variations, Voices, Voice limits and stealing, Priority, and Buses.
   - **the lower tier first, in Web Audio's names** (decision 3), each held by goldens checked against the spec's
     formulas in float64:
+    - the pool of parameters past a node's own two, `parameterCapacity`, in chunks of two a node chains (decision 105);
     - `PannerNode`: the `"equalpower"` model and the three distance models at Web Audio's defaults (inverse,
       `refDistance` 1, `maxDistance` 10,000, `rolloffFactor` 1), its position and orientation as `AudioParam`s, mono and
       stereo inputs as the spec's equal-power algorithm takes them. Its cone attributes come with Cones' row;

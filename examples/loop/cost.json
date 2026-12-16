@@ -259,6 +259,20 @@
           16238874
         ],
         "why": "The first count (AUD-45), on CI's Linux job, ubuntu-26.04 on x86-64, read from its gate's warning on 0eb86a7: the loop's offline render at its options, the two fixes of decision 99 built, its 3 runs the same to the instruction. Valgrind's simulated processor answers the same CPUID on any runner with AVX2, so every runner of the image counts the same."
+      },
+      {
+        "date": "2026-12-16",
+        "kama": "0.9.1136+g856223c0",
+        "arch": "x86_64",
+        "cc": "clang 21.1.8",
+        "libc": "glibc 2.43",
+        "valgrind": "valgrind-3.26.0",
+        "runs": [
+          17243874,
+          17243874,
+          17243874
+        ],
+        "why": "Raised by AUD-30's first part's first build, the parameter pool (decision 105), read from CI's Linux job on 8106574, its 3 runs the same to the instruction: 1,005,000 more a second of audio, 6.19 %, so 2,680 more in each of the 375 quanta a second renders. The pool makes the listener's nine parameters the context's own, so every quantum ends each of them as it ends a node's (decision 42), its value at the quantum's first and last frames read and its timeline's begun events dropped, whether or not a panner hears it; and each node's parameters past its own two are reached through its chain of chunks. The loop holds no panner, so the nine ends are the most of it."
       }
     ]
   }

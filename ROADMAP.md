@@ -20,21 +20,20 @@
 the web and natively, and every example is a test. The parts that areas 2 to 4 decided are built by the first slice
 that needs each ([§ The parts](#the-parts)).
 
-## NOW: the loop's costs
+## NOW: a game's sounds, an fps's first
 
 The first slice, `examples/loop`, has shipped: its record is [SPEC.md](SPEC.md) and the log. The two costs its profile
-found (decision 99) are fixed, the walks over every declared slot and the output copied a sample at a time
-(2026-12-16); next is its render's work held as a record.
+found (decision 99) are fixed, and its render's work is held as the instructions it executes (2026-12-16). Next is the
+second slice, in two parts, the sounds an fps needs first (decision 62), which kyoten's audio module binds.
 
 | id | item | why |
 |---|---|---|
-| AUD-45 | *Claimed: the Mac, 2026-12-16* **The render's CPU work held as a record**: the loop's offline render counted in instructions executed, which no load moves, and held as its size and memory are, a rise failing until written down; on CI's Linux job under Valgrind's cachegrind, from the render the two fixes made (decision 99) | [detail](ROADMAP_DETAIL.md#instructions) |
+| AUD-30 | **A game's sounds**: the upper tier's sounds, variations, voices, stealing, buses, sends and ducking; emitters and a listener with panning and HRTF; Vorbis and Opus; the voices' resampling; a streamed bed; the reverbs. In two parts, an fps's sounds first (decision 62) | [detail](ROADMAP_DETAIL.md#sfx) |
 
 ## NEXT: a slice per example
 
 | id | item | why |
 |---|---|---|
-| AUD-30 | **A game's sounds**: the upper tier's sounds, variations, voices, stealing, buses, sends and ducking; emitters and a listener with panning and HRTF; Vorbis and Opus; the voices' resampling; a streamed bed; the reverbs. In two parts, an fps's sounds first (decision 62) | [detail](ROADMAP_DETAIL.md#sfx) |
 | AUD-31 | **Adaptive music**: a tempo and bar clock, quantized starts, transitions, playlists, layers and stingers, exact seeks, gapless hand-offs, and snapshots | [detail](ROADMAP_DETAIL.md#music) |
 | AUD-32 | **Voice chat**: the microphone with the platform's echo cancellation, a tap to the program, Opus encoded, a source the program feeds, voice activity, and the output as a media stream on the web | [detail](ROADMAP_DETAIL.md#voice) |
 | AUD-33 | **Spatial sound on a standalone headset**: Ambisonics turned by the head's pose, natively on Android and on WebXR | [detail](ROADMAP_DETAIL.md#headset) |

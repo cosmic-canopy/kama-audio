@@ -43,8 +43,12 @@ This repository's documents, each to one purpose:
   reasoning;
 - [SPEC.md](SPEC.md) is what is built.
 
-**Now: AUD-45, the loop's render held as a record** (ROADMAP.md § NOW), AUD-43 and AUD-44 shipped on 2026-12-16. The move to kyoten's pin, 0.9.1165, waits
-for kama's fix of KAMA_GAPS.md KAUD-22, as the owner chose on 2026-12-16, its KR-531 port made (`7550801`).
+**Now: AUD-30's first part, the sounds an fps needs** (ROADMAP.md § NOW; decision 62): sounds and their variations,
+voices with limits and stealing, buses, and an emitter and a listener with equal-power panning and distance attenuation,
+which kyoten's audio module binds. Its questions come first, the upper tier's API and voice stealing's defaults among
+them (ROADMAP_DETAIL.md § AUD-30), proposed with what the peers do, for the owner to decide. AUD-43 to AUD-45 shipped on
+2026-12-16. The move to kyoten's pin, 0.9.1165, waits for kama's fix of KAMA_GAPS.md KAUD-22, as the owner chose on
+2026-12-16, its KR-531 port made (`7550801`).
 
 **AUD-29, a sample-exact loop, the first slice, shipped on 2026-12-15,** built test-first, depth-first, on the web and
 natively. What it built is SPEC.md; how, session by session, follows.
@@ -1302,8 +1306,14 @@ natively. What it built is SPEC.md; how, session by session, follows.
          77 to 81 B of raw wasm on every route measured against the build before it, the same with `--no-line`, so the
          web code's records moved after brotli: the page build 21 B more, without WAV 93 B less, the isolated 90 B
          more, and the WAV row reads 1.5 KB.
-       - **Next:** AUD-45's second part: CI's count recorded from that warning, then `KAMA_AUDIO_INSTRUCTIONS=1` on its
-         Linux job and the row retired.
+       - **AUD-45's second part, and the row retired:** CI's Linux job on `0eb86a7` counted 16,238,874 instructions a
+         second of audio on its toolchain (x86_64, clang 21.1.8, glibc 2.43, Valgrind 3.26.0), its 3 runs equal, read
+         from its warning without signing in. That count is the record's first entry, and the job now sets
+         `KAMA_AUDIO_INSTRUCTIONS=1`. The Done's mutation, work added to each quantum, was shown failing the leg on the
+         container's toolchain; the comparison is the same code on every toolchain. AUD-30 moves into NOW.
+       - **Next:** AUD-30's first part (decision 62), its questions first: the upper tier's API, a `Sound`'s record and a
+         `Voice`'s handle, and voice stealing's defaults, each proposed with what FMOD, Wwise, Unity, Godot, Unreal and
+         miniaudio's engine do, for the owner to decide before any of its code.
        - **The empty `kama.lock` at the package's root,** dated 2026-12-15 and untracked, is not this session's, and is
          left as found.
 

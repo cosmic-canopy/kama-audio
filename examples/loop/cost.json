@@ -228,5 +228,24 @@
         }
       ]
     }
+  },
+  "instructions": {
+    "measures": "the instructions the loop's offline render executes a second of audio, counted by Valgrind's cachegrind (`loop count` at 2 s and at 4 s, the difference over the 2 s between them), three runs an entry, each entry a toolchain's: the processor's architecture, the C compiler, the C library and Valgrind (AUD-45)",
+    "history": [
+      {
+        "date": "2026-12-16",
+        "kama": "0.9.1136+g856223c0",
+        "arch": "x86_64",
+        "cc": "clang 21.1.8",
+        "libc": "glibc 2.43",
+        "valgrind": "valgrind-3.26.0",
+        "runs": [
+          16238874,
+          16238874,
+          16238874
+        ],
+        "why": "The first count (AUD-45), on CI's Linux job, ubuntu-26.04 on x86-64, read from its gate's warning on 0eb86a7: the loop's offline render at its options, the two fixes of decision 99 built, its 3 runs the same to the instruction. Valgrind's simulated processor answers the same CPUID on any runner with AVX2, so every runner of the image counts the same."
+      }
+    ]
   }
 }

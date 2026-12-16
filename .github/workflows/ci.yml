@@ -12,7 +12,7 @@ name: ci
 # Edge and Chrome as installed run as a player's, so they are left out by name (KAMA_BROWSERS_INSTALLED=0). Linux's
 # runner has Valgrind, so its gate counts examples/loop's render in instructions and holds the count to its record on the
 # runner's toolchain (AUD-45); KAMA_AUDIO_INSTRUCTIONS=1 makes a missing Valgrind or a toolchain the record lacks fail
-# there, and is set once the record holds this runner's first count, which its gate prints. Each FAIL
+# there. A new toolchain's count is recorded from the job's own warning or failure, which its gate prints. Each FAIL
 # line is an annotation, readable without signing in, carrying the output printed after it, and each warn line a warning
 # (.github/annotate.awk, kyoten's, with warnings since AUD-45).
 
@@ -42,7 +42,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-26.04, name: linux-x64, shell: bash, legs: '0', instructions: '0' }
+          - { os: ubuntu-26.04, name: linux-x64, shell: bash, legs: '0', instructions: '1' }
           - { os: windows-2025, name: windows-x64, shell: 'msys2 {0}', legs: '0', instructions: '0' }
           - { os: macos-26, name: macos-arm64, shell: bash, legs: '1', instructions: '0' }
     runs-on: ${{ matrix.os }}

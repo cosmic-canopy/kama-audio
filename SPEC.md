@@ -2908,9 +2908,11 @@ gain, what cosmic-forge's page needs (its CF-24) without the page. It is a progr
     its own gate's run, which prints the toolchain and the count: `node tools/loop-cost.mjs instructions record` with
     them and the reason. CI's job makes each warn line a warning annotation, as it makes each FAIL line an error, so
     that count is read without signing in (`.github/annotate.awk`, held to 2 crafted outputs);
-  - measured on 2026-12-16 in a Linux container on the Mac (aarch64, clang 18.1.3, glibc 2.39, Valgrind 3.22.0):
-    12,268,552 instructions a second of audio, the same to the instruction on each of 3 runs at each length. Counted at
-    1 s and 3 s it is 354 more, and at 3 s and 5 s 5 fewer;
+  - recorded on 2026-12-16 from CI's Linux job (x86_64, clang 21.1.8, glibc 2.43, Valgrind 3.26.0): 16,238,874
+    instructions a second of audio, its 3 runs the same to the instruction. Measured the same day in a Linux container
+    on the Mac (aarch64, clang 18.1.3, glibc 2.39, Valgrind 3.22.0), a toolchain no gate runs and so not recorded:
+    12,268,552, the same on each of 3 runs at each length. Counted there at 1 s and 3 s it is 354 more, and at 3 s and
+    5 s 5 fewer;
   - the tool's count is held to 30 crafted cases, the gate's leg (`instructionsCounted`) to 10 runs of a fake
     `valgrind`, its reader (`countInstructions`) to cachegrind's own lines, and `loop count` to 7 cases natively; the
     player refuses `count` by name.

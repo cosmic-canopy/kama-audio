@@ -205,27 +205,6 @@ The owner, 2026-12-07, "Roadmap row: measure (Recommended)", once the armed brow
 - **Then decide:** whether the device detects it and remakes its context, or reports it as an error the program sees.
   Either way it binds kyoten's audio module, which a game in Firefox reaches through this device.
 
-<a id="instructions"></a>
-## AUD-45: the render's CPU work held as a record
-
-**What drives it:** a time cannot be held. The loop's render read 20 % slower on the Mac while another suite ran, with
-nothing wrong, so its times only inform (decision 98, amended). The number of instructions a render executes does not
-move with load: it is the same to about 0.1 % on any run, so it can be held as the web code and the memory are, and a
-change that makes the render do more work fails until it is written down.
-- **How:** the loop's offline render run under Valgrind's cachegrind, which executes the program on a simulated CPU
-  and counts each instruction, about 50 times slower than native: a second of audio takes seconds. The count of the
-  render's update alone, not the program's start, is held to `examples/loop/cost.json` with its reason, as memory is.
-- **Where:** CI's Linux job, and a Linux machine's gate. Valgrind does not run on Apple-silicon macOS or on Windows, and
-  a hosted runner rarely exposes the CPU's own counters to `perf`, so cachegrind is the portable counter.
-- **What it does not see:** cache misses and memory stalls cost time without adding instructions, so the times stay
-  measured and compared beside it.
-- **Peers:** the Rust compiler's performance suite holds instructions as its primary measure for the same reason, and
-  `iai-callgrind` gives Rust benchmarks the same count in CI. Chromium and Firefox hold times only on dedicated quiet
-  machines, with a statistical test over many runs.
-- **When:** now, the two fixes of decision 99 built, so the first record is the faster render's.
-- **Done:** the loop's render count recorded, held on CI's Linux job, and a mutation that adds work to each quantum
-  failing it.
-
 <a id="publish"></a>
 ## AUD-39: the first publish
 

@@ -43,7 +43,7 @@ This repository's documents, each to one purpose:
   reasoning;
 - [SPEC.md](SPEC.md) is what is built.
 
-**Now: the loop's costs, AUD-44, then AUD-45** (ROADMAP.md § NOW), AUD-43 shipped on 2026-12-16. The move to kyoten's pin, 0.9.1165, waits
+**Now: AUD-45, the loop's render held as a record** (ROADMAP.md § NOW), AUD-43 and AUD-44 shipped on 2026-12-16. The move to kyoten's pin, 0.9.1165, waits
 for kama's fix of KAMA_GAPS.md KAUD-22, as the owner chose on 2026-12-16, its KR-531 port made (`7550801`).
 
 **AUD-29, a sample-exact loop, the first slice, shipped on 2026-12-15,** built test-first, depth-first, on the web and
@@ -1272,7 +1272,20 @@ natively. What it built is SPEC.md; how, session by session, follows.
          row's, the event's and the buffer's cases now measure through the same helper, `drawnFor(options:)`.
          FEATURES' capacities row quotes the 65.5 % in place of decision 99's estimate of 83 %, which was what
          shrinking the node slots alone saved. 522 cases natively in debug and 502 on wasm, none failed.
-       - **Next:** AUD-44, the offline output written a block at a time (claimed first), then AUD-45.
+       - **AUD-44, the offline output copied a channel at a time** (claimed in `2db960f`, decision 99 made precise). The
+         render reads the destination's block once a quantum, as a device does, and copies each channel's run with
+         `copyElements`, one `memcpy`. Red first: the copies' count, 900 for three quanta of three channels against the
+         9 due. 19 mutations, 14 caught, and 5 shown equivalent, each unreachable from the render (SPEC.md § Proved by
+         mutation). Measured against the build before it, five runs each alternating under the same load: natively at
+         release the loop's render fell from 1.034 to 0.627 ms of one core a second of audio, 39 %. Its times on this
+         Mac are recorded as 0.592 natively, 0.730 on wasm (was 1.433) and 3.109 at `-Oz` (was 4.212). Its memory is 8
+         bytes more, the copies' count. The web code moved though the player runs none of the changed code: the page
+         route without WAV 104 B more after brotli, with WAV 159 B less, the isolated build 39 B less. The emitted C
+         says why: every overflow check carries its kama file and line as constants, so lines moving in the package's
+         sources change the code. Built from the same two sources, the page route without WAV was 107 B more raw with
+         the gate's flags and 107 B less with `--no-line`. All three records were written with that reason.
+       - **Next:** AUD-45, the render's instructions held as a record, measured on Linux under Valgrind's cachegrind,
+         this Mac's podman for its development and CI's Linux job for its record.
        - **The empty `kama.lock` at the package's root,** dated 2026-12-15 and untracked, is not this session's, and is
          left as found.
 
@@ -4645,6 +4658,14 @@ Those questions stay in kyoten's `audio.md`.
         each only in a quantum that changes the graph (a release, a released source's end, a make, a connection),
         never in a quantum that does not. Moving them changes the order freed nodes are reported in and the order
         independent branches render, so it is its own change, measured first.
+    - **Made precise on building AUD-44 (2026-12-16):** the offline render reads the destination's block once a
+      quantum through `outputBlock()`, as a device does, which clears a silent or muted destination's block first, and
+      copies each channel's run with kama's `copyElements`, one `memcpy` in debug as in release, with its range checked
+      once a channel. The state copies it (`copyBlockInto`), so the raw pointer stays in an `unsafe fn` and `update()`
+      stays the program's safe call. The sample-at-a-time read, `blockAt`, is gone, its only reader this copy. Peers,
+      read at their source: Chromium's offline destination copies each channel's quantum as one span copy
+      (`OfflineAudioDestinationHandler::DoOfflineRendering`), and Firefox's as one `PodCopy`, or a scaled copy when the
+      block carries a volume (`OfflineDestinationNodeEngine::ProcessBlock`).
 100. **Decided on 2026-12-14: the loader that picks a web route is built in AUD-29, before its *Done*** (AUD-29; AUD-7;
      decision 12; kyoten's web-and-native.md § Decided, item 5).
      - **What was found:** AUD-29 lists "both web routes and the loader", and decision 12 has the loader pick a route at

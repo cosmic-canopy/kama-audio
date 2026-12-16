@@ -5,6 +5,9 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- An offline render copies each quantum's block into its output a channel at a time, one `memcpy` a channel, where a
+  sample at a time went through two checked calls: the loop's offline render on the Mac fell from 1.034 to 0.627 ms
+  of one core a second of audio natively (AUD-44, decision 99, 2026-12-16).
 - A render quantum walks the nodes a context holds, never every slot it declared (AUD-43, decision 99): settling
   automation, staging the snapshot and, on the page route, finding the rows that changed, so a render costs what its
   graph does. `SlotArray.idHeldAt(position:)` lists the values held, `ManualDevice.farWalked()` counts what the far

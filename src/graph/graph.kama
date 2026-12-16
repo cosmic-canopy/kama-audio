@@ -356,12 +356,14 @@ type resource ContextState {
         }
     }
 
-    // The sample the last quantum rendered for `channel` at `frame` of it: what an offline render copies into its
-    // output, running the audio side on the program's thread.
-    public const fn float32 blockAt(int32 channel, int64 frame) {
+    // Copies the destination's block of the last quantum into `into` from `frame`, its first `frames` frames of each
+    // channel, a channel at a time (AUD-44), silence where the destination is silent or muted, as a device reads it:
+    // what an offline render writes its output with, running the audio side on the program's thread. False by message,
+    // which renders nothing here, and when the run does not fit `into`.
+    public unsafe fn bool copyBlockInto(ref Samples into, int64 frame, int64 frames) {
         return match (this.link) {
-            case InPlace(side: s): s.blockAt(channel: channel, frame: frame);
-            case ByMessage(posted: p): 0;
+            case InPlace(side: s): into.writeRuns(from: s.outputBlock(), stride: QUANTUM, frame: frame, frames: frames);
+            case ByMessage(posted: p): false;
         };
     }
 

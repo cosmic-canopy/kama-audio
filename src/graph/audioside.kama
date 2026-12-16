@@ -118,9 +118,6 @@ type resource AudioSide {
 
     // ---- read on the thread that runs it: an offline render's, and the tests' seams ----
 
-    // The sample the last quantum rendered for `channel` at `frame` of it: the destination's.
-    public const fn float32 blockAt(int32 channel, int64 frame) { return this.engine.blockAt(channel: channel, frame: frame); }
-
     public const fn Optional<int64> orderAt(int64 position) { return this.engine.orderAt(position: position); }
 
     public const fn bool isMuted(int64 id) { return this.engine.isMuted(id: id); }

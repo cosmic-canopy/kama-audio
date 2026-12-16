@@ -58,6 +58,22 @@ type resource SampleData {
         this.data[cast<int64>(channel) * this.frameCount + frame] = value;
     }
 
+    // Copies `frames` frames of each of its channels from `from`, where each channel's frames begin `stride` samples
+    // after the one before, into its channels from `frame`: one `copyElements` a channel, a `memcpy`, where a sample at
+    // a time was two checked calls each (AUD-44). False when the run does not fit each channel or `stride`, and then
+    // nothing is written.
+    public unsafe fn bool writeRuns(UnsafeConstPtr<float32> from, int64 stride, int64 frame, int64 frames) {
+        if (frame < 0 || frames < 1 || frames > stride || frame + frames > this.frameCount) { return false; }
+        int64 channels = cast<int64>(this.channelCount);
+        int64 channel = 0;
+        while (channel < channels) {
+            UnsafePtr<float32> to = addr(of: this.data[channel * this.frameCount + frame]);
+            copyElements(ptr: to, from: addr(of: from[cast<isize>(channel * stride)]), count: cast<isize>(frames));
+            channel = channel + 1;
+        }
+        return true;
+    }
+
     // Every sample `from` has, copied in: a copy for a write (decision 45). The two have one shape.
     public fn void copyFrom(const ref SampleData from) {
         int64 i = 0;
@@ -121,6 +137,12 @@ type resource Samples {
     // write `ownWrite` has made safe. The caller keeps both in range.
     public fn void write(int32 channel, int64 frame, float32 value) {
         this.current.write(channel: channel, frame: frame, value: value);
+    }
+
+    // Copies a run of each channel from `from` into the block the handles see, in place: the render's own output
+    // (AUD-44), as `write` writes a sample.
+    public unsafe fn bool writeRuns(UnsafeConstPtr<float32> from, int64 stride, int64 frame, int64 frames) {
+        return this.current.writeRuns(from: from, stride: stride, frame: frame, frames: frames);
     }
 
     public fn void clear() { this.current.clear(); }

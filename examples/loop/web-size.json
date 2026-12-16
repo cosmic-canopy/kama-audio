@@ -63,6 +63,18 @@
           },
           "code": 124662,
           "why": "AUD-43: a quantum walks the nodes held, never the declared slots: the slot array's list of its held kept by each put and removal and walked by idHeldAt, the engine's two walks over it and the far side's for the rows that changed, each counted."
+        },
+        {
+          "date": "2026-12-16",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 77112,
+            "loop.js": 13784,
+            "loop-worklet.js": 33607
+          },
+          "code": 124503,
+          "why": "AUD-44 changes nothing the player runs: the offline render's copy, and a sample read only that copy used, removed. The player's code moves with where lines fall in the package's sources, since every overflow check carries its file and line as constants in the emitted C: built from the same two sources, the page route without WAV was 107 B more raw with the gate's flags and 107 B less with --no-line."
         }
       ]
     },
@@ -123,6 +135,17 @@
           },
           "code": 90565,
           "why": "AUD-43: a quantum walks the nodes held, never the declared slots: the slot array's list of its held kept by each put and removal and walked by idHeldAt, and the engine's two walks over it, each counted; the far side, the page route's alone, is not in this build."
+        },
+        {
+          "date": "2026-12-16",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 76869,
+            "loop.js": 13657
+          },
+          "code": 90526,
+          "why": "AUD-44 changes nothing the player runs: the offline render's copy, and a sample read only that copy used, removed. The player's code moves with where lines fall in the package's sources, since every overflow check carries its file and line as constants in the emitted C: built from the same two sources, the page route without WAV was 107 B more raw with the gate's flags and 107 B less with --no-line."
         }
       ]
     },
@@ -176,6 +199,18 @@
           },
           "code": 122981,
           "why": "AUD-43: a quantum walks the nodes held, never the declared slots: the slot array's list of its held kept by each put and removal and walked by idHeldAt, the engine's two walks over it and the far side's for the rows that changed, each counted."
+        },
+        {
+          "date": "2026-12-16",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 75709,
+            "loop.js": 13769,
+            "loop-worklet.js": 33607
+          },
+          "code": 123085,
+          "why": "AUD-44 changes nothing the player runs: the offline render's copy, and a sample read only that copy used, removed. The player's code moves with where lines fall in the package's sources, since every overflow check carries its file and line as constants in the emitted C: built from the same two sources, the page route without WAV was 107 B more raw with the gate's flags and 107 B less with --no-line."
         }
       ]
     }

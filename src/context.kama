@@ -104,6 +104,7 @@ type resource OfflineAudioContext implements BaseAudioContext {
     friend audiotests::lateIn[late];
     friend audiotests::downMixedIn[downMixed];
     friend audiotests::walkedIn[walked];
+    friend audiotests::copiesIn[copiesMade];
     friend audiotests::eventsHeldIn[eventsHeld];
     friend audiotests::audioEventsIn[audioEvents];
     friend audiotests::buffersHeldIn[buffersHeld];
@@ -241,7 +242,11 @@ type resource OfflineAudioContext implements BaseAudioContext {
     // (decision 38). Public with playback statistics.
     private const fn int64 downMixed() { return this.state.downMixed(); }
 
+    // The nodes its audio side's walks visited in the last quantum, in place, or none by message (AUD-43): the tests' seam.
     private const fn Optional<int64> walked() { return this.state.walked(); }
+
+    // The copies its render has made into its output so far (AUD-44): the tests' seam.
+    private const fn int64 copiesMade() { return this.render.copies(); }
 
     // The automation events the program side counts, and those the audio side holds (decision 42).
     private const fn isize eventsHeld() { return this.state.eventsHeld(); }

@@ -736,9 +736,9 @@ unsafe fn string channelBytes() {
     return each == 3072 ? "" : "at 5 nodes, a channel more took ${each} bytes where 3,072 were due";
 }
 
-// A context draws each row's cost times its capacity and 5,452 bytes besides on a 64-bit target, 4,768 on wasm32: the
+// A context draws each row's cost times its capacity and 5,460 bytes besides on a 64-bit target, 4,776 on wasm32: the
 // destination's slot in each part sized for it, the parts' and the state's own fields, and the output, 512 of them at
-// 128 frames of one channel. So at the defaults it draws 2,411,340 bytes (2,357,408 on wasm32), the table SPEC.md keeps,
+// 128 frames of one channel. So at the defaults it draws 2,411,348 bytes (2,357,416 on wasm32), the table SPEC.md keeps,
 // and nothing grows with two capacities at once but the channels with the node rows.
 unsafe fn string defaultsAddUp() {
     OfflineAudioContextOptions d = OfflineAudioContextOptions.make(length: 128, sampleRate: 48000);
@@ -759,13 +759,13 @@ unsafe fn string defaultsAddUp() {
     int64 smallRows = (node + ring + backlog + connection + event + buffer + suspend) * 4;
     int64 rest = small - smallRows;
     int64 pointer = cast<int64>(sizeof(UnsafePtr<uint8>));
-    int64 restDue = pointer == 8 ? 5452 : 4768;
+    int64 restDue = pointer == 8 ? 5460 : 4776;
     if (rest != restDue) { return "the small context drew ${rest} bytes besides its rows where ${restDue} were due"; }
     if (defaults != rows + rest) {
         int64 off = defaults - rows - rest;
         return "the defaults drew ${defaults} bytes, ${off} more than their rows and the rest";
     }
-    int64 due = pointer == 8 ? 2411340 : 2357408;
+    int64 due = pointer == 8 ? 2411348 : 2357416;
     return defaults == due ? "" : "the defaults drew ${defaults} bytes where ${due} were due";
 }
 
@@ -791,6 +791,6 @@ fn void nodesTests(ref Tally t) {
     t.verdict(name: "capacities: a suspend takes 8 bytes", why: suspendBytes());
     t.verdict(name: "capacities: a channel more takes 512 bytes in every node slot, the destination's among them",
               why: channelBytes());
-    t.verdict(name: "capacities: a context draws each row's cost times its capacity and 5,452 bytes besides (4,768 on wasm32), 2,411,340 at the defaults (2,357,408)",
+    t.verdict(name: "capacities: a context draws each row's cost times its capacity and 5,460 bytes besides (4,776 on wasm32), 2,411,348 at the defaults (2,357,416)",
               why: defaultsAddUp());
 }

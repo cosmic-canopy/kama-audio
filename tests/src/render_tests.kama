@@ -15,13 +15,16 @@ import { Tally, named, letGo, countedIn, rowsHeldIn, audioHeldIn, audio::Offline
          audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer, audio::RenderRequest,
          audio::RenderStatus, audio::GainNode, audio::AudioMemory };
 
-export { renderTests, markIn };
+export { renderTests, markIn, copiesIn };
 
 // The package's seam: a mark in the render's output, `value` at `channel` and `frame`, where silence could not show a
 // render's overrun or a read of the wrong channel or frame.
 fn bool markIn(ref OfflineAudioContext context, int32 channel, int64 frame, float32 value) {
     return context.mark(channel: channel, frame: frame, value: value);
 }
+
+// The package's seam: the copies the render has made into its output so far (AUD-44).
+fn int64 copiesIn(ref OfflineAudioContext context) { return context.copiesMade(); }
 
 // ---- helpers ----------------------------------------------------------------------------------------------------------
 
@@ -430,6 +433,30 @@ unsafe fn string lessThanAQuantumLeft(ref OfflineAudioContext context) {
     };
 }
 
+// An update copies each quantum's block into the output a channel at a time (AUD-44): three channels of 300 frames are
+// three quanta, the last of 44 frames, so nine copies, none before the start and none once the render is done.
+fn string copiesByChannel(ref OfflineAudioContext context) {
+    context.update();
+    int64 before = copiesIn(context: context);
+    if (before != 0) { return "an update before the start made ${before} copies"; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) {
+        case Ok(value: q): give q;
+        case Err(error: e): { string n = named(e: e); return "the start answered ${n}"; }
+    };
+    context.update();
+    int64 made = copiesIn(context: context);
+    if (made != 9) { return "three quanta of three channels made ${made} copies where 9 were due"; }
+    context.update();
+    int64 after = copiesIn(context: context);
+    if (after != 9) { return "an update once the render was done made ${after} copies in all where 9 were due"; }
+    Optional<AudioBuffer> got = readyBuffer(r: r);
+    return match (give got) {
+        case Some(value: b): allSilent(b: b);
+        case None: "the render was not ready";
+    };
+}
+
 // The bytes a context takes for its render, 4 a sample: each channel adds its length to the output, and each channel a
 // node carries adds a quantum to every slot's block (decision 38). Every node carries two channels by default, so two
 // channels of 1,000 frames take 4,000 bytes more than one; three make every node carry three, a quantum more for each of
@@ -512,5 +539,7 @@ unsafe fn void renderTests(ref Tally t) {
                framesPerUpdate: 256, body: lastQuantumStops);
     withRender(t: t, name: "offline-render: with less than a quantum left the render is still pending", channels: 1, length: 300,
                framesPerUpdate: 128, body: lessThanAQuantumLeft);
+    withRender(t: t, name: "offline-render: an update copies each quantum's block into the output a channel at a time (AUD-44)",
+               channels: 3, length: 300, framesPerUpdate: 300, body: copiesByChannel);
     bytesPerChannel(t: t);
 }

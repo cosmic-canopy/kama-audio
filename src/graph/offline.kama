@@ -21,6 +21,7 @@ type resource OfflineRender {
     Slots<int64, AudioMemory> suspends;       // the frames the render will stop at, ascending, in [0, suspendCount)
     int64 perUpdate = 1;                      // the frames an update renders at least, in whole quanta (decision 37)
     int64 rendered = 0;                       // the frames written into the output so far
+    int64 copied = 0;                         // the copies into the output so far: the tests' count (AUD-44)
     int64 suspendCount = 0;
     bool started = false;
     bool suspended = false;
@@ -93,15 +94,8 @@ type resource OfflineRender {
         while (this.started && !this.suspended && this.rendered < length && thisUpdate < this.perUpdate) {
             isize applied = this.state.renderQuantum();
             int64 frames = length - this.rendered < QUANTUM ? length - this.rendered : QUANTUM;
-            int32 channel = 0;
-            while (channel < channels) {
-                int64 frame = 0;
-                while (frame < frames) {
-                    this.rendering.write(channel: channel, frame: this.rendered + frame,
-                                         value: this.state.blockAt(channel: channel, frame: frame));
-                    frame = frame + 1;
-                }
-                channel = channel + 1;
+            if (this.state.copyBlockInto(into: this.rendering, frame: this.rendered, frames: frames)) {
+                this.copied = this.copied + cast<int64>(channels);
             }
             this.rendered = this.rendered + frames;
             thisUpdate = thisUpdate + frames;
@@ -133,6 +127,9 @@ type resource OfflineRender {
         this.rendering.write(channel: channel, frame: frame, value: value);
         return true;
     }
+
+    // The copies the render has made into its output so far: the tests' count (AUD-44).
+    public const fn int64 copies() { return this.copied; }
 
     // The frames the render has rendered so far.
     public const fn int64 framesRendered() { return this.rendered; }

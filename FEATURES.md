@@ -57,7 +57,7 @@ is drawn from is [RESEARCH.md](RESEARCH.md) § 10.
 
   A row shows the two a ratchet holds, its web code and its memory. Its times are each machine's, so they live in
   its example's record and only warn.
-  - **The loop's rows share its measurement,** `124.7 KB · 2.36 MB, the loop's` (decisions 90, 96 and 98):
+  - **The loop's rows share its measurement,** `124.5 KB · 2.36 MB, the loop's` (decisions 90, 96 and 98):
     - the KB is the page route's player as a player gets it, its wasm, its JS and its worklet's instance at brotli
       quality 11 (`examples/loop/web-size.json`, its `page` build);
     - the MB is the offline context's memory at the loop's options on wasm32 (`examples/loop/cost.json`).
@@ -69,7 +69,8 @@ is drawn from is [RESEARCH.md](RESEARCH.md) § 10.
     `<n.n> KB, what WAV adds to the loop's`, the page build less the page build with `AUDIO_WAV` off (`page-no-wav`).
   - **A cost's causes follow the budget after `; `,** from decision 99's profile: AUD-43 fixed the walks over every
     declared slot and measured what each declared row costs (2026-12-16, SPEC.md's table under
-    `audio::OfflineAudioContext`), and AUD-44 fixes the offline output copied a sample at a time.
+    `audio::OfflineAudioContext`), and AUD-44 copied the offline output a channel at a time, where a sample at a time
+    was 39 % of the render (2026-12-16).
 
   **A budget never limits what is built** (kyoten's rule, the owner, 2026-11-11):
   - a feature enters with whatever it first measures;
@@ -99,25 +100,25 @@ that kind needs.
 
 | Feature | Web Audio's name | Rungs, cheap to best (needs) | Status | Example | Test | Budget |
 |---|---|---|---|---|---|---|
-| Real-time context | `AudioContext` | the device's callback natively · the Wasm Audio Worklet on the web | built | loop | realtime | 124.7 KB · 2.36 MB, the loop's |
-| Offline rendering | `OfflineAudioContext` | as fast as the CPU allows, the samples real time makes ✓ · an open length rendered in chunks | partial | loop | offline-render | 124.7 KB · 2.36 MB, the loop's; 28 % of its render the output copied a sample at a time (AUD-44) |
-| Stamped commands on one ring | — | one transferred buffer a flush · the shared ring (`sab`) | built | loop | command-ring | 124.7 KB · 2.36 MB, the loop's |
-| The backlog, and late commands counted | — | — | built | loop | backlog | 124.7 KB · 2.36 MB, the loop's |
+| Real-time context | `AudioContext` | the device's callback natively · the Wasm Audio Worklet on the web | built | loop | realtime | 124.5 KB · 2.36 MB, the loop's |
+| Offline rendering | `OfflineAudioContext` | as fast as the CPU allows, the samples real time makes ✓ · an open length rendered in chunks | partial | loop | offline-render | 124.5 KB · 2.36 MB, the loop's |
+| Stamped commands on one ring | — | one transferred buffer a flush · the shared ring (`sab`) | built | loop | command-ring | 124.5 KB · 2.36 MB, the loop's |
+| The backlog, and late commands counted | — | — | built | loop | backlog | 124.5 KB · 2.36 MB, the loop's |
 | Command capture and replay | — | a recorded stream rendered offline | planned | session | replay | — |
-| Nodes and buffers as counted resources | `AudioNode`, `AudioBuffer` | slots with generations, chosen on the program's side | built | loop | slots | 124.7 KB · 2.36 MB, the loop's |
-| A node kept while it can sound | Web Audio's lifetime rule | a playing source until it ends ✓ · a live input or a tail not yet silent | partial | loop | node-lifetime | 124.7 KB · 2.36 MB, the loop's |
-| The way back: events and levels | `onended` | an event ring · latest-value snapshots | built | loop | way-back | 124.7 KB · 2.36 MB, the loop's |
-| Declared capacities and the program's memory | — | the global heap · an std `Arena` · the program's own allocator, as callbacks (`AudioMemory`) | built | loop | capacities | 124.7 KB · 2.36 MB, the loop's; at the default capacities its node rows are 65.5 % of the context, each row's cost in SPEC.md's table, and the page route holds a buffer's samples twice |
-| The engine's declared block | `renderSizeHint`, `renderQuantumSize` (1.1) | several blocks a callback · a FIFO between the block and the device | built | loop | block | 124.7 KB · 2.36 MB, the loop's |
-| Connections and fan-in | `connect`, `disconnect` | — | built | loop | connect | 124.7 KB · 2.36 MB, the loop's |
+| Nodes and buffers as counted resources | `AudioNode`, `AudioBuffer` | slots with generations, chosen on the program's side | built | loop | slots | 124.5 KB · 2.36 MB, the loop's |
+| A node kept while it can sound | Web Audio's lifetime rule | a playing source until it ends ✓ · a live input or a tail not yet silent | partial | loop | node-lifetime | 124.5 KB · 2.36 MB, the loop's |
+| The way back: events and levels | `onended` | an event ring · latest-value snapshots | built | loop | way-back | 124.5 KB · 2.36 MB, the loop's |
+| Declared capacities and the program's memory | — | the global heap · an std `Arena` · the program's own allocator, as callbacks (`AudioMemory`) | built | loop | capacities | 124.5 KB · 2.36 MB, the loop's; at the default capacities its node rows are 65.5 % of the context, each row's cost in SPEC.md's table, and the page route holds a buffer's samples twice |
+| The engine's declared block | `renderSizeHint`, `renderQuantumSize` (1.1) | several blocks a callback · a FIFO between the block and the device | built | loop | block | 124.5 KB · 2.36 MB, the loop's |
+| Connections and fan-in | `connect`, `disconnect` | — | built | loop | connect | 124.5 KB · 2.36 MB, the loop's |
 | Channel count, mode and interpretation | `channelCount`, `channelCountMode`, `channelInterpretation` | discrete · the speakers' up-mix and down-mix | planned | sfx | channel-rules | — |
 | Speaker layouts | Web Audio's mono to 5.1 | stereo · quad · 5.1 · 7.1 · 7.1.4 | planned | asked | speaker-layouts | — |
-| Starting and the context's states | `resume()`, `state`, `"interrupted"` (1.1) | unlocked on the first gesture · `resume()` from the program | built | loop | context-states | 124.7 KB · 2.36 MB, the loop's |
-| Output timestamps and latency | `getOutputTimestamp()`, `outputLatency`, `baseLatency` | — | built | loop | output-timestamp | 124.7 KB · 2.36 MB, the loop's |
-| Device errors | `onerror` (1.1) | a lost device read in `state()` · its cause on the context, from the browser's `onerror` (`1.1`) and the OS's notifications | built | loop | device-error | 124.7 KB · 2.36 MB, the loop's |
-| Playback statistics | `playbackStats` (1.1) | the engine's own counts · the platform's underruns (`1.1` on the web) | built | loop | playback-stats | 124.7 KB · 2.36 MB, the loop's |
-| The web's two routes, picked by the loader | — | the page route, the worklet's own instance · the shared route (`sab`) · picked at start by `crossOriginIsolated` | built | loop | web-routes | 124.7 KB · 2.36 MB, the loop's |
-| The same samples on every leg | — | the program's `reproducible-float` | built | loop | same-samples | 124.7 KB · 2.36 MB, the loop's |
+| Starting and the context's states | `resume()`, `state`, `"interrupted"` (1.1) | unlocked on the first gesture · `resume()` from the program | built | loop | context-states | 124.5 KB · 2.36 MB, the loop's |
+| Output timestamps and latency | `getOutputTimestamp()`, `outputLatency`, `baseLatency` | — | built | loop | output-timestamp | 124.5 KB · 2.36 MB, the loop's |
+| Device errors | `onerror` (1.1) | a lost device read in `state()` · its cause on the context, from the browser's `onerror` (`1.1`) and the OS's notifications | built | loop | device-error | 124.5 KB · 2.36 MB, the loop's |
+| Playback statistics | `playbackStats` (1.1) | the engine's own counts · the platform's underruns (`1.1` on the web) | built | loop | playback-stats | 124.5 KB · 2.36 MB, the loop's |
+| The web's two routes, picked by the loader | — | the page route, the worklet's own instance · the shared route (`sab`) · picked at start by `crossOriginIsolated` | built | loop | web-routes | 124.5 KB · 2.36 MB, the loop's |
+| The same samples on every leg | — | the program's `reproducible-float` | built | loop | same-samples | 124.5 KB · 2.36 MB, the loop's |
 | Render workers | — | the device's thread · declared workers joined to its workgroup (`workers`) | planned | session | render-workers | — |
 | An iOS audio session | — | — | planned | asked | ios-session | — |
 
@@ -125,8 +126,8 @@ that kind needs.
 
 | Feature | Web Audio's name | Rungs, cheap to best (needs) | Status | Example | Test | Budget |
 |---|---|---|---|---|---|---|
-| Parameters | `AudioParam` | — | built | loop | param | 124.7 KB · 2.36 MB, the loop's |
-| The automation timeline | `setValueAtTime`, `linearRampToValueAtTime`, `exponentialRampToValueAtTime`, `setTargetAtTime`, `setValueCurveAtTime`, `cancelScheduledValues`, `cancelAndHoldAtTime` | — | built | loop | param-automation | 124.7 KB · 2.36 MB, the loop's |
+| Parameters | `AudioParam` | — | built | loop | param | 124.5 KB · 2.36 MB, the loop's |
+| The automation timeline | `setValueAtTime`, `linearRampToValueAtTime`, `exponentialRampToValueAtTime`, `setTargetAtTime`, `setValueCurveAtTime`, `cancelScheduledValues`, `cancelAndHoldAtTime` | — | built | loop | param-automation | 124.5 KB · 2.36 MB, the loop's |
 | a-rate and k-rate | `automationRate` | once a block · once a frame | planned | synth | automation-rate | — |
 | A parameter driven by a node | `connect(param)`, `computedValue` | — | planned | synth | param-modulation | — |
 | Modulators | — | an LFO · an envelope · an envelope follower · random | planned | synth | modulators | — |
@@ -135,13 +136,13 @@ that kind needs.
 
 | Feature | Web Audio's name | Rungs, cheap to best (needs) | Status | Example | Test | Budget |
 |---|---|---|---|---|---|---|
-| Buffer player | `AudioBufferSourceNode` | — | built | loop | buffer-source | 124.7 KB · 2.36 MB, the loop's; 28 % of the render |
-| Loop points, exact | `loop`, `loopStart`, `loopEnd` | — | built | loop | loop-exact | 124.7 KB · 2.36 MB, the loop's |
-| Sub-sample starts, offsets and durations | `start(when:, offset:, duration:)` | — | built | loop | sub-sample-start | 124.7 KB · 2.36 MB, the loop's |
+| Buffer player | `AudioBufferSourceNode` | — | built | loop | buffer-source | 124.5 KB · 2.36 MB, the loop's; 28 % of the render |
+| Loop points, exact | `loop`, `loopStart`, `loopEnd` | — | built | loop | loop-exact | 124.5 KB · 2.36 MB, the loop's |
+| Sub-sample starts, offsets and durations | `start(when:, offset:, duration:)` | — | built | loop | sub-sample-start | 124.5 KB · 2.36 MB, the loop's |
 | Playback rate and detune | `playbackRate`, `detune` | the resampling ladder's rungs | planned | sfx | playback-rate | — |
 | Loop counts and bidirectional loops | — | — | planned | asked | loop-modes | — |
 | Oscillator | `OscillatorNode`, `PeriodicWave` | band-limited, as the spec asks · a `PeriodicWave`'s own harmonics | planned | synth | oscillator | — |
-| Constant source | `ConstantSourceNode` | — | built | loop | constant-source | 124.7 KB · 2.36 MB, the loop's |
+| Constant source | `ConstantSourceNode` | — | built | loop | constant-source | 124.5 KB · 2.36 MB, the loop's |
 | Noise | — | white · pink | planned | synth | noise | — |
 | A source the program feeds | — | a ring of frames the program fills | planned | voice | fed-source | — |
 | Media-stream sources | `MediaStreamAudioSourceNode`, `MediaStreamTrackAudioSourceNode` | the web; natively, a capture device | planned | voice | stream-source | — |
@@ -156,7 +157,7 @@ that kind needs.
 
 | Feature | Web Audio's name | Rungs, cheap to best (needs) | Status | Example | Test | Budget |
 |---|---|---|---|---|---|---|
-| Gain | `GainNode` | — | built | loop | gain | 124.7 KB · 2.36 MB, the loop's |
+| Gain | `GainNode` | — | built | loop | gain | 124.5 KB · 2.36 MB, the loop's |
 | Delay | `DelayNode` | a whole frame · a fractional delay, interpolated | planned | session | delay | — |
 | Biquad filters | `BiquadFilterNode`'s eight types | — | planned | sfx | biquad | — |
 | IIR filter | `IIRFilterNode` | — | planned | asked | iir | — |
@@ -203,14 +204,14 @@ that kind needs.
 
 | Feature | Web Audio's name | Rungs, cheap to best (needs) | Status | Example | Test | Budget |
 |---|---|---|---|---|---|---|
-| WAV | `decodeAudioData` | — | built | loop | decode-wav | 1.7 KB, what WAV adds to the loop's |
+| WAV | `decodeAudioData` | — | built | loop | decode-wav | 1.4 KB, what WAV adds to the loop's |
 | FLAC | — | — | planned | session | decode-flac | — |
 | MP3 | — | the encoder's delay and padding trimmed | planned | asked | decode-mp3 | — |
 | Vorbis | — | — | planned | sfx | decode-vorbis | — |
 | Opus in Ogg | — | — | planned | sfx | decode-opus | — |
 | Opus in WebM | — | — | planned | asked | decode-webm | — |
 | AAC in MP4 | — | the platform's decoder, fed by the package's MP4 reader (`os`) | planned | asked | decode-aac | — |
-| Resampling a voice | `playbackRate`'s resampler | linear ✓ · cubic · band-limited at 8, 16 and 32 zero crossings | partial | loop | resample-voice | 124.7 KB · 2.36 MB, the loop's |
+| Resampling a voice | `playbackRate`'s resampler | linear ✓ · cubic · band-limited at 8, 16 and 32 zero crossings | partial | loop | resample-voice | 124.5 KB · 2.36 MB, the loop's |
 | Converting a whole buffer | `decodeAudioData`'s conversion | the vendored converter's best · a kama rung at 140 dB or better | planned | sfx | resample-buffer | — |
 | Encoding Opus | — | — | planned | voice | encode-opus | — |
 | Writing WAV | — | — | planned | session | encode-wav | — |
@@ -295,7 +296,7 @@ that kind needs.
 
 | Feature | Web Audio's name | Rungs, cheap to best (needs) | Status | Example | Test | Budget |
 |---|---|---|---|---|---|---|
-| The native device | — | the vendored device layer ✓ · kama backends later | partial | loop | miniaudio | 124.7 KB · 2.36 MB, the loop's |
+| The native device | — | the vendored device layer ✓ · kama backends later | partial | loop | miniaudio | 124.5 KB · 2.36 MB, the loop's |
 | Choosing the device, and following it | `setSinkId`, `onsinkchange` (1.1) | the default · a chosen one, followed when it changes (`1.1` on the web) | planned | sfx | device-choice | — |
 | A console's backend | — | a console's private package | planned | asked | console-backend | — |
 | Audio objects and height beds | — | — | planned | asked | audio-objects | — |

@@ -383,8 +383,8 @@ it. Its members:
   | `connectionCapacity` | 4,096 | 32 | 32 | 131,072 | 131,072 | 5.4 % |
   | `ringCapacity` | 1,024 | 40 | 40 | 40,960 | 40,960 | 1.7 % |
   | `suspendCapacity` | 64 | 8 | 8 | 512 | 512 | 0.02 % |
-  | the rest | | | | 4,940 | 4,256 | 0.2 % |
-  | **the context** | | | | **2,410,828** | **2,356,896** | |
+  | the rest | | | | 4,948 | 4,264 | 0.2 % |
+  | **the context** | | | | **2,410,836** | **2,356,904** | |
 
   - **A node row** is its slot in every part sized for the nodes (§ Parameters, Tested): its blocks, a quantum of
     float32s for each channel a node carries, 1,024 of its bytes in stereo and 43.5 % of the context, then its
@@ -396,7 +396,8 @@ it. Its members:
     the next connection out of the same node, 16 each. **An event** is a point on each side and its values on the
     audio side (§ Parameters, Tested), and **a buffer** its places on each side (§ `audio::AudioBufferSourceNode`).
     **A suspend** is its frame.
-  - **The rest** is the destination's slot in each part sized for it, and the parts' and the state's own fields.
+  - **The rest** is the destination's slot in each part sized for it, and the parts' and the state's own fields, the
+    render's count of its copies among them (AUD-44).
   - The context column is the loop's memory record (`examples/loop/cost.json`), to the byte.
 - **What a make answers instead** (`audio::AudioError`), with nothing left allocated:
   - `NotSupported` for an option outside Web Audio's ranges, as Web Audio's `NotSupportedError`: 1 to 32 channels, a
@@ -411,7 +412,7 @@ it. Its members:
 - **What it answers:** `sampleRate()`, `length()` and `numberOfChannels()`, as it was made, and `destination()`.
 - **Its render:** `startRendering()`, `update()`, `suspend(suspendTime:)`, `resume()` and `currentTime()` (§ The offline
   render).
-- **The test seam:** sixteen `friend` grants to the tests program:
+- **The test seam:** twenty-three `friend` grants to the tests program:
   - `audiotests::rowsHeldIn` reads its rows held;
   - `audiotests::releaseDueIn` takes its next release due straight from the table;
   - `audiotests::flushIn` flushes it;
@@ -419,16 +420,22 @@ it. Its members:
   - `audiotests::quantumIn` renders one quantum on its audio side;
   - `audiotests::pollIn` reads its way back;
   - `audiotests::audioHeldIn` reads the nodes its audio side holds, and `audiotests::refusedIn` the commands it refused;
-  - `audiotests::forgeIn` adds a command no call would send, a make or a release of any id, to its backlog, and
-    `audiotests::forgeConnectIn` a connection between any ids;
+  - `audiotests::forgeIn` adds a command no call would send, a make or a release of any id, to its backlog,
+    `audiotests::forgeConnectIn` a connection between any ids, and `audiotests::forgeDisconnectIn` and
+    `audiotests::forgeDisconnectAllIn` a disconnection of any ids, one or all;
   - `audiotests::markIn` writes a value into its render's output at a channel and frame in range, where silence could
     not show a render's overrun or a read of the wrong channel or frame;
   - `audiotests::orderAtIn` reads the node at a position in its render's order, and `audiotests::mutedIn` whether a
     node is muted;
   - `audiotests::lateIn` reads how many starts, stops and parameters' commands its audio side applied late, until
     playback statistics make the count public;
+  - `audiotests::downMixedIn` reads how many times its audio side down-mixed a node's channels (decision 38);
+  - `audiotests::walkedIn` reads the nodes its audio side's walks visited in the last quantum (AUD-43), and
+    `audiotests::copiesIn` the copies its render made into its output (AUD-44);
   - `audiotests::eventsHeldIn` reads the automation events its program side counts, and `audiotests::audioEventsIn`
-    those its audio side holds (decision 42).
+    those its audio side holds (decision 42);
+  - `audiotests::buffersHeldIn` reads the buffers its program side holds for the audio side, and
+    `audiotests::audioBuffersIn` those the audio side holds (decision 44).
 
 ### `audio::GainNode`
 
@@ -458,8 +465,8 @@ it. Its members:
   - a thousand copies and their drops balance;
   - what each declared row costs, read as the bytes one more row draws over a context of 4 of each: a command 40 in
     the ring and 40 in the backlog, a connection 32, a suspend 8, and a channel more 512 in every node slot, at 4
-    nodes and at 5; and a context drawing each row's cost times its capacity and 5,452 bytes besides at 128 frames
-    of one channel, 4,768 on wasm32, so the defaults draw 2,411,340 bytes, 2,357,408 on wasm32, and no two capacities
+    nodes and at 5; and a context drawing each row's cost times its capacity and 5,460 bytes besides at 128 frames
+    of one channel, 4,776 on wasm32, so the defaults draw 2,411,348 bytes, 2,357,416 on wasm32, and no two capacities
     grow it at once but the channels with the nodes (the node row's and the event's cost are the `param` case's, and
     the buffer's the `buffer-source` case's);
   - and the memory's two cases above.
@@ -712,15 +719,17 @@ deleted once nothing references it and then disconnects its outputs).
 - **`OfflineAudioContext.update()`,** the program's call once a frame:
   - flushes the calls made since the last one (decision 33);
   - once the render has started, renders whole quanta on the calling thread, each applying the commands that landed
-    (decision 32) and copied into the output, until this update has rendered at least `framesPerUpdate` frames or the
-    end. The last quantum stops at the length. Before the start it renders nothing, and the flushed commands wait in
+    (decision 32) and copied into the output a channel at a time, until this update has rendered at least
+    `framesPerUpdate` frames or the end. The last quantum stops at the length. Before the start it renders nothing, and the flushed commands wait in
     the ring for the render's first quantum;
   - reads the way back (decision 9).
 - **`RenderRequest.poll()`** answers `RenderStatus`: `Pending(framesRendered)`; `Suspended(framesRendered)`, stopped at
   a suspend's frame until `resume()`; or `Ready(buffer)` with the `AudioBuffer`, again at every poll after.
 - **What the render makes:** each quantum the render runs the order over a block per node (§ The render and the first
   source), and the destination's block is copied into the output: its sum, or silence, written, when nothing reaches
-  it (the tests' allocator poisons every block it hands out). A quantum is Web Audio's 128 frames until the engine's
+  it (the tests' allocator poisons every block it hands out). The block is read once a quantum, as a device reads it,
+  and each channel's run copied whole, one `copyElements`, a `memcpy` (AUD-44): a sample at a time through two checked
+  calls was 39 % of the loop's offline render on the Mac. A quantum is Web Audio's 128 frames until the engine's
   declared block (decision 15, AUD-9).
 - **`suspend(suspendTime:)`,** Web Audio's `suspend(suspendTime)`, schedules a stop at the time's frame, quantized up
   to a quantum. It answers `Result<Unit, AudioError>`:
@@ -781,8 +790,9 @@ deleted once nothing references it and then disconnects its outputs).
   the end copies nothing. A channel the buffer does not have is `IndexSize`, Web Audio's `IndexSizeError`, and so is an
   offset below 0, which Web Audio's unsigned argument cannot be. kama has no default arguments, so the offset is always
   named.
-- **Tested** (`tests/src/render_tests.kama`, the `render` cases, 12 of them, each seen red against a stub first but the
-  start's, which the mutations prove, or, for the last three, against the mutations they were written for):
+- **Tested** (`tests/src/render_tests.kama`, the `render` cases, 13 of them, each seen red against a stub first but the
+  start's, which the mutations prove, or, for three before the last, against the mutations they were written for, and
+  the last against the copies of a sample at a time):
   - the options declare 8,192 frames an update by default;
   - a start renders nothing, and the request is pending at 0;
   - updates before the start render nothing; after it, each update renders whole quanta up to its declared frames, and
@@ -801,8 +811,11 @@ deleted once nothing references it and then disconnects its outputs).
   - the last quantum stops at the length: a mark at each channel's frame 0, where channel 0's overrun and the last
     channel's wrapped overrun would land, is still there when the render is ready;
   - with less than a quantum left the render is still pending: 300 frames at 128 an update are pending at 256;
-  - each channel adds a quantum to the engine's block and its length to the output: two channels of 1,000 frames take
-    4,512 bytes more than one.
+  - each channel adds its length to the output, and each channel a node carries a quantum to every slot: two channels
+    of 1,000 frames take 4,000 bytes more than one, every node carrying two by default, and three 6,560 more than two,
+    their length and a quantum for each of the 5 slots;
+  - an update copies each quantum's block into the output a channel at a time: three channels of 300 frames, three
+    quanta, are nine copies, none before the start and none once the render is done (AUD-44).
 
   The `nodes` cases cover the fifteen parts (sixteen since the render's order), a `framesPerUpdate` or `suspendCapacity` below one, and an output of 32
   channels of 2^62 frames, `OutOfMemory`. A `command-ring` case covers a capacity whose bytes no `usize` can hold.
@@ -4046,3 +4059,23 @@ debug in a worktree, the file restored byte for byte after each):
 - **two capacities at once:** the way back growing with the nodes times the buffers, which no case of one row more
   can see at 4 of each, by the defaults drawing 16,646,400 bytes more than their rows and the rest;
 - **the output a frame longer,** by the rest and 83 other cases.
+
+### The offline output copied a channel at a time (AUD-44, 2026-12-16)
+
+The render reads the destination's block once a quantum and copies each channel's run with `copyElements`. Red first:
+the copies' count, 900 for three quanta of three channels against the 9 due. **19 mutations, 14 caught, none by a hang,
+and 5 shown equivalent** (`.scratch/aud43/mutate3.py`, the native tests built in debug in a worktree, the file restored
+byte for byte after each):
+- **the copy:** every channel copied from the block's first, the block's channels taken a frame apart, each run written
+  from its channel's first frame, a frame short, the first channel alone and the last left out, each by up to 140
+  cases, the goldens and the channel cases among them;
+- **where and how much:** the block written over the quantum before, the last quantum copied whole, which the guard
+  then refuses, and the guard refusing a channel's last frame, by the poisoned output's cases;
+- **the count:** a quantum's copies counted as one, and none counted, by the copies' case;
+- **the silence:** a silent destination's block not cleared, its first channel alone cleared, and a muted
+  destination's block not cleared, by the silent output's cases and a cycle's mid-render mute;
+- **five are equivalent, each unreachable from the render:** the guard's refusal of a frame before 0, of no frames, of
+  a run past the stride and of one past the channel, since the render's run starts at the frames it has rendered,
+  takes from 1 to a quantum of them, and ends at or before its length; and by message a copy said made, since an
+  offline render's state is always in place. The guard is kept: the copy is a raw `memcpy`, so a later caller's run
+  past the block would write past its end, and the guard refuses it instead.

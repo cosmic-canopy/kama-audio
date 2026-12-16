@@ -398,14 +398,6 @@ type resource Engine {
     // The context's channels, the destination's.
     @noheap public const fn int32 channels() { return this.channelCount; }
 
-    // The sample the last quantum rendered for `channel` at `frame`, of QUANTUM: the destination's, or silence when it
-    // is silent or muted.
-    public const fn float32 blockAt(int32 channel, int64 frame) {
-        int64 slot = this.destinationSlot;
-        if (this.outputs[slot].silent || this.outputs[slot].muted) { return 0; }
-        return this.blocks[this.sampleAt(slot: slot, channel: cast<int64>(channel)) + frame];
-    }
-
     // Where `slot`'s block holds `channel`'s first frame.
     @noheap const fn int64 sampleAt(int64 slot, int64 channel) {
         return (slot * cast<int64>(this.capacity) + channel) * QUANTUM;

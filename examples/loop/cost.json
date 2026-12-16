@@ -17,6 +17,13 @@
           "context": 2410828,
           "buffer": 384200,
           "why": "AUD-43: a quantum walks the nodes held, never the declared slots, so every slot array lists what it holds in its slots' own block, 8 bytes a slot: the engine's nodes (1,025 slots, the destination's among them) and its buffers' views (1,024), 16,392 B, and the engine's count of what its walks visited, 8. The render's own memory is otherwise unchanged."
+        },
+        {
+          "date": "2026-12-16",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2410836,
+          "buffer": 384200,
+          "why": "AUD-44: the offline render copies each quantum's block into its output a channel at a time, one copyElements a channel, and counts its copies for the tests (AUD-44's case), an int64 in the render, 8 bytes; nothing else moved."
         }
       ]
     },
@@ -36,6 +43,13 @@
           "context": 2356896,
           "buffer": 384124,
           "why": "AUD-43: a quantum walks the nodes held, never the declared slots, so every slot array lists what it holds in its slots' own block, 8 bytes a slot: the engine's nodes (1,025 slots, the destination's among them) and its buffers' views (1,024), 16,392 B, and the engine's count of what its walks visited, 8. The render's own memory is otherwise unchanged."
+        },
+        {
+          "date": "2026-12-16",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2356904,
+          "buffer": 384124,
+          "why": "AUD-44: the offline render copies each quantum's block into its output a channel at a time, one copyElements a channel, and counts its copies for the tests (AUD-44's case), an int64 in the render, 8 bytes; nothing else moved."
         }
       ]
     }
@@ -155,6 +169,62 @@
             }
           },
           "why": "AUD-43: a quantum walks the nodes held, never the 1,024 declared slots, where decision 99's profile found 31 % of the render, staging the snapshot and settling automation over every slot. Measured at a load average of 3 to 4 on 10 cores, kama's own suite running beside it."
+        },
+        {
+          "date": "2026-12-16",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "legs": {
+            "native": {
+              "render": [
+                0.592,
+                0.592,
+                0.592,
+                0.607,
+                0.592
+              ],
+              "decode": [
+                0.024,
+                0.024,
+                0.024,
+                0.024,
+                0.024
+              ]
+            },
+            "wasm": {
+              "render": [
+                0.73,
+                0.73,
+                0.717,
+                0.709,
+                0.733
+              ],
+              "decode": [
+                0.027,
+                0.027,
+                0.028,
+                0.027,
+                0.028
+              ]
+            },
+            "wasm-oz": {
+              "render": [
+                3.109,
+                3.12,
+                3.105,
+                3.103,
+                3.115
+              ],
+              "decode": [
+                0.031,
+                0.031,
+                0.031,
+                0.031,
+                0.032
+              ]
+            }
+          },
+          "why": "AUD-44: the offline render copies each quantum's block into its output a channel at a time, one memcpy a channel through copyElements, where a sample at a time went through two checked calls. Measured against the build before it, five runs each alternating under the same load (5.4 to 7.5, kama's own suite running beside): natively 1.034 ms to 0.627, 39 % less. Recorded under that load."
         }
       ]
     }

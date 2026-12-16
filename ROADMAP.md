@@ -28,7 +28,7 @@ found (decision 99) are fixed, the walks over every declared slot and the output
 
 | id | item | why |
 |---|---|---|
-| AUD-45 | **The render's CPU work held as a record**: the loop's offline render counted in instructions executed, which no load moves, and held as its size and memory are, a rise failing until written down; on CI's Linux job under Valgrind's cachegrind, from the render the two fixes made (decision 99) | [detail](ROADMAP_DETAIL.md#instructions) |
+| AUD-45 | *Claimed: the Mac, 2026-12-16* **The render's CPU work held as a record**: the loop's offline render counted in instructions executed, which no load moves, and held as its size and memory are, a rise failing until written down; on CI's Linux job under Valgrind's cachegrind, from the render the two fixes made (decision 99) | [detail](ROADMAP_DETAIL.md#instructions) |
 
 ## NEXT: a slice per example
 

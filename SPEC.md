@@ -21,7 +21,8 @@ Decision 31 sets the first cut:
 | Module | What it holds |
 |---|---|
 | `audio` | the lower tier, Web Audio's graph under Web Audio's names: `AudioMemory`, with the callbacks a program's allocator is handed over as (`AllocateFn`, `ReallocateFn`, `DeallocateFn`), `BaseAudioContext`, `OfflineAudioContext`, `OfflineAudioContextOptions`, `AudioError`, `AudioNode`, `AudioDestinationNode`, `AudioParam`, `GainNode`, `ConstantSourceNode`, `ConstantSourceOptions`, `AudioBufferSourceNode`, `AudioBufferSourceOptions`, `PannerNode`, `PannerOptions`, `PanningModelType`, `DistanceModelType`, `AudioListener`, `AudioBuffer`, `AudioBufferOptions`, its write window (`SamplesWritable`, `ChannelsMut`), `RenderRequest`, `RenderStatus`; the decode, `decodeAudioData`, `DecodeRequest`, `DecodeStatus` and `DecodeOptions`; the real-time context, `AudioContext`, `AudioContextOptions`, `AudioContextState`, `AudioTimestamp` and `AudioPlaybackStats`; and the device it is handed (decisions 53 and 56), `AudioDevice`, `boxDevice`, `DeviceRender`, `DeviceRequest`, `LatencyHint`, `DeviceFormat`, `DeviceError`, `DeviceState`, `DeviceTimestamp`, `DeviceUnderruns`, `DeviceEvent`, `DeviceEventKind`, `ManualDevice`, `ManualDeviceOptions`, the page route's port (`PagePort`, `PageSegment`, `PagePostFn`, `PageReceiveFn`), natively `MiniaudioDevice` and `MiniaudioDeviceOptions`, and on the web `WebAudioDevice` and `WebAudioDeviceOptions` |
-| `audio::sound` | the upper tier (decisions 103 and 104), on the lower tier's public API alone (decision 2): `Mixer`, `MixerOptions`, `Refusal`, `gainOf` and `decibelsOf` so far; sounds, voices, buses and emitters next |
+| `audio::sound` | the upper tier (decisions 103 and 104), on the lower tier's public API alone (decision 2): `Mixer`, `MixerOptions`, `Refusal`, `SoundMixer`, `Sound`, `SoundOptions`, `Variation`, `gainOf` and `decibelsOf` so far; voices, buses and emitters next |
+| `audio::mix` | **internal**: what a mixer and the sounds made from it share, `MixerState`, and `MixerKey`, which `SoundMixer.stateFor` asks for, so only the package reaches that state |
 | `audio::rt` | the real-time primitives that the engine and a program's own DSP share: `Ring`, `Backlog`, `SlotTable`, `SlotArray`, `TripleBuffer`, `OutputClock`, `CapacityError`, `slotOf`, `generationOf` |
 | `audio::dsp` | the DSP that the engine and a program's own share, public for `audio::rt`'s reasons (the tests program, and the DAW and speech packages, reach only public modules): `RateConverter` and `RateError` |
 | `audio::store` | **internal**: `Slots`, the storage under every declared capacity, taken once from the allocator a part is handed and never grown. std's collections cannot serve, since each traps when its allocator has no room (KAMA_GAPS.md KAUD-7). Its indexer masks a ring's counter at the array, and an index already in the array, as every part kept by slot uses, skips the division |
@@ -1598,14 +1599,45 @@ public API alone (decision 2), so a program could build it itself.
   resumes a real-time context.
 - **Its master bus is a `GainNode` of its own into the destination:** a node row and a connection of the context's.
 - **`MixerOptions.make()`** declares what it holds (decision 6): `voiceCapacity`, the voices it plays at once, 64 by
-  default (decision 103), at least 1.
+  default (decision 103), at least 1; `soundCapacity`, the sounds held at once, 1,024 by default, at least 1; and
+  `memory`, the `AudioMemory` its own state and every sound's is drawn from (decision 36), the global heap by default.
+- **Its state is one block of its memory,** shared with every sound made from it, so a sound outliving its mixer gives
+  its place back to a state still there. It implements `SoundMixer` (§ `audio::sound::Sound`).
 - **A make it refuses hands the context back,** so a refused make never costs the program its context: a `Refusal<C>`
   is `Refused(error:, context:)`, the `AudioError` why and the context as it was, which a consuming `match` gives out.
   Its `error()` reads why, and its `message()` is the error's. Its refusals:
   - an option outside its range is `NotSupported`, checked before anything is made;
+  - no room in its memory for its state is `OutOfMemory`, checked before the master is made;
   - a context with no room for the master answers as the graph does (`TooManyNodes`, `TooManyCommands`,
     `TooManyConnections`). A master made before its connect was refused is released, as any dropped node is, its row
     free once the context's next update has freed it.
+
+### `audio::sound::Sound`
+
+- **A sound is what a game plays** (decision 104): `Sound.make(mixer:, variations:, options:)` returns
+  `Result<Sound, AudioError>`. It is a counted resource the program owns: a copy shares it, and its last drop gives
+  back its place and its state.
+- **It is made through `SoundMixer`,** a contract each `Mixer<C>` implements, as a node is made through
+  `BaseAudioContext`, so a sound's type names no context. Its one function, `stateFor(key:)`, asks for a `MixerKey`,
+  which only the package can make.
+- **Its variations are a `ConstView<Variation>`,** each made by `Variation.make(buffer:, weight:)`: an `AudioBuffer`,
+  and a weight from 0. They are copied into the sound, so the program's list may be any it can view, and stays the
+  program's. Each buffer is a copy sharing its samples, held while any copy of the sound lives. A `Variation` is a
+  counted resource too, its `buffer()` a copy and its `weight()` the weight. The sound's `variations()` answers how
+  many it holds.
+- **Its state is drawn from the mixer's memory** (decision 36): one block for its variations, then one for what its
+  copies share, which holds the mixer's place from its make to its last drop. The mixer holds at most `soundCapacity`
+  sounds at once.
+- **`SoundOptions.make()`** holds how it plays, and the sound's `gain()`, `priority()` and `fade()` answer them:
+  - `gain`, a linear gain from 0, 1 by default (decision 104);
+  - `priority`, 0 the most important to 256 the least, 128 by default (decision 103);
+  - `fade`, the seconds a stop fades over, 0.01 by default (decision 104).
+- **Its refusals change nothing,** checked in this order:
+  - weights summing to 0, no variations included, are `NotSupported`;
+  - a weight, the gain or the fade below 0, infinite or NaN, or a priority outside 0 to 256, is `Range`;
+  - every sound the mixer declared held is `TooManySounds`;
+  - no room in the mixer's memory for either block is `OutOfMemory`. A refusal at the second block gives the place
+    back as its state drops.
 
 ### Levels
 
@@ -1628,6 +1660,25 @@ none of its behavior), then proved by mutation (§ Proved by mutation, The mixer
   each context handed back where it was;
 - a mixer owns a real-time context too: its update moves the playhead to the quanta the device rendered, and its
   master holds the context's one row.
+
+`tests/src/sound_tests.kama`, the `sound` cases, 5 of them. Four were seen red against a stub first, a sound always
+refused and a mixer drawing nothing from its options' memory; two of them were then sharpened, a variation's copy and
+the budget swept byte by byte, and the fifth written, each proved by mutation (§ Proved by mutation, The sound):
+- a variation copied keeps its weight, 2.5, and its buffer's 64 frames; the options' defaults are gain 1, priority 128
+  and fade 0.01, and a sound of three variations answers 3 and its options; one of gain 0.25, priority 0 and fade 0, the
+  least of each, answers them; a priority of 256, the most, with a weight of 0 before a 3 is taken, and so is a 3
+  before a 0; weights all 0 are `NotSupported`;
+- in a mixer of one sound, no variations are `NotSupported`; a weight of −1, NaN, infinity or minus infinity beside a
+  1, and the same as the gain or the fade, `Range`; a priority of −1 or 257 `Range`; and the mixer's one sound is then
+  taken;
+- two variations whose buffers the counted allocator draws: the program's list dropped, their blocks stay drawn, and
+  with a copy of the sound kept past the first's drop; the last drop gives every block back;
+- in a mixer of two, a third sound is `TooManySounds`; a copy of the first keeps its place past the first's drop; the
+  second's drop gives its place to a new sound, after which one more is `TooManySounds`;
+- a `soundCapacity` of 0 is `NotSupported`, the context handed back; a mixer whose memory has no room is `OutOfMemory`,
+  no block left drawn, the context handed back; and in a counted mixer of one sound, every budget from what the mixer
+  drew to a sound's, byte by byte: each make short of it `OutOfMemory` with no block left drawn, one at least refused
+  after its first draw, and the make that fits taken, so no refusal kept the mixer's one place.
 
 ## Decoding
 
@@ -4476,3 +4527,19 @@ connect's refusals each answered as another error; the connect's refusal ignored
 options checked after the master is made, which the second refusal's `TooManyNodes` shows, the first one's master
 still holding the one row; `update()` running the context's not at all or twice; each conversion's scale and sign; the
 refusal's error always one and its message empty.
+
+### The sound (AUD-30's first part, 2026-12-16)
+
+Four `sound` cases were seen red against a stub; then `keeps` was sharpened with a variation's copy and the memory case
+swept every budget byte by byte, and `holdsBuffers` was written. **45 mutations, all caught, none by a trap or a hang**
+(`.scratch/aud30-pool/g2a.json`, the native tests built in debug, three copies run side by side, each restored byte
+for byte); one, the sum keeping only the last weight, was caught only after `keeps` gained a weight of 3 before one of
+0. The mixer's `soundCapacity` bound either way, its state's draw and its sounds' from the global heap, its capacity
+one more, and its draw's refusal answered as another; the state's room one past its capacity or always, a take or a
+give counting nothing, and `stateFor` giving a place back; a weight's range unchecked, 0 out of range, −1 or infinity
+in it, only the first weight read, the sum keeping the last, weights all 0 taken or answered `Range`; the gain or the
+fade unchecked, the priority's bounds each moved by one either way; the room unchecked and answered as another; each
+of the two draws from the global heap or refused as another; no variation copied; no place taken, or none given back;
+one variation fewer answered; the options not kept, the gain, priority and fade answered as another; each default
+moved; and a variation's weight, and a copy's, not kept. A change to `TooManySounds`' message was not run: no case
+reads an error's prose.

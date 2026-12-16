@@ -1,0 +1,150 @@
+// audio::sound::Sound, what a game plays: its variations and its options (AUD-30's first part; AGENTS.audio.md
+// decisions 6, 103 and 104).
+//
+// - **A `Sound` is made from a mixer,** `make(mixer:, variations:, options:)`, through the `SoundMixer` contract the
+//   mixer implements, as a node is made from a context through `BaseAudioContext`. It is a counted resource the
+//   program owns (decision 104): copies share it, and the last drop gives its place back.
+// - **Its state is drawn from the mixer's memory** (decision 6): the variations it is given are copied there, each a
+//   buffer and a weight, so the program's own list may be anything a `ConstView` reaches and stays the program's. The
+//   mixer holds at most `soundCapacity` sounds at once.
+// - **`SoundOptions`** holds its gain, a linear gain (1), its priority, 0 the most important to 256 the least (128),
+//   and the fade a stop takes, in seconds (10 ms) (decisions 103 and 104).
+// - **A refusal changes nothing:** no variations, or weights all 0, is `NotSupported`; a weight, the gain or the fade
+//   below 0 or not finite, or a priority outside 0 to 256, `Range`; every sound the mixer declared held,
+//   `TooManySounds`; and no room in the mixer's memory, `OutOfMemory`.
+
+import { audio::AudioBuffer, audio::AudioError, audio::AudioMemory, audio::mix::MixerState, audio::mix::MixerKey,
+         std::memory::Shared, std::collections::ConstView, std::collections::FixedArray, std::memory::AllocError };
+
+export { Sound, SoundOptions, Variation, SoundMixer };
+
+// What a sound is made from: a mixer's shared state, reached with a key only this package mints.
+type contract SoundMixer for resource {
+    fn Shared<MixerState, AudioMemory> stateFor(MixerKey key);
+}
+
+// One of a sound's variations: a buffer, and how likely a play picks it against the others' weights.
+type resource Variation implements Copyable<This>(bare: give) {
+    AudioBuffer held;
+    float32 likelihood = 0;
+
+    public ctor make(AudioBuffer buffer, float32 weight) {
+        this.held = give buffer;
+        this.likelihood = weight;
+    }
+
+    public ctor copy(ref Variation source) {
+        this.held = copy source.held;
+        this.likelihood = source.likelihood;
+    }
+
+    public const fn float32 weight() { return this.likelihood; }
+
+    // The buffer, a copy sharing its samples.
+    public fn AudioBuffer buffer() { return copy this.held; }
+}
+
+// How a sound plays, given at its make (decisions 103 and 104).
+type value SoundOptions {
+    public float32 gain = 1;       // its level, a linear gain from 0
+    public int32 priority = 128;   // 0 the most important to 256 the least: a full mixer steals the least first
+    public float32 fade = 0.01;    // the seconds a stop fades over
+
+    public ctor make() {}
+}
+
+// The largest finite float32: a weight, a gain or a fade past it, or NaN, is `Range`.
+comptime float32 MOST_FLOAT = 3.4028234663852886e38;
+
+// Whether `value` is from 0 to the largest finite float32: false for one below 0, infinite or NaN.
+fn bool inRange(float32 value) { return value >= 0 && value <= MOST_FLOAT; }
+
+// What every copy of a sound shares, drawn from its mixer's memory. It holds the mixer's place from its make to its
+// drop, so a sound refused after its state was built gives the place back as it goes.
+type resource SoundState {
+    Shared<MixerState, AudioMemory> mixer;
+    FixedArray<Optional<Variation>, AudioMemory> held;
+    SoundOptions given;
+
+    public ctor make(Shared<MixerState, AudioMemory> mixer, FixedArray<Optional<Variation>, AudioMemory> held,
+                     SoundOptions options) {
+        mixer.takeSound();
+        this.mixer = give mixer;
+        this.held = give held;
+        this.given = options;
+    }
+
+    public const fn isize variations() { return this.held.length(); }
+
+    public const fn SoundOptions options() { return this.given; }
+
+    ~SoundState() { this.mixer.giveSound(); }
+}
+
+type resource Sound implements Copyable<This>(bare: give) {
+    Shared<SoundState, AudioMemory> state;
+
+    private ctor adopt(Shared<SoundState, AudioMemory> state) { this.state = give state; }
+
+    // A sound in `mixer` of `variations`, each copied into the mixer's memory, playing as `options` says.
+    // `NotSupported` for no variations or weights all 0, `Range` for a weight, the gain or the fade below 0 or not
+    // finite or a priority outside 0 to 256, `TooManySounds` with every sound the mixer declared held, or `OutOfMemory`
+    // with no room in its memory, and then nothing changes.
+    public ctor Result<Sound, AudioError> make(SoundMixer mixer, ConstView<Variation> variations, SoundOptions options) {
+        // The weights' sum, 0 for no variations, is a float64, so no count of finite float32 weights can overflow it.
+        isize count = variations.length();
+        float64 total = 0;
+        isize i = 0;
+        while (i < count) {
+            float32 w = variations[i].weight();
+            if (!inRange(value: w)) { return Result::Err(error: AudioError::Range); }
+            total = total + cast<float64>(w);
+            i = i + 1;
+        }
+        if (total == 0) { return Result::Err(error: AudioError::NotSupported); }
+        if (!inRange(value: options.gain) || !inRange(value: options.fade)) { return Result::Err(error: AudioError::Range); }
+        if (options.priority < 0 || options.priority > 256) { return Result::Err(error: AudioError::Range); }
+        Shared<MixerState, AudioMemory> shared = mixer.stateFor(key: MixerKey.mint());
+        if (!shared.hasRoom()) { return Result::Err(error: AudioError::TooManySounds); }
+        AudioMemory memory = shared.memory();
+        Result<FixedArray<Optional<Variation>, AudioMemory>, AllocError> drawn =
+            FixedArray::<Optional<Variation>, AudioMemory>.tryWithAllocator(allocator: memory, size: count);
+        FixedArray<Optional<Variation>, AudioMemory> held = match (give drawn) {
+            case Ok(value: a): give a;
+            case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
+        };
+        i = 0;
+        while (i < count) {
+            Optional<Variation> one = Optional::Some(value: copy variations[i]);
+            held[i] = give one;
+            i = i + 1;
+        }
+        // Built before its box is drawn, so a box with no room drops it, and its drop gives the place back.
+        SoundState built = SoundState.make(mixer: give shared, held: give held, options: options);
+        Optional<Shared<SoundState, AudioMemory>> boxed = try new(allocator: memory) give built;
+        return match (give boxed) {
+            case Some(value: b): Result::Ok(value: Sound.adopt(state: give b));
+            case None: Result::Err(error: AudioError::OutOfMemory);
+        };
+    }
+
+    public ctor copy(ref Sound source) { this.state = copy source.state; }
+
+    // How many variations it holds.
+    public const fn isize variations() { return this.state.variations(); }
+
+    public const fn float32 gain() {
+        SoundOptions o = this.state.options();
+        return o.gain;
+    }
+
+    public const fn int32 priority() {
+        SoundOptions o = this.state.options();
+        return o.priority;
+    }
+
+    public const fn float32 fade() {
+        SoundOptions o = this.state.options();
+        return o.fade;
+    }
+}

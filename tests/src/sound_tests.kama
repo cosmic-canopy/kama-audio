@@ -1,0 +1,310 @@
+// sound: audio::sound's `Sound`, what a game plays: its variations and its options (AUD-30's first part; AGENTS.audio.md
+// decisions 6, 103 and 104).
+// - A `Sound` is made from a mixer, `Sound.make(mixer:, variations:, options:)`, and owned by the program, a counted
+//   resource: copies share it, and the last drop gives its place back. The mixer holds at most `soundCapacity` at once,
+//   1,024 by default, and a make past it is `TooManySounds`.
+// - Its variations are each a buffer and a weight; it keeps the list it is given.
+// - `SoundOptions` holds its gain (1), priority (0 the most important to 256, 128) and fade (10 ms).
+// - Its refusals change nothing: no variations, or weights all 0, `NotSupported`; a weight, the gain or the fade below
+//   0 or not finite, or a priority outside 0 to 256, `Range`; no room in the mixer's memory, `OutOfMemory`.
+
+import { Tally, named, countedIn, bufferOf,
+         audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer,
+         audio::AudioBufferOptions, audio::AudioMemory,
+         audio::sound::Mixer, audio::sound::MixerOptions, audio::sound::Refusal, audio::sound::Sound,
+         audio::sound::SoundOptions, audio::sound::Variation, std::collections::DynamicArray };
+
+export { soundTests, mixerIn, variationsOf, soundOf };
+
+// A mixer of `sounds` sounds over an offline context of 16 rows, 512 frames at 48 kHz, its memory `memory`; or none.
+fn Optional<Mixer<OfflineAudioContext>> mixerIn(isize sounds, AudioMemory memory) {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 512, sampleRate: 48000);
+    o.framesPerUpdate = 128;
+    o.nodeCapacity = 16;
+    o.connectionCapacity = 32;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return Optional::None; } };
+    MixerOptions m = MixerOptions.make();
+    m.soundCapacity = sounds;
+    m.memory = memory;
+    Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> rm = Mixer.make(context: give context, options: m);
+    return match (give rm) { case Ok(value: x): Optional::Some(value: give x); case Err(error: e): Optional::None; };
+}
+
+// Adds `count` variations to `list`, each a silent mono buffer of 64 frames weighted `weight`.
+unsafe fn void addTo(ref DynamicArray<Variation> list, isize count, float32 weight) {
+    isize i = 0;
+    while (i < count) {
+        Optional<AudioBuffer> b = bufferOf(channels: 1, length: 64, rate: 48000);
+        match (give b) {
+            case Some(value: x): list.add(item: Variation.make(buffer: give x, weight: weight));
+            case None: {}
+        };
+        i = i + 1;
+    }
+}
+
+// `count` such variations, each weighted `weight`.
+unsafe fn DynamicArray<Variation> variationsOf(isize count, float32 weight) {
+    DynamicArray<Variation> list = DynamicArray::<Variation>.empty();
+    addTo(list: list, count: count, weight: weight);
+    return list;
+}
+
+// A sound in `mixer` of the variations in `list`, the list staying the caller's.
+unsafe fn Result<Sound, AudioError> soundOf(ref Mixer<OfflineAudioContext> mixer, ref DynamicArray<Variation> list,
+                                            SoundOptions options) {
+    return Sound.make(mixer: mixer, variations: list.view(), options: options);
+}
+
+// A sound in `mixer` of `count` variations weighted `weight`.
+unsafe fn Result<Sound, AudioError> plainIn(ref Mixer<OfflineAudioContext> mixer, isize count, float32 weight,
+                                            SoundOptions options) {
+    DynamicArray<Variation> list = variationsOf(count: count, weight: weight);
+    return soundOf(mixer: mixer, list: list, options: options);
+}
+
+// "" when `r` is refused with the error named `want`, or why not.
+fn string refusedAs(Result<Sound, AudioError> r, const ref string want, const ref string what) {
+    return match (give r) {
+        case Ok(value: s): "${what} was taken";
+        case Err(error: e): { string n = named(e: e); if (n == want) { return ""; } return "${what} was ${n}, not ${want}"; }
+    };
+}
+
+// "" when `r` was taken, or why not.
+fn string takenAs(Result<Sound, AudioError> r, const ref string what) {
+    return match (give r) {
+        case Ok(value: s): "";
+        case Err(error: e): { string n = named(e: e); return "${what} was ${n}"; }
+    };
+}
+
+// A sound keeps its variations and its options: the defaults, then values set.
+unsafe fn string keeps() {
+    Optional<Mixer<OfflineAudioContext>> rm = mixerIn(sounds: 4, memory: AudioMemory.global());
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Optional<AudioBuffer> made = bufferOf(channels: 1, length: 64, rate: 48000);
+    AudioBuffer b = match (give made) { case Some(value: x): give x; case None: { return "the buffer was refused"; } };
+    Variation one = Variation.make(buffer: give b, weight: 2.5);
+    Variation other = copy one;
+    float32 w = other.weight();
+    AudioBuffer shared = other.buffer();
+    int64 frames = shared.length();
+    if (w != 2.5 || frames != 64) { return "a copied variation answered weight ${w} and ${frames} frames, where 2.5 and 64 were due"; }
+    SoundOptions d = SoundOptions.make();
+    if (d.gain != 1 || d.priority != 128 || d.fade != 0.01) {
+        return "the defaults were gain ${d.gain}, priority ${d.priority} and fade ${d.fade}, where 1, 128 and 0.01 were due";
+    }
+    Result<Sound, AudioError> r1 = plainIn(mixer: m, count: 3, weight: 1, options: d);
+    Sound s1 = match (give r1) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the sound was refused: ${n}"; } };
+    isize n1 = s1.variations();
+    if (n1 != 3) { return "the sound held ${n1} variations, where its 3 were due"; }
+    float32 g = s1.gain();
+    int32 p = s1.priority();
+    float32 f = s1.fade();
+    if (g != 1 || p != 128 || f != 0.01) { return "the sound answered gain ${g}, priority ${p} and fade ${f}, where its options' 1, 128 and 0.01 were due"; }
+    SoundOptions o = SoundOptions.make();
+    o.gain = 0.25;
+    o.priority = 0;
+    o.fade = 0;
+    Result<Sound, AudioError> r2 = plainIn(mixer: m, count: 1, weight: 2, options: o);
+    Sound s2 = match (give r2) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the second sound was refused: ${n}"; } };
+    g = s2.gain();
+    p = s2.priority();
+    f = s2.fade();
+    isize n2 = s2.variations();
+    if (n2 != 1 || g != 0.25 || p != 0 || f != 0) {
+        return "the second sound answered ${n2} variations, gain ${g}, priority ${p} and fade ${f}, where 1, 0.25, 0 and 0 were due";
+    }
+    o.priority = 256;
+    Result<Sound, AudioError> r3 = plainIn(mixer: m, count: 2, weight: 0, options: o);
+    DynamicArray<Variation> mixed = variationsOf(count: 1, weight: 0);
+    addTo(list: mixed, count: 1, weight: 3);
+    Result<Sound, AudioError> r4 = soundOf(mixer: m, list: mixed, options: o);
+    Sound s4 = match (give r4) {
+        case Ok(value: x): give x;
+        case Err(error: e): { string n = named(e: e); return "a priority of 256 with one weight of 0 was ${n}"; }
+    };
+    p = s4.priority();
+    if (p != 256) { return "the last sound answered priority ${p}, where 256 was due"; }
+    DynamicArray<Variation> later = variationsOf(count: 1, weight: 3);
+    addTo(list: later, count: 1, weight: 0);
+    string taken = takenAs(r: soundOf(mixer: m, list: later, options: o), what: "a weight of 3 before one of 0");
+    if (!taken.isEmpty()) { return taken; }
+    return refusedAs(r: r3, want: "NotSupported", what: "weights all 0");
+}
+
+// Each refusal changes nothing: in a mixer of one sound, a valid make is taken after them all.
+unsafe fn string refusals() {
+    Optional<Mixer<OfflineAudioContext>> rm = mixerIn(sounds: 1, memory: AudioMemory.global());
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    float32 zero = 0;
+    float32 nan = zero / zero;
+    float32 inf = 1.0 / zero;
+    string why = refusedAs(r: plainIn(mixer: m, count: 0, weight: 1, options: SoundOptions.make()),
+                           want: "NotSupported", what: "no variations");
+    if (!why.isEmpty()) { return why; }
+    InlineArray<float32>#(4) weights = [-1, nan, inf, -inf];
+    isize i = 0;
+    while (i < 4) {
+        float32 w = weights[i];
+        DynamicArray<Variation> v = variationsOf(count: 1, weight: 1);
+        addTo(list: v, count: 1, weight: w);
+        why = refusedAs(r: soundOf(mixer: m, list: v, options: SoundOptions.make()), want: "Range", what: "a weight of ${w}");
+        if (!why.isEmpty()) { return why; }
+        SoundOptions g = SoundOptions.make();
+        g.gain = w;
+        why = refusedAs(r: plainIn(mixer: m, count: 1, weight: 1, options: g), want: "Range", what: "a gain of ${w}");
+        if (!why.isEmpty()) { return why; }
+        SoundOptions f = SoundOptions.make();
+        f.fade = w;
+        why = refusedAs(r: plainIn(mixer: m, count: 1, weight: 1, options: f), want: "Range", what: "a fade of ${w}");
+        if (!why.isEmpty()) { return why; }
+        i = i + 1;
+    }
+    InlineArray<int32>#(2) priorities = [-1, 257];
+    i = 0;
+    while (i < 2) {
+        SoundOptions p = SoundOptions.make();
+        p.priority = priorities[i];
+        int32 pv = p.priority;
+        why = refusedAs(r: plainIn(mixer: m, count: 1, weight: 1, options: p), want: "Range", what: "a priority of ${pv}");
+        if (!why.isEmpty()) { return why; }
+        i = i + 1;
+    }
+    return takenAs(r: plainIn(mixer: m, count: 1, weight: 1, options: SoundOptions.make()),
+                   what: "after the refusals, the mixer's one sound");
+}
+
+// The mixer holds soundCapacity sounds at once: one more is TooManySounds; a copy shares its sound's place, and the last
+// drop gives it back.
+unsafe fn string capacity() {
+    Optional<Mixer<OfflineAudioContext>> rm = mixerIn(sounds: 2, memory: AudioMemory.global());
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<Sound, AudioError> ra = plainIn(mixer: m, count: 1, weight: 1, options: SoundOptions.make());
+    Sound a = match (give ra) { case Ok(value: x): give x; case Err(error: e): { return "the first sound was refused"; } };
+    {
+        Result<Sound, AudioError> rb = plainIn(mixer: m, count: 1, weight: 1, options: SoundOptions.make());
+        Sound b = match (give rb) { case Ok(value: x): give x; case Err(error: e): { return "the second sound was refused"; } };
+        string why = refusedAs(r: plainIn(mixer: m, count: 1, weight: 1, options: SoundOptions.make()),
+                               want: "TooManySounds", what: "a third sound in a mixer of two");
+        if (!why.isEmpty()) { return why; }
+    }
+    Sound kept = copy a;
+    {
+        Sound gone = give a;
+    }
+    Result<Sound, AudioError> rc = plainIn(mixer: m, count: 1, weight: 1, options: SoundOptions.make());
+    Sound c = match (give rc) { case Ok(value: x): give x; case Err(error: e): { return "the second's place did not come back at its drop"; } };
+    return refusedAs(r: plainIn(mixer: m, count: 1, weight: 1, options: SoundOptions.make()),
+                     want: "TooManySounds", what: "a sound whose place a copy still held");
+}
+
+// A soundCapacity below 1 is NotSupported, the context handed back; and a mixer's memory with no room is OutOfMemory, at
+// the mixer's make and at a sound's.
+unsafe fn string memoryAndOptions() {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 512, sampleRate: 48000);
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return "the context was refused"; } };
+    MixerOptions none = MixerOptions.make();
+    none.soundCapacity = 0;
+    Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> r0 = Mixer.make(context: give context, options: none);
+    Refusal<OfflineAudioContext> f0 = match (give r0) { case Ok(value: x): { return "a soundCapacity of 0 was taken"; } case Err(error: e): give e; };
+    string n0 = named(e: f0.error());
+    if (n0 != "NotSupported") { return "a soundCapacity of 0 was ${n0}, not NotSupported"; }
+    OfflineAudioContext back = match (give f0) { case Refused(error: w, context: c): give c; };
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = 0;
+    UnsafePtr<int64> c = addr(of: cells[0]);
+    MixerOptions starved = MixerOptions.make();
+    starved.memory = countedIn(cells: c);
+    Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> r1 = Mixer.make(context: give back, options: starved);
+    Refusal<OfflineAudioContext> f1 = match (give r1) { case Ok(value: x): { return "a mixer with no memory was made"; } case Err(error: e): give e; };
+    string n1 = named(e: f1.error());
+    if (n1 != "OutOfMemory") { return "a mixer with no memory was ${n1}, not OutOfMemory"; }
+    if (cells[0] != 0) { return "the refused mixer left ${cells[0]} blocks drawn"; }
+    OfflineAudioContext again = match (give f1) { case Refused(error: w, context: k): give k; };
+    cells[3] = -1;
+    MixerOptions counted = MixerOptions.make();
+    counted.memory = countedIn(cells: c);
+    counted.soundCapacity = 1;
+    Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> r2 = Mixer.make(context: give again, options: counted);
+    Mixer<OfflineAudioContext> m = match (give r2) { case Ok(value: x): give x; case Err(error: e): { return "the counted mixer was refused"; } };
+    // Every budget from what the mixer drew up to a sound's: each make short of it OutOfMemory, leaving no block drawn;
+    // one at least refused after its first draw; and the make that fits taken, so no refusal kept the mixer's one place.
+    int64 drawn = cells[1];
+    int64 blocks = cells[0];
+    int64 budget = drawn;
+    bool taken = false;
+    bool second = false;
+    while (!taken) {
+        if (budget > drawn + 65536) { return "no budget up to 64 KiB past the mixer's took a sound"; }
+        cells[3] = budget;
+        int64 draws = cells[2];
+        Result<Sound, AudioError> r = plainIn(mixer: m, count: 2, weight: 1, options: SoundOptions.make());
+        string n = match (give r) { case Ok(value: x): ""; case Err(error: e): named(e: e); };
+        if (n.isEmpty()) {
+            taken = true;
+        } else {
+            if (n != "OutOfMemory") { return "a sound with a budget of ${budget} B was ${n}, not OutOfMemory"; }
+            if (cells[0] != blocks) { return "a sound refused with a budget of ${budget} B left ${cells[0]} blocks drawn, where ${blocks} were due"; }
+            if (cells[2] > draws) { second = true; }
+        }
+        budget = budget + 1;
+    }
+    if (budget == drawn + 1) { return "a sound was taken with no room past what the mixer drew"; }
+    if (!second) { return "no budget refused a sound after its first draw"; }
+    return "";
+}
+
+// A sound holds its variations' buffers: the program's list dropped, their blocks stay drawn while a copy of the sound
+// lives, and go at its last drop.
+unsafe fn string holdsBuffers() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    UnsafePtr<int64> c = addr(of: cells[0]);
+    Optional<Mixer<OfflineAudioContext>> rm = mixerIn(sounds: 4, memory: AudioMemory.global());
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<Sound, AudioError> r = Result::Err(error: AudioError::NotSupported);
+    int64 held = 0;
+    {
+        DynamicArray<Variation> list = DynamicArray::<Variation>.empty();
+        isize i = 0;
+        while (i < 2) {
+            AudioBufferOptions o = AudioBufferOptions.make(length: 64, sampleRate: 48000);
+            o.memory = countedIn(cells: c);
+            Result<AudioBuffer, AudioError> made = AudioBuffer.make(options: o);
+            AudioBuffer b = match (give made) { case Ok(value: x): give x; case Err(error: e): { return "a buffer was refused"; } };
+            list.add(item: Variation.make(buffer: give b, weight: 1));
+            i = i + 1;
+        }
+        held = cells[0];
+        r = soundOf(mixer: m, list: list, options: SoundOptions.make());
+    }
+    Sound s = match (give r) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the sound was ${n}"; } };
+    if (held < 2 || cells[0] != held) { return "with the program's list dropped, ${cells[0]} blocks were drawn, where the buffers' ${held} were due"; }
+    Sound kept = copy s;
+    {
+        Sound gone = give s;
+    }
+    if (cells[0] != held) { return "with a copy of the sound kept, ${cells[0]} blocks were drawn, where the buffers' ${held} were due"; }
+    {
+        Sound last = give kept;
+    }
+    if (cells[0] != 0) { return "the sound's last drop left ${cells[0]} blocks drawn"; }
+    return "";
+}
+
+unsafe fn void soundTests(ref Tally t) {
+    t.verdict(name: "sound: a sound keeps its variations and its options, the defaults gain 1, priority 128 and fade 10 ms, and a variation its buffer and weight",
+              why: keeps());
+    t.verdict(name: "sound: no variations or weights all 0 are NotSupported, a weight, gain or fade below 0 or not finite or a priority outside 0 to 256 Range, changing nothing",
+              why: refusals());
+    t.verdict(name: "sound: a sound holds its variations' buffers, the program's list dropped, until its last copy goes",
+              why: holdsBuffers());
+    t.verdict(name: "sound: the mixer holds soundCapacity sounds, one more TooManySounds, a copy sharing its place until the last drop",
+              why: capacity());
+    t.verdict(name: "sound: a soundCapacity below 1 is NotSupported, and no room in the mixer's memory OutOfMemory, at its make and at each of a sound's draws, giving its place back",
+              why: memoryAndOptions());
+}

@@ -135,6 +135,18 @@
           },
           "code": 138844,
           "why": "audio::sound's first step (AUD-30's first part, decision 104): BaseAudioContext gains update() and currentTime(), by which the mixer drives either context, so the contract's dispatch table names AudioContext's own, each now a function of its own where it was only inlined. Measured with names kept (EMCC_CFLAGS=--profiling-funcs) on the isolated route against the build before it: 57 B more raw code, AudioContext.update 35 B and currentTime 22 B, and 84 B of raw wasm with their table entries; 76 B on each page route's wasm and 3 B in the worklet's JS. The sound module adds nothing, the loop not importing it: built without it, every route was the same to the byte. After brotli the page route is 34 B more, without WAV 88 B less and isolated 215 B less."
+        },
+        {
+          "date": "2026-12-16",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 82441,
+            "loop.js": 13774,
+            "loop-worklet.js": 42706
+          },
+          "code": 138921,
+          "why": "AUD-30 step 2a: AudioError's messages name the sound's refusals (NotSupported, Range, OutOfMemory) and the new TooManySounds, about 290 bytes more of text in the wasm's data, 269 to 288 B raw on the routes; its code is 3 B less and the worklet's unchanged, and no function of audio::sound is linked into the loop"
         }
       ]
     },
@@ -261,6 +273,17 @@
           },
           "code": 95732,
           "why": "audio::sound's first step (AUD-30's first part, decision 104): BaseAudioContext gains update() and currentTime(), by which the mixer drives either context, so the contract's dispatch table names AudioContext's own, each now a function of its own where it was only inlined. Measured with names kept (EMCC_CFLAGS=--profiling-funcs) on the isolated route against the build before it: 57 B more raw code, AudioContext.update 35 B and currentTime 22 B, and 84 B of raw wasm with their table entries; 76 B on each page route's wasm and 3 B in the worklet's JS. The sound module adds nothing, the loop not importing it: built without it, every route was the same to the byte. After brotli the page route is 34 B more, without WAV 88 B less and isolated 215 B less."
+        },
+        {
+          "date": "2026-12-16",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 82424,
+            "loop.js": 13649
+          },
+          "code": 96073,
+          "why": "AUD-30 step 2a: AudioError's messages name the sound's refusals (NotSupported, Range, OutOfMemory) and the new TooManySounds, about 290 bytes more of text in the wasm's data, 269 to 288 B raw on the routes; its code is 3 B less and the worklet's unchanged, and no function of audio::sound is linked into the loop"
         }
       ]
     },
@@ -386,6 +409,18 @@
           },
           "code": 137213,
           "why": "audio::sound's first step (AUD-30's first part, decision 104): BaseAudioContext gains update() and currentTime(), by which the mixer drives either context, so the contract's dispatch table names AudioContext's own, each now a function of its own where it was only inlined. Measured with names kept (EMCC_CFLAGS=--profiling-funcs) on the isolated route against the build before it: 57 B more raw code, AudioContext.update 35 B and currentTime 22 B, and 84 B of raw wasm with their table entries; 76 B on each page route's wasm and 3 B in the worklet's JS. The sound module adds nothing, the loop not importing it: built without it, every route was the same to the byte. After brotli the page route is 34 B more, without WAV 88 B less and isolated 215 B less."
+        },
+        {
+          "date": "2026-12-16",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 81008,
+            "loop.js": 13774,
+            "loop-worklet.js": 42706
+          },
+          "code": 137488,
+          "why": "AUD-30 step 2a: AudioError's messages name the sound's refusals (NotSupported, Range, OutOfMemory) and the new TooManySounds, about 290 bytes more of text in the wasm's data, 269 to 288 B raw on the routes; its code is 3 B less and the worklet's unchanged, and no function of audio::sound is linked into the loop"
         }
       ]
     }

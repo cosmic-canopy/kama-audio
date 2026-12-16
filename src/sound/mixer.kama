@@ -7,19 +7,26 @@
 //   type, for a program that also wires nodes.
 // - **It is built on the lower tier's public API alone** (decision 2). Its master bus is a `GainNode` of its own into
 //   the destination: a node row and a connection of the context's.
+// - **Its sounds share its state,** one block drawn from `MixerOptions.memory` at its make (decision 36), and every
+//   sound's is drawn from the same memory, at most `soundCapacity` held at once. It implements `SoundMixer`, through
+//   which `Sound.make` reaches that state with a key only the package mints.
 // - **A make it refuses hands the context back,** in a `Refusal` with the `AudioError` why, so a refused make never
-//   costs the program its context: an option outside its range is `NotSupported`, checked before anything is made; a
-//   context with no room for the master answers as the graph does, the master made for it dropped.
+//   costs the program its context: an option outside its range is `NotSupported`, checked before anything is made; no
+//   room in its memory for its state is `OutOfMemory`; a context with no room for the master answers as the graph does,
+//   the master made for it dropped.
 // - **Levels are linear gains** (decision 104), as the graph's `GainNode` is: `gainOf(decibels:)` and
 //   `decibelsOf(gain:)` convert, 20·log10 of the gain, so 0 dB is a gain of 1 and a gain of 0 minus infinity dB.
 
-import { audio::BaseAudioContext, audio::AudioError, audio::GainNode, std::math::pow, std::math::log10 };
+import { audio::BaseAudioContext, audio::AudioError, audio::AudioMemory, audio::GainNode, audio::mix::MixerState,
+         audio::mix::MixerKey, SoundMixer, std::memory::Shared, std::math::pow, std::math::log10 };
 
 export { Mixer, MixerOptions, Refusal, gainOf, decibelsOf };
 
 // What a mixer holds, declared at its make (decision 6).
 type value MixerOptions {
-    public isize voiceCapacity = 64;   // the voices it plays at once, at least 1 (decision 103)
+    public isize voiceCapacity = 64;               // the voices it plays at once, at least 1 (decision 103)
+    public isize soundCapacity = 1024;             // the sounds held at once, at least 1
+    public AudioMemory memory = AudioMemory.global();   // what its state and its sounds' are drawn from (decision 36)
 
     public ctor make() {}
 }
@@ -42,14 +49,21 @@ fn Optional<AudioError> failed(Result<Unit, AudioError> r) {
     return match (r) { case Ok(value: u): Optional::None; case Err(error: e): Optional::Some(value: e); };
 }
 
-type resource Mixer<C: BaseAudioContext> {
+type resource Mixer<C: BaseAudioContext> implements SoundMixer {
     C held;
     GainNode master;
+    Shared<MixerState, AudioMemory> sounds;
 
     public ctor Result<Mixer<C>, Refusal<C>> make(C context, MixerOptions options) {
-        if (options.voiceCapacity < 1) {
+        if (options.voiceCapacity < 1 || options.soundCapacity < 1) {
             return Result::Err(error: Refusal::Refused(error: AudioError::NotSupported, context: give context));
         }
+        Optional<Shared<MixerState, AudioMemory>> drawn =
+            try new(allocator: options.memory) MixerState.make(memory: options.memory, soundCapacity: options.soundCapacity);
+        Shared<MixerState, AudioMemory> state = match (give drawn) {
+            case Some(value: s): give s;
+            case None: { return Result::Err(error: Refusal::Refused(error: AudioError::OutOfMemory, context: give context)); }
+        };
         Result<GainNode, AudioError> made = GainNode.make(context: context);
         GainNode m = match (give made) {
             case Ok(value: g): give g;
@@ -62,6 +76,7 @@ type resource Mixer<C: BaseAudioContext> {
         };
         this.held = give context;
         this.master = give m;
+        this.sounds = give state;
     }
 
     // A frame's work (decision 10): the context's update, then the upper tier's.
@@ -69,6 +84,9 @@ type resource Mixer<C: BaseAudioContext> {
 
     // The context the mixer owns, as its own type.
     public fn ref C context() { return this.held; }
+
+    // The state its sounds share (`SoundMixer`), reached with a key only the package mints.
+    public fn Shared<MixerState, AudioMemory> stateFor(MixerKey key) { return copy this.sounds; }
 }
 
 // The linear gain of a level in dB: 10^(dB/20), so 0 dB is 1 and minus infinity 0.

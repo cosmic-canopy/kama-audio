@@ -108,6 +108,7 @@ fn string named(AudioError e) {
         case TooManyBuffers: "TooManyBuffers";
         case TooManyParameters: "TooManyParameters";
         case Encoding: "Encoding";
+        case TooManySounds: "TooManySounds";
     };
 }
 

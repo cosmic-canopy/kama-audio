@@ -19,6 +19,7 @@
     "dsp": { "visibility": "public" },
     "sound": { "visibility": "public" },
     "graph": { "visibility": "internal" },
+    "mix": { "visibility": "internal" },
     "store": { "visibility": "internal" },
     "codec": { "visibility": "internal" }
   },

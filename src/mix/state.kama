@@ -1,0 +1,37 @@
+// audio::mix, internal: the state a mixer and the sounds made from it share (AUD-30's first part; AGENTS.audio.md
+// decisions 103 and 104).
+//
+// - **`MixerState`** is drawn from the mixer's memory at its make, by `try new`, and held by the mixer and by every
+//   sound made from it, so a sound outliving its mixer still gives its place back to a state that is there.
+// - **`MixerKey`** is what `SoundMixer.stateFor` asks for. This module is internal, so a program can name neither the
+//   key nor the state, as `audio::graph`'s `ContextKey` keeps a context's.
+
+import { audio::AudioMemory };
+
+export { MixerState, MixerKey };
+
+type value MixerKey {
+    public ctor mint() { }
+}
+
+type resource MixerState {
+    AudioMemory heap;
+    isize capacity = 0;   // the sounds held at once (`MixerOptions.soundCapacity`)
+    isize held = 0;       // the sounds held now
+
+    public ctor make(AudioMemory memory, isize soundCapacity) {
+        this.heap = memory;
+        this.capacity = soundCapacity;
+    }
+
+    // The memory the mixer was made with, from which each sound's state is drawn.
+    public const fn AudioMemory memory() { return this.heap; }
+
+    // Whether a sound can be taken now.
+    public const fn bool hasRoom() { return this.held < this.capacity; }
+
+    // A sound's place taken, once its state is drawn, and given back at its state's drop.
+    public fn void takeSound() { this.held = this.held + 1; }
+
+    public fn void giveSound() { this.held = this.held - 1; }
+}

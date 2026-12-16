@@ -1430,7 +1430,35 @@ natively. What it built is SPEC.md; how, session by session, follows.
        - **The editor's kama diagnostics are stale:** VS Code's `cosmic-canopy.kama-0.9.1` runs a server older than kama
          0.9.1015, which flags `when` as reserved and the package's own imports as missing; the pin and kama's `dev`
          take both. The compiler is the authority.
-       - **Next:** CI on the push; then step 2, a `Sound`, its plays and its `Voice`.
+       - **Step 2, laid out in three commits:**
+         - 2a, `Sound.make(mixer:, variations:, options:)`, a counted resource made through a contract the mixer
+           implements, as a node is made through `BaseAudioContext`, its state drawn from the mixer's memory and
+           `soundCapacity` (1,024 by default) bounding how many are held: each variation a buffer and a weight, and
+           `SoundOptions`' gain, priority (0 to 256, 128) and fade (10 ms), each refused at the make outside its range;
+         - 2b, `play(sound:)` returning a `Voice`, its source and gain made at the call and started at 0, "now", into
+           the master; `update()` freeing a voice whose source ended; a call naming a voice that ended or was stolen
+           answering it gone. Until step 4's picks a play takes the first variation, a stopgap inside the build;
+         - 2c, a stop's fade: the voice's gain ramped to 0 over its sound's fade, then its source stopped, its slot free
+           at once and its nodes playing the fade out.
+       - **CI on a8ae3ed:** Linux and Windows green.
+       - **Step 2a, built** (2026-12-16): `Sound`, `SoundOptions`, `Variation` and the `SoundMixer` contract in
+         `src/sound/sound.kama`, and the internal `audio::mix` (`src/mix/state.kama`): `MixerState`, which the mixer and
+         its sounds share, and `MixerKey`, as `audio::graph`'s `ContextKey` keeps a context's state. `MixerOptions` gains
+         `soundCapacity` (1,024) and `memory`, from which the mixer's state is one block; `AudioError` gains
+         `TooManySounds`. Three details settled for the owner to object to:
+         - **The variations are a `ConstView<Variation>`, copied into the mixer's memory,** not a `DynamicArray` given:
+           kama's ctors cannot be generic, so a given list would be the global heap's. The whole sound lives in the
+           memory the program chose, and the program's list stays its own.
+         - **A sound's state holds the mixer's place from its make to its drop,** so a box refused after the variations
+           were drawn gives the place back as its state drops (`try new … give built` drops what it could not box).
+         - **No variations is `NotSupported` as weights all 0 are,** one check, since no variations sum to 0.
+         Red first on four cases, a sound always refused and a mixer drawing nothing from its memory; then `keeps`
+         sharpened with a variation's copy, the memory case swept every budget byte by byte, and `holdsBuffers` written.
+         45 mutations, all caught, one after `keeps` gained a weight of 3 before one of 0 (SPEC § Proved by mutation, The
+         sound). 564 cases natively in debug, none failed. The loop's web code re-recorded on each route: `AudioError`'s
+         messages' new text, 269 to 288 B raw in the wasm's data and 77 to 341 B after brotli, the code 3 B less and the
+         worklet unchanged, no function of `audio::sound` linked; the FEATURES budgets 138.9 KB and WAV's 1.4 KB.
+       - **Next:** CI on the push; then step 2b. Its open detail: what a call naming a gone voice answers.
        - **The empty `kama.lock` at the package's root,** dated 2026-12-15 and untracked, is not this session's, and is
          left as found.
 

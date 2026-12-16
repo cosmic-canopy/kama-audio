@@ -1405,8 +1405,12 @@ natively. What it built is SPEC.md; how, session by session, follows.
          is "now" too, and is asked when `audio::sound`'s stop sends one. The comparison is 7 B of raw wasm on every
          route and shifts every byte after it, so after brotli the loop's web code moved from 86 B less to 130 B more
          by route; re-recorded with that reason, the budgets 138.8 KB and WAV's 1.5 KB.
-       - **Next:** CI on `3c61ccd` (Linux's count again, the clamped-max read in `mixInto`); then `audio::sound`; then
-         `examples/sfx`'s first form.
+       - **CI on `3c61ccd`:** Windows green; macOS found no runner in 15 minutes; Linux counted the loop's render at
+         17,250,624 instructions a second, 6,750 over its record (0.04 %). Counted function by function in the
+         container (a `--cc` wrapper adding `-g`, the stripped build's total kept to the instruction), the whole rise
+         is `Engine::mixInto`'s, 10 a quantum on aarch64: the clamped-max bound read and tested at every mix. Recorded
+         with that reason.
+       - **Next:** CI on the push; then `audio::sound`; then `examples/sfx`'s first form.
        - **The empty `kama.lock` at the package's root,** dated 2026-12-15 and untracked, is not this session's, and is
          left as found.
 

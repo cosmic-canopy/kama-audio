@@ -273,6 +273,20 @@
           17243874
         ],
         "why": "Raised by AUD-30's first part's first build, the parameter pool (decision 105), read from CI's Linux job on 8106574, its 3 runs the same to the instruction: 1,005,000 more a second of audio, 6.19 %, so 2,680 more in each of the 375 quanta a second renders. The pool makes the listener's nine parameters the context's own, so every quantum ends each of them as it ends a node's (decision 42), its value at the quantum's first and last frames read and its timeline's begun events dropped, whether or not a panner hears it; and each node's parameters past its own two are reached through its chain of chunks. The loop holds no panner, so the nine ends are the most of it."
+      },
+      {
+        "date": "2026-12-16",
+        "kama": "0.9.1136+g856223c0",
+        "arch": "x86_64",
+        "cc": "clang 21.1.8",
+        "libc": "glibc 2.43",
+        "valgrind": "valgrind-3.26.0",
+        "runs": [
+          17250624,
+          17250624,
+          17250624
+        ],
+        "why": "Raised by AUD-30's first part's panner render (3c61ccd), read from CI's Linux job, its 3 runs the same to the instruction: 6,750 more a second of audio, 0.04 %, so 18 more in each of the 375 quanta. Counted function by function in a container on this Mac (aarch64, clang 18.1.3, glibc 2.39, Valgrind 3.22.0; the build with -g counting the stripped build's total to the instruction), 217f336 against 3c61ccd: the whole rise is in Engine::mixInto, 1,263,000 to 1,266,750 instructions a second of audio there, 10 a quantum, and no other function moved. It is the clamped-max bound, Web Audio's channel count mode for the panner, a byte in each output's state, read and tested at every mix whether or not a panner is mixed. The loop holds no panner, so its render is otherwise unchanged."
       }
     ]
   }

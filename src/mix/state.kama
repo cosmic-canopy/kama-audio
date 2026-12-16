@@ -24,6 +24,9 @@ type resource MixerState {
         this.capacity = soundCapacity;
     }
 
+    // Where this state is: what tells one mixer from another.
+    public unsafe const fn UnsafeConstPtr<MixerState> where() { return addr(of: this); }
+
     // The memory the mixer was made with, from which each sound's state is drawn.
     public const fn AudioMemory memory() { return this.heap; }
 

@@ -1458,7 +1458,27 @@ natively. What it built is SPEC.md; how, session by session, follows.
          sound). 564 cases natively in debug, none failed. The loop's web code re-recorded on each route: `AudioError`'s
          messages' new text, 269 to 288 B raw in the wasm's data and 77 to 341 B after brotli, the code 3 B less and the
          worklet unchanged, no function of `audio::sound` linked; the FEATURES budgets 138.9 KB and WAV's 1.4 KB.
-       - **Next:** CI on the push; then step 2b. Its open detail: what a call naming a gone voice answers.
+       - **CI on 09041bf:** Linux and Windows green; macOS found no runner in 15 minutes. On a8ae3ed macOS's gate was
+         cancelled mid-run by 09041bf's push, its steps before it green. This Mac's gate stands in.
+       - **Step 2b, built** (2026-12-16): `Mixer.play(sound:)` answers a `Voice`, a value of the mixer's `SlotTable` id,
+         made only by the mixer (`friend Mixer[of, id]`), `Voice.none()` naming none as a program or a component holds
+         one before its first play; the voice an `AudioBufferSourceNode` of the sound's variation into a `GainNode` at
+         its gain into the master, started at 0, "now", its `VoiceRow` holding both nodes and a copy of the sound.
+         `update()` frees a voice whose source ended, its slot free at its next generation; `playing(voice:)` answers
+         whether it is held, false for a gone or stale id. The id table and the rows are drawn from the mixer's memory,
+         sized by `voiceCapacity`. Details settled for the owner to object to:
+         - **a sound of another mixer is `InvalidAccess`,** as Web Audio refuses another context's node, since the
+           buses of step 5 are a mixer's own: `Sound.pick(key:, mixer:)` compares the states' places;
+         - **every voice playing is `TooManyVoices`** until step 3's stealing, then the answer of a sound that refuses;
+         - **a query on a gone voice answers false, never an error;** an action on one, step 2c's stop first, answers
+           an error (decision 103's `ERR_INVALID_HANDLE`), its variant settled there;
+         - **the pick is a stopgap:** the first variation weighted above 0, held by `firstHeard`, which step 4's seeded
+           picks replace.
+         Red first on six cases; four sharpened or written after; 36 mutations, 34 caught, 2 shown equivalent, one of
+         them, the gain into the destination past the master, for step 5's cases to hold once the master's level can
+         be set. 571 cases natively in debug, none failed. The loop's web code re-recorded: `TooManyVoices` and
+         `InvalidAccess`' new text, 160 to 179 B raw.
+       - **Next:** CI on the push; this Mac's whole gate, macOS's leg; then step 2c, a stop's fade.
        - **The empty `kama.lock` at the package's root,** dated 2026-12-15 and untracked, is not this session's, and is
          left as found.
 

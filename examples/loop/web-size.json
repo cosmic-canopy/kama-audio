@@ -147,6 +147,18 @@
           },
           "code": 138921,
           "why": "AUD-30 step 2a: AudioError's messages name the sound's refusals (NotSupported, Range, OutOfMemory) and the new TooManySounds, about 290 bytes more of text in the wasm's data, 269 to 288 B raw on the routes; its code is 3 B less and the worklet's unchanged, and no function of audio::sound is linked into the loop"
+        },
+        {
+          "date": "2026-12-16",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 82467,
+            "loop.js": 13759,
+            "loop-worklet.js": 42706
+          },
+          "code": 138932,
+          "why": "AUD-30 step 2b: AudioError gains TooManyVoices and InvalidAccess's message names a sound of another mixer, about 160 bytes more of text in the wasm's data, 160 to 179 B raw on the routes; its code is 3 B more, the message's one more case, the worklet's unchanged, and no function of audio::sound is linked into the loop"
         }
       ]
     },
@@ -284,6 +296,17 @@
           },
           "code": 96073,
           "why": "AUD-30 step 2a: AudioError's messages name the sound's refusals (NotSupported, Range, OutOfMemory) and the new TooManySounds, about 290 bytes more of text in the wasm's data, 269 to 288 B raw on the routes; its code is 3 B less and the worklet's unchanged, and no function of audio::sound is linked into the loop"
+        },
+        {
+          "date": "2026-12-16",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 82371,
+            "loop.js": 13654
+          },
+          "code": 96025,
+          "why": "AUD-30 step 2b: AudioError gains TooManyVoices and InvalidAccess's message names a sound of another mixer, about 160 bytes more of text in the wasm's data, 160 to 179 B raw on the routes; its code is 3 B more, the message's one more case, the worklet's unchanged, and no function of audio::sound is linked into the loop"
         }
       ]
     },
@@ -421,6 +444,18 @@
           },
           "code": 137488,
           "why": "AUD-30 step 2a: AudioError's messages name the sound's refusals (NotSupported, Range, OutOfMemory) and the new TooManySounds, about 290 bytes more of text in the wasm's data, 269 to 288 B raw on the routes; its code is 3 B less and the worklet's unchanged, and no function of audio::sound is linked into the loop"
+        },
+        {
+          "date": "2026-12-16",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 81086,
+            "loop.js": 13781,
+            "loop-worklet.js": 42706
+          },
+          "code": 137573,
+          "why": "AUD-30 step 2b: AudioError gains TooManyVoices and InvalidAccess's message names a sound of another mixer, about 160 bytes more of text in the wasm's data, 160 to 179 B raw on the routes; its code is 3 B more, the message's one more case, the worklet's unchanged, and no function of audio::sound is linked into the loop"
         }
       ]
     }

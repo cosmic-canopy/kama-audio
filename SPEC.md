@@ -21,7 +21,7 @@ Decision 31 sets the first cut:
 | Module | What it holds |
 |---|---|
 | `audio` | the lower tier, Web Audio's graph under Web Audio's names: `AudioMemory`, with the callbacks a program's allocator is handed over as (`AllocateFn`, `ReallocateFn`, `DeallocateFn`), `BaseAudioContext`, `OfflineAudioContext`, `OfflineAudioContextOptions`, `AudioError`, `AudioNode`, `AudioDestinationNode`, `AudioParam`, `GainNode`, `ConstantSourceNode`, `ConstantSourceOptions`, `AudioBufferSourceNode`, `AudioBufferSourceOptions`, `PannerNode`, `PannerOptions`, `PanningModelType`, `DistanceModelType`, `AudioListener`, `AudioBuffer`, `AudioBufferOptions`, its write window (`SamplesWritable`, `ChannelsMut`), `RenderRequest`, `RenderStatus`; the decode, `decodeAudioData`, `DecodeRequest`, `DecodeStatus` and `DecodeOptions`; the real-time context, `AudioContext`, `AudioContextOptions`, `AudioContextState`, `AudioTimestamp` and `AudioPlaybackStats`; and the device it is handed (decisions 53 and 56), `AudioDevice`, `boxDevice`, `DeviceRender`, `DeviceRequest`, `LatencyHint`, `DeviceFormat`, `DeviceError`, `DeviceState`, `DeviceTimestamp`, `DeviceUnderruns`, `DeviceEvent`, `DeviceEventKind`, `ManualDevice`, `ManualDeviceOptions`, the page route's port (`PagePort`, `PageSegment`, `PagePostFn`, `PageReceiveFn`), natively `MiniaudioDevice` and `MiniaudioDeviceOptions`, and on the web `WebAudioDevice` and `WebAudioDeviceOptions` |
-| `audio::sound` | the upper tier (decisions 103 and 104), on the lower tier's public API alone (decision 2): `Mixer`, `MixerOptions`, `Refusal`, `SoundMixer`, `Sound`, `SoundOptions`, `Variation`, `gainOf` and `decibelsOf` so far; voices, buses and emitters next |
+| `audio::sound` | the upper tier (decisions 103 and 104), on the lower tier's public API alone (decision 2): `Mixer`, `MixerOptions`, `Refusal`, `Voice`, `SoundMixer`, `Sound`, `SoundOptions`, `Variation`, `gainOf` and `decibelsOf` so far; buses and emitters next |
 | `audio::mix` | **internal**: what a mixer and the sounds made from it share, `MixerState`, and `MixerKey`, which `SoundMixer.stateFor` asks for, so only the package reaches that state |
 | `audio::rt` | the real-time primitives that the engine and a program's own DSP share: `Ring`, `Backlog`, `SlotTable`, `SlotArray`, `TripleBuffer`, `OutputClock`, `CapacityError`, `slotOf`, `generationOf` |
 | `audio::dsp` | the DSP that the engine and a program's own share, public for `audio::rt`'s reasons (the tests program, and the DAW and speech packages, reach only public modules): `RateConverter` and `RateError` |
@@ -1594,20 +1594,23 @@ public API alone (decision 2), so a program could build it itself.
   `give`, any type of `BaseAudioContext`, so the mixer's type names it, `Mixer<OfflineAudioContext>` or
   `Mixer<AudioContext>`. It returns `Result<Mixer<C>, Refusal<C>>`.
 - **`update()` is a frame's work:** the context's `update()`, then the upper tier's own, so a program's frame is one call,
-  as FMOD Studio's `update()` runs its Core system and miniaudio's `ma_engine` its node graph.
+  as FMOD Studio's `update()` runs its Core system and miniaudio's `ma_engine` its node graph. The upper tier's part
+  frees each voice whose source the context's update read as ended (§ Voices).
 - **`context()` reaches the graph** as its own type, for a program that also wires nodes, starts an offline render or
   resumes a real-time context.
 - **Its master bus is a `GainNode` of its own into the destination:** a node row and a connection of the context's.
 - **`MixerOptions.make()`** declares what it holds (decision 6): `voiceCapacity`, the voices it plays at once, 64 by
   default (decision 103), at least 1; `soundCapacity`, the sounds held at once, 1,024 by default, at least 1; and
   `memory`, the `AudioMemory` its own state and every sound's is drawn from (decision 36), the global heap by default.
-- **Its state is one block of its memory,** shared with every sound made from it, so a sound outliving its mixer gives
-  its place back to a state still there. It implements `SoundMixer` (§ `audio::sound::Sound`).
+- **Its state is drawn from its memory at its make:** the block its sounds share, then its voices' ids and rows, each
+  sized by `voiceCapacity`.
+- **The block its sounds share** is held by every sound made from it too, so a sound outliving its mixer gives its
+  place back to a state still there. It implements `SoundMixer` (§ `audio::sound::Sound`).
 - **A make it refuses hands the context back,** so a refused make never costs the program its context: a `Refusal<C>`
   is `Refused(error:, context:)`, the `AudioError` why and the context as it was, which a consuming `match` gives out.
   Its `error()` reads why, and its `message()` is the error's. Its refusals:
   - an option outside its range is `NotSupported`, checked before anything is made;
-  - no room in its memory for its state is `OutOfMemory`, checked before the master is made;
+  - no room in its memory for its state or its voices' tables is `OutOfMemory`, checked before the master is made;
   - a context with no room for the master answers as the graph does (`TooManyNodes`, `TooManyCommands`,
     `TooManyConnections`). A master made before its connect was refused is released, as any dropped node is, its row
     free once the context's next update has freed it.
@@ -1638,6 +1641,28 @@ public API alone (decision 2), so a program could build it itself.
   - every sound the mixer declared held is `TooManySounds`;
   - no room in the mixer's memory for either block is `OutOfMemory`. A refusal at the second block gives the place
     back as its state drops.
+
+### Voices
+
+- **`play(sound:)` plays a sound now** (decisions 103 and 104), and answers `Result<Voice, AudioError>`. The voice is a
+  `AudioBufferSourceNode` of one of the sound's variations into a `GainNode` at the sound's gain, into the master, its
+  source started at 0, Web Audio's "now", so it is heard from the quantum its commands land in.
+- **A variation weighted 0 never plays.** Until the picks drawn from the mixer's seed, a play takes the first variation
+  weighted above 0.
+- **A `Voice` is a value id** (decision 103): a slot of the mixer's and its generation, as a node's id is (decision
+  34), which the program may copy, keep or drop, dropping it never stopping the voice. `Voice.none()` names none, as a
+  program holds one before its first play. Only the mixer makes one that names a voice.
+- **The mixer holds the voice's nodes and its sound,** so the program may drop its own copy of the sound while it
+  plays, the sound's place staying held.
+- **`update()` frees a voice whose source ended:** its nodes and its copy of the sound dropped, and its slot free at
+  its next generation, so its id names nothing from then on and never reaches the voice that takes the slot.
+- **`playing(voice:)`** answers whether the voice is held: from its play until the update that frees it, and false
+  for a voice freed or `Voice.none()`.
+- **Its refusals change nothing, the voice given back,** in this order:
+  - a sound another mixer made is `InvalidAccess`, as Web Audio refuses another context's node;
+  - every voice playing is `TooManyVoices`;
+  - a context with no room for the voice's nodes, connections, commands or buffer answers as the graph does
+    (`TooManyNodes`, `TooManyConnections`, `TooManyCommands`, `TooManyBuffers`), the nodes made for it dropped.
 
 ### Levels
 
@@ -1679,6 +1704,28 @@ the budget swept byte by byte, and the fifth written, each proved by mutation (�
   no block left drawn, the context handed back; and in a counted mixer of one sound, every budget from what the mixer
   drew to a sound's, byte by byte: each make short of it `OutOfMemory` with no block left drawn, one at least refused
   after its first draw, and the make that fits taken, so no refusal kept the mixer's one place.
+
+`tests/src/voice_tests.kama`, the `voice` cases, 7 of them. Six were seen red against a stub first, a play always
+refused and a mixer drawing no voice tables; then `plays` was sharpened with a variation longer than two updates,
+`refusedPlays` with a row for the source alone and `voiceMemory` with a refusal after the second draw, and
+`firstHeard` was written; each was proved by mutation (§ Proved by mutation, The voices):
+- a sound of 300 frames of 0.5 at gain 0.5 is heard at 0.25 from frame 0 to 300 and silent after, its voice playing
+  after its play and after the updates to frames 128 and 256, and freed four updates in;
+- a sound of a variation weighted 0 before one weighted 3 plays the second;
+- the stopgap, until the picks drawn from the mixer's seed replace the case: of variations weighted 0, 3 and 1, a play
+  takes the second;
+- in a mixer of one voice, a second play is `TooManyVoices`, the first playing on; the update that reads its end frees
+  it, a play then taken, playing, and the freed voice's id answering not playing, its slot reused;
+- in a mixer of one sound, a play's copy of the sound held with the program's dropped: another sound is
+  `TooManySounds` until the update that frees the voice, and the voice heard;
+- a play with the context's one buffer held is `TooManyBuffers`, and so is the next, never `TooManyVoices`; in a
+  context of three rows, a play with every row held is `TooManyNodes`, and so is the next; a sound of another mixer is
+  `InvalidAccess`; once the voice holding the rows is freed and its rows come back, a play is taken; and in a context
+  of two rows, its source's alone, a play is `TooManyNodes`, the gain's make refused;
+- for a mixer of 1 voice and one of 64, every budget from 0 to what its make draws: each make short of it
+  `OutOfMemory`, no block left drawn and the context handed back, some refused after its first two draws, its state's
+  and its ids', so its rows are drawn there too; the mixer's drop gives every block back; and the mixer of 64 draws
+  more.
 
 ## Decoding
 
@@ -4543,3 +4590,22 @@ of the two draws from the global heap or refused as another; no variation copied
 one variation fewer answered; the options not kept, the gain, priority and fade answered as another; each default
 moved; and a variation's weight, and a copy's, not kept. A change to `TooManySounds`' message was not run: no case
 reads an error's prose.
+
+### The voices (AUD-30's first part, 2026-12-16)
+
+Six `voice` cases were seen red against a stub; `plays` was sharpened before the mutations, a voice freed at its first
+update being heard the same, and three more after them: `refusedPlays` with a row for the source alone, `voiceMemory`
+with a refusal after the second draw, and `firstHeard`. **36 mutations, 34 caught, none by a trap or a hang, and 2
+shown equivalent** (`.scratch/aud30-pool/g2b.json`, the native tests built in debug, three copies run side by side,
+each restored byte for byte); four were caught only after the sharpening: the gain's make refused as another error,
+the id table and the rows each drawn from the global heap, and the last variation heard. The caught: no voice freed,
+every voice freed at its first update, a freed voice's id or its nodes and sound kept, a release not counted down,
+sent or freed, a refused play keeping its voice, every voice held unchecked or answered as another, `playing`
+answering true for a gone voice or false for a playing one, the sound's gain unset or halved, the source not into its
+gain or the gain not into the master, the source never started or started a millisecond late, its buffer unset, a
+refusal on the way ignored, a step skipped after one taken, the source's and the gain's makes refused as another, one
+id table for every capacity, each table's refusal answered as another, a pick's refusal answered as another, another
+mixer's sound played or every sound taken for another's, a variation weighted 0 heard, the last heard, and those past
+the first never heard. **The equivalents:** the voice's gain into the destination past the master, heard the same
+while the master's level stays 1, which the buses' step must hold when it sets it; and one row more than the voices,
+never reached, which no case can tell but by its size.

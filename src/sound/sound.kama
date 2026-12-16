@@ -41,7 +41,7 @@ type resource Variation implements Copyable<This>(bare: give) {
     public const fn float32 weight() { return this.likelihood; }
 
     // The buffer, a copy sharing its samples.
-    public fn AudioBuffer buffer() { return copy this.held; }
+    public const fn AudioBuffer buffer() { return copy this.held; }
 }
 
 // How a sound plays, given at its make (decisions 103 and 104).
@@ -77,6 +77,23 @@ type resource SoundState {
     public const fn isize variations() { return this.held.length(); }
 
     public const fn SoundOptions options() { return this.given; }
+
+    // Whether the mixer whose state is at `mixer` made it.
+    public unsafe const fn bool madeBy(UnsafeConstPtr<MixerState> mixer) { return this.mixer.where() == mixer; }
+
+    // The buffer a play takes: the first variation weighted above 0, a stopgap until the picks drawn from the mixer's
+    // seed (AGENTS.audio.md, the upper tier's step 4). A make leaves one, so `None` is never answered.
+    public const fn Optional<AudioBuffer> firstHeard() {
+        isize i = 0;
+        while (i < this.held.length()) {
+            float32 w = match (this.held[i]) { case Some(value: v): v.weight(); case None: 0; };
+            if (w > 0) {
+                return match (this.held[i]) { case Some(value: v): Optional::Some(value: v.buffer()); case None: Optional::None; };
+            }
+            i = i + 1;
+        }
+        return Optional::None;
+    }
 
     ~SoundState() { this.mixer.giveSound(); }
 }
@@ -129,6 +146,17 @@ type resource Sound implements Copyable<This>(bare: give) {
     }
 
     public ctor copy(ref Sound source) { this.state = copy source.state; }
+
+    // The buffer a play of it in the mixer whose state is at `mixer` takes, reached with a key only the package mints.
+    // `InvalidAccess` when another mixer made it.
+    public unsafe fn Result<AudioBuffer, AudioError> pick(MixerKey key, UnsafeConstPtr<MixerState> mixer) {
+        if (!this.state.madeBy(mixer: mixer)) { return Result::Err(error: AudioError::InvalidAccess); }
+        Optional<AudioBuffer> heard = this.state.firstHeard();
+        return match (give heard) {
+            case Some(value: b): Result::Ok(value: give b);
+            case None: Result::Err(error: AudioError::NotSupported);
+        };
+    }
 
     // How many variations it holds.
     public const fn isize variations() { return this.state.variations(); }

@@ -3,8 +3,10 @@
 // side of a real-time context never reads the engine.
 //
 // - **The header** is the playhead, the frames rendered after the quantum, and the counts the tests' seams read.
-// - **A row for each of the program's slots,** the destination having no parameter: the id of the node it holds beside
-//   its parameters' values at the quantum's first frame, Web Audio's `[[current value]]`. A row whose id is not a
+// - **A row for each owner of parameters and each chunk of the pool** (decision 105): each node's slot, the
+//   destination's, which has none, and the listener's, then each chunk's. A row holds the id of the node it holds, or
+//   of the node its chunk is chained to, or the listener's, beside two parameters' values at the quantum's first frame,
+//   Web Audio's `[[current value]]`. A row whose id is not a
 //   node's, because the audio side does not hold it yet or the row was taken again since, says nothing of that node, so
 //   the program side reads its own `[[current value]]` instead.
 // - **The row of each node held is written every quantum,** since a publish is of the whole copy and the copy the audio
@@ -39,6 +41,6 @@ type value SnapshotRow {
         this.second = second;
     }
 
-    // Its parameter `index`'s value: 0 or 1, as `PARAMETERS` is two a slot.
+    // Its parameter `index`'s value: 0 or 1, as a row holds two (decision 105).
     public const fn float32 value(int32 index) { return index == 0 ? this.first : this.second; }
 }

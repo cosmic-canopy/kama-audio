@@ -29,6 +29,7 @@ type value FarOptions {
     public int64 connectionCapacity = 1;
     public int64 eventCapacity = 1;
     public int64 bufferCapacity = 1;
+    public int64 parameterCapacity = 0;   // the pool's parameters, two a chunk (decision 105)
     public int64 copyBudget = 4;   // in bytes, at least one sample's
 
     public ctor make() { }
@@ -52,8 +53,8 @@ fn int64 openBytes() { return 8 + cast<int64>(sizeof(FarOptions)); }
 // The most bytes a flush of a ring of `ringCapacity` takes, its samples left out.
 fn int64 flushBytes(int64 ringCapacity) { return 16 + ringCapacity * cast<int64>(sizeof(Command)); }
 
-// The most bytes a post takes: every report the way back holds, and every row.
-fn int64 postBytes(int64 nodeCapacity, int64 reportCapacity) {
+// The most bytes a post takes: every report the way back holds, and every one of the snapshot's `rows`.
+fn int64 postBytes(int64 rows, int64 reportCapacity) {
     return POST_HEAD + cast<int64>(sizeof(Snapshot)) + reportCapacity * cast<int64>(sizeof(Event))
-           + nodeCapacity * (8 + cast<int64>(sizeof(SnapshotRow)));
+           + rows * (8 + cast<int64>(sizeof(SnapshotRow)));
 }

@@ -24,6 +24,13 @@
           "context": 2410836,
           "buffer": 384200,
           "why": "AUD-44: the offline render copies each quantum's block into its output a channel at a time, one copyElements a channel, and counts its copies for the tests (AUD-44's case), an int64 in the render, 8 bytes; nothing else moved."
+        },
+        {
+          "date": "2026-12-16",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2530724,
+          "buffer": 384200,
+          "why": "Decisions 105 and 106: a node's parameters past its own two come from a pool the context declares, parameterCapacity, 1,280 by default, two a chunk, each chunk 160 bytes across both sides and the snapshot (102,400 B); each slot holds the heads of its chains on each side, 16 B a node row (16,384 B at 1,024 rows); and the listener's nine parameters are the context's own, its row and four chunks past the pool, beside the destination's heads and the chains' own fields (1,104 B; 1,040 on wasm32). The loop declares the defaults and makes no panner."
         }
       ]
     },
@@ -50,6 +57,13 @@
           "context": 2356904,
           "buffer": 384124,
           "why": "AUD-44: the offline render copies each quantum's block into its output a channel at a time, one copyElements a channel, and counts its copies for the tests (AUD-44's case), an int64 in the render, 8 bytes; nothing else moved."
+        },
+        {
+          "date": "2026-12-16",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2476728,
+          "buffer": 384124,
+          "why": "Decisions 105 and 106: a node's parameters past its own two come from a pool the context declares, parameterCapacity, 1,280 by default, two a chunk, each chunk 160 bytes across both sides and the snapshot (102,400 B); each slot holds the heads of its chains on each side, 16 B a node row (16,384 B at 1,024 rows); and the listener's nine parameters are the context's own, its row and four chunks past the pool, beside the destination's heads and the chains' own fields (1,104 B; 1,040 on wasm32). The loop declares the defaults and makes no panner."
         }
       ]
     }

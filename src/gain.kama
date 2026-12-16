@@ -17,7 +17,7 @@ type resource GainNode implements AudioNode, Copyable<This>(bare: give) {
     // A gain node in `context`, its make sent. `TooManyCommands` when the context's backlog is full, or `TooManyNodes`
     // when every node row it declared is held, and then nothing changes.
     public ctor Result<GainNode, AudioError> make(BaseAudioContext context) {
-        Result<NodeHold, AudioError> taken = NodeHold.take(context: context, kind: NodeKind::Gain);
+        Result<NodeHold, AudioError> taken = NodeHold.take(context: context, kind: NodeKind::Gain, more: 0);
         return match (give taken) {
             case Ok(value: h): Result::Ok(value: GainNode.adopt(hold: give h));
             case Err(error: e): Result::Err(error: e);

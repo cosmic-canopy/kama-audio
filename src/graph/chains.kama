@@ -1,0 +1,198 @@
+// audio::graph::Chains, the pool of parameters a context declares (decision 105): which chunks each owner of parameters
+// holds, in order, kept the same on either side.
+//
+// - **An owner** is a node's slot, the destination's among them, or the listener, the owner past the destination's: its
+//   first two parameters are its own row's, the snapshot's row `owner`, so no gain or source takes from the pool.
+// - **A chunk** holds two parameters past an owner's first two, an owner's k-th chunk its parameters 2 + 2k and 3 + 2k,
+//   at the snapshot's row `owners + chunk`. A context declares `parameterCapacity` parameters, half as many chunks, and
+//   four more are the listener's seven past its two (decision 105: the context's own, past the pool), chained at the
+//   make and never given back.
+// - **A parameter is its row's:** row × 2 plus its index's parity. So every parameter's state, timeline, current value
+//   and snapshot row is kept by one index, on both sides, whichever owner holds it.
+// - **The program side picks a node's chunks at its make,** as it picks its row, from a free list threaded through the
+//   chunks' own links, so any free chunk serves any node and the pool never fragments; and gives them back when the way
+//   back reports the node freed (decisions 9 and 34). The audio side appends each chunk as its `Chain` command lands,
+//   in the order they were picked, and cuts the chain when it frees the node. It lists no free chunks: a chunk in no
+//   chain is marked free instead, so a command naming one already chained, which no call sends, is refused, and never
+//   cuts another node's chain.
+
+import { audio::AudioMemory, audio::rt::CapacityError, audio::store::Slots };
+
+export { Chains, NO_CHUNK, CHUNK, LISTENER_CHUNKS, chunksFor, rowsFor };
+
+// The end of a chain or of the free list; and, on the audio side, a chunk in no chain.
+comptime int64 NO_CHUNK = -1;
+comptime int64 FREE_CHUNK = -2;
+
+// The parameters a chunk holds, as an owner's own row does.
+comptime int64 CHUNK = 2;
+
+// The listener's chunks: its seven parameters past its own two.
+comptime int64 LISTENER_CHUNKS = 4;
+
+// The snapshot's rows, and so the parameters' over two, of a context of `nodeCapacity` rows and `parameterCapacity`
+// parameters in its pool: a row each owner, each node's slot, the destination's and the listener's, and a row each chunk,
+// the pool's and the listener's. `None` past 2^32 node rows or pool parameters, which an id or a chunk's 32 bits cannot
+// hold, or past what an `isize` holds twice over, so a part sized by them never overflows.
+fn Optional<isize> rowsFor(isize nodeCapacity, isize parameterCapacity) {
+    int64 nodes = cast<int64>(nodeCapacity);
+    int64 pool = cast<int64>(parameterCapacity);
+    if (nodes >= 4294967296 || pool >= 4294967296) { return Optional::None; }
+    int64 rows = nodes + 2 + pool / CHUNK + LISTENER_CHUNKS;
+    Optional<isize> twice = try cast<isize>(rows * CHUNK);
+    return match (twice) { case Some(value: t): Optional::Some(value: cast<isize>(rows)); case None: Optional::None; };
+}
+
+// The chunks an owner of `parameters` parameters takes past its own two.
+@noheap fn int64 chunksFor(int64 parameters) { return parameters <= CHUNK ? 0 : (parameters - CHUNK + 1) / CHUNK; }
+
+type resource Chains {
+    Slots<int64, AudioMemory> heads;   // by owner: its first chunk, or NO_CHUNK
+    Slots<int64, AudioMemory> nexts;   // by chunk: the next in its owner's chain, or in the free list, or NO_CHUNK
+    int64 pool = 0;                    // the chunks a program's nodes take: [0, pool), the listener's after them
+    int64 freeHead = -1;               // the program side's free list, or NO_CHUNK
+    int64 freeCount = 0;
+
+    // Every owner's chain empty but the listener's, its four chunks after the pool's, and every chunk of the pool free:
+    // listed, the first on top, on the program side (`listed`), else marked free.
+    private ctor adopt(Slots<int64, AudioMemory> heads, Slots<int64, AudioMemory> nexts, int64 pool, bool listed) {
+        this.heads = give heads;
+        this.nexts = give nexts;
+        this.pool = pool;
+        int64 owners = this.heads.count();
+        int64 o = 0;
+        while (o < owners) {
+            this.heads[o] = NO_CHUNK;
+            o = o + 1;
+        }
+        int64 c = 0;
+        while (c < pool) {
+            this.nexts[c] = !listed ? FREE_CHUNK : c + 1 < pool ? c + 1 : NO_CHUNK;
+            c = c + 1;
+        }
+        this.freeHead = listed && pool > 0 ? 0 : NO_CHUNK;
+        this.freeCount = listed ? pool : 0;
+        this.heads[owners - 1] = pool;
+        int64 k = 0;
+        while (k < LISTENER_CHUNKS) {
+            this.nexts[pool + k] = k + 1 < LISTENER_CHUNKS ? pool + k + 1 : NO_CHUNK;
+            k = k + 1;
+        }
+    }
+
+    // The chains of `owners` owners, the listener the last, and `pool` chunks besides the listener's, drawn from
+    // `memory`: the heads, then the links, its free chunks listed on the program side (`listed`). `OutOfMemory` when a
+    // part has no room, and the heads go back.
+    public ctor Result<Chains, CapacityError> withCapacity(AudioMemory memory, isize owners, isize pool, bool listed) {
+        Result<Slots<int64, AudioMemory>, CapacityError> h = Slots::<int64, AudioMemory>.take(allocator: memory, capacity: owners);
+        Slots<int64, AudioMemory> heads = match (give h) {
+            case Ok(value: x): give x;
+            case Err(error: err): { return Result::Err(error: err); }
+        };
+        Result<Slots<int64, AudioMemory>, CapacityError> n =
+            Slots::<int64, AudioMemory>.take(allocator: memory, capacity: pool + cast<isize>(LISTENER_CHUNKS));
+        Slots<int64, AudioMemory> nexts = match (give n) {
+            case Ok(value: x): give x;
+            case Err(error: err): { return Result::Err(error: err); }
+        };
+        return Result::Ok(value: Chains.adopt(heads: give heads, nexts: give nexts, pool: cast<int64>(pool), listed: listed));
+    }
+
+    // The owners, the listener the last; and the rows, every owner's then every chunk's.
+    @noheap public const fn int64 owners() { return this.heads.count(); }
+
+    @noheap public const fn int64 rows() { return this.heads.count() + this.nexts.count(); }
+
+    @noheap public const fn int64 listener() { return this.heads.count() - 1; }
+
+    // The row that holds `owner`'s parameter `index`: its own below two, else its chunk's; -1 when its chain is shorter.
+    @noheap public const fn int64 rowOf(int64 owner, int64 index) {
+        if (index < CHUNK) { return owner; }
+        int64 k = (index - CHUNK) / CHUNK;
+        int64 c = this.heads[owner];
+        while (k > 0 && c != NO_CHUNK) {
+            c = this.nexts[c];
+            k = k - 1;
+        }
+        return c == NO_CHUNK ? -1 : this.heads.count() + c;
+    }
+
+    // `owner`'s parameter `index`, by its row: -1 when its chain is shorter.
+    @noheap public const fn int64 parameterOf(int64 owner, int64 index) {
+        int64 row = this.rowOf(owner: owner, index: index);
+        return row < 0 ? -1 : row * CHUNK + index % CHUNK;
+    }
+
+    // `owner`'s first chunk and a chunk's next, NO_CHUNK at the end; and a chunk's row.
+    @noheap public const fn int64 first(int64 owner) { return this.heads[owner]; }
+
+    @noheap public const fn int64 next(int64 chunk) { return this.nexts[chunk]; }
+
+    @noheap public const fn int64 rowOfChunk(int64 chunk) { return this.heads.count() + chunk; }
+
+    // ---- the program side's ------------------------------------------------------------------------------------------
+
+    // Whether `count` chunks are free.
+    public const fn bool hasRoom(int64 count) { return this.freeCount >= count; }
+
+    // `count` chunks off the free list, chained to `owner`, whose chain is empty, in the order they are taken: the
+    // first is its first. `hasRoom` said there are.
+    public fn void take(int64 owner, int64 count) {
+        int64 tail = NO_CHUNK;
+        int64 k = 0;
+        while (k < count) {
+            int64 c = this.freeHead;
+            this.freeHead = this.nexts[c];
+            this.nexts[c] = NO_CHUNK;
+            if (tail == NO_CHUNK) { this.heads[owner] = c; } else { this.nexts[tail] = c; }
+            tail = c;
+            k = k + 1;
+        }
+        this.freeCount = this.freeCount - count;
+    }
+
+    // `owner`'s chunks back on the free list, its chain empty.
+    public fn void giveBack(int64 owner) {
+        int64 c = this.heads[owner];
+        while (c != NO_CHUNK) {
+            int64 after = this.nexts[c];
+            this.nexts[c] = this.freeHead;
+            this.freeHead = c;
+            this.freeCount = this.freeCount + 1;
+            c = after;
+        }
+        this.heads[owner] = NO_CHUNK;
+    }
+
+    // ---- the audio side's --------------------------------------------------------------------------------------------
+
+    // `chunk` appended to `owner`'s chain: answers its place in the chain, k for its parameters 2 + 2k and 3 + 2k, or -1
+    // for a chunk not of the pool, or in a chain already, which changes nothing.
+    @noheap public fn int64 append(int64 owner, int64 chunk) {
+        if (chunk < 0 || chunk >= this.pool || this.nexts[chunk] != FREE_CHUNK) { return -1; }
+        this.nexts[chunk] = NO_CHUNK;
+        int64 c = this.heads[owner];
+        if (c == NO_CHUNK) {
+            this.heads[owner] = chunk;
+            return 0;
+        }
+        int64 k = 1;
+        while (this.nexts[c] != NO_CHUNK) {
+            c = this.nexts[c];
+            k = k + 1;
+        }
+        this.nexts[c] = chunk;
+        return k;
+    }
+
+    // `owner`'s chain cut, as its node is freed: each of its chunks free again.
+    @noheap public fn void cut(int64 owner) {
+        int64 c = this.heads[owner];
+        while (c != NO_CHUNK) {
+            int64 after = this.nexts[c];
+            this.nexts[c] = FREE_CHUNK;
+            c = after;
+        }
+        this.heads[owner] = NO_CHUNK;
+    }
+}

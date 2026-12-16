@@ -2,8 +2,8 @@
 // by which they leave (decision 42). Each side holds one: the program side's counts the events at the call, and the
 // audio side's is the same lists, beside which the engine keeps each event's values (`automation.kama`).
 //
-// - **Its capacity is declared** (decision 6): `eventCapacity` events, and a list head for each parameter, `PARAMETERS`
-//   for each of the context's node slots, each part taken once from the program's memory and never grown.
+// - **Its capacity is declared** (decision 6): `eventCapacity` events, and a list head for each parameter, two for each
+//   row of the context's (decision 105), each part taken once from the program's memory and never grown.
 // - **A parameter's timeline is a list sorted by frame,** and an event added at a frame that already holds events goes
 //   after them, as Web Audio's: "placed in the list after them, but before events whose times are after the event".
 // - **Both sides change it by the same calls, in the same order, with the same frames,** since a call's frame travels
@@ -22,14 +22,10 @@
 
 import { audio::AudioMemory, audio::rt::CapacityError, audio::store::Slots };
 
-export { Timelines, NO_EVENT, PARAMETERS, SET_VALUE, LINEAR_RAMP, EXPONENTIAL_RAMP, SET_TARGET, CURVE, CURVE_END, isRamp };
+export { Timelines, NO_EVENT, SET_VALUE, LINEAR_RAMP, EXPONENTIAL_RAMP, SET_TARGET, CURVE, CURVE_END, isRamp };
 
 // The end of a list, and an empty parameter's head.
 comptime int64 NO_EVENT = -1;
-
-// The most parameters a node has: a buffer source's `playbackRate` and `detune`. A gain's `gain` and a constant's
-// `offset` take the first of a slot's two.
-comptime int64 PARAMETERS = 2;
 
 // An event's kind: Web Audio's `setValueAtTime` (and what a ramp's start and a hold add), its two ramps,
 // `setTargetAtTime`, and `setValueCurveAtTime` with the set at its end.

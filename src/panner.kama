@@ -1,0 +1,211 @@
+// audio::PannerNode, Web Audio's `PannerNode` (AUD-30's first part; decisions 3, 105 and 106): a sound's position and
+// direction in the listener's space, its parameters and its attributes.
+//
+// - **Made like every node** (decisions 4, 34 and 35): `PannerNode.make(context:, options:)` takes a row, and from the
+//   context's pool five chunks, its parameters past its own two (decision 105), with `PannerOptions`' values, Web
+//   Audio's defaults when not set.
+// - **Its position and orientation are its six parameters,** `positionX()` to `orientationZ()`, a-rate, unbounded,
+//   0, 0, 0 and 1, 0, 0 by default: automated as any `AudioParam`, each its own.
+// - **Its attributes are parameters no `AudioParam` answers** (decision 106): `panningModel`, `distanceModel`,
+//   `refDistance`, `maxDistance` and `rolloffFactor`, set by their setters, never automated. A getter answers the exact
+//   value set, which every copy of the node sees, and the render computes with it rounded to a float32.
+// - **What it refuses, changing nothing,** at a setter and at the make: `refDistance` or `rolloffFactor` below 0,
+//   `maxDistance` not above 0, or any not finite, and a position or orientation not finite, are `Range` (Web Audio's
+//   `RangeError`, and its IDL's `TypeError` for a float not finite); "HRTF" is `NotSupported` until its rung (AUD-15 to
+//   AUD-18); then the make's own, as every node's, and `TooManyParameters` when the pool has too few free.
+// - **Its render comes with the next commit:** until then its input passes through unchanged. The cones come with their
+//   row.
+
+import { audio::graph::NodeHold, audio::graph::NodeKind, audio::graph::NodeLink, audio::graph::ContextKey,
+         audio::graph::PANNING_MODEL, audio::graph::DISTANCE_MODEL, audio::graph::REF_DISTANCE, audio::graph::MAX_DISTANCE,
+         audio::graph::ROLLOFF_FACTOR, AudioNode, BaseAudioContext, AudioError, AudioParam };
+
+export { PannerNode, PannerOptions, PanningModelType, DistanceModelType };
+
+// The largest finite float32: a position or orientation past it, or NaN, is not a float Web Audio's IDL takes.
+comptime float32 MOST_FLOAT = 3.4028234663852886e38;
+
+// Web Audio's `PanningModelType`: equal-power panning, and HRTF, the binaural rung to come.
+type enum PanningModelType { EqualPower, HRTF; }
+
+// Web Audio's `DistanceModelType`: how the gain falls with the distance from the listener.
+type enum DistanceModelType { Linear, Inverse, Exponential; }
+
+// Web Audio's `PannerOptions`, its cones to come with their row.
+type value PannerOptions {
+    public PanningModelType panningModel = PanningModelType::EqualPower;
+    public DistanceModelType distanceModel = DistanceModelType::Inverse;
+    public float32 positionX = 0;
+    public float32 positionY = 0;
+    public float32 positionZ = 0;
+    public float32 orientationX = 1;
+    public float32 orientationY = 0;
+    public float32 orientationZ = 0;
+    public float64 refDistance = 1;
+    public float64 maxDistance = 10000;
+    public float64 rolloffFactor = 1;
+
+    public ctor make() { }
+}
+
+// A distance model's value as a parameter holds it (decision 106), and back.
+fn float64 modelValue(DistanceModelType model) {
+    return match (model) { case Linear: 0; case Inverse: 1; case Exponential: 2; };
+}
+
+fn DistanceModelType modelOf(float64 value) {
+    if (value == 0) { return DistanceModelType::Linear; }
+    if (value == 2) { return DistanceModelType::Exponential; }
+    return DistanceModelType::Inverse;
+}
+
+// Whether each attribute is in its range: finite, and at least 0, or above 0 for `maxDistance`.
+fn bool refInRange(float64 value) { return value >= 0 && value - value == 0; }
+
+fn bool maxInRange(float64 value) { return value > 0 && value - value == 0; }
+
+fn bool rolloffInRange(float64 value) { return value >= 0 && value - value == 0; }
+
+fn bool finite(float32 value) { return value >= -MOST_FLOAT && value <= MOST_FLOAT; }
+
+type resource PannerNode implements AudioNode, Copyable<This>(bare: give) {
+    NodeHold hold;
+
+    private ctor adopt(NodeHold hold) { this.hold = give hold; }
+
+    // A panner in `context`, its make sent, then each of `options`' values that is not Web Audio's default. `Range` for
+    // a value out of its range, `NotSupported` for "HRTF", then the make's own refusals (`NodeHold.take`), and a refusal
+    // changes nothing.
+    public ctor Result<PannerNode, AudioError> make(BaseAudioContext context, PannerOptions options) {
+        if (!refInRange(value: options.refDistance) || !maxInRange(value: options.maxDistance)
+            || !rolloffInRange(value: options.rolloffFactor) || !finite(value: options.positionX)
+            || !finite(value: options.positionY) || !finite(value: options.positionZ) || !finite(value: options.orientationX)
+            || !finite(value: options.orientationY) || !finite(value: options.orientationZ)) {
+            return Result::Err(error: AudioError::Range);
+        }
+        bool hrtf = match (options.panningModel) { case EqualPower: false; case HRTF: true; };
+        if (hrtf) { return Result::Err(error: AudioError::NotSupported); }
+        float64 model = modelValue(model: options.distanceModel);
+        isize more = 0;
+        if (options.positionX != 0) { more = more + 1; }
+        if (options.positionY != 0) { more = more + 1; }
+        if (options.positionZ != 0) { more = more + 1; }
+        if (options.orientationX != 1) { more = more + 1; }
+        if (options.orientationY != 0) { more = more + 1; }
+        if (options.orientationZ != 0) { more = more + 1; }
+        if (model != 1) { more = more + 1; }
+        if (options.refDistance != 1) { more = more + 1; }
+        if (options.maxDistance != 10000) { more = more + 1; }
+        if (options.rolloffFactor != 1) { more = more + 1; }
+        Result<NodeHold, AudioError> taken = NodeHold.take(context: context, kind: NodeKind::Panner, more: more);
+        NodeHold h = match (give taken) {
+            case Ok(value: x): give x;
+            case Err(error: e): { return Result::Err(error: e); }
+        };
+        // The backlog's room for each was checked at the take, so none is refused.
+        if (options.positionX != 0) { Result<Unit, AudioError> a = h.assign(index: 0, value: cast<float64>(options.positionX)); }
+        if (options.positionY != 0) { Result<Unit, AudioError> a = h.assign(index: 1, value: cast<float64>(options.positionY)); }
+        if (options.positionZ != 0) { Result<Unit, AudioError> a = h.assign(index: 2, value: cast<float64>(options.positionZ)); }
+        if (options.orientationX != 1) { Result<Unit, AudioError> a = h.assign(index: 3, value: cast<float64>(options.orientationX)); }
+        if (options.orientationY != 0) { Result<Unit, AudioError> a = h.assign(index: 4, value: cast<float64>(options.orientationY)); }
+        if (options.orientationZ != 0) { Result<Unit, AudioError> a = h.assign(index: 5, value: cast<float64>(options.orientationZ)); }
+        if (model != 1) { Result<Unit, AudioError> a = h.assign(index: cast<int32>(DISTANCE_MODEL), value: model); }
+        if (options.refDistance != 1) {
+            Result<Unit, AudioError> a = h.assign(index: cast<int32>(REF_DISTANCE), value: options.refDistance);
+        }
+        if (options.maxDistance != 10000) {
+            Result<Unit, AudioError> a = h.assign(index: cast<int32>(MAX_DISTANCE), value: options.maxDistance);
+        }
+        if (options.rolloffFactor != 1) {
+            Result<Unit, AudioError> a = h.assign(index: cast<int32>(ROLLOFF_FACTOR), value: options.rolloffFactor);
+        }
+        return Result::Ok(value: PannerNode.adopt(hold: give h));
+    }
+
+    public ctor copy(ref PannerNode source) { this.hold = copy source.hold; }
+
+    // Web Audio's `positionX`, `positionY` and `positionZ`: a-rate parameters, 0 by default, unbounded.
+    public fn AudioParam positionX() { return this.param(index: 0, fallback: 0); }
+
+    public fn AudioParam positionY() { return this.param(index: 1, fallback: 0); }
+
+    public fn AudioParam positionZ() { return this.param(index: 2, fallback: 0); }
+
+    // Web Audio's `orientationX`, `orientationY` and `orientationZ`: a-rate parameters, 1, 0, 0 by default, unbounded.
+    public fn AudioParam orientationX() { return this.param(index: 3, fallback: 1); }
+
+    public fn AudioParam orientationY() { return this.param(index: 4, fallback: 0); }
+
+    public fn AudioParam orientationZ() { return this.param(index: 5, fallback: 0); }
+
+    // Web Audio's `panningModel`: "equalpower" until HRTF's rung, which a setter refuses as `NotSupported`, changing
+    // nothing; `TooManyCommands` with the backlog full.
+    public const fn PanningModelType panningModel() {
+        float64 v = this.hold.attribute(index: cast<int32>(PANNING_MODEL));
+        return v == 1 ? PanningModelType::HRTF : PanningModelType::EqualPower;
+    }
+
+    public fn Result<Unit, AudioError> setPanningModel(PanningModelType panningModel) {
+        bool hrtf = match (panningModel) { case EqualPower: false; case HRTF: true; };
+        if (hrtf) { return Result::Err(error: AudioError::NotSupported); }
+        return this.hold.assign(index: cast<int32>(PANNING_MODEL), value: 0);
+    }
+
+    // Web Audio's `distanceModel`, "inverse" by default; `TooManyCommands` with the backlog full.
+    public const fn DistanceModelType distanceModel() {
+        return modelOf(value: this.hold.attribute(index: cast<int32>(DISTANCE_MODEL)));
+    }
+
+    public fn Result<Unit, AudioError> setDistanceModel(DistanceModelType distanceModel) {
+        return this.hold.assign(index: cast<int32>(DISTANCE_MODEL), value: modelValue(model: distanceModel));
+    }
+
+    // Web Audio's `refDistance`, 1 by default: `Range` below 0 or not finite, then `TooManyCommands` with the backlog
+    // full, changing nothing.
+    public const fn float64 refDistance() { return this.hold.attribute(index: cast<int32>(REF_DISTANCE)); }
+
+    public fn Result<Unit, AudioError> setRefDistance(float64 refDistance) {
+        if (!refInRange(value: refDistance)) { return Result::Err(error: AudioError::Range); }
+        return this.hold.assign(index: cast<int32>(REF_DISTANCE), value: refDistance);
+    }
+
+    // Web Audio's `maxDistance`, 10,000 by default: `Range` not above 0 or not finite, then `TooManyCommands` with the
+    // backlog full, changing nothing.
+    public const fn float64 maxDistance() { return this.hold.attribute(index: cast<int32>(MAX_DISTANCE)); }
+
+    public fn Result<Unit, AudioError> setMaxDistance(float64 maxDistance) {
+        if (!maxInRange(value: maxDistance)) { return Result::Err(error: AudioError::Range); }
+        return this.hold.assign(index: cast<int32>(MAX_DISTANCE), value: maxDistance);
+    }
+
+    // Web Audio's `rolloffFactor`, 1 by default: `Range` below 0 or not finite, then `TooManyCommands` with the backlog
+    // full, changing nothing.
+    public const fn float64 rolloffFactor() { return this.hold.attribute(index: cast<int32>(ROLLOFF_FACTOR)); }
+
+    public fn Result<Unit, AudioError> setRolloffFactor(float64 rolloffFactor) {
+        if (!rolloffInRange(value: rolloffFactor)) { return Result::Err(error: AudioError::Range); }
+        return this.hold.assign(index: cast<int32>(ROLLOFF_FACTOR), value: rolloffFactor);
+    }
+
+    // Connects this node's output to `destination`'s input (`AudioNode`'s contract).
+    public fn Result<Unit, AudioError> connect(AudioNode destination) { return this.hold.connect(destination: destination); }
+
+    // Disconnects every connection out of this node, and the one to `destination` (`AudioNode`'s contract).
+    public fn Result<Unit, AudioError> disconnect() { return this.hold.disconnect(); }
+
+    public fn Result<Unit, AudioError> disconnectFrom(AudioNode destination) {
+        return this.hold.disconnectFrom(destination: destination);
+    }
+
+    // Web Audio's `numberOfInputs` and `numberOfOutputs`: one each.
+    public const fn int32 numberOfInputs() { return 1; }
+
+    public const fn int32 numberOfOutputs() { return 1; }
+
+    public unsafe const fn NodeLink linkFor(ContextKey key) { return this.hold.link(); }
+
+    fn AudioParam param(int32 index, float32 fallback) {
+        NodeHold h = copy this.hold;
+        return AudioParam.of(hold: give h, index: index, defaultValue: fallback);
+    }
+}

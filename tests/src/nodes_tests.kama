@@ -88,6 +88,7 @@ fn OfflineAudioContextOptions optionsIn(AudioMemory memory, isize nodes) {
     o.connectionCapacity = 8;
     o.eventCapacity = 8;
     o.bufferCapacity = 4;
+    o.parameterCapacity = 4;
     return o;
 }
 
@@ -105,6 +106,7 @@ fn string named(AudioError e) {
         case Range: "Range";
         case TooManyEvents: "TooManyEvents";
         case TooManyBuffers: "TooManyBuffers";
+        case TooManyParameters: "TooManyParameters";
         case Encoding: "Encoding";
     };
 }
@@ -234,16 +236,16 @@ fn string properties() {
     };
 }
 
-// A context takes its thirty-seven parts from the program's memory, one allocation each: its slot table, its command
-// ring, its backlog, its way back, its connections (two), the audio side's array, its connections (two), the marks of
-// the lifetime walk and the order's search, the render's order, the slots' states and their blocks, the parameters'
-// timelines (two), the events' values, the parameters' states and the curves, the buffers it holds and the slots'
-// playback, the snapshot's headers and rows, the rows' source states, the rows' buffers, the buffer each row plays, the rows' loops, the buffers' table
-// and their samples' holds, the program side's copy of the timelines (two) and the parameters' current values, and its
-// state; then the offline render's: the output buffer's samples, the box that counts them and the box its handles
-// share, the render's suspends, and the box that holds them.
-// Making nodes takes none. Its state's thirty-two outlive the context's handle while a node holds it, the offline render's
-// five going with the handle, and everything goes back at the last drop.
+// A context takes its forty-one parts from the program's memory, one allocation each: its slot table, its command ring,
+// its backlog, its way back, its connections (two), the audio side's chains of the pool (two), its array, its
+// connections (two), the marks of the lifetime walk and the order's search, the render's order, the slots' states and
+// their blocks, the parameters' timelines (two), the events' values, the parameters' states and the curves, the buffers
+// it holds and the slots' playback, the snapshot's headers and rows, the rows' source states, the rows' buffers, the
+// buffer each row plays, the rows' loops, the buffers' table and their samples' holds, the program side's copy of the
+// timelines (two), the parameters' current values and the chains of the pool (two), and its state; then the offline
+// render's: the output buffer's samples, the box that counts them and the box its handles share, the render's
+// suspends, and the box that holds them. Making nodes takes none. Its state's thirty-six outlive the context's handle
+// while a node holds it, the offline render's five going with the handle, and everything goes back at the last drop.
 unsafe fn string lastHold() {
     InlineArray<int64>#(4) cells = [0; (4)];
     cells[3] = -1;
@@ -254,26 +256,26 @@ unsafe fn string lastHold() {
         match (give made) {
             case Ok(value: context): {
                 int64 made2 = c[2];
-                if (made2 != 37) { return "the context took ${made2} allocations where its 37 parts were due"; }
+                if (made2 != 41) { return "the context took ${made2} allocations where its 41 parts were due"; }
                 Result<GainNode, AudioError> g = GainNode.make(context: context);
                 match (give g) {
                     case Ok(value: node): { kept = Optional::Some(value: give node); }
                     case Err(error: e): { string m = named(e: e); return "the node was refused: ${m}"; }
                 };
                 int64 after = c[2];
-                if (after != 37) { return "making a node allocated: ${after} allocations where the context's 37 were due"; }
+                if (after != 41) { return "making a node allocated: ${after} allocations where the context's 41 were due"; }
             }
             case Err(error: e): { string m = named(e: e); return "the context was refused: ${m}"; }
         };
     }
     int64 held = c[0];
-    if (held != 32) { return "the context's handle left ${held} blocks out where the node still held its state's 32"; }
+    if (held != 36) { return "the context's handle left ${held} blocks out where the node still held its state's 36"; }
     match (give kept) {
         case Some(value: node): {
             GainNode other = copy node;
             letGo(node: give other);
             int64 still = c[0];
-            if (still != 32) { return "a copy's drop gave back blocks while the node still held its state"; }
+            if (still != 36) { return "a copy's drop gave back blocks while the node still held its state"; }
             letGo(node: give node);
         }
         case None: { return "the node was lost"; }
@@ -314,8 +316,8 @@ unsafe fn string globalHeap() {
     int64 drew = heapAllocations() - before;
     int64 asked = c[2];
     if (!made) { return "the context or its node was refused"; }
-    if (asked != 37 || drew != asked) {
-        return "the global heap gave ${drew} blocks where the program's own allocator, which draws from it, asked for ${asked} of the 37 due";
+    if (asked != 41 || drew != asked) {
+        return "the global heap gave ${drew} blocks where the program's own allocator, which draws from it, asked for ${asked} of the 41 due";
     }
 
     AudioMemory heap = AudioMemory.global();
@@ -484,12 +486,12 @@ unsafe fn string ranges() {
 }
 
 // Memory with no room for the context is OutOfMemory at every budget short of it, and leaves nothing out: not the
-// parts that fit before the one that did not. Each of the thirty-seven parts in turn is the one refused, the offline
-// render's box last, and the context is made once all thirty-seven fit.
+// parts that fit before the one that did not. Each of the forty-one parts in turn is the one refused, the offline
+// render's box last, and the context is made once all forty-one fit.
 unsafe fn string noRoom() {
     InlineArray<int64>#(4) cells = [0; (4)];
     UnsafePtr<int64> c = addr(of: cells[0]);
-    InlineArray<bool>#(37) refusedAfter = [false; (37)];   // [n]: a refusal seen with n parts taken before it
+    InlineArray<bool>#(41) refusedAfter = [false; (41)];   // [n]: a refusal seen with n parts taken before it
     int64 budget = 0;
     while (budget <= 16384) {
         cells[0] = 0;
@@ -505,8 +507,8 @@ unsafe fn string noRoom() {
                     string n = named(e: e);
                     if (n != "OutOfMemory") { return "a budget of ${budget} bytes answered ${n} where OutOfMemory was due"; }
                     int64 taken = c[2];
-                    if (taken < 0 || taken > 36) {
-                        return "a budget of ${budget} bytes was refused after ${taken} allocations, where at most 36 parts come before the render's box";
+                    if (taken < 0 || taken > 40) {
+                        return "a budget of ${budget} bytes was refused after ${taken} allocations, where at most 40 parts come before the render's box";
                     }
                     refusedAfter[cast<isize>(taken)] = true;
                 }
@@ -516,7 +518,7 @@ unsafe fn string noRoom() {
         if (blocks != 0) { return "a budget of ${budget} bytes left ${blocks} blocks out"; }
         if (made) {
             isize k = 0;
-            while (k < 37) {
+            while (k < 41) {
                 if (!refusedAfter[k]) { return "no budget was refused with ${k} of the context's parts taken, so that refusal was never seen"; }
                 k = k + 1;
             }
@@ -677,11 +679,12 @@ fn OfflineAudioContextOptions smallOptions() {
     o.bufferCapacity = 4;
     o.suspendCapacity = 4;
     o.channelCapacity = 2;
+    o.parameterCapacity = 4;
     return o;
 }
 
 // The bytes the small context draws with one more row of the capacity named, or -1 when it was refused. Named as the
-// options name it, less `Capacity`.
+// options name it, less `Capacity`; one more of the pool's is a chunk, its two parameters, as its count is even.
 unsafe fn int64 oneMore(const ref string row) {
     OfflineAudioContextOptions o = smallOptions();
     if (row == "node") { o.nodeCapacity = 5; }
@@ -692,6 +695,7 @@ unsafe fn int64 oneMore(const ref string row) {
     if (row == "buffer") { o.bufferCapacity = 5; }
     if (row == "suspend") { o.suspendCapacity = 5; }
     if (row == "channel") { o.channelCapacity = 3; }
+    if (row == "parameter") { o.parameterCapacity = 6; }
     return drawnFor(options: o);
 }
 
@@ -721,6 +725,11 @@ unsafe fn string connectionBytes() { return costs(row: "connection", due: 32); }
 // A suspend takes 8 bytes, the frame it is scheduled at.
 unsafe fn string suspendBytes() { return costs(row: "suspend", due: 8); }
 
+// A chunk of the pool, two parameters past a node's own two (decision 105), takes 160 bytes: on each side its two
+// parameters' list heads, 16, its two states or current values, 32, and its link in its chain, 8; and its snapshot's
+// row, three copies of its owner's id and its two values, 48 (decision 55).
+unsafe fn string chunkBytes() { return costs(row: "parameter", due: 160); }
+
 // A channel more each node carries takes a quantum's samples, 128 float32s, 512 bytes, in every node slot, the
 // destination's among them: 2,560 at the small context's 4 nodes, and 512 more with each node row (decision 38).
 unsafe fn string channelBytes() {
@@ -736,10 +745,11 @@ unsafe fn string channelBytes() {
     return each == 3072 ? "" : "at 5 nodes, a channel more took ${each} bytes where 3,072 were due";
 }
 
-// A context draws each row's cost times its capacity and 5,460 bytes besides on a 64-bit target, 4,776 on wasm32: the
-// destination's slot in each part sized for it, the parts' and the state's own fields, and the output, 512 of them at
-// 128 frames of one channel. So at the defaults it draws 2,411,348 bytes (2,357,416 on wasm32), the table SPEC.md keeps,
-// and nothing grows with two capacities at once but the channels with the node rows.
+// A context draws each row's cost times its capacity and 6,564 bytes besides on a 64-bit target, 5,816 on wasm32: the
+// destination's slot in each part sized for it, the listener's parameters, its own two and its four chunks past the
+// pool (decision 105), the parts' and the state's own fields, and the output, 512 of them at 128 frames of one channel.
+// So at the defaults it draws 2,531,236 bytes (2,477,240 on wasm32), the table SPEC.md keeps, and nothing grows with two
+// capacities at once but the channels with the node rows.
 unsafe fn string defaultsAddUp() {
     OfflineAudioContextOptions d = OfflineAudioContextOptions.make(length: 128, sampleRate: 48000);
     int64 defaults = drawnFor(options: d);
@@ -752,20 +762,21 @@ unsafe fn string defaultsAddUp() {
     int64 event = oneMore(row: "event") - small;
     int64 buffer = oneMore(row: "buffer") - small;
     int64 suspend = oneMore(row: "suspend") - small;
+    int64 chunk = oneMore(row: "parameter") - small;
     int64 rows = node * cast<int64>(d.nodeCapacity) + ring * cast<int64>(d.ringCapacity)
                  + backlog * cast<int64>(d.backlogCapacity) + connection * cast<int64>(d.connectionCapacity)
                  + event * cast<int64>(d.eventCapacity) + buffer * cast<int64>(d.bufferCapacity)
-                 + suspend * cast<int64>(d.suspendCapacity);
-    int64 smallRows = (node + ring + backlog + connection + event + buffer + suspend) * 4;
+                 + suspend * cast<int64>(d.suspendCapacity) + chunk * cast<int64>(d.parameterCapacity / 2);
+    int64 smallRows = (node + ring + backlog + connection + event + buffer + suspend) * 4 + chunk * 2;
     int64 rest = small - smallRows;
     int64 pointer = cast<int64>(sizeof(UnsafePtr<uint8>));
-    int64 restDue = pointer == 8 ? 5460 : 4776;
+    int64 restDue = pointer == 8 ? 6564 : 5816;
     if (rest != restDue) { return "the small context drew ${rest} bytes besides its rows where ${restDue} were due"; }
     if (defaults != rows + rest) {
         int64 off = defaults - rows - rest;
         return "the defaults drew ${defaults} bytes, ${off} more than their rows and the rest";
     }
-    int64 due = pointer == 8 ? 2411348 : 2357416;
+    int64 due = pointer == 8 ? 2531236 : 2477240;
     return defaults == due ? "" : "the defaults drew ${defaults} bytes where ${due} were due";
 }
 
@@ -789,8 +800,10 @@ fn void nodesTests(ref Tally t) {
     t.verdict(name: "capacities: a command takes 40 bytes in the ring and 40 in the backlog", why: commandBytes());
     t.verdict(name: "capacities: a connection takes 32 bytes, its edge on each side", why: connectionBytes());
     t.verdict(name: "capacities: a suspend takes 8 bytes", why: suspendBytes());
+    t.verdict(name: "capacities: a chunk of the pool, two parameters, takes 160 bytes, on each side and in the snapshot",
+              why: chunkBytes());
     t.verdict(name: "capacities: a channel more takes 512 bytes in every node slot, the destination's among them",
               why: channelBytes());
-    t.verdict(name: "capacities: a context draws each row's cost times its capacity and 5,460 bytes besides (4,776 on wasm32), 2,411,348 at the defaults (2,357,416)",
+    t.verdict(name: "capacities: a context draws each row's cost times its capacity and 6,564 bytes besides (5,816 on wasm32), 2,531,236 at the defaults (2,477,240)",
               why: defaultsAddUp());
 }

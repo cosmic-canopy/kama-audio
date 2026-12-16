@@ -48,7 +48,8 @@ type resource AudioBufferSourceNode implements AudioNode, Copyable<This>(bare: g
         }
         Result<NodeHold, AudioError> taken =
             NodeHold.take(context: context,
-                          kind: NodeKind::BufferSource(playbackRate: options.playbackRate, detune: options.detune));
+                          kind: NodeKind::BufferSource(playbackRate: options.playbackRate, detune: options.detune),
+                          more: 0);
         NodeHold h = match (give taken) {
             case Ok(value: x): give x;
             case Err(error: e): { return Result::Err(error: e); }

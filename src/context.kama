@@ -10,24 +10,27 @@
 //   block that holds them, made by `try new`.
 // - **Every limit answers at the call,** never with a trap: an option outside what Web Audio allows is `NotSupported`,
 //   as Web Audio's `NotSupportedError`; memory with no room for a declared capacity is `OutOfMemory`; a node made when
-//   every row is held is `TooManyNodes`; a call with the backlog full is `TooManyCommands`; a connection with every
+//   every row is held is `TooManyNodes`; a node made when the pool of parameters has too few free for it is
+//   `TooManyParameters` (decision 105); a call with the backlog full is `TooManyCommands`; a connection with every
 //   declared one held is `TooManyConnections`; and a connection to another context's node is `InvalidAccess`, as Web
 //   Audio's `InvalidAccessError`.
+// - **A context's listener is its own** (decision 105): Web Audio's `listener`, nine parameters past the pool, which
+//   every context has from its make.
 
 import { audio::graph::ContextState, audio::graph::ContextKey, audio::graph::Command, audio::graph::NodeKind,
          audio::graph::stateFrom, audio::graph::OfflineRender, audio::graph::offlineFrom, audio::graph::shapeSupported, audio::graph::MOST_CHANNELS, AudioMemory, RenderRequest,
-         AudioDestinationNode, std::memory::Shared };
+         AudioDestinationNode, AudioListener, std::memory::Shared };
 
 export { BaseAudioContext, OfflineAudioContext, OfflineAudioContextOptions, AudioError };
 
 // Why a context or a node was not made.
 type enum AudioError implements Error {
     NotSupported, OutOfMemory, TooManyNodes, TooManyCommands, TooManyConnections, InvalidAccess, InvalidState, IndexSize,
-    TooManySuspends, Range, TooManyEvents, TooManyBuffers, Encoding;
+    TooManySuspends, Range, TooManyEvents, TooManyBuffers, TooManyParameters, Encoding;
 
     public const fn string message() {
         return match (this) {
-            case NotSupported: "an option is outside what Web Audio allows: 1 to 32 channels, a length of at least one frame, a sample rate from 3,000 to 768,000 Hz, 1 to 32 channels a node, and at least one of each declared capacity";
+            case NotSupported: "an option is outside what Web Audio allows: 1 to 32 channels, a length of at least one frame, a sample rate from 3,000 to 768,000 Hz, 1 to 32 channels a node, at least one of each declared capacity, an even count of parameters from 0, and a panner's equal-power panning";
             case OutOfMemory: "the program's memory had no room: for a context's declared capacities, or a buffer's samples";
             case TooManyNodes: "every node row the context declared is held; a dropped node's row comes back once the audio side frees it";
             case TooManyCommands: "the context's backlog is full: every command it declared is waiting for the next flush";
@@ -36,9 +39,10 @@ type enum AudioError implements Error {
             case InvalidState: "the render is not in a state for the call, as Web Audio's InvalidStateError: started already, not started, or a suspend's frame at or before the current time, at or past the end, or taken";
             case IndexSize: "an index is out of bounds, as Web Audio's IndexSizeError: a channel a buffer does not have, a frame below 0, or the input of a node that has none";
             case TooManySuspends: "every suspend the context declared is scheduled; one is free again once the render reaches it";
-            case Range: "a value is outside its range, as Web Audio's RangeError: a time negative, not finite, or past 2^51 frames, a parameter's value not finite, an exponential ramp to 0, or a time constant below 0";
+            case Range: "a value is outside its range, as Web Audio's RangeError: a time negative, not finite, or past 2^51 frames, a parameter's value not finite, an exponential ramp to 0, a time constant below 0, or a panner's refDistance or rolloffFactor below 0, its maxDistance not above 0, or any of them not finite";
             case TooManyEvents: "every automation event the context declared is held; an event leaves once the render has passed it and the one after it has begun";
             case TooManyBuffers: "every buffer the context declared is held for its sources; a buffer comes back once the last source playing it has ended";
+            case TooManyParameters: "the context's pool of parameters has too few free for the node, whose parameters past its own two take two at a time from parameterCapacity; a freed node's come back once the audio side frees it";
             case Encoding: "the bytes are not audio the program can decode, as Web Audio's EncodingError: in no format the package reads, a header it cannot read, or a format whose codec the program did not turn on (the flag AUDIO_WAV for WAV)";
         };
     }
@@ -50,6 +54,9 @@ type contract BaseAudioContext for resource {
 
     // Web Audio's `destination`: the context's own node, whose input the context renders.
     fn AudioDestinationNode destination();
+
+    // Web Audio's `listener`: the context's own, where a panner's sound is heard from (decision 105).
+    fn AudioListener listener();
 
     // The state a node made from this context holds. Only the package can build a key.
     fn Shared<ContextState, AudioMemory> stateFor(ContextKey key);
@@ -69,6 +76,7 @@ type value OfflineAudioContextOptions {
     public int32 channelCapacity = 2;        // the most channels a node carries, or numberOfChannels when more (decision 38)
     public isize eventCapacity = 4096;       // the automation events every parameter holds at once, four for each node row (decision 40)
     public isize bufferCapacity = 1024;      // the buffers its sources play and the curves its parameters hold at once, held for its audio side (decisions 44 and 51)
+    public isize parameterCapacity = 1280;   // the parameters past a node's own two its nodes hold at once, two a chunk: a panner's nine for each of 128 (decisions 105 and 106)
     public AudioMemory memory = AudioMemory.global();
 
     public ctor make(int64 length, float32 sampleRate) {
@@ -95,6 +103,9 @@ type resource OfflineAudioContext implements BaseAudioContext {
     friend audiotests::audioHeldIn[audioHeld];
     friend audiotests::refusedIn[refused];
     friend audiotests::forgeIn[forge];
+    friend audiotests::forgePannerIn[forgePanner];
+    friend audiotests::forgeChainIn[forgeChain];
+    friend audiotests::forgeAssignIn[forgeAssign];
     friend audiotests::forgeConnectIn[forgeConnect];
     friend audiotests::forgeDisconnectIn[forgeDisconnect];
     friend audiotests::forgeDisconnectAllIn[forgeDisconnectAll];
@@ -125,7 +136,8 @@ type resource OfflineAudioContext implements BaseAudioContext {
         if (!shapeSupported(channels: options.numberOfChannels, frames: options.length, sampleRate: options.sampleRate)
             || options.nodeCapacity < 1 || options.ringCapacity < 1 || options.backlogCapacity < 1
             || options.connectionCapacity < 1 || options.framesPerUpdate < 1 || options.suspendCapacity < 1 || options.channelCapacity < 1
-            || options.channelCapacity > MOST_CHANNELS || options.eventCapacity < 1 || options.bufferCapacity < 1) {
+            || options.channelCapacity > MOST_CHANNELS || options.eventCapacity < 1 || options.bufferCapacity < 1
+            || options.parameterCapacity < 0 || options.parameterCapacity % 2 != 0) {
             return Result::Err(error: AudioError::NotSupported);
         }
         Result<Shared<ContextState, AudioMemory>, AudioError> state =
@@ -133,7 +145,7 @@ type resource OfflineAudioContext implements BaseAudioContext {
                       backlogCapacity: options.backlogCapacity, connectionCapacity: options.connectionCapacity,
                       channels: options.numberOfChannels, channelCapacity: options.channelCapacity,
                       eventCapacity: options.eventCapacity, bufferCapacity: options.bufferCapacity,
-                      sampleRate: options.sampleRate, port: Optional::None);
+                      parameterCapacity: options.parameterCapacity, sampleRate: options.sampleRate, port: Optional::None);
         Shared<ContextState, AudioMemory> s = match (give state) {
             case Ok(value: st): give st;
             case Err(error: e): { return Result::Err(error: e); }
@@ -189,6 +201,9 @@ type resource OfflineAudioContext implements BaseAudioContext {
     // Web Audio's `destination`: the node whose input the context renders, made with the context.
     public fn AudioDestinationNode destination() { return AudioDestinationNode.of(state: copy this.state); }
 
+    // Web Audio's `listener`: the context's own, the same nine parameters from every call (decision 105).
+    public fn AudioListener listener() { return AudioListener.of(state: copy this.state); }
+
     public fn Shared<ContextState, AudioMemory> stateFor(ContextKey key) { return copy this.state; }
 
     private const fn isize rowsHeld() { return this.state.rowsHeld(); }
@@ -222,6 +237,16 @@ type resource OfflineAudioContext implements BaseAudioContext {
     private fn bool forge(bool made, int64 node) {
         if (made) { return this.state.send(command: Command::Made(node: node, kind: NodeKind::Gain)); }
         return this.state.send(command: Command::Release(node: node));
+    }
+
+    // Commands of the pool's no call would send (decision 105): a panner's make with no chunks after it, a chunk chained
+    // to `node`, and a value assigned to its parameter `param`.
+    private fn bool forgePanner(int64 node) { return this.state.send(command: Command::Made(node: node, kind: NodeKind::Panner)); }
+
+    private fn bool forgeChain(int64 node, int64 chunk) { return this.state.send(command: Command::Chain(node: node, chunk: chunk)); }
+
+    private fn bool forgeAssign(int64 node, uint8 param, float32 value) {
+        return this.state.send(command: Command::Assign(node: node, value: value, param: param));
     }
 
     // A mark in the render's output: `value` at `channel` and `frame`. False when either is out of range.

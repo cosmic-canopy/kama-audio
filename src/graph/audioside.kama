@@ -132,6 +132,10 @@ type resource AudioSide {
 
     public const fn int64 heldIdAt(isize position) { return this.engine.heldIdAt(position: position); }
 
+    public const fn int64 rowAfter(int64 owner, int64 row) { return this.engine.rowAfter(owner: owner, row: row); }
+
+    public const fn int64 listener() { return this.engine.listener(); }
+
     public const fn int64 refused() { return this.engine.refused(); }
 
     public const fn isize automationEvents() { return this.engine.events(); }

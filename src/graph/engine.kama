@@ -65,6 +65,7 @@
 import { audio::AudioMemory, audio::AudioError, audio::rt::Ring, audio::rt::SlotArray, audio::rt::CapacityError,
          audio::rt::TripleBuffer, Snapshot, SnapshotRow,
          audio::rt::slotOf, audio::store::Slots, Command, NodeKind, Connections, NO_CONNECTION, Automation, Cursor,
+         Chains, NO_CHUNK, CHUNK, chunksFor, rowsFor, FIRST_GENERATION_ID, LISTENER_PARAMETERS, listenerInitial,
          SET_VALUE, LINEAR_RAMP, EXPONENTIAL_RAMP, SET_TARGET, CURVE_END, std::math::floor, std::math::fmod, std::math::pow };
 
 export { Engine, Event, EngineNode, Output, Mark, BufferView, Player, engineFrom, positionAt, QUANTUM };
@@ -188,7 +189,16 @@ type value Mark {
 // `destination`, is held from the start, its input fixed to the context's `channels`.
 fn Result<Engine, AudioError> engineFrom(AudioMemory memory, isize slots, isize connectionCapacity, int32 channels,
                                          int32 capacity, int64 destination, isize events, isize buffers,
-                                         float32 sampleRate) {
+                                         isize parameterCapacity, float32 sampleRate) {
+    // Which chunks of the pool each owner holds, the listener the owner past the destination (decision 105), and so the
+    // parameters, two a row.
+    Optional<isize> counted = rowsFor(nodeCapacity: slots - 1, parameterCapacity: parameterCapacity);
+    isize rows = match (counted) { case Some(value: r): r; case None: { return Result::Err(error: AudioError::OutOfMemory); } };
+    Result<Chains, CapacityError> chained = Chains.withCapacity(memory: memory, owners: slots + 1, pool: parameterCapacity / 2, listed: false);
+    Chains chains = match (give chained) {
+        case Ok(value: c): give c;
+        case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
+    };
     Result<SlotArray<EngineNode, AudioMemory>, CapacityError> array =
         SlotArray::<EngineNode, AudioMemory>.withCapacityAndAllocator(allocator: memory, capacity: slots);
     SlotArray<EngineNode, AudioMemory> nodes = match (give array) {
@@ -223,8 +233,9 @@ fn Result<Engine, AudioError> engineFrom(AudioMemory memory, isize slots, isize 
         case Ok(value: b): give b;
         case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
     };
-    Result<Automation, CapacityError> drawn = Automation.withCapacity(memory: memory, slots: slots, events: events,
-                                                                      buffers: buffers, sampleRate: sampleRate);
+    Result<Automation, CapacityError> drawn = Automation.withCapacity(memory: memory, parameters: rows * cast<isize>(CHUNK),
+                                                                      events: events, buffers: buffers,
+                                                                      sampleRate: sampleRate);
     Automation automation = match (give drawn) {
         case Ok(value: a): give a;
         case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
@@ -243,8 +254,9 @@ fn Result<Engine, AudioError> engineFrom(AudioMemory memory, isize slots, isize 
     };
     return Result::Ok(value: Engine.make(nodes: give nodes, edges: give edges, marks: give marks, order: give order,
                                          outputs: give outputs, blocks: give blocks, automation: give automation,
-                                         views: give views, players: give players, channels: channels,
-                                         capacity: capacity, destination: destination, sampleRate: sampleRate));
+                                         chains: give chains, views: give views, players: give players,
+                                         channels: channels, capacity: capacity, destination: destination,
+                                         sampleRate: sampleRate));
 }
 
 type resource Engine {
@@ -254,7 +266,8 @@ type resource Engine {
     Slots<int64, AudioMemory> order;     // the render's order: [0, ordered) the ids of the nodes it runs, in turn
     Slots<Output, AudioMemory> outputs;  // by slot: its block's state this quantum, and whether it is muted
     Slots<float32, AudioMemory> blocks;  // by slot: `capacity` channels of QUANTUM frames, each after the one before it
-    Automation automation;               // every node's parameters
+    Automation automation;               // every node's parameters, and the listener's
+    Chains chains;                       // which chunks of the pool each owner holds (decision 105)
     SlotArray<BufferView, AudioMemory> views;   // the buffers it holds, by id (decision 44)
     Slots<Player, AudioMemory> players;  // by slot: a buffer source's playback
     int32 channelCount = 1;              // the context's channels, the destination's input
@@ -272,7 +285,7 @@ type resource Engine {
 
     public ctor make(SlotArray<EngineNode, AudioMemory> nodes, Connections edges, Slots<Mark, AudioMemory> marks,
                      Slots<int64, AudioMemory> order, Slots<Output, AudioMemory> outputs,
-                     Slots<float32, AudioMemory> blocks, Automation automation,
+                     Slots<float32, AudioMemory> blocks, Automation automation, Chains chains,
                      SlotArray<BufferView, AudioMemory> views, Slots<Player, AudioMemory> players, int32 channels,
                      int32 capacity, int64 destination, float32 sampleRate) {
         this.nodes = give nodes;
@@ -282,6 +295,7 @@ type resource Engine {
         this.outputs = give outputs;
         this.blocks = give blocks;
         this.automation = give automation;
+        this.chains = give chains;
         this.views = give views;
         this.players = give players;
         this.channelCount = channels;
@@ -304,6 +318,13 @@ type resource Engine {
         }
         this.outputs[this.destinationSlot].fixed = channels;
         bool placed = this.nodes.put(id: destination, value: EngineNode.make(kind: NodeKind::Destination));
+        // The listener's parameters, the context's own (decision 105), at their defaults from the make.
+        int64 owner = this.chains.listener();
+        int64 i = 0;
+        while (i < LISTENER_PARAMETERS) {
+            this.automation.reset(parameter: this.chains.parameterOf(owner: owner, index: i), value: listenerInitial(index: i));
+            i = i + 1;
+        }
     }
 
     // One render quantum: every command published before it applied in order; then, if one was a release or a cut from
@@ -343,14 +364,15 @@ type resource Engine {
         return applied;
     }
 
-    // Stages the snapshot of the quantum just rendered (decisions 9 and 55): the frames rendered and the counts, then a
-    // row for each node it holds, its id beside its parameters' values at the quantum's first frame, walking the nodes
-    // held and never the declared slots (AUD-43). The destination, past the program's slots, has no parameter and no
-    // row. A slot that holds no node is not staged: a slot never used keeps the empty row every copy was made with, never
-    // its parameters' state, which nothing has written; a freed one keeps its last node's row, whose id no node has
-    // again, since the slot comes back at the next generation (decision 34). The program side reads a row only for the
-    // node it names, so a row naming another reads as none (decision 55), and the far side posts the rows of the nodes
-    // held when they change (decision 72).
+    // Stages the snapshot of the quantum just rendered (decisions 9 and 55): the frames rendered and the counts, then
+    // each node's rows, its own and its chunks' (decision 105), its id beside its parameters' values at the quantum's
+    // first frame, walking the nodes held and never the declared slots (AUD-43), then the listener's. The destination,
+    // past the program's slots, has no parameter, and its row is never staged. A slot that holds no node is not staged:
+    // a slot never used keeps the empty row every copy was made with, never its parameters' state, which nothing has
+    // written; a freed one keeps its last node's rows, whose id no node has again, since the slot comes back at the next
+    // generation (decision 34), and a chunk chained again is staged with its new node's id. The program side reads a row
+    // only for the node it names, so a row naming another reads as none (decision 55), and the far side posts the rows
+    // of the nodes held, and the listener's, when they change (decision 72).
     @noheap public fn void stageSnapshot(ref TripleBuffer<Snapshot, SnapshotRow, AudioMemory> into) {
         Snapshot head = Snapshot.make();
         head.rendered = this.clock;
@@ -361,21 +383,42 @@ type resource Engine {
         head.events = cast<int64>(this.automation.length());
         head.buffers = cast<int64>(this.views.length());
         into.stageHeader(header: head);
-        int64 rows = into.count();
         isize held = this.nodes.length();
         isize position = 0;
         while (position < held) {
             this.walkedCount = this.walkedCount + 1;
             int64 id = this.nodes.idHeldAt(position: position);
             int64 slot = slotOf(id: id);
-            if (slot < rows) {
-                float32 first = this.automation.snapshot(parameter: this.automation.parameterOf(slot: slot, index: 0));
-                float32 second = this.automation.snapshot(parameter: this.automation.parameterOf(slot: slot, index: 1));
-                bool staged = into.stageRow(index: slot, row: SnapshotRow.make(id: id, first: first, second: second));
-            }
+            if (slot != this.destinationSlot) { this.stageRows(into: into, id: id, owner: slot); }
             position = position + 1;
         }
+        this.stageRows(into: into, id: this.listenerId(), owner: this.chains.listener());
     }
+
+    // Stages `owner`'s rows (decision 105): its own, then each chunk's, each naming `id`, beside its two parameters'
+    // values at the quantum's first frame.
+    @noheap fn void stageRows(ref TripleBuffer<Snapshot, SnapshotRow, AudioMemory> into, int64 id, int64 owner) {
+        int64 rows = into.count();
+        int64 row = owner;
+        int64 c = this.chains.first(owner: owner);
+        bool more = true;
+        while (more) {
+            if (row < rows) {
+                float32 first = this.automation.snapshot(parameter: row * CHUNK);
+                float32 second = this.automation.snapshot(parameter: row * CHUNK + 1);
+                bool staged = into.stageRow(index: row, row: SnapshotRow.make(id: id, first: first, second: second));
+            }
+            if (c == NO_CHUNK) {
+                more = false;
+            } else {
+                row = this.chains.rowOfChunk(chunk: c);
+                c = this.chains.next(chunk: c);
+            }
+        }
+    }
+
+    // The listener's id (decision 105): the owner past the destination's, which no node holds.
+    @noheap const fn int64 listenerId() { return FIRST_GENERATION_ID + this.chains.listener(); }
 
     // The destination's block of the quantum just rendered, its first `channels` channels of QUANTUM frames each after
     // the one before: what a device is fed. A silent or muted destination's block is cleared first, as `blockAt` reads
@@ -444,6 +487,7 @@ type resource Engine {
                             }
                         }
                         case Destination: { }
+                        case Panner: { }   // its render comes with the next commit: until then its input passes through
                     };
                 }
                 case None: { }
@@ -712,16 +756,26 @@ type resource Engine {
         while (position < held) {
             this.walkedCount = this.walkedCount + 1;
             int64 id = this.nodes.idHeldAt(position: position);
-            int64 slot = slotOf(id: id);
             Optional<EngineNode> node = this.nodes.at(id: id);
             int64 count = match (node) { case Some(value: n): n.kind.parameters(); case None: 0; };
-            int64 index = 0;
-            while (index < count) {
-                this.automation.endQuantum(parameter: this.automation.parameterOf(slot: slot, index: index),
-                                           clock: this.clock, frames: QUANTUM);
-                index = index + 1;
-            }
+            this.endQuanta(owner: slotOf(id: id), count: count);
             position = position + 1;
+        }
+        this.endQuanta(owner: this.chains.listener(), count: LISTENER_PARAMETERS);
+    }
+
+    // The end of the quantum for `owner`'s first `count` parameters, its own row's then its chunks', in order.
+    @noheap fn void endQuanta(int64 owner, int64 count) {
+        int64 row = owner;
+        int64 c = this.chains.first(owner: owner);
+        int64 index = 0;
+        while (index < count && row >= 0) {
+            this.automation.endQuantum(parameter: row * CHUNK + index % CHUNK, clock: this.clock, frames: QUANTUM);
+            index = index + 1;
+            if (index % CHUNK == 0) {
+                row = c == NO_CHUNK ? -1 : this.chains.rowOfChunk(chunk: c);
+                if (c != NO_CHUNK) { c = this.chains.next(chunk: c); }
+            }
         }
     }
 
@@ -839,7 +893,13 @@ type resource Engine {
         match (command) {
             case Made(node: id, kind: k): {
                 if (this.nodes.put(id: id, value: EngineNode.make(kind: k))) {
-                    this.automation.reset(slot: slotOf(id: id), kind: k);
+                    int64 count = k.parameters();
+                    int64 i = 0;
+                    while (i < count && i < CHUNK) {
+                        this.automation.reset(parameter: this.automation.parameterOf(slot: slotOf(id: id), index: i),
+                                              value: k.initial(index: i));
+                        i = i + 1;
+                    }
                     this.changed = true;
                 } else {
                     this.refusedCount = this.refusedCount + 1;
@@ -931,6 +991,7 @@ type resource Engine {
                         case Gain: false;
                         case Destination: false;
                         case Constant(offset: c): false;
+                        case Panner: false;
                     };
                     case None: false;
                 };
@@ -953,6 +1014,7 @@ type resource Engine {
                         case Gain: false;
                         case Destination: false;
                         case Constant(offset: c): false;
+                        case Panner: false;
                     };
                     case None: false;
                 };
@@ -975,6 +1037,7 @@ type resource Engine {
                         case Gain: false;
                         case Destination: false;
                         case Constant(offset: c): false;
+                        case Panner: false;
                     };
                     case None: false;
                 };
@@ -1065,20 +1128,52 @@ type resource Engine {
                 if (p >= 0 && !this.automation.hold(parameter: p, frame: f)) { this.refusedCount = this.refusedCount + 1; }
                 this.settle(parameter: p);
             }
+            case Chain(node: id, chunk: c): {
+                // A free chunk of the pool chained to a node held that has parameters left for it (decision 105): its
+                // two parameters reset to the node's kind's values for them.
+                Optional<EngineNode> held = this.nodes.at(id: id);
+                NodeKind kind = match (held) { case Some(value: n): n.kind; case None: NodeKind::Destination; };
+                int64 wanted = chunksFor(parameters: kind.parameters());
+                int64 owner = slotOf(id: id);
+                int64 chained = 0;
+                if (wanted > 0) {
+                    int64 at = this.chains.first(owner: owner);
+                    while (at != NO_CHUNK) {
+                        chained = chained + 1;
+                        at = this.chains.next(chunk: at);
+                    }
+                }
+                int64 k = chained < wanted ? this.chains.append(owner: owner, chunk: c) : -1;
+                if (k < 0) {
+                    this.refusedCount = this.refusedCount + 1;
+                } else {
+                    int64 row = this.chains.rowOfChunk(chunk: c);
+                    this.automation.reset(parameter: row * CHUNK, value: kind.initial(index: CHUNK + k * CHUNK));
+                    this.automation.reset(parameter: row * CHUNK + 1, value: kind.initial(index: CHUNK + k * CHUNK + 1));
+                }
+            }
+            case Assign(node: id, value: v, param: i): {
+                int64 p = this.parameterFor(id: id, index: i, frame: this.clock);
+                if (p >= 0) { this.automation.assign(parameter: p, value: v); }
+            }
         };
     }
 
     // The parameter a command names, its node held and its index one the node has: counted late when `frame` is already
     // rendered. Otherwise the command is refused, counted, and this answers -1.
     @noheap fn int64 parameterFor(int64 id, uint8 index, int64 frame) {
-        Optional<EngineNode> held = this.nodes.at(id: id);
-        int64 count = match (held) { case Some(value: n): n.kind.parameters(); case None: 0; };
-        if (cast<int64>(index) >= count) {
+        int64 count = LISTENER_PARAMETERS;
+        if (id != this.listenerId()) {
+            Optional<EngineNode> held = this.nodes.at(id: id);
+            count = match (held) { case Some(value: n): n.kind.parameters(); case None: 0; };
+        }
+        int64 p = cast<int64>(index) < count ? this.chains.parameterOf(owner: slotOf(id: id), index: cast<int64>(index)) : -1;
+        if (p < 0) {
             this.refusedCount = this.refusedCount + 1;
             return -1;
         }
         if (frame < this.clock) { this.lateCount = this.lateCount + 1; }
-        return this.automation.parameterOf(slot: slotOf(id: id), index: cast<int64>(index));
+        return p;
     }
 
     // After a parameter's command: the rule by this quantum's first frame (decision 42), as the program side applied it
@@ -1127,13 +1222,32 @@ type resource Engine {
             int64 id = this.nodes.idAt(slot: slot);
             if (id != 0 && !this.marks[slot].reached) {
                 isize gone = this.edges.removeFrom(from: id);
-                this.automation.clear(slot: slot);
+                this.clearParameters(owner: slot);
                 bool removed = this.nodes.remove(id: id);
                 bool reported = events.stage(item: Event::Freed(node: id));   // always room: see the file's head
                 this.changed = true;
             }
             slot = slot + 1;
         }
+    }
+
+    // A node freed from `owner`: its parameters' events back in the pool, its own row's and its chunks', and its chain
+    // cut (decision 105), as the program side gives its chunks back when the way back reports it.
+    @noheap fn void clearParameters(int64 owner) {
+        int64 row = owner;
+        int64 c = this.chains.first(owner: owner);
+        bool more = true;
+        while (more) {
+            this.automation.clear(parameter: row * CHUNK);
+            this.automation.clear(parameter: row * CHUNK + 1);
+            if (c == NO_CHUNK) {
+                more = false;
+            } else {
+                row = this.chains.rowOfChunk(chunk: c);
+                c = this.chains.next(chunk: c);
+            }
+        }
+        this.chains.cut(owner: owner);
     }
 
     // The order's search (Tarjan's strongly connected components, along the outputs): from each slot not yet reached,
@@ -1274,6 +1388,16 @@ type resource Engine {
     // The id of the node held at `position`, the destination among them, in no set order; 0 past the last, so a walk
     // from 0 until it answers 0 visits each node held once (AUD-43).
     public const fn int64 heldIdAt(isize position) { return this.nodes.idHeldAt(position: position); }
+
+    // The row after `row` among `owner`'s (decision 105): its own row's first chunk's, then each chunk's next, and -1
+    // after the last. With the listener, the owner past the destination's, a walk from each node held's own row reaches
+    // every row the snapshot stages.
+    public const fn int64 rowAfter(int64 owner, int64 row) {
+        int64 c = row == owner ? this.chains.first(owner: owner) : this.chains.next(chunk: row - this.chains.owners());
+        return c == NO_CHUNK ? -1 : this.chains.rowOfChunk(chunk: c);
+    }
+
+    public const fn int64 listener() { return this.chains.listener(); }
 
     // How many commands it has refused.
     public const fn int64 refused() { return this.refusedCount; }

@@ -87,6 +87,18 @@
           },
           "code": 124524,
           "why": "AUD-45: the program's main dispatches `count`, the harness's run the loop's instructions are counted on, which the player's build refuses by name with a stub, as it does `cost`; measured apart against the build before it, the same with --no-line, that code is 77 to 81 B of raw wasm on every route and 10 B of the isolated route's JS; after brotli the page build is 21 B more."
+        },
+        {
+          "date": "2026-12-16",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 80403,
+            "loop.js": 13782,
+            "loop-worklet.js": 35699
+          },
+          "code": 129884,
+          "why": "Decisions 105 and 106: the parameter pool's machinery, which every build carries though the loop makes no panner. Measured apart on the isolated route with names kept (EMCC_CFLAGS=--profiling-funcs), the code is 10,020 B more raw, none of it PannerNode's: the chains' make (1,541 B) and the context's make that draws them, inlined into the player's tick with the drops each refusal now makes of the four new parts and its parameters' calls resolved through a chain (2,996 B); a node's make taking its chunks and resetting its parameters through them (NodeHold.take, 1,526 B); the update giving a freed node's chunks back (AudioContext.update, 1,190 B); the snapshot's and the automation's walks over each node's chunks and the listener's rows (1,337 B); and the chains' take, a parameter's row and the audio side's lookup (1,080 B). After brotli the page build is 5,360 B more: its wasm 3,267 B and its worklet's instance, the audio side's share, 2,092 B."
         }
       ]
     },
@@ -169,6 +181,17 @@
           },
           "code": 90616,
           "why": "AUD-45: the program's main dispatches `count`, the harness's run the loop's instructions are counted on, which the player's build refuses by name with a stub, as it does `cost`; measured apart against the build before it, the same with --no-line, that code is 77 to 81 B of raw wasm on every route and 10 B of the isolated route's JS; after brotli the isolated build is 90 B more."
+        },
+        {
+          "date": "2026-12-16",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 80047,
+            "loop.js": 13665
+          },
+          "code": 93712,
+          "why": "Decisions 105 and 106: the parameter pool's machinery, which every build carries though the loop makes no panner. Measured apart on the isolated route with names kept (EMCC_CFLAGS=--profiling-funcs), the code is 10,020 B more raw, none of it PannerNode's: the chains' make (1,541 B) and the context's make that draws them, inlined into the player's tick with the drops each refusal now makes of the four new parts and its parameters' calls resolved through a chain (2,996 B); a node's make taking its chunks and resetting its parameters through them (NodeHold.take, 1,526 B); the update giving a freed node's chunks back (AudioContext.update, 1,190 B); the snapshot's and the automation's walks over each node's chunks and the listener's rows (1,337 B); and the chains' take, a parameter's row and the audio side's lookup (1,080 B). After brotli the isolated build is 3,096 B more: its wasm 3,098 B, its JS 2 B less."
         }
       ]
     },
@@ -246,6 +269,18 @@
           },
           "code": 122992,
           "why": "AUD-45: the program's main dispatches `count`, the harness's run the loop's instructions are counted on, which the player's build refuses by name with a stub, as it does `cost`; measured apart against the build before it, the same with --no-line, that code is 77 to 81 B of raw wasm on every route and 10 B of the isolated route's JS; after brotli the page build without WAV is 93 B less, the same code compressed in another layout."
+        },
+        {
+          "date": "2026-12-16",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 78664,
+            "loop.js": 13779,
+            "loop-worklet.js": 35699
+          },
+          "code": 128142,
+          "why": "Decisions 105 and 106: the parameter pool's machinery, which every build carries though the loop makes no panner. Measured apart on the isolated route with names kept (EMCC_CFLAGS=--profiling-funcs), the code is 10,020 B more raw, none of it PannerNode's: the chains' make (1,541 B) and the context's make that draws them, inlined into the player's tick with the drops each refusal now makes of the four new parts and its parameters' calls resolved through a chain (2,996 B); a node's make taking its chunks and resetting its parameters through them (NodeHold.take, 1,526 B); the update giving a freed node's chunks back (AudioContext.update, 1,190 B); the snapshot's and the automation's walks over each node's chunks and the listener's rows (1,337 B); and the chains' take, a parameter's row and the audio side's lookup (1,080 B). After brotli the page build without WAV is 5,150 B more: its wasm 3,050 B, its JS 8 B and its worklet's instance 2,092 B."
         }
       ]
     }

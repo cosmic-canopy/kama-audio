@@ -107,6 +107,7 @@ fn AudioContextOptions optionsAt(float32 rate, AudioMemory memory) {
     o.connectionCapacity = 16;
     o.eventCapacity = 64;
     o.bufferCapacity = 4;
+    o.parameterCapacity = 4;
     return o;
 }
 
@@ -505,6 +506,21 @@ unsafe fn string refusals() {
         if (s != DeviceState::Unopened) { string sn = stateNamed(s: s); return "a refused rate left the device ${sn}"; }
         i = i + 1;
     }
+    // A pool below 0 or of an odd count (decision 105), as an offline context's.
+    InlineArray<isize>#(2) pools = [-2, 3];
+    i = 0;
+    while (i < 2) {
+        Optional<ManualDevice> md = manualOf(rate: 48000, keeps: false, interleaved: true);
+        ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+        AudioContextOptions o = optionsAt(rate: 0, memory: AudioMemory.global());
+        o.parameterCapacity = pools[i];
+        Result<AudioContext, AudioError> made = contextOn(device: device, options: o);
+        string n = match (made) { case Ok(value: c): "taken"; case Err(error: e): named(e: e); };
+        if (n != "NotSupported") { isize k = pools[i]; return "a pool of ${k} was ${n}, not NotSupported"; }
+        DeviceState s = device.state();
+        if (s != DeviceState::Unopened) { isize k = pools[i]; string sn = stateNamed(s: s); return "a pool of ${k} left the device ${sn}"; }
+        i = i + 1;
+    }
     InlineArray<int32>#(2) channels = [0, 33];
     i = 0;
     while (i < 2) {
@@ -537,8 +553,8 @@ unsafe fn string refusals() {
 unsafe fn string noRoom(bool converting) {
     InlineArray<int64>#(4) cells = [0; (4)];
     UnsafePtr<int64> c = addr(of: cells[0]);
-    int64 parts = converting ? 38 : 34;
-    InlineArray<bool>#(40) refusedAfter = [false; (40)];
+    int64 parts = converting ? 42 : 38;
+    InlineArray<bool>#(44) refusedAfter = [false; (44)];
     int64 budget = 0;
     while (budget <= 400000) {
         cells[0] = 0;

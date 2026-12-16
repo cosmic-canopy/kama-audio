@@ -366,6 +366,10 @@ unsafe fn string blockFreed() {
     return after == withBlock - 1024 ? "" : "the quantum that applied the buffer's forgetting left the far side ${after} bytes, not ${withBlock} less its 1,024";
 }
 
+// The listener's rows, its own and its four chunks' (decision 105), which a context's first post carries as a node's
+// make posts its row, and later posts only when they change.
+comptime int64 LISTENER_ROWS = 5;
+
 // The far side posts only the rows that changed since its last post (decision 72): a gain's make changes its row once,
 // a value set at each of two quanta changes it at each, and a quantum that changes nothing posts none. Its memory is
 // poisoned as the tests' allocator hands it out, so a row staged from what no node wrote would differ, and be posted.
@@ -386,7 +390,8 @@ unsafe fn string changedRows() {
     context.update();
     if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
     int64 rows = device.farRows();
-    if (rows != 1) { return "the quantum that made the gain posted ${rows} rows, not 1"; }
+    int64 first = 1 + LISTENER_ROWS;
+    if (rows != first) { return "the quantum that made the gain, the context's first, posted ${rows} rows, not its own and the listener's ${first}"; }
     if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
     rows = device.farRows();
     if (rows != 0) { return "a quantum that changed nothing posted ${rows} rows"; }
@@ -451,7 +456,8 @@ unsafe fn string farWalkedAt(isize nodes, ref int64 walked) {
     context.update();
     if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
     int64 made3 = device.farRows();
-    if (made3 != 3) { return "the quantum that made the gains posted ${made3} rows, not 3"; }
+    int64 first = 3 + LISTENER_ROWS;
+    if (made3 != first) { return "the quantum that made the gains, the context's first, posted ${made3} rows, not theirs and the listener's ${first}"; }
     if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
     walked = device.farWalked();
     return "";

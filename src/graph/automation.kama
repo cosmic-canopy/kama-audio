@@ -2,8 +2,9 @@
 // values each event carries, each parameter's state, and Web Audio's computation of a parameter's value at a frame
 // (its § Computation of Value). The engine holds one; every part is drawn with the context, on the program's side.
 //
-// - **A parameter is named by its node's slot and its index,** `slot × PARAMETERS + index`, so its state and its
-//   timeline are reset when a node is made in the slot and cleared when it is freed.
+// - **A parameter is named by its row** (decision 105, `Chains`): row × 2 plus its index's parity, a node's own row its
+//   slot, a chunk's past the owners. Its state is reset when a node is made in the slot, or a chunk chained to it, and
+//   its timeline cleared when the node is freed.
 // - **The value at a frame comes from the events around it** (Web Audio's § AudioParam):
 //   - the last event at or before the frame, `prev`, and the first after it, `next`;
 //   - when `next` is a ramp, the frame is inside it: from `prev`'s frame and value to its own, linearly, or by a constant
@@ -31,8 +32,8 @@
 // - **A quantum the timeline does not change computes one value** (decision 41), as Chromium's `HasSampleAccurateValues`.
 
 import { audio::AudioMemory, audio::rt::CapacityError, audio::rt::slotOf, audio::store::Slots, std::math::exp,
-         std::math::pow, Timelines, NO_EVENT, PARAMETERS, SET_VALUE, LINEAR_RAMP, EXPONENTIAL_RAMP, SET_TARGET, CURVE,
-         CURVE_END, isRamp, NodeKind };
+         std::math::pow, Timelines, NO_EVENT, SET_VALUE, LINEAR_RAMP, EXPONENTIAL_RAMP, SET_TARGET, CURVE,
+         CURVE_END, isRamp, CHUNK };
 
 export { Automation, Cursor };
 
@@ -96,12 +97,11 @@ type resource Automation {
         this.rate = cast<float64>(rate);
     }
 
-    // The parameters of `slots` node slots, `events` events and `buffers` curves, drawn from `memory`: the timelines (two
-    // parts), the events' values, the parameters' states, then the curves. `OutOfMemory` when a part has no room, and
-    // those before it go back.
-    public ctor Result<Automation, CapacityError> withCapacity(AudioMemory memory, isize slots, isize events, isize buffers,
-                                                               float32 sampleRate) {
-        isize parameters = slots * cast<isize>(PARAMETERS);
+    // `parameters` parameters, two a row (decision 105), `events` events and `buffers` curves, drawn from `memory`: the
+    // timelines (two parts), the events' values, the parameters' states, then the curves. `OutOfMemory` when a part has
+    // no room, and those before it go back.
+    public ctor Result<Automation, CapacityError> withCapacity(AudioMemory memory, isize parameters, isize events,
+                                                               isize buffers, float32 sampleRate) {
         Result<Timelines, CapacityError> t = Timelines.withCapacity(memory: memory, parameters: parameters, events: events);
         Timelines lists = match (give t) {
             case Ok(value: l): give l;
@@ -126,29 +126,21 @@ type resource Automation {
                                                   curves: give curves, rate: sampleRate));
     }
 
-    // The parameter `index` of the node in `slot`.
-    @noheap public const fn int64 parameterOf(int64 slot, int64 index) { return slot * PARAMETERS + index; }
+    // The parameter `index`, 0 or 1, of the node in `slot`: its own row's (decision 105).
+    @noheap public const fn int64 parameterOf(int64 slot, int64 index) { return slot * CHUNK + index; }
 
-    // A node of `kind` made in `slot`: each parameter's value its kind's at the make, until a quantum computes it. Its timeline is empty
-    // already, cleared when the slot's last node was freed, and the quantum the make lands in writes its snapshot before
-    // the program side can read it.
-    @noheap public fn void reset(int64 slot, NodeKind kind) {
-        int64 i = 0;
-        while (i < PARAMETERS) {
-            this.params[this.parameterOf(slot: slot, index: i)].held = kind.initial(index: i);
-            i = i + 1;
-        }
-    }
+    // A parameter of a node made, or of a chunk chained to it: its value `value`, its kind's at the make, until a quantum
+    // computes it. Its timeline is empty already, cleared when its last node was freed, and the quantum the make lands in
+    // writes its snapshot before the program side can read it.
+    @noheap public fn void reset(int64 parameter, float32 value) { this.params[parameter].held = value; }
 
-    // A node freed from `slot`: each parameter's events back in the pool.
-    @noheap public fn void clear(int64 slot) {
-        int64 i = 0;
-        while (i < PARAMETERS) {
-            int64 p = this.parameterOf(slot: slot, index: i);
-            this.leaveFrom(at: this.lists.first(parameter: p));
-            isize gone = this.lists.clear(parameter: p);
-            i = i + 1;
-        }
+    // A parameter's value set outside any timeline (decision 106): what an `Assign` sets.
+    @noheap public fn void assign(int64 parameter, float32 value) { this.params[parameter].held = value; }
+
+    // A parameter of a node freed: its events back in the pool.
+    @noheap public fn void clear(int64 parameter) {
+        this.leaveFrom(at: this.lists.first(parameter: parameter));
+        isize gone = this.lists.clear(parameter: parameter);
     }
 
     // The events every parameter holds.

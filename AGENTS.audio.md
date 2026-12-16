@@ -50,9 +50,12 @@ attenuation, which kyoten's audio module binds. Its questions were answered and 
 (decisions 103 and 104; ROADMAP_DETAIL.md § AUD-30): a `Mixer` owns its context and runs it in one `update()`; a voice
 is a value id safe when stale, an emitter, a bus and a sound counted resources; a limit steals the lowest priority then
 the quietest, a context holds 64 voices, a voice cut short fades over 10 ms, a sound never plays the same variation
-twice running, and levels are linear gains; a node's parameters past two come from a declared pool (decision 105).
-Its build is next, test-first, the pool and the lower tier's `PannerNode` and `AudioListener` first. AUD-43 to AUD-45 shipped on 2026-12-16. The move to kyoten's pin, 0.9.1165, waits for kama's fix of KAMA_GAPS.md KAUD-22, as the owner chose on
-2026-12-16, its KR-531 port made (`7550801`).
+twice running, and levels are linear gains; a node's parameters past two come from a declared pool (decision 105), and
+its attributes are parameters from that pool, set at once and never automated (decision 106). Its build is under way,
+test-first: the pool, the lower tier's `PannerNode`, its parameters and attributes, and `AudioListener` were built on
+2026-12-16 (SPEC.md § Space: the panner and the listener); their render is next, then a start at 0 never late. AUD-43
+to AUD-45 shipped on 2026-12-16. The move to kyoten's pin, 0.9.1165, waits for kama's fix of KAMA_GAPS.md KAUD-22, as
+the owner chose on 2026-12-16, its KR-531 port made (`7550801`).
 
 **AUD-29, a sample-exact loop, the first slice, shipped on 2026-12-15,** built test-first, depth-first, on the web and
 natively. What it built is SPEC.md; how, session by session, follows.
@@ -1337,9 +1340,40 @@ natively. What it built is SPEC.md; how, session by session, follows.
          every slot to six made a node row 1,733 bytes from 1,541 (8 % more at the defaults). The owner asked whether a
          pool can be calculated up front and is the production answer; told yes, once it hands out chunks of two a node
          chains so it never fragments, the owner took the pool.
-       - **Next:** AUD-30's first part's build, test-first, in the layout's order: the parameter pool, then the lower
-         tier's `PannerNode`, `AudioListener` and a start at 0 never late, each held by goldens against the spec's
-         formulas in float64; then `audio::sound`; then `examples/sfx`'s first form.
+       - **A node's attributes** (decision 106): a panner's five would cost every node row about 64 bytes kept a row
+         each, as the buffer source's loop attributes are; FMOD sets every DSP setting as a parameter. The owner took
+         the pool: an attribute is a parameter past the public ones, set at once by an `Assign` and never automated,
+         its getter the exact double kept on the program side, its render a float32. `parameterCapacity`'s default
+         became 1,280, 128 panners.
+       - **The pool, `PannerNode`'s parameters and attributes, and `AudioListener`, built** (SPEC.md § Parameters,
+         The pool of a node's parameters, and § Space: the panner and the listener), the render next:
+         - **the pool:** a chunk of two parameters is a row of its own past the slots', the snapshot's and the
+           timelines', chained to its node in its parameters' order; the program side takes chunks from a free list
+           threaded through the links and gives them back when the way back reports the node freed, and the audio
+           side appends each as its `Chain` lands and marks a chunk in no chain free, so a forged one is refused and
+           never cuts another chain. The listener's nine parameters are the context's own row and four chunks past the
+           pool. A chunk costs 160 bytes, and a node row 16 more for its chains' heads, 1,557 natively and 1,529 on
+           wasm32; the context at the defaults 2,530,724 and 2,476,728 bytes, the pool 4 % of it (SPEC.md's table).
+         - **written with the code, its cases green on their first run** (14 then, 15 now): the first run's nine
+           failures were the counts the pool moved, each updated with its reason. So each is proved by mutation:
+           68 mutations, 67 caught, one by a trap, and one shown equivalent (SPEC.md § Proved by mutation). Four
+           were missed at first and sharpened the cases: a freed node's chain head kept, which a gain
+           on a freed panner's slot now shows giving back a chunk the next panner holds; the audio side's pool bound
+           and its count of a kind's chunks, which forged chunks sharing one free chunk hid; and an odd pool taken,
+           which `poolRanges` never asked, returning at its first refusal. Asking each showed its last check would
+           have asked the native heap for tens of GB, so the largest even `isize` stands for a pool no memory holds.
+         - **the tests' wasm build was given 32 MB of memory to start** (`tests/kama.json`'s `INITIAL_MEMORY`): its
+           `loop` group's peak, about 15.6 MB of the 16 MiB emscripten gives by default, did not fit beside the pool's
+           parts at the defaults. The tests are a program, and choose their own.
+         - **the loop's records moved with it,** the engine carrying the chains in every build: its context's memory
+           2,530,724 B natively and 2,476,728 B on wasm32, as SPEC.md's table said, and its web code after brotli
+           5,360 B more on the page route, 5,150 B without WAV and 3,096 B isolated. Measured apart with names kept
+           (`EMCC_CFLAGS=--profiling-funcs`, which emscripten reads on every call), it is 10,020 B of raw code, all
+           of it the pool's machinery and none of it the panner's. Each was re-recorded with its reason, and the
+           loop's FEATURES rows' budgets with them, 129.9 KB · 2.48 MB, WAV's 1.7 KB.
+       - **Next:** the panner's render, `"equalpower"` and the three distance models with its attributes as float32s,
+         held by goldens checked against the spec's formulas in float64; then a start at 0 never late; then
+         `audio::sound`; then `examples/sfx`'s first form.
        - **The empty `kama.lock` at the package's root,** dated 2026-12-15 and untracked, is not this session's, and is
          left as found.
 

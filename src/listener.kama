@@ -1,0 +1,50 @@
+// audio::AudioListener, Web Audio's `AudioListener` (AUD-30's first part; decisions 3 and 105): where a context's
+// panners are heard from, its position and the directions it faces and holds up.
+//
+// - **Every context has one, its own:** `context.listener()`, Web Audio's `listener` attribute, the same nine parameters
+//   from every call. Its parameters are the context's, past the pool (decision 105), so it takes nothing from
+//   `parameterCapacity`, and a program never makes or releases it.
+// - **Nine a-rate parameters, unbounded:** `positionX()` to `positionZ()`, 0 by default; `forwardX()` to `forwardZ()`,
+//   0, 0, -1; and `upX()` to `upZ()`, 0, 1, 0. Each is automated as any `AudioParam`, and its timeline lives as long as
+//   the context.
+// - **A handle holds the context's state,** as the destination's does: `copy` shares it, and the state lives while any
+//   handle holds it.
+
+import { audio::graph::ContextState, audio::graph::NodeHold, AudioMemory, AudioParam, std::memory::Shared };
+
+export { AudioListener };
+
+type resource AudioListener implements Copyable<This>(bare: give) {
+    Shared<ContextState, AudioMemory> state;
+
+    // The listener of the context whose state is `state`. Its type is in `audio::graph`, so only the package makes one.
+    public ctor of(Shared<ContextState, AudioMemory> state) { this.state = give state; }
+
+    public ctor copy(ref AudioListener source) { this.state = copy source.state; }
+
+    // Web Audio's `positionX`, `positionY` and `positionZ`: 0 by default.
+    public fn AudioParam positionX() { return this.param(index: 0, fallback: 0); }
+
+    public fn AudioParam positionY() { return this.param(index: 1, fallback: 0); }
+
+    public fn AudioParam positionZ() { return this.param(index: 2, fallback: 0); }
+
+    // Web Audio's `forwardX`, `forwardY` and `forwardZ`: 0, 0, -1 by default.
+    public fn AudioParam forwardX() { return this.param(index: 3, fallback: 0); }
+
+    public fn AudioParam forwardY() { return this.param(index: 4, fallback: 0); }
+
+    public fn AudioParam forwardZ() { return this.param(index: 5, fallback: -1); }
+
+    // Web Audio's `upX`, `upY` and `upZ`: 0, 1, 0 by default.
+    public fn AudioParam upX() { return this.param(index: 6, fallback: 0); }
+
+    public fn AudioParam upY() { return this.param(index: 7, fallback: 1); }
+
+    public fn AudioParam upZ() { return this.param(index: 8, fallback: 0); }
+
+    fn AudioParam param(int32 index, float32 fallback) {
+        NodeHold h = NodeHold.listener(state: copy this.state);
+        return AudioParam.of(hold: give h, index: index, defaultValue: fallback);
+    }
+}

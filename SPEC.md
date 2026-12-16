@@ -20,7 +20,7 @@ Decision 31 sets the first cut:
 
 | Module | What it holds |
 |---|---|
-| `audio` | the lower tier, Web Audio's graph under Web Audio's names: `AudioMemory`, with the callbacks a program's allocator is handed over as (`AllocateFn`, `ReallocateFn`, `DeallocateFn`), `BaseAudioContext`, `OfflineAudioContext`, `OfflineAudioContextOptions`, `AudioError`, `AudioNode`, `AudioDestinationNode`, `AudioParam`, `GainNode`, `ConstantSourceNode`, `ConstantSourceOptions`, `AudioBufferSourceNode`, `AudioBufferSourceOptions`, `AudioBuffer`, `AudioBufferOptions`, its write window (`SamplesWritable`, `ChannelsMut`), `RenderRequest`, `RenderStatus`; the decode, `decodeAudioData`, `DecodeRequest`, `DecodeStatus` and `DecodeOptions`; the real-time context, `AudioContext`, `AudioContextOptions`, `AudioContextState`, `AudioTimestamp` and `AudioPlaybackStats`; and the device it is handed (decisions 53 and 56), `AudioDevice`, `boxDevice`, `DeviceRender`, `DeviceRequest`, `LatencyHint`, `DeviceFormat`, `DeviceError`, `DeviceState`, `DeviceTimestamp`, `DeviceUnderruns`, `DeviceEvent`, `DeviceEventKind`, `ManualDevice`, `ManualDeviceOptions`, the page route's port (`PagePort`, `PageSegment`, `PagePostFn`, `PageReceiveFn`), natively `MiniaudioDevice` and `MiniaudioDeviceOptions`, and on the web `WebAudioDevice` and `WebAudioDeviceOptions` |
+| `audio` | the lower tier, Web Audio's graph under Web Audio's names: `AudioMemory`, with the callbacks a program's allocator is handed over as (`AllocateFn`, `ReallocateFn`, `DeallocateFn`), `BaseAudioContext`, `OfflineAudioContext`, `OfflineAudioContextOptions`, `AudioError`, `AudioNode`, `AudioDestinationNode`, `AudioParam`, `GainNode`, `ConstantSourceNode`, `ConstantSourceOptions`, `AudioBufferSourceNode`, `AudioBufferSourceOptions`, `PannerNode`, `PannerOptions`, `PanningModelType`, `DistanceModelType`, `AudioListener`, `AudioBuffer`, `AudioBufferOptions`, its write window (`SamplesWritable`, `ChannelsMut`), `RenderRequest`, `RenderStatus`; the decode, `decodeAudioData`, `DecodeRequest`, `DecodeStatus` and `DecodeOptions`; the real-time context, `AudioContext`, `AudioContextOptions`, `AudioContextState`, `AudioTimestamp` and `AudioPlaybackStats`; and the device it is handed (decisions 53 and 56), `AudioDevice`, `boxDevice`, `DeviceRender`, `DeviceRequest`, `LatencyHint`, `DeviceFormat`, `DeviceError`, `DeviceState`, `DeviceTimestamp`, `DeviceUnderruns`, `DeviceEvent`, `DeviceEventKind`, `ManualDevice`, `ManualDeviceOptions`, the page route's port (`PagePort`, `PageSegment`, `PagePostFn`, `PageReceiveFn`), natively `MiniaudioDevice` and `MiniaudioDeviceOptions`, and on the web `WebAudioDevice` and `WebAudioDeviceOptions` |
 | `audio::sound` | the upper tier: sounds, voices, buses, snapshots and emitters. Not made yet |
 | `audio::rt` | the real-time primitives that the engine and a program's own DSP share: `Ring`, `Backlog`, `SlotTable`, `SlotArray`, `TripleBuffer`, `OutputClock`, `CapacityError`, `slotOf`, `generationOf` |
 | `audio::dsp` | the DSP that the engine and a program's own share, public for `audio::rt`'s reasons (the tests program, and the DAW and speech packages, reach only public modules): `RateConverter` and `RateError` |
@@ -345,10 +345,14 @@ it. Its members:
     each node row (decision 40);
   - `bufferCapacity`, 1,024 by default, the buffers its sources play and the curves its parameters hold at once, held for
     its audio side (decisions 44 and 51): 192 bytes each on a 64-bit target, 168 on wasm32;
+  - `parameterCapacity`, 1,280 by default, the parameters past a node's own two that its nodes hold at once, an even
+    count, taken two at a time (§ Parameters, The pool of a node's parameters; decisions 105 and 106): a panner's nine
+    for each of 128 panners;
   - `memory`, `AudioMemory.global()` by default.
-- **What a make takes:** thirty-seven parts, drawn from `options.memory` once each and in this order: the slot table,
+- **What a make takes:** forty-one parts, drawn from `options.memory` once each and in this order: the slot table,
   the command ring, the backlog, the way back, the program side's connections (the connections and a list head for
-  each slot, two allocations), the audio side (its array of nodes, its connections, two allocations, the marks of the
+  each slot, two allocations), the audio side (the chains of the pool, a head for each owner and a link for each chunk,
+  two allocations, decision 105, its array of nodes, its connections, two allocations, the marks of the
   lifetime walk and the order's search, the render's order, the slots' states, their blocks, a quantum for each of the
   channels a node carries, decision 38, and its parameters: their timelines, the events and a list head for each
   parameter, two allocations, the events' values, the parameters' states and the curves, then the buffers it holds and
@@ -357,12 +361,16 @@ it. Its members:
   each (an `Optional<AudioBuffer>`, seven pointers wide: 56 bytes on a 64-bit target, 28 on wasm32), the buffer each
   row's source plays, the rows' loop attributes, the buffers' table and their samples' holds (decision 44), the
   program side's copy of the
-  timelines (two allocations) and the parameters' current values, then the state; then the offline render's own
+  timelines (two allocations), the parameters' current values and its own chains of the pool (two), then the state;
+  then the offline render's own
   (`audio::graph::OfflineRender`): its output (its samples, the box that counts them and the box its handles share),
   its suspends, then the block that holds them. The way back has two places a
   row and one a buffer; the source states, the rows' buffers and the buffer each plays have `nodeCapacity` places, and
-  the buffers' parts and the curves `bufferCapacity`; the array, the list heads, the marks, the order, the states, the blocks and the
-  parameters' parts have one more, the destination's slot. The blocks are the render's sample memory: 1 MiB at 1,024
+  the buffers' parts and the curves `bufferCapacity`; the array, the list heads, the marks, the order, the states and
+  the blocks have one more, the destination's slot. The parameters' parts and the snapshot's rows have a row for each
+  slot, the destination's, the listener's, then one for each chunk of the pool and the listener's four (decision 105),
+  two parameters a row; the chains' heads one for each slot, the destination's and the listener's, and their links one
+  for each chunk. The blocks are the render's sample memory: 1 MiB at 1,024
   rows in stereo, 16 MiB at 32 channels. An event takes 72 bytes across both sides, a point of 24 on each and its values'
   24 on the audio side (288 KiB at the default 4,096), and the parameters 96 bytes a slot, two of 48 (96 KiB at 1,024
   rows). The
@@ -376,19 +384,24 @@ it. Its members:
 
   | Capacity | Default | A row | wasm32 | At the default | wasm32 | Share |
   |---|---:|---:|---:|---:|---:|---:|
-  | `nodeCapacity` | 1,024 | 1,541 | 1,513 | 1,577,984 | 1,549,312 | 65.5 % |
-  | `eventCapacity` | 4,096 | 72 | 72 | 294,912 | 294,912 | 12.2 % |
-  | `bufferCapacity` | 1,024 | 192 | 168 | 196,608 | 172,032 | 8.2 % |
-  | `backlogCapacity` | 4,096 | 40 | 40 | 163,840 | 163,840 | 6.8 % |
-  | `connectionCapacity` | 4,096 | 32 | 32 | 131,072 | 131,072 | 5.4 % |
-  | `ringCapacity` | 1,024 | 40 | 40 | 40,960 | 40,960 | 1.7 % |
+  | `nodeCapacity` | 1,024 | 1,557 | 1,529 | 1,594,368 | 1,565,696 | 63.0 % |
+  | `eventCapacity` | 4,096 | 72 | 72 | 294,912 | 294,912 | 11.7 % |
+  | `bufferCapacity` | 1,024 | 192 | 168 | 196,608 | 172,032 | 7.8 % |
+  | `backlogCapacity` | 4,096 | 40 | 40 | 163,840 | 163,840 | 6.5 % |
+  | `connectionCapacity` | 4,096 | 32 | 32 | 131,072 | 131,072 | 5.2 % |
+  | `parameterCapacity` | 1,280 | 80 | 80 | 102,400 | 102,400 | 4.0 % |
+  | `ringCapacity` | 1,024 | 40 | 40 | 40,960 | 40,960 | 1.6 % |
   | `suspendCapacity` | 64 | 8 | 8 | 512 | 512 | 0.02 % |
-  | the rest | | | | 4,948 | 4,264 | 0.2 % |
-  | **the context** | | | | **2,410,836** | **2,356,904** | |
+  | the rest | | | | 6,052 | 5,304 | 0.2 % |
+  | **the context** | | | | **2,530,724** | **2,476,728** | |
 
   - **A node row** is its slot in every part sized for the nodes (§ Parameters, Tested): its blocks, a quantum of
     float32s for each channel a node carries, 1,024 of its bytes in stereo and 43.5 % of the context, then its
-    parameters, the way back's two reports, its snapshot's three copies and its place in the held list.
+    parameters, the way back's two reports, its snapshot's three copies, its place in the held list and the head of
+    its chain of the pool's chunks on each side (decision 105).
+  - **`parameterCapacity`** is counted in parameters, two a chunk, so a chunk's 160 bytes are 80 a parameter: on each
+    side its two parameters' list heads and their states or current values and its link in its chain, and its
+    snapshot's row (§ Parameters, The pool of a node's parameters).
   - **`channelCapacity`** sizes the blocks: each channel more takes 512 bytes in every node slot, the destination's
     among them, so 524,800 at the defaults. It is the one capacity whose cost grows with another's.
   - **A command,** in the ring or the backlog, is 40 bytes: its widest kinds, a buffer's install, a source's cue and
@@ -396,23 +409,26 @@ it. Its members:
     the next connection out of the same node, 16 each. **An event** is a point on each side and its values on the
     audio side (§ Parameters, Tested), and **a buffer** its places on each side (§ `audio::AudioBufferSourceNode`).
     **A suspend** is its frame.
-  - **The rest** is the destination's slot in each part sized for it, and the parts' and the state's own fields, the
-    render's count of its copies among them (AUD-44).
+  - **The rest** is the destination's slot in each part sized for it, the listener's parameters, its own row and its
+    four chunks past the pool (decision 105), and the parts' and the state's own fields, the render's count of its
+    copies among them (AUD-44).
   - The context column is the loop's memory record (`examples/loop/cost.json`), to the byte.
 - **What a make answers instead** (`audio::AudioError`), with nothing left allocated:
   - `NotSupported` for an option outside Web Audio's ranges, as Web Audio's `NotSupportedError`: 1 to 32 channels, a
     length of at least one frame, a sample rate from 3,000 to 768,000 Hz, NaN and infinity among those outside it
     (Web Audio's IDL refuses both as a `TypeError`, `sampleRate` being a restricted `float`). A node, ring, backlog or
     connection capacity below one is the same, and so is a `framesPerUpdate`, a `suspendCapacity` or an
-    `eventCapacity` below one, and a `channelCapacity` outside 1 to 32;
+    `eventCapacity` below one, a `channelCapacity` outside 1 to 32, and a `parameterCapacity` below zero or odd;
   - `OutOfMemory` when the memory has no room for a part. Every part taken before it goes back. A capacity whose
     bytes no `usize` can hold, and an output whose samples no `isize` can count, are `OutOfMemory` too, before the
     allocator is asked: never a size that overflowed. So is a `nodeCapacity` of 2^32 or more, which would leave the
-    destination's slot no id.
-- **What it answers:** `sampleRate()`, `length()` and `numberOfChannels()`, as it was made, and `destination()`.
+    destination's slot no id, a `parameterCapacity` of 2^32 or more, and a snapshot's rows whose parameters no `isize`
+    can count.
+- **What it answers:** `sampleRate()`, `length()` and `numberOfChannels()`, as it was made, `destination()` and
+  `listener()` (§ `audio::AudioListener`).
 - **Its render:** `startRendering()`, `update()`, `suspend(suspendTime:)`, `resume()` and `currentTime()` (§ The offline
   render).
-- **The test seam:** twenty-three `friend` grants to the tests program:
+- **The test seam:** twenty-six `friend` grants to the tests program:
   - `audiotests::rowsHeldIn` reads its rows held;
   - `audiotests::releaseDueIn` takes its next release due straight from the table;
   - `audiotests::flushIn` flushes it;
@@ -422,7 +438,9 @@ it. Its members:
   - `audiotests::audioHeldIn` reads the nodes its audio side holds, and `audiotests::refusedIn` the commands it refused;
   - `audiotests::forgeIn` adds a command no call would send, a make or a release of any id, to its backlog,
     `audiotests::forgeConnectIn` a connection between any ids, and `audiotests::forgeDisconnectIn` and
-    `audiotests::forgeDisconnectAllIn` a disconnection of any ids, one or all;
+    `audiotests::forgeDisconnectAllIn` a disconnection of any ids, one or all; `audiotests::forgePannerIn` a panner's
+    make of any id, which sends no chunk, `audiotests::forgeChainIn` a chunk of any number chained to any id, and
+    `audiotests::forgeAssignIn` an attribute's value to any id and parameter (decisions 105 and 106);
   - `audiotests::markIn` writes a value into its render's output at a channel and frame in range, where silence could
     not show a render's overrun or a read of the wrong channel or frame;
   - `audiotests::orderAtIn` reads the node at a position in its render's order, and `audiotests::mutedIn` whether a
@@ -1137,8 +1155,36 @@ RESEARCH.md § 12).
   applied is still on its way until it lands, and lands before any call that uses the room it made.
 - **A freed node's events leave on both sides,** the audio side's when it frees the node, the program side's when the
   way back reports it, before the row can be taken again.
-- **Its cost:** an event takes 72 bytes, a point of 24 on each side and its values' 24 on the audio side; each node
-  slot's parameters 48, a list head and a state of 16 bytes on each side.
+- **Its cost:** an event takes 72 bytes, a point of 24 on each side and its values' 24 on the audio side; each row's
+  two parameters 96, 48 on each side, a list head and a state of 16 bytes each.
+
+### The pool of a node's parameters
+
+Decisions 105 and 106: a node's parameters past its own two come from one pool a context declares.
+- **Every slot holds two parameters,** a gain's, a constant's, a buffer source's, in its own row. **The rest come from
+  `parameterCapacity`,** in chunks of two, each chunk a row of its own past the slots', chained to its node in the
+  order of its parameters: parameter `i` past the first two is in the node's chunk `(i − 2) / 2`, at `i % 2`. A chunk
+  is always two places, so the pool never fragments: any free chunk serves any node.
+- **The two sides keep the chains apart, each its own,** as they keep the timelines (decision 40). The program side
+  takes a node's chunks from its free list at the make, the chunks a node's kind needs (`chunksFor`), and sends a
+  `Chain` for each after its `Made`; the audio side appends each to the node's chain as it lands. The program side
+  gives a freed node's chunks back when the way back reports it freed, the audio side as it frees it, so a chunk is
+  never chained to two nodes. A chunk the audio side holds chained, or one past the pool, or one a node's kind has no
+  parameters left for, is refused and counted, never a trap.
+- **A make the pool cannot serve is `TooManyParameters`,** changing nothing, after `TooManyCommands` and before
+  `TooManyNodes`: a make needs room in the backlog for its `Made`, a `Chain` for each chunk and an `Assign` for each
+  option it sets.
+- **The listener's nine parameters are the context's own,** its own row's two and four chunks past the pool
+  (`LISTENER_CHUNKS`), so it takes nothing from `parameterCapacity`. Its row is the one past the destination's, and its
+  id the one past the destination's, which no node holds.
+- **An attribute is a parameter no `AudioParam` answers** (decision 106): a panner's `panningModel`, `distanceModel`,
+  `refDistance`, `maxDistance` and `rolloffFactor` are its parameters 6 to 10, from the pool, set by an `Assign`
+  command, never automated. The program side keeps the exact float64 set, which its getter answers; `Assign` carries it
+  as a float32, the value the render uses: a cast that rounds to the nearest, and goes to infinity past the largest
+  finite float32, which the setters' ranges leave nothing to reach.
+- **Its cost:** 160 bytes a chunk, 80 a parameter, on each side its two parameters' list heads and their states or
+  current values and its link in its chain, and its snapshot's row (§ `audio::OfflineAudioContext`, What each declared
+  row costs). At the default 1,280, a panner's nine for each of 128 panners, 102,400 bytes.
 
 ### The curve
 
@@ -1180,6 +1226,10 @@ the timeline has at its frame), `Cancel` and `Hold`. As text: `set 0:1 param 0 t
 40 bytes, where it was 24. The audio side refuses, and counts, a parameter's command for a node it does not hold or an
 index the node does not have.
 
+The pool adds two (decisions 105 and 106): `Chain(node, chunk)`, a chunk of the pool chained to a node, as text
+`chain 0:1 chunk 0`, and `Assign(node, value, param)`, an attribute's value set at once, as text
+`assign 0:1 param 8 to 3`. An `Assign` reaches the listener as any node, by its id.
+
 ### Tested
 
 - **`tests/src/param_tests.kama`, the `param` cases,** 14 of them, each seen red against a stub first, or, for the
@@ -1200,8 +1250,9 @@ index the node does not have.
   - a freed node's events come back, one at frame 0 too;
   - a node the render does not run passes its events all the same;
   - each call sends its frame, a ramp with nothing before it its anchor first;
-  - an event takes 72 bytes (64 until the curve), and a node row 1,541 in stereo on a 64-bit target and 1,513 on wasm32,
-    the snapshot's three copies of its row 48 of them and its place in the audio side's list of the held 8 (1,533 and
+  - an event takes 72 bytes (64 until the curve), and a node row 1,557 in stereo on a 64-bit target and 1,529 on wasm32,
+    the snapshot's three copies of its row 48 of them, its place in the audio side's list of the held 8 and the heads
+    of its chains of the pool's chunks on each side 16 (1,541 and 1,513 until the pool, decision 105; 1,533 and
     1,505 until that list, AUD-43; 1,485 and 1,457 until the real-time context; 1,277 on every
     leg until the buffer player's second parameter, the rows' buffers, playback and loops, the buffer the first part a
     row whose size follows the pointer's).
@@ -1392,6 +1443,75 @@ Web Audio's § AudioBufferSourceNode).
     100 down to 1 and 1,099 down to 1,000, and it ends: green on its first run, and proved by the mutation that reads
     the silent frame (channel 0 read 1,000, channel 1's first frame), and by the buffer player's two that waited for
     stereo buffers (§ Proved by mutation), each caught.
+
+## Space: the panner and the listener
+
+**Web Audio's `PannerNode` and `AudioListener`, the first part of the sounds an fps needs** (AUD-30's first part;
+decisions 3, 103, 105 and 106; Web Audio's § PannerNode and § AudioListener, read from its editor's draft at
+`afa7542e`). This part holds their parameters and attributes; **their render comes with the next commit:** until
+then a panner's input passes through unchanged. The cones come with their row, and HRTF with its rungs (AUD-15 to
+AUD-18).
+
+### `audio::PannerNode`
+
+- **Made like every node** (decisions 4, 34 and 35), with `PannerNode.make(context:, options:)`, a counted resource
+  with a bare hand-off that moves. `PannerOptions.make()` takes Web Audio's defaults: `panningModel`
+  `PanningModelType::EqualPower`, `distanceModel` `DistanceModelType::Inverse`, a position of 0, 0, 0, an orientation
+  of 1, 0, 0 (`float32`), `refDistance` 1, `maxDistance` 10,000 and `rolloffFactor` 1 (`float64`).
+- **Its make sends its kind, its five chunks, then each option that is not its default,** in its parameters' order: as
+  text `made panner 0:1`, five `chain 0:1 chunk …`, then for example `assign 0:1 param 0 to 2`. Its eleven
+  parameters are its two, its four chunks' eight past them and one of a fifth chunk's two (§ Parameters, The pool of a
+  node's parameters).
+- **Its position and orientation are its six `AudioParam`s,** `positionX()` to `orientationZ()`, its parameters 0
+  to 5, a-rate and unbounded as Web Audio's are, each its own, automated as any parameter, and read back from the
+  snapshot as a gain's are, in place and by message.
+- **Its attributes are its parameters 6 to 10,** set by their setters and never automated (decision 106):
+  `panningModel()` and `setPanningModel(panningModel:)`, `distanceModel()` and `setDistanceModel(distanceModel:)`,
+  `refDistance()`, `maxDistance()` and `rolloffFactor()` with their setters. A getter answers the exact value set, the
+  same from every copy of the node; the render uses it rounded to a float32.
+- **Its refusals change nothing,** at the make and at a setter, in this order:
+  - `Range`, Web Audio's `RangeError` and its IDL's `TypeError` for a float not finite: `refDistance` or
+    `rolloffFactor` below 0, `maxDistance` not above 0, or any of them not finite; at the make, a position or an
+    orientation not finite;
+  - `NotSupported` for `PanningModelType::HRTF`, until its rungs;
+  - then a setter's `TooManyCommands`, with the backlog full; and the make's own, `TooManyCommands` with no room for
+    its make, its chunks and its options' values, `TooManyParameters` with the pool short of five chunks, then
+    `TooManyNodes`.
+- **Its render's input and output** are a node's (§ Connections); Web Audio's channel rules for a panner, its input
+  clamped to stereo and its output stereo, come with its render.
+
+### `audio::AudioListener`
+
+- **Every context has one,** its own: `listener()` on `BaseAudioContext`, Web Audio's `listener` attribute, a handle
+  that holds the context's state as the destination's does, so `copy` shares it. A program never makes or releases it.
+- **Nine `AudioParam`s,** a-rate and unbounded: `positionX()` to `positionZ()`, 0 by default; `forwardX()` to
+  `forwardZ()`, 0, 0, −1; and `upX()` to `upZ()`, 0, 1, 0. Each is its own, automated as any parameter, its timeline
+  living as long as the context.
+- **Its parameters are the context's own,** past the pool (§ Parameters, The pool of a node's parameters), so it takes
+  nothing from `parameterCapacity`, and its id is one no node holds.
+
+### Tested
+
+`tests/src/panner_tests.kama`, the `emitter`, `panning`, `distance`, `param` and `listener` cases, 14 of them, written
+with the code, each green on its first run and so proved by mutation (§ Proved by mutation, The pool, the panner and
+the listener):
+- a panner's six parameters are 0, 0, 0 and 1, 0, 0 by default or its options', each its own, read back once
+  rendered;
+- its parameters past the first two follow the render as a gain's do, an orientation's ramp read at frame 256;
+- its make sends its kind, its five chunks, then its options' values not the default, in order;
+- a position or orientation not finite at the make is `Range`, changing nothing;
+- in place and by message, a panner's last parameter and the listener's read the snapshot's value;
+- `panningModel` is equal-power by default, and HRTF `NotSupported` at the make and its setter, changing nothing;
+- the distance attributes' defaults, an options' values and each setter's, read exactly from every copy;
+- each distance attribute's `Range` refusals at its setter and at the make, infinity among them, changing nothing;
+- with the pool short, `TooManyParameters`, changing nothing;
+- a freed panner's chunks come back, the audio side's events with them, and the next node on them starts from its
+  defaults, a later event on its last chunk read back, nothing refused;
+- a pool below 0 or odd is `NotSupported`, 0 a context with none, one no memory holds `OutOfMemory`;
+- with the backlog short of a make's commands, `TooManyCommands`, changing nothing;
+- a forged chunk, chained, past the pool or for a node with none left, and a forged value for a parameter a node does
+  not have, are refused and counted, and the chains stay whole;
+- the listener's nine parameters at their defaults, each its own, read back once rendered, none from the pool.
 
 ## Decoding
 
@@ -2151,8 +2271,8 @@ front of it, the converter when the rates differ, and the snapshot the program r
 - **`AudioContext.make(options:, device:)`** answers `Result<AudioContext, AudioError>`, from **`AudioContextOptions.make()`**,
   whose fields are `numberOfChannels`, the destination's channels and the device's asked for, 2 by default;
   `sampleRate`, in hertz, 0 by default for the device's own (decision 54); the offline context's capacities with their
-  defaults, `nodeCapacity`, `ringCapacity`, `backlogCapacity`, `connectionCapacity`, `channelCapacity`, `eventCapacity`
-  and `bufferCapacity`; `latencyHint`, Web Audio's, `Interactive` by default, handed to the device in its request
+  defaults, `nodeCapacity`, `ringCapacity`, `backlogCapacity`, `connectionCapacity`, `channelCapacity`, `eventCapacity`,
+  `bufferCapacity` and `parameterCapacity`; `latencyHint`, Web Audio's, `Interactive` by default, handed to the device in its request
   (decision 67); `copyBudget`, on the page route the bytes of a buffer's samples the far side copies a quantum, 1 MiB
   by default (decision 73); `deviceEventCapacity`, the device's events an update reads and its device keeps between two,
   8 by default, handed to the device in its request (decision 101); and `memory`, the global heap by default.
@@ -2167,11 +2287,11 @@ front of it, the converter when the rates differ, and the snapshot the program r
   then. The state is drawn at the rate asked, or the device's, and, when the device gave another, a converter
   (`RateConverter`, its rates whole, pulled at most the device's period at a time) boxed in a block of the memory; the
   feed is filled in, and the device started.
-- **What a make takes:** the feed's block, the block the device's events are read into, the state's thirty-two parts
-  (the offline context's, less the offline render's), and with a converter its three parts and its block: thirty-four or
-  thirty-eight allocations.
+- **What a make takes:** the feed's block, the block the device's events are read into, the state's thirty-six parts
+  (the offline context's, less the offline render's), and with a converter its three parts and its block: thirty-eight
+  or forty-two allocations.
 - **What a make answers instead:** `NotSupported` for channels outside 1 to 32, a node's channels outside 1 to 32, a
-  capacity below one, a rate outside 3,000 to 768,000 Hz or not whole, a `latencyHint` in seconds that is not finite (Web
+  capacity below one, a `parameterCapacity` below zero or odd, a rate outside 3,000 to 768,000 Hz or not whole, a `latencyHint` in seconds that is not finite (Web
   Audio's IDL `TypeError`, folded in as for a rate; a negative one is handed on, the user agent's to clamp), a request
   the device cannot play, or a device that gives other channels than asked; `OutOfMemory` when the memory has no room, with nothing left drawn; the device's own refusals as
   theirs. A refusal before the open leaves the device unopened; after it, the device is closed. Either way it is dropped.
@@ -2272,12 +2392,14 @@ front of it, the converter when the rates differ, and the snapshot the program r
 
 - **At the end of every quantum the audio side stages its snapshot and publishes it, then the quantum's reports**
   (decisions 9 and 55), through an `audio::rt::TripleBuffer` of `audio::graph::Snapshot` and one `SnapshotRow` for
-  each of the program's rows; the destination has no parameter, and no row. `update()` reads the way back, then takes it. So a row the way back has freed is never
+  each of the program's rows, its slots', the listener's and each chunk of the pool's and the listener's (decision 105);
+  the destination has no parameter, and its row is never staged. `update()` reads the way back, then takes it. So a row the way back has freed is never
   read from a snapshot older than its freeing.
 - **The header** is the frames rendered, the playhead, and the counts a test reads: the nodes the audio side holds, the
   commands it refused and applied late, the quanta it down-mixed, and the automation events and buffers it holds.
-- **A row** is the id of the node its slot holds beside its two parameters' values at the quantum's first frame. The
-  audio side stages the row of each node it holds, walking the nodes held and never the declared slots (AUD-43), and
+- **A row** is the id of the node its slot holds beside its two parameters' values at the quantum's first frame; a
+  chunk's row names the node it is chained to, and the listener's rows its id. The audio side stages the rows of each
+  node it holds, its own and its chunks', then the listener's, walking the nodes held and never the declared slots (AUD-43), and
   stages no other: a slot never used keeps the empty row each copy was made with, its id and values 0, never its
   parameters' state, which nothing has written (found on wasm, where the far side posted such rows as changed, then
   natively on the tests' poisoned memory); a freed slot keeps its last node's row, whose id no node has again, since
@@ -2330,8 +2452,9 @@ front of it, the converter when the rates differ, and the snapshot the program r
     `InvalidState`, and the playhead stays where the device left it;
   - a suspend a scripted device refuses answers `OutOfMemory`, its refusal, and the context stays running; a resume it
     refuses answers `InvalidState`, and the context stays suspended;
-  - memory with no room is `OutOfMemory` at every budget short of the context, each of its thirty-four parts in turn
-    the one refused, leaving nothing out; and so with a converter's, thirty-eight; the drop closes the device and gives
+  - memory with no room is `OutOfMemory` at every budget short of the context, each of its thirty-eight parts in turn
+    the one refused, leaving nothing out; and so with a converter's, forty-two (thirty-four and thirty-eight until the
+    pool, decision 105); the drop closes the device and gives
     back every block;
   - while another thread renders the device, a call at a time of 441, 1, 128 or 300 frames, every update reads one
     whole quantum:
@@ -2443,7 +2566,7 @@ page route on the web). Both run the far side through one host, `audio::graph::F
   4. it gives back each block whose buffer's forgetting the quantum applied;
   5. it posts what it has drained, the reports since its last post, the snapshot's header, and each row that changed
      since its last post, beside its slot (decision 72), walking the nodes the audio side holds and never the declared
-     rows (AUD-43): a freed slot's row, which the audio side no longer stages, is never posted again, and reads as none
+     rows (AUD-43), each node's own row then its chunks', then the listener's (decision 105): a freed slot's row, which the audio side no longer stages, is never posted again, and reads as none
      on the page as in place. "Drained" counts every command taken off a flush, applied or
      refused, so the page's room comes back for each.
 - **It posts only with a buffer in hand** (decision 81): it asks its port first, and a quantum whose port holds none
@@ -4145,3 +4268,40 @@ byte for byte after each):
   takes from 1 to a quantum of them, and ends at or before its length; and by message a copy said made, since an
   offline render's state is always in place. The guard is kept: the copy is a raw `memcpy`, so a later caller's run
   past the block would write past its end, and the guard refuses it instead.
+
+### The pool, the panner and the listener (AUD-30's first part, 2026-12-16)
+
+The 15 cases of `tests/src/panner_tests.kama`, written with the code and green on their first run, and the cases the
+pool moved. **68 mutations, 67 caught, one by a trap, none by a hang, and one shown equivalent**
+(`.scratch/aud30-pool/`, the native tests built in debug, the file restored byte for byte after each; the one on the
+wasm leg by hand):
+- **the chains:** a node's chunks counted down, a chunk's place in its chain off by one, a parameter's place without
+  its parity, a chain taken in reverse, the free count neither lowered nor raised, a freed node's head kept, the
+  listener's chain not made, the audio side's append taking a chunk already chained or one past the pool, its cut
+  freeing none, and the rows missing the listener's own, each by the panner's cases, the buffer source's or the cost
+  cases;
+- **the program side:** no `Chain` sent, one of a row's two cleared or no chunk given back at a freeing, a make
+  resetting only its row's two, a value read from the node's own row or from a row's first, an attribute's value not
+  kept or not sent, the pool's room or a make's chunks' or options' commands not counted, and the listener at 0;
+- **the panner and the listener:** each range's edge and its infinity, a position's infinity of either sign, an
+  option not counted or not sent, the distance models' values swapped or read back wrong, HRTF taken at the make or a
+  setter or answered, an orientation's index, a listener's default and its index;
+- **the audio side:** the listener's parameters not reset, not staged, their quanta not ended or their commands
+  refused, the destination's row staged, a chain's rows walked to its own alone when staging, ending a quantum or
+  posting by message, or to its first chunk, a `Made` resetting its first parameter alone, a chunk's first value off
+  by one, a chunk past its kind's count chained, an `Assign` not
+  applied, one of a row's two not cleared and no chain cut at a free, and the far side posting no listener row or
+  not told the pool;
+- **the make:** a pool below 0 or odd taken by either context, an empty pool refused, and `rowsFor` without its 2^32
+  bound, which traps on the product it guarded;
+- **four were missed at first, and sharpened the cases:** the head kept, which the new case shows, a gain on a freed
+  panner's slot giving back a chunk the next panner holds; the append's pool bound and a chunk past its kind's count,
+  which `forgedRefused` missed while its forgeries shared one free chunk, now spread over two, one past the links'
+  end wrapping onto one of them; and the offline make taking an odd pool, which `poolRanges` never asked, returning at
+  its first refusal. It now asks each, and the largest even `isize` stands for a pool no memory holds, refused before
+  the allocator is asked on every leg, where 2,147,483,646 would have asked the native heap for tens of GB;
+- **one is equivalent,** run on the wasm leg: `rowsFor`'s check that its rows count twice over in an `isize`. A part
+  no `usize` can hold is drawn before the product is formed, the chains' links, or for a node count that large the
+  connections' heads, so the make answers `OutOfMemory` either way. It is kept, so that answer does not lean on the
+  parts' order. Not mutated: the far side's own check of the pool in the open's options, which only the real-time
+  context's make sends, having checked them first.

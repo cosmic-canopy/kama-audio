@@ -1,0 +1,738 @@
+// emitter, panning, distance, listener: Web Audio's `PannerNode` and `AudioListener`, their parameters and attributes,
+// and the pool a node's parameters past its own two come from (AUD-30's first part; AGENTS.audio.md decisions 3, 105
+// and 106).
+// - A panner's position and orientation are its six `AudioParam`s, `positionX` to `orientationZ`, 0, 0, 0 and 1, 0, 0
+//   by default, or its options', each its own, a-rate, following the render as a gain's does.
+// - Its first two parameters are in its row; the other four, and its five attributes, are nine parameters from the
+//   context's pool, `parameterCapacity`, two to a chunk, five chunks. A make the pool has no room for is
+//   `TooManyParameters`, changing nothing, and a freed panner's chunks serve the next node, from its defaults.
+// - `panningModel` is "equalpower" by default; "HRTF" is `NotSupported` until its rung (AUD-15 to AUD-18).
+// - `distanceModel` is "inverse", `refDistance` 1, `maxDistance` 10,000 and `rolloffFactor` 1 by default, or the
+//   options'; a getter answers the exact double set, and every copy of the node sees it. `refDistance` or
+//   `rolloffFactor` below 0, `maxDistance` not above 0, or any not finite, is `Range`, at a setter and at the make,
+//   changing nothing.
+// - A context's listener is at 0, 0, 0, facing 0, 0, -1 with its up 0, 1, 0: nine parameters, the context's own, which
+//   take nothing from the pool.
+
+import { Tally, named, takes, refuses, timeOf, rowsHeldIn, flushSends, expectSent, expectNothingSent, eventsHeldIn,
+         audioEventsIn, refusedIn, idAt, routedOf, contextOn, optionsAt, routeIs, playOn, gainIn,
+         audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::RenderRequest,
+         audio::GainNode, audio::AudioParam, audio::PannerNode, audio::PannerOptions, audio::PanningModelType,
+         audio::DistanceModelType, audio::AudioListener, audio::AudioContext, audio::AudioContextOptions, audio::AudioMemory,
+         audio::ManualDevice };
+
+export { pannerTests, spatialContext, pannerIn, forgePannerIn, forgeChainIn, forgeAssignIn };
+
+// The package's seams (`friend` grants in `src/context.kama`): the pool's commands no call would send.
+fn bool forgePannerIn(ref OfflineAudioContext context, int64 node) { return context.forgePanner(node: node); }
+
+fn bool forgeChainIn(ref OfflineAudioContext context, int64 node, int64 chunk) {
+    return context.forgeChain(node: node, chunk: chunk);
+}
+
+fn bool forgeAssignIn(ref OfflineAudioContext context, int64 node, uint8 param, float32 value) {
+    return context.forgeAssign(node: node, param: param, value: value);
+}
+
+// ---- helpers ----------------------------------------------------------------------------------------------------------
+
+// A context of one channel and `length` frames at 48 kHz, rendering `perUpdate` frames an update, with `parameters` in
+// its pool.
+fn Optional<OfflineAudioContext> spatialContext(int64 length, int64 perUpdate, isize parameters) {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: length, sampleRate: 48000);
+    o.framesPerUpdate = perUpdate;
+    o.nodeCapacity = 8;
+    o.ringCapacity = 64;
+    o.backlogCapacity = 64;
+    o.connectionCapacity = 16;
+    o.eventCapacity = 32;
+    o.parameterCapacity = parameters;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    return match (give made) {
+        case Ok(value: c): Optional::Some(value: give c);
+        case Err(error: e): Optional::None;
+    };
+}
+
+// A panner made in `context` with `options`, or `None` when the make was refused.
+fn Optional<PannerNode> pannerIn(ref OfflineAudioContext context, PannerOptions options) {
+    Result<PannerNode, AudioError> made = PannerNode.make(context: context, options: options);
+    return match (give made) {
+        case Ok(value: n): Optional::Some(value: give n);
+        case Err(error: e): Optional::None;
+    };
+}
+
+// "" when the make was refused with `want`, or what it answered instead.
+fn string makeRefuses(ref OfflineAudioContext context, PannerOptions options, const ref string want, const ref string what) {
+    Result<PannerNode, AudioError> made = PannerNode.make(context: context, options: options);
+    return match (give made) {
+        case Ok(value: n): "${what} was made where ${want} was due";
+        case Err(error: e): {
+            string n = named(e: e);
+            return n == want ? "" : "${what} answered ${n} where ${want} was due";
+        }
+    };
+}
+
+// "" when `p`'s default is `fallback` and its value `want`, or what it answered instead.
+fn string reads(AudioParam p, float32 fallback, float32 want, const ref string name) {
+    float32 d = p.defaultValue();
+    if (d != fallback) { return "${name}'s defaultValue() answered ${d} where ${fallback} was due"; }
+    float32 v = p.value();
+    return v == want ? "" : "${name}'s value() answered ${v} where ${want} was due";
+}
+
+fn string modelNamed(DistanceModelType m) {
+    return match (m) { case Linear: "linear"; case Inverse: "inverse"; case Exponential: "exponential"; };
+}
+
+fn string panningNamed(PanningModelType m) {
+    return match (m) { case EqualPower: "equalpower"; case HRTF: "HRTF"; };
+}
+
+// "" when `p`'s attributes are these, or the first that is not.
+fn string attributes(ref PannerNode p, DistanceModelType model, float64 near, float64 most, float64 rolloff,
+                     const ref string moment) {
+    DistanceModelType m = p.distanceModel();
+    string got = modelNamed(m: m);
+    string due = modelNamed(m: model);
+    if (got != due) { return "${moment}, distanceModel() answered ${got} where ${due} was due"; }
+    float64 r = p.refDistance();
+    if (r != near) { return "${moment}, refDistance() answered ${r} where ${near} was due"; }
+    float64 x = p.maxDistance();
+    if (x != most) { return "${moment}, maxDistance() answered ${x} where ${most} was due"; }
+    float64 f = p.rolloffFactor();
+    if (f != rolloff) { return "${moment}, rolloffFactor() answered ${f} where ${rolloff} was due"; }
+    return "";
+}
+
+// ---- cases ------------------------------------------------------------------------------------------------------------
+
+// Its six parameters: Web Audio's defaults, its options' values, each its own.
+fn string sixParameters() {
+    Optional<OfflineAudioContext> got = spatialContext(length: 256, perUpdate: 256, parameters: 20);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<PannerNode> rp = pannerIn(context: context, options: PannerOptions.make());
+    PannerNode p = match (give rp) { case Some(value: n): give n; case None: { return "the panner was refused"; } };
+    string why = reads(p: p.positionX(), fallback: 0, want: 0, name: "positionX");
+    if (!why.isEmpty()) { return why; }
+    why = reads(p: p.positionY(), fallback: 0, want: 0, name: "positionY");
+    if (!why.isEmpty()) { return why; }
+    why = reads(p: p.positionZ(), fallback: 0, want: 0, name: "positionZ");
+    if (!why.isEmpty()) { return why; }
+    why = reads(p: p.orientationX(), fallback: 1, want: 1, name: "orientationX");
+    if (!why.isEmpty()) { return why; }
+    why = reads(p: p.orientationY(), fallback: 0, want: 0, name: "orientationY");
+    if (!why.isEmpty()) { return why; }
+    why = reads(p: p.orientationZ(), fallback: 0, want: 0, name: "orientationZ");
+    if (!why.isEmpty()) { return why; }
+    PannerOptions o = PannerOptions.make();
+    o.positionX = 1;
+    o.positionY = 2;
+    o.positionZ = 3;
+    o.orientationX = 4;
+    o.orientationY = 5;
+    o.orientationZ = 6;
+    Optional<PannerNode> rq = pannerIn(context: context, options: o);
+    PannerNode q = match (give rq) { case Some(value: n): give n; case None: { return "the second panner was refused"; } };
+    why = reads(p: q.positionX(), fallback: 0, want: 1, name: "the options' positionX");
+    if (!why.isEmpty()) { return why; }
+    why = reads(p: q.positionY(), fallback: 0, want: 2, name: "the options' positionY");
+    if (!why.isEmpty()) { return why; }
+    why = reads(p: q.positionZ(), fallback: 0, want: 3, name: "the options' positionZ");
+    if (!why.isEmpty()) { return why; }
+    why = reads(p: q.orientationX(), fallback: 1, want: 4, name: "the options' orientationX");
+    if (!why.isEmpty()) { return why; }
+    why = reads(p: q.orientationY(), fallback: 0, want: 5, name: "the options' orientationY");
+    if (!why.isEmpty()) { return why; }
+    why = reads(p: q.orientationZ(), fallback: 0, want: 6, name: "the options' orientationZ");
+    if (!why.isEmpty()) { return why; }
+    AudioParam qz = q.positionZ();
+    why = takes(r: qz.setValue(value: 7), what: "setValue(7) on positionZ");
+    if (!why.isEmpty()) { return why; }
+    why = reads(p: q.positionZ(), fallback: 0, want: 7, name: "positionZ after setValue(7)");
+    if (!why.isEmpty()) { return why; }
+    why = reads(p: q.orientationZ(), fallback: 0, want: 6, name: "orientationZ after positionZ's setValue(7)");
+    if (!why.isEmpty()) { return why; }
+    why = reads(p: p.positionZ(), fallback: 0, want: 0, name: "the first panner's positionZ after the second's setValue(7)");
+    if (!why.isEmpty()) { return why; }
+    // Rendered, each value is the audio side's: its options' and the set's, so each crossed.
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: x): give x; case Err(error: e): { return "the start was refused"; } };
+    context.update();
+    why = reads(p: q.positionX(), fallback: 0, want: 1, name: "rendered, the options' positionX");
+    if (!why.isEmpty()) { return why; }
+    why = reads(p: q.positionY(), fallback: 0, want: 2, name: "rendered, the options' positionY");
+    if (!why.isEmpty()) { return why; }
+    why = reads(p: q.positionZ(), fallback: 0, want: 7, name: "rendered, positionZ after setValue(7)");
+    if (!why.isEmpty()) { return why; }
+    why = reads(p: q.orientationX(), fallback: 1, want: 4, name: "rendered, the options' orientationX");
+    if (!why.isEmpty()) { return why; }
+    why = reads(p: q.orientationY(), fallback: 0, want: 5, name: "rendered, the options' orientationY");
+    if (!why.isEmpty()) { return why; }
+    why = reads(p: q.orientationZ(), fallback: 0, want: 6, name: "rendered, the options' orientationZ");
+    if (!why.isEmpty()) { return why; }
+    why = reads(p: p.orientationX(), fallback: 1, want: 1, name: "rendered, the first panner's orientationX");
+    if (!why.isEmpty()) { return why; }
+    why = reads(p: p.positionZ(), fallback: 0, want: 0, name: "rendered, the first panner's positionZ");
+    if (!why.isEmpty()) { return why; }
+    return reads(p: p.positionX(), fallback: 0, want: 0, name: "rendered, the first panner's positionX");
+}
+
+// A position or orientation not finite at the make is Range, changing nothing.
+fn string notFinite() {
+    Optional<OfflineAudioContext> got = spatialContext(length: 256, perUpdate: 256, parameters: 10);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    float64 zero = 0.0;
+    PannerOptions o = PannerOptions.make();
+    o.positionX = cast<float32>(zero / zero);
+    string why = makeRefuses(context: context, options: o, want: "Range", what: "a positionX of NaN");
+    if (!why.isEmpty()) { return why; }
+    o = PannerOptions.make();
+    o.positionY = cast<float32>(1.0 / zero);
+    why = makeRefuses(context: context, options: o, want: "Range", what: "an infinite positionY");
+    if (!why.isEmpty()) { return why; }
+    o = PannerOptions.make();
+    o.positionZ = cast<float32>(-1.0 / zero);
+    why = makeRefuses(context: context, options: o, want: "Range", what: "a positionZ of -infinity");
+    if (!why.isEmpty()) { return why; }
+    o = PannerOptions.make();
+    o.orientationX = cast<float32>(zero / zero);
+    why = makeRefuses(context: context, options: o, want: "Range", what: "an orientationX of NaN");
+    if (!why.isEmpty()) { return why; }
+    o = PannerOptions.make();
+    o.orientationY = cast<float32>(1.0 / zero);
+    why = makeRefuses(context: context, options: o, want: "Range", what: "an infinite orientationY");
+    if (!why.isEmpty()) { return why; }
+    o = PannerOptions.make();
+    o.orientationZ = cast<float32>(-1.0 / zero);
+    why = makeRefuses(context: context, options: o, want: "Range", what: "an orientationZ of -infinity");
+    if (!why.isEmpty()) { return why; }
+    isize rows = rowsHeldIn(context: context);
+    if (rows != 0) { return "the refused makes left ${rows} rows held"; }
+    return flushSends(context: context, want: 0);
+}
+
+// A make needs room in the backlog for its make, its five chunks and each option it sets: with a backlog of 8, three
+// options are TooManyCommands, changing nothing, and two are made.
+fn string backlogRoom() {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 256, sampleRate: 48000);
+    o.nodeCapacity = 4;
+    o.ringCapacity = 64;
+    o.backlogCapacity = 8;
+    o.parameterCapacity = 10;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return "the context was refused"; } };
+    PannerOptions three = PannerOptions.make();
+    three.positionX = 1;
+    three.refDistance = 2.0;
+    three.distanceModel = DistanceModelType::Linear;
+    string why = makeRefuses(context: context, options: three, want: "TooManyCommands", what: "a make of nine commands with room for 8");
+    if (!why.isEmpty()) { return why; }
+    isize rows = rowsHeldIn(context: context);
+    if (rows != 0) { return "the refused make left ${rows} rows held"; }
+    why = flushSends(context: context, want: 0);
+    if (!why.isEmpty()) { return why; }
+    PannerOptions two = PannerOptions.make();
+    two.positionX = 1;
+    two.refDistance = 2.0;
+    Optional<PannerNode> rp = pannerIn(context: context, options: two);
+    PannerNode p = match (give rp) { case Some(value: n): give n; case None: { return "a make of eight commands with room for 8 was refused"; } };
+    return flushSends(context: context, want: 8);
+}
+
+// Commands of the pool's the audio side cannot apply, which no call sends, are refused and counted, never a trap: a
+// free chunk for a node with no parameters past its two, for a node with its chunks all chained and for a node it does
+// not hold, each refused by its node's count alone; the listener's, one chained already, and two past every chunk,
+// which the links' storage would wrap onto the panner's first and onto that free one; and a value for a parameter past
+// a node's, or for a node it does not hold. A panner's chain is whole after them, and another free chunk chained to a
+// forged panner is taken.
+fn string forgedRefused() {
+    Optional<OfflineAudioContext> got = spatialContext(length: 1024, perUpdate: 256, parameters: 14);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<GainNode> rg = gainIn(context: context);
+    GainNode g = match (give rg) { case Some(value: n): give n; case None: { return "the gain was refused"; } };
+    Optional<PannerNode> rp = pannerIn(context: context, options: PannerOptions.make());
+    PannerNode p = match (give rp) { case Some(value: n): give n; case None: { return "the panner was refused"; } };
+    int64 gain = idAt(slot: 0, generation: 1);
+    int64 panner = idAt(slot: 1, generation: 1);
+    int64 forged = idAt(slot: 5, generation: 1);
+    int64 stranger = idAt(slot: 6, generation: 1);
+    bool sent = forgePannerIn(context: context, node: forged)
+        && forgeChainIn(context: context, node: gain, chunk: 6)
+        && forgeChainIn(context: context, node: panner, chunk: 6)
+        && forgeChainIn(context: context, node: stranger, chunk: 6)
+        && forgeChainIn(context: context, node: forged, chunk: 7)
+        && forgeChainIn(context: context, node: forged, chunk: 1001)
+        && forgeChainIn(context: context, node: forged, chunk: 0)
+        && forgeAssignIn(context: context, node: gain, param: 1, value: 3)
+        && forgeAssignIn(context: context, node: stranger, param: 0, value: 3)
+        && forgeChainIn(context: context, node: forged, chunk: 1007)
+        && forgeChainIn(context: context, node: forged, chunk: 5);
+    if (!sent) { return "the backlog refused a forged command"; }
+    // Set by events, which the program side's own value does not follow, so each read is the audio side's.
+    AudioParam pz = p.positionZ();
+    AudioParam oz = p.orientationZ();
+    string why = takes(r: pz.setValueAtTime(value: 8, startTime: 0.0), what: "the panner's positionZ 8 at frame 0");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: oz.setValueAtTime(value: 9, startTime: 0.0), what: "the panner's orientationZ 9 at frame 0");
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: x): give x; case Err(error: e): { return "the start was refused"; } };
+    context.update();
+    int64 refused = refusedIn(context: context);
+    if (refused != 9) { return "the audio side refused ${refused} commands where the 9 it cannot apply were due"; }
+    why = reads(p: p.positionZ(), fallback: 0, want: 8, name: "rendered, the panner's positionZ after the forged chunks");
+    if (!why.isEmpty()) { return why; }
+    why = reads(p: p.orientationZ(), fallback: 0, want: 9, name: "rendered, the panner's orientationZ after the forged chunks");
+    if (!why.isEmpty()) { return why; }
+    return reads(p: p.orientationX(), fallback: 1, want: 1, name: "rendered, the panner's orientationX after the forged chunks");
+}
+
+// Its parameters past its first two follow the render: a ramp from 0 at frame 0 to 1 at frame 1,024 on positionZ, the
+// first in the pool, and on orientationZ, the last, reads frame 128's 0.125 after the first update and frame 384's
+// 0.375 after the second, as a gain's does, though the panner is not connected.
+fn string pastTwoFollowTheRender() {
+    Optional<OfflineAudioContext> got = spatialContext(length: 1024, perUpdate: 256, parameters: 10);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<PannerNode> rp = pannerIn(context: context, options: PannerOptions.make());
+    PannerNode p = match (give rp) { case Some(value: n): give n; case None: { return "the panner was refused"; } };
+    AudioParam pz = p.positionZ();
+    AudioParam oz = p.orientationZ();
+    string why = takes(r: pz.setValueAtTime(value: 0, startTime: 0.0), what: "positionZ 0 at frame 0");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: pz.linearRampToValueAtTime(value: 1, endTime: timeOf(frame: 1024)), what: "positionZ's ramp to 1");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: oz.setValueAtTime(value: 0, startTime: 0.0), what: "orientationZ 0 at frame 0");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: oz.linearRampToValueAtTime(value: 1, endTime: timeOf(frame: 1024)), what: "orientationZ's ramp to 1");
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the start was refused"; } };
+    context.update();
+    float32 z1 = pz.value();
+    if (z1 != 0.125) { return "after frames 0 to 256, positionZ's value() answered ${z1} where frame 128's 0.125 was due"; }
+    float32 o1 = oz.value();
+    if (o1 != 0.125) { return "after frames 0 to 256, orientationZ's value() answered ${o1} where frame 128's 0.125 was due"; }
+    context.update();
+    float32 z2 = pz.value();
+    if (z2 != 0.375) { return "after frames 256 to 512, positionZ's value() answered ${z2} where frame 384's 0.375 was due"; }
+    float32 o2 = oz.value();
+    if (o2 != 0.375) { return "after frames 256 to 512, orientationZ's value() answered ${o2} where frame 384's 0.375 was due"; }
+    AudioParam ox = p.orientationX();
+    float32 x2 = ox.value();
+    return x2 == 1 ? "" : "orientationX, with no event, answered ${x2} where its 1 was due";
+}
+
+// A make sends its kind, its five chunks in order, then each of its options' values that is not the default.
+fn string makeSends() {
+    Optional<OfflineAudioContext> got = spatialContext(length: 256, perUpdate: 256, parameters: 10);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    PannerOptions o = PannerOptions.make();
+    o.positionX = 2;
+    o.refDistance = 3.0;
+    o.distanceModel = DistanceModelType::Linear;
+    Optional<PannerNode> rp = pannerIn(context: context, options: o);
+    PannerNode p = match (give rp) { case Some(value: n): give n; case None: { return "the panner was refused"; } };
+    string why = flushSends(context: context, want: 9);
+    if (!why.isEmpty()) { return why; }
+    why = expectSent(context: context, want: "made panner 0:1");
+    if (!why.isEmpty()) { return why; }
+    why = expectSent(context: context, want: "chain 0:1 chunk 0");
+    if (!why.isEmpty()) { return why; }
+    why = expectSent(context: context, want: "chain 0:1 chunk 1");
+    if (!why.isEmpty()) { return why; }
+    why = expectSent(context: context, want: "chain 0:1 chunk 2");
+    if (!why.isEmpty()) { return why; }
+    why = expectSent(context: context, want: "chain 0:1 chunk 3");
+    if (!why.isEmpty()) { return why; }
+    why = expectSent(context: context, want: "chain 0:1 chunk 4");
+    if (!why.isEmpty()) { return why; }
+    why = expectSent(context: context, want: "assign 0:1 param 0 to 2");
+    if (!why.isEmpty()) { return why; }
+    why = expectSent(context: context, want: "assign 0:1 param 7 to 0");
+    if (!why.isEmpty()) { return why; }
+    why = expectSent(context: context, want: "assign 0:1 param 8 to 3");
+    if (!why.isEmpty()) { return why; }
+    return expectNothingSent(context: context);
+}
+
+// "equalpower" by default; "HRTF" is NotSupported until its rung, at the setter and at the make, changing nothing.
+fn string panningModels() {
+    Optional<OfflineAudioContext> got = spatialContext(length: 256, perUpdate: 256, parameters: 10);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    PannerOptions hrtf = PannerOptions.make();
+    hrtf.panningModel = PanningModelType::HRTF;
+    string why = makeRefuses(context: context, options: hrtf, want: "NotSupported", what: "a panner made with HRTF");
+    if (!why.isEmpty()) { return why; }
+    isize rows = rowsHeldIn(context: context);
+    if (rows != 0) { return "the refused make left ${rows} rows held"; }
+    why = flushSends(context: context, want: 0);
+    if (!why.isEmpty()) { return why; }
+    Optional<PannerNode> rp = pannerIn(context: context, options: PannerOptions.make());
+    PannerNode p = match (give rp) { case Some(value: n): give n; case None: { return "the panner was refused"; } };
+    PanningModelType m = p.panningModel();
+    string named0 = panningNamed(m: m);
+    if (named0 != "equalpower") { return "panningModel() answered ${named0} where equalpower was due"; }
+    why = flushSends(context: context, want: 6);
+    if (!why.isEmpty()) { return why; }
+    why = refuses(r: p.setPanningModel(panningModel: PanningModelType::HRTF), want: "NotSupported", what: "setPanningModel(HRTF)");
+    if (!why.isEmpty()) { return why; }
+    PanningModelType after = p.panningModel();
+    string named1 = panningNamed(m: after);
+    if (named1 != "equalpower") { return "after the refused HRTF, panningModel() answered ${named1}"; }
+    why = takes(r: p.setPanningModel(panningModel: PanningModelType::EqualPower), what: "setPanningModel(equalpower)");
+    if (!why.isEmpty()) { return why; }
+    return flushSends(context: context, want: 1);
+}
+
+// The distance attributes: Web Audio's defaults, the options', each setter's, and every copy seeing them exactly.
+fn string distanceAttributes() {
+    Optional<OfflineAudioContext> got = spatialContext(length: 256, perUpdate: 256, parameters: 20);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<PannerNode> rp = pannerIn(context: context, options: PannerOptions.make());
+    PannerNode p = match (give rp) { case Some(value: n): give n; case None: { return "the panner was refused"; } };
+    string why = attributes(p: p, model: DistanceModelType::Inverse, near: 1.0, most: 10000.0, rolloff: 1.0, moment: "at the make");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: p.setDistanceModel(distanceModel: DistanceModelType::Linear), what: "setDistanceModel(linear)");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: p.setRefDistance(refDistance: 0.1), what: "setRefDistance(0.1)");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: p.setMaxDistance(maxDistance: 25.5), what: "setMaxDistance(25.5)");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: p.setRolloffFactor(rolloffFactor: 0.3), what: "setRolloffFactor(0.3)");
+    if (!why.isEmpty()) { return why; }
+    PannerNode other = copy p;
+    why = attributes(p: other, model: DistanceModelType::Linear, near: 0.1, most: 25.5, rolloff: 0.3, moment: "on a copy, after the setters");
+    if (!why.isEmpty()) { return why; }
+    PannerOptions o = PannerOptions.make();
+    o.distanceModel = DistanceModelType::Exponential;
+    o.refDistance = 2.5;
+    o.maxDistance = 50.0;
+    o.rolloffFactor = 0.5;
+    Optional<PannerNode> rq = pannerIn(context: context, options: o);
+    PannerNode q = match (give rq) { case Some(value: n): give n; case None: { return "the second panner was refused"; } };
+    return attributes(p: q, model: DistanceModelType::Exponential, near: 2.5, most: 50.0, rolloff: 0.5, moment: "from the options");
+}
+
+// Each refusal changes nothing, at a setter and at the make.
+fn string distanceRefusals() {
+    Optional<OfflineAudioContext> got = spatialContext(length: 256, perUpdate: 256, parameters: 10);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    float64 nan = 0.0 / 0.0;
+    float64 inf = 1.0 / 0.0;
+    PannerOptions o = PannerOptions.make();
+    o.refDistance = -1.0;
+    string why = makeRefuses(context: context, options: o, want: "Range", what: "a refDistance of -1");
+    if (!why.isEmpty()) { return why; }
+    o = PannerOptions.make();
+    o.maxDistance = 0.0;
+    why = makeRefuses(context: context, options: o, want: "Range", what: "a maxDistance of 0");
+    if (!why.isEmpty()) { return why; }
+    o = PannerOptions.make();
+    o.rolloffFactor = -0.5;
+    why = makeRefuses(context: context, options: o, want: "Range", what: "a rolloffFactor of -0.5");
+    if (!why.isEmpty()) { return why; }
+    o = PannerOptions.make();
+    o.refDistance = nan;
+    why = makeRefuses(context: context, options: o, want: "Range", what: "a refDistance of NaN");
+    if (!why.isEmpty()) { return why; }
+    isize rows = rowsHeldIn(context: context);
+    if (rows != 0) { return "the refused makes left ${rows} rows held"; }
+    why = flushSends(context: context, want: 0);
+    if (!why.isEmpty()) { return why; }
+    Optional<PannerNode> rp = pannerIn(context: context, options: PannerOptions.make());
+    PannerNode p = match (give rp) { case Some(value: n): give n; case None: { return "the panner was refused"; } };
+    why = flushSends(context: context, want: 6);
+    if (!why.isEmpty()) { return why; }
+    why = refuses(r: p.setRefDistance(refDistance: -0.001), want: "Range", what: "setRefDistance(-0.001)");
+    if (!why.isEmpty()) { return why; }
+    why = refuses(r: p.setRefDistance(refDistance: inf), want: "Range", what: "setRefDistance(infinity)");
+    if (!why.isEmpty()) { return why; }
+    why = refuses(r: p.setMaxDistance(maxDistance: 0.0), want: "Range", what: "setMaxDistance(0)");
+    if (!why.isEmpty()) { return why; }
+    why = refuses(r: p.setMaxDistance(maxDistance: -3.0), want: "Range", what: "setMaxDistance(-3)");
+    if (!why.isEmpty()) { return why; }
+    why = refuses(r: p.setMaxDistance(maxDistance: nan), want: "Range", what: "setMaxDistance(NaN)");
+    if (!why.isEmpty()) { return why; }
+    why = refuses(r: p.setMaxDistance(maxDistance: inf), want: "Range", what: "setMaxDistance(infinity)");
+    if (!why.isEmpty()) { return why; }
+    why = refuses(r: p.setRolloffFactor(rolloffFactor: -1.0), want: "Range", what: "setRolloffFactor(-1)");
+    if (!why.isEmpty()) { return why; }
+    why = refuses(r: p.setRolloffFactor(rolloffFactor: -inf), want: "Range", what: "setRolloffFactor(-infinity)");
+    if (!why.isEmpty()) { return why; }
+    why = refuses(r: p.setRolloffFactor(rolloffFactor: inf), want: "Range", what: "setRolloffFactor(infinity)");
+    if (!why.isEmpty()) { return why; }
+    why = attributes(p: p, model: DistanceModelType::Inverse, near: 1.0, most: 10000.0, rolloff: 1.0, moment: "after the refusals");
+    if (!why.isEmpty()) { return why; }
+    why = flushSends(context: context, want: 0);
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: p.setRefDistance(refDistance: 0.0), what: "setRefDistance(0)");
+    if (!why.isEmpty()) { return why; }
+    return takes(r: p.setRolloffFactor(rolloffFactor: 0.0), what: "setRolloffFactor(0)");
+}
+
+// The pool: a panner takes five chunks; with room for one, a second is TooManyParameters, changing nothing, while a gain,
+// which takes none, is still made.
+fn string poolRefuses() {
+    Optional<OfflineAudioContext> got = spatialContext(length: 256, perUpdate: 256, parameters: 10);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<PannerNode> rp = pannerIn(context: context, options: PannerOptions.make());
+    PannerNode p = match (give rp) { case Some(value: n): give n; case None: { return "the first panner was refused"; } };
+    string why = flushSends(context: context, want: 6);
+    if (!why.isEmpty()) { return why; }
+    why = makeRefuses(context: context, options: PannerOptions.make(), want: "TooManyParameters", what: "a second panner");
+    if (!why.isEmpty()) { return why; }
+    isize rows = rowsHeldIn(context: context);
+    if (rows != 1) { return "the refused make left ${rows} rows held where 1 was due"; }
+    why = flushSends(context: context, want: 0);
+    if (!why.isEmpty()) { return why; }
+    Result<GainNode, AudioError> g = GainNode.make(context: context);
+    return match (give g) {
+        case Ok(value: n): "";
+        case Err(error: e): { string n = named(e: e); return "a gain with the pool full answered ${n}"; }
+    };
+}
+
+// A freed panner's chunks go back to the pool, and the next panner there starts from its defaults: its attributes,
+// its parameters' values and no events.
+fn string freedGivesBack() {
+    Optional<OfflineAudioContext> got = spatialContext(length: 1024, perUpdate: 256, parameters: 10);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    {
+        Optional<PannerNode> rp = pannerIn(context: context, options: PannerOptions.make());
+        PannerNode p = match (give rp) { case Some(value: n): give n; case None: { return "the first panner was refused"; } };
+        string why = takes(r: p.setDistanceModel(distanceModel: DistanceModelType::Linear), what: "setDistanceModel(linear)");
+        if (!why.isEmpty()) { return why; }
+        AudioParam oz = p.orientationZ();
+        why = takes(r: oz.setValue(value: 5), what: "orientationZ's setValue(5)");
+        if (!why.isEmpty()) { return why; }
+        why = takes(r: oz.setValueAtTime(value: 6, startTime: timeOf(frame: 900)), what: "orientationZ 6 at frame 900");
+        if (!why.isEmpty()) { return why; }
+    }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the start was refused"; } };
+    context.update();
+    isize events = eventsHeldIn(context: context);
+    if (events != 0) { return "once the first panner was freed, the program side held ${events} events"; }
+    isize audio = audioEventsIn(context: context);
+    if (audio != 0) { return "once the first panner was freed, the audio side held ${audio} events"; }
+    Optional<PannerNode> rq = pannerIn(context: context, options: PannerOptions.make());
+    PannerNode q = match (give rq) { case Some(value: n): give n; case None: { return "the second panner was refused, its chunks not back"; } };
+    string why = attributes(p: q, model: DistanceModelType::Inverse, near: 1.0, most: 10000.0, rolloff: 1.0, moment: "on the next panner");
+    if (!why.isEmpty()) { return why; }
+    why = reads(p: q.orientationZ(), fallback: 0, want: 0, name: "the next panner's orientationZ");
+    if (!why.isEmpty()) { return why; }
+    // Its last parameter set by an event, which the program side's own value does not follow, so the read is the audio
+    // side's: the chunks came back there too.
+    AudioParam qy = q.orientationY();
+    why = takes(r: qy.setValueAtTime(value: 3, startTime: timeOf(frame: 256)), what: "the next panner's orientationY 3 at frame 256");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    why = reads(p: q.orientationZ(), fallback: 0, want: 0, name: "the next panner's orientationZ once rendered");
+    if (!why.isEmpty()) { return why; }
+    why = reads(p: q.orientationY(), fallback: 0, want: 3, name: "the next panner's orientationY once rendered");
+    if (!why.isEmpty()) { return why; }
+    int64 refused = refusedIn(context: context);
+    return refused == 0 ? "" : "the audio side refused ${refused} commands";
+}
+
+// A node with no chunks on a freed panner's slot holds none of the panner's chunks: in a context of two rows, a gain
+// takes the first panner's slot once it is freed, the second panner holding the other, and the second has the first's
+// chunks again. Freeing the gain gives none of them back, so the third panner takes only free ones, and the audio side
+// chains every one. A chunk given back while the second holds it would be the third's too, and its `Chain` refused.
+fn string reusedSlotGivesNone() {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 2048, sampleRate: 48000);
+    o.framesPerUpdate = 256;
+    o.nodeCapacity = 2;
+    o.ringCapacity = 64;
+    o.backlogCapacity = 64;
+    o.connectionCapacity = 16;
+    o.eventCapacity = 32;
+    o.parameterCapacity = 20;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return "the context was refused"; } };
+    {
+        Optional<PannerNode> first = pannerIn(context: context, options: PannerOptions.make());
+        if (first.isNone()) { return "the first panner was refused"; }
+    }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the start was refused"; } };
+    context.update();
+    Optional<PannerNode> second = pannerIn(context: context, options: PannerOptions.make());
+    if (second.isNone()) { return "the second panner was refused"; }
+    {
+        Optional<GainNode> onFirst = gainIn(context: context);
+        if (onFirst.isNone()) { return "the gain on the first panner's slot was refused"; }
+    }
+    context.update();
+    Optional<PannerNode> third = pannerIn(context: context, options: PannerOptions.make());
+    if (third.isNone()) { return "the third panner was refused"; }
+    context.update();
+    int64 refused = refusedIn(context: context);
+    return refused == 0 ? "" : "the audio side refused ${refused} commands: the gain on the first panner's slot gave back a chunk the second holds";
+}
+
+// A context's listener: Web Audio's defaults, nine parameters each its own, the same listener from every call, and a
+// ramp on upZ, its last, following the render, with nothing in the pool.
+fn string listenerParameters() {
+    Optional<OfflineAudioContext> got = spatialContext(length: 1024, perUpdate: 256, parameters: 0);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    AudioListener l = context.listener();
+    string why = reads(p: l.positionX(), fallback: 0, want: 0, name: "the listener's positionX");
+    if (!why.isEmpty()) { return why; }
+    why = reads(p: l.positionY(), fallback: 0, want: 0, name: "the listener's positionY");
+    if (!why.isEmpty()) { return why; }
+    why = reads(p: l.positionZ(), fallback: 0, want: 0, name: "the listener's positionZ");
+    if (!why.isEmpty()) { return why; }
+    why = reads(p: l.forwardX(), fallback: 0, want: 0, name: "the listener's forwardX");
+    if (!why.isEmpty()) { return why; }
+    why = reads(p: l.forwardY(), fallback: 0, want: 0, name: "the listener's forwardY");
+    if (!why.isEmpty()) { return why; }
+    why = reads(p: l.forwardZ(), fallback: -1, want: -1, name: "the listener's forwardZ");
+    if (!why.isEmpty()) { return why; }
+    why = reads(p: l.upX(), fallback: 0, want: 0, name: "the listener's upX");
+    if (!why.isEmpty()) { return why; }
+    why = reads(p: l.upY(), fallback: 1, want: 1, name: "the listener's upY");
+    if (!why.isEmpty()) { return why; }
+    why = reads(p: l.upZ(), fallback: 0, want: 0, name: "the listener's upZ");
+    if (!why.isEmpty()) { return why; }
+    AudioParam fx = l.forwardX();
+    why = takes(r: fx.setValue(value: 0.5), what: "the listener's forwardX setValue(0.5)");
+    if (!why.isEmpty()) { return why; }
+    AudioListener again = context.listener();
+    why = reads(p: again.forwardX(), fallback: 0, want: 0.5, name: "forwardX from a second listener() call");
+    if (!why.isEmpty()) { return why; }
+    why = reads(p: again.forwardY(), fallback: 0, want: 0, name: "forwardY after forwardX's setValue(0.5)");
+    if (!why.isEmpty()) { return why; }
+    AudioParam uz = l.upZ();
+    why = takes(r: uz.setValueAtTime(value: 0, startTime: 0.0), what: "upZ 0 at frame 0");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: uz.linearRampToValueAtTime(value: 1, endTime: timeOf(frame: 1024)), what: "upZ's ramp to 1");
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the start was refused"; } };
+    context.update();
+    float32 z1 = uz.value();
+    if (z1 != 0.125) { return "after frames 0 to 256, upZ's value() answered ${z1} where frame 128's 0.125 was due"; }
+    context.update();
+    float32 z2 = uz.value();
+    if (z2 != 0.375) { return "after frames 256 to 512, upZ's value() answered ${z2} where frame 384's 0.375 was due"; }
+    why = reads(p: l.positionX(), fallback: 0, want: 0, name: "rendered, the listener's positionX");
+    if (!why.isEmpty()) { return why; }
+    why = reads(p: l.positionY(), fallback: 0, want: 0, name: "rendered, the listener's positionY");
+    if (!why.isEmpty()) { return why; }
+    why = reads(p: l.positionZ(), fallback: 0, want: 0, name: "rendered, the listener's positionZ");
+    if (!why.isEmpty()) { return why; }
+    why = reads(p: l.forwardX(), fallback: 0, want: 0.5, name: "rendered, the listener's forwardX");
+    if (!why.isEmpty()) { return why; }
+    why = reads(p: l.forwardY(), fallback: 0, want: 0, name: "rendered, the listener's forwardY");
+    if (!why.isEmpty()) { return why; }
+    why = reads(p: l.forwardZ(), fallback: -1, want: -1, name: "rendered, the listener's forwardZ");
+    if (!why.isEmpty()) { return why; }
+    why = reads(p: l.upX(), fallback: 0, want: 0, name: "rendered, the listener's upX");
+    if (!why.isEmpty()) { return why; }
+    return reads(p: l.upY(), fallback: 1, want: 1, name: "rendered, the listener's upY");
+}
+
+// On a device, in place or by message: a panner's last parameter, in its last chunk, and the listener's last, each set
+// at every quantum, read the snapshot's value at the last quantum's first frame after each update.
+unsafe fn string spatialFromTheSnapshot(bool byMessage) {
+    Optional<ManualDevice> md = routedOf(interleaved: false, byMessage: byMessage);
+    ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    AudioContextOptions o = optionsAt(rate: 0, memory: AudioMemory.global());
+    o.parameterCapacity = 10;
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: o);
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    string route = routeIs(context: context, byMessage: byMessage);
+    if (!route.isEmpty()) { return route; }
+    Result<PannerNode, AudioError> mp = PannerNode.make(context: context, options: PannerOptions.make());
+    PannerNode p = match (give mp) { case Ok(value: n): give n; case Err(error: e): { return "the panner was refused"; } };
+    AudioListener l = context.listener();
+    AudioParam oz = p.orientationZ();
+    AudioParam uz = l.upZ();
+    int64 q = 0;
+    while (q < 12) {
+        float64 at = cast<float64>(q * 128) / 48000.0;
+        string why = takes(r: oz.setValueAtTime(value: cast<float32>(q + 10), startTime: at), what: "a set of orientationZ");
+        if (why.isEmpty()) { why = takes(r: uz.setValueAtTime(value: cast<float32>(q + 100), startTime: at), what: "a set of upZ"); }
+        if (!why.isEmpty()) { return why; }
+        q = q + 1;
+    }
+    context.update();
+    int64 asked = 0;
+    while (asked < 8) {
+        if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+        context.update();
+        float64 t = context.currentTime();
+        int64 quantum = cast<int64>(t * 48000.0 + 0.5) / 128 - 1;
+        float32 v = oz.value();
+        float32 want = cast<float32>(quantum + 10);
+        if (v != want) { return "after quantum ${quantum} orientationZ reads ${v}, not ${want}"; }
+        float32 u = uz.value();
+        float32 wantUp = cast<float32>(quantum + 100);
+        if (u != wantUp) { return "after quantum ${quantum} the listener's upZ reads ${u}, not ${wantUp}"; }
+        asked = asked + 1;
+    }
+    return "";
+}
+
+// A pool below 0, or of an odd count, is NotSupported; 0 is a context with no pool.
+fn string poolRanges() {
+    string why = poolAnswers(pool: -2, want: "NotSupported");
+    if (!why.isEmpty()) { return why; }
+    why = poolAnswers(pool: 3, want: "NotSupported");
+    if (!why.isEmpty()) { return why; }
+    why = poolAnswers(pool: 0, want: "");
+    if (!why.isEmpty()) { return why; }
+    // The largest even isize: past 2^32 natively, and on wasm32 a pool whose rows no isize counts twice over, so the
+    // make answers OutOfMemory before the allocator is asked, never a size that overflowed.
+    isize most = cast<isize>(truncate<usize>(cast<int64>(-1)) / 2) - 1;
+    return poolAnswers(pool: most, want: "OutOfMemory");
+}
+
+// "" when a context of the defaults with `pool` in its pool answers `want`, "" for a make, or what it answered instead.
+fn string poolAnswers(isize pool, const ref string want) {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 128, sampleRate: 48000);
+    o.parameterCapacity = pool;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    string answered = match (give made) {
+        case Ok(value: c): "";
+        case Err(error: e): named(e: e);
+    };
+    if (answered.isEmpty()) { return want.isEmpty() ? "" : "a pool of ${pool} was taken"; }
+    return answered == want ? "" : "a pool of ${pool} answered ${answered}";
+}
+
+unsafe fn void pannerTests(ref Tally t) {
+    t.verdict(name: "emitter: a panner's position and orientation are its six parameters, 0, 0, 0 and 1, 0, 0 by default or its options', each its own",
+              why: sixParameters());
+    t.verdict(name: "emitter: a panner's parameters past its first two follow the render as a gain's do", why: pastTwoFollowTheRender());
+    t.verdict(name: "emitter: a panner's make sends its kind, its five chunks, then each option that is not the default",
+              why: makeSends());
+    t.verdict(name: "emitter: a position or orientation not finite at the make is Range, changing nothing", why: notFinite());
+    t.verdict(name: "emitter: in place and by message, a panner's last parameter and the listener's read the snapshot's value",
+              why: spatialFromTheSnapshot(byMessage: false) + spatialFromTheSnapshot(byMessage: true));
+    t.verdict(name: "panning: panningModel is equalpower by default; HRTF is NotSupported until its rung, changing nothing",
+              why: panningModels());
+    t.verdict(name: "distance: inverse, refDistance 1, maxDistance 10,000 and rolloffFactor 1 by default, or the options', every copy seeing each setter's exactly",
+              why: distanceAttributes());
+    t.verdict(name: "distance: refDistance or rolloffFactor below 0, maxDistance not above 0, or any not finite, is Range at a setter and at the make, changing nothing",
+              why: distanceRefusals());
+    t.verdict(name: "param: a panner takes nine parameters past its two from the pool, five chunks, and with no room is TooManyParameters, changing nothing",
+              why: poolRefuses());
+    t.verdict(name: "param: a freed panner's chunks go back to the pool, and the next node there starts from its defaults",
+              why: freedGivesBack());
+    t.verdict(name: "param: a pool below 0, or of an odd count, is NotSupported, 0 is a context with none, and one no memory holds is OutOfMemory",
+              why: poolRanges());
+    t.verdict(name: "param: a make needs room in the backlog for its make, its chunks and each option it sets, else TooManyCommands, changing nothing",
+              why: backlogRoom());
+    t.verdict(name: "param: a node with none on a freed panner's slot gives back none of the chunks another holds", why: reusedSlotGivesNone());
+    t.verdict(name: "param: a chunk or a value the audio side cannot apply is refused and counted, never a trap", why: forgedRefused());
+    t.verdict(name: "listener: a context's listener is at 0, 0, 0 facing 0, 0, -1 with up 0, 1, 0, its nine parameters each its own and none from the pool",
+              why: listenerParameters());
+}

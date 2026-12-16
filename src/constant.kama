@@ -36,7 +36,7 @@ type resource ConstantSourceNode implements AudioNode, Copyable<This>(bare: give
     // A constant source in `context`, its make sent with its offset. `TooManyCommands` when the context's backlog is
     // full, or `TooManyNodes` when every node row it declared is held, and then nothing changes.
     public ctor Result<ConstantSourceNode, AudioError> make(BaseAudioContext context, ConstantSourceOptions options) {
-        Result<NodeHold, AudioError> taken = NodeHold.take(context: context, kind: NodeKind::Constant(offset: options.offset));
+        Result<NodeHold, AudioError> taken = NodeHold.take(context: context, kind: NodeKind::Constant(offset: options.offset), more: 0);
         return match (give taken) {
             case Ok(value: h): Result::Ok(value: ConstantSourceNode.adopt(hold: give h));
             case Err(error: e): Result::Err(error: e);

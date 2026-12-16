@@ -15,7 +15,7 @@
   "select": {
     "TARGET": {
       "HOST": { "assets": "goldens" },
-      "WASM": { "assets": "goldens" },
+      "WASM": { "assets": "goldens", "emSettings": { "INITIAL_MEMORY": "32MB" } },
       "WEB_PAGE": {
         "triple": "wasm32-emscripten-none",
         "assets": "instance",

@@ -58,6 +58,13 @@ type contract BaseAudioContext for resource {
     // Web Audio's `listener`: the context's own, where a panner's sound is heard from (decision 105).
     fn AudioListener listener();
 
+    // Web Audio's `currentTime`, in seconds: the frames the context has rendered, as its last update read them.
+    const fn float64 currentTime();
+
+    // The context's work for a frame of the program's (decision 10): flushes the program's commands, reads the way back,
+    // and, offline, renders. The upper tier's mixer drives either context through it (decision 104).
+    fn void update();
+
     // The state a node made from this context holds. Only the package can build a key.
     fn Shared<ContextState, AudioMemory> stateFor(ContextKey key);
 }

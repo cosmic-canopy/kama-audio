@@ -21,7 +21,7 @@ Decision 31 sets the first cut:
 | Module | What it holds |
 |---|---|
 | `audio` | the lower tier, Web Audio's graph under Web Audio's names: `AudioMemory`, with the callbacks a program's allocator is handed over as (`AllocateFn`, `ReallocateFn`, `DeallocateFn`), `BaseAudioContext`, `OfflineAudioContext`, `OfflineAudioContextOptions`, `AudioError`, `AudioNode`, `AudioDestinationNode`, `AudioParam`, `GainNode`, `ConstantSourceNode`, `ConstantSourceOptions`, `AudioBufferSourceNode`, `AudioBufferSourceOptions`, `PannerNode`, `PannerOptions`, `PanningModelType`, `DistanceModelType`, `AudioListener`, `AudioBuffer`, `AudioBufferOptions`, its write window (`SamplesWritable`, `ChannelsMut`), `RenderRequest`, `RenderStatus`; the decode, `decodeAudioData`, `DecodeRequest`, `DecodeStatus` and `DecodeOptions`; the real-time context, `AudioContext`, `AudioContextOptions`, `AudioContextState`, `AudioTimestamp` and `AudioPlaybackStats`; and the device it is handed (decisions 53 and 56), `AudioDevice`, `boxDevice`, `DeviceRender`, `DeviceRequest`, `LatencyHint`, `DeviceFormat`, `DeviceError`, `DeviceState`, `DeviceTimestamp`, `DeviceUnderruns`, `DeviceEvent`, `DeviceEventKind`, `ManualDevice`, `ManualDeviceOptions`, the page route's port (`PagePort`, `PageSegment`, `PagePostFn`, `PageReceiveFn`), natively `MiniaudioDevice` and `MiniaudioDeviceOptions`, and on the web `WebAudioDevice` and `WebAudioDeviceOptions` |
-| `audio::sound` | the upper tier: sounds, voices, buses, snapshots and emitters. Not made yet |
+| `audio::sound` | the upper tier (decisions 103 and 104), on the lower tier's public API alone (decision 2): `Mixer`, `MixerOptions`, `Refusal`, `gainOf` and `decibelsOf` so far; sounds, voices, buses and emitters next |
 | `audio::rt` | the real-time primitives that the engine and a program's own DSP share: `Ring`, `Backlog`, `SlotTable`, `SlotArray`, `TripleBuffer`, `OutputClock`, `CapacityError`, `slotOf`, `generationOf` |
 | `audio::dsp` | the DSP that the engine and a program's own share, public for `audio::rt`'s reasons (the tests program, and the DAW and speech packages, reach only public modules): `RateConverter` and `RateError` |
 | `audio::store` | **internal**: `Slots`, the storage under every declared capacity, taken once from the allocator a part is handed and never grown. std's collections cannot serve, since each traps when its allocator has no room (KAMA_GAPS.md KAUD-7). Its indexer masks a ring's counter at the array, and an index already in the array, as every part kept by slot uses, skips the division |
@@ -320,6 +320,10 @@ it: a derived type may add no public member, and each context adds its own. A no
 it. Its members:
 - `sampleRate()`, in Hz;
 - `destination()`, Web Audio's `destination` (§ The destination and the render's order);
+- `listener()`, Web Audio's `listener` (§ Space: the panner and the listener);
+- `currentTime()`, Web Audio's `currentTime`, as the context's last update read it;
+- `update()`, the context's work for a frame of the program's (decision 10), by which the upper tier's mixer drives
+  either context (decision 104);
 - `stateFor(key:)`, the state a node holds. Its key's type is in `audio::graph`, which no program can import, so only
   the package can call it.
 
@@ -1577,6 +1581,53 @@ panner's render):
   standing at (2, 1, −4) by the "linear" one, the listener rising 1.5 m and, over the second half, turning from −z to
   +x. Its error's power is 1.6e-15 of the reference's (−148.0 dB), the float32 samples' own rounding, held within
   2e-15, then to `tests/goldens/panning.hash`, the same on every leg under `reproducible-float`.
+
+## The upper tier: `audio::sound`
+
+**What a game plays its sounds through** (AUD-30's first part; decisions 103 and 104), built on the lower tier's
+public API alone (decision 2), so a program could build it itself.
+
+### `audio::sound::Mixer`
+
+- **It owns its context:** `Mixer.make(context:, options:)` takes an `OfflineAudioContext` or an `AudioContext` by
+  `give`, any type of `BaseAudioContext`, so the mixer's type names it, `Mixer<OfflineAudioContext>` or
+  `Mixer<AudioContext>`. It returns `Result<Mixer<C>, Refusal<C>>`.
+- **`update()` is a frame's work:** the context's `update()`, then the upper tier's own, so a program's frame is one call,
+  as FMOD Studio's `update()` runs its Core system and miniaudio's `ma_engine` its node graph.
+- **`context()` reaches the graph** as its own type, for a program that also wires nodes, starts an offline render or
+  resumes a real-time context.
+- **Its master bus is a `GainNode` of its own into the destination:** a node row and a connection of the context's.
+- **`MixerOptions.make()`** declares what it holds (decision 6): `voiceCapacity`, the voices it plays at once, 64 by
+  default (decision 103), at least 1.
+- **A make it refuses hands the context back,** so a refused make never costs the program its context: a `Refusal<C>`
+  is `Refused(error:, context:)`, the `AudioError` why and the context as it was, which a consuming `match` gives out.
+  Its `error()` reads why, and its `message()` is the error's. Its refusals:
+  - an option outside its range is `NotSupported`, checked before anything is made;
+  - a context with no room for the master answers as the graph does (`TooManyNodes`, `TooManyCommands`,
+    `TooManyConnections`). A master made before its connect was refused is released, as any dropped node is, its row
+    free once the context's next update has freed it.
+
+### Levels
+
+**A level is a linear gain** (decision 104), as the graph's `GainNode` is, 1 unchanged and 0 silence:
+`gainOf(decibels:)` is 10^(dB/20), and `decibelsOf(gain:)` 20·log10 of the gain, so 0 dB is a gain of 1 and a gain of
+0 minus infinity dB. Each computes in float64 from a float32 and answers a float32.
+
+### Tested
+
+`tests/src/mixer_tests.kama`, the `mixer` cases, 5 of them, each seen red against a stub first (the API's types with
+none of its behavior), then proved by mutation (§ Proved by mutation, The mixer):
+- 0 dB is a gain of 1, −20 dB 0.1, 20 dB 10 and −6 dB 0.5011872; minus infinity dB a gain of 0; a gain of 1 is 0 dB,
+  0.1 −20, 10 20, 0.5 −6.0206, and 0 minus infinity; −9 dB there and back;
+- a mixer of one voice, the fewest, owns an offline context: one update moves its time by one update's frames, and a
+  constant the program wires on its context renders through four of the mixer's updates;
+- its master holds the context's one row, a node beside it `TooManyNodes`, and one of two rows and the context's one
+  connection, a connection beside it `TooManyConnections`;
+- a `voiceCapacity` of 0 or −1 is `NotSupported`, the context handed back with its one row still free; a context whose
+  one row is held is `TooManyNodes`, and one whose one connection is held `TooManyConnections`, its message the error's,
+  each context handed back where it was;
+- a mixer owns a real-time context too: its update moves the playhead to the quanta the device rendered, and its
+  master holds the context's one row.
 
 ## Decoding
 
@@ -4414,3 +4465,14 @@ at 0 after the first quantum, `param-automation`'s late event and its late curve
 alone, each count exact. **Three mutations of the audio side's condition, all caught:** every late start counted, by
 the new case and those two; a start at frame 1 taken for "now", by the new case, whose second start is at frame 1 for
 it; and no late start counted, by the new case and the late start's.
+
+### The mixer (AUD-30's first part, 2026-12-16)
+
+The `mixer` cases were seen red against a stub, then two were sharpened before the mutations: the master's connect
+refused, which no case reached, and the refusal's message; and the fewest voices, 1, taken. **16 mutations, all caught,
+none by a trap or a hang** (`.scratch/aud30-pool/g.json`, the native tests built in debug, three copies run side by
+side, each restored byte for byte): `voiceCapacity`'s bound either way; `NotSupported`, the master's make's and its
+connect's refusals each answered as another error; the connect's refusal ignored; the master never connected; the
+options checked after the master is made, which the second refusal's `TooManyNodes` shows, the first one's master
+still holding the one row; `update()` running the context's not at all or twice; each conversion's scale and sign; the
+refusal's error always one and its message empty.

@@ -1,0 +1,82 @@
+// audio::sound::Mixer, the upper tier's frame, and its levels (AUD-30's first part; AGENTS.audio.md decisions 2, 103
+// and 104).
+//
+// - **A `Mixer` owns its context** (decision 104), given in by `make(context:, options:)`: an `OfflineAudioContext` or an
+//   `AudioContext`, any type of the lower tier's `BaseAudioContext`, so `Mixer<C>` names it. Its `update()` runs the
+//   context's, then the upper tier's own, so a program's frame is one call; `context()` reaches the graph, as its own
+//   type, for a program that also wires nodes.
+// - **It is built on the lower tier's public API alone** (decision 2). Its master bus is a `GainNode` of its own into
+//   the destination: a node row and a connection of the context's.
+// - **A make it refuses hands the context back,** in a `Refusal` with the `AudioError` why, so a refused make never
+//   costs the program its context: an option outside its range is `NotSupported`, checked before anything is made; a
+//   context with no room for the master answers as the graph does, the master made for it dropped.
+// - **Levels are linear gains** (decision 104), as the graph's `GainNode` is: `gainOf(decibels:)` and
+//   `decibelsOf(gain:)` convert, 20·log10 of the gain, so 0 dB is a gain of 1 and a gain of 0 minus infinity dB.
+
+import { audio::BaseAudioContext, audio::AudioError, audio::GainNode, std::math::pow, std::math::log10 };
+
+export { Mixer, MixerOptions, Refusal, gainOf, decibelsOf };
+
+// What a mixer holds, declared at its make (decision 6).
+type value MixerOptions {
+    public isize voiceCapacity = 64;   // the voices it plays at once, at least 1 (decision 103)
+
+    public ctor make() {}
+}
+
+// A make the mixer refused: why, and the context it was given, handed back as it was.
+type enum Refusal<C: BaseAudioContext> implements Error {
+    Refused(AudioError error, C context);
+
+    // Why the make was refused.
+    public const fn AudioError error() { return match (this) { case Refused(error: e, context: c): e; }; }
+
+    public const fn string message() {
+        AudioError e = this.error();
+        return e.message();
+    }
+}
+
+// The error a connect answered, or none.
+fn Optional<AudioError> failed(Result<Unit, AudioError> r) {
+    return match (r) { case Ok(value: u): Optional::None; case Err(error: e): Optional::Some(value: e); };
+}
+
+type resource Mixer<C: BaseAudioContext> {
+    C held;
+    GainNode master;
+
+    public ctor Result<Mixer<C>, Refusal<C>> make(C context, MixerOptions options) {
+        if (options.voiceCapacity < 1) {
+            return Result::Err(error: Refusal::Refused(error: AudioError::NotSupported, context: give context));
+        }
+        Result<GainNode, AudioError> made = GainNode.make(context: context);
+        GainNode m = match (give made) {
+            case Ok(value: g): give g;
+            case Err(error: e): { return Result::Err(error: Refusal::Refused(error: e, context: give context)); }
+        };
+        Optional<AudioError> unlinked = failed(r: m.connect(destination: context.destination()));
+        match (unlinked) {
+            case Some(value: e): { return Result::Err(error: Refusal::Refused(error: e, context: give context)); }
+            case None: {}
+        };
+        this.held = give context;
+        this.master = give m;
+    }
+
+    // A frame's work (decision 10): the context's update, then the upper tier's.
+    public fn void update() { this.held.update(); }
+
+    // The context the mixer owns, as its own type.
+    public fn ref C context() { return this.held; }
+}
+
+// The linear gain of a level in dB: 10^(dB/20), so 0 dB is 1 and minus infinity 0.
+fn float32 gainOf(float32 decibels) {
+    return cast<float32>(pow(x: 10.0, y: cast<float64>(decibels) / 20.0));
+}
+
+// The level in dB of a linear gain: 20·log10(gain), so 1 is 0 dB and 0 minus infinity.
+fn float32 decibelsOf(float32 gain) {
+    return cast<float32>(20.0 * log10(x: cast<float64>(gain)));
+}

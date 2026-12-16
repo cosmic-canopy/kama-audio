@@ -17,6 +17,7 @@
     ".": { "visibility": "public" },
     "rt": { "visibility": "public" },
     "dsp": { "visibility": "public" },
+    "sound": { "visibility": "public" },
     "graph": { "visibility": "internal" },
     "store": { "visibility": "internal" },
     "codec": { "visibility": "internal" }

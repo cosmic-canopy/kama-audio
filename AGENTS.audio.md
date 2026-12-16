@@ -54,9 +54,9 @@ running, and levels are linear gains; a node's parameters past two come from a d
 attributes are parameters from that pool, set at once and never automated (decision 106). Its build is under way,
 test-first: the pool, the lower tier's `PannerNode`, its parameters and attributes, `AudioListener`, and the panner's
 render, `"equalpower"` and the three distance models, were built on 2026-12-16 (SPEC.md § Space: the panner and the
-listener), and a start at 0, Web Audio's "now", never counted late; `audio::sound` is next. AUD-43 to AUD-45 shipped on
-2026-12-16. The move to kyoten's pin, 0.9.1165, waits for kama's fix of KAMA_GAPS.md KAUD-22, as the owner chose on
-2026-12-16, its KR-531 port made (`7550801`).
+listener), and a start at 0, Web Audio's "now", never counted late; `audio::sound` is under way, its `Mixer` built.
+AUD-43 to AUD-45 shipped on 2026-12-16. The move to kyoten's pin, 0.9.1165, waits for kama's fix of KAMA_GAPS.md
+KAUD-22, as the owner chose on 2026-12-16, its KR-531 port made (`7550801`).
 
 **AUD-29, a sample-exact loop, the first slice, shipped on 2026-12-15,** built test-first, depth-first, on the web and
 natively. What it built is SPEC.md; how, session by session, follows.
@@ -1410,7 +1410,27 @@ natively. What it built is SPEC.md; how, session by session, follows.
          container (a `--cc` wrapper adding `-g`, the stripped build's total kept to the instruction), the whole rise
          is `Engine::mixInto`'s, 10 a quantum on aarch64: the clamped-max bound read and tested at every mix. Recorded
          with that reason.
-       - **Next:** CI on the push; then `audio::sound`; then `examples/sfx`'s first form.
+       - **`audio::sound`'s order** (each step red first and proved by mutation; its details the owner's to object to):
+         1. the frame: `update()` and `currentTime()` join `BaseAudioContext`; the public module; `Mixer<C>` owning its
+            context, its master bus, `update()` and `context()`; and the dB conversions;
+         2. a `Sound` and its variations, unplaced plays returning a `Voice`, the 10 ms fade at a stop, and a stale
+            voice answering gone;
+         3. limits, priority and stealing;
+         4. the variations' picks, drawn from the mixer's seed;
+         5. buses under the master, where whether a level change ramps is asked;
+         6. emitters and placed plays, on the panner;
+         7. `examples/sfx`'s first form.
+       - **Its first step, built** (SPEC.md § The upper tier): `Mixer<C: BaseAudioContext>`, generic since a contract
+         typed parameter is a borrow kama cannot keep, takes either context by `give`; a refused make hands the context
+         back in a `Refusal<C>`, `Refused(error:, context:)`, which a consuming `match` gives out, so a refusal never
+         costs the program its context, as Rust's `IntoInnerError` gives back its writer. The master bus is a gain into
+         the destination. `gainOf(decibels:)` and `decibelsOf(gain:)` convert. Its 5 cases were red against a stub, two
+         sharpened before 16 mutations, all caught. The contract's two members make `AudioContext`'s `update` and
+         `currentTime` functions of their own, 84 B of raw wasm the loop now carries, re-recorded with that reason.
+       - **The editor's kama diagnostics are stale:** VS Code's `cosmic-canopy.kama-0.9.1` runs a server older than kama
+         0.9.1015, which flags `when` as reserved and the package's own imports as missing; the pin and kama's `dev`
+         take both. The compiler is the authority.
+       - **Next:** CI on the push; then step 2, a `Sound`, its plays and its `Voice`.
        - **The empty `kama.lock` at the package's root,** dated 2026-12-15 and untracked, is not this session's, and is
          left as found.
 

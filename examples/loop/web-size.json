@@ -123,6 +123,18 @@
           },
           "code": 138810,
           "why": "A start at 0, Web Audio's \"now\", never counted late (AUD-30's first part): one comparison in the audio side's start, 7 B more raw on every route's wasm and 8 B in the worklet's JS, measured against the build before it (the same with --no-line, so no line constant moved the code). Every byte after it shifts, 159,363 of the isolated wasm's, so brotli's matches move: after brotli the isolated wasm is 130 B more, the page route's 102 B less and without WAV 3 B less, the worklet's JS 12 B more, and the page route's loop.js 4 B more and without WAV 3 B less."
+        },
+        {
+          "date": "2026-12-16",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 82364,
+            "loop.js": 13774,
+            "loop-worklet.js": 42706
+          },
+          "code": 138844,
+          "why": "audio::sound's first step (AUD-30's first part, decision 104): BaseAudioContext gains update() and currentTime(), by which the mixer drives either context, so the contract's dispatch table names AudioContext's own, each now a function of its own where it was only inlined. Measured with names kept (EMCC_CFLAGS=--profiling-funcs) on the isolated route against the build before it: 57 B more raw code, AudioContext.update 35 B and currentTime 22 B, and 84 B of raw wasm with their table entries; 76 B on each page route's wasm and 3 B in the worklet's JS. The sound module adds nothing, the loop not importing it: built without it, every route was the same to the byte. After brotli the page route is 34 B more, without WAV 88 B less and isolated 215 B less."
         }
       ]
     },
@@ -238,6 +250,17 @@
           },
           "code": 95947,
           "why": "A start at 0, Web Audio's \"now\", never counted late (AUD-30's first part): one comparison in the audio side's start, 7 B more raw on every route's wasm and 8 B in the worklet's JS, measured against the build before it (the same with --no-line, so no line constant moved the code). Every byte after it shifts, 159,363 of the isolated wasm's, so brotli's matches move: after brotli the isolated wasm is 130 B more, the page route's 102 B less and without WAV 3 B less, the worklet's JS 12 B more, and the page route's loop.js 4 B more and without WAV 3 B less."
+        },
+        {
+          "date": "2026-12-16",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 82068,
+            "loop.js": 13664
+          },
+          "code": 95732,
+          "why": "audio::sound's first step (AUD-30's first part, decision 104): BaseAudioContext gains update() and currentTime(), by which the mixer drives either context, so the contract's dispatch table names AudioContext's own, each now a function of its own where it was only inlined. Measured with names kept (EMCC_CFLAGS=--profiling-funcs) on the isolated route against the build before it: 57 B more raw code, AudioContext.update 35 B and currentTime 22 B, and 84 B of raw wasm with their table entries; 76 B on each page route's wasm and 3 B in the worklet's JS. The sound module adds nothing, the loop not importing it: built without it, every route was the same to the byte. After brotli the page route is 34 B more, without WAV 88 B less and isolated 215 B less."
         }
       ]
     },
@@ -351,6 +374,18 @@
           },
           "code": 137301,
           "why": "A start at 0, Web Audio's \"now\", never counted late (AUD-30's first part): one comparison in the audio side's start, 7 B more raw on every route's wasm and 8 B in the worklet's JS, measured against the build before it (the same with --no-line, so no line constant moved the code). Every byte after it shifts, 159,363 of the isolated wasm's, so brotli's matches move: after brotli the isolated wasm is 130 B more, the page route's 102 B less and without WAV 3 B less, the worklet's JS 12 B more, and the page route's loop.js 4 B more and without WAV 3 B less."
+        },
+        {
+          "date": "2026-12-16",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 80738,
+            "loop.js": 13769,
+            "loop-worklet.js": 42706
+          },
+          "code": 137213,
+          "why": "audio::sound's first step (AUD-30's first part, decision 104): BaseAudioContext gains update() and currentTime(), by which the mixer drives either context, so the contract's dispatch table names AudioContext's own, each now a function of its own where it was only inlined. Measured with names kept (EMCC_CFLAGS=--profiling-funcs) on the isolated route against the build before it: 57 B more raw code, AudioContext.update 35 B and currentTime 22 B, and 84 B of raw wasm with their table entries; 76 B on each page route's wasm and 3 B in the worklet's JS. The sound module adds nothing, the loop not importing it: built without it, every route was the same to the byte. After brotli the page route is 34 B more, without WAV 88 B less and isolated 215 B less."
         }
       ]
     }

@@ -207,7 +207,7 @@ that kind needs.
 
 | Feature | Web Audio's name | Rungs, cheap to best (needs) | Status | Example | Test | Budget |
 |---|---|---|---|---|---|---|
-| WAV | `decodeAudioData` | — | built | loop | decode-wav | 1.5 KB, what WAV adds to the loop's |
+| WAV | `decodeAudioData` | — | built | loop | decode-wav | 1.6 KB, what WAV adds to the loop's |
 | FLAC | — | — | planned | session | decode-flac | — |
 | MP3 | — | the encoder's delay and padding trimmed | planned | asked | decode-mp3 | — |
 | Vorbis | — | — | planned | sfx | decode-vorbis | — |

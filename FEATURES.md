@@ -68,8 +68,8 @@ is drawn from is [RESEARCH.md](RESEARCH.md) § 10.
   - **A feature behind a flag is measured as what it adds** (decision 90): WAV's row reads
     `<n.n> KB, what WAV adds to the loop's`, the page build less the page build with `AUDIO_WAV` off (`page-no-wav`).
   - **A cost's causes follow the budget after `; `,** from decision 99's profile: AUD-43 fixed the walks over every
-    declared slot (2026-12-16) and measures what each declared row costs, and AUD-44 fixes the offline output copied a
-    sample at a time.
+    declared slot and measured what each declared row costs (2026-12-16, SPEC.md's table under
+    `audio::OfflineAudioContext`), and AUD-44 fixes the offline output copied a sample at a time.
 
   **A budget never limits what is built** (kyoten's rule, the owner, 2026-11-11):
   - a feature enters with whatever it first measures;
@@ -107,7 +107,7 @@ that kind needs.
 | Nodes and buffers as counted resources | `AudioNode`, `AudioBuffer` | slots with generations, chosen on the program's side | built | loop | slots | 124.7 KB · 2.36 MB, the loop's |
 | A node kept while it can sound | Web Audio's lifetime rule | a playing source until it ends ✓ · a live input or a tail not yet silent | partial | loop | node-lifetime | 124.7 KB · 2.36 MB, the loop's |
 | The way back: events and levels | `onended` | an event ring · latest-value snapshots | built | loop | way-back | 124.7 KB · 2.36 MB, the loop's |
-| Declared capacities and the program's memory | — | the global heap · an std `Arena` · the program's own allocator, as callbacks (`AudioMemory`) | built | loop | capacities | 124.7 KB · 2.36 MB, the loop's; 83 % of the context its tables at the default capacities (AUD-43), and the page route holds a buffer's samples twice |
+| Declared capacities and the program's memory | — | the global heap · an std `Arena` · the program's own allocator, as callbacks (`AudioMemory`) | built | loop | capacities | 124.7 KB · 2.36 MB, the loop's; at the default capacities its node rows are 65.5 % of the context, each row's cost in SPEC.md's table, and the page route holds a buffer's samples twice |
 | The engine's declared block | `renderSizeHint`, `renderQuantumSize` (1.1) | several blocks a callback · a FIFO between the block and the device | built | loop | block | 124.7 KB · 2.36 MB, the loop's |
 | Connections and fan-in | `connect`, `disconnect` | — | built | loop | connect | 124.7 KB · 2.36 MB, the loop's |
 | Channel count, mode and interpretation | `channelCount`, `channelCountMode`, `channelInterpretation` | discrete · the speakers' up-mix and down-mix | planned | sfx | channel-rules | — |

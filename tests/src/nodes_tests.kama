@@ -12,7 +12,7 @@ import { Tally, heapAllocations, heapBytesOut, audio::AudioMemory, audio::Offlin
          audio::GainNode, audio::rt::slotOf, audio::rt::generationOf, std::collections::Arena,
          std::collections::DynamicArray };
 
-export { nodesTests, rowsHeldIn, releaseDueIn, named, letGo, countedIn };
+export { nodesTests, rowsHeldIn, releaseDueIn, named, letGo, countedIn, drawnFor };
 
 // The package's seam into a context (`friend` grants in `src/context.kama`): its rows held, and its next release due.
 fn isize rowsHeldIn(ref OfflineAudioContext context) { return context.rowsHeld(); }
@@ -60,6 +60,21 @@ unsafe fn void countedDeallocate(UnsafePtr user, UnsafePtr pointer, usize bytes,
 unsafe fn AudioMemory countedIn(UnsafePtr<int64> cells) {
     return AudioMemory.make(user: cast<UnsafePtr>(cells), allocate: countedAllocate, reallocate: countedReallocate,
                             deallocate: countedDeallocate);
+}
+
+// The bytes a context made with `options` draws from the tests' allocator, with no budget, read while it is held; or -1
+// when it was refused.
+unsafe fn int64 drawnFor(OfflineAudioContextOptions options) {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    UnsafePtr<int64> c = addr(of: cells[0]);
+    OfflineAudioContextOptions o = options;
+    o.memory = countedIn(cells: c);
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    return match (give made) {
+        case Ok(value: context): c[1];
+        case Err(error: e): -1;
+    };
 }
 
 // ---- helpers ----------------------------------------------------------------------------------------------------------
@@ -646,6 +661,114 @@ fn string thousand(ref OfflineAudioContext context) {
     return expectNoRelease(context: context);
 }
 
+// ---- what each declared row costs (AUD-43; decisions 6 and 99) --------------------------------------------------------
+// A context draws every part once, at the make, sized from the capacities it declares (decision 6), so each row a
+// capacity declares costs the same bytes at any capacity, and a program sizes its context by them: SPEC.md §
+// `audio::OfflineAudioContext` keeps the table, against the defaults. Each row's cost is read here as the bytes one more
+// row draws over a small context, all of whose capacities are 4, with two channels a node and 128 frames of one.
+
+fn OfflineAudioContextOptions smallOptions() {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 128, sampleRate: 48000);
+    o.nodeCapacity = 4;
+    o.ringCapacity = 4;
+    o.backlogCapacity = 4;
+    o.connectionCapacity = 4;
+    o.eventCapacity = 4;
+    o.bufferCapacity = 4;
+    o.suspendCapacity = 4;
+    o.channelCapacity = 2;
+    return o;
+}
+
+// The bytes the small context draws with one more row of the capacity named, or -1 when it was refused. Named as the
+// options name it, less `Capacity`.
+unsafe fn int64 oneMore(const ref string row) {
+    OfflineAudioContextOptions o = smallOptions();
+    if (row == "node") { o.nodeCapacity = 5; }
+    if (row == "ring") { o.ringCapacity = 5; }
+    if (row == "backlog") { o.backlogCapacity = 5; }
+    if (row == "connection") { o.connectionCapacity = 5; }
+    if (row == "event") { o.eventCapacity = 5; }
+    if (row == "buffer") { o.bufferCapacity = 5; }
+    if (row == "suspend") { o.suspendCapacity = 5; }
+    if (row == "channel") { o.channelCapacity = 3; }
+    return drawnFor(options: o);
+}
+
+// What one more row of `row` costs, or "" when it is `due`.
+unsafe fn string costs(const ref string row, int64 due) {
+    int64 small = drawnFor(options: smallOptions());
+    int64 more = oneMore(row: row);
+    if (small < 0 || more < 0) { return "a context was refused"; }
+    int64 each = more - small;
+    return each == due ? "" : "a ${row} took ${each} bytes where ${due} were due";
+}
+
+// A command takes 40 bytes in the ring and 40 in the backlog: its widest kinds, a buffer's install, a source's cue and
+// its loop, carry 32 bytes, and its tag is padded to 8, on wasm32 as on a 64-bit target (an install's pointer is
+// padded there to the int64 after it).
+unsafe fn string commandBytes() {
+    string ring = costs(row: "ring", due: 40);
+    if (!ring.isEmpty()) { return "in the ring, ${ring}"; }
+    string backlog = costs(row: "backlog", due: 40);
+    return backlog.isEmpty() ? "" : "in the backlog, ${backlog}";
+}
+
+// A connection takes 32 bytes: its edge on each side, the program's and the audio side's, the node it reaches and the
+// next connection out of the same node, 16 each.
+unsafe fn string connectionBytes() { return costs(row: "connection", due: 32); }
+
+// A suspend takes 8 bytes, the frame it is scheduled at.
+unsafe fn string suspendBytes() { return costs(row: "suspend", due: 8); }
+
+// A channel more each node carries takes a quantum's samples, 128 float32s, 512 bytes, in every node slot, the
+// destination's among them: 2,560 at the small context's 4 nodes, and 512 more with each node row (decision 38).
+unsafe fn string channelBytes() {
+    string at4 = costs(row: "channel", due: 2560);
+    if (!at4.isEmpty()) { return "at 4 nodes, ${at4}"; }
+    OfflineAudioContextOptions o = smallOptions();
+    o.nodeCapacity = 5;
+    int64 five = drawnFor(options: o);
+    o.channelCapacity = 3;
+    int64 fiveMore = drawnFor(options: o);
+    if (five < 0 || fiveMore < 0) { return "a context of 5 nodes was refused"; }
+    int64 each = fiveMore - five;
+    return each == 3072 ? "" : "at 5 nodes, a channel more took ${each} bytes where 3,072 were due";
+}
+
+// A context draws each row's cost times its capacity and 5,452 bytes besides on a 64-bit target, 4,768 on wasm32: the
+// destination's slot in each part sized for it, the parts' and the state's own fields, and the output, 512 of them at
+// 128 frames of one channel. So at the defaults it draws 2,411,340 bytes (2,357,408 on wasm32), the table SPEC.md keeps,
+// and nothing grows with two capacities at once but the channels with the node rows.
+unsafe fn string defaultsAddUp() {
+    OfflineAudioContextOptions d = OfflineAudioContextOptions.make(length: 128, sampleRate: 48000);
+    int64 defaults = drawnFor(options: d);
+    int64 small = drawnFor(options: smallOptions());
+    if (defaults < 0 || small < 0) { return "a context was refused"; }
+    int64 node = oneMore(row: "node") - small;
+    int64 ring = oneMore(row: "ring") - small;
+    int64 backlog = oneMore(row: "backlog") - small;
+    int64 connection = oneMore(row: "connection") - small;
+    int64 event = oneMore(row: "event") - small;
+    int64 buffer = oneMore(row: "buffer") - small;
+    int64 suspend = oneMore(row: "suspend") - small;
+    int64 rows = node * cast<int64>(d.nodeCapacity) + ring * cast<int64>(d.ringCapacity)
+                 + backlog * cast<int64>(d.backlogCapacity) + connection * cast<int64>(d.connectionCapacity)
+                 + event * cast<int64>(d.eventCapacity) + buffer * cast<int64>(d.bufferCapacity)
+                 + suspend * cast<int64>(d.suspendCapacity);
+    int64 smallRows = (node + ring + backlog + connection + event + buffer + suspend) * 4;
+    int64 rest = small - smallRows;
+    int64 pointer = cast<int64>(sizeof(UnsafePtr<uint8>));
+    int64 restDue = pointer == 8 ? 5452 : 4768;
+    if (rest != restDue) { return "the small context drew ${rest} bytes besides its rows where ${restDue} were due"; }
+    if (defaults != rows + rest) {
+        int64 off = defaults - rows - rest;
+        return "the defaults drew ${defaults} bytes, ${off} more than their rows and the rest";
+    }
+    int64 due = pointer == 8 ? 2411340 : 2357408;
+    return defaults == due ? "" : "the defaults drew ${defaults} bytes where ${due} were due";
+}
+
 fn void nodesTests(ref Tally t) {
     t.verdict(name: "capacities: the ready-made callbacks draw from the global heap and from an Arena", why: readyMade());
     t.verdict(name: "capacities: a context takes its table and state from the program's memory once, and the last hold gives them back",
@@ -663,4 +786,11 @@ fn void nodesTests(ref Tally t) {
     withContext(t: t, name: "nodes: with every row held a make answers TooManyNodes and changes nothing", nodes: 2,
                 body: full);
     withContext(t: t, name: "nodes: a thousand copies and their drops balance", nodes: 4, body: thousand);
+    t.verdict(name: "capacities: a command takes 40 bytes in the ring and 40 in the backlog", why: commandBytes());
+    t.verdict(name: "capacities: a connection takes 32 bytes, its edge on each side", why: connectionBytes());
+    t.verdict(name: "capacities: a suspend takes 8 bytes", why: suspendBytes());
+    t.verdict(name: "capacities: a channel more takes 512 bytes in every node slot, the destination's among them",
+              why: channelBytes());
+    t.verdict(name: "capacities: a context draws each row's cost times its capacity and 5,452 bytes besides (4,768 on wasm32), 2,411,340 at the defaults (2,357,408)",
+              why: defaultsAddUp());
 }

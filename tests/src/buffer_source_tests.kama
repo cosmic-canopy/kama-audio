@@ -17,7 +17,7 @@
 //   the first source's start, and let go once the last of them has ended or been freed, its samples freed at the
 //   buffer's own last drop, never before the audio side is done with them.
 
-import { Tally, named, letGo, countedIn, flushSends, expectSent, sentIn, takes, refuses, audio::OfflineAudioContext,
+import { Tally, named, letGo, countedIn, drawnFor, flushSends, expectSent, sentIn, takes, refuses, audio::OfflineAudioContext,
          audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer, audio::AudioBufferOptions,
          audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, audio::AudioParam, audio::RenderRequest,
          audio::RenderStatus, audio::AudioDestinationNode, std::collections::DynamicArray, std::collections::View };
@@ -486,22 +486,14 @@ unsafe fn string holdsUntilDone() {
 
 // The bytes a context of `buffers` buffers draws from the tests' allocator, or -1 when it was refused.
 unsafe fn int64 bytesFor(isize buffers) {
-    InlineArray<int64>#(4) cells = [0; (4)];
-    cells[3] = -1;
-    UnsafePtr<int64> c = addr(of: cells[0]);
     OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 128, sampleRate: 48000);
-    o.memory = countedIn(cells: c);
     o.nodeCapacity = 4;
     o.ringCapacity = 8;
     o.backlogCapacity = 8;
     o.connectionCapacity = 8;
     o.eventCapacity = 8;
     o.bufferCapacity = buffers;
-    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
-    return match (give made) {
-        case Ok(value: context): c[1];
-        case Err(error: e): -1;
-    };
+    return drawnFor(options: o);
 }
 
 // The options declare 1,024 buffers by default, one for each of the default node rows; a capacity below one is

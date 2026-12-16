@@ -222,7 +222,7 @@ change that makes the render do more work fails until it is written down.
 - **Peers:** the Rust compiler's performance suite holds instructions as its primary measure for the same reason, and
   `iai-callgrind` gives Rust benchmarks the same count in CI. Chromium and Firefox hold times only on dedicated quiet
   machines, with a statistical test over many runs.
-- **When:** after AUD-43 and AUD-44, so the first record is the faster render's.
+- **When:** after AUD-44, the walks over the held already built (decision 99), so the first record is the faster render's.
 - **Done:** the loop's render count recorded, held on CI's Linux job, and a mutation that adds work to each quantum
   failing it.
 

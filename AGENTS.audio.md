@@ -43,7 +43,7 @@ This repository's documents, each to one purpose:
   reasoning;
 - [SPEC.md](SPEC.md) is what is built.
 
-**Now: the loop's costs, AUD-43 and AUD-44, then AUD-45** (ROADMAP.md § NOW). The move to kyoten's pin, 0.9.1165, waits
+**Now: the loop's costs, AUD-44, then AUD-45** (ROADMAP.md § NOW), AUD-43 shipped on 2026-12-16. The move to kyoten's pin, 0.9.1165, waits
 for kama's fix of KAMA_GAPS.md KAUD-22, as the owner chose on 2026-12-16, its KR-531 port made (`7550801`).
 
 **AUD-29, a sample-exact loop, the first slice, shipped on 2026-12-15,** built test-first, depth-first, on the web and
@@ -1260,6 +1260,19 @@ natively. What it built is SPEC.md; how, session by session, follows.
          1.961 to 1.433 on wasm and 5.121 to 4.212 at `-Oz`. The two gates ran green, 2,575 and 2,583 lines `ok`,
          but for the first's records and, once, the triple case's "only 1 takes were made" on the wasm release leg
          while 22 mutation builds ran beside it: run three times alone on that build, it passed each time.
+       - **AUD-43's second part, what each declared row costs, and the row retired:** SPEC.md's table under
+         `audio::OfflineAudioContext`, each row's bytes natively and on wasm32 and its share at the defaults. The node
+         rows are 65.5 % of the context, their sample blocks alone 43.5 %; the events 12.2 %; the buffers 8.2 %; the
+         backlog 6.8 %; the connections 5.4 %; the ring 1.7 %; and 4,940 bytes besides (4,256 on wasm32). The sum is the
+         loop's memory record to the byte. Measured first by a probe in the worktree, then held by five `capacities`
+         cases: a command, a connection, a suspend, a channel, and the defaults adding up to their rows and the rest.
+         Green on their first run, they were proved by 17 mutations, all caught. Four were caught by the new cases
+         alone, among them the snapshot or the source states drawn a slot more. A cross term, the way back growing
+         with the nodes times the buffers, which no one-row-more case can see, was caught by the defaults'. The node
+         row's, the event's and the buffer's cases now measure through the same helper, `drawnFor(options:)`.
+         FEATURES' capacities row quotes the 65.5 % in place of decision 99's estimate of 83 %, which was what
+         shrinking the node slots alone saved. 522 cases natively in debug and 502 on wasm, none failed.
+       - **Next:** AUD-44, the offline output written a block at a time (claimed first), then AUD-45.
        - **The empty `kama.lock` at the package's root,** dated 2026-12-15 and untracked, is not this session's, and is
          left as found.
 

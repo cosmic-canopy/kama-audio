@@ -11,7 +11,7 @@
 //   begun (decision 42), so the program side's count is the audio side's once an update has rendered, and never below
 //   it; a freed node's events come back.
 
-import { Tally, named, countedIn, gainIn, flushSends, expectSent, expectNothingSent, lateIn, constantIn, takes, refuses, rendered,
+import { Tally, named, drawnFor, gainIn, flushSends, expectSent, expectNothingSent, lateIn, constantIn, takes, refuses, rendered,
          holds, audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer,
          audio::RenderRequest, audio::RenderStatus, audio::GainNode, audio::ConstantSourceNode, audio::AudioParam,
          audio::AudioDestinationNode };
@@ -558,21 +558,13 @@ fn string sendsItsFrame() {
 
 // The bytes a context of `events` events and `nodes` node rows draws, or -1 when it was refused.
 unsafe fn int64 bytesOf(isize events, isize nodes) {
-    InlineArray<int64>#(4) cells = [0; (4)];
-    cells[3] = -1;
-    UnsafePtr<int64> c = addr(of: cells[0]);
     OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 128, sampleRate: 48000);
-    o.memory = countedIn(cells: c);
     o.nodeCapacity = nodes;
     o.ringCapacity = 8;
     o.backlogCapacity = 8;
     o.connectionCapacity = 8;
     o.eventCapacity = events;
-    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
-    return match (give made) {
-        case Ok(value: context): c[1];
-        case Err(error: e): -1;
-    };
+    return drawnFor(options: o);
 }
 
 // What the parameters cost, for a program's budget (decision 40): an event takes 72 bytes, a point of 24 on each side

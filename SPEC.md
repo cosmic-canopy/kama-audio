@@ -370,6 +370,34 @@ it. Its members:
   holds the state and its own parts, shared by the context and its `RenderRequest`. So a real-time context's state
   draws no output it would never write. The state's go back with its last hold, the context's or a node's, and the
   render's with the context's and the request's, but the output's, which an `AudioBuffer` may still hold.
+- **What each declared row costs** (AUD-43; decisions 6 and 99). Every part is sized from the capacities a context
+  declares, so each row costs the same bytes at any capacity, and a program sizes its context by them. Against the
+  defaults, in stereo, the render's output apart (its `length` × `numberOfChannels` × 4 bytes):
+
+  | Capacity | Default | A row | wasm32 | At the default | wasm32 | Share |
+  |---|---:|---:|---:|---:|---:|---:|
+  | `nodeCapacity` | 1,024 | 1,541 | 1,513 | 1,577,984 | 1,549,312 | 65.5 % |
+  | `eventCapacity` | 4,096 | 72 | 72 | 294,912 | 294,912 | 12.2 % |
+  | `bufferCapacity` | 1,024 | 192 | 168 | 196,608 | 172,032 | 8.2 % |
+  | `backlogCapacity` | 4,096 | 40 | 40 | 163,840 | 163,840 | 6.8 % |
+  | `connectionCapacity` | 4,096 | 32 | 32 | 131,072 | 131,072 | 5.4 % |
+  | `ringCapacity` | 1,024 | 40 | 40 | 40,960 | 40,960 | 1.7 % |
+  | `suspendCapacity` | 64 | 8 | 8 | 512 | 512 | 0.02 % |
+  | the rest | | | | 4,940 | 4,256 | 0.2 % |
+  | **the context** | | | | **2,410,828** | **2,356,896** | |
+
+  - **A node row** is its slot in every part sized for the nodes (§ Parameters, Tested): its blocks, a quantum of
+    float32s for each channel a node carries, 1,024 of its bytes in stereo and 43.5 % of the context, then its
+    parameters, the way back's two reports, its snapshot's three copies and its place in the held list.
+  - **`channelCapacity`** sizes the blocks: each channel more takes 512 bytes in every node slot, the destination's
+    among them, so 524,800 at the defaults. It is the one capacity whose cost grows with another's.
+  - **A command,** in the ring or the backlog, is 40 bytes: its widest kinds, a buffer's install, a source's cue and
+    its loop, carry 32, and its tag is padded to 8. **A connection** is its edge on each side, the node it reaches and
+    the next connection out of the same node, 16 each. **An event** is a point on each side and its values on the
+    audio side (§ Parameters, Tested), and **a buffer** its places on each side (§ `audio::AudioBufferSourceNode`).
+    **A suspend** is its frame.
+  - **The rest** is the destination's slot in each part sized for it, and the parts' and the state's own fields.
+  - The context column is the loop's memory record (`examples/loop/cost.json`), to the byte.
 - **What a make answers instead** (`audio::AudioError`), with nothing left allocated:
   - `NotSupported` for an option outside Web Audio's ranges, as Web Audio's `NotSupportedError`: 1 to 32 channels, a
     length of at least one frame, a sample rate from 3,000 to 768,000 Hz, NaN and infinity among those outside it
@@ -415,7 +443,8 @@ it. Its members:
 - **The last drop marks the row,** and releases come out in the order the last drops were made. The row stays held
   until the program side reads the audio side's report that the node is freed, so a context whose rows are all held
   refuses a make even after a drop.
-- **Tested** (the `nodes` cases, 11 of them, each seen red against a stub or a mutation first):
+- **Tested** (the `nodes` cases, 16 of them, the first 11 each seen red against a stub or a mutation first, and the last
+  5, green on their first run, proved by mutation, § Proved by mutation):
   - a context takes its eleven parts from the program's memory once, and making a node takes nothing; its state
     outlives the context's handle while a node holds it, and everything goes back at the last drop;
   - it answers the channels, length and sample rate it was made with;
@@ -427,6 +456,12 @@ it. Its members:
   - releases in the order of the last drops;
   - a full table refuses a make, before and after a drop, and changes nothing;
   - a thousand copies and their drops balance;
+  - what each declared row costs, read as the bytes one more row draws over a context of 4 of each: a command 40 in
+    the ring and 40 in the backlog, a connection 32, a suspend 8, and a channel more 512 in every node slot, at 4
+    nodes and at 5; and a context drawing each row's cost times its capacity and 5,452 bytes besides at 128 frames
+    of one channel, 4,768 on wasm32, so the defaults draw 2,411,340 bytes, 2,357,408 on wasm32, and no two capacities
+    grow it at once but the channels with the nodes (the node row's and the event's cost are the `param` case's, and
+    the buffer's the `buffer-source` case's);
   - and the memory's two cases above.
 
 ## The commands
@@ -2236,7 +2271,7 @@ front of it, the converter when the rates differ, and the snapshot the program r
   the slot comes back at the next generation (decision 34). A parameter's `value()` is the row's when the row holds
   that node, and the snapshot's quantum is at or after the node's last `setValue`; otherwise what `setValue` set, so a
   row naming another node, not yet made or freed, reads as none.
-- **What it costs:** 16 bytes a row, three copies, so 48 bytes a node row (§ Parameters' bytes), 48 KiB at the default
+- **What it costs:** 16 bytes a row, three copies, so 48 bytes a node row (§ Parameters, Tested), 48 KiB at the default
   1,024 rows. Staging walks the nodes held since AUD-43, so its time follows the graph, not the rows declared: with the
   automation's walk beside it, it was 31 % of the loop's render at the default 1,024 rows holding 2 nodes (decision 99),
   and the render fell a quarter without it (`examples/loop/cost.json`, 2026-12-16). Staging every row cost about 2 µs a
@@ -3993,3 +4028,21 @@ in debug in a worktree, the file restored byte for byte after each):
   so both stores were taken out (the make's clearing of the generations is caught, by a crash); and the snapshot's and
   the far side's guard letting the destination through, which the triple buffer refuses at its row past the rows and
   `rowAt` answers as none.
+
+### What each declared row costs (AUD-43, 2026-12-16)
+
+The five `capacities` cases that hold § `audio::OfflineAudioContext`'s table, green on their first run, as they measure
+what was built. **17 mutations, 17 caught, one by a hang** (`.scratch/aud43/mutate2.py`, the native tests built in
+debug in a worktree, the file restored byte for byte after each):
+- **a row's own part drawn twice over:** the ring, the backlog, the program side's connections and the suspends, each
+  by its row's case and the defaults';
+- **a row wider:** an edge a field wider, and the list heads drawn for the connections too, by the connection's case
+  and the defaults' alone;
+- **a part drawn one more:** the audio side's connections, the suspends, the program side's timelines, the snapshot
+  and the source states, each by the rest held exactly, the last two by it alone; the ring, by a hang in the commands'
+  cases before it;
+- **the channels:** the blocks a channel wider, twice as wide a channel and a slot more, each by the channel's case or
+  the node row's and the rest;
+- **two capacities at once:** the way back growing with the nodes times the buffers, which no case of one row more
+  can see at 4 of each, by the defaults drawing 16,646,400 bytes more than their rows and the rest;
+- **the output a frame longer,** by the rest and 83 other cases.

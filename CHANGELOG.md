@@ -11,6 +11,9 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   side's post walked. A freed slot's snapshot row is no longer rewritten each quantum: it keeps its last node's id,
   which no node has again, and reads as none. A node row costs 8 bytes more, 1,541 in stereo (1,513 on wasm32), and a
   buffer's place 192 (168), for that list (2026-12-16).
+- What each row a context declares costs, against the defaults: SPEC.md's table under `audio::OfflineAudioContext`, each
+  row's bytes on a 64-bit target and on wasm32 and its share of the context at the defaults, the node rows 65.5 % of
+  it, and the tests hold each row and the sum (AUD-43, 2026-12-16).
 - **Breaking:** `GainNode.gain()`, `ConstantSourceNode.offset()`, `AudioBufferSourceNode.playbackRate()` and `detune()`
   are no longer `const fn`. Each hands back an `AudioParam` whose calls change the context, and since kama 0.9.1156
   (KR-531) a `const fn` hands back nothing writable, so a `const` node no longer reaches its parameters. Built on kama

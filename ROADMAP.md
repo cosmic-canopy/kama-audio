@@ -28,7 +28,7 @@ second slice, in two parts, the sounds an fps needs first (decision 62), which k
 
 | id | item | why |
 |---|---|---|
-| AUD-30 | **A game's sounds**: the upper tier's sounds, variations, voices, stealing, buses, sends and ducking; emitters and a listener with panning and HRTF; Vorbis and Opus; the voices' resampling; a streamed bed; the reverbs. In two parts, an fps's sounds first (decision 62) | [detail](ROADMAP_DETAIL.md#sfx) |
+| AUD-30 | *Claimed: the Mac, 2026-12-16, its first part* **A game's sounds**: the upper tier's sounds, variations, voices, stealing, buses, sends and ducking; emitters and a listener with panning and HRTF; Vorbis and Opus; the voices' resampling; a streamed bed; the reverbs. In two parts, an fps's sounds first (decision 62) | [detail](ROADMAP_DETAIL.md#sfx) |
 
 ## NEXT: a slice per example
 

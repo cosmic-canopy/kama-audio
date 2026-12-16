@@ -79,7 +79,9 @@ jobs:
       # so emsdk's and node's own setup steps reach it. perl is msys2's, named: the gate's perl forks, sets a process
       # group and edits files by msys2's paths, which a Windows perl next on the inherited PATH cannot ("The setpgrp
       # function is unimplemented"). msys2's git brought it until git 2.56.1-2 (2026-12-16) moved it to git-perl, and
-      # the gate's step refuses any other perl before it starts.
+      # the gate's step refuses a perl that cannot set a process group or see msys2's paths before it starts. It asks
+      # what it needs, not a name: msys2 builds its perl as Cygwin's, so its $^O is "cygwin", and a Windows perl's
+      # "MSWin32".
       - uses: msys2/setup-msys2@v2
         if: runner.os == 'Windows'
         with:
@@ -186,8 +188,8 @@ jobs:
           for t in emcc node; do
             command -v "$t" >/dev/null || { echo "::error title=gate (${{ matrix.name }})::no $t on PATH, so the wasm legs would be skipped"; exit 1; }
           done
-          if [ "$RUNNER_OS" = Windows ] && [ "$(perl -e 'print $^O')" != msys ]; then
-            echo "::error title=gate (${{ matrix.name }})::perl is $(command -v perl), not msys2's, which the gate's forks, process groups and paths need"; exit 1
+          if [ "$RUNNER_OS" = Windows ] && ! perl -e 'setpgrp(0, 0); exit(-d "/usr/bin" ? 0 : 1)' 2>/dev/null; then
+            echo "::error title=gate (${{ matrix.name }})::perl is $(command -v perl) ($(perl -e 'print $^O' 2>&1)), which cannot set a process group or see msys2's paths, as the gate's perl needs"; exit 1
           fi
           tools/test.sh 2>&1 | tee ../gate.log | awk -v title="gate (${{ matrix.name }})" -f .github/annotate.awk
 

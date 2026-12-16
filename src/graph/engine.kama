@@ -43,9 +43,10 @@
 //   first channels, the rest silence. A silent node writes nothing and adds nothing, as Chromium's silent flag.
 // - **A source keeps its start's and its stop's frames** (decision 32), and renders from the one up to the other, inside
 //   a quantum or at its edge; a later stop replaces an earlier one. A start or a stop already past when it lands takes
-//   effect at the quantum it lands in, counted late. In the quantum that renders up to its stop, a source ends: it
-//   reports `Event::Ended` on the way back, Web Audio's `ended`, and, released, it can no longer sound, so the walk is
-//   due.
+//   effect at the quantum it lands in, counted late, but a start at frame 0, which only a time of 0 makes, Web Audio's
+//   "now", is a call with no time of its own and never late. In the quantum that renders up to its stop, a source
+//   ends: it reports `Event::Ended` on the way back, Web Audio's `ended`, and, released, it can no longer sound, so the
+//   walk is due.
 // - **A node's parameters are computed at every frame** (decisions 32 and 40 to 42, `automation.kama`): a gain
 //   multiplies its input by its gain's value at each frame, and a constant's output is its offset's value. A parameter's
 //   command adds to or cuts its timeline in the quantum it lands in, its frame as the call sent it, so a command landing
@@ -1052,7 +1053,8 @@ type resource Engine {
                             EngineNode now = n;
                             if (f < this.clock) {
                                 now.start = this.clock;
-                                this.lateCount = this.lateCount + 1;
+                                // A start at 0 is Web Audio's "now", a call with no time of its own: never late.
+                                if (f > 0) { this.lateCount = this.lateCount + 1; }
                             } else {
                                 now.start = f;
                                 // A buffer source keeps its start's fraction for its first frame; a late start has none.

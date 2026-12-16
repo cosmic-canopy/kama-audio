@@ -1005,7 +1005,10 @@ Audio's `AudioDestinationNode`, its `destination` attribute, and its rendering a
 - **`start(when:)` is Web Audio's `start(when)`:** seconds on the context's clock, made a frame once by decision 3's rule
   (`frameAt`) and sent in a `Start` command (decision 32), and the source keeps it: its output begins at that frame,
   inside a quantum or at its edge, and a time between two frames' times lands on the later. A start already past when
-  its command lands begins at once, at the quantum it lands in, and the audio side counts it late (decision 32).
+  its command lands begins at once, at the quantum it lands in, and the audio side counts it late (decision 32). A
+  start at 0 is Web Audio's "now", a call with no time of its own (decision 32): it begins at the quantum it lands in
+  too, and is never counted late. Only a time of 0 makes frame 0, the least time past it landing on frame 1, so the
+  audio side reads "now" from the frame; it is what the upper tier's plays send.
 - **Its refusals, in Web Audio's order, change nothing:** a second start is `InvalidState`; a time negative, NaN,
   infinite or past 2^51 frames is the new `AudioError::Range`, Web Audio's `RangeError`; a full backlog is
   `TooManyCommands`. The program side keeps whether a row's source has started, a byte a row, cleared when the row is
@@ -1022,8 +1025,9 @@ Audio's `AudioDestinationNode`, its `destination` attribute, and its rendering a
   the walk is due and frees it. Released before its start, it is freed.
 - **The way back holds two reports a row,** twice `nodeCapacity` (and one a buffer, § Parameters): a node reports its end at most once and its freeing at
   most once before the program reads them, and an update may render many quanta before it does.
-- **Tested** (`tests/src/constant_tests.kama`, the `constant` cases, 13 of them, each seen red against a stub first,
-  or, for the last three, against the mutations they were written for):
+- **Tested** (`tests/src/constant_tests.kama`, the `constant` cases, 14 of them, each seen red against a stub first,
+  or, for the last three, against the mutations they were written for, and the start at 0 against the rule before it,
+  which counted it late):
   - the offset is 1 by default;
   - a started constant renders its offset into the destination through every quantum and the last partial one;
   - inputs sum, at the destination and at a gain that passes them (0.25 + 0.5 + 2 + 4);
@@ -1034,6 +1038,8 @@ Audio's `AudioDestinationNode`, its `destination` attribute, and its rendering a
   - start's refusals change nothing: a full backlog is `TooManyCommands` and the source is not started; −1 s, NaN and
     infinity are `Range`; a second start, also at −1 s, is `InvalidState`, and the first still plays;
   - a start already past begins at the quantum it lands in, counted late, and one ahead begins at its frame;
+  - a start at 0 landing after the first quantum begins at the quantum it lands in, beside a start at frame 1 landing
+    with it, and only frame 1's is counted late;
   - a released constant that started is kept and sounds on; one never started is freed;
   - a source has no input: a constant answers 0 inputs and 1 output, a gain and the destination 1 and 1, and a
     connect to a constant, from a gain or the destination, is `IndexSize` and sends nothing, another context's node
@@ -1333,8 +1339,9 @@ Web Audio's § AudioBufferSourceNode).
   buffer's last frame not looping, the line through its last two (Chromium's, WebKit's and web-audio-api-rs's). A start
   between frames keeps its fraction (disagreement 1): the program side sends how far the start's frame is after its
   time, 0 for a time made from a frame, and the playhead moves by it times the step on the first frame, as Chromium and
-  WebKit advance the read index; a late start has none. An offset or a loop point between frames is kept, where
-  Chromium rounds the offset to a frame at a rate of 1. The same bits on every leg under `reproducible-float`.
+  WebKit advance the read index; a late start has none, nor a start at 0, "now", which is never counted late. An offset
+  or a loop point between frames is kept, where Chromium rounds the offset to a frame at a rate of 1. The same bits on
+  every leg under `reproducible-float`.
 - **`loop`, `loopStart` and `loopEnd` are Web Audio's attributes,** in seconds: `loop()`, `loopStart()` and
   `loopEnd()`, the options' at the make, then each setter's, `setLoop(loop:)`, `setLoopStart(loopStart:)` and
   `setLoopEnd(loopEnd:)`, kept by the row so every copy of the node sees them. A loop point not finite is `Range`, at a
@@ -4399,3 +4406,11 @@ byte after each mutation):
   computes each frame's pan from the same values; the silent guard around the render, whose silent output is never
   read; a source at the listener's own early return, as a zero vector stays zero; the front and back flip's other
   side and the 270 split, which the fold makes the same.
+
+### A start at 0, now (AUD-30's first part, 2026-12-16)
+
+Its case was seen red against the rule before it, which counted a start at 0 late; the two cases whose constant starts
+at 0 after the first quantum, `param-automation`'s late event and its late curve, now count their parameter's command
+alone, each count exact. **Three mutations of the audio side's condition, all caught:** every late start counted, by
+the new case and those two; a start at frame 1 taken for "now", by the new case, whose second start is at frame 1 for
+it; and no late start counted, by the new case and the late start's.

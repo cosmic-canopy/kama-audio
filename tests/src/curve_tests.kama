@@ -936,8 +936,9 @@ unsafe fn string landsLate(ref OfflineAudioContext context, ref AudioParam p, Un
     context.update();
     context.update();
     int64 late = lateIn(context: context);
-    // The start of the constant is late too, its end and the curve: the end's frame, 512, is not past.
-    if (why.isEmpty() && late != 2) { why = "${late} commands were late where the constant's start and the curve were due"; }
+    // The curve is late, and its end is not: the end's frame, 512, is not past. The constant's start, at 0, lands after
+    // its frame too, but a start at 0 is now and never late.
+    if (why.isEmpty() && late != 1) { why = "${late} commands were late where the curve's 1 was due"; }
     float32 now = p.value();
     if (why.isEmpty() && now != 0.5) { why = "value() was ${now} in the quantum at 256, where 0.5 was due"; }
     // A second, of a frame, waits behind a set: it lands past its end.

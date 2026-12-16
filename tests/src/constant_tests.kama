@@ -357,6 +357,46 @@ unsafe fn string lateStart() {
     return holds(b: b, channel: 0, from: 600, to: 640, want: 3);
 }
 
+// A start at 0, Web Audio's "now", is a call with no time of its own (decision 32): it begins at the quantum it lands
+// in, as a start already past does, and is never counted late. Only a time of 0 is "now": any other a frame or more
+// on (decision 3's rule puts the least time past 0 on frame 1).
+unsafe fn string startNow() {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 640, sampleRate: 48000);
+    o.framesPerUpdate = 256;
+    o.nodeCapacity = 4;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return "the context was refused"; } };
+    Optional<ConstantSourceNode> r1 = constantIn(context: context, offset: 1);
+    ConstantSourceNode c1 = match (give r1) { case Some(value: n): give n; case None: { return "the first constant was refused"; } };
+    Optional<ConstantSourceNode> r2 = constantIn(context: context, offset: 2);
+    ConstantSourceNode c2 = match (give r2) { case Some(value: n): give n; case None: { return "the second constant was refused"; } };
+    AudioDestinationNode d = context.destination();
+    string why = takes(r: c1.connect(destination: d), what: "1's connect");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: c2.connect(destination: d), what: "2's connect");
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the start was refused"; } };
+    context.update();
+    why = takes(r: c1.start(when: 0), what: "1's start at 0, now");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: c2.start(when: 1.0 / 48000.0), what: "2's start at frame 1, already rendered");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    context.update();
+    int64 late = lateIn(context: context);
+    if (late != 1) { return "the audio side counted ${late} late starts where 1 was due, the start at frame 1's"; }
+    RenderStatus s = r.poll();
+    AudioBuffer b = match (give s) {
+        case Ready(buffer: x): give x;
+        case Pending(framesRendered: n): { return "the render was pending at ${n}"; }
+        case Suspended(framesRendered: n): { return "the render was suspended at ${n}"; }
+    };
+    why = holds(b: b, channel: 0, from: 0, to: 256, want: 0);
+    if (!why.isEmpty()) { return "before the starts landed: ${why}"; }
+    return holds(b: b, channel: 0, from: 256, to: 640, want: 3);
+}
+
 // A started constant can sound: released, it is kept and goes on sounding into the destination. One never started is
 // freed.
 unsafe fn string startedKept() {
@@ -520,6 +560,8 @@ unsafe fn void constantTests(ref Tally t) {
     t.verdict(name: "constant-source: start's refusals change nothing: InvalidState first, then Range, then TooManyCommands",
               why: startRefusals());
     t.verdict(name: "constant-source: a start already past begins at once, counted late", why: lateStart());
+    t.verdict(name: "constant-source: a start at 0, now, begins at the quantum it lands in, never counted late",
+              why: startNow());
     t.verdict(name: "node-lifetime: a released constant that started is kept and sounds; one never started is freed",
               why: startedKept());
     t.verdict(name: "constant-source: a source has no input, so a connect to it is IndexSize; another context's is InvalidAccess first",

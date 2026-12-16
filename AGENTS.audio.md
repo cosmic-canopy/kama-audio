@@ -46,17 +46,17 @@ This repository's documents, each to one purpose:
 
 **Now: AUD-30's first part, the sounds an fps needs** (ROADMAP.md § NOW; decision 62): sounds and their variations,
 voices with limits and stealing, priority, buses, and an emitter and a listener with equal-power panning and distance
-attenuation, which kyoten's audio module binds. Its questions were answered and it was laid out on 2026-12-16
-(decisions 103 and 104; ROADMAP_DETAIL.md § AUD-30): a `Mixer` owns its context and runs it in one `update()`; a voice
-is a value id safe when stale, an emitter, a bus and a sound counted resources; a limit steals the lowest priority then
-the quietest, a context holds 64 voices, a voice cut short fades over 10 ms, a sound never plays the same variation
-twice running, and levels are linear gains; a node's parameters past two come from a declared pool (decision 105), and
-its attributes are parameters from that pool, set at once and never automated (decision 106). Its build is under way,
+attenuation, which kyoten's audio module binds. Its questions were answered and it was laid out on 2026-12-16 (decisions
+103 and 104; ROADMAP_DETAIL.md § AUD-30): a `Mixer` owns its context and runs it in one `update()`; a voice is a value
+id safe when stale, an emitter, a bus and a sound counted resources; a limit steals the lowest priority then the
+quietest, a context holds 64 voices, a voice cut short fades over 10 ms, a sound never plays the same variation twice
+running, and levels are linear gains; a node's parameters past two come from a declared pool (decision 105), and its
+attributes are parameters from that pool, set at once and never automated (decision 106). Its build is under way,
 test-first: the pool, the lower tier's `PannerNode`, its parameters and attributes, `AudioListener`, and the panner's
 render, `"equalpower"` and the three distance models, were built on 2026-12-16 (SPEC.md § Space: the panner and the
-listener); a start at 0 never late is next, then `audio::sound`. AUD-43 to AUD-45 shipped on 2026-12-16. The move
-to kyoten's pin, 0.9.1165, waits for kama's fix of KAMA_GAPS.md KAUD-22, as the owner chose on 2026-12-16, its KR-531
-port made (`7550801`).
+listener), and a start at 0, Web Audio's "now", never counted late; `audio::sound` is next. AUD-43 to AUD-45 shipped on
+2026-12-16. The move to kyoten's pin, 0.9.1165, waits for kama's fix of KAMA_GAPS.md KAUD-22, as the owner chose on
+2026-12-16, its KR-531 port made (`7550801`).
 
 **AUD-29, a sample-exact loop, the first slice, shipped on 2026-12-15,** built test-first, depth-first, on the web and
 natively. What it built is SPEC.md; how, session by session, follows.
@@ -1397,8 +1397,16 @@ natively. What it built is SPEC.md; how, session by session, follows.
          so a Windows perl on the inherited PATH ran the gate's. msys2's perl is installed by name (`66dc2b1`), and the
          gate's step refuses a perl that cannot set a process group or see msys2's paths (`217f336`), after a first
          guard that matched `$^O` to "msys" refused msys2's own, which is built as Cygwin's.
-       - **Next:** CI on commit B (Linux's count again, the render's state read in `mixInto`); then a start at 0 never
-         late; then `audio::sound`; then `examples/sfx`'s first form.
+       - **A start at 0, "now", never counted late** (SPEC.md § `audio::ConstantSourceNode`), the lower tier's last
+         piece for the first part: decision 32's call with no time of its own, which the upper tier's plays send. Only
+         a time of 0 makes frame 0, so the audio side reads "now" from the frame. Red first, a start at 0 and one at
+         frame 1 landing in the same late quantum, both counted; two cases whose constant starts at 0 after the first
+         quantum now count their parameter's late command alone. Three mutations, all caught. Web Audio's `stop(0)`
+         is "now" too, and is asked when `audio::sound`'s stop sends one. The comparison is 7 B of raw wasm on every
+         route and shifts every byte after it, so after brotli the loop's web code moved from 86 B less to 130 B more
+         by route; re-recorded with that reason, the budgets 138.8 KB and WAV's 1.5 KB.
+       - **Next:** CI on `3c61ccd` (Linux's count again, the clamped-max read in `mixInto`); then `audio::sound`; then
+         `examples/sfx`'s first form.
        - **The empty `kama.lock` at the package's root,** dated 2026-12-15 and untracked, is not this session's, and is
          left as found.
 

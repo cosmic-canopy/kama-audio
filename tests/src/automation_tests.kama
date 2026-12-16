@@ -607,7 +607,8 @@ unsafe fn string holdsAt() {
 }
 
 // An event whose command lands after its frame keeps it, counted late: with a ring of one, a set at frame 64 lands in
-// the quantum at frame 384, and holds from there, as it would have; the start before it lands late too.
+// the quantum at frame 384, and holds from there, as it would have. The start before it, at 0, lands after its frame
+// too, at 256, but a start at 0 is now and never late.
 unsafe fn string lateEvents() {
     Optional<OfflineAudioContext> got = contextWith(length: 512, perUpdate: 128, events: 16, ring: 1, backlog: 32);
     OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
@@ -626,11 +627,11 @@ unsafe fn string lateEvents() {
     if (p != 1 || a != 0) { return "with the set still waiting, the sides counted ${p} and ${a} events where 1 and 0 were due"; }
     context.update();
     int64 late = lateIn(context: context);
-    if (late != 2) { return "the audio side counted ${late} late commands where the start's and the set's 2 were due"; }
+    if (late != 1) { return "the audio side counted ${late} late commands where the set's 1 was due"; }
     Optional<AudioBuffer> rb = finished(request: r);
     AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
     why = holds(b: b, channel: 0, from: 0, to: 256, want: 0);
-    if (!why.isEmpty()) { return "before the late start: ${why}"; }
+    if (!why.isEmpty()) { return "before the start landed: ${why}"; }
     why = holds(b: b, channel: 0, from: 256, to: 384, want: 1);
     if (!why.isEmpty()) { return "before the late set: ${why}"; }
     return holds(b: b, channel: 0, from: 384, to: 512, want: 2);

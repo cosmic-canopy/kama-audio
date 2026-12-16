@@ -27,7 +27,7 @@ profile found (decision 99), then its render's work held as a record.
 
 | id | item | why |
 |---|---|---|
-| AUD-43 | **A quantum walks only the nodes held**: the snapshot staged and automation settled over the nodes a context holds, not every declared slot, so a render costs what its graph does; and what each declared row costs measured against the defaults (the loop: 31 % of its render, its tables 83 % of its context's memory) | [decision 99](AGENTS.audio.md#decided) |
+| AUD-43 | *Claimed: the Mac, 2026-12-16* **A quantum walks only the nodes held**: the snapshot staged and automation settled over the nodes a context holds, not every declared slot, so a render costs what its graph does; and what each declared row costs measured against the defaults (the loop: 31 % of its render, its tables 83 % of its context's memory) | [decision 99](AGENTS.audio.md#decided) |
 | AUD-44 | **The offline render's output written a block at a time**: each quantum's destination block copied into the render's buffer a channel at once, not a sample at a time through two checked calls (the loop: 28 % of its offline render) | [decision 99](AGENTS.audio.md#decided) |
 | AUD-45 | **The render's CPU work held as a record**: the loop's offline render counted in instructions executed, which no load moves, and held as its size and memory are, a rise failing until written down; on CI's Linux job under Valgrind's cachegrind, after AUD-43 and AUD-44 so it starts from their numbers | [detail](ROADMAP_DETAIL.md#instructions) |
 

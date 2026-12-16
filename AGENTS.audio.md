@@ -44,7 +44,7 @@ This repository's documents, each to one purpose:
 - [SPEC.md](SPEC.md) is what is built.
 
 **Now: the loop's costs, AUD-43 and AUD-44, then AUD-45** (ROADMAP.md § NOW). The move to kyoten's pin, 0.9.1165, waits
-on KAMA_GAPS.md KAUD-22, its KR-531 port made (`7550801`).
+for kama's fix of KAMA_GAPS.md KAUD-22, as the owner chose on 2026-12-16, its KR-531 port made (`7550801`).
 
 **AUD-29, a sample-exact loop, the first slice, shipped on 2026-12-15,** built test-first, depth-first, on the web and
 natively. What it built is SPEC.md; how, session by session, follows.
@@ -1234,6 +1234,21 @@ natively. What it built is SPEC.md; how, session by session, follows.
          then each job's `check-runs/<id>/annotations`, which carry the FAIL lines);
        - kyoten records the sibling repositories' commits its gate builds in its `.siblings`
          (`tools/siblings.sh check`); fast-forward each clean checkout to its origin.
+
+       **At the session of 2026-12-16** (the owner, on KAUD-22: "If we are not blocked by not bumping to latest kama we
+       can continue on latest and wait... I know the linux box is working on const and it would be good for it to read
+       KAUD-22 if that relates to that work"):
+       - **KAUD-22: wait for kama's fix, no stopgap.** Nothing that builds the package needs a kama past 0.9.1136 yet,
+         so the package stays there and the two `FixedArray`s of optional buffers keep their elements. CI on `7550801`,
+         which carried the last session's code commits, was green.
+       - **KAUD-22 relates to the Linux box's work:** kama's KR-532, a read-only handle that can be kept, which it
+         claimed on 2026-12-13, beside KR-541, a `const` field write-once where SPEC says deep (filed 2026-12-14). It
+         reproduces on kama's `dev` head, 0.9.1175 (`68915d9e`, built in a scratch clone in 48 s), in eight lines with
+         no type of the program's own: any `FixedArray` of optional handles. `filled(value:)` is refused even from a
+         writable value, while `DynamicArray.addAll` and `Map.get` are judged at their callers, refused there from a
+         `const` place and accepted from a writable one, the shape the fills could take (KAMA_GAPS.md KAUD-22). No
+         way out of a `const` place through std was found. The owner relays it, since this Mac cannot message the
+         Linux box.
 
        **At the second session of 2026-12-14** (the owner: "lets start the next session"):
        - **Step 0:** every repository was clean and even with its origin, and every sibling at kyoten's `.siblings` once

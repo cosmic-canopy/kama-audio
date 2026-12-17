@@ -8,10 +8,15 @@
 // - A play's refusals change nothing: every voice held, `TooManyVoices`; a sound of another mixer, `InvalidAccess`; and a
 //   context with no room for its nodes, connections, commands or buffers answers as the graph does, the voice given back.
 // - The mixer's voice tables are drawn from its memory at its make, sized by `voiceCapacity`.
+// - `stop(voice:)` fades the voice over its sound's fade from the quantum the stop lands in, then stops its source
+//   (decisions 104 and 107), a fade of 0 a cut; the voice is freed at once, its slot serving a new voice while its nodes
+//   play out the fade. A stop on a voice that ended, was stopped, or names none is `VoiceGone`; one refused with no
+//   room for its command changes nothing.
 
-import { Tally, named, countedIn, bufferOf, holds,
+import { Tally, named, countedIn, bufferOf, holds, fades,
          audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer,
-         audio::RenderRequest, audio::RenderStatus, audio::AudioMemory,
+         audio::RenderRequest, audio::RenderStatus, audio::AudioMemory, audio::ConstantSourceNode,
+         audio::ConstantSourceOptions,
          audio::sound::Mixer, audio::sound::MixerOptions, audio::sound::Refusal, audio::sound::Sound,
          audio::sound::SoundOptions, audio::sound::Variation, audio::sound::Voice, std::collections::DynamicArray };
 
@@ -30,6 +35,23 @@ fn Optional<Mixer<OfflineAudioContext>> voicedIn(isize voices, isize sounds, isi
     MixerOptions m = MixerOptions.make();
     m.voiceCapacity = voices;
     m.soundCapacity = sounds;
+    Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> rm = Mixer.make(context: give context, options: m);
+    return match (give rm) { case Ok(value: x): Optional::Some(value: give x); case Err(error: e): Optional::None; };
+}
+
+// A mixer of `voices` voices over an offline context of 64 rows and `length` frames at 48 kHz, 128 an update, holding
+// `backlog` commands waiting; or none.
+fn Optional<Mixer<OfflineAudioContext>> voicedWith(isize voices, isize backlog, int64 length) {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: length, sampleRate: 48000);
+    o.framesPerUpdate = 128;
+    o.nodeCapacity = 64;
+    o.connectionCapacity = 256;
+    o.bufferCapacity = 8;
+    o.backlogCapacity = backlog;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return Optional::None; } };
+    MixerOptions m = MixerOptions.make();
+    m.voiceCapacity = voices;
     Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> rm = Mixer.make(context: give context, options: m);
     return match (give rm) { case Ok(value: x): Optional::Some(value: give x); case Err(error: e): Optional::None; };
 }
@@ -70,6 +92,37 @@ unsafe fn Result<Sound, AudioError> longIn(ref Mixer<OfflineAudioContext> mixer,
     SoundOptions o = SoundOptions.make();
     o.gain = gain;
     return Sound.make(mixer: mixer, variations: list.view(), options: o);
+}
+
+// A sound in `mixer` of one variation, `frames` frames of `value`, at `gain`, fading over `fade` when stopped.
+unsafe fn Result<Sound, AudioError> fadedIn(ref Mixer<OfflineAudioContext> mixer, int64 frames, float32 value, float32 gain,
+                                            float32 fade) {
+    DynamicArray<Variation> list = DynamicArray::<Variation>.empty();
+    Optional<AudioBuffer> b = filledOf(frames: frames, value: value);
+    match (give b) {
+        case Some(value: x): list.add(item: Variation.make(buffer: give x, weight: 1));
+        case None: {}
+    };
+    SoundOptions o = SoundOptions.make();
+    o.gain = gain;
+    o.fade = fade;
+    return Sound.make(mixer: mixer, variations: list.view(), options: o);
+}
+
+// "" when a stop was taken, or what it answered instead.
+fn string stopTaken(Result<Unit, AudioError> r, const ref string what) {
+    return match (r) {
+        case Ok(value: u): "";
+        case Err(error: e): { string n = named(e: e); return "${what} was ${n}"; }
+    };
+}
+
+// "" when a stop was refused with the error named `want`, or why not.
+fn string stopRefused(Result<Unit, AudioError> r, const ref string want, const ref string what) {
+    return match (r) {
+        case Ok(value: u): "${what} was taken where ${want} was due";
+        case Err(error: e): { string n = named(e: e); if (n == want) { return ""; } return "${what} was ${n}, not ${want}"; }
+    };
 }
 
 // A sound in `mixer` of one variation, 64 frames of `value`, at `gain`.
@@ -325,6 +378,140 @@ unsafe fn string voiceMemory() {
     return "";
 }
 
+// A voice of 0.5 at gain 0.5 in a mixer of one voice, stopped once frames 0 to 128 are rendered, its sound fading over
+// `fade`, `frames` frames: it is 0.25 to frame 128, where its stop lands, then fades over those frames through its own
+// gain, its nodes playing out the fade once the voice is freed, then silence. The voice is freed at the stop, so a
+// second stop is VoiceGone and a play takes its slot at once.
+unsafe fn string stopHeard(float32 fade, int64 frames) {
+    Optional<Mixer<OfflineAudioContext>> rm = voicedIn(voices: 1, sounds: 4, nodes: 16, buffers: 8, length: 1024);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    Result<Sound, AudioError> rs = fadedIn(mixer: m, frames: 1024, value: 0.5, gain: 0.5, fade: fade);
+    Sound s = match (give rs) { case Ok(value: x): give x; case Err(error: e): { return "the sound was refused"; } };
+    Result<Sound, AudioError> rq = fadedIn(mixer: m, frames: 1024, value: 0, gain: 1, fade: fade);
+    Sound quiet = match (give rq) { case Ok(value: x): give x; case Err(error: e): { return "the silent sound was refused"; } };
+    Result<Voice, AudioError> played = m.play(sound: s);
+    Voice v = match (played) { case Ok(value: x): x; case Err(error: e): { string n = named(e: e); return "the play was ${n}"; } };
+    m.update();
+    string why = stopTaken(r: m.stop(voice: v), what: "the stop");
+    if (!why.isEmpty()) { return why; }
+    if (m.playing(voice: v)) { return "the voice was still playing after its stop"; }
+    why = stopRefused(r: m.stop(voice: v), want: "VoiceGone", what: "a second stop");
+    if (!why.isEmpty()) { return why; }
+    Result<Voice, AudioError> again = m.play(sound: quiet);
+    Voice next = match (again) {
+        case Ok(value: x): x;
+        case Err(error: e): { string n = named(e: e); return "a play after the stop was ${n}: the stopped voice's slot was not free at once"; }
+    };
+    why = stopRefused(r: m.stop(voice: v), want: "VoiceGone", what: "a stop on the stopped voice, its slot taken again");
+    if (!why.isEmpty()) { return why; }
+    if (!m.playing(voice: next)) { return "a stop on the stopped voice reached the voice that took its slot"; }
+    int64 k = 0;
+    while (k < 7) {
+        m.update();
+        k = k + 1;
+    }
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    AudioBuffer b = match (give ready) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = holds(b: b, channel: 0, from: 0, to: 128, want: 0.25);
+    if (!why.isEmpty()) { return "before the stop landed: ${why}"; }
+    why = fades(b: b, channel: 0, from: 128, count: frames, over: frames, level: 1, scale: 0.25);
+    if (!why.isEmpty()) { return why; }
+    return holds(b: b, channel: 0, from: 128 + frames, to: 1024, want: 0);
+}
+
+// A stop fades the voice over its sound's 10 ms, 480 frames at 48 kHz, from the quantum it lands in.
+unsafe fn string stopsWithFade() { return stopHeard(fade: 0.01, frames: 480); }
+
+// A sound of fade 0 stops at the quantum its stop lands in, a cut.
+unsafe fn string stopOfFadeZero() { return stopHeard(fade: 0, frames: 0); }
+
+// A voice of a long sound in `mixer`, the program's copy of the sound dropped on return, so the voice holds the only one.
+unsafe fn Result<Voice, AudioError> playedAlone(ref Mixer<OfflineAudioContext> mixer) {
+    Result<Sound, AudioError> rs = longIn(mixer: mixer, frames: 4096, value: 0.5, gain: 1);
+    Sound s = match (give rs) { case Ok(value: x): give x; case Err(error: e): { return Result::Err(error: e); } };
+    return mixer.play(sound: s);
+}
+
+// A stop drops the voice's nodes and its copy of the sound at once: in a mixer of one sound, a voice holding the only
+// copy keeps a new sound out, TooManySounds, until its stop, after which a new sound is taken while its fade plays out.
+unsafe fn string stopDropsSound() {
+    Optional<Mixer<OfflineAudioContext>> rm = voicedIn(voices: 1, sounds: 1, nodes: 16, buffers: 8, length: 4096);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    Result<Voice, AudioError> played = playedAlone(mixer: m);
+    Voice v = match (played) { case Ok(value: x): x; case Err(error: e): { string n = named(e: e); return "the play was ${n}"; } };
+    m.update();
+    Result<Sound, AudioError> held = loudIn(mixer: m, value: 0.5, gain: 1);
+    match (give held) {
+        case Ok(value: x): { return "a second sound was taken while the voice held the mixer's one"; }
+        case Err(error: e): {
+            string n = named(e: e);
+            if (n != "TooManySounds") { return "a second sound while the voice held the mixer's one was ${n}, not TooManySounds"; }
+        }
+    };
+    string why = stopTaken(r: m.stop(voice: v), what: "the stop");
+    if (!why.isEmpty()) { return why; }
+    Result<Sound, AudioError> freed = loudIn(mixer: m, value: 0.5, gain: 1);
+    return match (give freed) {
+        case Ok(value: x): "";
+        case Err(error: e): { string n = named(e: e); return "a sound made after the stop was ${n}: the stopped voice still held its copy"; }
+    };
+}
+
+// A stop on Voice.none(), or on a voice freed at its end, is VoiceGone, also once a new voice has taken its slot, which
+// plays on; one with the backlog full is TooManyCommands and changes nothing, the voice playing on until a stop with
+// room, which is taken.
+unsafe fn string voiceStopRefusals() {
+    Optional<Mixer<OfflineAudioContext>> rm = voicedWith(voices: 1, backlog: 32, length: 4096);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    string why = stopRefused(r: m.stop(voice: Voice.none()), want: "VoiceGone", what: "a stop on Voice.none()");
+    if (!why.isEmpty()) { return why; }
+    Result<Sound, AudioError> rs = loudIn(mixer: m, value: 0.5, gain: 1);
+    Sound brief = match (give rs) { case Ok(value: x): give x; case Err(error: e): { return "the brief sound was refused"; } };
+    Result<Voice, AudioError> p1 = m.play(sound: brief);
+    Voice v1 = match (p1) { case Ok(value: x): x; case Err(error: e): { string n = named(e: e); return "the brief play was ${n}"; } };
+    m.update();
+    m.update();
+    if (m.playing(voice: v1)) { return "the brief voice still played after its end"; }
+    why = stopRefused(r: m.stop(voice: v1), want: "VoiceGone", what: "a stop on a voice freed at its end");
+    if (!why.isEmpty()) { return why; }
+    Result<Sound, AudioError> rl = longIn(mixer: m, frames: 4096, value: 0.5, gain: 1);
+    Sound lasting = match (give rl) { case Ok(value: x): give x; case Err(error: e): { return "the long sound was refused"; } };
+    Result<Voice, AudioError> p2 = m.play(sound: lasting);
+    Voice v2 = match (p2) { case Ok(value: x): x; case Err(error: e): { string n = named(e: e); return "the long play was ${n}"; } };
+    why = stopRefused(r: m.stop(voice: v1), want: "VoiceGone", what: "a stop on a voice freed at its end, its slot taken again");
+    if (!why.isEmpty()) { return why; }
+    if (!m.playing(voice: v2)) { return "a stop on a voice freed at its end reached the voice that took its slot"; }
+    DynamicArray<ConstantSourceNode> filler = DynamicArray::<ConstantSourceNode>.empty();
+    bool full = false;
+    isize made = 0;
+    while (!full && made < 64) {
+        Result<ConstantSourceNode, AudioError> mc = ConstantSourceNode.make(context: m.context(), options: ConstantSourceOptions.make());
+        match (give mc) {
+            case Ok(value: c): { filler.add(item: give c); made = made + 1; }
+            case Err(error: e): {
+                string n = named(e: e);
+                if (n != "TooManyCommands") { return "a constant filling the backlog was ${n}"; }
+                full = true;
+            }
+        };
+    }
+    if (!full) { return "64 constants did not fill a backlog of 32"; }
+    why = stopRefused(r: m.stop(voice: v2), want: "TooManyCommands", what: "a stop with the backlog full");
+    if (!why.isEmpty()) { return why; }
+    if (!m.playing(voice: v2)) { return "a refused stop freed the voice"; }
+    m.update();
+    if (!m.playing(voice: v2)) { return "the voice was freed by the update after a refused stop"; }
+    why = stopTaken(r: m.stop(voice: v2), what: "a stop with room");
+    if (!why.isEmpty()) { return why; }
+    return m.playing(voice: v2) ? "the voice still played after a stop with room" : "";
+}
+
 unsafe fn void voiceTests(ref Tally t) {
     t.verdict(name: "voice: a play is heard from frame 0, its variation through its sound's gain, playing until the update after its end",
               why: plays());
@@ -338,4 +525,11 @@ unsafe fn void voiceTests(ref Tally t) {
               why: refusedPlays());
     t.verdict(name: "voice: the mixer's voice tables are drawn from its memory at its make, sized by voiceCapacity",
               why: voiceMemory());
+    t.verdict(name: "voice: a stop fades the voice over its sound's fade from the quantum it lands in, freeing the voice at once while its nodes play out the fade",
+              why: stopsWithFade());
+    t.verdict(name: "voice: a sound of fade 0 stops at the quantum its stop lands in", why: stopOfFadeZero());
+    t.verdict(name: "voice: a stop drops the voice's copy of its sound at once, its place free for a new sound while the fade plays out",
+              why: stopDropsSound());
+    t.verdict(name: "voice: a stop on a voice gone or naming none is VoiceGone, never reaching a voice that took its slot, and one with the backlog full TooManyCommands, changing nothing",
+              why: voiceStopRefusals());
 }

@@ -1490,9 +1490,27 @@ natively. What it built is SPEC.md; how, session by session, follows.
            worker's mark agree only to that rounding and the browser's timer. Run three times alone, it passed each
            time. AUD-46 holds the decision: the bound the cases hold two threads' times to, or one clock for both.
          The loop's times warned at that load and were not re-recorded.
-       - **Next:** step 2c, a stop's fade, whose timing is a question for the owner: commands cross at the next
-         update's flush, so a fade scheduled from `currentTime` in a real-time context lands about a frame late, and a
-         ramp landing late takes effect at once (decision 32), a click.
+       - **Step 2c's timing, brought to the owner,** became decision 3's amendment (6aed790): Web Audio is the lower
+         tier's model, never its limit, and an addition is a detail settled in its row for the owner to object to.
+       - **Step 2c, built** (2026-12-16): decision 107. A source's `stopWithFade(when:, fade:)`, not Web Audio's, ramps
+         its output to 0 from where its command lands and stops it at the ramp's end, the fade's frames in the `Stop`
+         command; `Mixer.stop(voice:)` is it at the sound's fade, freeing the voice, its slot and its copy of the sound
+         at once while the nodes play out the fade; a voice gone or naming none is the new `AudioError::VoiceGone`.
+         A stop at 0 is "now", never counted late. Details settled for the owner to object to:
+         - **a fade landing on one under way takes over** from the level reached, to 0 at its own end, and one landing
+           before an earlier fade has begun replaces it whole: found while sharpening, when a fade called ahead of its
+           time stepped the level back up to 1 until it began;
+         - **a later plain stop replaces a fade's end,** the fade's frames past it silent, and a fade of 0 is a stop;
+         - **`Range` for a fade ending at or past 2^51 frames,** the frames a stop's time is held to.
+         Red first on ten cases, one green on the stub proved by mutation; 48 mutations in four passes, of the 37 that
+         hold the code as it stands 35 caught and 2 shown equivalent, both costs alone. 583 cases natively in debug, none
+         failed. Its cost: a node row 16 B more, 1,573 natively and 1,545 on wasm32, a context at the defaults 16,400 B
+         more (`cost.json` re-recorded); the loop's page web code 139,734 B, 802 more, the fade's walk called once after
+         the source's render rather than in each kind's, which -O3 had inlined twice (`web-size.json` re-recorded); the
+         FEATURES budgets 139.7 KB and 2.49 MB, and a new `planned` row for the fade.
+       - **The audit the owner asked for** after the amendment, of where the lower tier copies Web Audio's limits:
+         its findings are the roadmap's rows from AUD-47 (the next commit).
+       - **Next:** step 3, limits and stealing.
        - **The empty `kama.lock` at the package's root,** dated 2026-12-15 and untracked, is not this session's, and is
          left as found.
 
@@ -5153,6 +5171,45 @@ Those questions stay in kyoten's `audio.md`.
          1,280, 128 panners, as decision 105 had it for their four.
      - **Why:** what a node of one kind needs is paid by that kind alone, and every later kind's attributes fit the same
        pool with no new mechanism.
+107. **Decided on 2026-12-16: a source stops with a fade that starts where its command lands, `stopWithFade(when:,
+     fade:)`, and a voice's stop is it** (AUD-30's first part, step 2c; decisions 3, amended, 32, 33 and 104). Settled
+     here under decision 3's amendment, for the owner to object to.
+     - **The problem.** Decision 104 fades a stopped voice over 10 ms. Web Audio's way, a gain ramped to 0 from
+       `currentTime` and a stop at the ramp's end, does not survive decision 33: calls wait for the next `update()`,
+       and `currentTime` is the playhead the last update read, so the ramp reaches the audio side up to a program's
+       frame and a callback after its time, and decision 32 takes a time already past at once. Measured on a copy of
+       the package at 60 fps, three 256-frame callbacks a frame: a ramp from `currentTime` was due at frame 7,680 over
+       480 and landed at 8,448, the gain stepping from 1 to 0 in one frame, a click; the same from `currentTime` plus
+       1,024 frames faded smoothly, its biggest step 0.002. A margin measured from the playhead's movement would work
+       until a frame stalled past it, and would hear every stop two frames late: a stopgap.
+     - **The peers:** miniaudio's `ma_sound_stop_with_fade_in_pcm_frames` schedules the stop at the engine's current
+       frame plus the fade and the fade before it (`third_party/miniaudio/miniaudio.h`, line 79060), the engine's time
+       the audio thread's, read at the call. FMOD sends its calls through a command buffer (RESEARCH.md § 12), and its
+       Studio API's stop that allows a fade-out starts the fade when its update processes the stop, from its
+       documentation as generally known, not read at source here.
+     - **The rule:**
+       - a source's `stopWithFade(when:, fade:)`, beside Web Audio's `stop(when:)`, ramps its output, every channel,
+         linearly to 0 over `fade` seconds from `when`, frame k of n at level × (n − k) / n worked in float64 and rounded
+         once, then stops it, the `Stop` command carrying the fade's frames so both land in one quantum;
+       - a fade already past when it lands starts at the quantum it lands in, whole, counted late unless at 0, "now";
+         a stop at 0 is "now" too, never counted late, as a start at 0 is since 9588d07;
+       - a fade landing on one under way takes over where it lands, from the level that one has reached, ramping to 0
+         at its own end, so no stop ever steps up, even one called ahead of its time; one landing before an earlier
+         fade has begun replaces it whole, from full level; a later stop replaces a fade's end as it replaces a stop,
+         the fade's frames past it silent; a fade of 0 is a stop; its refusals are a stop's, and `Range` for a fade
+         negative, not finite, past 2^51 frames or ending at or past them;
+       - `Mixer.stop(voice:)` is its source's `stopWithFade(when: 0, fade:)` at its sound's fade. The voice is freed at
+         once, its slot serving a new voice at its next generation, and its nodes, dropped, play out the fade on the
+         audio side, as decision 104 has a stolen voice's do. A voice that ended, was stopped or names none answers
+         the new `AudioError::VoiceGone`, never reaching the voice that took its slot (decision 103).
+     - **Turned down, for a fade called ahead of its time while one is under way:** keeping the earlier fade beside the
+       new one until the new one begins, which costs every node row 24 bytes more, and, where the earlier fade reaches
+       0 first, still silences the sound where the earlier stop would have, which the later stop was to replace.
+     - **Its cost:** a node row's record on the audio side takes three fields, 24 bytes, of which moving its two flags
+       together gave 8 back, so a row is 16 bytes more, 1,573 natively and 1,545 on wasm32, and a context at the
+       defaults 16,400 more.
+     - **Why:** a fade the library starts where it lands is heard whole on every leg however late the program's frame,
+       and it is the one call a voice system needs, the fade and the stop crossing together.
 
 ## Where the truth is
 

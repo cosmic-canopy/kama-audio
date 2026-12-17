@@ -62,6 +62,14 @@ type resource ConstantSourceNode implements AudioNode, Copyable<This>(bare: give
     // and a refusal changes nothing. A later stop replaces an earlier one while the source plays.
     public fn Result<Unit, AudioError> stop(float64 when) { return this.hold.stop(when: when); }
 
+    // Stops the source with a fade, not Web Audio's (decision 107): its output ramps linearly to 0 over `fade` seconds
+    // from `when`, or from the quantum the call lands in when `when` has passed, and it stops at the fade's end. A fade
+    // of 0 is `stop(when:)`. Its refusals are a stop's, and `Range` for a fade negative, not finite or ending past 2^51
+    // frames.
+    public fn Result<Unit, AudioError> stopWithFade(float64 when, float64 fade) {
+        return this.hold.stopWithFade(when: when, fade: fade);
+    }
+
     // Whether the source has ended (Web Audio's `ended` event, polled): its end read on the way back by an `update()`.
     public const fn bool ended() { return this.hold.ended(); }
 

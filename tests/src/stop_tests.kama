@@ -8,12 +8,23 @@
 // - Its end is reported on the way back (decision 9), and `ended()` answers it once read: Web Audio's `ended`, polled.
 // - A released source is kept until it ends, then freed (decision 4). The way back holds a node's end and its freeing,
 //   two reports a row, so neither is lost in an update of many quanta.
+// - A stop at 0 is Web Audio's "now", a call with no time of its own, as a start at 0 is: never counted late.
+// - `stopWithFade(when:, fade:)` is not Web Audio's (decision 107): the source's output, every channel, ramps linearly to
+//   0 over the fade's frames from `when`'s, frame k of n at level × (n − k) / n, and the source stops at the fade's end.
+//   A fade already past when its command lands starts at the quantum it lands in, counted late unless at 0. A fade
+//   landing on one under way takes over where it lands, from the level that one reached, to 0 at its own end; one
+//   landing before an earlier fade has begun replaces it whole. A later stop replaces an earlier one, a fade's end
+//   included, and a fade's frames past a later stop are silence. A fade of 0 is a stop. Its refusals are a stop's, and
+//   `Range` for a fade negative, not finite or ending at or past 2^51 frames. It crosses as its stop's command, carrying
+//   its frames.
 
 import { Tally, named, letGo, audioHeldIn, rowsHeldIn, lateIn, contextOf, constantIn, takes, refuses, rendered, holds,
+         bufferSourceIn, bufferOf, flushSends, expectSent, expectNothingSent,
          audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer,
-         audio::RenderRequest, audio::RenderStatus, audio::ConstantSourceNode, audio::AudioDestinationNode };
+         audio::RenderRequest, audio::RenderStatus, audio::ConstantSourceNode, audio::AudioDestinationNode,
+         audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, std::collections::DynamicArray };
 
-export { stopTests };
+export { stopTests, fades };
 
 // ---- the cases --------------------------------------------------------------------------------------------------------
 
@@ -302,6 +313,501 @@ unsafe fn string endReportedOnce() {
     return rows == 1 ? "" : "${rows} rows were held where the held source's 1 was due, so a report was lost on the way back";
 }
 
+// ---- a stop at 0, and a stop with a fade (decision 107) ---------------------------------------------------------------
+
+// A stop at 0 is "now": called once frames 0 to 256 are rendered, it stops the source at frame 256, where it lands, and
+// is not counted late.
+unsafe fn string stopAtZero() {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 512, sampleRate: 48000);
+    o.framesPerUpdate = 256;
+    o.nodeCapacity = 4;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return "the context was refused"; } };
+    Optional<ConstantSourceNode> r1 = constantIn(context: context, offset: 1);
+    ConstantSourceNode c1 = match (give r1) { case Some(value: n): give n; case None: { return "the constant was refused"; } };
+    AudioDestinationNode d = context.destination();
+    string why = takes(r: c1.connect(destination: d), what: "the connect");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: c1.start(when: 0), what: "the start");
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the start was refused"; } };
+    context.update();
+    why = takes(r: c1.stop(when: 0), what: "a stop at 0");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    int64 late = lateIn(context: context);
+    if (late != 0) { return "the audio side counted ${late} late calls where a stop at 0 is now"; }
+    RenderStatus s = r.poll();
+    AudioBuffer b = match (give s) {
+        case Ready(buffer: x): give x;
+        case Pending(framesRendered: n): { return "the render was pending at ${n}"; }
+        case Suspended(framesRendered: n): { return "the render was suspended at ${n}"; }
+    };
+    why = holds(b: b, channel: 0, from: 0, to: 256, want: 1);
+    if (!why.isEmpty()) { return "before the stop landed: ${why}"; }
+    return holds(b: b, channel: 0, from: 256, to: 512, want: 0);
+}
+
+// "" when `count` frames of `channel` from `from` hold `scale` faded from `level` toward 0 over `over` frames: frame
+// from + k holds scale × the float32 of level × (over − k) / over, worked in float64, as the render makes a fade.
+unsafe fn string fades(ref AudioBuffer b, int32 channel, int64 from, int64 count, int64 over, float64 level, float32 scale) {
+    int64 at = from;
+    int64 end = from + count;
+    while (at < end) {
+        InlineArray<float32>#(256) sink = [7.0; (256)];
+        bool copied = false;
+        borrow sink.viewMut() as v {
+            Result<Unit, AudioError> r = b.copyFromChannel(destination: v, channelNumber: channel, bufferOffset: at);
+            copied = match (r) { case Ok(value: u): true; case Err(error: e): false; };
+        }
+        if (!copied) { return "channel ${channel} refused a copy from frame ${at}"; }
+        int64 n = end - at < 256 ? end - at : 256;
+        isize i = 0;
+        while (cast<int64>(i) < n) {
+            int64 k = at + cast<int64>(i) - from;
+            float32 g = cast<float32>(level * cast<float64>(over - k) / cast<float64>(over));
+            float32 want = scale * g;
+            float32 x = sink[i];
+            if (x != want) {
+                int64 frame = at + cast<int64>(i);
+                return "channel ${channel} held ${x} at frame ${frame}, ${k} into its fade, where ${want} was due";
+            }
+            i = i + 1;
+        }
+        at = at + 256;
+    }
+    return "";
+}
+
+// A stereo buffer of `frames` frames at 48 kHz, its left channel all `left` and its right all `right`; or none.
+unsafe fn Optional<AudioBuffer> stereoOf(int64 frames, float32 left, float32 right) {
+    Optional<AudioBuffer> made = bufferOf(channels: 2, length: frames, rate: 48000);
+    AudioBuffer b = match (give made) { case Some(value: x): give x; case None: { return Optional::None; } };
+    int32 ch = 0;
+    while (ch < 2) {
+        DynamicArray<float32> values = DynamicArray::<float32>.withCapacity(capacity: cast<isize>(frames));
+        float32 value = ch == 0 ? left : right;
+        int64 k = 0;
+        while (k < frames) {
+            values.add(item: value);
+            k = k + 1;
+        }
+        Result<Unit, AudioError> r = b.copyToChannel(source: values.view(), channelNumber: ch, bufferOffset: 0);
+        bool copied = match (r) { case Ok(value: u): true; case Err(error: e): false; };
+        if (!copied) { return Optional::None; }
+        ch = ch + 1;
+    }
+    return Optional::Some(value: give b);
+}
+
+// A fade ramps a source's output linearly to 0 from its time over its frames, every channel alike, then stops it: a
+// stereo buffer source of 0.5 and 0.25 faded from frame 300 over 480 is its samples before, frame 300 + k (480 − k) / 480
+// of them, silence from frame 780, and it has ended.
+unsafe fn string fadesFromItsFrame() {
+    Optional<OfflineAudioContext> got = contextOf(channels: 2, length: 1024);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    AudioDestinationNode d = context.destination();
+    Optional<AudioBuffer> rb = stereoOf(frames: 1024, left: 0.5, right: 0.25);
+    AudioBuffer buffer = match (give rb) { case Some(value: x): give x; case None: { return "the buffer was refused"; } };
+    Optional<AudioBufferSourceNode> rs = bufferSourceIn(context: context, options: AudioBufferSourceOptions.make());
+    AudioBufferSourceNode s = match (give rs) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+    string why = takes(r: s.setBuffer(buffer: give buffer), what: "the buffer's set");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: s.connect(destination: d), what: "the connect");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: s.start(when: 0, offset: 0, duration: Optional::None), what: "the start");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: s.stopWithFade(when: 300.0 / 48000.0, fade: 480.0 / 48000.0), what: "a fade from frame 300 over 480");
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> rr = rendered(context: context);
+    AudioBuffer b = match (give rr) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = holds(b: b, channel: 0, from: 0, to: 300, want: 0.5);
+    if (!why.isEmpty()) { return "before the fade: ${why}"; }
+    why = holds(b: b, channel: 1, from: 0, to: 300, want: 0.25);
+    if (!why.isEmpty()) { return "before the fade: ${why}"; }
+    why = fades(b: b, channel: 0, from: 300, count: 480, over: 480, level: 1, scale: 0.5);
+    if (!why.isEmpty()) { return why; }
+    why = fades(b: b, channel: 1, from: 300, count: 480, over: 480, level: 1, scale: 0.25);
+    if (!why.isEmpty()) { return why; }
+    why = holds(b: b, channel: 0, from: 780, to: 1024, want: 0);
+    if (!why.isEmpty()) { return "after the fade: ${why}"; }
+    why = holds(b: b, channel: 1, from: 780, to: 1024, want: 0);
+    if (!why.isEmpty()) { return "after the fade: ${why}"; }
+    return s.ended() ? "" : "the source had not ended once its fade had";
+}
+
+// A fade at `when` of a constant of 1, called once frames 0 to 256 are rendered, 256 an update: it fades from frame 256,
+// where it lands, over 480 frames, the audio side counting `late` late calls, and the source has ended.
+unsafe fn string fadeLanding(float64 when, int64 late) {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 1024, sampleRate: 48000);
+    o.framesPerUpdate = 256;
+    o.nodeCapacity = 4;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return "the context was refused"; } };
+    Optional<ConstantSourceNode> r1 = constantIn(context: context, offset: 1);
+    ConstantSourceNode c1 = match (give r1) { case Some(value: n): give n; case None: { return "the constant was refused"; } };
+    AudioDestinationNode d = context.destination();
+    string why = takes(r: c1.connect(destination: d), what: "the connect");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: c1.start(when: 0), what: "the start");
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the start was refused"; } };
+    context.update();
+    why = takes(r: c1.stopWithFade(when: when, fade: 480.0 / 48000.0), what: "the fade");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    context.update();
+    context.update();
+    int64 counted = lateIn(context: context);
+    if (counted != late) { return "the audio side counted ${counted} late calls where ${late} were due"; }
+    RenderStatus s = r.poll();
+    AudioBuffer b = match (give s) {
+        case Ready(buffer: x): give x;
+        case Pending(framesRendered: n): { return "the render was pending at ${n}"; }
+        case Suspended(framesRendered: n): { return "the render was suspended at ${n}"; }
+    };
+    why = holds(b: b, channel: 0, from: 0, to: 256, want: 1);
+    if (!why.isEmpty()) { return "before the fade landed: ${why}"; }
+    why = fades(b: b, channel: 0, from: 256, count: 480, over: 480, level: 1, scale: 1);
+    if (!why.isEmpty()) { return why; }
+    why = holds(b: b, channel: 0, from: 736, to: 1024, want: 0);
+    if (!why.isEmpty()) { return "after the fade: ${why}"; }
+    return c1.ended() ? "" : "the source had not ended once its fade had";
+}
+
+// A fade already past when it lands fades from the quantum it lands in, counted late; one at 0 is now, never late.
+unsafe fn string lateFade() {
+    string why = fadeLanding(when: 0, late: 0);
+    if (!why.isEmpty()) { return "a fade at 0: ${why}"; }
+    why = fadeLanding(when: 100.0 / 48000.0, late: 1);
+    if (!why.isEmpty()) { return "a fade at frame 100: ${why}"; }
+    return "";
+}
+
+// A fade called ahead of its time while one is under way takes over where it lands, from the level reached there, to 0
+// at its own end: a constant of 1 faded from frame 128 over 512, then, once frames to 256 are rendered, faded from
+// frame 384 over 256, is (512 − k) / 512 from 128 to 256, then 0.75 (384 − k) / 384 from 256, silence from 640, and has
+// ended; never back up to 1 before 384.
+unsafe fn string fadeAheadOnFade() {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 1024, sampleRate: 48000);
+    o.framesPerUpdate = 128;
+    o.nodeCapacity = 4;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return "the context was refused"; } };
+    Optional<ConstantSourceNode> r1 = constantIn(context: context, offset: 1);
+    ConstantSourceNode c1 = match (give r1) { case Some(value: n): give n; case None: { return "the constant was refused"; } };
+    AudioDestinationNode d = context.destination();
+    string why = takes(r: c1.connect(destination: d), what: "the connect");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: c1.start(when: 0), what: "the start");
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the start was refused"; } };
+    context.update();
+    why = takes(r: c1.stopWithFade(when: 0, fade: 512.0 / 48000.0), what: "the first fade, over 512");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    why = takes(r: c1.stopWithFade(when: 384.0 / 48000.0, fade: 256.0 / 48000.0), what: "the second fade, from frame 384");
+    if (!why.isEmpty()) { return why; }
+    int64 k = 0;
+    while (k < 6) {
+        context.update();
+        k = k + 1;
+    }
+    RenderStatus s = r.poll();
+    AudioBuffer b = match (give s) {
+        case Ready(buffer: x): give x;
+        case Pending(framesRendered: n): { return "the render was pending at ${n}"; }
+        case Suspended(framesRendered: n): { return "the render was suspended at ${n}"; }
+    };
+    why = holds(b: b, channel: 0, from: 0, to: 128, want: 1);
+    if (!why.isEmpty()) { return "before the first fade landed: ${why}"; }
+    why = fades(b: b, channel: 0, from: 128, count: 128, over: 512, level: 1, scale: 1);
+    if (!why.isEmpty()) { return "the first fade: ${why}"; }
+    why = fades(b: b, channel: 0, from: 256, count: 384, over: 384, level: 0.75, scale: 1);
+    if (!why.isEmpty()) { return "the second fade, taking over at 256: ${why}"; }
+    why = holds(b: b, channel: 0, from: 640, to: 1024, want: 0);
+    if (!why.isEmpty()) { return "after the second fade: ${why}"; }
+    return c1.ended() ? "" : "the source had not ended once its second fade had";
+}
+
+// A fade landing on one under way goes on from the level it reached, over its own frames: a constant of 1 faded at
+// frame 128 over 256, then at 256, halfway down, over 512, is 1, then (256 − k) / 256 for 128 frames, then
+// 0.5 (512 − k) / 512, silence from frame 768, and it has ended; and one called ahead of its time takes over where it
+// lands (fadeAheadOnFade).
+unsafe fn string fadeContinues() {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 1024, sampleRate: 48000);
+    o.framesPerUpdate = 128;
+    o.nodeCapacity = 4;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return "the context was refused"; } };
+    Optional<ConstantSourceNode> r1 = constantIn(context: context, offset: 1);
+    ConstantSourceNode c1 = match (give r1) { case Some(value: n): give n; case None: { return "the constant was refused"; } };
+    AudioDestinationNode d = context.destination();
+    string why = takes(r: c1.connect(destination: d), what: "the connect");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: c1.start(when: 0), what: "the start");
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the start was refused"; } };
+    context.update();
+    why = takes(r: c1.stopWithFade(when: 0, fade: 256.0 / 48000.0), what: "the first fade, over 256");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    why = takes(r: c1.stopWithFade(when: 0, fade: 512.0 / 48000.0), what: "the second fade, over 512");
+    if (!why.isEmpty()) { return why; }
+    int64 k = 0;
+    while (k < 6) {
+        context.update();
+        k = k + 1;
+    }
+    RenderStatus s = r.poll();
+    AudioBuffer b = match (give s) {
+        case Ready(buffer: x): give x;
+        case Pending(framesRendered: n): { return "the render was pending at ${n}"; }
+        case Suspended(framesRendered: n): { return "the render was suspended at ${n}"; }
+    };
+    why = holds(b: b, channel: 0, from: 0, to: 128, want: 1);
+    if (!why.isEmpty()) { return "before the first fade landed: ${why}"; }
+    why = fades(b: b, channel: 0, from: 128, count: 128, over: 256, level: 1, scale: 1);
+    if (!why.isEmpty()) { return "the first fade: ${why}"; }
+    why = fades(b: b, channel: 0, from: 256, count: 512, over: 512, level: 0.5, scale: 1);
+    if (!why.isEmpty()) { return "the second fade: ${why}"; }
+    why = holds(b: b, channel: 0, from: 768, to: 1024, want: 0);
+    if (!why.isEmpty()) { return "after the second fade: ${why}"; }
+    if (!c1.ended()) { return "the source had not ended once its second fade had"; }
+    why = fadeAheadOnFade();
+    return why.isEmpty() ? "" : "a fade called ahead of its time on one under way: ${why}";
+}
+
+// A constant of 1 given a fade from frame 128 over 256 and a stop at `cut`, the fade first when `fadeFirst`: the later
+// call's end stands, a cut inside the fade ending it there, and the fade's frames past the end silence.
+unsafe fn string cutAndFade(bool fadeFirst, int64 cut) {
+    Optional<OfflineAudioContext> got = contextOf(channels: 1, length: 1024);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    AudioDestinationNode d = context.destination();
+    Optional<ConstantSourceNode> r1 = constantIn(context: context, offset: 1);
+    ConstantSourceNode c1 = match (give r1) { case Some(value: n): give n; case None: { return "the constant was refused"; } };
+    string why = takes(r: c1.connect(destination: d), what: "the connect");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: c1.start(when: 0), what: "the start");
+    if (!why.isEmpty()) { return why; }
+    if (fadeFirst) {
+        why = takes(r: c1.stopWithFade(when: 128.0 / 48000.0, fade: 256.0 / 48000.0), what: "the fade");
+        if (!why.isEmpty()) { return why; }
+    }
+    why = takes(r: c1.stop(when: cast<float64>(cut) / 48000.0), what: "the stop");
+    if (!why.isEmpty()) { return why; }
+    if (!fadeFirst) {
+        why = takes(r: c1.stopWithFade(when: 128.0 / 48000.0, fade: 256.0 / 48000.0), what: "the fade");
+        if (!why.isEmpty()) { return why; }
+    }
+    Optional<AudioBuffer> rr = rendered(context: context);
+    AudioBuffer b = match (give rr) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    int64 end = fadeFirst && cut < 384 ? cut : 384;
+    why = holds(b: b, channel: 0, from: 0, to: 128, want: 1);
+    if (!why.isEmpty()) { return "before the fade: ${why}"; }
+    why = fades(b: b, channel: 0, from: 128, count: end - 128, over: 256, level: 1, scale: 1);
+    if (!why.isEmpty()) { return why; }
+    why = holds(b: b, channel: 0, from: end, to: 1024, want: 0);
+    if (!why.isEmpty()) { return "after the end: ${why}"; }
+    return c1.ended() ? "" : "the source had not ended";
+}
+
+// A constant of 1 given a fade from frame 600 over 256, then one from frame 300 over 256 before the first begins: the
+// second starts at full level, as nothing has faded yet, and its end stands.
+unsafe fn string fadeBeforeFade() {
+    Optional<OfflineAudioContext> got = contextOf(channels: 1, length: 1024);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    AudioDestinationNode d = context.destination();
+    Optional<ConstantSourceNode> r1 = constantIn(context: context, offset: 1);
+    ConstantSourceNode c1 = match (give r1) { case Some(value: n): give n; case None: { return "the constant was refused"; } };
+    string why = takes(r: c1.connect(destination: d), what: "the connect");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: c1.start(when: 0), what: "the start");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: c1.stopWithFade(when: 600.0 / 48000.0, fade: 256.0 / 48000.0), what: "the fade at frame 600");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: c1.stopWithFade(when: 300.0 / 48000.0, fade: 256.0 / 48000.0), what: "the fade at frame 300");
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> rr = rendered(context: context);
+    AudioBuffer b = match (give rr) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = holds(b: b, channel: 0, from: 0, to: 300, want: 1);
+    if (!why.isEmpty()) { return "before the fade: ${why}"; }
+    why = fades(b: b, channel: 0, from: 300, count: 256, over: 256, level: 1, scale: 1);
+    if (!why.isEmpty()) { return why; }
+    why = holds(b: b, channel: 0, from: 556, to: 1024, want: 0);
+    if (!why.isEmpty()) { return "after the fade: ${why}"; }
+    return c1.ended() ? "" : "the source had not ended";
+}
+
+// A constant of 1, 128 frames an update, given a fade from frame `first` over 256 before the render, then, once frames to
+// `landing` are rendered, a fade from frame 600 over 256: the first not begun where the second lands, the second
+// replaces it whole, the constant 1 to frame 600, then fading to 856, silence after, and ended.
+unsafe fn string fadeOverPending(int64 first, int64 landing) {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 1024, sampleRate: 48000);
+    o.framesPerUpdate = 128;
+    o.nodeCapacity = 4;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return "the context was refused"; } };
+    Optional<ConstantSourceNode> r1 = constantIn(context: context, offset: 1);
+    ConstantSourceNode c1 = match (give r1) { case Some(value: n): give n; case None: { return "the constant was refused"; } };
+    AudioDestinationNode d = context.destination();
+    string why = takes(r: c1.connect(destination: d), what: "the connect");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: c1.start(when: 0), what: "the start");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: c1.stopWithFade(when: cast<float64>(first) / 48000.0, fade: 256.0 / 48000.0), what: "the first fade");
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the start was refused"; } };
+    int64 at = 0;
+    while (at < landing) {
+        context.update();
+        at = at + 128;
+    }
+    why = takes(r: c1.stopWithFade(when: 600.0 / 48000.0, fade: 256.0 / 48000.0), what: "the second fade, from frame 600");
+    if (!why.isEmpty()) { return why; }
+    while (at < 1024) {
+        context.update();
+        at = at + 128;
+    }
+    RenderStatus s = r.poll();
+    AudioBuffer b = match (give s) {
+        case Ready(buffer: x): give x;
+        case Pending(framesRendered: n): { return "the render was pending at ${n}"; }
+        case Suspended(framesRendered: n): { return "the render was suspended at ${n}"; }
+    };
+    why = holds(b: b, channel: 0, from: 0, to: 600, want: 1);
+    if (!why.isEmpty()) { return "before the second fade: ${why}"; }
+    why = fades(b: b, channel: 0, from: 600, count: 256, over: 256, level: 1, scale: 1);
+    if (!why.isEmpty()) { return why; }
+    why = holds(b: b, channel: 0, from: 856, to: 1024, want: 0);
+    if (!why.isEmpty()) { return "after the second fade: ${why}"; }
+    return c1.ended() ? "" : "the source had not ended";
+}
+
+// A later stop replaces a fade's end as it replaces a stop: a stop inside the fade cuts it there; a stop past it leaves
+// silence after the fade's end, then ends it; a fade after a stop replaces the stop; and a fade landing on one not yet
+// begun, before or after it, or where it was due, replaces it whole, from full level.
+unsafe fn string stopsReplaceFades() {
+    string why = cutAndFade(fadeFirst: true, cut: 200);
+    if (!why.isEmpty()) { return "a stop at frame 200 inside a fade: ${why}"; }
+    why = cutAndFade(fadeFirst: true, cut: 500);
+    if (!why.isEmpty()) { return "a stop at frame 500 past a fade: ${why}"; }
+    why = cutAndFade(fadeFirst: false, cut: 100);
+    if (!why.isEmpty()) { return "a fade after a stop at frame 100: ${why}"; }
+    why = fadeBeforeFade();
+    if (!why.isEmpty()) { return "a fade before one not yet begun: ${why}"; }
+    why = fadeOverPending(first: 300, landing: 0);
+    if (!why.isEmpty()) { return "a fade from frame 600 on one from 300 not yet begun: ${why}"; }
+    why = fadeOverPending(first: 256, landing: 256);
+    if (!why.isEmpty()) { return "a fade landing at frame 256, where one from 256 was due: ${why}"; }
+    return "";
+}
+
+// A fade of 0 is a stop: a constant of 1 faded at frame 300 over 0 is 1 before it and silence from it, and has ended.
+unsafe fn string fadeOfZero() {
+    Optional<OfflineAudioContext> got = contextOf(channels: 1, length: 512);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    AudioDestinationNode d = context.destination();
+    Optional<ConstantSourceNode> r1 = constantIn(context: context, offset: 1);
+    ConstantSourceNode c1 = match (give r1) { case Some(value: n): give n; case None: { return "the constant was refused"; } };
+    string why = takes(r: c1.connect(destination: d), what: "the connect");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: c1.start(when: 0), what: "the start");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: c1.stopWithFade(when: 300.0 / 48000.0, fade: 0), what: "a fade at frame 300 over 0");
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> rr = rendered(context: context);
+    AudioBuffer b = match (give rr) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = holds(b: b, channel: 0, from: 0, to: 300, want: 1);
+    if (!why.isEmpty()) { return "before the stop: ${why}"; }
+    why = holds(b: b, channel: 0, from: 300, to: 512, want: 0);
+    if (!why.isEmpty()) { return "from the stop: ${why}"; }
+    return c1.ended() ? "" : "the source had not ended";
+}
+
+// stopWithFade's refusals change nothing: before the start InvalidState, also at −1 s over −1 s, checked first; then
+// with the backlog full, a time of −1 s Range before TooManyCommands; then a time or a fade of −1 s, NaN or infinity, a
+// fade of 2^52 frames and one ending at or past 2^51 frames, Range, one ending a frame before it taken; and the source
+// plays on to the end.
+unsafe fn string fadeRefusals() {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 256, sampleRate: 48000);
+    o.framesPerUpdate = 256;
+    o.nodeCapacity = 4;
+    o.backlogCapacity = 3;
+    o.ringCapacity = 8;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return "the context was refused"; } };
+    Optional<ConstantSourceNode> r1 = constantIn(context: context, offset: 1);
+    ConstantSourceNode c1 = match (give r1) { case Some(value: n): give n; case None: { return "the constant was refused"; } };
+    AudioDestinationNode d = context.destination();
+    string why = refuses(r: c1.stopWithFade(when: 0, fade: 0.01), want: "InvalidState", what: "a fade before the start");
+    if (!why.isEmpty()) { return why; }
+    why = refuses(r: c1.stopWithFade(when: -1, fade: -1), want: "InvalidState", what: "a fade at -1 s over -1 s before the start");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: c1.connect(destination: d), what: "the connect");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: c1.start(when: 0), what: "the start");
+    if (!why.isEmpty()) { return why; }
+    why = refuses(r: c1.stopWithFade(when: -1, fade: 0.01), want: "Range", what: "a fade at -1 s with the backlog full");
+    if (!why.isEmpty()) { return why; }
+    why = refuses(r: c1.stopWithFade(when: 0, fade: -1), want: "Range", what: "a fade over -1 s with the backlog full");
+    if (!why.isEmpty()) { return why; }
+    why = refuses(r: c1.stopWithFade(when: 0, fade: 0.01), want: "TooManyCommands", what: "a fade with the backlog full");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    float64 zero = 0;
+    why = refuses(r: c1.stopWithFade(when: zero / zero, fade: 0.01), want: "Range", what: "a fade at NaN");
+    if (!why.isEmpty()) { return why; }
+    why = refuses(r: c1.stopWithFade(when: 1.0 / zero, fade: 0.01), want: "Range", what: "a fade at infinity");
+    if (!why.isEmpty()) { return why; }
+    why = refuses(r: c1.stopWithFade(when: 0, fade: zero / zero), want: "Range", what: "a fade over NaN");
+    if (!why.isEmpty()) { return why; }
+    why = refuses(r: c1.stopWithFade(when: 0, fade: 1.0 / zero), want: "Range", what: "a fade over infinity");
+    if (!why.isEmpty()) { return why; }
+    why = refuses(r: c1.stopWithFade(when: 0, fade: 4503599627370496.0 / 48000.0), want: "Range", what: "a fade over 2^52 frames");
+    if (!why.isEmpty()) { return why; }
+    why = refuses(r: c1.stopWithFade(when: 2251799813685148.0 / 48000.0, fade: 480.0 / 48000.0), want: "Range",
+                  what: "a fade from 100 frames before 2^51 over 480");
+    if (!why.isEmpty()) { return why; }
+    why = refuses(r: c1.stopWithFade(when: 2251799813684768.0 / 48000.0, fade: 480.0 / 48000.0), want: "Range",
+                  what: "a fade from 480 frames before 2^51 over 480, ending at 2^51");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: c1.stopWithFade(when: 2251799813684767.0 / 48000.0, fade: 480.0 / 48000.0),
+                what: "a fade from 481 frames before 2^51 over 480, ending a frame before it");
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> rb = rendered(context: context);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = holds(b: b, channel: 0, from: 0, to: 256, want: 1);
+    if (!why.isEmpty()) { return why; }
+    return c1.ended() ? "a refused fade ended the source" : "";
+}
+
+// A fade crosses as its stop's command, with its frames: `stop 0:1 at 1500, fading over 480`.
+fn string sendsItsFade() {
+    Optional<OfflineAudioContext> got = contextOf(channels: 1, length: 128);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<ConstantSourceNode> rc = constantIn(context: context, offset: 1);
+    ConstantSourceNode c = match (give rc) { case Some(value: n): give n; case None: { return "the constant was refused"; } };
+    string why = takes(r: c.start(when: 1000.0 / 48000.0), what: "the start at frame 1,000");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: c.stopWithFade(when: 1500.0 / 48000.0, fade: 480.0 / 48000.0), what: "the fade at frame 1,500 over 480");
+    if (!why.isEmpty()) { return why; }
+    why = flushSends(context: context, want: 3);
+    if (!why.isEmpty()) { return why; }
+    why = expectSent(context: context, want: "made constant 0:1");
+    if (!why.isEmpty()) { return why; }
+    why = expectSent(context: context, want: "start 0:1 at 1000");
+    if (!why.isEmpty()) { return why; }
+    why = expectSent(context: context, want: "stop 0:1 at 1500, fading over 480");
+    if (!why.isEmpty()) { return why; }
+    return expectNothingSent(context: context);
+}
+
 unsafe fn void stopTests(ref Tally t) {
     t.verdict(name: "stop: a source renders up to its stop's frame, a stop at its start renders nothing, a later stop replaces",
               why: stopsAtItsFrame());
@@ -313,4 +819,17 @@ unsafe fn void stopTests(ref Tally t) {
     t.verdict(name: "stop: a stop after the end changes nothing", why: stopAfterEnd());
     t.verdict(name: "way-back: the way back holds a node's end and its freeing, two reports a row", why: twoReportsARow());
     t.verdict(name: "way-back: a source reports its end once, so the way back keeps room", why: endReportedOnce());
+    t.verdict(name: "stop: a stop at 0 is now, stopping at the quantum it lands in, never counted late", why: stopAtZero());
+    t.verdict(name: "stop-fade: a fade ramps a source's output linearly to 0 from its time over its frames, every channel, then stops it",
+              why: fadesFromItsFrame());
+    t.verdict(name: "stop-fade: a fade already past fades from the quantum it lands in, counted late, and one at 0 is now, never late",
+              why: lateFade());
+    t.verdict(name: "stop-fade: a fade landing on one under way takes over from the level it reached, to 0 at its own end",
+              why: fadeContinues());
+    t.verdict(name: "stop-fade: a later stop replaces a fade's end, a fade's frames past a stop silence, and a fade replaces a stop or one not yet begun",
+              why: stopsReplaceFades());
+    t.verdict(name: "stop-fade: a fade of 0 is a stop at its frame", why: fadeOfZero());
+    t.verdict(name: "stop-fade: its refusals change nothing: InvalidState before a start, then Range for a time or a fade, then TooManyCommands",
+              why: fadeRefusals());
+    t.verdict(name: "stop-fade: a fade crosses as its stop's command, carrying its frames", why: sendsItsFade());
 }

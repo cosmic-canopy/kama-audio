@@ -113,6 +113,12 @@ type resource VoiceRow {
     public const fn bool ended() { return this.source.ended(); }
 
     public const fn int64 id() { return this.voice; }
+
+    // Fades the voice's source out over its sound's fade from the quantum the call lands in, then stops it (decision
+    // 107), a fade of 0 a cut; the graph's refusal, which changes nothing.
+    public fn Result<Unit, AudioError> fadeOut() {
+        return this.source.stopWithFade(when: 0, fade: cast<float64>(this.sound.fade()));
+    }
 }
 
 type resource Mixer<C: BaseAudioContext> implements SoundMixer {
@@ -212,6 +218,27 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
         Optional<VoiceRow> playing = Optional::Some(value: give row);
         this.voices[cast<isize>(slotOf(id: id))] = give playing;
         return Result::Ok(value: Voice.of(id: id));
+    }
+
+    // Stops `voice` (decisions 104 and 107): its source fades over its sound's fade from the quantum the stop lands in,
+    // then stops, a fade of 0 a cut, and the voice is freed at once, its slot serving a new voice at its next generation
+    // while its nodes, dropped, play out the fade (decision 4). `VoiceGone` for a voice that ended, was stopped or names
+    // none, or the graph's `TooManyCommands` with the backlog full; a refusal changes nothing.
+    public fn Result<Unit, AudioError> stop(Voice voice) {
+        if (!this.playing(voice: voice)) { return Result::Err(error: AudioError::VoiceGone); }
+        isize slot = cast<isize>(slotOf(id: voice.id));
+        Result<Unit, AudioError> faded = match (this.voices[slot]) {
+            case Some(value: v): v.fadeOut();
+            case None: Result::Err(error: AudioError::VoiceGone);
+        };
+        match (faded) {
+            case Ok(value: u): {}
+            case Err(error: e): { return Result::Err(error: e); }
+        };
+        Optional<VoiceRow> none = Optional::None;
+        this.voices[slot] = give none;
+        this.release(id: voice.id);
+        return Result::Ok(value: Unit::Unit);
     }
 
     // Whether `voice` plays: false once it was freed, its id naming nothing.

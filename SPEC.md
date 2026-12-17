@@ -389,21 +389,22 @@ it. Its members:
 
   | Capacity | Default | A row | wasm32 | At the default | wasm32 | Share |
   |---|---:|---:|---:|---:|---:|---:|
-  | `nodeCapacity` | 1,024 | 1,557 | 1,529 | 1,594,368 | 1,565,696 | 63.0 % |
-  | `eventCapacity` | 4,096 | 72 | 72 | 294,912 | 294,912 | 11.7 % |
-  | `bufferCapacity` | 1,024 | 192 | 168 | 196,608 | 172,032 | 7.8 % |
-  | `backlogCapacity` | 4,096 | 40 | 40 | 163,840 | 163,840 | 6.5 % |
-  | `connectionCapacity` | 4,096 | 32 | 32 | 131,072 | 131,072 | 5.2 % |
+  | `nodeCapacity` | 1,024 | 1,573 | 1,545 | 1,610,752 | 1,582,080 | 63.2 % |
+  | `eventCapacity` | 4,096 | 72 | 72 | 294,912 | 294,912 | 11.6 % |
+  | `bufferCapacity` | 1,024 | 192 | 168 | 196,608 | 172,032 | 7.7 % |
+  | `backlogCapacity` | 4,096 | 40 | 40 | 163,840 | 163,840 | 6.4 % |
+  | `connectionCapacity` | 4,096 | 32 | 32 | 131,072 | 131,072 | 5.1 % |
   | `parameterCapacity` | 1,280 | 80 | 80 | 102,400 | 102,400 | 4.0 % |
   | `ringCapacity` | 1,024 | 40 | 40 | 40,960 | 40,960 | 1.6 % |
   | `suspendCapacity` | 64 | 8 | 8 | 512 | 512 | 0.02 % |
-  | the rest | | | | 6,052 | 5,304 | 0.2 % |
-  | **the context** | | | | **2,530,724** | **2,476,728** | |
+  | the rest | | | | 6,068 | 5,320 | 0.2 % |
+  | **the context** | | | | **2,547,124** | **2,493,128** | |
 
   - **A node row** is its slot in every part sized for the nodes (§ Parameters, Tested): its blocks, a quantum of
-    float32s for each channel a node carries, 1,024 of its bytes in stereo and 43.5 % of the context, then its
-    parameters, the way back's two reports, its snapshot's three copies, its place in the held list and the head of
-    its chain of the pool's chunks on each side (decision 105).
+    float32s for each channel a node carries, 1,024 of its bytes in stereo and 41.2 % of the context, then its
+    parameters, the way back's two reports, its snapshot's three copies, its place in the held list, the head of its
+    chain of the pool's chunks on each side (decision 105), and its record on the audio side, 56 bytes with a source's
+    fade (decision 107).
   - **`parameterCapacity`** is counted in parameters, two a chunk, so a chunk's 160 bytes are 80 a parameter: on each
     side its two parameters' list heads and their states or current values and its link in its chain, and its
     snapshot's row (§ Parameters, The pool of a node's parameters).
@@ -1022,7 +1023,24 @@ Audio's `AudioDestinationNode`, its `destination` attribute, and its rendering a
   start's frame up to its stop's. A stop at or before the start renders nothing, and a later stop replaces an earlier
   one while the source plays. Its refusals, in Web Audio's order, change nothing: before a start, `InvalidState`; a
   bad time, `Range`; a full backlog, `TooManyCommands`. A stop already past when it lands stops the source at the
-  quantum it lands in, counted late.
+  quantum it lands in, counted late, but a stop at 0, Web Audio's "now" as a start at 0 is, never late.
+- **`stopWithFade(when:, fade:)` is not Web Audio's** (decision 3, amended, and decision 107): the source's output, every
+  channel it renders, ramps linearly to 0 over `fade` seconds from `when`, then it stops, so a stop never steps to
+  silence, a click. The fade's frame k of n is its sample times the float32 of level × (n − k) / n, worked in float64.
+  - **It crosses as its stop:** the `Stop` command carries the fade's frames beside its first frame, both by decision
+    3's rule (`stop 0:1 at 1500, fading over 480`), so the fade and the stop land in the same quantum.
+  - **A fade already past when its command lands fades from the quantum it lands in,** whole, however late the update
+    that flushes it; it is counted late, unless at 0, "now".
+  - **A fade landing on one under way takes over where it lands,** from the level that one has reached, ramping to 0
+    at its own end, even one called ahead of its time, so the output never steps up; one landing before an earlier
+    fade has begun replaces it whole, from full level. A later stop replaces a fade's end as it replaces a stop, the
+    fade's frames past it silent. A fade of 0 is `stop(when:)`.
+  - **Its refusals are a stop's,** in its order, a fade negative, NaN, infinite or past 2^51 frames, or one ending at
+    or past 2^51 frames, `Range` after the time's.
+  - **Why it is the library's own:** Web Audio's idiom, a gain ramped from `currentTime` then a stop, lands up to a
+    program's frame late under decision 33's batching, and a ramp already past takes effect at once (decision 32), so
+    the fade is lost. miniaudio's `ma_sound_stop_with_fade_in_pcm_frames` fades from the engine's current frame, as
+    this fades from the frame it lands in.
 - **Its end is Web Audio's `ended` event, polled:** in the quantum that renders up to its stop, the source reports
   `Event::Ended` on the way back (decision 9), and `ended()` answers true once an `update()` has read it, kept in its
   row's source state. A source with no stop never ends.
@@ -1054,8 +1072,8 @@ Audio's `AudioDestinationNode`, its `destination` attribute, and its rendering a
   - a destination that a cycle takes in mid-render falls silent from the quantum the cycle lands in;
   - a make sends its kind and a start its frame: `made constant 0:1`, then `start 0:1 at 1000`.
 
-- **Stopping, tested** (`tests/src/stop_tests.kama`, the `stop` cases, 8 of them, each seen red against a stub first,
-  or, for the last two, against the mutations they were written for):
+- **Stopping, tested** (`tests/src/stop_tests.kama`, the `stop` cases, 9 of them, each seen red against a stub first,
+  or, for the seventh and eighth, against the mutations they were written for):
   - a source renders up to its stop's frame (from 100 to 1,000), a stop at its start renders nothing, and a second stop
     (800) replaces the first (500);
   - its refusals change nothing: before a start `InvalidState`, also at −1 s, checked first; a full backlog
@@ -1069,7 +1087,27 @@ Audio's `AudioDestinationNode`, its `destination` attribute, and its rendering a
     way back held their eight reports;
   - a stop after the end changes nothing;
   - a source reports its end once: a held source that ended early does not fill the way back through sixteen more
-    quanta, so a released source ending at the last of them is freed.
+    quanta, so a released source ending at the last of them is freed;
+  - a stop at 0, called once frames 0 to 256 are rendered, stops the source at frame 256 and is not counted late.
+- **A stop's fade, tested** (the same file's `stop-fade` cases, 7 of them; six seen red against a stub that stopped
+  with no fade, the fade of 0 green on it and proved by mutation, as the fifth case's last part, written before the
+  mutations ran, was (§ Proved by mutation, A stop's fade)):
+  - a stereo buffer source of 0.5 and 0.25 faded from frame 300 over 480: its samples before, frame 300 + k each times
+    the float32 of (480 − k) / 480 on both channels, silence from 780, and ended;
+  - a constant's fade at 0 or at frame 100, called once frames 0 to 256 are rendered, 256 an update: from frame 256
+    over 480, the one at 100 counted late and the one at 0 not, and ended;
+  - a fade over 256 landing at frame 128, then one over 512 landing at 256: 1 to 128, (256 − k) / 256 for 128 frames,
+    then 0.5 (512 − k) / 512 to 768, silence after, and ended; and a fade over 512 landing at 128, then one from frame
+    384 over 256 landing at 256: (512 − k) / 512 to 256, then 0.75 (384 − k) / 384 to 640, silence after, and ended;
+  - a fade from frame 128 over 256 with a stop at 200 is faded to 200 and silent after; with a stop at 500 it is whole,
+    silent from 384; a stop at 100 then the fade is 1 to 128, then the fade; a fade from 600 then one from 300, both
+    over 256, is the second from full level, silent from 556; each ended;
+  - a fade of 0 at frame 300 is 1 before it, silent from it, and ended;
+  - its refusals change nothing: before a start `InvalidState`, also at −1 s over −1 s; with the backlog full, a time
+    and a fade of −1 s `Range`, then `TooManyCommands`; NaN and infinity as a time or a fade, a fade of 2^52 frames,
+    and over 480 frames one from 100 and one from 480 frames before 2^51, `Range`, one from 481 before it taken; the
+    source plays on to the end, not ended;
+  - a fade crosses as `stop 0:1 at 1500, fading over 480`, after `made constant 0:1` and `start 0:1 at 1000`.
 
   The `nodes` cases cover the eighteen parts, `channelCapacity`'s default and range, and, with every part refused in
   turn, a budget that steps by 4 bytes, the rows' source states being a byte a row. A `render` case covers the bytes:
@@ -1265,7 +1303,7 @@ The pool adds two (decisions 105 and 106): `Chain(node, chunk)`, a chunk of the 
   - a freed node's events come back, one at frame 0 too;
   - a node the render does not run passes its events all the same;
   - each call sends its frame, a ramp with nothing before it its anchor first;
-  - an event takes 72 bytes (64 until the curve), and a node row 1,557 in stereo on a 64-bit target and 1,529 on wasm32,
+  - an event takes 72 bytes (64 until the curve), and a node row 1,573 in stereo on a 64-bit target and 1,545 on wasm32,
     the snapshot's three copies of its row 48 of them, its place in the audio side's list of the held 8 and the heads
     of its chains of the pool's chunks on each side 16 (1,541 and 1,513 until the pool, decision 105; 1,533 and
     1,505 until that list, AUD-43; 1,485 and 1,457 until the real-time context; 1,277 on every
@@ -1370,7 +1408,8 @@ Web Audio's § AudioBufferSourceNode).
   (RESEARCH.md § 14.1, disagreement 3).
   A looping source plays until its stop or its duration, which counts what the loop plays; turned off while it plays,
   it plays on to its buffer's end and ends.
-- **`stop(when:)` and `ended()` are a constant source's.** It ends in the quantum that plays its buffer's last frame,
+- **`stop(when:)`, `stopWithFade(when:, fade:)` and `ended()` are a constant source's,** a fade taking every channel
+  of its buffer alike. It ends in the quantum that plays its buffer's last frame,
   its duration's last, or its stop: a buffer of one quantum from frame 0 ends in that quantum.
 - **With no buffer it plays silence, and a buffer set after its start plays from its offset** from the quantum its
   command lands in, as Chromium's does, which leaves its read index where it is while it has no buffer (Web Audio's
@@ -1656,8 +1695,14 @@ public API alone (decision 2), so a program could build it itself.
   plays, the sound's place staying held.
 - **`update()` frees a voice whose source ended:** its nodes and its copy of the sound dropped, and its slot free at
   its next generation, so its id names nothing from then on and never reaches the voice that takes the slot.
-- **`playing(voice:)`** answers whether the voice is held: from its play until the update that frees it, and false
-  for a voice freed or `Voice.none()`.
+- **`playing(voice:)`** answers whether the voice is held: from its play until the update that frees it or its stop,
+  and false for a voice freed or `Voice.none()`.
+- **`stop(voice:)` stops a voice with its sound's fade** (decisions 104 and 107): its source's
+  `stopWithFade(when: 0, fade:)`, so it fades from the quantum the stop lands in, then stops, a fade of 0 a cut. The
+  voice is freed at once, its slot serving a new voice at its next generation, and its nodes, dropped, play out the fade
+  (decision 4), so a context's node capacity covers the voices fading as well as the playing (decision 104). Its
+  refusals change nothing: a voice that ended, was stopped, or names none is `VoiceGone`, never reaching a voice that
+  took its slot; a full backlog is the graph's `TooManyCommands`.
 - **Its refusals change nothing, the voice given back,** in this order:
   - a sound another mixer made is `InvalidAccess`, as Web Audio refuses another context's node;
   - every voice playing is `TooManyVoices`;
@@ -1705,10 +1750,13 @@ the budget swept byte by byte, and the fifth written, each proved by mutation (�
   drew to a sound's, byte by byte: each make short of it `OutOfMemory` with no block left drawn, one at least refused
   after its first draw, and the make that fits taken, so no refusal kept the mixer's one place.
 
-`tests/src/voice_tests.kama`, the `voice` cases, 7 of them. Six were seen red against a stub first, a play always
+`tests/src/voice_tests.kama`, the `voice` cases, 11 of them. Six were seen red against a stub first, a play always
 refused and a mixer drawing no voice tables; then `plays` was sharpened with a variation longer than two updates,
 `refusedPlays` with a row for the source alone and `voiceMemory` with a refusal after the second draw, and
-`firstHeard` was written; each was proved by mutation (§ Proved by mutation, The voices):
+`firstHeard` was written; three of the stop's were seen red against a stub taking every stop, then two sharpened with
+a stale voice's stop after its slot was taken again, and the fourth, a stopped voice's copy of its sound dropped, was
+written after a mutation keeping the stopped voice's row went uncaught, and seen red against it; each was proved by
+mutation (§ Proved by mutation, The voices, A stop's fade):
 - a sound of 300 frames of 0.5 at gain 0.5 is heard at 0.25 from frame 0 to 300 and silent after, its voice playing
   after its play and after the updates to frames 128 and 256, and freed four updates in;
 - a sound of a variation weighted 0 before one weighted 3 plays the second;
@@ -1725,7 +1773,17 @@ refused and a mixer drawing no voice tables; then `plays` was sharpened with a v
 - for a mixer of 1 voice and one of 64, every budget from 0 to what its make draws: each make short of it
   `OutOfMemory`, no block left drawn and the context handed back, some refused after its first two draws, its state's
   and its ids', so its rows are drawn there too; the mixer's drop gives every block back; and the mixer of 64 draws
-  more.
+  more;
+- in a mixer of one voice, a sound of 0.5 at gain 0.5 stopped once frames 0 to 128 are rendered is 0.25 to 128, then
+  fades over its sound's 10 ms, 480 frames, 0.25 times the float32 of (480 − k) / 480, then silence; the voice is not
+  playing after its stop, a second stop is `VoiceGone`, a play then takes its slot, and a stop on the stopped voice is
+  `VoiceGone` again, the new voice playing on;
+- the same with a fade of 0: 0.25 to frame 128, silence from it;
+- in a mixer of one sound, a play's copy of the sound held with the program's dropped: another sound is
+  `TooManySounds` while the voice plays, and taken once its stop is, the stopped voice holding no copy;
+- in a mixer of one voice, a stop on `Voice.none()` is `VoiceGone`; a voice freed at its end is `VoiceGone`, also once
+  a new voice has taken its slot, which plays on; with the backlog filled by constants, a stop is `TooManyCommands`,
+  the voice playing on through the next update, and then a stop is taken, the voice no longer playing.
 
 ## Decoding
 
@@ -4609,3 +4667,28 @@ mixer's sound played or every sound taken for another's, a variation weighted 0 
 the first never heard. **The equivalents:** the voice's gain into the destination past the master, heard the same
 while the master's level stays 1, which the buses' step must hold when it sets it; and one row more than the voices,
 never reached, which no case can tell but by its size.
+
+### A stop's fade (AUD-30's first part, 2026-12-16)
+
+Ten `stop`, `stop-fade` and `voice` cases were seen red against a stub that took every fade as a plain stop and every
+voice's stop as done; `fadeOfZero`, green on it, was proved by mutation. **48 mutations in four passes, the native
+tests built in debug, three copies run side by side, each restored byte for byte** (`.scratch/aud30-pool/g2c.json` to
+`g2c4.json`). **Of the 37 that hold the code as it stands, 35 were caught, none by a trap or a hang, and 2 shown
+equivalent;** the other 11 ran on code since changed, and each was run again on it or replaced by one that was. Two of
+the first pass's were caught only after the cases were sharpened: the bound on a fade's end made exclusive, which
+`fadeRefusals` now holds at 2^51 − 480 and 2^51 − 481 frames, and a stopped voice's row kept, which `stopDropsSound`
+holds. A third, a take-over's level read at the clock rather than at the fade's first frame, went uncaught because the
+first form replaced a fade under way with one from full level, which no case had yet called ahead of its time: the
+sharpening that called one found the level stepping back up to 1 until the new fade began, and the take-over
+(decision 107) replaced that form, its mutations in the second pass. The caught: a fade's frames never refused or one
+ending past 2^51 taken, the bound exclusive, the backlog checked before the fade's range, a fade sent as a plain stop or
+a plain stop sent with a fade, the command's text without its frames, a stop at 0 counted late or a late one never
+counted, a fade from its own time with its landing ignored, a take-over's or a new fade's stop a frame early, a fade of
+0 taken as a fade, a new fade's frames left as they were, the level before a fade, past its end or a frame further
+down, a fade's starting level ignored, a fade on the first channel alone, a source's fade never applied; a take-over
+from full level, from its own time, over its own length or stopping from the clock, a fade due at the landing taken as
+under way, one not yet begun taken over or replaced from its level, every fade replacing or a take-over with no fade
+under way; a stop on a gone voice taken, a refused stop freeing the voice, a stopped voice's slot or its row kept, a
+stop that cuts or fades 10 ms whatever its sound's fade. **The equivalents,** both costs alone: a fade's walk from its
+quantum's first frame rather than its own, the frames before it multiplied by 1; and a fade's walk over a silent
+block, whose samples nothing reads.

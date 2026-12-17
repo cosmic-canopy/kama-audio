@@ -88,9 +88,12 @@ type enum Event {
 type value EngineNode {
     public NodeKind kind = NodeKind::Gain;
     public bool released = false;    // the program holds it no more
+    public bool ended = false;       // a source has rendered up to its stop and reported its end
     public int64 start = -1;         // a source's first frame, or -1 before its start
     public int64 stop = -1;          // the frame a source stops before, or -1 with no stop
-    public bool ended = false;       // a source has rendered up to its stop and reported its end
+    public int64 fadeFrom = -1;      // a source's fade's first frame, or -1 with no fade (decision 107)
+    public int64 fadeFrames = 0;     // its frames, over which its output ramps to 0
+    public float64 fadeLevel = 1;    // its output's level at its first frame: below 1 where it took over a fade under way
 
     public ctor make(NodeKind kind) {
         this.kind = kind;
@@ -98,6 +101,18 @@ type value EngineNode {
         this.start = -1;
         this.stop = -1;
         this.ended = false;
+        this.fadeFrom = -1;
+        this.fadeFrames = 0;
+        this.fadeLevel = 1;
+    }
+
+    // A source's level at `frame` by its fade (decision 107): 1 before it or with none, level × (n − k) / n at k frames
+    // into its n, and 0 past its end.
+    @noheap public const fn float64 levelAt(int64 frame) {
+        if (this.fadeFrom < 0 || frame < this.fadeFrom) { return 1; }
+        int64 k = frame - this.fadeFrom;
+        if (k >= this.fadeFrames) { return 0; }
+        return this.fadeLevel * cast<float64>(this.fadeFrames - k) / cast<float64>(this.fadeFrames);
     }
 }
 
@@ -498,11 +513,31 @@ type resource Engine {
                             if (!this.outputs[slot].silent) { this.renderPanner(slot: slot); }
                         }
                     };
+                    // A source's fade (decision 107), once for both kinds: only a source's stop sets one.
+                    if (n.fadeFrom >= 0 && !this.outputs[slot].silent) { this.applyFade(slot: slot, n: n); }
                 }
                 case None: { }
             };
             if (!this.outputs[slot].silent) { this.feedFrom(slot: slot); }
             at = at + 1;
+        }
+    }
+
+    // A source's fade (decision 107): each frame of its block from the fade's first, every channel it rendered, times its
+    // level there (`EngineNode.levelAt`), worked in float64 and rounded once to a float32.
+    @noheap fn void applyFade(int64 slot, EngineNode n) {
+        int64 from = n.fadeFrom > this.clock ? n.fadeFrom - this.clock : 0;
+        int64 channels = cast<int64>(this.outputs[slot].channels);
+        int64 i = from;
+        while (i < QUANTUM) {
+            float32 g = cast<float32>(n.levelAt(frame: this.clock + i));
+            int64 ch = 0;
+            while (ch < channels) {
+                int64 at = this.sampleAt(slot: slot, channel: ch) + i;
+                this.blocks[at] = this.blocks[at] * g;
+                ch = ch + 1;
+            }
+            i = i + 1;
         }
     }
 
@@ -1066,7 +1101,7 @@ type resource Engine {
                     case None: { this.refusedCount = this.refusedCount + 1; }
                 };
             }
-            case Stop(node: id, frame: f): {
+            case Stop(node: id, frame: f, fade: over): {
                 Optional<EngineNode> held = this.nodes.at(id: id);
                 match (held) {
                     case Some(value: n): {
@@ -1074,11 +1109,28 @@ type resource Engine {
                             this.refusedCount = this.refusedCount + 1;
                         } else if (!n.ended) {
                             EngineNode now = n;
+                            int64 from = f;
                             if (f < this.clock) {
-                                now.stop = this.clock;
-                                this.lateCount = this.lateCount + 1;
+                                from = this.clock;
+                                // A stop at 0 is Web Audio's "now", a call with no time of its own: never late.
+                                if (f > 0) { this.lateCount = this.lateCount + 1; }
+                            }
+                            if (over > 0 && n.fadeFrom >= 0 && n.fadeFrom < this.clock) {
+                                // A fade landing on one under way takes over where it lands, from the level that one
+                                // has reached, ramping to 0 at its own end, so the output never steps.
+                                now.fadeLevel = n.levelAt(frame: this.clock);
+                                now.fadeFrom = this.clock;
+                                now.fadeFrames = from + over - this.clock;
+                                now.stop = from + over;
+                            } else if (over > 0) {
+                                // Otherwise it replaces any fade not yet begun, whole, from full level: one due at the
+                                // quantum it lands in has rendered nothing yet.
+                                now.fadeLevel = 1;
+                                now.fadeFrom = from;
+                                now.fadeFrames = over;
+                                now.stop = from + over;
                             } else {
-                                now.stop = f;
+                                now.stop = from;
                             }
                             bool set = this.nodes.set(id: id, value: now);
                         }

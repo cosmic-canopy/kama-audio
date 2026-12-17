@@ -91,6 +91,12 @@ type resource AudioBufferSourceNode implements AudioNode, Copyable<This>(bare: g
     // stop: `InvalidState` before its start, `Range` for a bad time, `TooManyCommands` with the backlog full.
     public fn Result<Unit, AudioError> stop(float64 when) { return this.hold.stop(when: when); }
 
+    // Stops the source with a fade, as a constant source's `stopWithFade`, not Web Audio's (decision 107): every channel
+    // ramps linearly to 0 over `fade` seconds from `when`, or from the quantum the call lands in, then it stops.
+    public fn Result<Unit, AudioError> stopWithFade(float64 when, float64 fade) {
+        return this.hold.stopWithFade(when: when, fade: fade);
+    }
+
     // Whether the source has ended (Web Audio's `ended` event, polled): its buffer played, its duration spent or its stop
     // reached, read on the way back by an `update()`.
     public const fn bool ended() { return this.hold.ended(); }

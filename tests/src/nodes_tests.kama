@@ -110,6 +110,7 @@ fn string named(AudioError e) {
         case Encoding: "Encoding";
         case TooManySounds: "TooManySounds";
         case TooManyVoices: "TooManyVoices";
+        case VoiceGone: "VoiceGone";
     };
 }
 
@@ -747,10 +748,10 @@ unsafe fn string channelBytes() {
     return each == 3072 ? "" : "at 5 nodes, a channel more took ${each} bytes where 3,072 were due";
 }
 
-// A context draws each row's cost times its capacity and 6,564 bytes besides on a 64-bit target, 5,816 on wasm32: the
+// A context draws each row's cost times its capacity and 6,580 bytes besides on a 64-bit target, 5,832 on wasm32: the
 // destination's slot in each part sized for it, the listener's parameters, its own two and its four chunks past the
 // pool (decision 105), the parts' and the state's own fields, and the output, 512 of them at 128 frames of one channel.
-// So at the defaults it draws 2,531,236 bytes (2,477,240 on wasm32), the table SPEC.md keeps, and nothing grows with two
+// So at the defaults it draws 2,547,636 bytes (2,493,640 on wasm32), the table SPEC.md keeps, and nothing grows with two
 // capacities at once but the channels with the node rows.
 unsafe fn string defaultsAddUp() {
     OfflineAudioContextOptions d = OfflineAudioContextOptions.make(length: 128, sampleRate: 48000);
@@ -772,13 +773,13 @@ unsafe fn string defaultsAddUp() {
     int64 smallRows = (node + ring + backlog + connection + event + buffer + suspend) * 4 + chunk * 2;
     int64 rest = small - smallRows;
     int64 pointer = cast<int64>(sizeof(UnsafePtr<uint8>));
-    int64 restDue = pointer == 8 ? 6564 : 5816;
+    int64 restDue = pointer == 8 ? 6580 : 5832;
     if (rest != restDue) { return "the small context drew ${rest} bytes besides its rows where ${restDue} were due"; }
     if (defaults != rows + rest) {
         int64 off = defaults - rows - rest;
         return "the defaults drew ${defaults} bytes, ${off} more than their rows and the rest";
     }
-    int64 due = pointer == 8 ? 2531236 : 2477240;
+    int64 due = pointer == 8 ? 2547636 : 2493640;
     return defaults == due ? "" : "the defaults drew ${defaults} bytes where ${due} were due";
 }
 
@@ -806,6 +807,6 @@ fn void nodesTests(ref Tally t) {
               why: chunkBytes());
     t.verdict(name: "capacities: a channel more takes 512 bytes in every node slot, the destination's among them",
               why: channelBytes());
-    t.verdict(name: "capacities: a context draws each row's cost times its capacity and 6,564 bytes besides (5,816 on wasm32), 2,531,236 at the defaults (2,477,240)",
+    t.verdict(name: "capacities: a context draws each row's cost times its capacity and 6,580 bytes besides (5,832 on wasm32), 2,547,636 at the defaults (2,493,640)",
               why: defaultsAddUp());
 }

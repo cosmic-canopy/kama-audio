@@ -159,6 +159,18 @@
           },
           "code": 138932,
           "why": "AUD-30 step 2b: AudioError gains TooManyVoices and InvalidAccess's message names a sound of another mixer, about 160 bytes more of text in the wasm's data, 160 to 179 B raw on the routes; its code is 3 B more, the message's one more case, the worklet's unchanged, and no function of audio::sound is linked into the loop"
+        },
+        {
+          "date": "2026-12-16",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 82917,
+            "loop.js": 13766,
+            "loop-worklet.js": 43051
+          },
+          "code": 139734,
+          "why": "Decision 107: a source stops with a fade that starts where its command lands, which every program links, the render unable to know none will come: the renderer's fade, levelAt, applyFade and the Stop command's take-over of a fade under way, in the worklet's own instance, 1,486 B raw; and the program side's checks of a fade's frames, AudioError's VoiceGone with its message and a stop's text with its fade in the page's wasm, 1,378 B raw. Calling the fade once after the render's match, not in each source kind's arm, where -O3 inlined it twice, gave 272 and 320 B of them back."
         }
       ]
     },
@@ -307,6 +319,17 @@
           },
           "code": 96025,
           "why": "AUD-30 step 2b: AudioError gains TooManyVoices and InvalidAccess's message names a sound of another mixer, about 160 bytes more of text in the wasm's data, 160 to 179 B raw on the routes; its code is 3 B more, the message's one more case, the worklet's unchanged, and no function of audio::sound is linked into the loop"
+        },
+        {
+          "date": "2026-12-16",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 82782,
+            "loop.js": 13650
+          },
+          "code": 96432,
+          "why": "Decision 107: a source stops with a fade that starts where its command lands, which every program links: the renderer's fade, levelAt, applyFade and the Stop command's take-over of a fade under way, and the program side's checks of a fade's frames, AudioError's VoiceGone with its message and a stop's text with its fade, 1,364 B raw in the one wasm. Calling the fade once after the render's match, not in each source kind's arm, where -O3 inlined it twice, gave 272 B of them back."
         }
       ]
     },
@@ -456,6 +479,18 @@
           },
           "code": 137573,
           "why": "AUD-30 step 2b: AudioError gains TooManyVoices and InvalidAccess's message names a sound of another mixer, about 160 bytes more of text in the wasm's data, 160 to 179 B raw on the routes; its code is 3 B more, the message's one more case, the worklet's unchanged, and no function of audio::sound is linked into the loop"
+        },
+        {
+          "date": "2026-12-16",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 81510,
+            "loop.js": 13786,
+            "loop-worklet.js": 43051
+          },
+          "code": 138347,
+          "why": "Decision 107: a source stops with a fade that starts where its command lands, which every program links, the render unable to know none will come: the renderer's fade, levelAt, applyFade and the Stop command's take-over of a fade under way, in the worklet's own instance, 1,486 B raw; and the program side's checks of a fade's frames, AudioError's VoiceGone with its message and a stop's text with its fade in the page's wasm, 1,378 B raw. Calling the fade once after the render's match, not in each source kind's arm, where -O3 inlined it twice, gave 272 and 320 B of them back."
         }
       ]
     }

@@ -31,6 +31,13 @@
           "context": 2530724,
           "buffer": 384200,
           "why": "Decisions 105 and 106: a node's parameters past its own two come from a pool the context declares, parameterCapacity, 1,280 by default, two a chunk, each chunk 160 bytes across both sides and the snapshot (102,400 B); each slot holds the heads of its chains on each side, 16 B a node row (16,384 B at 1,024 rows); and the listener's nine parameters are the context's own, its row and four chunks past the pool, beside the destination's heads and the chains' own fields (1,104 B; 1,040 on wasm32). The loop declares the defaults and makes no panner."
+        },
+        {
+          "date": "2026-12-16",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2547124,
+          "buffer": 384200,
+          "why": "Decision 107: a source stops with a fade that starts where its command lands, three fields on the audio side's node record, 24 bytes, of which moving its two flags together gave 8 back, so 16 bytes a node row: 16,384 at the loop's 1,024 nodes and 16 for the destination's row; the WAV's buffer unchanged."
         }
       ]
     },
@@ -64,6 +71,13 @@
           "context": 2476728,
           "buffer": 384124,
           "why": "Decisions 105 and 106: a node's parameters past its own two come from a pool the context declares, parameterCapacity, 1,280 by default, two a chunk, each chunk 160 bytes across both sides and the snapshot (102,400 B); each slot holds the heads of its chains on each side, 16 B a node row (16,384 B at 1,024 rows); and the listener's nine parameters are the context's own, its row and four chunks past the pool, beside the destination's heads and the chains' own fields (1,104 B; 1,040 on wasm32). The loop declares the defaults and makes no panner."
+        },
+        {
+          "date": "2026-12-16",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2493128,
+          "buffer": 384124,
+          "why": "Decision 107: a source stops with a fade that starts where its command lands, three fields on the audio side's node record, 24 bytes, of which moving its two flags together gave 8 back, so 16 bytes a node row: 16,384 at the loop's 1,024 nodes and 16 for the destination's row; the WAV's buffer unchanged."
         }
       ]
     }

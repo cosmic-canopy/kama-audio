@@ -21,7 +21,7 @@ import { audio::graph::ContextState, audio::graph::ContextKey, audio::graph::Com
          audio::graph::stateFrom, audio::graph::OfflineRender, audio::graph::offlineFrom, audio::graph::shapeSupported, audio::graph::MOST_CHANNELS, AudioMemory, RenderRequest,
          AudioDestinationNode, AudioListener, std::memory::Shared };
 
-export { BaseAudioContext, OfflineAudioContext, OfflineAudioContextOptions, AudioError };
+export { BaseAudioContext, OfflineAudioContext, OfflineAudioContextOptions, AudioError, AudioEngineStats };
 
 // Why a context or a node was not made.
 type enum AudioError implements Error {
@@ -70,6 +70,25 @@ type contract BaseAudioContext for resource {
 
     // The state a node made from this context holds. Only the package can build a key.
     fn Shared<ContextState, AudioMemory> stateFor(ContextKey key);
+}
+
+// The engine's own counts since the context's make (AUD-48), not Web Audio's, beside Web Audio 1.1's `playbackStats`,
+// which are the device's: its calls that landed late and by how much, what it refused, and the most it held at once
+// against each declared capacity, so a program sees how far ahead to stamp its calls and how large to declare.
+type value AudioEngineStats {
+    public int64 lateCalls = 0;            // the starts, stops and parameters' events applied after their time
+    public float64 maximumLateness = 0;    // the most seconds one of them was applied after its time
+    public int64 refusedCommands = 0;      // the commands the audio side refused: a fault of the package's, never a call's
+    public int64 downMixes = 0;            // the quanta a node played down-mixed to channelCapacity (decision 38)
+    public isize maximumNodes = 0;         // node rows held: the program's nodes and those dropped not yet freed
+    public isize maximumConnections = 0;   // of connectionCapacity
+    public isize maximumEvents = 0;        // automation events, of eventCapacity
+    public isize maximumBuffers = 0;       // of bufferCapacity
+    public isize maximumParameters = 0;    // of parameterCapacity, two a chunk
+    public isize maximumBacklog = 0;       // the calls waiting for a flush, of backlogCapacity
+    public isize maximumLeftBehind = 0;    // the calls a flush left in the backlog for want of room in the ring
+
+    public ctor make() { }
 }
 
 // Web Audio's `OfflineAudioContextOptions`, with the package's declared capacities and the program's memory (decision 6).
@@ -122,7 +141,6 @@ type resource OfflineAudioContext implements BaseAudioContext {
     friend audiotests::markIn[mark];
     friend audiotests::orderAtIn[orderAt];
     friend audiotests::mutedIn[muted];
-    friend audiotests::lateIn[late];
     friend audiotests::downMixedIn[downMixed];
     friend audiotests::walkedIn[walked];
     friend audiotests::copiesIn[copiesMade];
@@ -208,6 +226,10 @@ type resource OfflineAudioContext implements BaseAudioContext {
     // Web Audio's `currentTime`: the frames rendered so far over the sample rate, in seconds.
     public const fn float64 currentTime() { return this.state.currentTime(); }
 
+    // The engine's own counts since the make (AUD-48), as the last update read them: each context's, not the contract's,
+    // so no program links the read unless it calls it.
+    public const fn AudioEngineStats engineStats() { return this.state.engineStats(); }
+
     // Web Audio's `destination`: the node whose input the context renders, made with the context.
     public fn AudioDestinationNode destination() { return AudioDestinationNode.of(state: copy this.state); }
 
@@ -270,11 +292,8 @@ type resource OfflineAudioContext implements BaseAudioContext {
     // Whether `node` is muted, in a cycle.
     private const fn bool muted(int64 node) { return this.state.muted(id: node); }
 
-    // The starts, stops and automation events the audio side applied late.
-    private const fn int64 late() { return this.state.late(); }
-
     // How many times the audio side down-mixed a node's channels to the most a node carries, once a quantum each
-    // (decision 38). Public with playback statistics.
+    // (decision 38), between updates too: the tests' seam. `engineStats()` reads it as the last update took it.
     private const fn int64 downMixed() { return this.state.downMixed(); }
 
     // The nodes its audio side's walks visited in the last quantum, in place, or none by message (AUD-43): the tests' seam.

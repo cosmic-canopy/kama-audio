@@ -38,6 +38,13 @@
           "context": 2547124,
           "buffer": 384200,
           "why": "Decision 107: a source stops with a fade that starts where its command lands, three fields on the audio side's node record, 24 bytes, of which moving its two flags together gave 8 back, so 16 bytes a node row: 16,384 at the loop's 1,024 nodes and 16 for the destination's row; the WAV's buffer unchanged."
+        },
+        {
+          "date": "2026-12-16",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2547220,
+          "buffer": 384200,
+          "why": "AUD-48, the engine's counts public through engineStats(): 96 bytes of the context's state on each pointer width, eight for each count added: a high water in the node and buffer slot tables and in each side's connections, timelines and pool of chunks, 64; the engine's most lateness, 8; and the snapshot header's, in its three copies, 24. No row costs more"
         }
       ]
     },
@@ -78,6 +85,13 @@
           "context": 2493128,
           "buffer": 384124,
           "why": "Decision 107: a source stops with a fade that starts where its command lands, three fields on the audio side's node record, 24 bytes, of which moving its two flags together gave 8 back, so 16 bytes a node row: 16,384 at the loop's 1,024 nodes and 16 for the destination's row; the WAV's buffer unchanged."
+        },
+        {
+          "date": "2026-12-16",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2493224,
+          "buffer": 384124,
+          "why": "AUD-48, the engine's counts public through engineStats(): 96 bytes of the context's state on each pointer width, eight for each count added: a high water in the node and buffer slot tables and in each side's connections, timelines and pool of chunks, 64; the engine's most lateness, 8; and the snapshot header's, in its three copies, 24. No row costs more"
         }
       ]
     }

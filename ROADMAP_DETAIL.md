@@ -140,22 +140,6 @@ stand.
   target continuous but still steps a ramp whose end has passed.
 - **Done:** AUD-30's bus levels, ducking and emitters change through it, each held by a golden on every leg.
 
-<a id="counts"></a>
-## AUD-48: the engine's counts, public
-
-From the audit of 2026-12-16 (AUD-47's section).
-- **What a program cannot see.** The snapshot already carries the audio side's counts, the nodes, events and buffers
-  held, the commands refused, those applied late and the down-mixes, and the backlog keeps its high water and the most
-  it had left; only the tests reach them (SPEC.md § `audio::OfflineAudioContext`: the tests' `lateIn` reads the late
-  calls "until playback statistics make the count public"). So a program cannot learn that its timed calls land late, or
-  by how much, to choose how far ahead it stamps (decision 10, and AUD-30's measurement of it); cannot size its
-  capacities from their high water; and never sees a refused command, a fault of the package's, in the field.
-- **The peers:** FMOD's channels playing, its CPU use and its memory statistics (as generally known).
-- **What it builds:** a read on both contexts beside `playbackStats()`, which holds the device's own: the late calls
-  and the most frames late since the last update, the refusals, the backlog's high water, and what is held against
-  each capacity. Its record's shape is settled in the row. FEATURES' Playback statistics row gains the rung.
-- **Done:** each count read in a case through the public API, and the tests' own seam for it gone.
-
 <a id="playhead"></a>
 ## AUD-49: where a source plays, and a pause
 

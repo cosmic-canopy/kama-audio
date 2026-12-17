@@ -52,6 +52,7 @@ type resource Chains {
     int64 pool = 0;                    // the chunks a program's nodes take: [0, pool), the listener's after them
     int64 freeHead = -1;               // the program side's free list, or NO_CHUNK
     int64 freeCount = 0;
+    int64 mostTaken = 0;               // the program side's most chunks taken at once (AUD-48)
 
     // Every owner's chain empty but the listener's, its four chunks after the pool's, and every chunk of the pool free:
     // listed, the first on top, on the program side (`listed`), else marked free.
@@ -149,7 +150,11 @@ type resource Chains {
             k = k + 1;
         }
         this.freeCount = this.freeCount - count;
+        if (this.pool - this.freeCount > this.mostTaken) { this.mostTaken = this.pool - this.freeCount; }
     }
+
+    // The most chunks of the pool the program side's nodes have held at once (AUD-48).
+    public const fn int64 highWater() { return this.mostTaken; }
 
     // `owner`'s chunks back on the free list, its chain empty.
     public fn void giveBack(int64 owner) {

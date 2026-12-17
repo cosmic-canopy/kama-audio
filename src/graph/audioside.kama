@@ -122,8 +122,6 @@ type resource AudioSide {
 
     public const fn bool isMuted(int64 id) { return this.engine.isMuted(id: id); }
 
-    public const fn int64 late() { return this.engine.late(); }
-
     public const fn int64 downMixed() { return this.engine.downMixed(); }
 
     public const fn int64 walked() { return this.engine.walked(); }

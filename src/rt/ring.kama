@@ -268,6 +268,7 @@ type resource SlotTable<A: Allocator = GlobalAllocator> {
     int64 markedHead = -1;
     int64 markedTail = -1;
     int64 held = 0;       // rows taken, marked or released
+    int64 mostHeld = 0;   // the most rows held at once (AUD-48)
     int64 gone = 0;       // rows retired
 
     // The package's one test seam: the tests program's wrap case sets a free row's generation near the top, since four
@@ -325,6 +326,7 @@ type resource SlotTable<A: Allocator = GlobalAllocator> {
         this.rows[slot].count = 1;
         this.rows[slot].state = RowState::Taken;
         this.held = this.held + 1;
+        if (this.held > this.mostHeld) { this.mostHeld = this.held; }
         return Optional::Some(value: idOf(slot: slot, generation: this.rows[slot].generation));
     }
 
@@ -390,6 +392,9 @@ type resource SlotTable<A: Allocator = GlobalAllocator> {
 
     // How many rows are held: taken, or dropped and not yet freed by the audio side.
     public const fn isize length() { return cast<isize>(this.held); }
+
+    // The most rows it has held at once: what its declared capacity must allow (AUD-48).
+    public const fn isize highWater() { return cast<isize>(this.mostHeld); }
 
     // How many rows it was made with.
     public const fn isize capacity() { return cast<isize>(this.rows.count()); }

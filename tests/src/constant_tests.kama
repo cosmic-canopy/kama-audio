@@ -14,12 +14,9 @@
 
 import { Tally, named, letGo, audioHeldIn, flushSends, expectSent, expectNothingSent, audio::OfflineAudioContext, audio::OfflineAudioContextOptions,
          audio::AudioError, audio::AudioBuffer, audio::RenderRequest, audio::RenderStatus, audio::GainNode,
-         audio::ConstantSourceNode, audio::ConstantSourceOptions, audio::AudioDestinationNode };
+         audio::ConstantSourceNode, audio::ConstantSourceOptions, audio::AudioDestinationNode, audio::AudioEngineStats };
 
-export { constantTests, lateIn, contextOf, constantIn, takes, refuses, rendered, holds };
-
-// The package's seam: the starts the audio side applied late.
-fn int64 lateIn(ref OfflineAudioContext context) { return context.late(); }
+export { constantTests, contextOf, constantIn, takes, refuses, rendered, holds };
 
 // ---- helpers ----------------------------------------------------------------------------------------------------------
 
@@ -342,7 +339,8 @@ unsafe fn string lateStart() {
     if (!why.isEmpty()) { return why; }
     context.update();
     context.update();
-    int64 late = lateIn(context: context);
+    AudioEngineStats counted = context.engineStats();
+    int64 late = counted.lateCalls;
     if (late != 1) { return "the audio side counted ${late} late starts where 1 was due"; }
     RenderStatus s = r.poll();
     AudioBuffer b = match (give s) {
@@ -384,7 +382,8 @@ unsafe fn string startNow() {
     if (!why.isEmpty()) { return why; }
     context.update();
     context.update();
-    int64 late = lateIn(context: context);
+    AudioEngineStats counted = context.engineStats();
+    int64 late = counted.lateCalls;
     if (late != 1) { return "the audio side counted ${late} late starts where 1 was due, the start at frame 1's"; }
     RenderStatus s = r.poll();
     AudioBuffer b = match (give s) {

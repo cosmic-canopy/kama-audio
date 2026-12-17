@@ -15,8 +15,8 @@
 // - The program side's count of events is the audio side's after every update, and the audio side never refuses an
 //   event the program side took, even when calls that each pass the one before land in one quantum (decision 42).
 
-import { Tally, lateIn, refusedIn, takes, refuses, rendered, holds, timeOf, contextWith, playing, sampleAt, near, finished,
-         eventsHeldIn, audioEventsIn, audio::OfflineAudioContext, audio::AudioError, audio::AudioBuffer,
+import { Tally, refusedIn, takes, refuses, rendered, holds, timeOf, contextWith, playing, sampleAt, near, finished,
+         eventsHeldIn, audioEventsIn, audio::AudioEngineStats, audio::OfflineAudioContext, audio::AudioError, audio::AudioBuffer,
          audio::RenderRequest, audio::ConstantSourceNode, audio::AudioParam, audio::OfflineAudioContextOptions };
 
 export { automationTests };
@@ -626,7 +626,8 @@ unsafe fn string lateEvents() {
     isize a = audioEventsIn(context: context);
     if (p != 1 || a != 0) { return "with the set still waiting, the sides counted ${p} and ${a} events where 1 and 0 were due"; }
     context.update();
-    int64 late = lateIn(context: context);
+    AudioEngineStats countedBy = context.engineStats();
+    int64 late = countedBy.lateCalls;
     if (late != 1) { return "the audio side counted ${late} late commands where the set's 1 was due"; }
     Optional<AudioBuffer> rb = finished(request: r);
     AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };

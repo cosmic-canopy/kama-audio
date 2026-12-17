@@ -11,10 +11,10 @@
 //   begun (decision 42), so the program side's count is the audio side's once an update has rendered, and never below
 //   it; a freed node's events come back.
 
-import { Tally, named, drawnFor, gainIn, flushSends, expectSent, expectNothingSent, lateIn, constantIn, takes, refuses, rendered,
+import { Tally, named, drawnFor, gainIn, flushSends, expectSent, expectNothingSent, constantIn, takes, refuses, rendered,
          holds, audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer,
          audio::RenderRequest, audio::RenderStatus, audio::GainNode, audio::ConstantSourceNode, audio::AudioParam,
-         audio::AudioDestinationNode };
+         audio::AudioDestinationNode, audio::AudioEngineStats };
 
 export { paramTests, eventsHeldIn, audioEventsIn, timeOf, contextWith, playing, sampleAt, near, finished };
 
@@ -255,7 +255,8 @@ unsafe fn string clampedToNow() {
     string why = takes(r: op.setValueAtTime(value: 5, startTime: 0.0), what: "5 at time 0, after 256 frames");
     if (!why.isEmpty()) { return why; }
     context.update();
-    int64 late = lateIn(context: context);
+    AudioEngineStats counted = context.engineStats();
+    int64 late = counted.lateCalls;
     if (late != 0) { return "a time clamped to currentTime was counted late: ${late}"; }
     Optional<AudioBuffer> rb = finished(request: r);
     AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };

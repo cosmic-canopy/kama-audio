@@ -312,6 +312,32 @@ fn string freedGoesLast(ref SlotTable<GlobalAllocator> s) {
     return "";
 }
 
+// The most rows held at once (AUD-48): two taken, one freed and one more taken leave it at two, a row marked and not yet
+// freed still held, and a third taken past them raises it to three; a fresh table's is 0.
+fn string mostHeld(ref SlotTable<GlobalAllocator> s) {
+    isize fresh = s.highWater();
+    if (fresh != 0) { return "a fresh table's most held is ${fresh}"; }
+    int64 a = 0;
+    int64 b = 0;
+    string ta = expectTake(s: s, slot: 0, generation: 1, into: a);
+    if (!ta.isEmpty()) { return ta; }
+    string tb = expectTake(s: s, slot: 1, generation: 1, into: b);
+    if (!tb.isEmpty()) { return tb; }
+    string ca = cycle(s: s, id: a);
+    if (!ca.isEmpty()) { return ca; }
+    int64 c = 0;
+    string tc = expectTake(s: s, slot: 2, generation: 1, into: c);
+    if (!tc.isEmpty()) { return tc; }
+    isize most = s.highWater();
+    if (most != 2) { return "two held, one freed and one more taken: the most held is ${most} where 2 was due"; }
+    if (!s.countDown(id: b)) { return "slot 1's last drop was refused"; }
+    int64 d = 0;
+    string td = expectTake(s: s, slot: 3, generation: 1, into: d);
+    if (!td.isEmpty()) { return td; }
+    most = s.highWater();
+    return most == 3 ? "" : "a third taken beside a marked row: the most held is ${most} where 3 was due";
+}
+
 // The order is the order freed, whatever the order the slots were taken in.
 fn string freedInOrder(ref SlotTable<GlobalAllocator> s) {
     InlineArray<int64>#(3) ids = [0; (3)];
@@ -475,6 +501,8 @@ unsafe fn void slotsTests(ref Tally t) {
     withTable(t: t, name: "slots: a freed slot is reused with the next generation, after every slot freed before it",
               capacity: 4, body: freedGoesLast);
     withTable(t: t, name: "slots: slots are reused in the order the reports freed them", capacity: 3, body: freedInOrder);
+    withTable(t: t, name: "slots: the most rows held at once, a marked row among them, which a free never lowers", capacity: 4,
+              body: mostHeld);
     withTable(t: t, name: "slots: a slot whose generation would wrap is retired, never reused", capacity: 2,
               body: wrapRetires);
     withTable(t: t, name: "slots: an id of a row's earlier generation is refused, and changes nothing", capacity: 1,

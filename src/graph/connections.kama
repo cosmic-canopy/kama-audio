@@ -30,6 +30,7 @@ type resource Connections {
     Slots<int64, AudioMemory> heads;   // by slot: the first connection out of it, or NO_CONNECTION
     int64 freeHead = -1;
     int64 used = 0;
+    int64 mostUsed = 0;     // the most connections held at once (AUD-48)
 
     private ctor adopt(Slots<Edge, AudioMemory> edges, Slots<int64, AudioMemory> heads) {
         this.edges = give edges;
@@ -88,6 +89,7 @@ type resource Connections {
         this.edges[e].next = this.heads[slot];
         this.heads[slot] = e;
         this.used = this.used + 1;
+        if (this.used > this.mostUsed) { this.mostUsed = this.used; }
         return true;
     }
 
@@ -146,6 +148,9 @@ type resource Connections {
 
     // How many connections are held.
     public const fn isize length() { return cast<isize>(this.used); }
+
+    // The most it has held at once (AUD-48).
+    public const fn isize highWater() { return cast<isize>(this.mostUsed); }
 
     // How many it was made with.
     public const fn isize capacity() { return cast<isize>(this.edges.count()); }

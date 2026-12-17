@@ -19,7 +19,7 @@
 //   whether the pool has room, and drops by the one rule what the frames rendered have passed, at the call and after
 //   each update, never ahead of the audio side, so it never counts fewer events than the audio side holds.
 
-import { audio::AudioMemory, audio::AudioError, audio::PagePort, audio::PageSegment, FarOptions, flushBytes, openBytes, postBytes,
+import { audio::AudioMemory, audio::AudioError, audio::AudioEngineStats, audio::PagePort, audio::PageSegment, FarOptions, flushBytes, openBytes, postBytes,
          audio::BaseAudioContext, audio::AudioNode, audio::AudioBuffer,
          audio::rt::SlotTable, std::collections::FixedArray, std::memory::AllocError,
          audio::rt::Ring, audio::rt::Backlog, audio::rt::CapacityError, audio::rt::slotOf, audio::rt::generationOf,
@@ -416,6 +416,25 @@ type resource ContextState {
     // rate, in seconds.
     public const fn float64 currentTime() { return cast<float64>(this.renderedSoFar) / cast<float64>(this.rate); }
 
+    // The engine's counts (AUD-48): the audio side's as the snapshot the last update took says, so they read the same on
+    // every route, and the most held at once as the program side's tables keep them.
+    public const fn AudioEngineStats engineStats() {
+        Snapshot taken = this.link.snapshot();
+        AudioEngineStats s = AudioEngineStats.make();
+        s.lateCalls = taken.late;
+        s.maximumLateness = cast<float64>(taken.mostLate) / cast<float64>(this.rate);
+        s.refusedCommands = taken.refused;
+        s.downMixes = taken.downMixed;
+        s.maximumNodes = this.nodes.highWater();
+        s.maximumConnections = this.links.highWater();
+        s.maximumEvents = this.timelines.highWater();
+        s.maximumBuffers = this.bufferIds.highWater();
+        s.maximumParameters = cast<isize>(2 * this.chains.highWater());
+        s.maximumBacklog = this.waiting.highWater();
+        s.maximumLeftBehind = this.waiting.mostLeft();
+        return s;
+    }
+
     // The end of an update, either context's (decisions 9, 10, 42 and 55): the way back read, then the snapshot taken,
     // then the playhead moved to the snapshot's, the frames of the quanta rendered, and each parameter's timeline dropping
     // what they have passed. So the current time is Web Audio's, the time of the frame after the last block the graph
@@ -752,12 +771,6 @@ type resource ContextState {
     public const fn isize audioBuffers() {
         Snapshot taken = this.link.snapshot();
         return match (this.link) { case InPlace(side: s): s.buffers(); case ByMessage(posted: p): cast<isize>(taken.buffers); };
-    }
-
-    // How many starts the audio side applied late.
-    public const fn int64 late() {
-        Snapshot taken = this.link.snapshot();
-        return match (this.link) { case InPlace(side: s): s.late(); case ByMessage(posted: p): taken.late; };
     }
 
     // How many times the audio side down-mixed a node's channels to the capacity, once a quantum each (decision 38).

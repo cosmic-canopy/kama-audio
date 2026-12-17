@@ -23,6 +23,7 @@ type value Snapshot {
     public int64 held = 0;        // the program's nodes the audio side holds
     public int64 refused = 0;     // the commands it has refused
     public int64 late = 0;        // the starts, stops and parameters' commands it applied late
+    public int64 mostLate = 0;    // the most frames one of them was applied after its frame (AUD-48)
     public int64 downMixed = 0;   // the quanta a node was down-mixed to the capacity
     public int64 events = 0;      // the automation events it holds
     public int64 buffers = 0;     // the buffers it holds

@@ -171,6 +171,18 @@
           },
           "code": 139734,
           "why": "Decision 107: a source stops with a fade that starts where its command lands, which every program links, the render unable to know none will come: the renderer's fade, levelAt, applyFade and the Stop command's take-over of a fade under way, in the worklet's own instance, 1,486 B raw; and the program side's checks of a fade's frames, AudioError's VoiceGone with its message and a stop's text with its fade in the page's wasm, 1,378 B raw. Calling the fade once after the render's match, not in each source kind's arm, where -O3 inlined it twice, gave 272 and 320 B of them back."
+        },
+        {
+          "date": "2026-12-16",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 83125,
+            "loop.js": 13790,
+            "loop-worklet.js": 43171
+          },
+          "code": 140086,
+          "why": "AUD-48, the engine's counts public through engineStats() on each context: the audio side counts each late call's lateness, keeps the most and sends it in the snapshot's header, and every table's take keeps its high water, on both sides; 232 B more raw in the worklet's instance, 265 B in the page route's wasm, 269 B without WAV and 265 B in the isolated one's. The read itself is linked only into a program that calls it, the loop not. As a member of BaseAudioContext it was linked into every program whose context goes through the contract, called or not, 1,047 B more of the page's raw wasm, so it is each context's own. After brotli the page route is 352 B more, without WAV 30 B and isolated 108 B: the same code laid out otherwise, since taking out the tests' late seam, code no player links, moved the page route's brotli by 99 B with its raw wasm 4 B less."
         }
       ]
     },
@@ -330,6 +342,17 @@
           },
           "code": 96432,
           "why": "Decision 107: a source stops with a fade that starts where its command lands, which every program links: the renderer's fade, levelAt, applyFade and the Stop command's take-over of a fade under way, and the program side's checks of a fade's frames, AudioError's VoiceGone with its message and a stop's text with its fade, 1,364 B raw in the one wasm. Calling the fade once after the render's match, not in each source kind's arm, where -O3 inlined it twice, gave 272 B of them back."
+        },
+        {
+          "date": "2026-12-16",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 82890,
+            "loop.js": 13650
+          },
+          "code": 96540,
+          "why": "AUD-48, the engine's counts public through engineStats() on each context: the audio side counts each late call's lateness, keeps the most and sends it in the snapshot's header, and every table's take keeps its high water, on both sides; 232 B more raw in the worklet's instance, 265 B in the page route's wasm, 269 B without WAV and 265 B in the isolated one's. The read itself is linked only into a program that calls it, the loop not. As a member of BaseAudioContext it was linked into every program whose context goes through the contract, called or not, 1,047 B more of the page's raw wasm, so it is each context's own. After brotli the page route is 352 B more, without WAV 30 B and isolated 108 B: the same code laid out otherwise, since taking out the tests' late seam, code no player links, moved the page route's brotli by 99 B with its raw wasm 4 B less."
         }
       ]
     },
@@ -491,6 +514,18 @@
           },
           "code": 138347,
           "why": "Decision 107: a source stops with a fade that starts where its command lands, which every program links, the render unable to know none will come: the renderer's fade, levelAt, applyFade and the Stop command's take-over of a fade under way, in the worklet's own instance, 1,486 B raw; and the program side's checks of a fade's frames, AudioError's VoiceGone with its message and a stop's text with its fade in the page's wasm, 1,378 B raw. Calling the fade once after the render's match, not in each source kind's arm, where -O3 inlined it twice, gave 272 and 320 B of them back."
+        },
+        {
+          "date": "2026-12-16",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 81429,
+            "loop.js": 13777,
+            "loop-worklet.js": 43171
+          },
+          "code": 138377,
+          "why": "AUD-48, the engine's counts public through engineStats() on each context: the audio side counts each late call's lateness, keeps the most and sends it in the snapshot's header, and every table's take keeps its high water, on both sides; 232 B more raw in the worklet's instance, 265 B in the page route's wasm, 269 B without WAV and 265 B in the isolated one's. The read itself is linked only into a program that calls it, the loop not. As a member of BaseAudioContext it was linked into every program whose context goes through the contract, called or not, 1,047 B more of the page's raw wasm, so it is each context's own. After brotli the page route is 352 B more, without WAV 30 B and isolated 108 B: the same code laid out otherwise, since taking out the tests' late seam, code no player links, moved the page route's brotli by 99 B with its raw wasm 4 B less."
         }
       ]
     }

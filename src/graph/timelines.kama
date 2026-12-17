@@ -51,6 +51,7 @@ type resource Timelines {
     Slots<int64, AudioMemory> heads;   // by parameter: its first event, or NO_EVENT
     int64 freeHead = -1;
     int64 used = 0;
+    int64 mostUsed = 0;     // the most events held at once (AUD-48)
 
     private ctor adopt(Slots<Point, AudioMemory> points, Slots<int64, AudioMemory> heads) {
         this.points = give points;
@@ -132,6 +133,9 @@ type resource Timelines {
     // How many events every parameter holds, how many the pool has, and how many more it can take.
     public const fn isize length() { return cast<isize>(this.used); }
 
+    // The most events it has held at once (AUD-48).
+    public const fn isize highWater() { return cast<isize>(this.mostUsed); }
+
     public const fn isize capacity() { return cast<isize>(this.points.count()); }
 
     public const fn isize room() { return cast<isize>(this.points.count() - this.used); }
@@ -168,6 +172,7 @@ type resource Timelines {
             this.points[prev].next = e;
         }
         this.used = this.used + 1;
+        if (this.used > this.mostUsed) { this.mostUsed = this.used; }
         return e;
     }
 

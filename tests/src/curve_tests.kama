@@ -10,8 +10,8 @@
 //   that its event has left, however it left: past, cancelled, held, its node freed, its command refused (decision 51).
 
 import { Tally, golden, named, bufferSourceIn, bufferOf, countedIn, flushSends, expectSent, expectNothingSent,
-         buffersHeldIn, audioBuffersIn, eventsHeldIn, audioEventsIn, refusedIn, lateIn, forgeIn, gainIn, takes, refuses,
-         rendered, holds, timeOf, playing, sampleAt, near, finished, audio::OfflineAudioContext,
+         buffersHeldIn, audioBuffersIn, eventsHeldIn, audioEventsIn, refusedIn, forgeIn, gainIn, takes, refuses,
+         rendered, holds, timeOf, playing, sampleAt, near, finished, audio::AudioEngineStats, audio::OfflineAudioContext,
          audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer, audio::AudioBufferSourceNode,
          audio::AudioBufferSourceOptions, audio::AudioDestinationNode, audio::AudioMemory, audio::AudioParam,
          audio::ConstantSourceNode, audio::GainNode, audio::RenderRequest, std::collections::ConstView,
@@ -358,7 +358,8 @@ unsafe fn string fromNow() {
     context.update();
     float32 now = p.value();
     if (now != 0.25) { return "value() was ${now} a quarter of the way through, where 0.25 was due"; }
-    int64 late = lateIn(context: context);
+    AudioEngineStats countedBy = context.engineStats();
+    int64 late = countedBy.lateCalls;
     if (late != 0) { return "a curve clamped to now was counted late ${late} times"; }
     int32 k = 0;
     while (k < 4) {
@@ -935,7 +936,8 @@ unsafe fn string landsLate(ref OfflineAudioContext context, ref AudioParam p, Un
     context.update();
     context.update();
     context.update();
-    int64 late = lateIn(context: context);
+    AudioEngineStats countedBy = context.engineStats();
+    int64 late = countedBy.lateCalls;
     // The curve is late, and its end is not: the end's frame, 512, is not past. The constant's start, at 0, lands after
     // its frame too, but a start at 0 is now and never late.
     if (why.isEmpty() && late != 1) { why = "${late} commands were late where the curve's 1 was due"; }

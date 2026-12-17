@@ -18,9 +18,9 @@
 //   `Range` for a fade negative, not finite or ending at or past 2^51 frames. It crosses as its stop's command, carrying
 //   its frames.
 
-import { Tally, named, letGo, audioHeldIn, rowsHeldIn, lateIn, contextOf, constantIn, takes, refuses, rendered, holds,
+import { Tally, named, letGo, audioHeldIn, rowsHeldIn, contextOf, constantIn, takes, refuses, rendered, holds,
          bufferSourceIn, bufferOf, flushSends, expectSent, expectNothingSent,
-         audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer,
+         audio::AudioEngineStats, audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer,
          audio::RenderRequest, audio::RenderStatus, audio::ConstantSourceNode, audio::AudioDestinationNode,
          audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, std::collections::DynamicArray };
 
@@ -127,7 +127,8 @@ unsafe fn string lateStop() {
     why = takes(r: c1.stop(when: 100.0 / 48000.0), what: "a stop at frame 100, already rendered");
     if (!why.isEmpty()) { return why; }
     context.update();
-    int64 late = lateIn(context: context);
+    AudioEngineStats countedBy = context.engineStats();
+    int64 late = countedBy.lateCalls;
     if (late != 1) { return "the audio side counted ${late} late calls where the stop's 1 was due"; }
     RenderStatus s = r.poll();
     AudioBuffer b = match (give s) {
@@ -336,7 +337,8 @@ unsafe fn string stopAtZero() {
     why = takes(r: c1.stop(when: 0), what: "a stop at 0");
     if (!why.isEmpty()) { return why; }
     context.update();
-    int64 late = lateIn(context: context);
+    AudioEngineStats countedBy = context.engineStats();
+    int64 late = countedBy.lateCalls;
     if (late != 0) { return "the audio side counted ${late} late calls where a stop at 0 is now"; }
     RenderStatus s = r.poll();
     AudioBuffer b = match (give s) {
@@ -460,7 +462,8 @@ unsafe fn string fadeLanding(float64 when, int64 late) {
     context.update();
     context.update();
     context.update();
-    int64 counted = lateIn(context: context);
+    AudioEngineStats countedBy = context.engineStats();
+    int64 counted = countedBy.lateCalls;
     if (counted != late) { return "the audio side counted ${counted} late calls where ${late} were due"; }
     RenderStatus s = r.poll();
     AudioBuffer b = match (give s) {

@@ -1527,7 +1527,39 @@ natively. What it built is SPEC.md; how, session by session, follows.
          Also read and found right as they are: the decode at the file's rate, the loop points, untimed connections, a
          late start playing from its offset, context-wide suspend, polled state, the strict refusals, the channel and
          rate ranges, and a write into a playing buffer going to a copy.
-       - **Next:** AUD-48, then step 3, limits and stealing.
+       - **CI on `0da6001`:** Windows green; Linux counted the loop's render at 17,251,374 instructions a second, 750
+         over its record (0.0043 %). Counted function by function in the container, `04a076c` against `4aa70a5`, the
+         whole rise is `Engine::render`'s, 24 a quantum on aarch64: step 2c's fade test after each node renders, and the
+         node's state, three fields larger, copied out of the node table for each node. Recorded with that reason
+         (`9ce459f`).
+       - **AUD-48, built and its row retired** (2026-12-16; SPEC.md § `audio::AudioEngineStats`): the engine's own
+         counts, public. Details settled for the owner to object to:
+         - **`AudioEngineStats`, read by `engineStats()` on each context:** the late calls and the most seconds one was
+           late, the commands refused, the down-mixes, and the most held at once of each declared capacity (node rows,
+           connections, events, buffers, parameters, the backlog's calls and the most a flush left behind);
+         - **counted since the context's make, never reset,** where the row's detail had "since the last update": a
+           window is the program's subtraction, and a high water's reset comes when a program asks for one;
+         - **the audio side's counts as the snapshot the last update took them,** its header 8 B more with the most
+           lateness, so they read the same in place, through the shared copies and by message; the high waters the
+           program side's tables', read live;
+         - **on each context, not on `BaseAudioContext`:** a contract's member is linked into every program whose
+           context goes through the contract, called or not, 1,047 B of the loop's page wasm raw that it never calls;
+         - **an event is late only when its command lands after the playhead the call read,** since a time before
+           `currentTime()` is clamped to it, as Web Audio's is, found when the first case's past event was not late;
+         - **the late calls' seam is gone,** `audiotests::lateIn` and the private chain only it read, its six reads now
+           through `engineStats()`, each after an update; `refusedIn` and `downMixedIn` stay, read between the quanta a
+           case runs by hand, which the public read cannot see.
+         Red first on 8 of its 10 cases against a stub that counted nothing; the fresh context's, green on it, and
+         `lateEventCounted`, written once the clamp was found, proved by mutation. `heldAtMost` was sharpened before
+         its mutations so a high water answering the count at its last take is caught: more dropped than is made
+         again, then every most held. Its ring is 64, since a buffer let go is forgotten only at a flush that leaves
+         the backlog empty, which a ring of 32 did not at the first update. 33 mutations, all caught. 594 cases natively in debug, none
+         failed, and 574 on wasm in debug. Its cost: 96 B of a context's state (`cost.json` re-recorded); the loop's page web code
+         140,086 B, 352 more after brotli, 265 B raw on its wasm and 232 B on its worklet's instance (`web-size.json`
+         re-recorded); the loop's render 1,500 instructions a second of audio fewer on aarch64, 4 a quantum in
+         `stageSnapshot`, counted in the container; the FEATURES budgets 140.1 KB and 2.49 MB, WAV's 1.7 KB after brotli though its raw code is 4 B less, and Playback
+         statistics `built`.
+       - **Next:** step 3, limits and stealing.
        - **The empty `kama.lock` at the package's root,** dated 2026-12-15 and untracked, is not this session's, and is
          left as found.
 

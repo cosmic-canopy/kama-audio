@@ -299,6 +299,7 @@ type resource Engine {
     int64 clock = 0;                     // the first frame of the next quantum
     int64 refusedCount = 0;
     int64 lateCount = 0;
+    int64 lateMost = 0;                  // the most frames a late call landed after its frame (AUD-48)
     int64 downMixedCount = 0;            // the quanta a node was down-mixed to the capacity (decision 38)
     int64 ordered = 0;
     bool walkDue = false;    // a release, a released source's end or a cut from all, so the walk is due
@@ -327,6 +328,7 @@ type resource Engine {
         this.clock = 0;
         this.refusedCount = 0;
         this.lateCount = 0;
+        this.lateMost = 0;
         this.downMixedCount = 0;
         this.ordered = 0;
         this.walkDue = false;
@@ -401,6 +403,7 @@ type resource Engine {
         head.held = cast<int64>(this.nodes.length() - 1);
         head.refused = this.refusedCount;
         head.late = this.lateCount;
+        head.mostLate = this.lateMost;
         head.downMixed = this.downMixedCount;
         head.events = cast<int64>(this.automation.length());
         head.buffers = cast<int64>(this.views.length());
@@ -1089,7 +1092,7 @@ type resource Engine {
                             if (f < this.clock) {
                                 now.start = this.clock;
                                 // A start at 0 is Web Audio's "now", a call with no time of its own: never late.
-                                if (f > 0) { this.lateCount = this.lateCount + 1; }
+                                if (f > 0) { this.countLate(frame: f); }
                             } else {
                                 now.start = f;
                                 // A buffer source keeps its start's fraction for its first frame; a late start has none.
@@ -1113,7 +1116,7 @@ type resource Engine {
                             if (f < this.clock) {
                                 from = this.clock;
                                 // A stop at 0 is Web Audio's "now", a call with no time of its own: never late.
-                                if (f > 0) { this.lateCount = this.lateCount + 1; }
+                                if (f > 0) { this.countLate(frame: f); }
                             }
                             if (over > 0 && n.fadeFrom >= 0 && n.fadeFrom < this.clock) {
                                 // A fade landing on one under way takes over where it lands, from the level that one
@@ -1335,7 +1338,7 @@ type resource Engine {
             this.refusedCount = this.refusedCount + 1;
             return -1;
         }
-        if (frame < this.clock) { this.lateCount = this.lateCount + 1; }
+        if (frame < this.clock) { this.countLate(frame: frame); }
         return p;
     }
 
@@ -1521,9 +1524,12 @@ type resource Engine {
         };
     }
 
-    // How many starts, stops and parameters' commands it applied late, their frame already rendered when their command
-    // landed (decision 32).
-    public const fn int64 late() { return this.lateCount; }
+    // A call due at `frame`, before this quantum's, applied in it: counted late, and by how many frames (AUD-48).
+    @noheap fn void countLate(int64 frame) {
+        this.lateCount = this.lateCount + 1;
+        int64 by = this.clock - frame;
+        if (by > this.lateMost) { this.lateMost = by; }
+    }
 
     // How many times a node's channels were down-mixed to the capacity, once a quantum each (decision 38).
     public const fn int64 downMixed() { return this.downMixedCount; }

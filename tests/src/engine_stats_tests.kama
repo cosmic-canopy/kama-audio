@@ -1,0 +1,374 @@
+// playback-stats, the engine's own counts (AUD-48; AGENTS.audio.md decisions 32, 38 and 42): `engineStats()` on both
+// contexts, not Web Audio's, beside Web Audio 1.1's `playbackStats`, which are the device's.
+// - The audio side's counts are as the last update read them: the starts, stops and parameters' events applied after
+//   their time, and the most seconds one was late, a call at 0 ("now") never among them; the commands it refused; and
+//   the quanta a node played down-mixed. They cross in the snapshot's header, so they read the same on every route.
+// - The most held at once is the program side's, for each declared capacity: node rows, connections, automation
+//   events, buffers and parameters, the backlog's calls, and the calls a flush left behind for want of room in the
+//   ring. Each is a high water: dropping what was held lowers none of them.
+// - A fresh context counts nothing.
+
+import { Tally, named, takes, rowsHeldIn, eventsHeldIn, buffersHeldIn, constantIn, gainIn, pannerIn, forgeIn, bufferSourceIn, bufferOf, routedOf, playOn,
+         optionsAt, contextOn, routeIs, audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError,
+         audio::AudioEngineStats, audio::AudioBuffer, audio::RenderRequest, audio::GainNode, audio::AudioParam,
+         audio::ConstantSourceNode, audio::ConstantSourceOptions, audio::AudioDestinationNode, audio::PannerNode,
+         audio::PannerOptions, audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, audio::AudioContext,
+         audio::AudioMemory, audio::ManualDevice };
+
+export { engineStatsTests };
+
+// ---- helpers ----------------------------------------------------------------------------------------------------------
+
+// "" when every count of `s` is 0, or the first that is not.
+fn string nothingIn(AudioEngineStats s, const ref string moment) {
+    if (s.lateCalls != 0) { return "${moment}: ${s.lateCalls} late calls were counted"; }
+    if (s.maximumLateness != 0) { return "${moment}: the most lateness was ${s.maximumLateness} s"; }
+    if (s.refusedCommands != 0) { return "${moment}: ${s.refusedCommands} refused commands were counted"; }
+    if (s.downMixes != 0) { return "${moment}: ${s.downMixes} down-mixes were counted"; }
+    if (s.maximumNodes != 0) { return "${moment}: the most nodes held was ${s.maximumNodes}"; }
+    if (s.maximumConnections != 0) { return "${moment}: the most connections held was ${s.maximumConnections}"; }
+    if (s.maximumEvents != 0) { return "${moment}: the most events held was ${s.maximumEvents}"; }
+    if (s.maximumBuffers != 0) { return "${moment}: the most buffers held was ${s.maximumBuffers}"; }
+    if (s.maximumParameters != 0) { return "${moment}: the most parameters held was ${s.maximumParameters}"; }
+    if (s.maximumBacklog != 0) { return "${moment}: the most calls waiting was ${s.maximumBacklog}"; }
+    if (s.maximumLeftBehind != 0) { return "${moment}: the most calls left behind was ${s.maximumLeftBehind}"; }
+    return "";
+}
+
+// "" when `s` counts `late` late calls, the most of them `frames` frames late at 48 kHz.
+fn string lateAs(AudioEngineStats s, int64 late, int64 frames, const ref string moment) {
+    if (s.lateCalls != late) { return "${moment}: ${s.lateCalls} late calls were counted where ${late} were due"; }
+    float64 want = cast<float64>(frames) / 48000.0;
+    if (s.maximumLateness != want) {
+        return "${moment}: the most lateness was ${s.maximumLateness} s where ${frames} frames' ${want} s was due";
+    }
+    return "";
+}
+
+// "" when the high water `got` named `what` is `want`.
+fn string mostIs(isize got, isize want, const ref string what) {
+    return got == want ? "" : "the most ${what} held at once was ${got} where ${want} was due";
+}
+
+// "" when `s` holds heldAtMost's most of each table: `nodes` node rows, five connections, three events, two buffers and
+// thirty parameters.
+fn string allMost(AudioEngineStats s, isize nodes) {
+    string why = mostIs(got: s.maximumNodes, want: nodes, what: "nodes");
+    if (why.isEmpty()) { why = mostIs(got: s.maximumConnections, want: 5, what: "connections"); }
+    if (why.isEmpty()) { why = mostIs(got: s.maximumEvents, want: 3, what: "events"); }
+    if (why.isEmpty()) { why = mostIs(got: s.maximumBuffers, want: 2, what: "buffers"); }
+    if (why.isEmpty()) { why = mostIs(got: s.maximumParameters, want: 30, what: "parameters"); }
+    return why;
+}
+
+// An offline context of one channel and 1,024 frames at 48 kHz, rendering a quantum's two an update, with room.
+fn Optional<OfflineAudioContext> roomyContext(isize ring) {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 1024, sampleRate: 48000);
+    o.framesPerUpdate = 256;
+    o.nodeCapacity = 16;
+    o.ringCapacity = ring;
+    o.backlogCapacity = 64;
+    o.connectionCapacity = 16;
+    o.eventCapacity = 16;
+    o.bufferCapacity = 4;
+    o.parameterCapacity = 40;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    return match (give made) {
+        case Ok(value: c): Optional::Some(value: give c);
+        case Err(error: e): Optional::None;
+    };
+}
+
+// ---- the cases --------------------------------------------------------------------------------------------------------
+
+// A fresh context counts nothing, before and after its first update with nothing called.
+unsafe fn string freshCountsNothing() {
+    Optional<OfflineAudioContext> rc = roomyContext(ring: 32);
+    OfflineAudioContext context = match (give rc) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    string why = nothingIn(s: context.engineStats(), moment: "at its make");
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    context.update();
+    return nothingIn(s: context.engineStats(), moment: "after an update");
+}
+
+// A start and a stop each applied after its time are counted, the most lateness the latest of them in frames over the
+// rate, as the last update read them: a start at frame 48 landing at 256, then a stop at 300 landing at 512. A start
+// and a stop at 0, "now", are not late.
+unsafe fn string lateCallsCounted() {
+    Optional<OfflineAudioContext> rc = roomyContext(ring: 32);
+    OfflineAudioContext context = match (give rc) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<ConstantSourceNode> r1 = constantIn(context: context, offset: 1);
+    ConstantSourceNode c1 = match (give r1) { case Some(value: n): give n; case None: { return "the first constant was refused"; } };
+    Optional<ConstantSourceNode> r2 = constantIn(context: context, offset: 2);
+    ConstantSourceNode c2 = match (give r2) { case Some(value: n): give n; case None: { return "the second constant was refused"; } };
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    context.update();
+    string why = takes(r: c1.start(when: 48.0 / 48000.0), what: "1's start at frame 48");
+    if (why.isEmpty()) { why = takes(r: c2.start(when: 0), what: "2's start at 0, now"); }
+    if (!why.isEmpty()) { return why; }
+    why = lateAs(s: context.engineStats(), late: 0, frames: 0, moment: "before the update that sends them");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    why = lateAs(s: context.engineStats(), late: 1, frames: 208, moment: "after the start at 48 landed at 256");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: c1.stop(when: 300.0 / 48000.0), what: "1's stop at frame 300");
+    if (why.isEmpty()) { why = takes(r: c2.stop(when: 0), what: "2's stop at 0, now"); }
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    return lateAs(s: context.engineStats(), late: 2, frames: 212, moment: "after the stop at 300 landed at 512");
+}
+
+// A parameter's event applied after its time is counted, by how much: a time before `currentTime()` is that time
+// (Web Audio's clamp, decision 42), so with a ring of one an event at frame 310 waits behind one at 300, which lands at
+// 256, and lands at 512, 202 frames late.
+unsafe fn string lateEventCounted() {
+    Optional<OfflineAudioContext> rc = roomyContext(ring: 1);
+    OfflineAudioContext context = match (give rc) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<GainNode> rg = gainIn(context: context);
+    GainNode g = match (give rg) { case Some(value: n): give n; case None: { return "the gain was refused"; } };
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    context.update();
+    AudioParam level = g.gain();
+    string why = takes(r: level.setValueAtTime(value: 0.5, startTime: 300.0 / 48000.0), what: "the event at frame 300");
+    if (why.isEmpty()) { why = takes(r: level.setValueAtTime(value: 0.25, startTime: 310.0 / 48000.0), what: "the event at frame 310"); }
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    why = lateAs(s: context.engineStats(), late: 0, frames: 0, moment: "after the event at 300 landed at 256");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    return lateAs(s: context.engineStats(), late: 1, frames: 202, moment: "after the event at 310 landed at 512");
+}
+
+// A lesser lateness after a greater leaves the most as it was: a start at frame 500 landing at 512, 12 frames late,
+// after one at 48 landing at 256.
+unsafe fn string mostLatenessKept() {
+    Optional<OfflineAudioContext> rc = roomyContext(ring: 32);
+    OfflineAudioContext context = match (give rc) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<ConstantSourceNode> r1 = constantIn(context: context, offset: 1);
+    ConstantSourceNode c1 = match (give r1) { case Some(value: n): give n; case None: { return "the first constant was refused"; } };
+    Optional<ConstantSourceNode> r2 = constantIn(context: context, offset: 2);
+    ConstantSourceNode c2 = match (give r2) { case Some(value: n): give n; case None: { return "the second constant was refused"; } };
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    context.update();
+    string why = takes(r: c1.start(when: 48.0 / 48000.0), what: "1's start at frame 48");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    why = takes(r: c2.start(when: 500.0 / 48000.0), what: "2's start at frame 500");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    return lateAs(s: context.engineStats(), late: 2, frames: 208, moment: "after 12 frames late on 208");
+}
+
+// The audio side's refusal of a command no call sends, a release of a node it never held, is counted.
+unsafe fn string refusalsCounted() {
+    Optional<OfflineAudioContext> rc = roomyContext(ring: 32);
+    OfflineAudioContext context = match (give rc) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    if (!forgeIn(context: context, made: false, node: 7)) { return "the forged release found no room"; }
+    if (!forgeIn(context: context, made: false, node: 9)) { return "the second forged release found no room"; }
+    context.update();
+    AudioEngineStats s = context.engineStats();
+    return s.refusedCommands == 2 ? "" : "${s.refusedCommands} refused commands were counted where 2 were due";
+}
+
+// A buffer of six channels and 300 frames in nodes that carry 2 is counted down-mixed once a quantum it plays: three.
+unsafe fn string downMixesCounted() {
+    OfflineAudioContextOptions co = OfflineAudioContextOptions.make(length: 512, sampleRate: 48000);
+    co.numberOfChannels = 2;
+    co.framesPerUpdate = 512;
+    co.nodeCapacity = 4;
+    co.ringCapacity = 32;
+    co.backlogCapacity = 32;
+    co.connectionCapacity = 16;
+    co.bufferCapacity = 4;
+    Result<OfflineAudioContext, AudioError> got = OfflineAudioContext.make(options: co);
+    OfflineAudioContext context = match (give got) { case Ok(value: c): give c; case Err(error: e): { return "the context was refused"; } };
+    Optional<AudioBuffer> made = bufferOf(channels: 6, length: 300, rate: 48000);
+    AudioBuffer b = match (give made) { case Some(value: x): give x; case None: { return "the buffer was refused"; } };
+    Optional<AudioBufferSourceNode> player = bufferSourceIn(context: context, options: AudioBufferSourceOptions.make());
+    AudioBufferSourceNode s = match (give player) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+    AudioDestinationNode d = context.destination();
+    Optional<float64> none = Optional::None;
+    string why = takes(r: s.setBuffer(buffer: give b), what: "the set");
+    if (why.isEmpty()) { why = takes(r: s.connect(destination: d), what: "the connect"); }
+    if (why.isEmpty()) { why = takes(r: s.start(when: 0, offset: 0, duration: none), what: "the start"); }
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    context.update();
+    AudioEngineStats st = context.engineStats();
+    return st.downMixes == 3 ? "" : "${st.downMixes} down-mixes were counted where the 3 quanta it played were due";
+}
+
+// The most held at once of each declared capacity, which a drop and a render never lower, and which a take after them
+// below the most leaves as it was. Held at once: nine nodes (two constants, two gains, three panners and two buffer
+// sources), five connections, three events on a gain at frames 100, 200 and 300, the two sources' buffers, held for the
+// audio side once each starts (decision 44), and the panners' thirty parameters past their own two. Then a constant, a
+// gain, two panners and a source are dropped, with two of the connections, the render passes the first two events, and
+// the dropped source's end lets its 64 frames go while the kept one's 2,048 play on, so four nodes, three connections,
+// one event, one buffer and ten parameters are held. A gain, connected and given an event, and a panner made then hold
+// six nodes, four connections, two events and twenty parameters, each below its most, which stays; four gains more raise
+// the nodes' most to ten.
+unsafe fn string heldAtMost() {
+    Optional<OfflineAudioContext> rc = roomyContext(ring: 64);   // every command of the first update sent in it
+    OfflineAudioContext context = match (give rc) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<ConstantSourceNode> r1 = constantIn(context: context, offset: 1);
+    ConstantSourceNode c1 = match (give r1) { case Some(value: n): give n; case None: { return "the first constant was refused"; } };
+    Optional<GainNode> rg1 = gainIn(context: context);
+    GainNode g1 = match (give rg1) { case Some(value: n): give n; case None: { return "the first gain was refused"; } };
+    Optional<PannerNode> rp = pannerIn(context: context, options: PannerOptions.make());
+    PannerNode p = match (give rp) { case Some(value: n): give n; case None: { return "the panner was refused"; } };
+    Optional<AudioBuffer> rb1 = bufferOf(channels: 1, length: 2048, rate: 48000);
+    AudioBuffer b1 = match (give rb1) { case Some(value: x): give x; case None: { return "the first buffer was refused"; } };
+    Optional<AudioBuffer> rb2 = bufferOf(channels: 1, length: 64, rate: 48000);
+    AudioBuffer b2 = match (give rb2) { case Some(value: x): give x; case None: { return "the second buffer was refused"; } };
+    Optional<AudioBufferSourceNode> rs1 = bufferSourceIn(context: context, options: AudioBufferSourceOptions.make());
+    AudioBufferSourceNode s1 = match (give rs1) { case Some(value: n): give n; case None: { return "the first source was refused"; } };
+    AudioDestinationNode d = context.destination();
+    string why = takes(r: s1.setBuffer(buffer: give b1), what: "the first source's buffer");
+    if (why.isEmpty()) { why = takes(r: c1.connect(destination: g1), what: "1's connect to the gain"); }
+    if (why.isEmpty()) { why = takes(r: g1.connect(destination: d), what: "the gain's connect"); }
+    if (why.isEmpty()) { why = takes(r: s1.connect(destination: g1), what: "the source's connect"); }
+    AudioParam level = g1.gain();
+    if (why.isEmpty()) { why = takes(r: level.setValueAtTime(value: 0.5, startTime: 100.0 / 48000.0), what: "the first event"); }
+    if (why.isEmpty()) { why = takes(r: level.setValueAtTime(value: 0.25, startTime: 200.0 / 48000.0), what: "the second event"); }
+    if (why.isEmpty()) { why = takes(r: level.setValueAtTime(value: 1, startTime: 300.0 / 48000.0), what: "the third event"); }
+    Optional<float64> none = Optional::None;
+    if (why.isEmpty()) { why = takes(r: s1.start(when: 0, offset: 0, duration: none), what: "the first source's start"); }
+    if (!why.isEmpty()) { return why; }
+    {
+        Optional<ConstantSourceNode> r2 = constantIn(context: context, offset: 2);
+        ConstantSourceNode c2 = match (give r2) { case Some(value: n): give n; case None: { return "the second constant was refused"; } };
+        Optional<GainNode> rg2 = gainIn(context: context);
+        GainNode g2 = match (give rg2) { case Some(value: n): give n; case None: { return "the second gain was refused"; } };
+        Optional<PannerNode> rp2 = pannerIn(context: context, options: PannerOptions.make());
+        PannerNode p2 = match (give rp2) { case Some(value: n): give n; case None: { return "the second panner was refused"; } };
+        Optional<PannerNode> rp3 = pannerIn(context: context, options: PannerOptions.make());
+        PannerNode p3 = match (give rp3) { case Some(value: n): give n; case None: { return "the third panner was refused"; } };
+        Optional<AudioBufferSourceNode> rs2 = bufferSourceIn(context: context, options: AudioBufferSourceOptions.make());
+        AudioBufferSourceNode s2 = match (give rs2) { case Some(value: n): give n; case None: { return "the second source was refused"; } };
+        why = takes(r: s2.setBuffer(buffer: give b2), what: "the second source's buffer");
+        if (why.isEmpty()) { why = takes(r: c2.connect(destination: g2), what: "2's connect to the second gain"); }
+        if (why.isEmpty()) { why = takes(r: s2.connect(destination: g2), what: "the second source's connect"); }
+        if (why.isEmpty()) { why = takes(r: s2.start(when: 0, offset: 0, duration: none), what: "the second source's start"); }
+        if (!why.isEmpty()) { return why; }
+    }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    context.update();
+    context.update();
+    isize rows = rowsHeldIn(context: context);
+    isize events = eventsHeldIn(context: context);
+    isize buffers = buffersHeldIn(context: context);
+    if (rows != 4 || events != 1 || buffers != 1) {
+        return "after the drops and the render, ${rows} rows, ${events} events and ${buffers} buffers were held, where 4, 1 and 1 were due";
+    }
+    AudioEngineStats s = context.engineStats();
+    why = allMost(s: s, nodes: 9);
+    if (!why.isEmpty()) { return "after the drops and the render: ${why}"; }
+    Optional<GainNode> rg3 = gainIn(context: context);
+    GainNode g3 = match (give rg3) { case Some(value: n): give n; case None: { return "the gain past the drops was refused"; } };
+    Optional<PannerNode> rp4 = pannerIn(context: context, options: PannerOptions.make());
+    PannerNode p4 = match (give rp4) { case Some(value: n): give n; case None: { return "the panner past the drops was refused"; } };
+    why = takes(r: g3.connect(destination: d), what: "the connect past the drops");
+    AudioParam again = g3.gain();
+    if (why.isEmpty()) { why = takes(r: again.setValueAtTime(value: 0.5, startTime: 0.5), what: "the event past the drops"); }
+    if (!why.isEmpty()) { return why; }
+    s = context.engineStats();
+    why = allMost(s: s, nodes: 9);
+    if (!why.isEmpty()) { return "with a gain, a connection, an event and a panner taken below the most: ${why}"; }
+    Optional<GainNode> rg4 = gainIn(context: context);
+    GainNode g4 = match (give rg4) { case Some(value: n): give n; case None: { return "the first gain past the most was refused"; } };
+    Optional<GainNode> rg5 = gainIn(context: context);
+    GainNode g5 = match (give rg5) { case Some(value: n): give n; case None: { return "the second gain past the most was refused"; } };
+    Optional<GainNode> rg6 = gainIn(context: context);
+    GainNode g6 = match (give rg6) { case Some(value: n): give n; case None: { return "the third gain past the most was refused"; } };
+    Optional<GainNode> rg7 = gainIn(context: context);
+    GainNode g7 = match (give rg7) { case Some(value: n): give n; case None: { return "the fourth gain past the most was refused"; } };
+    s = context.engineStats();
+    return mostIs(got: s.maximumNodes, want: 10, what: "nodes, with four made past six held,");
+}
+
+// The most calls waiting for a flush, and the most a flush left behind with the ring full: ten makes before the first
+// update, a ring of four taking four and leaving six, the next taking four of those and leaving two.
+unsafe fn string backlogAtMost() {
+    Optional<OfflineAudioContext> rc = roomyContext(ring: 4);
+    OfflineAudioContext context = match (give rc) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    {
+        Optional<ConstantSourceNode> a = constantIn(context: context, offset: 1);
+        Optional<ConstantSourceNode> b = constantIn(context: context, offset: 1);
+        Optional<ConstantSourceNode> c = constantIn(context: context, offset: 1);
+        Optional<ConstantSourceNode> e = constantIn(context: context, offset: 1);
+        Optional<ConstantSourceNode> f = constantIn(context: context, offset: 1);
+        Optional<ConstantSourceNode> g = constantIn(context: context, offset: 1);
+        Optional<ConstantSourceNode> h = constantIn(context: context, offset: 1);
+        Optional<ConstantSourceNode> i = constantIn(context: context, offset: 1);
+        Optional<ConstantSourceNode> j = constantIn(context: context, offset: 1);
+        Optional<ConstantSourceNode> k = constantIn(context: context, offset: 1);
+        AudioEngineStats s = context.engineStats();
+        if (s.maximumBacklog != 10) { return "with ten makes waiting the most waiting was ${s.maximumBacklog}"; }
+        if (s.maximumLeftBehind != 0) { return "before any flush the most left behind was ${s.maximumLeftBehind}"; }
+        context.update();
+        s = context.engineStats();
+        if (s.maximumLeftBehind != 6) { return "a ring of four taking ten left ${s.maximumLeftBehind} behind, where 6 were due"; }
+        context.update();
+        s = context.engineStats();
+        if (s.maximumBacklog != 10) { return "after two flushes the most waiting was ${s.maximumBacklog} where 10 was due"; }
+        if (s.maximumLeftBehind != 6) { return "after a flush leaving two the most left behind was ${s.maximumLeftBehind} where 6 was due"; }
+    }
+    return "";
+}
+
+// The counts cross in the snapshot: a real-time context on a manual device, in place or by message, counts a start
+// at frame 48 landing at 256 late, as its update after the quantum reads it.
+unsafe fn string realtimeCounts(bool byMessage) {
+    Optional<ManualDevice> md = routedOf(interleaved: true, byMessage: byMessage);
+    ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: optionsAt(rate: 0, memory: AudioMemory.global()));
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    string route = routeIs(context: context, byMessage: byMessage);
+    if (!route.isEmpty()) { return route; }
+    ConstantSourceOptions o = ConstantSourceOptions.make();
+    Result<ConstantSourceNode, AudioError> rc = ConstantSourceNode.make(context: context, options: o);
+    ConstantSourceNode c = match (give rc) { case Ok(value: n): give n; case Err(error: e): { return "the constant was refused"; } };
+    context.update();
+    if (!playOn(device: device, frames: 256)) { return "the device did not run"; }
+    context.update();
+    string why = takes(r: c.start(when: 48.0 / 48000.0), what: "the start at frame 48");
+    if (!why.isEmpty()) { return why; }
+    why = lateAs(s: context.engineStats(), late: 0, frames: 0, moment: "before its update");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+    context.update();
+    return lateAs(s: context.engineStats(), late: 1, frames: 208, moment: "after it landed at 256");
+}
+
+unsafe fn void engineStatsTests(ref Tally t) {
+    t.verdict(name: "playback-stats: the engine's counts are none in a fresh context, before and after its first update",
+              why: freshCountsNothing());
+    t.verdict(name: "playback-stats: the engine counts a start and a stop applied after their time and the most seconds late, never a call at 0, as its last update read them",
+              why: lateCallsCounted());
+    t.verdict(name: "playback-stats: the engine counts a parameter's event applied after its time, and by how much", why: lateEventCounted());
+    t.verdict(name: "playback-stats: the most seconds late is kept past a call less late", why: mostLatenessKept());
+    t.verdict(name: "playback-stats: the engine counts the commands its audio side refused", why: refusalsCounted());
+    t.verdict(name: "playback-stats: the engine counts the quanta a node played down-mixed to the channels a node carries",
+              why: downMixesCounted());
+    t.verdict(name: "playback-stats: the most node rows, connections, events, buffers and parameters held at once, which a drop, a render or a take below it never lowers",
+              why: heldAtMost());
+    t.verdict(name: "playback-stats: the most calls waiting for a flush and the most a flush left behind for the ring",
+              why: backlogAtMost());
+    t.verdict(name: "playback-stats: a real-time context's counts cross in its snapshot, in place", why: realtimeCounts(byMessage: false));
+    t.verdict(name: "playback-stats: a real-time context's counts cross in its snapshot, by message", why: realtimeCounts(byMessage: true));
+}

@@ -163,11 +163,12 @@ built and tested on its own, before what uses it.
   answer `false`, and `countOf` answers 0. That covers an id of a row's earlier generation, a slot past the table, a
   free slot, 0 and −1, a row freed before its release was sent, and a row freed twice. Nothing a program passes ends it.
 - **What it answers:** `countOf(id:)` is the copies held; `length()` is the rows held (taken, marked, or released and
-  not yet freed); `capacity()` is the rows it was made with; `retired()` is the slots whose generations are spent.
+  not yet freed); `highWater()` is the most it has held at once, what its declared capacity must allow (AUD-48);
+  `capacity()` is the rows it was made with; `retired()` is the slots whose generations are spent.
 - **The test seam.** The table grants one function of the tests program, `audiotests::ageSlot`, a free row's
   generation (`friend audiotests::ageSlot[ageTo];`), so the wrap case need not free a slot four billion times. It is
   the package's only seam, named in its source.
-- **Tested** (`tests/src/slots_tests.kama`, the `slots` cases, 15 of them):
+- **Tested** (`tests/src/slots_tests.kama`, the `slots` cases, 16 of them):
   - a fresh table is empty at its declared capacity, with nothing retired and no release due;
   - both refusals, and more slots than 32 bits can name refused as `BadCapacity` before the allocator is asked. On a
     32-bit target no `isize` can pass the bound, so the case holds there by construction;
@@ -177,6 +178,8 @@ built and tested on its own, before what uses it.
   - a row's count goes up with each copy and down with each drop, and the last drop marks it. A marked row is still
     held: neither a take nor its release hands its slot out again before the report frees it;
   - releases come out in the order the rows were marked;
+  - the most rows held at once: two taken, one freed and one taken again leave it at two, and a third taken beside a
+    marked row raises it to three; a fresh table's is 0;
   - a freed slot is reused at the next generation, after every slot freed before it, in the order the reports freed
     them, whatever the order of the takes and releases, and a full table is full again once they are retaken;
   - a slot whose generation would wrap is retired, never handed out again, and its last id is refused;
@@ -328,6 +331,56 @@ it. Its members:
 - `stateFor(key:)`, the state a node holds. Its key's type is in `audio::graph`, which no program can import, so only
   the package can call it.
 
+### `audio::AudioEngineStats`
+
+**The engine's own counts since the context's make, on both contexts** (AUD-48), not Web Audio's: Web Audio 1.1's
+`playbackStats` are the device's (§ The output timestamp and the playback statistics), and the engine's are what a
+program sizes its declared capacities and its calls' lead from (decision 10). A value, read by `engineStats()` on
+each context, not through `BaseAudioContext`: a contract's member is linked into every program whose context goes
+through the contract, called or not, and there it cost the loop's page 1,047 bytes of its wasm before compression
+that it never calls. A program on either context, the upper tier's mixer among them, reads it from the context it
+made:
+- **the audio side's, as the snapshot the context's last update took says** (decision 55), so they read the same in
+  place, through the shared copies and by message:
+  - `lateCalls`, the starts, stops and parameters' events applied after their frame (decision 32). A start or a stop
+    at 0 is "now", never late; a parameter's time before `currentTime()` is that time, as Web Audio clamps it, so an
+    event is late only when its command lands after the playhead the call read;
+  - `maximumLateness`, the most seconds one of them was applied after its frame: the frames from its frame to the
+    quantum it landed in, over the sample rate;
+  - `refusedCommands`, the commands the audio side refused, a fault of the package's and never a call's;
+  - `downMixes`, the quanta a node played down-mixed to `channelCapacity` (decision 38);
+- **the most held at once, the program side's own** as its tables keep them, each a high water a drop never lowers:
+  - `maximumNodes`, node rows: the program's nodes, and those dropped whose rows the audio side has not freed;
+  - `maximumConnections`, `maximumEvents` (automation events), `maximumBuffers` (held for the audio side, from a
+    source's start, decision 44) and `maximumParameters` (past a node's own two, two a chunk of the pool, decision 105);
+  - `maximumBacklog`, the calls waiting for a flush, and `maximumLeftBehind`, the most a flush left in the backlog for
+    want of room in the ring: the backlog's two high-water marks.
+- **Not reset:** each counts from the make. A program that wants a window keeps the last read and subtracts, for
+  every count but the high waters and the most lateness, whose reset comes when a program asks for one.
+- **Its cost:** 96 bytes of a context's state on either pointer width, eight for each count: a high water in the node
+  and buffer slot tables and in each side's connections, timelines and pool of chunks, the engine's most lateness, and
+  the snapshot header's, in its three copies; and a comparison where each count rises. No row costs more.
+- **Tested** (`tests/src/engine_stats_tests.kama`, the `playback-stats` cases of the engine, 10 of them; eight seen
+  red against a stub that counted nothing, `lateEventCounted` written once the cases showed a past event is clamped to
+  `currentTime()`, and the fresh context's, green on the stub, proved by mutation (§ Proved by mutation, The engine's
+  counts)):
+  - a fresh context counts nothing, before and after its first update;
+  - a start at frame 48 landing at 256 is late by 208 frames, read only after the update that sent it, then a stop at
+    300 landing at 512 by 212, the most; a start and a stop at 0 are not late;
+  - with a ring of one, an event at frame 310 waiting behind one at 300 lands at 512, 202 frames late, and the one at
+    300, landing at 256, is not;
+  - a call 12 frames late after one 208 frames late leaves the most at 208;
+  - two releases of nodes the audio side never held are two refused commands;
+  - a buffer of six channels and 300 frames in nodes of two is three down-mixes;
+  - nine nodes, five connections, three events, two started sources' buffers and three panners' thirty parameters are
+    the most held; five nodes dropped and freed with two of the connections, the render past two events and the
+    dropped source's buffer let go at its end, the kept one's still playing, leave four rows, one event and one buffer
+    held and every most as it was; a gain, connected and given an event, and a panner made after them, each table then
+    holding less than its most, leave every most as it was, and four gains more raise the nodes' to ten;
+  - ten makes before a flush into a ring of four are the most waiting, ten, and leave six behind, the most, which the
+    next flush leaving two does not lower;
+  - a real-time context on a manual device counts a start at 48 landing at 256 late, in place and by message.
+
 ### `audio::OfflineAudioContext`
 
 - **Making one:** `OfflineAudioContext.make(options:)` returns `Result<OfflineAudioContext, AudioError>`.
@@ -397,8 +450,8 @@ it. Its members:
   | `parameterCapacity` | 1,280 | 80 | 80 | 102,400 | 102,400 | 4.0 % |
   | `ringCapacity` | 1,024 | 40 | 40 | 40,960 | 40,960 | 1.6 % |
   | `suspendCapacity` | 64 | 8 | 8 | 512 | 512 | 0.02 % |
-  | the rest | | | | 6,068 | 5,320 | 0.2 % |
-  | **the context** | | | | **2,547,124** | **2,493,128** | |
+  | the rest | | | | 6,164 | 5,416 | 0.2 % |
+  | **the context** | | | | **2,547,220** | **2,493,224** | |
 
   - **A node row** is its slot in every part sized for the nodes (§ Parameters, Tested): its blocks, a quantum of
     float32s for each channel a node carries, 1,024 of its bytes in stereo and 41.2 % of the context, then its
@@ -451,9 +504,10 @@ it. Its members:
     not show a render's overrun or a read of the wrong channel or frame;
   - `audiotests::orderAtIn` reads the node at a position in its render's order, and `audiotests::mutedIn` whether a
     node is muted;
-  - `audiotests::lateIn` reads how many starts, stops and parameters' commands its audio side applied late, until
-    playback statistics make the count public;
-  - `audiotests::downMixedIn` reads how many times its audio side down-mixed a node's channels (decision 38);
+  - `audiotests::downMixedIn` reads how many times its audio side down-mixed a node's channels (decision 38), between
+    updates too, where `engineStats()` reads the count as the last update took it, as `audiotests::refusedIn` reads the
+    commands refused between the quanta a case runs by hand. The late calls have no seam: every case reads them after
+    an update, so through `engineStats()` (AUD-48);
   - `audiotests::walkedIn` reads the nodes its audio side's walks visited in the last quantum (AUD-43), and
     `audiotests::copiesIn` the copies its render made into its output (AUD-44);
   - `audiotests::eventsHeldIn` reads the automation events its program side counts, and `audiotests::audioEventsIn`
@@ -975,8 +1029,8 @@ Audio's `AudioDestinationNode`, its `destination` attribute, and its rendering a
 - **A buffer of more channels than a node carries plays down-mixed to them** (decision 38), by the same rules, in its
   render: each frame reads every channel, and each output channel is their sum in order, each times its weight,
   starting from its first part as a mix into a node does, so the bits are a mix's, a zero's sign with them. It is
-  counted once a quantum it plays, read through the tests' seam (`audiotests::downMixedIn`, as `late()` is), and made
-  public with playback statistics. Only a buffer, and a panner's stereo output in nodes of one channel, can carry more
+  counted once a quantum it plays, read between updates through the tests' seam (`audiotests::downMixedIn`), and public
+  as `engineStats()`' `downMixes`. Only a buffer, and a panner's stereo output in nodes of one channel, can carry more
   channels than a node: a sum carries at most its inputs' most, so the mix's own bound at the capacity only guards the
   slot's block.
 - **Tested with more than one channel** (`tests/src/mix_tests.kama`, the `mix` cases, 20 of them: the first 3 written
@@ -4692,3 +4746,18 @@ under way; a stop on a gone voice taken, a refused stop freeing the voice, a sto
 stop that cuts or fades 10 ms whatever its sound's fade. **The equivalents,** both costs alone: a fade's walk from its
 quantum's first frame rather than its own, the frames before it multiplied by 1; and a fade's walk over a silent
 block, whose samples nothing reads.
+
+### The engine's counts (AUD-48, 2026-12-16)
+
+Eight `playback-stats` cases were seen red against a stub that counted nothing; `freshCountsNothing`, green on it, and
+`lateEventCounted`, written once the cases showed a parameter's time before `currentTime()` clamped to it, were proved
+by mutation, as was `slots`' `mostHeld`. Before the mutations ran, `heldAtMost` was sharpened so that a high water
+answering the count at its last take, not the most, has a case: it drops more than it makes again, then holds every
+most. **33 mutations in one pass, the native tests built in debug, three copies run side by side, each restored byte for
+byte** (`.scratch/aud48/m.json`). **All 33 were caught,** none by a trap or a hang: a late call never counted, its
+lateness a frame short, the latest lateness kept rather than the most or the comparison turned; a late start's, stop's
+or event's count without its lateness; the snapshot's header without the most lateness; the read without its late
+calls, refused commands, down-mixes, most connections, most events or most backlog, the most lateness read in frames,
+the most nodes or buffers read as those held now, the most parameters read as chunks and the most left behind as the
+most waiting; in the slot table, the connections, the timelines and the chains alike, no high water kept, a high water
+set at every take, and a high water answering the count now; and either context's read answering nothing.

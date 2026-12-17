@@ -23,8 +23,9 @@ is drawn from is [RESEARCH.md](RESEARCH.md) § 10.
 ## How to read a row
 
 - **Web Audio's name:** the lower tier keeps Web Audio's names wherever the concept is the same (decision 3), so this is
-  the feature's name in the library's API, and MDN documents it. `—` is a feature Web Audio does not have: the upper
-  tier's, and what a DAW, MIDI or a platform adds.
+  the feature's name in the library's API, and MDN documents it. `—` is a feature Web Audio does not have: what the
+  lower tier adds past it (Web Audio is its model, never its limit), the upper tier's, and what a DAW, MIDI or a
+  platform adds.
 - **Rungs, cheap to best:** a feature that is a ladder (area 4) lists its rungs. A program picks a rung per sound or per
   node, and **each rung makes the same samples on every leg**, so a rung is chosen by cost, never by platform. What a
   rung needs is in parentheses. One with no needs runs everywhere:

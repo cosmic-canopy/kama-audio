@@ -2789,6 +2789,22 @@ Those questions stay in kyoten's `audio.md`.
    - **Why:** one decided rule, "Web Audio's names wherever the concept is the same", as `@kama/graphics` takes
      three.js's. Frames as the public unit would turn every MDN example into a conversion, and a game thinks in
      seconds; a float64 second round-trips a frame exactly.
+   - **Amended on 2026-12-16 by the owner: Web Audio is the model, never the limit.** It came up when AUD-30's step 2c,
+     a stop's fade, was brought to the owner as a departure from Web Audio. The owner: "I really don't care if the lower
+     tier is 100% web audio... I just want the lower tier to work across all of the platforms optimally and it should
+     leverage webaudio for the web and we replicate the functionality we need from webaudio on native platforms",
+     "we DO want it to be a good general purpose audio library (production grade) and thus web audio is probably not a
+     bad target for the most part... just not a limiting factor either", and "The same would be true for kama graphics
+     (we are using Three.js as a model but not replicating it exactly)". kyoten is one consumer of the package, and a
+     DAW would be another.
+     - **What this means:** Web Audio's names and units stay wherever the concept is the same, and MDN still documents
+       those. Where a production-grade general library needs something Web Audio lacks, the lower tier gains it, at
+       parity on every platform. Since the DSP is the package's own kama on every leg (decision 1), an addition is
+       built once. The lower tier already had such additions: `update()` and its backlog (decision 33), declared
+       capacities, `Result` errors, the device, and the parameter pool (decision 105). From now on, an addition's
+       section in SPEC.md says that it is not Web Audio's, and FEATURES.md's Web Audio column reads `—` for it.
+     - **Who decides an addition:** it is a detail settled in its row and recorded for the owner to object to, as the
+       upper tier's are. Only a change to the model itself goes to the owner.
 4. **Decided on 2026-11-13: counted resources for the program, slots with generations for the engine** (area 2,
    ownership). The owner took the recommendation.
    - **What the program holds.** A node or a buffer is a `type resource`: a copy shares it, and the last copy dropped

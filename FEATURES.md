@@ -113,14 +113,14 @@ that kind needs.
 | A node kept while it can sound | Web Audio's lifetime rule | a playing source until it ends ✓ · a live input or a tail not yet silent | partial | loop | node-lifetime | 139.7 KB · 2.49 MB, the loop's |
 | The way back: events and levels | `onended` | an event ring · latest-value snapshots | built | loop | way-back | 139.7 KB · 2.49 MB, the loop's |
 | Declared capacities and the program's memory | — | the global heap · an std `Arena` · the program's own allocator, as callbacks (`AudioMemory`) | built | loop | capacities | 139.7 KB · 2.49 MB, the loop's; at the default capacities its node rows are 65.5 % of the context, each row's cost in SPEC.md's table, and the page route holds a buffer's samples twice |
-| The engine's declared block | `renderSizeHint`, `renderQuantumSize` (1.1) | several blocks a callback · a FIFO between the block and the device | built | loop | block | 139.7 KB · 2.49 MB, the loop's |
+| The engine's declared block | `renderSizeHint`, `renderQuantumSize` (1.1) | several blocks a callback ✓ · a FIFO between the block and the device ✓ · its size the program's | partial | loop | block | 139.7 KB · 2.49 MB, the loop's |
 | Connections and fan-in | `connect`, `disconnect` | — | built | loop | connect | 139.7 KB · 2.49 MB, the loop's |
 | Channel count, mode and interpretation | `channelCount`, `channelCountMode`, `channelInterpretation` | discrete · the speakers' up-mix and down-mix | planned | sfx | channel-rules | — |
 | Speaker layouts | Web Audio's mono to 5.1 | stereo · quad · 5.1 · 7.1 · 7.1.4 | planned | asked | speaker-layouts | — |
 | Starting and the context's states | `resume()`, `state`, `"interrupted"` (1.1) | unlocked on the first gesture · `resume()` from the program | built | loop | context-states | 139.7 KB · 2.49 MB, the loop's |
 | Output timestamps and latency | `getOutputTimestamp()`, `outputLatency`, `baseLatency` | — | built | loop | output-timestamp | 139.7 KB · 2.49 MB, the loop's |
 | Device errors | `onerror` (1.1) | a lost device read in `state()` · its cause on the context, from the browser's `onerror` (`1.1`) and the OS's notifications | built | loop | device-error | 139.7 KB · 2.49 MB, the loop's |
-| Playback statistics | `playbackStats` (1.1) | the engine's own counts · the platform's underruns (`1.1` on the web) | built | loop | playback-stats | 139.7 KB · 2.49 MB, the loop's |
+| Playback statistics | `playbackStats` (1.1) | the engine's own counts ✓ · the platform's underruns (`1.1` on the web) ✓ · its late calls, refusals and capacities' high water | partial | loop | playback-stats | 139.7 KB · 2.49 MB, the loop's |
 | The web's two routes, picked by the loader | — | the page route, the worklet's own instance · the shared route (`sab`) · picked at start by `crossOriginIsolated` | built | loop | web-routes | 139.7 KB · 2.49 MB, the loop's |
 | The same samples on every leg | — | the program's `reproducible-float` | built | loop | same-samples | 139.7 KB · 2.49 MB, the loop's |
 | Render workers | — | the device's thread · declared workers joined to its workgroup (`workers`) | planned | session | render-workers | — |
@@ -132,6 +132,7 @@ that kind needs.
 |---|---|---|---|---|---|---|
 | Parameters | `AudioParam` | — | built | loop | param | 139.7 KB · 2.49 MB, the loop's |
 | The automation timeline | `setValueAtTime`, `linearRampToValueAtTime`, `exponentialRampToValueAtTime`, `setTargetAtTime`, `setValueCurveAtTime`, `cancelScheduledValues`, `cancelAndHoldAtTime` | — | built | loop | param-automation | 139.7 KB · 2.49 MB, the loop's |
+| A change from where it lands | — | a ramp or a target over a duration · a hold now · a smoothing time a parameter keeps | planned | sfx | param-landing | — |
 | a-rate and k-rate | `automationRate` | once a block · once a frame | planned | synth | automation-rate | — |
 | A parameter driven by a node | `connect(param)`, `computedValue` | — | planned | synth | param-modulation | — |
 | Modulators | — | an LFO · an envelope · an envelope follower · random | planned | synth | modulators | — |
@@ -144,6 +145,8 @@ that kind needs.
 | Loop points, exact | `loop`, `loopStart`, `loopEnd` | — | built | loop | loop-exact | 139.7 KB · 2.49 MB, the loop's |
 | Sub-sample starts, offsets and durations | `start(when:, offset:, duration:)` | — | built | loop | sub-sample-start | 139.7 KB · 2.49 MB, the loop's |
 | A stop with a fade, from where it lands | — | — | planned | sfx | stop-fade | — |
+| A source's playhead, and a pause | — | the frame it began · its playhead · pause and resume | planned | sfx | source-playhead | — |
+| A source that starts again | — | after its end or its stop · a new buffer while stopped | planned | sfx | source-restart | — |
 | Playback rate and detune | `playbackRate`, `detune` | the resampling ladder's rungs | planned | sfx | playback-rate | — |
 | Loop counts and bidirectional loops | — | — | planned | asked | loop-modes | — |
 | Oscillator | `OscillatorNode`, `PeriodicWave` | band-limited, as the spec asks · a `PeriodicWave`'s own harmonics | planned | synth | oscillator | — |
@@ -157,6 +160,7 @@ that kind needs.
 | Gapless hand-offs between streams | — | on a stamped frame | planned | music | stream-handoff | — |
 | Sync points in a sound | — | reported on the way back | planned | music | sync-points | — |
 | Compressed samples decoded per voice | — | — | planned | asked | compressed-sample | — |
+| Samples held as 16-bit | — | read as float as they play | planned | asked | buffer-int16 | — |
 
 ## Effects
 
@@ -193,10 +197,10 @@ that kind needs.
 | Ambisonics | — | first order · third order, rotated by the head and decoded binaurally once | planned | headset | ambisonics | — |
 | Head tracking | — | the pose turning the field (`xr`) | planned | headset | head-pose | — |
 | HRTF data | — | the default table (2°, 64 taps, float16) · any SOFA set converted at build · a set read at run time | planned | sfx | hrtf-data | — |
-| Distance attenuation | `distanceModel` | linear · inverse · exponential · a curve | planned | sfx | distance | — |
+| Distance attenuation | `distanceModel` | linear · inverse · exponential · inverse and exponential held at `maxDistance` · a curve | planned | sfx | distance | — |
 | Cones | `coneInnerAngle`, `coneOuterAngle`, `coneOuterGain` | — | planned | sfx | cone | — |
 | Air absorption | — | a low-pass by distance | planned | sfx | air-absorption | — |
-| Doppler | — | the voice's read ratio per frame | planned | sfx | doppler | — |
+| Doppler | — | the voice's read ratio per frame, `playbackRate` and `detune` a-rate | planned | sfx | doppler | — |
 | Head-relative sounds and a 2D-to-3D blend | — | — | planned | sfx | head-relative | — |
 | Spread and size | — | — | planned | asked | spread | — |
 | Occlusion and transmission | — | filters the program sets · ray casts from the geometric tier | planned | sfx | occlusion | — |

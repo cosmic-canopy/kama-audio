@@ -14,7 +14,7 @@
 > **`AUD-<n>` is a permanent id, not a position.** It is assigned once, from the counter below, which the same edit
 > bumps. It is never reused or renumbered, and a shipped row's id retires with it.
 
-**Next id: AUD-47**
+**Next id: AUD-52**
 
 **The order is by example** (decision 28, 2026-11-15: "sounds good to me so far", so it may change). Each slice is what one of the library's examples needs, built depth-first on
 the web and natively, and every example is a test. The parts that areas 2 to 4 decided are built by the first slice
@@ -57,6 +57,10 @@ second slice, in two parts, the sounds an fps needs first (decision 62), which k
 | AUD-39 | **The first publish**: `tests/` green on every target the library claims, the notices complete, and the README and description written for the registry | [detail](ROADMAP_DETAIL.md#publish) |
 | AUD-41 | **A page whose first stream Firefox lost**: measure whether making the page's contexts anew gets a working stream, and how long a start that never runs takes to tell from a page waiting for its gesture; then decide whether `WebAudioDevice` detects it and remakes its context | [detail](ROADMAP_DETAIL.md#lost-stream) |
 | AUD-42 | **A buffer the far side had no room for, reported per buffer**: on the page route, the refusal named on the way back and a read a program learns it from, its shape decided once FMOD's, Wwise's and Web Audio's error surfaces are read at their source. Until then it is refused and counted, its sources silent | [decision 76](AGENTS.audio.md#decided) |
+| AUD-47 | **A change heard from where it lands**: decision 107's fade for every `AudioParam`, a ramp or a target over a duration from the quantum its command lands in and the value there, a hold now, and one rule for a late event with a duration. Before AUD-30's buses | [detail](ROADMAP_DETAIL.md#landing) |
+| AUD-48 | **The engine's counts, public**: its late calls and the most frames late, its refusals, its backlog's high water and what it holds, read on both contexts, so a program picks how far ahead it stamps and sizes its capacities | [detail](ROADMAP_DETAIL.md#counts) |
+| AUD-49 | **Where a source plays, and a pause**: the frame it began, its playhead in the snapshot, and pause and resume, which virtual voices, a pause menu and a clip's playhead need. Before AUD-30's second part | [detail](ROADMAP_DETAIL.md#playhead) |
+| AUD-50 | **A source that starts again**, after its end or its stop and with a new buffer while stopped, its end naming its start, so a mixer wires its voices once and a play changes no graph. With AUD-30's second part | [detail](ROADMAP_DETAIL.md#restart) |
 | AUD-46 | **Two threads' times on the web**: the page's and the worker's `emscripten_get_now()`, each `timeOrigin + performance.now()`, agree only to float64's 256 ns at epoch scale and the browser's timer, so the errors case once saw an event a step before its window. Decide the bound such times are held to, or one clock for both | [the gate, 2026-12-16](AGENTS.audio.md#where-things-stand) |
 
 <a id="the-parts"></a>
@@ -85,4 +89,5 @@ second slice, in two parts, the sounds an fps needs first (decision 62), which k
 | AUD-26 | **Exact seeks and loops**: each codec's pre-roll measured and decoded before the target (Opus: 1 s), a seek as a second stream handed off on a stamped frame; a loop back to the start exact, a loop point mid-file by the exact seek | [decision 25](AGENTS.audio.md#decided) · AUD-31 |
 | AUD-27 | **A stream's bytes and AAC streams**: the compressed bytes through the package's source, whole in memory or read in chunks (a file natively, a fetch's body on the web) through each decoder's callbacks; AAC streams through the platform's decoder in the same decode step | [decisions 23, 25](AGENTS.audio.md#decided) · AUD-30 |
 | AUD-28 | **The convolution reverb**: a non-uniform partitioned convolution in kama on every leg, a 128-frame head and longer stages spread over the quanta before they are due, staggered; the layout from the response's length; natively the tail optionally on render workers | [decision 26](AGENTS.audio.md#decided) · AUD-30 |
+| AUD-51 | **The engine's block, the program's setting**, 128 frames by default: every block and each row's cost sized from it, the goldens held at 128. its first row retired with the loop without it; a session at a 32-frame device period, or a graph spreading its work over 512, asks for it | [decision 15](AGENTS.audio.md#decided) · AUD-35 |
 | AUD-40 | *Claimed: the Mac, 2026-12-10, its Linux half* **The OS's output clock on Windows and Linux**, in place of the callback's entry: WASAPI's `IAudioClock::GetPosition` with its QPC time, built and measured on the Windows box; PulseAudio's timing info or ALSA's `snd_pcm_status`, on a Linux machine; each with its underrun count | [decision 60](AGENTS.audio.md#decided) · AUD-30 |

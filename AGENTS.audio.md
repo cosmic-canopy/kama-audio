@@ -1503,14 +1503,31 @@ natively. What it built is SPEC.md; how, session by session, follows.
          - **a later plain stop replaces a fade's end,** the fade's frames past it silent, and a fade of 0 is a stop;
          - **`Range` for a fade ending at or past 2^51 frames,** the frames a stop's time is held to.
          Red first on ten cases, one green on the stub proved by mutation; 48 mutations in four passes, of the 37 that
-         hold the code as it stands 35 caught and 2 shown equivalent, both costs alone. 583 cases natively in debug, none
-         failed. Its cost: a node row 16 B more, 1,573 natively and 1,545 on wasm32, a context at the defaults 16,400 B
-         more (`cost.json` re-recorded); the loop's page web code 139,734 B, 802 more, the fade's walk called once after
-         the source's render rather than in each kind's, which -O3 had inlined twice (`web-size.json` re-recorded); the
-         FEATURES budgets 139.7 KB and 2.49 MB, and a new `planned` row for the fade.
-       - **The audit the owner asked for** after the amendment, of where the lower tier copies Web Audio's limits:
-         its findings are the roadmap's rows from AUD-47 (the next commit).
-       - **Next:** step 3, limits and stealing.
+         hold the code as it stands 35 caught and 2 shown equivalent, both costs alone. 583 cases natively in debug,
+         none failed. Its cost: a node row 16 B more, 1,573 natively and 1,545 on wasm32, a context at the defaults
+         16,400 B more (`cost.json` re-recorded); the loop's page web code 139,734 B, 802 more, the fade's walk called
+         once after the source's render rather than in each kind's, which -O3 had inlined twice (`web-size.json`
+         re-recorded); the FEATURES budgets 139.7 KB and 2.49 MB, and a new `planned` row for the fade.
+       - **The audit the owner asked for** after the amendment, of where the lower tier copies a limit of Web Audio's
+         (read-only, at 6aed790, its claims checked at source before they were written down). The owner: "we can
+         roadmap that after this if needed though... unless it is easy". Eight findings, by weight:
+         - **a time worked from `currentTime()` lands about a program's frame late,** and decision 32 renders a late
+           event as if on time, so a ramp, a target, a hold or a curve from "now" steps: AUD-47, decision 107's rule
+           for every parameter, before AUD-30's buses;
+         - **the engine's counts reach only the tests:** AUD-48, the easy one, taken next;
+         - **a source reports neither the frame it began nor its playhead, and has no pause,** which virtual voices
+           need: AUD-49, before AUD-30's second part;
+         - **a source starts once,** so every play reshapes the graph and searches its order: AUD-50, with AUD-30's
+           second part;
+         - **the block is fixed at 128,** decision 15's setting lost when its first row retired with the loop: AUD-51,
+           restored, and FEATURES' row now `partial`;
+         - **`playbackRate` and `detune` are fixed k-rate,** which Doppler's ratio a frame needs a-rate; **the inverse
+           and exponential models ignore `maxDistance`;** and **a buffer holds float32 alone:** each noted where it
+           comes up, in AUD-30's detail and FEATURES' rows.
+         Also read and found right as they are: the decode at the file's rate, the loop points, untimed connections, a
+         late start playing from its offset, context-wide suspend, polled state, the strict refusals, the channel and
+         rate ranges, and a write into a playing buffer going to a copy.
+       - **Next:** AUD-48, then step 3, limits and stealing.
        - **The empty `kama.lock` at the package's root,** dated 2026-12-15 and untracked, is not this session's, and is
          left as found.
 

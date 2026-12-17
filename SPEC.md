@@ -754,7 +754,7 @@ deleted once nothing references it and then disconnects its outputs).
   it (the tests' allocator poisons every block it hands out). The block is read once a quantum, as a device reads it,
   and each channel's run copied whole, one `copyElements`, a `memcpy` (AUD-44): a sample at a time through two checked
   calls was 39 % of the loop's offline render on the Mac. A quantum is Web Audio's 128 frames until the engine's
-  declared block (decision 15, AUD-9).
+  declared block (decision 15, AUD-51).
 - **`suspend(suspendTime:)`,** Web Audio's `suspend(suspendTime)`, schedules a stop at the time's frame, quantized up
   to a quantum. It answers `Result<Unit, AudioError>`:
   - Web Audio's four refusals are `InvalidState`: a frame negative (or a time NaN, infinite, or past 2^51 frames), at

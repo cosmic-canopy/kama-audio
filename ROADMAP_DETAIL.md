@@ -77,7 +77,10 @@ kyoten's fps example (KYR-65).
   - the upper tier: sounds and their variations, sound definitions as data, voices, limits and stealing, virtual voices,
     priority, cooldown, buses, sends, ducking, game parameters and built-in parameters;
   - spatial sound: the listener, emitters, equal-power and HRTF panning (AUD-15), distance, cones, air absorption,
-    Doppler, head-relative sounds, occlusion and reverb sends as the program sets them;
+    Doppler, head-relative sounds, occlusion and reverb sends as the program sets them. Two of them go past Web
+    Audio (the audit of 2026-12-16): Doppler's read ratio a frame needs `playbackRate` and `detune` a-rate, which
+    Web Audio fixes k-rate, and the distance settings add the inverse and exponential models held at
+    `maxDistance`, which Web Audio's ignore past it, as miniaudio clamps every model's distance (line 51863);
   - pffft (AUD-16), the HRTF converter and the default set (AUD-17, AUD-18);
   - Vorbis and Opus (AUD-21), the voices' resampling ladder (AUD-23) and a whole buffer's conversion (AUD-24);
   - streams with their bytes read in chunks (AUD-25, AUD-27);
@@ -88,9 +91,118 @@ kyoten's fps example (KYR-65).
   - a `Sound`'s record past the first part's (decisions 103 and 104 shaped the first);
   - each sound's default resampling rung;
   - the algorithmic reverb's design: a feedback delay network, and which reference.
+  - whether a buffer holds 16-bit samples, read as float as it plays, once the fps's samples' memory is measured: a
+    stereo minute at 48 kHz is 11.5 MB as float32 and 5.8 MB as 16-bit (the audit of 2026-12-16; miniaudio's
+    buffers take a format).
 - **Done:**
   - `examples/sfx` runs natively and on the web, with 64 voices placed and a bed streamed;
   - every row's golden passes, and each rung's cost is measured on both legs.
+
+<a id="landing"></a>
+## AUD-47: a change heard from where it lands
+
+From the audit of 2026-12-16, which the owner asked for once decision 3 was amended (Web Audio the lower tier's model,
+never its limit), of where the lower tier copies a limit of Web Audio's. Its record is AGENTS.audio.md § Where things
+stand.
+- **The problem.** Decision 33 holds every call until the next `update()`, and `currentTime()` is the playhead the last
+  update read, so a time worked from it lands about a program's frame and a callback late: 768 frames in decision
+  107's measurement. Decision 32 renders a late event as if it had landed in time (SPEC.md § Parameters), so:
+  - a ramp to 0 from `currentTime()` over 10 ms steps to its end, the click decision 107 fixed for a stop alone, and
+    every bus fade, duck, crossfade and voice's fade-in meets it;
+  - `setTargetAtTime(v, currentTime, 0.005)`, the usual smoothing, renders about 96 % of its step at once at 16.7 ms
+    late (1 − e^(−16.7/5));
+  - `cancelAndHoldAtTime(currentTime)` mid-ramp holds the value at a frame already rendered past, and the level jumps
+    back;
+  - an emitter or the listener moved each frame steps its distance gain and pan at the frame rate with a set, or
+    overshoots with a ramp a frame;
+  - on the page route the snapshot comes by message, so `currentTime()` is staler still.
+
+  Web Audio's absolute times assume a window of a quantum or two: in a browser `currentTime` moves every quantum and
+  a message reaches the render thread at its next one (as generally known). Decision 33's batching is this library's
+  own, so that assumption does not hold here. The upper tier cannot work round it, holding to the public API
+  (decision 2).
+- **The peers:** miniaudio's fade-in passes a start of `~0`, which its mixing thread reads as now, and its fade-out
+  begins at volume `-1`, the volume the sound has (`third_party/miniaudio/miniaudio.h`, lines 79505 to 79512 and
+  79609); its sounds take a `volumeSmoothTimeInPCMFrames` (line 11169), applied where the mixing thread sees the
+  change. Godot interpolates every volume change across its mix step, and FMOD Core ramps one by default (RESEARCH.md
+  § 23.5); FMOD Studio moves a parameter toward its target at a seek speed (RESEARCH.md § 12.2).
+- **What it builds,** decision 107's rule for every `AudioParam`, beside Web Audio's methods:
+  - a ramp or a target to a value over a duration, from the quantum its command lands in and the value the
+    parameter has there;
+  - a hold and a cancel at the quantum it lands in;
+  - perhaps a smoothing time a parameter keeps for its sets, which would answer AUD-30's question of whether a level
+    changed while a voice plays ramps, for the whole graph.
+- **What is hard:** decision 42 has the program side count each event by its frame, never fewer than the audio side
+  holds, and a landing frame is the audio side's. The frame each flush landed in comes back (decision 32 already
+  plans it for replay), and until it is read the program side counts such an event as not yet begun.
+- **Settled on the way:** one rule for every late event with a duration. A late fade now begins whole where it lands,
+  and a late ramp renders as if it had landed in time; Chromium moves a late event to its landing time, which keeps a
+  target continuous but still steps a ramp whose end has passed.
+- **Done:** AUD-30's bus levels, ducking and emitters change through it, each held by a golden on every leg.
+
+<a id="counts"></a>
+## AUD-48: the engine's counts, public
+
+From the audit of 2026-12-16 (AUD-47's section).
+- **What a program cannot see.** The snapshot already carries the audio side's counts, the nodes, events and buffers
+  held, the commands refused, those applied late and the down-mixes, and the backlog keeps its high water and the most
+  it had left; only the tests reach them (SPEC.md § `audio::OfflineAudioContext`: the tests' `lateIn` reads the late
+  calls "until playback statistics make the count public"). So a program cannot learn that its timed calls land late, or
+  by how much, to choose how far ahead it stamps (decision 10, and AUD-30's measurement of it); cannot size its
+  capacities from their high water; and never sees a refused command, a fault of the package's, in the field.
+- **The peers:** FMOD's channels playing, its CPU use and its memory statistics (as generally known).
+- **What it builds:** a read on both contexts beside `playbackStats()`, which holds the device's own: the late calls
+  and the most frames late since the last update, the refusals, the backlog's high water, and what is held against
+  each capacity. Its record's shape is settled in the row. FEATURES' Playback statistics row gains the rung.
+- **Done:** each count read in a case through the public API, and the tests' own seam for it gone.
+
+<a id="playhead"></a>
+## AUD-49: where a source plays, and a pause
+
+From the audit of 2026-12-16 (AUD-47's section).
+- **What a program cannot do.** The way back reports `Freed`, `Ended` and `CurveDone` alone (SPEC.md § The audio side
+  and the way back), and the snapshot no playhead. A start at 0, or a late one, begins at the quantum it lands in, which
+  nothing reports, and with loops, a rate's changes, the rate's clamp and the loop's wrap, only the audio side knows
+  where a source reads. There is no pause. So none of these can be built on the public API:
+  - virtual voices, paused or played on silently and resumed from the elapsed time (FEATURES.md, Virtual voices);
+  - a layer started in time with music started now, or a sound chained gaplessly after another;
+  - a pause menu that pauses the world's sounds and not the interface's;
+  - a clip's playhead under varispeed, or a progress bar.
+- **Web Audio** has no position and no pause on a source (as generally known): a page tracks `currentTime − when`,
+  which a browser keeps within a quantum and decision 33 does not, and pauses by stopping and making a source anew.
+- **The peers:** miniaudio's `ma_sound_get_cursor_in_pcm_frames` and `ma_sound_seek_to_pcm_frame`, and a stopped sound
+  started again resuming from its cursor (`ma_sound_start`, line 79020); Wwise's virtual voices returning from the
+  start or the elapsed time (RESEARCH.md § 10.1); FMOD's `Channel::getPosition`, `setPosition` and `setPaused`, Godot's
+  `get_playback_position`, `seek` and `stream_paused`, and Unity's `AudioSource.time` and `Pause` (as generally known).
+- **What it builds:**
+  - the frame a source began, reported on the way back or in the snapshot;
+  - its playhead in its buffer, in the snapshot, about 24 bytes a node row across the snapshot's three copies;
+  - pause and resume, its playhead held and its level faded by AUD-47's rule, with the rule for a stop scheduled while
+    it is paused;
+  - later, a node paused so it pulls no input, a bus, as miniaudio's stopped node does, when a pause menu or the music
+    slice asks.
+- **Done:** AUD-30's virtual voices built on it.
+
+<a id="restart"></a>
+## AUD-50: a source that starts again
+
+From the audit of 2026-12-16 (AUD-47's section).
+- **What it costs now.** A source starts once and takes its buffer once, as Web Audio's: a second start or a second
+  `buffer` is `InvalidState`. So each play makes a source and a gain, connects, sets, cues and starts them, and releases
+  both at their end, and each make, connection or free has the order searched in the next quantum over every declared
+  slot: on a full graph 27 to 50 µs at 1,024 nodes and 172 to 244 µs at 4,096 (SPEC.md § The render's order), 1 to 2 %
+  and 6 to 9 % of a 2.67 ms quantum, in every quantum a play lands in or a voice ends. And `nodeCapacity` must hold
+  every voice playing, fading, or ended and not yet freed.
+- **Web Audio's reason** is a browser's (as generally known): a node is a cheap object its collector frees, and a new
+  one never races the render thread's view of an old one. Here a node is a declared row of 1,573 bytes and a change
+  to the graph is a search.
+- **The peers:** miniaudio's `ma_sound_start` plays a sound again from its end (lines 79020 to 79040); FMOD Core plays
+  on channels from a pool sized at its `init` (as generally known); Godot's polyphonic stream reuses its slots
+  (RESEARCH.md § 23.2).
+- **What it builds:** a source that may start again once it has ended or stopped, and take a new buffer while stopped.
+  Its `Ended` names the start it ends, so a stale end is never read as the new play's. A mixer then wires its voices'
+  chains once, at its make, and a play is a cue, a start and a set.
+- **Done:** AUD-30's voice pool plays on chains wired once, and a play in a full graph searches no order.
 
 <a id="music"></a>
 ## AUD-31: adaptive music

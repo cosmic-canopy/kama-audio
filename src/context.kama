@@ -45,7 +45,7 @@ type enum AudioError implements Error {
             case TooManyParameters: "the context's pool of parameters has too few free for the node, whose parameters past its own two take two at a time from parameterCapacity; a freed node's come back once the audio side frees it";
             case Encoding: "the bytes are not audio the program can decode, as Web Audio's EncodingError: in no format the package reads, a header it cannot read, or a format whose codec the program did not turn on (the flag AUDIO_WAV for WAV)";
             case TooManySounds: "every sound the mixer declared is held; a sound's place comes back when the last copy of it is dropped";
-            case TooManyVoices: "every voice the mixer declared is playing; a voice comes back at the update after its sound has ended";
+            case TooManyVoices: "every voice the mixer declared, or the sound allows itself, is playing, and none is less important than the play: of a lower priority, then quieter, then older; a voice comes back at the update after its sound has ended";
             case VoiceGone: "the voice has ended, been stopped or been stolen, or names none: its id names no voice of the mixer, whose slot has moved on to its next generation";
         };
     }

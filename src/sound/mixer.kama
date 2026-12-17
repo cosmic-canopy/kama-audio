@@ -11,10 +11,17 @@
 //   sound's is drawn from the same memory, at most `soundCapacity` held at once. It implements `SoundMixer`, through
 //   which `Sound.make` reaches that state with a key only the package mints.
 // - **It plays a sound as a voice** (decision 103): `play(sound:)` answers a `Voice`, a value id of its slot and
-//   generation, the voice a source of the sound's variation into a gain at the sound's into the master, started now.
-//   It holds the voice's nodes and a copy of the sound, and `update()` frees a voice whose source ended, so a freed
-//   voice's id names nothing. A sound of another mixer is `InvalidAccess`, every voice playing `TooManyVoices`, and a
-//   context with no room answers as the graph does, the voice given back.
+//   generation, the voice a source of the sound's variation into a gain at the sound's into the master. It holds the
+//   voice's nodes and a copy of the sound. The nodes are made at the play and the source started by the next
+//   `update()`, before the context's (decision 104), so a voice stopped or stolen before it is never heard. `update()`
+//   frees a voice whose source ended, or whose start the graph refused, so a freed voice's id names nothing. A sound of
+//   another mixer is `InvalidAccess`, and a context with no room for the voice's nodes answers as the graph does, the
+//   voice given back.
+// - **A play with no room steals** (decision 103): at the sound's own limit, one of its own voices by its `StealRule`;
+//   with every voice held, the voice least important, of the lowest priority, then the quietest as heard, then the
+//   oldest, if it is less important than the play. A play less important than every voice it could take is
+//   `TooManyVoices`. A stolen voice ends as a stop ends it: one heard fades over its sound's fade, one not yet started is
+//   dropped unheard.
 // - **A make it refuses hands the context back,** in a `Refusal` with the `AudioError` why, so a refused make never
 //   costs the program its context: an option outside its range is `NotSupported`, checked before anything is made; no
 //   room in its memory for its state is `OutOfMemory`; a context with no room for the master answers as the graph does,
@@ -24,7 +31,7 @@
 
 import { audio::BaseAudioContext, audio::AudioError, audio::AudioMemory, audio::GainNode, audio::AudioParam,
          audio::AudioBuffer, audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, audio::mix::MixerState,
-         audio::mix::MixerKey, audio::rt::SlotTable, audio::rt::CapacityError, audio::rt::slotOf, SoundMixer, Sound,
+         audio::mix::MixerKey, audio::rt::SlotTable, audio::rt::CapacityError, audio::rt::slotOf, SoundMixer, Sound, StealRule,
          std::memory::Shared, std::memory::AllocError, std::collections::FixedArray, std::math::pow, std::math::log10 };
 
 export { Mixer, MixerOptions, Refusal, Voice, gainOf, decibelsOf };
@@ -69,24 +76,37 @@ fn Optional<AudioError> failed(Result<Unit, AudioError> r) {
     return match (r) { case Ok(value: u): Optional::None; case Err(error: e): Optional::Some(value: e); };
 }
 
-// What the mixer holds of a playing voice: its source, its gain, and its sound, which a voice keeps while it plays.
+// Whether a voice of `priority`, heard at `heard` and played `order`th, is less important than one of `otherPriority`,
+// `otherHeard` and `otherOrder` (decision 103): of a lower priority, a higher number; then quieter; then older.
+fn bool lessImportant(int32 priority, float32 heard, int64 order, int32 otherPriority, float32 otherHeard, int64 otherOrder) {
+    if (priority != otherPriority) { return priority > otherPriority; }
+    if (heard != otherHeard) { return heard < otherHeard; }
+    return order < otherOrder;
+}
+
+// What the mixer holds of a voice: its source, its gain, and its sound, which a voice keeps while it plays; how loud it
+// is heard and when it was played, by which a play with no room chooses which voice goes; and whether it was started.
 type resource VoiceRow {
     AudioBufferSourceNode source;
     GainNode level;
     Sound sound;
     int64 voice = 0;
+    int64 order = 0;        // the mixer's count of plays at its play: a lower one is older
+    float32 heard = 0;      // its level as heard: its sound's gain, which a bus's and its distance's will join
+    bool begun = false;     // whether the update that starts it has run
 
-    private ctor adopt(AudioBufferSourceNode source, GainNode level, Sound sound, int64 voice) {
+    private ctor adopt(AudioBufferSourceNode source, GainNode level, Sound sound, int64 order) {
         this.source = give source;
         this.level = give level;
+        this.heard = sound.gain();
         this.sound = give sound;
-        this.voice = voice;
+        this.order = order;
     }
 
-    // The voice `voice` of `sound` in `context`: a source of `buffer` into a gain at the sound's, into `master`, started
-    // at 0, Web Audio's "now". A refusal answers the graph's error, and the nodes made for it are dropped.
+    // A voice of `sound` in `context`, its `order`th play: a source of `buffer` into a gain at the sound's, into
+    // `master`, not yet started. A refusal answers the graph's error, and the nodes made for it are dropped unheard.
     public ctor Result<VoiceRow, AudioError> make(BaseAudioContext context, ref GainNode master, ref Sound sound,
-                                                  AudioBuffer buffer, int64 voice) {
+                                                  AudioBuffer buffer, int64 order) {
         Result<AudioBufferSourceNode, AudioError> ms = AudioBufferSourceNode.make(context: context, options: AudioBufferSourceOptions.make());
         AudioBufferSourceNode s = match (give ms) {
             case Ok(value: x): give x;
@@ -102,17 +122,40 @@ type resource VoiceRow {
         if (why.isNone()) { why = failed(r: level.setValue(value: sound.gain())); }
         if (why.isNone()) { why = failed(r: s.connect(destination: g)); }
         if (why.isNone()) { why = failed(r: g.connect(destination: master)); }
-        if (why.isNone()) { why = failed(r: s.start(when: 0, offset: 0, duration: Optional::None)); }
         match (why) {
             case Some(value: e): { return Result::Err(error: e); }
             case None: {}
         };
-        return Result::Ok(value: VoiceRow.adopt(source: give s, level: give g, sound: copy sound, voice: voice));
+        return Result::Ok(value: VoiceRow.adopt(source: give s, level: give g, sound: copy sound, order: order));
+    }
+
+    // Names it the voice `voice`, once its place is taken.
+    public fn void name(int64 voice) { this.voice = voice; }
+
+    // Starts its source at 0, Web Audio's "now": the graph's refusal, with no room for its buffer or its commands.
+    public fn Result<Unit, AudioError> start() {
+        Result<Unit, AudioError> r = this.source.start(when: 0, offset: 0, duration: Optional::None);
+        match (r) {
+            case Ok(value: u): { this.begun = true; }
+            case Err(error: e): {}
+        };
+        return r;
     }
 
     public const fn bool ended() { return this.source.ended(); }
 
+    public const fn bool started() { return this.begun; }
+
     public const fn int64 id() { return this.voice; }
+
+    public const fn int64 played() { return this.order; }
+
+    public const fn float32 loudness() { return this.heard; }
+
+    public const fn int32 priority() { return this.sound.priority(); }
+
+    // Whether it is a voice of `sound`.
+    public unsafe const fn bool of(const ref Sound sound) { return this.sound.sameAs(key: MixerKey.mint(), other: sound); }
 
     // Fades the voice's source out over its sound's fade from the quantum the call lands in, then stops it (decision
     // 107), a fade of 0 a cut; the graph's refusal, which changes nothing.
@@ -127,6 +170,7 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
     Shared<MixerState, AudioMemory> sounds;
     SlotTable<AudioMemory> slots;                      // the voices' ids (decision 103)
     FixedArray<Optional<VoiceRow>, AudioMemory> voices;   // each playing voice, by its id's slot
+    int64 plays = 0;                                   // the plays taken: each voice's order
 
     public ctor Result<Mixer<C>, Refusal<C>> make(C context, MixerOptions options) {
         if (options.voiceCapacity < 1 || options.soundCapacity < 1) {
@@ -167,9 +211,10 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
         this.voices = give voices;
     }
 
-    // A frame's work (decision 10): the context's update, then the upper tier's: each voice whose source the update
-    // read as ended is freed, its nodes dropped and its slot free at its next generation.
+    // A frame's work (decision 10): the frame's plays started, then the context's update, then the upper tier's: each
+    // voice whose source the update read as ended is freed, its nodes dropped and its slot free at its next generation.
     public fn void update() {
+        this.startPlays();
         this.held.update();
         isize i = 0;
         while (i < this.voices.length()) {
@@ -183,6 +228,127 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
         }
     }
 
+    // The frame's plays started (decision 104), the most important first, each source at 0, Web Audio's "now", so they
+    // land in the context's flush that follows. One the graph refuses, with no room for its buffer or its commands, is
+    // freed, its nodes dropped unheard: with room for fewer, the least important are those refused.
+    private fn void startPlays() {
+        bool more = true;
+        while (more) {
+            int64 next = 0;
+            int32 np = 0;
+            float32 nh = 0;
+            int64 no = 0;
+            isize i = 0;
+            while (i < this.voices.length()) {
+                match (this.voices[i]) {
+                    case Some(value: v): {
+                        if (!v.started() && (next == 0 || lessImportant(priority: np, heard: nh, order: no, otherPriority: v.priority(),
+                                                                         otherHeard: v.loudness(), otherOrder: v.played()))) {
+                            next = v.id();
+                            np = v.priority();
+                            nh = v.loudness();
+                            no = v.played();
+                        }
+                    }
+                    case None: {}
+                };
+                i = i + 1;
+            }
+            if (next == 0) {
+                more = false;
+            } else {
+                isize slot = cast<isize>(slotOf(id: next));
+                Result<Unit, AudioError> r = match (this.voices[slot]) {
+                    case Some(value: v): v.start();
+                    case None: Result::Err(error: AudioError::VoiceGone);
+                };
+                match (r) {
+                    case Ok(value: u): {}
+                    case Err(error: e): {
+                        Optional<VoiceRow> none = Optional::None;
+                        this.voices[slot] = give none;
+                        this.release(id: next);
+                    }
+                };
+            }
+        }
+    }
+
+    // The voice a play of `sound`, of `priority`, heard at `heard` and the `order`th, takes the place of (decision 103):
+    // at the sound's own limit, one of its own voices by its rule; with every voice held, the voice least important; in
+    // either case only one less important than the play. 0 with room for it, and -1 when it is refused.
+    private unsafe fn int64 victimFor(const ref Sound sound, int32 priority, float32 heard, int64 order) {
+        isize limit = sound.voiceLimit();
+        bool full = this.slots.length() >= this.slots.capacity();
+        if (limit == 0 && !full) { return 0; }
+        isize own = 0;
+        int64 least = 0;
+        int32 lp = 0;
+        float32 lh = 0;
+        int64 lo = 0;
+        int64 ownLeast = 0;
+        int32 op = 0;
+        float32 oh = 0;
+        int64 oo = 0;
+        isize i = 0;
+        while (i < this.voices.length()) {
+            match (this.voices[i]) {
+                case Some(value: v): {
+                    if (least == 0 || lessImportant(priority: v.priority(), heard: v.loudness(), order: v.played(),
+                                                    otherPriority: lp, otherHeard: lh, otherOrder: lo)) {
+                        least = v.id();
+                        lp = v.priority();
+                        lh = v.loudness();
+                        lo = v.played();
+                    }
+                    if (limit > 0 && v.of(sound: sound)) {
+                        own = own + 1;
+                        if (ownLeast == 0 || lessImportant(priority: v.priority(), heard: v.loudness(), order: v.played(),
+                                                           otherPriority: op, otherHeard: oh, otherOrder: oo)) {
+                            ownLeast = v.id();
+                            op = v.priority();
+                            oh = v.loudness();
+                            oo = v.played();
+                        }
+                    }
+                }
+                case None: {}
+            };
+            i = i + 1;
+        }
+        if (limit > 0 && own >= limit) {
+            StealRule rule = sound.steal();
+            bool steals = match (rule) {
+                case Quietest: lessImportant(priority: op, heard: oh, order: oo, otherPriority: priority, otherHeard: heard,
+                                             otherOrder: order);
+                case RefuseNew: false;
+            };
+            return steals ? ownLeast : -1;
+        }
+        if (!full) { return 0; }
+        return lessImportant(priority: lp, heard: lh, order: lo, otherPriority: priority, otherHeard: heard, otherOrder: order)
+            ? least : -1;
+    }
+
+    // Ends the voice `id` names, freeing its place (decisions 104 and 107): one heard fades over its sound's fade from
+    // the quantum the call lands in, then stops, its nodes playing out the fade; one not yet started is dropped unheard.
+    // The graph's refusal of the fade changes nothing.
+    private fn Result<Unit, AudioError> end(int64 id) {
+        isize slot = cast<isize>(slotOf(id: id));
+        Result<Unit, AudioError> faded = match (this.voices[slot]) {
+            case Some(value: v): v.started() ? v.fadeOut() : Result::Ok(value: Unit::Unit);
+            case None: Result::Err(error: AudioError::VoiceGone);
+        };
+        match (faded) {
+            case Ok(value: u): {}
+            case Err(error: e): { return Result::Err(error: e); }
+        };
+        Optional<VoiceRow> none = Optional::None;
+        this.voices[slot] = give none;
+        this.release(id: id);
+        return Result::Ok(value: Unit::Unit);
+    }
+
     // Gives the voice `id` names back to the table: its slot free at its next generation.
     private fn void release(int64 id) {
         bool down = this.slots.countDown(id: id);
@@ -193,52 +359,52 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
     // The context the mixer owns, as its own type.
     public fn ref C context() { return this.held; }
 
-    // Plays `sound` now (decisions 103 and 104): a voice of one of its variations, a source into a gain at the sound's
-    // into the master, started at 0, Web Audio's "now", and the voice answered. The voice holds the sound while it plays.
-    // `InvalidAccess` for a sound of another mixer, `TooManyVoices` with every voice playing, or the graph's error with no
-    // room for the voice's nodes, connections, commands or buffer, and then the voice is given back.
+    // Plays `sound` (decisions 103 and 104): a voice of one of its variations, a source into a gain at the sound's into
+    // the master, started by the next update at 0, Web Audio's "now", and the voice answered. The voice holds the sound
+    // while it plays. With no room, at the sound's own limit or with every voice held, it steals a voice less important
+    // (`victimFor`), which ends as a stop ends it. `InvalidAccess` for a sound of another mixer, `TooManyVoices` with none
+    // to steal, or the graph's error with no room for the voice's nodes, connections or commands or for the stolen
+    // voice's fade, and then nothing changes, the voice given back.
     public unsafe fn Result<Voice, AudioError> play(ref Sound sound) {
         Result<AudioBuffer, AudioError> picked = sound.pick(key: MixerKey.mint(), mixer: this.sounds.where());
         AudioBuffer buffer = match (give picked) {
             case Ok(value: b): give b;
             case Err(error: e): { return Result::Err(error: e); }
         };
+        int64 order = this.plays + 1;
+        int64 victim = this.victimFor(sound: sound, priority: sound.priority(), heard: sound.gain(), order: order);
+        if (victim < 0) { return Result::Err(error: AudioError::TooManyVoices); }
+        Result<VoiceRow, AudioError> made =
+            VoiceRow.make(context: this.held, master: this.master, sound: sound, buffer: give buffer, order: order);
+        VoiceRow row = match (give made) {
+            case Ok(value: v): give v;
+            case Err(error: e): { return Result::Err(error: e); }
+        };
+        if (victim > 0) {
+            Result<Unit, AudioError> ended = this.end(id: victim);
+            match (ended) {
+                case Ok(value: u): {}
+                case Err(error: e): { return Result::Err(error: e); }
+            };
+        }
         Optional<int64> taken = this.slots.take();
         int64 id = match (taken) { case Some(value: v): v; case None: 0; };
         if (id == 0) { return Result::Err(error: AudioError::TooManyVoices); }
-        Result<VoiceRow, AudioError> made =
-            VoiceRow.make(context: this.held, master: this.master, sound: sound, buffer: give buffer, voice: id);
-        VoiceRow row = match (give made) {
-            case Ok(value: v): give v;
-            case Err(error: e): {
-                this.release(id: id);
-                return Result::Err(error: e);
-            }
-        };
+        row.name(voice: id);
         Optional<VoiceRow> playing = Optional::Some(value: give row);
         this.voices[cast<isize>(slotOf(id: id))] = give playing;
+        this.plays = order;
         return Result::Ok(value: Voice.of(id: id));
     }
 
     // Stops `voice` (decisions 104 and 107): its source fades over its sound's fade from the quantum the stop lands in,
     // then stops, a fade of 0 a cut, and the voice is freed at once, its slot serving a new voice at its next generation
-    // while its nodes, dropped, play out the fade (decision 4). `VoiceGone` for a voice that ended, was stopped or names
-    // none, or the graph's `TooManyCommands` with the backlog full; a refusal changes nothing.
+    // while its nodes, dropped, play out the fade (decision 4); a voice not yet started is dropped unheard. `VoiceGone`
+    // for a voice that ended, was stopped or stolen, or names none, or the graph's `TooManyCommands` with the backlog
+    // full; a refusal changes nothing.
     public fn Result<Unit, AudioError> stop(Voice voice) {
         if (!this.playing(voice: voice)) { return Result::Err(error: AudioError::VoiceGone); }
-        isize slot = cast<isize>(slotOf(id: voice.id));
-        Result<Unit, AudioError> faded = match (this.voices[slot]) {
-            case Some(value: v): v.fadeOut();
-            case None: Result::Err(error: AudioError::VoiceGone);
-        };
-        match (faded) {
-            case Ok(value: u): {}
-            case Err(error: e): { return Result::Err(error: e); }
-        };
-        Optional<VoiceRow> none = Optional::None;
-        this.voices[slot] = give none;
-        this.release(id: voice.id);
-        return Result::Ok(value: Unit::Unit);
+        return this.end(id: voice.id);
     }
 
     // Whether `voice` plays: false once it was freed, its id naming nothing.

@@ -1,0 +1,431 @@
+// priority and voice-stealing: which voice goes when a play finds no room (AUD-30's first part; AGENTS.audio.md
+// decisions 103 and 104, and the upper tier's step 3).
+// - A full mixer steals the voice least important: the lowest priority, 0 the most important to 256 the least; among
+//   equals the quietest as heard; among those the oldest. A play less important than every voice held is
+//   `TooManyVoices`, and changes nothing: a higher priority is never stolen by a lower one.
+// - A sound may limit its own voices (`voiceLimit`, 0 for none, the default). At its limit its rule chooses among its own
+//   voices: `Quietest`, the default, the mixer's rule within one priority, or `RefuseNew`, `TooManyVoices`. Another
+//   sound's voices are never counted against it.
+// - A voice stolen after its start was heard fades over its sound's fade from the quantum the play lands in (decision
+//   104); one stolen before the update that starts it is never heard, its nodes dropped unstarted.
+// - A steal takes one command more than a play, the stolen voice's fade; with no room for it the play is
+//   `TooManyCommands` and changes nothing.
+
+import { Tally, named, holds, fades, voicedIn, voicedWith, filledOf, readyIn, playRefused,
+         audio::OfflineAudioContext, audio::AudioError, audio::AudioBuffer, audio::RenderRequest,
+         audio::ConstantSourceNode, audio::ConstantSourceOptions,
+         audio::sound::Mixer, audio::sound::Sound, audio::sound::SoundOptions, audio::sound::StealRule,
+         audio::sound::Variation, audio::sound::Voice, std::collections::DynamicArray };
+
+export { stealTests };
+
+// ---- helpers ----------------------------------------------------------------------------------------------------------
+
+// A sound in `mixer` of one variation, `frames` frames of `value`, at `gain` and `priority`, fading over 10 ms.
+unsafe fn Result<Sound, AudioError> rankedIn(ref Mixer<OfflineAudioContext> mixer, int64 frames, float32 value, float32 gain,
+                                             int32 priority) {
+    DynamicArray<Variation> list = DynamicArray::<Variation>.empty();
+    Optional<AudioBuffer> b = filledOf(frames: frames, value: value);
+    match (give b) {
+        case Some(value: x): list.add(item: Variation.make(buffer: give x, weight: 1));
+        case None: {}
+    };
+    SoundOptions o = SoundOptions.make();
+    o.gain = gain;
+    o.priority = priority;
+    return Sound.make(mixer: mixer, variations: list.view(), options: o);
+}
+
+// A sound in `mixer` of one variation, 4,096 frames of 0.5 at gain 1, limited to `limit` voices of its own by `rule`.
+unsafe fn Result<Sound, AudioError> limitedIn(ref Mixer<OfflineAudioContext> mixer, isize limit, StealRule rule) {
+    DynamicArray<Variation> list = DynamicArray::<Variation>.empty();
+    Optional<AudioBuffer> b = filledOf(frames: 4096, value: 0.5);
+    match (give b) {
+        case Some(value: x): list.add(item: Variation.make(buffer: give x, weight: 1));
+        case None: {}
+    };
+    SoundOptions o = SoundOptions.make();
+    o.voiceLimit = limit;
+    o.steal = rule;
+    return Sound.make(mixer: mixer, variations: list.view(), options: o);
+}
+
+// The voice a play answered, or none, with `why` set to what it answered instead.
+fn Voice playedOr(Result<Voice, AudioError> r, ref string why, const ref string what) {
+    return match (r) {
+        case Ok(value: v): v;
+        case Err(error: e): { string n = named(e: e); why = "${what} was ${n}"; return Voice.none(); }
+    };
+}
+
+// "" when `voice` plays as `want` says, or why not.
+fn string playsAs(ref Mixer<OfflineAudioContext> mixer, Voice voice, bool want, const ref string what) {
+    bool is = mixer.playing(voice: voice);
+    if (is == want) { return ""; }
+    return want ? "${what} was gone" : "${what} still played";
+}
+
+// ---- priority ----------------------------------------------------------------------------------------------------------
+
+// In a mixer of two voices, one of priority 200 and one of 100 playing, a play of 100 steals the one of 200, louder
+// though it is: priority before loudness.
+unsafe fn string lowestPriorityStolen() {
+    Optional<Mixer<OfflineAudioContext>> rm = voicedIn(voices: 2, sounds: 4, nodes: 16, buffers: 8, length: 4096);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<Sound, AudioError> rl = rankedIn(mixer: m, frames: 4096, value: 0.5, gain: 1, priority: 200);
+    Sound low = match (give rl) { case Ok(value: x): give x; case Err(error: e): { return "the sound of 200 was refused"; } };
+    Result<Sound, AudioError> rq = rankedIn(mixer: m, frames: 4096, value: 0.5, gain: 0.0625, priority: 100);
+    Sound quiet = match (give rq) { case Ok(value: x): give x; case Err(error: e): { return "the quiet sound of 100 was refused"; } };
+    Result<Sound, AudioError> rh = rankedIn(mixer: m, frames: 4096, value: 0.5, gain: 0.5, priority: 100);
+    Sound high = match (give rh) { case Ok(value: x): give x; case Err(error: e): { return "the sound of 100 was refused"; } };
+    string why = "";
+    Voice a = playedOr(r: m.play(sound: low), why: why, what: "the play of 200");
+    Voice b = playedOr(r: m.play(sound: quiet), why: why, what: "the quiet play of 100");
+    if (!why.isEmpty()) { return why; }
+    m.update();
+    Voice c = playedOr(r: m.play(sound: high), why: why, what: "a play of 100 in a full mixer");
+    if (!why.isEmpty()) { return why; }
+    why = playsAs(mixer: m, voice: a, want: false, what: "the voice of priority 200");
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: b, want: true, what: "the quiet voice of 100"); }
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: c, want: true, what: "the new voice"); }
+    return why;
+}
+
+// A play of priority 100 in a mixer whose two voices are both of 50 is TooManyVoices, and changes nothing: both play on,
+// and nothing of the refused play is heard.
+unsafe fn string higherKept() {
+    Optional<Mixer<OfflineAudioContext>> rm = voicedIn(voices: 2, sounds: 4, nodes: 16, buffers: 8, length: 512);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    Result<Sound, AudioError> rk = rankedIn(mixer: m, frames: 512, value: 0.125, gain: 1, priority: 50);
+    Sound kept = match (give rk) { case Ok(value: x): give x; case Err(error: e): { return "the sound of 50 was refused"; } };
+    Result<Sound, AudioError> rl = rankedIn(mixer: m, frames: 512, value: 0.5, gain: 1, priority: 100);
+    Sound lesser = match (give rl) { case Ok(value: x): give x; case Err(error: e): { return "the sound of 100 was refused"; } };
+    string why = "";
+    Voice a = playedOr(r: m.play(sound: kept), why: why, what: "the first play of 50");
+    Voice b = playedOr(r: m.play(sound: kept), why: why, what: "the second play of 50");
+    if (!why.isEmpty()) { return why; }
+    why = playRefused(r: m.play(sound: lesser), want: "TooManyVoices", what: "a play of 100 with two of 50 held");
+    if (!why.isEmpty()) { return why; }
+    why = playsAs(mixer: m, voice: a, want: true, what: "the first voice of 50");
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: b, want: true, what: "the second voice of 50"); }
+    if (!why.isEmpty()) { return "after the refused play: ${why}"; }
+    m.update();
+    m.update();
+    m.update();
+    m.update();
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    AudioBuffer out = match (give ready) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    return holds(b: out, channel: 0, from: 0, to: 512, want: 0.25);
+}
+
+// Among voices of one priority the quietest goes: of two at gains 0.25 and 1, a play at 1 steals the one at 0.25, the
+// later of the two.
+unsafe fn string quietestAmongEquals() {
+    Optional<Mixer<OfflineAudioContext>> rm = voicedIn(voices: 2, sounds: 4, nodes: 16, buffers: 8, length: 4096);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<Sound, AudioError> rf = rankedIn(mixer: m, frames: 4096, value: 0.5, gain: 1, priority: 128);
+    Sound full = match (give rf) { case Ok(value: x): give x; case Err(error: e): { return "the sound at 1 was refused"; } };
+    Result<Sound, AudioError> rq = rankedIn(mixer: m, frames: 4096, value: 0.5, gain: 0.25, priority: 128);
+    Sound quiet = match (give rq) { case Ok(value: x): give x; case Err(error: e): { return "the sound at 0.25 was refused"; } };
+    string why = "";
+    Voice a = playedOr(r: m.play(sound: full), why: why, what: "the play at 1");
+    Voice b = playedOr(r: m.play(sound: quiet), why: why, what: "the play at 0.25");
+    if (!why.isEmpty()) { return why; }
+    m.update();
+    Voice c = playedOr(r: m.play(sound: full), why: why, what: "a play at 1 in a full mixer");
+    if (!why.isEmpty()) { return why; }
+    why = playsAs(mixer: m, voice: b, want: false, what: "the voice at 0.25");
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: a, want: true, what: "the older voice at 1"); }
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: c, want: true, what: "the new voice"); }
+    return why;
+}
+
+// Among voices of one priority and level the oldest goes: a play steals the first of two, and the next the second.
+unsafe fn string oldestAmongEquals() {
+    Optional<Mixer<OfflineAudioContext>> rm = voicedIn(voices: 2, sounds: 4, nodes: 16, buffers: 8, length: 4096);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<Sound, AudioError> rs = rankedIn(mixer: m, frames: 4096, value: 0.5, gain: 1, priority: 128);
+    Sound s = match (give rs) { case Ok(value: x): give x; case Err(error: e): { return "the sound was refused"; } };
+    string why = "";
+    Voice a = playedOr(r: m.play(sound: s), why: why, what: "the first play");
+    m.update();
+    Voice b = playedOr(r: m.play(sound: s), why: why, what: "the second play");
+    if (!why.isEmpty()) { return why; }
+    m.update();
+    Voice c = playedOr(r: m.play(sound: s), why: why, what: "the third play");
+    if (!why.isEmpty()) { return why; }
+    why = playsAs(mixer: m, voice: a, want: false, what: "after the third play, the first voice");
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: b, want: true, what: "after the third play, the second voice"); }
+    if (!why.isEmpty()) { return why; }
+    m.update();
+    Voice d = playedOr(r: m.play(sound: s), why: why, what: "the fourth play");
+    if (!why.isEmpty()) { return why; }
+    why = playsAs(mixer: m, voice: b, want: false, what: "after the fourth play, the second voice");
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: c, want: true, what: "after the fourth play, the third voice"); }
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: d, want: true, what: "the fourth voice"); }
+    return why;
+}
+
+// A play quieter than every voice of its priority is TooManyVoices: at 0.5 against two at 1, both of which play on.
+unsafe fn string quieterRefused() {
+    Optional<Mixer<OfflineAudioContext>> rm = voicedIn(voices: 2, sounds: 4, nodes: 16, buffers: 8, length: 4096);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<Sound, AudioError> rf = rankedIn(mixer: m, frames: 4096, value: 0.5, gain: 1, priority: 128);
+    Sound full = match (give rf) { case Ok(value: x): give x; case Err(error: e): { return "the sound at 1 was refused"; } };
+    Result<Sound, AudioError> rq = rankedIn(mixer: m, frames: 4096, value: 0.5, gain: 0.5, priority: 128);
+    Sound quiet = match (give rq) { case Ok(value: x): give x; case Err(error: e): { return "the sound at 0.5 was refused"; } };
+    string why = "";
+    Voice a = playedOr(r: m.play(sound: full), why: why, what: "the first play at 1");
+    Voice b = playedOr(r: m.play(sound: full), why: why, what: "the second play at 1");
+    if (!why.isEmpty()) { return why; }
+    why = playRefused(r: m.play(sound: quiet), want: "TooManyVoices", what: "a play at 0.5 with two at 1 held");
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: a, want: true, what: "the first voice at 1"); }
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: b, want: true, what: "the second voice at 1"); }
+    return why;
+}
+
+// With room at the update for fewer starts than the frame's plays, the most important start first: two plays of two
+// buffers in a context that holds one, the one of 200 played first, and the one of 100 is the one heard, the other gone.
+unsafe fn string startsByImportance() {
+    Optional<Mixer<OfflineAudioContext>> rm = voicedIn(voices: 2, sounds: 4, nodes: 16, buffers: 1, length: 256);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    Result<Sound, AudioError> rl = rankedIn(mixer: m, frames: 256, value: 0.5, gain: 1, priority: 200);
+    Sound lesser = match (give rl) { case Ok(value: x): give x; case Err(error: e): { return "the sound of 200 was refused"; } };
+    Result<Sound, AudioError> rh = rankedIn(mixer: m, frames: 256, value: 0.25, gain: 1, priority: 100);
+    Sound higher = match (give rh) { case Ok(value: x): give x; case Err(error: e): { return "the sound of 100 was refused"; } };
+    string why = "";
+    Voice a = playedOr(r: m.play(sound: lesser), why: why, what: "the play of 200");
+    Voice b = playedOr(r: m.play(sound: higher), why: why, what: "the play of 100");
+    if (!why.isEmpty()) { return why; }
+    m.update();
+    why = playsAs(mixer: m, voice: b, want: true, what: "after the update, the voice of 100");
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: a, want: false, what: "after the update, the voice of 200"); }
+    if (!why.isEmpty()) { return why; }
+    m.update();
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    AudioBuffer out = match (give ready) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    return holds(b: out, channel: 0, from: 0, to: 256, want: 0.25);
+}
+
+// ---- voice-stealing ----------------------------------------------------------------------------------------------------
+
+// A voice heard and then stolen fades over its sound's 10 ms, 480 frames, from the quantum the steal lands in, its nodes
+// playing out the fade, as a stop's does; the voice that took its place is silent here, so the fade is heard alone.
+unsafe fn string stolenFades() {
+    Optional<Mixer<OfflineAudioContext>> rm = voicedIn(voices: 1, sounds: 4, nodes: 16, buffers: 8, length: 1024);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    Result<Sound, AudioError> rl = rankedIn(mixer: m, frames: 1024, value: 0.5, gain: 0.5, priority: 200);
+    Sound lesser = match (give rl) { case Ok(value: x): give x; case Err(error: e): { return "the sound of 200 was refused"; } };
+    Result<Sound, AudioError> rs = rankedIn(mixer: m, frames: 1024, value: 0, gain: 1, priority: 100);
+    Sound silent = match (give rs) { case Ok(value: x): give x; case Err(error: e): { return "the silent sound of 100 was refused"; } };
+    string why = "";
+    Voice a = playedOr(r: m.play(sound: lesser), why: why, what: "the play of 200");
+    if (!why.isEmpty()) { return why; }
+    m.update();
+    Voice b = playedOr(r: m.play(sound: silent), why: why, what: "the play of 100");
+    if (!why.isEmpty()) { return why; }
+    int64 k = 0;
+    while (k < 7) {
+        m.update();
+        k = k + 1;
+    }
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    AudioBuffer out = match (give ready) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = holds(b: out, channel: 0, from: 0, to: 128, want: 0.25);
+    if (!why.isEmpty()) { return "before the steal landed: ${why}"; }
+    why = fades(b: out, channel: 0, from: 128, count: 480, over: 480, level: 1, scale: 0.25);
+    if (!why.isEmpty()) { return why; }
+    return holds(b: out, channel: 0, from: 608, to: 1024, want: 0);
+}
+
+// A voice stolen in the frame it was played, before the update that starts it, is never heard: a play of 200 and then one
+// of 100 in a mixer of one voice, and only the second is in the render, from frame 0.
+unsafe fn string unheardNeverSounds() {
+    Optional<Mixer<OfflineAudioContext>> rm = voicedIn(voices: 1, sounds: 4, nodes: 16, buffers: 8, length: 256);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    Result<Sound, AudioError> rl = rankedIn(mixer: m, frames: 256, value: 0.5, gain: 1, priority: 200);
+    Sound lesser = match (give rl) { case Ok(value: x): give x; case Err(error: e): { return "the sound of 200 was refused"; } };
+    Result<Sound, AudioError> rh = rankedIn(mixer: m, frames: 256, value: 0.25, gain: 1, priority: 100);
+    Sound higher = match (give rh) { case Ok(value: x): give x; case Err(error: e): { return "the sound of 100 was refused"; } };
+    string why = "";
+    Voice a = playedOr(r: m.play(sound: lesser), why: why, what: "the play of 200");
+    Voice b = playedOr(r: m.play(sound: higher), why: why, what: "the play of 100 in the same frame");
+    if (!why.isEmpty()) { return why; }
+    why = playsAs(mixer: m, voice: a, want: false, what: "the voice of 200, stolen before its update,");
+    if (!why.isEmpty()) { return why; }
+    m.update();
+    m.update();
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    AudioBuffer out = match (give ready) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    return holds(b: out, channel: 0, from: 0, to: 256, want: 0.25);
+}
+
+// A sound limited to two voices of its own, by its default rule, steals its own oldest at a third play, its others and
+// another sound's voice playing on in a mixer with room for eight.
+unsafe fn string ownLimitQuietest() {
+    Optional<Mixer<OfflineAudioContext>> rm = voicedIn(voices: 8, sounds: 4, nodes: 32, buffers: 8, length: 4096);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<Sound, AudioError> rs = limitedIn(mixer: m, limit: 2, rule: StealRule::Quietest);
+    Sound s = match (give rs) { case Ok(value: x): give x; case Err(error: e): { return "the limited sound was refused"; } };
+    Result<Sound, AudioError> ro = rankedIn(mixer: m, frames: 4096, value: 0.5, gain: 1, priority: 128);
+    Sound other = match (give ro) { case Ok(value: x): give x; case Err(error: e): { return "the other sound was refused"; } };
+    string why = "";
+    Voice o = playedOr(r: m.play(sound: other), why: why, what: "the other sound's play");
+    Voice a = playedOr(r: m.play(sound: s), why: why, what: "the first play");
+    m.update();
+    Voice b = playedOr(r: m.play(sound: s), why: why, what: "the second play");
+    m.update();
+    Voice c = playedOr(r: m.play(sound: s), why: why, what: "the third play");
+    if (!why.isEmpty()) { return why; }
+    why = playsAs(mixer: m, voice: a, want: false, what: "the sound's oldest voice");
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: b, want: true, what: "the sound's second voice"); }
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: c, want: true, what: "the sound's newest voice"); }
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: o, want: true, what: "the other sound's voice"); }
+    return why;
+}
+
+// A sound limited to two voices that refuses a new one answers TooManyVoices at its third play, its two playing on.
+unsafe fn string ownLimitRefusesNew() {
+    Optional<Mixer<OfflineAudioContext>> rm = voicedIn(voices: 8, sounds: 4, nodes: 32, buffers: 8, length: 4096);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<Sound, AudioError> rs = limitedIn(mixer: m, limit: 2, rule: StealRule::RefuseNew);
+    Sound s = match (give rs) { case Ok(value: x): give x; case Err(error: e): { return "the limited sound was refused"; } };
+    string why = "";
+    Voice a = playedOr(r: m.play(sound: s), why: why, what: "the first play");
+    m.update();
+    Voice b = playedOr(r: m.play(sound: s), why: why, what: "the second play");
+    if (!why.isEmpty()) { return why; }
+    why = playRefused(r: m.play(sound: s), want: "TooManyVoices", what: "a third play of a sound of two that refuses a new one");
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: a, want: true, what: "the first voice"); }
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: b, want: true, what: "the second voice"); }
+    return why;
+}
+
+// A sound's limit counts its own voices alone: a sound of one voice playing leaves another sound's play its own room,
+// and the limited sound's second play steals only its own first.
+unsafe fn string ownLimitOwnVoices() {
+    Optional<Mixer<OfflineAudioContext>> rm = voicedIn(voices: 8, sounds: 4, nodes: 32, buffers: 8, length: 4096);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<Sound, AudioError> rs = limitedIn(mixer: m, limit: 1, rule: StealRule::RefuseNew);
+    Sound one = match (give rs) { case Ok(value: x): give x; case Err(error: e): { return "the sound of one was refused"; } };
+    Result<Sound, AudioError> rt = limitedIn(mixer: m, limit: 1, rule: StealRule::Quietest);
+    Sound two = match (give rt) { case Ok(value: x): give x; case Err(error: e): { return "the second sound of one was refused"; } };
+    string why = "";
+    Voice a = playedOr(r: m.play(sound: one), why: why, what: "the first sound's play");
+    Voice b = playedOr(r: m.play(sound: two), why: why, what: "the second sound's play, the first's voice playing");
+    m.update();
+    Voice c = playedOr(r: m.play(sound: two), why: why, what: "the second sound's second play");
+    if (!why.isEmpty()) { return why; }
+    why = playsAs(mixer: m, voice: a, want: true, what: "the first sound's voice");
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: b, want: false, what: "the second sound's first voice"); }
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: c, want: true, what: "the second sound's second voice"); }
+    return why;
+}
+
+// A sound's limit and rule are kept as given, none and Quietest by default, and a limit below 0 is Range.
+unsafe fn string limitKept() {
+    Optional<Mixer<OfflineAudioContext>> rm = voicedIn(voices: 2, sounds: 4, nodes: 16, buffers: 8, length: 128);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<Sound, AudioError> rd = rankedIn(mixer: m, frames: 64, value: 0.5, gain: 1, priority: 128);
+    Sound plain = match (give rd) { case Ok(value: x): give x; case Err(error: e): { return "the plain sound was refused"; } };
+    isize unset = plain.voiceLimit();
+    if (unset != 0) { return "a sound's default limit was ${unset}, not 0"; }
+    StealRule given = plain.steal();
+    bool quietest = match (given) { case Quietest: true; case RefuseNew: false; };
+    if (!quietest) { return "a sound's default rule was not Quietest"; }
+    Result<Sound, AudioError> rk = limitedIn(mixer: m, limit: 3, rule: StealRule::RefuseNew);
+    Sound kept = match (give rk) { case Ok(value: x): give x; case Err(error: e): { return "the limited sound was refused"; } };
+    isize three = kept.voiceLimit();
+    if (three != 3) { return "a sound limited to 3 answered ${three}"; }
+    StealRule kept3 = kept.steal();
+    bool refuses = match (kept3) { case Quietest: false; case RefuseNew: true; };
+    if (!refuses) { return "a sound that refuses a new voice answered Quietest"; }
+    Result<Sound, AudioError> rn = limitedIn(mixer: m, limit: -1, rule: StealRule::Quietest);
+    return match (give rn) {
+        case Ok(value: x): "a limit of -1 was taken";
+        case Err(error: e): { string n = named(e: e); if (n == "Range") { return ""; } return "a limit of -1 was ${n}, not Range"; }
+    };
+}
+
+// What a play answers with `room` commands left in a backlog of 32, a voice of 200 playing: in a mixer of `voices`
+// voices, "taken"; otherwise the error, and whether the voice plays on ("TooManyCommands, playing").
+unsafe fn string playWithRoom(isize voices, isize room) {
+    Optional<Mixer<OfflineAudioContext>> rm = voicedWith(voices: voices, backlog: 32, length: 4096);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    Result<Sound, AudioError> rl = rankedIn(mixer: m, frames: 4096, value: 0.5, gain: 1, priority: 200);
+    Sound lesser = match (give rl) { case Ok(value: x): give x; case Err(error: e): { return "the sound of 200 was refused"; } };
+    Result<Sound, AudioError> rh = rankedIn(mixer: m, frames: 4096, value: 0.5, gain: 1, priority: 100);
+    Sound higher = match (give rh) { case Ok(value: x): give x; case Err(error: e): { return "the sound of 100 was refused"; } };
+    string why = "";
+    Voice a = playedOr(r: m.play(sound: lesser), why: why, what: "the play of 200");
+    if (!why.isEmpty()) { return why; }
+    m.update();
+    DynamicArray<ConstantSourceNode> filler = DynamicArray::<ConstantSourceNode>.empty();
+    isize made = 0;
+    while (made < 32 - room) {
+        Result<ConstantSourceNode, AudioError> mc = ConstantSourceNode.make(context: m.context(), options: ConstantSourceOptions.make());
+        match (give mc) {
+            case Ok(value: c): { filler.add(item: give c); made = made + 1; }
+            case Err(error: e): { string n = named(e: e); return "the constant ${made} filling the backlog was ${n}"; }
+        };
+    }
+    Result<Voice, AudioError> p = m.play(sound: higher);
+    string answer = match (p) { case Ok(value: v): "taken"; case Err(error: e): named(e: e); };
+    if (answer == "taken") { return answer; }
+    bool on = m.playing(voice: a);
+    return on ? "${answer}, playing" : "${answer}, gone";
+}
+
+// A steal takes one command more than a play, the stolen voice's fade: the least room a play of 100 is taken with is one
+// more in a mixer of one voice, where it steals the voice of 200, than in a mixer of two; and with one less, the steal is
+// TooManyCommands and the voice of 200 plays on.
+unsafe fn string stealRoom() {
+    isize plain = -1;
+    isize room = 0;
+    while (plain < 0 && room <= 16) {
+        string a = playWithRoom(voices: 2, room: room);
+        if (a == "taken") { plain = room; }
+        room = room + 1;
+    }
+    if (plain < 0) { return "no play was taken with up to 16 commands of room"; }
+    string tight = playWithRoom(voices: 1, room: plain);
+    if (tight != "TooManyCommands, playing") {
+        return "a steal with the room a play takes (${plain}) answered ${tight}, where TooManyCommands, the voice playing on, was due";
+    }
+    isize more = plain + 1;
+    string enough = playWithRoom(voices: 1, room: more);
+    return enough == "taken" ? "" : "a steal with one command more than a play (${more}) answered ${enough}";
+}
+
+unsafe fn void stealTests(ref Tally t) {
+    t.verdict(name: "priority: a full mixer steals the voice of the lowest priority, before a louder one of a higher",
+              why: lowestPriorityStolen());
+    t.verdict(name: "priority: a play less important than every voice held is TooManyVoices and is never heard",
+              why: higherKept());
+    t.verdict(name: "priority: among voices of one priority the quietest is stolen", why: quietestAmongEquals());
+    t.verdict(name: "priority: among voices of one priority and level the oldest is stolen", why: oldestAmongEquals());
+    t.verdict(name: "priority: a play quieter than every voice of its priority is TooManyVoices", why: quieterRefused());
+    t.verdict(name: "priority: with room at the update for fewer starts than the frame's plays, the most important start first",
+              why: startsByImportance());
+    t.verdict(name: "voice-stealing: a voice heard and then stolen fades over its sound's fade from the quantum the steal lands in",
+              why: stolenFades());
+    t.verdict(name: "voice-stealing: a voice stolen before the update that starts it is never heard", why: unheardNeverSounds());
+    t.verdict(name: "voice-stealing: a sound at its own limit steals its own oldest by default, another sound's voice untouched",
+              why: ownLimitQuietest());
+    t.verdict(name: "voice-stealing: a sound at its own limit that refuses a new voice answers TooManyVoices", why: ownLimitRefusesNew());
+    t.verdict(name: "voice-stealing: a sound's limit counts its own voices alone", why: ownLimitOwnVoices());
+    t.verdict(name: "voice-stealing: a sound's limit and rule are kept, none and Quietest by default, a limit below 0 Range",
+              why: limitKept());
+    t.verdict(name: "voice-stealing: a steal takes one command more than a play, and with no room for it changes nothing",
+              why: stealRoom());
+}

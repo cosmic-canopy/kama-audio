@@ -1559,7 +1559,38 @@ natively. What it built is SPEC.md; how, session by session, follows.
          re-recorded); the loop's render 1,500 instructions a second of audio fewer on aarch64, 4 a quantum in
          `stageSnapshot`, counted in the container; the FEATURES budgets 140.1 KB and 2.49 MB, WAV's 1.7 KB after brotli though its raw code is 4 B less, and Playback
          statistics `built`.
-       - **Next:** step 3, limits and stealing.
+       - **Step 3, built** (2026-12-16; SPEC.md § Limits and stealing): decision 103's limits and stealing, and decision
+         104's default, the lowest priority then the quietest stolen. `SoundOptions` gains `voiceLimit`, 0 for none,
+         and `steal`, a `StealRule`; `TooManyVoices` now means no voice less important than the play. Details settled
+         for the owner to object to:
+         - **a play's voice is made at the call and started by the mixer's next `update()`,** before the context's, so
+           its start lands in the same flush as before: a steal's only change at the call is then the stolen voice's
+           fade, so a steal refused for it changes nothing, and a voice stopped or stolen in its own frame is never
+           heard and takes no command;
+         - **importance is the priority, then the level as heard, then the age,** "heard" the sound's gain until the
+           buses and the distance join it; a play as important as every voice is refused, so the voices held never
+           churn among equals;
+         - **each play evicts the least important of the voices and itself,** which leaves the most important whatever
+           order a frame's plays come in, and the frame's starts go most important first, so with room in the graph for
+           fewer the least important are refused, their voices freed;
+         - **a sound's limit is checked before the mixer's,** taking one of its own by its rule even with the mixer's
+           room, as FMOD's Max Instances and Unreal's Max Count limit an event's own (RESEARCH.md § 23.3);
+         - **two rules now, `Quietest` and `RefuseNew`:** `Oldest` waits for step 4's random volume, before which a
+           sound's voices differ only in age and `Quietest` already takes the oldest, and `Farthest` for step 6's
+           emitters, so neither enters as a rule no case can tell apart.
+         Red first on 12 cases against a stub that never stole and started a voice at its play; two green on it and one
+         written after, each proved by mutation. Two voice cases' setups no longer held what they meant: `refusedPlays`'
+         buffer refusal moved to the update, and `voiceStopRefusals` started its voice before filling the backlog,
+         since an unstarted voice's stop takes no command; neither expectation was loosened. 36 mutations, 35 caught,
+         one of them by a hang, and 1 shown equivalent, which step 4's random volume must hold (SPEC § Proved by
+         mutation, The voices' limits). 608 cases natively in debug, none failed, and 588 on wasm in debug. Its cost:
+         the loop's web code re-recorded on each route, `TooManyVoices`' message 118 B longer, 116 to 128 B raw on the wasm, its code and the worklet's
+         unchanged, no function of `audio::sound` linked; the FEATURES budgets 140.1 KB, WAV's 1.6 KB. The sfx's rows,
+         Voices, Voice limits and stealing and Priority among them, stay `planned` until step 7 measures the sfx, as
+         the loop's rows waited for its records.
+       - **Next:** step 4, the picks drawn from the mixer's seed, random pitch and volume, and `Oldest`, with a case of a
+         sound at its limit whose play is quieter than each of its own voices, which step 3's equivalent mutation waits
+         on.
        - **The empty `kama.lock` at the package's root,** dated 2026-12-15 and untracked, is not this session's, and is
          left as found.
 

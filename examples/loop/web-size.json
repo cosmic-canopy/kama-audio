@@ -183,6 +183,18 @@
           },
           "code": 140086,
           "why": "AUD-48, the engine's counts public through engineStats() on each context: the audio side counts each late call's lateness, keeps the most and sends it in the snapshot's header, and every table's take keeps its high water, on both sides; 232 B more raw in the worklet's instance, 265 B in the page route's wasm, 269 B without WAV and 265 B in the isolated one's. The read itself is linked only into a program that calls it, the loop not. As a member of BaseAudioContext it was linked into every program whose context goes through the contract, called or not, 1,047 B more of the page's raw wasm, so it is each context's own. After brotli the page route is 352 B more, without WAV 30 B and isolated 108 B: the same code laid out otherwise, since taking out the tests' late seam, code no player links, moved the page route's brotli by 99 B with its raw wasm 4 B less."
+        },
+        {
+          "date": "2026-12-16",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 83100,
+            "loop.js": 13789,
+            "loop-worklet.js": 43171
+          },
+          "code": 140060,
+          "why": "AUD-30 step 3, limits, priority and stealing: AudioError's TooManyVoices message names a sound's own limit and the order a full mixer steals by, 118 bytes more of text, 116 to 128 B raw on the routes' wasm; its code unchanged, the worklet's instance unchanged to the byte, and no function of audio::sound linked into the loop. After brotli the page route is 26 B less, without WAV 125 B more and isolated 53 B more."
         }
       ]
     },
@@ -353,6 +365,17 @@
           },
           "code": 96540,
           "why": "AUD-48, the engine's counts public through engineStats() on each context: the audio side counts each late call's lateness, keeps the most and sends it in the snapshot's header, and every table's take keeps its high water, on both sides; 232 B more raw in the worklet's instance, 265 B in the page route's wasm, 269 B without WAV and 265 B in the isolated one's. The read itself is linked only into a program that calls it, the loop not. As a member of BaseAudioContext it was linked into every program whose context goes through the contract, called or not, 1,047 B more of the page's raw wasm, so it is each context's own. After brotli the page route is 352 B more, without WAV 30 B and isolated 108 B: the same code laid out otherwise, since taking out the tests' late seam, code no player links, moved the page route's brotli by 99 B with its raw wasm 4 B less."
+        },
+        {
+          "date": "2026-12-16",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 82936,
+            "loop.js": 13657
+          },
+          "code": 96593,
+          "why": "AUD-30 step 3, limits, priority and stealing: AudioError's TooManyVoices message names a sound's own limit and the order a full mixer steals by, 118 bytes more of text, 116 to 128 B raw on the routes' wasm; its code unchanged, the worklet's instance unchanged to the byte, and no function of audio::sound linked into the loop. After brotli the page route is 26 B less, without WAV 125 B more and isolated 53 B more."
         }
       ]
     },
@@ -526,6 +549,18 @@
           },
           "code": 138377,
           "why": "AUD-48, the engine's counts public through engineStats() on each context: the audio side counts each late call's lateness, keeps the most and sends it in the snapshot's header, and every table's take keeps its high water, on both sides; 232 B more raw in the worklet's instance, 265 B in the page route's wasm, 269 B without WAV and 265 B in the isolated one's. The read itself is linked only into a program that calls it, the loop not. As a member of BaseAudioContext it was linked into every program whose context goes through the contract, called or not, 1,047 B more of the page's raw wasm, so it is each context's own. After brotli the page route is 352 B more, without WAV 30 B and isolated 108 B: the same code laid out otherwise, since taking out the tests' late seam, code no player links, moved the page route's brotli by 99 B with its raw wasm 4 B less."
+        },
+        {
+          "date": "2026-12-16",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 81547,
+            "loop.js": 13784,
+            "loop-worklet.js": 43171
+          },
+          "code": 138502,
+          "why": "AUD-30 step 3, limits, priority and stealing: AudioError's TooManyVoices message names a sound's own limit and the order a full mixer steals by, 118 bytes more of text, 116 to 128 B raw on the routes' wasm; its code unchanged, the worklet's instance unchanged to the byte, and no function of audio::sound linked into the loop. After brotli the page route is 26 B less, without WAV 125 B more and isolated 53 B more."
         }
       ]
     }

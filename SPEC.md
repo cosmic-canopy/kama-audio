@@ -1686,9 +1686,10 @@ public API alone (decision 2), so a program could build it itself.
 - **It owns its context:** `Mixer.make(context:, options:)` takes an `OfflineAudioContext` or an `AudioContext` by
   `give`, any type of `BaseAudioContext`, so the mixer's type names it, `Mixer<OfflineAudioContext>` or
   `Mixer<AudioContext>`. It returns `Result<Mixer<C>, Refusal<C>>`.
-- **`update()` is a frame's work:** the context's `update()`, then the upper tier's own, so a program's frame is one call,
-  as FMOD Studio's `update()` runs its Core system and miniaudio's `ma_engine` its node graph. The upper tier's part
-  frees each voice whose source the context's update read as ended (§ Voices).
+- **`update()` is a frame's work:** the frame's plays started, then the context's `update()`, then the upper tier's own,
+  so a program's frame is one call, as FMOD Studio's `update()` runs its Core system and miniaudio's `ma_engine` its node
+  graph. The starts land in the context's flush that follows, and the upper tier's part frees each voice whose source the
+  context's update read as ended (§ Voices).
 - **`context()` reaches the graph** as its own type, for a program that also wires nodes, starts an offline render or
   resumes a real-time context.
 - **Its master bus is a `GainNode` of its own into the destination:** a node row and a connection of the context's.
@@ -1724,13 +1725,18 @@ public API alone (decision 2), so a program could build it itself.
 - **Its state is drawn from the mixer's memory** (decision 36): one block for its variations, then one for what its
   copies share, which holds the mixer's place from its make to its last drop. The mixer holds at most `soundCapacity`
   sounds at once.
-- **`SoundOptions.make()`** holds how it plays, and the sound's `gain()`, `priority()` and `fade()` answer them:
+- **`SoundOptions.make()`** holds how it plays, and the sound's `gain()`, `priority()`, `fade()`, `voiceLimit()` and
+  `steal()` answer them:
   - `gain`, a linear gain from 0, 1 by default (decision 104);
   - `priority`, 0 the most important to 256 the least, 128 by default (decision 103);
-  - `fade`, the seconds a stop fades over, 0.01 by default (decision 104).
+  - `fade`, the seconds a stop fades over, 0.01 by default (decision 104);
+  - `voiceLimit`, the most of its own voices playing at once, 0 by default for none but the mixer's (decision 103);
+  - `steal`, a `StealRule`, which of its own voices a play at its limit takes (§ Limits and stealing), `Quietest` by
+    default.
 - **Its refusals change nothing,** checked in this order:
   - weights summing to 0, no variations included, are `NotSupported`;
-  - a weight, the gain or the fade below 0, infinite or NaN, or a priority outside 0 to 256, is `Range`;
+  - a weight, the gain or the fade below 0, infinite or NaN, a priority outside 0 to 256, or a voice limit below 0, is
+    `Range`;
   - every sound the mixer declared held is `TooManySounds`;
   - no room in the mixer's memory for either block is `OutOfMemory`. A refusal at the second block gives the place
     back as its state drops.
@@ -1738,8 +1744,14 @@ public API alone (decision 2), so a program could build it itself.
 ### Voices
 
 - **`play(sound:)` plays a sound now** (decisions 103 and 104), and answers `Result<Voice, AudioError>`. The voice is a
-  `AudioBufferSourceNode` of one of the sound's variations into a `GainNode` at the sound's gain, into the master, its
-  source started at 0, Web Audio's "now", so it is heard from the quantum its commands land in.
+  `AudioBufferSourceNode` of one of the sound's variations into a `GainNode` at the sound's gain, into the master, made
+  at the call.
+- **The mixer's next `update()` starts it,** before the context's: its source started at 0, Web Audio's "now", so it is
+  heard from the quantum that flush lands in, as a start at the call would be. A voice stopped or stolen before that
+  update is never heard, and takes no command to end.
+- **The frame's starts go most important first** (§ Limits and stealing). A start the graph refuses, with no room for
+  its buffer or its commands, frees the voice, its nodes dropped unheard, so with room for fewer starts than plays the
+  least important are those refused. Its id then names nothing, as a voice's that ended does.
 - **A variation weighted 0 never plays.** Until the picks drawn from the mixer's seed, a play takes the first variation
   weighted above 0.
 - **A `Voice` is a value id** (decision 103): a slot of the mixer's and its generation, as a node's id is (decision
@@ -1754,14 +1766,42 @@ public API alone (decision 2), so a program could build it itself.
 - **`stop(voice:)` stops a voice with its sound's fade** (decisions 104 and 107): its source's
   `stopWithFade(when: 0, fade:)`, so it fades from the quantum the stop lands in, then stops, a fade of 0 a cut. The
   voice is freed at once, its slot serving a new voice at its next generation, and its nodes, dropped, play out the fade
-  (decision 4), so a context's node capacity covers the voices fading as well as the playing (decision 104). Its
-  refusals change nothing: a voice that ended, was stopped, or names none is `VoiceGone`, never reaching a voice that
-  took its slot; a full backlog is the graph's `TooManyCommands`.
-- **Its refusals change nothing, the voice given back,** in this order:
+  (decision 4), so a context's node capacity covers the voices fading as well as the playing (decision 104). A voice
+  not yet started is freed with no fade and no command. Its refusals change nothing: a voice that ended, was stopped or
+  stolen, or names none is `VoiceGone`, never reaching a voice that took its slot; a full backlog is the graph's
+  `TooManyCommands`.
+- **A play's refusals change nothing, the voice given back,** in this order:
   - a sound another mixer made is `InvalidAccess`, as Web Audio refuses another context's node;
-  - every voice playing is `TooManyVoices`;
-  - a context with no room for the voice's nodes, connections, commands or buffer answers as the graph does
-    (`TooManyNodes`, `TooManyConnections`, `TooManyCommands`, `TooManyBuffers`), the nodes made for it dropped.
+  - with no room and no voice less important than the play to take, `TooManyVoices` (§ Limits and stealing);
+  - a context with no room for the voice's nodes, connections or commands answers as the graph does (`TooManyNodes`,
+    `TooManyConnections`, `TooManyCommands`), the nodes made for it dropped;
+  - a steal with no room in the backlog for the stolen voice's fade is `TooManyCommands`, the stolen voice playing on
+    and the new one's nodes dropped unheard.
+
+### Limits and stealing
+
+**A play with no room steals** (decision 103), as FMOD's Core API steals and Unity virtualizes: never a higher priority
+for a lower, then the quietest (RESEARCH.md § 23.3). Each detail was settled in AUD-30's first part:
+- **A voice's importance:** its sound's priority first, a lower priority (a higher number) less important; then how
+  loud it is heard, for now its sound's gain, the quieter less important; then its play's order, the older less
+  important. A bus's level and the distance join "heard" as they are built.
+- **A sound at its own limit,** `voiceLimit` above 0 with that many of its own voices playing, takes one of its own by
+  its `StealRule`, whatever room the mixer has:
+  - `Quietest`, the default: its least important voice, by the mixer's own rule within its one priority, when that is
+    less important than the play;
+  - `RefuseNew`: none, so the play is `TooManyVoices`.
+- **A full mixer,** every one of its `voiceCapacity` voices held, takes its least important voice, when that is less
+  important than the play. A play less important than every voice, or as important as each, is `TooManyVoices`, so a
+  lower priority never takes a higher one's voice.
+- **Each play evicts the least important of the voices held and itself,** so the voices left are the most important,
+  whatever order the frame's plays came in.
+- **A stolen voice ends as a stop ends it:** one heard fades over its sound's fade from the quantum the steal lands in,
+  its nodes playing out the fade, which takes one command more than a play; one not yet started is dropped unheard and
+  takes none. A steal refused for its fade changes nothing, the new voice's nodes made before it dropped unheard.
+- **The frame's starts go most important first,** so with room in the graph for fewer, the least important are those
+  refused (§ Voices).
+- **`Oldest` and `Farthest` come with what tells them apart:** `Oldest`, which differs from `Quietest` only once a
+  sound's voices can differ in level, with its random volume (step 4); and `Farthest` with its emitters (step 6).
 
 ### Levels
 
@@ -1804,24 +1844,29 @@ the budget swept byte by byte, and the fifth written, each proved by mutation (�
   drew to a sound's, byte by byte: each make short of it `OutOfMemory` with no block left drawn, one at least refused
   after its first draw, and the make that fits taken, so no refusal kept the mixer's one place.
 
-`tests/src/voice_tests.kama`, the `voice` cases, 11 of them. Six were seen red against a stub first, a play always
+`tests/src/voice_tests.kama`, the `voice` cases, 12 of them. Six were seen red against a stub first, a play always
 refused and a mixer drawing no voice tables; then `plays` was sharpened with a variation longer than two updates,
 `refusedPlays` with a row for the source alone and `voiceMemory` with a refusal after the second draw, and
 `firstHeard` was written; three of the stop's were seen red against a stub taking every stop, then two sharpened with
 a stale voice's stop after its slot was taken again, and the fourth, a stopped voice's copy of its sound dropped, was
-written after a mutation keeping the stopped voice's row went uncaught, and seen red against it; each was proved by
-mutation (§ Proved by mutation, The voices, A stop's fade):
+written after a mutation keeping the stopped voice's row went uncaught, and seen red against it. With the start moved
+to the update and the stealing (§ Limits and stealing), `stoppedUnheard` was written and `refusedPlays` made to read
+the buffer's refusal at the update, both seen red against a stub that started a voice at its play, and `frees` now
+plays a quieter sound where the mixer is full. Each was proved by mutation (§ Proved by mutation, The voices, A stop's fade, The
+voices' limits):
 - a sound of 300 frames of 0.5 at gain 0.5 is heard at 0.25 from frame 0 to 300 and silent after, its voice playing
   after its play and after the updates to frames 128 and 256, and freed four updates in;
 - a sound of a variation weighted 0 before one weighted 3 plays the second;
 - the stopgap, until the picks drawn from the mixer's seed replace the case: of variations weighted 0, 3 and 1, a play
   takes the second;
-- in a mixer of one voice, a second play is `TooManyVoices`, the first playing on; the update that reads its end frees
-  it, a play then taken, playing, and the freed voice's id answering not playing, its slot reused;
+- in a mixer of one voice, a second play at half the first's gain is `TooManyVoices`, the first playing on; the update
+  that reads its end frees it, a play then taken, playing, and the freed voice's id answering not playing, its slot
+  reused;
 - in a mixer of one sound, a play's copy of the sound held with the program's dropped: another sound is
   `TooManySounds` until the update that frees the voice, and the voice heard;
-- a play with the context's one buffer held is `TooManyBuffers`, and so is the next, never `TooManyVoices`; in a
-  context of three rows, a play with every row held is `TooManyNodes`, and so is the next; a sound of another mixer is
+- with the context's one buffer held by a voice of 2,048 frames, a second voice's play is taken and its start refused
+  at the update, the voice gone after it and the first playing on; a play then takes its slot, and is gone after its
+  update the same way; in a context of three rows, a play with every row held is `TooManyNodes`, and so is the next; a sound of another mixer is
   `InvalidAccess`; once the voice holding the rows is freed and its rows come back, a play is taken; and in a context
   of two rows, its source's alone, a play is `TooManyNodes`, the gain's make refused;
 - for a mixer of 1 voice and one of 64, every budget from 0 to what its make draws: each make short of it
@@ -1836,8 +1881,38 @@ mutation (§ Proved by mutation, The voices, A stop's fade):
 - in a mixer of one sound, a play's copy of the sound held with the program's dropped: another sound is
   `TooManySounds` while the voice plays, and taken once its stop is, the stopped voice holding no copy;
 - in a mixer of one voice, a stop on `Voice.none()` is `VoiceGone`; a voice freed at its end is `VoiceGone`, also once
-  a new voice has taken its slot, which plays on; with the backlog filled by constants, a stop is `TooManyCommands`,
-  the voice playing on through the next update, and then a stop is taken, the voice no longer playing.
+  a new voice has taken its slot, which plays on; with that voice started and the backlog filled by constants, a stop
+  is `TooManyCommands`, the voice playing on through the next update, and then a stop is taken, the voice no longer
+  playing;
+- a voice of 256 frames of 0.5 stopped in the frame of its play, before the update that starts it, is taken and not
+  playing at once, and the render is silent from frame 0 to 256.
+
+`tests/src/steal_tests.kama`, the `priority` and `voice-stealing` cases, 6 and 7 of them. Ten were seen red against
+a stub that never stole, answering `TooManyVoices` wherever the mixer was full, and that started a voice at its play;
+`higherKept` and `quieterRefused`, green on it, and `startsByImportance`, written after the steal was built, were
+proved by mutation (§ Proved by mutation, The voices' limits):
+- in a mixer of two voices, one of priority 200 at gain 1 and one of 100 at 0.0625, a play of 100 steals the one of
+  200, louder though it is, and the two of 100 play;
+- in a mixer of two voices both of priority 50, a play of 100 is `TooManyVoices`, both play on, and the render is the
+  two alone, 0.25 from frame 0 to 512;
+- of two voices of one priority at gains 1 and 0.25, a play at 1 steals the one at 0.25, the later of the two;
+- of two of one priority and level, a third play steals the first, and a fourth the second;
+- a play at 0.5 against two voices of its priority at 1 is `TooManyVoices`, both playing on;
+- two plays in one frame of a context that holds one buffer, the one of 200 first: the one of 100 starts and is heard,
+  0.25 from frame 0 to 256, and the one of 200 is gone after the update;
+- a voice of 200 heard from frame 0 and stolen by a silent play of 100 after the first update fades over its sound's
+  480 frames from frame 128, 0.25 times the float32 of (480 − k) / 480, then silence to frame 1,024;
+- a play of 200 and then one of 100 in the same frame of a mixer of one voice: the first is gone at once, and the
+  render is the second alone, 0.25 from frame 0 to 256;
+- a sound limited to two voices of its own, by its default rule, takes its own oldest at a third play in a mixer of
+  eight, its second and another sound's voice playing on;
+- a sound limited to two that refuses a new voice answers its third play `TooManyVoices`, its two playing on;
+- a sound limited to one that refuses a new voice, playing, leaves another sound of one its own play, and that sound's
+  second play takes its own first, the first sound's voice playing on;
+- a sound's limit and rule are 0 and `Quietest` by default, 3 and `RefuseNew` as given, and a limit of −1 is `Range`;
+- with a backlog of 32, the least room a play of 100 is taken with in a mixer of two voices, a voice of 200 playing,
+  leaves the same play in a mixer of one `TooManyCommands`, the voice of 200 playing on; with one command more the
+  steal is taken.
 
 ## Decoding
 
@@ -4761,3 +4836,23 @@ calls, refused commands, down-mixes, most connections, most events or most backl
 the most nodes or buffers read as those held now, the most parameters read as chunks and the most left behind as the
 most waiting; in the slot table, the connections, the timelines and the chains alike, no high water kept, a high water
 set at every take, and a high water answering the count now; and either context's read answering nothing.
+
+### The voices' limits (AUD-30's first part, 2026-12-16)
+
+Ten `priority` and `voice-stealing` cases, and the `voice` cases `stoppedUnheard` and `refusedPlays`, were seen red
+against a stub that never stole and started a voice at its play; `higherKept` and `quieterRefused`, green on it, and
+`startsByImportance`, written once the steal was built, were proved by mutation. **36 mutations in one pass, the native
+tests built in debug, three copies run side by side, each restored byte for byte** (`.scratch/aud30-step3/m.json`).
+**35 were caught, one by a hang, and 1 shown equivalent.** The caught: the order of importance turned or a step of it
+ignored, priority, level or age; a voice heard at 1 whatever its sound's gain; a start never marked, a voice never
+named, a started voice started again, the frame's plays never started or started after the context's update, the
+least important started first, and a refused start kept, which hung as the next start found it again; every voice or
+none taken as a sound's own, a sound's limit ignored with the mixer's room, met one voice later or answered as none, a
+sound's most important voice taken as its least, one that refuses a new voice stealing, or the rule answered as
+`Quietest`; a sound at its limit stealing the mixer's least; a steal with room, the mixer never full, a full mixer
+never refusing, comparing the play as the voice or taking its most important voice; a voice not yet started faded, a
+heard one never faded, the fade's refusal ignored, the steal's ending refusal ignored; a play with none to steal
+taken; the plays never counted, or a play as old as the last; and a limit below 0 taken. **The equivalent:** a sound at
+its limit by `Quietest` always taking its own least important voice, which in this step is always less important than
+the play, since a sound's voices share its priority and its gain and the play is the newest; step 4's random volume
+must hold it with a case, once a play can be quieter than the sound's own voices.

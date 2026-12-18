@@ -1309,6 +1309,25 @@ type resource Engine {
                 if (p >= 0 && !this.automation.hold(parameter: p, frame: this.clock)) { this.refusedCount = this.refusedCount + 1; }
                 this.settle(parameter: p);
             }
+            case RampNow(node: id, frames: n, value: v, param: i, exponential: x): {
+                // A ramp from now (decision 108): held at this quantum's first frame, then from the value there to `v`
+                // over `n` frames.
+                this.nowApplied = this.nowApplied + 1;
+                int64 p = this.parameterFor(id: id, index: i, frame: this.clock);
+                if (p >= 0 && !this.automation.rampFromNow(parameter: p, frame: this.clock, frames: n, value: v, exponential: x)) {
+                    this.refusedCount = this.refusedCount + 1;
+                }
+                this.settle(parameter: p);
+            }
+            case TargetNow(node: id, value: v, constant: c, param: i): {
+                // A target from now (decision 108): held at this quantum's first frame, then towards `v` from there.
+                this.nowApplied = this.nowApplied + 1;
+                int64 p = this.parameterFor(id: id, index: i, frame: this.clock);
+                if (p >= 0 && !this.automation.targetFromNow(parameter: p, frame: this.clock, value: v, constant: c)) {
+                    this.refusedCount = this.refusedCount + 1;
+                }
+                this.settle(parameter: p);
+            }
             case Chain(node: id, chunk: c): {
                 // A free chunk of the pool chained to a node held that has parameters left for it (decision 105): its
                 // two parameters reset to the node's kind's values for them.

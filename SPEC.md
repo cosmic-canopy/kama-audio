@@ -1200,8 +1200,10 @@ RESEARCH.md § 12).
   - `setValueCurveAtTime(values:, startTime:, duration:)`, the values a `ConstView<float32>`, the call `unsafe`, as
     `copyToChannel` is;
   - `cancelScheduledValues(cancelTime:)` and `cancelAndHoldAtTime(cancelTime:)`;
-  - `cancelAndHold()`, a change from now (decision 108): `cancelAndHoldAtTime` at the first frame of the quantum its
-    command lands in (§ A change from now).
+  - the changes from now (decision 108), each Web Audio's name without "AtTime", taking a duration where it took a time
+    (§ A change from now): `cancelAndHold()`, `cancelAndHoldAtTime` at the first frame of the quantum its command lands
+    in; and `linearRampToValue(value:, duration:)`, `exponentialRampToValue(value:, duration:)` and
+    `setTarget(target:, timeConstant:)`, each held there first, then from the value there.
 
   `automationRate` comes with the synth (decision 41).
 - **A time is Web Audio's float64 seconds,** made a frame by decision 3's rule (`frameAt`), and a time before
@@ -1211,13 +1213,15 @@ RESEARCH.md § 12).
     for a curve, and for an event on a parameter that holds a curve (§ A change from now);
   - `Range`, Web Audio's `RangeError`, and its IDL's `TypeError` folded in: a time negative, not finite or past 2^51
     frames; a value or a target not finite; an exponential ramp to 0; a time constant below 0 or not finite; a curve's
-    value not finite, its duration not above 0 or not finite, or its end past 2^51 frames;
+    value not finite, its duration not above 0 or not finite, or its end past 2^51 frames; a ramp from now's duration
+    below 0 or not finite, or ending past 2^51 frames from the frame the program last read;
   - `NotSupported` for an event, a `setValue` included, at a frame inside a curve's `[T, T + D)`, and for a curve with an
     event strictly between its first frame and its end's. A cancel and a hold are not events;
   - `TooManyCommands` with the backlog full: a ramp that must send its start first needs room for two commands;
   - `TooManyEvents` with the context's pool of events full (decision 40): such a ramp needs room for two events, and a
     hold that adds a set needs room for it once the events it cuts are counted out. Behind a change from now every call
-    waits as an event of the pool, a cancel and a hold among them, and a change from now holds one. A curve needs three commands, two
+    waits as an event of the pool, a cancel and a hold among them, and a change from now holds one, a ramp or a target
+    from now two. A curve needs three commands, two
     events, a place among the context's buffers (`TooManyBuffers`) and a block of its memory (`OutOfMemory`), in that
     order.
 
@@ -1339,21 +1343,31 @@ Decisions 105 and 106: a node's parameters past its own two come from one pool a
 
 ### A change from now
 
-Decision 108 (AUD-47's first part): a change a game makes "now", moving a fader, a duck or an emitter each frame, is
-heard from where its command lands, never from the program's playhead, which lags the audio side's by up to a device's
-buffer and so would start the change in the past.
+Decision 108 (AUD-47's first and second parts): a change a game makes "now", moving a fader, a duck or an emitter each
+frame, is heard from where its command lands, never from the program's playhead, which lags the audio side's by up to a
+device's buffer and so would start the change in the past.
 
-- **`cancelAndHold()`** is the first: `cancelAndHoldAtTime` at the first frame of the quantum its command lands in. Its
-  command, `HoldNow`, carries no frame. The ramps and the target from now, and each parameter's smoothing time for
-  `setValue`, come with AUD-47's next parts.
+- **`cancelAndHold()`** holds: `cancelAndHoldAtTime` at the first frame of the quantum its command lands in. Its
+  command, `HoldNow`, carries no frame.
+- **`linearRampToValue(value:, duration:)` and `exponentialRampToValue(value:, duration:)`** hold there too, cutting the
+  parameter's later events, then ramp from the value there to `value` at that frame plus the duration's frames, by
+  decision 3's rule (AUD-47's second part). The ramp's start is the event the hold left at that frame, a ramp cut to end
+  there, a curve's end or a set, or else a set of the value there (`Timelines.startsAt`), so a change from now on a
+  parameter already changing starts from where it was. A duration of 0 ends the ramp on its own start, a step to
+  `value`. Its command, `RampNow`, carries the frames, the value and its shape.
+- **`setTarget(target:, timeConstant:)`** holds there, then approaches `target` from the value there, by
+  e^(−t/timeConstant), a time constant of 0 a step. Its command is `TargetNow`.
+- Each side applies a change from now alike, so the program side's copy of the timeline stays the audio side's. Each
+  smoothing time for `setValue` comes with AUD-47's next part.
 - **The audio side says where each landed:** it counts the changes from now it applies, and the snapshot's header
   carries the last four quanta that applied any, each the count through it and its first frame (§ The real-time
   context, The snapshot). The program side numbers its changes from now from 1 in the order it sends them, and change k
   landed at the frame of the first of the four whose count reaches k.
 - **The program side places each change where it landed,** so its copy of the timeline stays the audio side's (decision
   42). A change from now on a parameter, and every call on that parameter after it, wait in their order, each as a point
-  of the context's pool of events, so what they may add is counted while they wait: a change from now holds one, for
-  the set a hold may add; a set, a ramp or a target its own event; a ramp's anchor one; a cancel and a timed hold one
+  of the context's pool of events, so what they may add is counted while they wait: a hold from now holds one, for
+  the set a hold may add, and a ramp or a target from now two, the set at its frame and its own event; a set, a ramp or
+  a target its own event; a ramp's anchor one; a cancel and a timed hold one
   each. At each update every parameter's waiting calls are placed as the audio side applied them, up to its first
   change the snapshot does not say has landed, and the events the program side counts are never fewer than the audio
   side holds.
@@ -1380,9 +1394,11 @@ buffer and so would start the change in the past.
 `Command`'s parameter kinds name their node and the parameter's index, and carry the event's frame: `SetValue`,
 `LinearRamp` and `ExponentialRamp` their value, `SetTarget` its value and time constant, `Anchor` (a set of the value
 the timeline has at its frame, where the ramp at its `ramp` frame has nothing to start from), `Cancel` and `Hold`; and
-`HoldNow`, a change from now, which carries no frame (decision 108). As text: `set 0:1 param 0 to 0.5 at 900`,
-`linear … to 1 at 512`, `exponential …`, `target … to 2 at 800 over 0.5`, `anchor … at 0 for 512`, `cancel … from 850`,
-`hold … at 700`, `hold … from now`. A command is 40 bytes, where it was 24. The audio side refuses, and counts, a parameter's command for a node it does not hold or an
+the changes from now, which carry no frame (decision 108): `HoldNow`, `RampNow` its frames, value and shape, and
+`TargetNow` its value and time constant. As text: `set 0:1 param 0 to 0.5 at 900`, `linear … to 1 at 512`,
+`exponential …`, `target … to 2 at 800 over 0.5`, `anchor … at 0 for 512`, `cancel … from 850`, `hold … at 700`,
+`hold … from now`, `linear … to 0.5 over 512 from now`, `exponential … to 2 over 256 from now`,
+`target … to 0.25 over 0.5 from now`. A command is 40 bytes, where it was 24. The audio side refuses, and counts, a parameter's command for a node it does not hold or an
 index the node does not have.
 
 The pool adds two (decisions 105 and 106): `Chain(node, chunk)`, a chunk of the pool chained to a node, as text
@@ -1434,10 +1450,12 @@ The pool adds two (decisions 105 and 106): `Chain(node, chunk)`, a chunk of the 
   - an event landing after its frame keeps it, counted late, with a ring of one;
   - the two sides' counts agree after every update through 28 calls of every kind, and nothing is refused;
   - three `setValue`s at one frame with two events declared take one place, and land together.
-- **`tests/src/landing_tests.kama`, the `landing` cases,** 11 of them (decision 108), the program's playhead lagging the
-  audio side's as a device's does, by quanta rendered on the audio side alone or on a manual device; the first four
-  seen red against a stub that held at the program's playhead, the other seven green on their first run and proved by
-  mutation (§ Proved by mutation, A change from now):
+- **`tests/src/landing_tests.kama`, the `landing` cases,** 21 of them (decision 108), the program's playhead lagging the
+  audio side's as a device's does, by quanta rendered on the audio side alone or on a manual device. AUD-47's first part's
+  first four were seen red against a stub that held at the program's playhead, and its other seven, green on their first
+  run, were proved by mutation (§ Proved by mutation, A change from now). Its second part's first seven were seen red
+  against a stub that held, then made the timed call, at the program's playhead, and its other three, green on their
+  first run, were proved by mutation (§ Proved by mutation, The ramps and the target from now):
   - a hold from now on a ramp from 0 at frame 0 to 1 at 1,024, made while the program had read frame 128 and the audio
     side had rendered to 896, holds 0.875, the ramp's value where it landed, never 0.125, and the sides count one event;
   - a set at frame 1,408 made after a hold not yet landed renders after it: the program side counts at least the three
@@ -1447,6 +1465,7 @@ The pool adds two (decisions 105 and 106): `Chain(node, chunk)`, a chunk of the 
   - four flushes of holds, none landed, and a fifth hold: its flush sends nothing, and once the four have landed the
     next sends it; and with a ring of 2 and ten holds in the backlog, four flushes each followed by a quantum send 2
     each, and the fifth nothing until an update has placed the eight, since a flush counts only the holds it stages;
+    and four flushes of ramps and targets from now hold back a fifth as four of holds do;
   - a ramp behind a hold is anchored by what is before it once the hold has landed: from the program's frame 128 where
     the hold cut the set that was before it, at 2/7 of the way at frame 384; from frame 0's set where the hold kept it,
     0.375 there, as Web Audio's rule has it; and from a set at 1,024 waiting behind the hold too, on a parameter holding
@@ -1464,7 +1483,32 @@ The pool adds two (decisions 105 and 106): `Chain(node, chunk)`, a chunk of the 
     cancel is taken;
   - a hold from now lands where its command lands on either real-time route, in place and by message: 0.03 on a ramp
     to 1 at frame 12,800, the device having played to 384 while the program last read frame 0, the sides counting one
-    event at each update.
+    event at each update;
+  - a linear ramp from now to 1 over 512 frames, landing at 384 on an offset of 0, reads 0 there, 0.25 at 512 and 1 at
+    2,048, where the set of 0.9 ahead of it was cut, never the 0.6 of a ramp from the program's frame 128; the sides
+    count its start and its end, then its end; and on an offset of 0.5 holding no event it starts from a set of 0.5
+    where it lands, which each side counts, 0.625 at 512;
+  - an exponential one from 0.25 to 1 over 512 frames reads 0.25 where it landed and 0.5 halfway;
+  - a target from now towards 1 with a time constant of 1/256 s reads 0 where it landed and 1 − e^(−128/187.5) at 512,
+    and the program side holds it as a target: a hold at 1,024 adds a set to it on each side;
+  - on a parameter already changing, a ramp from now starts from the 0.375 a ramp under way had reached, the old ramp
+    cut to end there, and a target from now from the value a target under way had reached, held by a set, each side
+    then holding the target where it landed, so a hold at 1,024 adds a set to it on each;
+  - a ramp from now of no duration, linear or exponential, and a target from now with a time constant of 0 step to
+    their values where they land, each parameter then holding one event;
+  - a hold from now, a ramp from now and a set at 1,408, made in that order, land together and are applied in it, the
+    ramp from now starting from the hold's 0.375 with no start of its own;
+  - a ramp or a target from now is refused, changing nothing, as `Range` for a value, a target, a duration or a time
+    constant out of range, a duration ending past 2^51 frames from the program's frame among them, `TooManyEvents` with
+    one event free, where a hold from now is taken, and `TooManyCommands` with the backlog full, first; a hold from now
+    made after the refusals lands as the first change;
+  - a ramp and a target from now land where their commands land on either real-time route, each starting from 0.03, the
+    value at 384, so holding it;
+  - a change from now carries no frame: `hold … from now`, `linear … to 0.5 over 512 from now`,
+    `exponential … to 2 over 256 from now`, `target … to 0.25 over 0.5 from now`;
+  - with a pool of four events, a target under way on one parameter and a set on another, a ramp from now on the first
+    is taken and the audio side refuses none of its events, the set its hold leaves being its start: the sides count
+    three, the first reads the target's value where it landed, frame 384, and three quarters of it at 512.
 
   The `nodes` cases cover the twenty-five parts (thirty-three since the buffer player's buffers and loops, thirty-four
   since the curve) and
@@ -5100,3 +5144,35 @@ update dropped with the event before it; a third parameter, whose set at 1,024 w
 the sides' counts show it. And the flush's scan not bounded by the ring's room, which counts the changes its ring has
 no room for as staged, so the flushes after it stage the rest uncounted and never hold back, and a fifth quantum's
 landing pushes the first out of the four: a ring of 2 shows it.
+
+### The ramps and the target from now (AUD-47's second part, 2026-12-18)
+
+The second part's first seven `landing` cases were seen red against a stub that held, then made the timed call, at the
+program's playhead; the other three, green on their first run (a ramp or a target from now of no duration, a change from
+now's text, and the pool of four), and the backlog's four flushes of ramps and targets from now, were proved here. **47
+mutations in one pass, the native tests built in debug, three copies run side by side, each restored byte for byte**
+(`.scratch/aud47/m3.json`). **38 were caught, 3 were shown equivalent, and 6 missed, caught once their cases were
+sharpened; a second pass on the cases as they stand caught all six** (`.scratch/aud47/m4.json`). The caught: a ramp from
+now's value, an exponential one's 0, or a duration ending past 2^51 frames from the program's frame let through, room
+checked for one event, or no backlog check; one not numbered, its point's frames 0, or sent with frames of 0 or always
+linear; a target from now's target or time constant let through, room checked for one event, or no backlog check, one
+not numbered, its target never waiting, or sent with a time constant of 0; the program side not keeping the frame a
+change landed at, ending a ramp from now where it lands or its frames after frame 0, placing a target from now as a set,
+or placing either as a timed call; the texts' shapes swapped; the audio side never counting a ramp or a target from now,
+or ignoring a ramp's frames, its shape or a target's time constant; its ramp from now with no hold, never adding a start,
+adding it at frame 0, ending where it lands, or always linear; its target from now with no hold, or a set; `startsAt`
+true for any event before the frame; and `linearRampToValue` and `exponentialRampToValue` each making the other's shape.
+**The equivalent:** the program side keeping a ramp from now as linear, at its waiting point or where it is placed, since
+it reads an event's kind only as a curve, a curve's end, a target or a ramp, never a ramp's shape; and the program side
+adding a ramp from now's start where the hold left an event at that frame: it places a change only from a snapshot taken
+after the quantum the change landed in, so both events at that frame have begun, and the first leaves as the second
+begins, as any event does once the one after it has begun. The counts are alike, and the event left is read only as the
+one before the ramp. **The sharpened:** the program side never adding a ramp from now's start, and `startsAt` true where
+no event is at or before the frame, each leaving a side counting one fewer than it holds on a parameter holding no event,
+where the audio side adds a set of the value there: a second offset of 0.5 holding none shows it. A target from now
+placed at frame 0 on the program side, so it leaves there once the hold's set has begun, which a hold at 1,024 on that
+parameter shows, the audio side adding a set to its target and the program side none. A ramp or a target from now not
+counted when a flush stages it, so no flush holds back behind four of them: four flushes of ramps and targets from now
+show it. And the audio side always adding a ramp from now's start, even where the hold left an event at that frame,
+which needs a third event the pool may not have: a pool of four with two held shows it, the audio side refusing the
+ramp's events.

@@ -207,6 +207,18 @@
           },
           "code": 142411,
           "why": "AUD-47's first part (decision 108): a hold from now, its landing in the snapshot, and the program side placing the calls behind it where it landed. Counted function by function on the page route in builds keeping their names, its wasm's code is 10,258 B more raw: the program side's placing of the waiting calls (ContextState.place, 3,967 B, the timeline's insertion and cut inlined into it), each kept as a point of the pool (wait 1,024, Timelines.keep 306, letGo 168, addOrWait 189), a timed hold applied to its copy (holdAt 938), a freed node's waiting calls let go (804), the overlap refused while a change waits (690), an anchor judged (Timelines.bare 299), and the update placing them (770); the audio side's hold and cut now out of line, the render quantum 1,464 B less and Automation.hold and removeFrom 1,881 on their own. The worklet's instance is 640 B more raw, the audio side's HoldNow and its landings. After brotli 2,351 B more: its wasm 2,285, its worklet's instance 70, its JS 4 less."
+        },
+        {
+          "date": "2026-12-18",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 85739,
+            "loop.js": 13764,
+            "loop-worklet.js": 43477
+          },
+          "code": 142980,
+          "why": "AUD-47's second part (decision 108): a ramp and a target from now, each begun where its command lands, the program side placing it there. Counted function by function on the page route in builds keeping their names, its wasm's code is 1,797 B more raw: the program side's placing of a ramp or a target from now (ContextState.place, 979 B more), whether the hold left a ramp's start (Timelines.startsAt, 154), and a waiting point's kind set where it is placed, now out of line (Timelines.setKind, 134); the audio side's RampNow and TargetNow, the render quantum 432 more; and 95 in the player's tick, the optimizer laying out the code inlined into it anew. The worklet's instance is 510 B more raw, the audio side's RampNow and TargetNow in its fill. After brotli 569 B more: its wasm 354, its worklet's instance 236, its JS 21 less."
         }
       ]
     },
@@ -399,6 +411,17 @@
           },
           "code": 99014,
           "why": "AUD-47's first part (decision 108): a hold from now, its landing in the snapshot, and the program side placing the calls behind it where it landed. Counted function by function on the page route in builds keeping their names, its wasm's code is 10,258 B more raw: the program side's placing of the waiting calls (ContextState.place, 3,967 B, the timeline's insertion and cut inlined into it), each kept as a point of the pool (wait 1,024, Timelines.keep 306, letGo 168, addOrWait 189), a timed hold applied to its copy (holdAt 938), a freed node's waiting calls let go (804), the overlap refused while a change waits (690), an anchor judged (Timelines.bare 299), and the update placing them (770); the audio side's hold and cut now out of line, the render quantum 1,464 B less and Automation.hold and removeFrom 1,881 on their own. The worklet's instance is 640 B more raw, the audio side's HoldNow and its landings. After brotli on this route, one wasm holding both sides, 2,421 B more: its wasm 2,413, its JS 8."
+        },
+        {
+          "date": "2026-12-18",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 85718,
+            "loop.js": 13657
+          },
+          "code": 99375,
+          "why": "AUD-47's second part (decision 108): a ramp and a target from now, each begun where its command lands, the program side placing it there. Counted function by function on the page route in builds keeping their names, its wasm's code is 1,797 B more raw: the program side's placing of a ramp or a target from now (ContextState.place, 979 B more), whether the hold left a ramp's start (Timelines.startsAt, 154), and a waiting point's kind set where it is placed, now out of line (Timelines.setKind, 134); the audio side's RampNow and TargetNow, the render quantum 432 more; and 95 in the player's tick, the optimizer laying out the code inlined into it anew. The worklet's instance is 510 B more raw, the audio side's RampNow and TargetNow in its fill. After brotli on this route, one wasm holding both sides, 361 B more: its wasm 369, its JS 8 less."
         }
       ]
     },
@@ -596,6 +619,18 @@
           },
           "code": 141075,
           "why": "AUD-47's first part (decision 108): a hold from now, its landing in the snapshot, and the program side placing the calls behind it where it landed. Counted function by function on the page route in builds keeping their names, its wasm's code is 10,258 B more raw: the program side's placing of the waiting calls (ContextState.place, 3,967 B, the timeline's insertion and cut inlined into it), each kept as a point of the pool (wait 1,024, Timelines.keep 306, letGo 168, addOrWait 189), a timed hold applied to its copy (holdAt 938), a freed node's waiting calls let go (804), the overlap refused while a change waits (690), an anchor judged (Timelines.bare 299), and the update placing them (770); the audio side's hold and cut now out of line, the render quantum 1,464 B less and Automation.hold and removeFrom 1,881 on their own. The worklet's instance is 640 B more raw, the audio side's HoldNow and its landings. After brotli on this route 2,573 B more: its wasm 2,524, its worklet's instance 70, its JS 21 less."
+        },
+        {
+          "date": "2026-12-18",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 84286,
+            "loop.js": 13771,
+            "loop-worklet.js": 43477
+          },
+          "code": 141534,
+          "why": "AUD-47's second part (decision 108): a ramp and a target from now, each begun where its command lands, the program side placing it there. Counted function by function on the page route in builds keeping their names, its wasm's code is 1,797 B more raw: the program side's placing of a ramp or a target from now (ContextState.place, 979 B more), whether the hold left a ramp's start (Timelines.startsAt, 154), and a waiting point's kind set where it is placed, now out of line (Timelines.setKind, 134); the audio side's RampNow and TargetNow, the render quantum 432 more; and 95 in the player's tick, the optimizer laying out the code inlined into it anew. The worklet's instance is 510 B more raw, the audio side's RampNow and TargetNow in its fill. After brotli on this route 459 B more: its wasm 215, its worklet's instance 236, its JS 8."
         }
       ]
     }

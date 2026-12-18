@@ -146,12 +146,17 @@ type value Current {
 }
 
 // A call waiting behind a change from now (decision 108), kept as a point of the events' pool until it is placed: a set,
-// a ramp or a target by its own kind, which is placed as it is; and these, which never enter a timeline. A hold from
-// now's frame is its number among the changes from now sent, from 1, until the snapshot says where it landed.
+// a ramp or a target by its own kind, which is placed as it is; and these. A change from now's hold, `WAITING_NOW`, never
+// enters a timeline, and its frame is its number among the changes from now sent, from 1, until the snapshot says where
+// it landed. A ramp or a target from now follows its hold as a second point, its frame the ramp's frames, and is placed
+// at the frame its hold landed at, a ramp's start there first; an anchor, a cancel and a timed hold never enter one.
 comptime uint8 WAITING_ANCHOR = 6;
 comptime uint8 WAITING_CANCEL = 7;
 comptime uint8 WAITING_HOLD = 8;
 comptime uint8 WAITING_NOW = 9;
+comptime uint8 WAITING_LINEAR_NOW = 10;
+comptime uint8 WAITING_EXPONENTIAL_NOW = 11;
+comptime uint8 WAITING_TARGET_NOW = 12;
 
 // A call's command (decision 7): flat bytes, so it crosses a ring or a transferred buffer as it is, and typed, so the
 // audio side applies each kind by name. A node is named by its row's id, its slot and generation (decision 34), and a
@@ -161,8 +166,9 @@ comptime uint8 WAITING_NOW = 9;
 // a set, the two ramps and a target with their values (a target's time constant in seconds); an anchor, a set of the
 // value the timeline has at its frame, which a ramp sends first at the call's frame when it may have nothing to start
 // from, and which the audio side adds only when the ramp at its `ramp` frame has none (Web Audio's implicit
-// setValueAtTime, `Timelines.bare`); a cancel from its frame; a hold at its frame; and a hold from now, a change from
-// now that carries no frame and takes the first frame of the quantum it lands in (decision 108). A
+// setValueAtTime, `Timelines.bare`); a cancel from its frame; a hold at its frame; and the changes from now, which carry
+// no frame and take the first frame of the quantum they land in (decision 108): a hold, and a ramp over its frames or a
+// target with its time constant, each held there first, from the value there. A
 // curve is two: its end, with its last value (Web Audio's implicit setValueAtTime), then itself, whose values are the
 // buffer an `Install` before them named (decision 51). Its end first, so the curve's duration is the frames up to it, and
 // the command stays the size of the others.
@@ -186,6 +192,8 @@ type enum Command {
     Cancel(int64 node, int64 frame, uint8 param),
     Hold(int64 node, int64 frame, uint8 param),
     HoldNow(int64 node, uint8 param),
+    RampNow(int64 node, int64 frames, float32 value, uint8 param, bool exponential),
+    TargetNow(int64 node, float32 value, float32 constant, uint8 param),
     CurveEnd(int64 node, int64 frame, float32 value, uint8 param),
     Curve(int64 node, int64 frame, int64 buffer, uint8 param),
     Install(int64 buffer, UnsafeConstPtr<float32> samples, int64 frames, int32 channels, float32 rate),
@@ -280,6 +288,15 @@ type enum Command {
                 string who = parameterNamed(node: n, param: p);
                 return "hold ${who} from now";
             }
+            case RampNow(node: n, frames: f, value: v, param: p, exponential: x): {
+                string who = parameterNamed(node: n, param: p);
+                string shape = x ? "exponential" : "linear";
+                return "${shape} ${who} to ${v} over ${f} from now";
+            }
+            case TargetNow(node: n, value: v, constant: c, param: p): {
+                string who = parameterNamed(node: n, param: p);
+                return "target ${who} to ${v} over ${c} from now";
+            }
             case CurveEnd(node: n, frame: f, value: v, param: p): {
                 string who = parameterNamed(node: n, param: p);
                 return "curve end ${who} at ${v} at ${f}";
@@ -333,7 +350,14 @@ type enum Command {
     }
 
     // Whether it is a change from now (decision 108), which takes its frame where it lands.
-    public const fn bool fromNow() { return match (this) { case HoldNow(node: n, param: p): true; case _: false; }; }
+    public const fn bool fromNow() {
+        return match (this) {
+            case HoldNow(node: n, param: p): true;
+            case RampNow(node: n, frames: f, value: v, param: p, exponential: x): true;
+            case TargetNow(node: n, value: v, constant: c, param: p): true;
+            case _: false;
+        };
+    }
 }
 
 // A parameter in a command's text: `0:1 param 0`, its node's slot and generation, and its index.
@@ -1241,6 +1265,47 @@ type resource ContextState {
         return Result::Ok(value: Unit::Unit);
     }
 
+    // A ramp from now (decision 108): held where its command lands, then from the value there to `value` over `duration`'s
+    // frames, by decision 3's rule, as the audio side applies `RampNow`. It waits as two points of the events' pool, its
+    // hold's and its ramp's, since it may add two events: a set where the hold lands, the hold's own or the ramp's start,
+    // and the ramp's end. `Range` as a timed ramp's value is, and for a duration below 0, not finite or past 2^51 frames
+    // from the playhead the program last read.
+    public fn Result<Unit, AudioError> rampNow(int64 node, int32 index, float32 value, float64 duration, bool exponential) {
+        if (!(value >= -MOST_FLOAT && value <= MOST_FLOAT) || (exponential && value == 0)) {
+            return Result::Err(error: AudioError::Range);
+        }
+        Optional<int64> over = frameAt(time: duration, sampleRate: this.rate);
+        int64 frames = match (over) { case Some(value: f): f; case None: { return Result::Err(error: AudioError::Range); } };
+        if (this.renderedSoFar + frames >= 2251799813685248) { return Result::Err(error: AudioError::Range); }
+        if (!this.canSend()) { return Result::Err(error: AudioError::TooManyCommands); }
+        if (this.timelines.room() < 2) { return Result::Err(error: AudioError::TooManyEvents); }
+        int64 p = this.parameterOf(node: node, index: index);
+        this.nowSent = this.nowSent + 1;
+        this.wait(p: p, frame: this.nowSent, kind: WAITING_NOW);
+        this.wait(p: p, frame: frames, kind: exponential ? WAITING_EXPONENTIAL_NOW : WAITING_LINEAR_NOW);
+        bool sent = this.send(command: Command::RampNow(node: node, frames: frames, value: value, param: truncate<uint8>(index),
+                                                        exponential: exponential));
+        return Result::Ok(value: Unit::Unit);
+    }
+
+    // A target from now (decision 108): held where its command lands, then from the value there towards `target`, as the
+    // audio side applies `TargetNow`; two points of the pool, the hold's set and the target. `Range` as a timed
+    // target's values are.
+    public fn Result<Unit, AudioError> targetNow(int64 node, int32 index, float32 target, float32 timeConstant) {
+        if (!(target >= -MOST_FLOAT && target <= MOST_FLOAT) || !(timeConstant >= 0 && timeConstant <= MOST_FLOAT)) {
+            return Result::Err(error: AudioError::Range);
+        }
+        if (!this.canSend()) { return Result::Err(error: AudioError::TooManyCommands); }
+        if (this.timelines.room() < 2) { return Result::Err(error: AudioError::TooManyEvents); }
+        int64 p = this.parameterOf(node: node, index: index);
+        this.nowSent = this.nowSent + 1;
+        this.wait(p: p, frame: this.nowSent, kind: WAITING_NOW);
+        this.wait(p: p, frame: 0, kind: WAITING_TARGET_NOW);
+        bool sent = this.send(command: Command::TargetNow(node: node, value: target, constant: timeConstant,
+                                                          param: truncate<uint8>(index)));
+        return Result::Ok(value: Unit::Unit);
+    }
+
     // Web Audio's `cancelAndHoldAtTime`, as the audio side applies it (`holdAt`). A set added needs room once the events
     // after the frame are cut, which a curve's own end leaves; behind a change from now, where nothing yet says what the
     // hold will cut, it waits as a point of the events' pool, the set it may add (decision 108).
@@ -1327,15 +1392,19 @@ type resource ContextState {
     // Parameter `p`'s calls waiting behind a change from now placed in its copy, in the order made, each as the audio side
     // applied it: up to the first change from now the snapshot's landings do not hold, each change placed at the frame
     // they say it landed at. An anchor is judged by the ramp it goes before, the next call waiting; and a hold's point is
-    // let go before it is placed, so the set it may add has the room the point kept.
+    // let go before it is placed, so the set it may add has the room the point kept. A ramp or a target from now follows
+    // its hold, at the frame the hold landed at: a ramp from its start there, the event the hold left or a set of the
+    // value there, which the hold's point kept room for, to its end its frames on.
     fn void place(int64 p, const ref Landings landed) {
         int64 e = this.currents[p].waits;
+        int64 landedAt = -1;
         while (e != NO_EVENT) {
             uint8 kind = this.timelines.kindOf(at: e);
             int64 frame = this.timelines.frameOf(at: e);
             if (kind == WAITING_NOW) {
                 frame = landed.frameOf(change: frame);
                 if (frame < 0) { return; }
+                landedAt = frame;
             }
             int64 next = this.timelines.nextOf(at: e);
             this.currents[p].waits = next;
@@ -1352,6 +1421,17 @@ type resource ContextState {
             } else if (kind == WAITING_HOLD || kind == WAITING_NOW) {
                 this.timelines.letGo(at: e);
                 this.holdAt(p: p, frame: frame);
+            } else if (kind == WAITING_LINEAR_NOW || kind == WAITING_EXPONENTIAL_NOW) {
+                if (!this.timelines.startsAt(parameter: p, frame: landedAt)) {
+                    int64 start = this.timelines.add(parameter: p, frame: landedAt, kind: SET_VALUE);
+                }
+                this.timelines.setKind(at: e, kind: kind == WAITING_LINEAR_NOW ? LINEAR_RAMP : EXPONENTIAL_RAMP);
+                this.timelines.moveTo(at: e, frame: landedAt + frame);
+                this.timelines.place(parameter: p, at: e);
+            } else if (kind == WAITING_TARGET_NOW) {
+                this.timelines.setKind(at: e, kind: SET_TARGET);
+                this.timelines.moveTo(at: e, frame: landedAt);
+                this.timelines.place(parameter: p, at: e);
             } else {
                 this.timelines.place(parameter: p, at: e);
             }
@@ -1751,6 +1831,14 @@ type resource NodeHold implements Copyable<This>(bare: give) {
     }
 
     public fn Result<Unit, AudioError> holdNow(int32 index) { return this.state.holdNow(node: this.row, index: index); }
+
+    public fn Result<Unit, AudioError> rampNow(int32 index, float32 value, float64 duration, bool exponential) {
+        return this.state.rampNow(node: this.row, index: index, value: value, duration: duration, exponential: exponential);
+    }
+
+    public fn Result<Unit, AudioError> targetNow(int32 index, float32 target, float32 timeConstant) {
+        return this.state.targetNow(node: this.row, index: index, target: target, timeConstant: timeConstant);
+    }
 
     ~NodeHold() { bool counted = this.state.countDown(id: this.row); }
 }

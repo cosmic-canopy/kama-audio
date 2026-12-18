@@ -149,6 +149,14 @@ type resource Timelines {
         return prev == NO_EVENT || (this.points[prev].kind == SET_TARGET && this.points[prev].frame <= frame);
     }
 
+    // Whether the last event at or before `frame` is at `frame`: a ramp from now's start, once its hold there has left
+    // the event a hold leaves, a ramp's end, a curve's or a set; each side adds a set of the value there otherwise
+    // (decision 108).
+    public const fn bool startsAt(int64 parameter, int64 frame) {
+        int64 prev = this.lastAtOrBefore(parameter: parameter, frame: frame);
+        return prev != NO_EVENT && this.points[prev].frame == frame;
+    }
+
     // How many events every parameter holds, how many the pool has, and how many more it can take. A point the program
     // side keeps for a call waiting behind a change from now is held.
     public const fn isize length() { return cast<isize>(this.used); }

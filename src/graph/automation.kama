@@ -250,6 +250,24 @@ type resource Automation {
         return true;
     }
 
+    // A ramp from now (decision 108): held at `frame`, then from the value there to `value` at `frame + frames`, its start
+    // the event the hold left at `frame`, or a set of the value there. False with no room.
+    @noheap public fn bool rampFromNow(int64 parameter, int64 frame, int64 frames, float32 value, bool exponential) {
+        if (!this.hold(parameter: parameter, frame: frame)) { return false; }
+        if (!this.lists.startsAt(parameter: parameter, frame: frame)) {
+            float64 v = this.valueAt(parameter: parameter, frame: frame);
+            if (!this.add(parameter: parameter, frame: frame, kind: SET_VALUE, value: cast<float32>(v), constant: 0)) { return false; }
+        }
+        return this.add(parameter: parameter, frame: frame + frames, kind: exponential ? EXPONENTIAL_RAMP : LINEAR_RAMP,
+                        value: value, constant: 0);
+    }
+
+    // A target from now (decision 108): held at `frame`, then from the value there towards `value`. False with no room.
+    @noheap public fn bool targetFromNow(int64 parameter, int64 frame, float32 value, float32 constant) {
+        if (!this.hold(parameter: parameter, frame: frame)) { return false; }
+        return this.add(parameter: parameter, frame: frame, kind: SET_TARGET, value: value, constant: constant);
+    }
+
     // ---- the value at a frame -----------------------------------------------------------------------------------------
 
     // A walk over `parameter`'s timeline, at `frame`.

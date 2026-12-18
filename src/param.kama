@@ -106,4 +106,22 @@ type resource AudioParam implements Copyable<This>(bare: give) {
 
     // A change from now (decision 108): `cancelAndHoldAtTime` where its command lands.
     public fn Result<Unit, AudioError> cancelAndHold() { return this.hold.holdNow(index: this.index); }
+
+    // A change from now (decision 108): held where its command lands, then a straight line from the value there to
+    // `value` over `duration` seconds.
+    public fn Result<Unit, AudioError> linearRampToValue(float32 value, float64 duration) {
+        return this.hold.rampNow(index: this.index, value: value, duration: duration, exponential: false);
+    }
+
+    // A change from now (decision 108): held where its command lands, then an exponential curve from the value there to
+    // `value` over `duration` seconds.
+    public fn Result<Unit, AudioError> exponentialRampToValue(float32 value, float64 duration) {
+        return this.hold.rampNow(index: this.index, value: value, duration: duration, exponential: true);
+    }
+
+    // A change from now (decision 108): held where its command lands, then from there approaching `target`, by
+    // e^(−t/timeConstant).
+    public fn Result<Unit, AudioError> setTarget(float32 target, float32 timeConstant) {
+        return this.hold.targetNow(index: this.index, target: target, timeConstant: timeConstant);
+    }
 }

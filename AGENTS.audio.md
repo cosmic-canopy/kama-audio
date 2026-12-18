@@ -56,8 +56,9 @@ test-first: the pool, the lower tier's `PannerNode`, its parameters and attribut
 render, `"equalpower"` and the three distance models, were built on 2026-12-16 (SPEC.md § Space: the panner and the
 listener), and a start at 0, Web Audio's "now", never counted late; `audio::sound` is under way: its `Mixer`, `Sound`,
 plays, stops with a fade, limits and stealing (steps 1 to 3, 2026-12-16), and the picks drawn from the mixer's seed,
-a play's random pitch and volume, and `Oldest` (step 4, 2026-12-18); and AUD-47's first part, a hold from now held where
-its command lands, the program side placing it there once the snapshot says (decision 108, 2026-12-18). AUD-43 to AUD-45 shipped on 2026-12-16. The move to kyoten's pin, 0.9.1165, waits for kama's fix of KAMA_GAPS.md
+a play's random pitch and volume, and `Oldest` (step 4, 2026-12-18); and AUD-47's first two parts, a hold, a ramp and a
+target from now, each begun where its command lands, the program side placing it there once the snapshot says (decision
+108, 2026-12-18). AUD-43 to AUD-45 shipped on 2026-12-16. The move to kyoten's pin, 0.9.1165, waits for kama's fix of KAMA_GAPS.md
 KAUD-22, as the owner chose on 2026-12-16, its KR-531 port made (`7550801`).
 
 **AUD-29, a sample-exact loop, the first slice, shipped on 2026-12-15,** built test-first, depth-first, on the web and
@@ -1391,8 +1392,40 @@ natively. What it built is SPEC.md; how, session by session, follows.
            now). 634 cases natively in debug and release, 614 on wasm in debug and release, none failed;
          - **CI on `3e7277d`:** Linux and Windows green; macOS cancelled, GitHub never giving its job a runner ("not
            acquired"), so nothing to fix.
-       - **Next:** AUD-47's second part, the ramps and the target from now; then each parameter's smoothing time; then
-         its records; then step 5, the buses.
+       - **AUD-47's second part, built** (decision 108; details settled for the owner to object to; SPEC.md § Parameters,
+         A change from now):
+         - **the names are Web Audio's without "AtTime",** `linearRampToValue(value:, duration:)`,
+           `exponentialRampToValue(value:, duration:)` and `setTarget(target:, timeConstant:)`, a duration in seconds
+           where Web Audio's call takes an end time; `RampNow(node, frames, value, param, exponential)` and
+           `TargetNow(node, value, constant, param)` on the wire, a command still 40 bytes;
+         - **each is a hold from now, then its timed call where the hold landed,** on both sides alike: a ramp runs from the
+           event the hold left at that frame, a ramp it cut short, a curve's end or a set, or else from a set of the value
+           there, which each side adds (`Timelines.startsAt`), to its value its frames on; a target begins at that frame,
+           from the value held there;
+         - **a ramp or a target from now waits as two points of the pool,** its number and its own, so what it may add is
+           counted while it waits: the set where it lands and its own event. With one event free it is `TooManyEvents`,
+           where a hold from now is taken, and the audio side never needs a third, the set the hold leaves being the
+           ramp's start;
+         - **a duration of 0 steps,** the cursor passing a ramp that ends where it starts, so it needs no rule of its own,
+           and a target with a time constant of 0 steps, as Web Audio's does;
+         - **a ramp from now whose end passes 2^51 frames from the playhead the program last read is `Range`,** as a timed
+           ramp's end past it is;
+         - **its cost:** no byte more of memory, a command still 40 bytes and each point one of the pool (`loop cost`
+           natively at its record). The loop's web code 142,980 B on the page route, 569 more after brotli, 1,797 B raw
+           on its wasm and 510 on its worklet's instance, counted function by function: the program side's placing 979 B
+           more, `Timelines.startsAt` 154, `setKind` now out of line 134, the render quantum 432, and 95 in the player's
+           tick, laid out anew (`web-size.json` re-recorded on each route). FEATURES' loop budgets 143.0 KB, WAV's 1.4 KB;
+         - **its proof:** 10 more `landing` cases, the first seven red first against a stub that held, then made the timed
+           call, at the program's playhead, and four flushes of ramps and targets from now holding a fifth back. 47
+           mutations, 38 caught, 3 shown equivalent, and 6 caught once their cases were sharpened, in a second pass
+           (SPEC.md § Proved by mutation, The ramps and the target from now). 644 cases natively in debug and release, 624
+           on wasm in debug and release, none failed;
+         - **CI on `aef8bca`:** Windows green; Linux red on the loop's instruction count alone, 19 more a quantum on CI's
+           x86_64, re-recorded with its reason in `8ea4453` (14 a quantum in a container on this Mac: the snapshot's
+           landings copied each quantum, 10, and the render's test of whether a change from now was applied, 4); macOS
+           cancelled by that push. On `8ea4453` Linux green.
+       - **Next:** AUD-47's third part, each parameter's smoothing time for `setValue`; then its records; then step 5,
+         the buses.
 
        **At the session of 2026-12-16** (the owner, on KAUD-22: "If we are not blocked by not bumping to latest kama we
        can continue on latest and wait... I know the linux box is working on const and it would be good for it to read

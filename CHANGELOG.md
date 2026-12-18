@@ -5,6 +5,11 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- `AudioParam.linearRampToValue(value:, duration:)`, `exponentialRampToValue(value:, duration:)` and
+  `setTarget(target:, timeConstant:)`: a ramp or a target from now, each Web Audio's call without "AtTime", taking a
+  duration where it took a time. Each holds where its command lands, cutting the parameter's later events, then runs
+  from the value there, so a change made each frame runs its whole duration from where the parameter is, however far
+  the device has played past the program's playhead (AUD-47's second part, decision 108, 2026-12-18).
 - `AudioParam.cancelAndHold()`, with no time, holds a parameter from now: at the first frame of the quantum its command
   lands in, not at the playhead the program last read, which a device's run leaves behind it; the program side's copy
   of the timeline follows once the snapshot says where it landed, and calls on that parameter after it wait their turn

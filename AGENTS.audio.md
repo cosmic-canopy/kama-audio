@@ -1327,8 +1327,14 @@ natively. What it built is SPEC.md; how, session by session, follows.
          the mutations, a rule taking the first of its voices in slot order, are caught at the fifth play alone. 16
          mutations, all caught (SPEC.md § Proved by mutation, `Oldest`). 621 cases natively in debug and release and
          601 on wasm in debug and release, none failed.
-       - **Next:** AUD-47, a change heard from where it lands: laid out from the code and its questions brought to the
-         owner; then step 5, the buses.
+       - **AUD-47 laid out and decided** (decision 108): read from the code, each call's frame travelling in its command
+         and both sides' timelines kept alike by it (decision 42), a flush landing whole in one quantum; and from the
+         peers, Tone.js's `Param` read at source today (`main`), Unreal's and FMOD's fade calls from their manuals. Four
+         questions, the owner choosing each as recommended, the first once asked "is that the production answer?" and
+         answered with the engines' calls: a change from now starts where it lands, it replaces the parameter's later
+         events, each parameter keeps a smoothing time, 0 by default, and Web Audio's timed calls keep Web Audio's rule.
+       - **Next:** AUD-47 built test-first, from decision 108: the landing frame reported back and placed on the program
+         side first, then the changes from now, then the smoothing time; then step 5, the buses.
 
        **At the session of 2026-12-16** (the owner, on KAUD-22: "If we are not blocked by not bumping to latest kama we
        can continue on latest and wait... I know the linux box is working on const and it would be good for it to read
@@ -5373,6 +5379,57 @@ Those questions stay in kyoten's `audio.md`.
        defaults 16,400 more.
      - **Why:** a fade the library starts where it lands is heard whole on every leg however late the program's frame,
        and it is the one call a voice system needs, the fade and the stop crossing together.
+
+108. **Decided on 2026-12-18: a parameter's change from now starts where its command lands and replaces the parameter's
+     later events, each parameter keeps a smoothing time for its sets, 0 by default, and Web Audio's timed calls keep
+     Web Audio's rule** (AUD-47; decisions 3, amended, 32, 33, 42 and 107). The owner chose each, the first once
+     answered whether it was the production answer ("is that the production answer?").
+     - **The problem.** Decision 33 holds every call until the next `update()`, and `currentTime()` is the playhead the
+       last update read, so a time worked from it lands about a program's frame and a callback late, 768 frames in
+       decision 107's measurement; decision 32 renders a late event as if it had landed on time. So a ramp from now
+       steps to its end, `setTargetAtTime(v, currentTime, 0.005)` renders about 96 % of its step at once at 16.7 ms
+       late, `cancelAndHoldAtTime(currentTime)` holds a value already rendered past, and a value set each frame steps at
+       the frame rate. Decision 107 fixed this for a source's stop alone.
+     - **The peers** (RESEARCH.md § 12.3): Unreal's `AdjustVolume` and `FadeOut` take a duration and interpolate from
+       the volume the sound has; miniaudio's fades start at "now" as its mixing thread reads it, from the volume the
+       sound has; FMOD Studio's stop with a fade-out and its parameters' seek speed start where its update takes them,
+       FMOD Core ramps a volume change by default and keeps `addFadePoint` at absolute DSP-clock times for a
+       sample-exact fade; Tone.js's `now()` is `currentTime` plus a 0.1 s lookAhead, and each of its ramps from a time
+       first holds there and cuts every later event (`setRampPoint`).
+     - **The rule:**
+       - **a change from now takes a duration, never a time,** and the audio side starts it at the quantum its command
+         lands in, from the value the parameter has there: a ramp, linear or exponential, to a value over a duration; a
+         target approached with a time constant; and a hold. Their names are settled at the build, beside Web Audio's
+         methods (decision 3, amended);
+       - **it replaces the parameter's later events:** a hold at its landing frame cuts them, as Web Audio's
+         `cancelAndHoldAtTime`, then its own event follows, so nothing is left for it to overlap, and it is refused only
+         where any call is (a value out of range, a full backlog, a full pool);
+       - **each parameter keeps a smoothing time,** in seconds, 0 by default so the lower tier is Web Audio's until a
+         program sets it: `setValue`, Web Audio's value setter, then ramps linearly from the value where it lands to its
+         value over that time, a change from now replacing the one before, so a level or a position set each frame
+         glides without a step and without overshooting. The upper tier sets it on its gains and its panners' positions.
+         A timed `setValueAtTime` keeps its time;
+       - **Web Audio's timed calls keep Web Audio's rule** (decision 32): a call at a time means that time, and one that
+         lands late renders as if it had landed on time, as the tests hold. So the one rule for a late event reads: a
+         call carrying its own duration from now starts whole where it lands, decision 107's fade among them, and a call
+         at a time is heard as at that time. What must land on an exact sample uses the timed calls;
+       - **the landing frame comes back.** Decision 42 has both sides change a timeline by the same calls with the same
+         frames, and a change from now's frame is the audio side's. A flush lands whole in one quantum (decision 33), so
+         the audio side reports each flush's landing frame on the way back, and the program side places that flush's
+         changes from now there once it reads it, until then counting them, and each later event of their parameters,
+         as not yet begun, so it never counts fewer events than the audio side holds. Decision 32 planned the report for
+         replay, and AUD-49's start frame reads it too.
+     - **Turned down:** a fixed margin, "now" as `currentTime()` plus a lookAhead, as Tone.js's: nothing new on the audio
+       side, but every change heard a margin late, and a frame that stalls past it steps again, the stopgap decision 107
+       turned down; a change from now kept beside the later events, inserted by frame as Web Audio's own calls are,
+       which the program side could not check against them at the call, its frame not yet known; and a late timed call
+       shifted whole by its lateness, or moved to its landing time as Chromium's is, which changes Web Audio's result for
+       a timed call, Chromium's form still stepping a ramp whose end has passed.
+     - **Its cost** is measured at the build: a smoothing time on each side for each parameter, the report on the way
+       back, and the program side's count of the changes not yet placed.
+     - **Why:** a game's reaction is a target and a duration from where the audio thread takes it, as every engine read
+       gives one, heard whole on every leg however late the program's frame; it lands, like theirs, up to a frame and a
+       callback after its call, and the timed calls stay for what must land on an exact sample.
 
 ## Where the truth is
 

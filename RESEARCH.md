@@ -1545,6 +1545,30 @@ Read from source on 2026-11-19: Chromium `ba287713c3fe`, Firefox `6d6f414f5eda`,
 | web-audio-api-rs | a render-side `Vec` | can grow, drops | none (a 256-message channel) | popped into the last event | none |
 | CLAP, VST3 | per block, the host's | the host's | none in the interface | gone with the block | not applicable |
 
+### 12.3 A change from now (AUD-47, decision 108)
+
+Read on 2026-12-18 on the Mac for AUD-47: Tone.js's `Tone/core/context/Param.ts`, `Context.ts` and
+`Tone/core/type/TimeBase.ts` at its `main` (the fetch gave no commit), and Unreal's and FMOD's manuals through search,
+Unreal's documentation refusing automated reads (§ 13). Wwise's `SetRTPCValue`, whose duration a search did not find in
+text, is not relied on.
+- **Tone.js keeps its own copy of each timeline** (`_events`, a `Timeline` of 1,000) beside the browser's, and computes
+  a value at a time from it (`getValueAtTime`). Its `now()` is `this._context.currentTime + this._lookAhead`, the
+  lookAhead 0.1 s by default (`getDefaults`); `immediate()` is `currentTime` alone. A time is clamped to 0 and no
+  further: one already past is the browser's to handle.
+- **Its ramps from a time** (`linearRampTo`, `exponentialRampTo`, `targetRampTo`) each call `setRampPoint(startTime)`
+  first: the value at that time from its own copy, `cancelAndHoldAtTime(time)`, which cuts every later event, and a
+  `setValueAtTime` of that value, a 0 raised to 1e-7. Then `linearRampTo` and `exponentialRampTo` ramp to
+  `startTime + rampTime`, and `targetRampTo` sets a target, holds at 90 % of the time and ramps linearly to its end.
+  `rampTo(value, rampTime = 0.1)` is exponential for frequency, bpm and decibels, otherwise linear. Where a start time is
+  not given, it is `TimeBase`'s `_now()`, whose subclass was not read.
+- **Unreal's `UAudioComponent`** (4.26 and 4.27 API reference): `AdjustVolume(AdjustVolumeDuration, AdjustVolumeLevel,
+  FadeCurve)` changes a sound's volume over "the length of time in which to interpolate between the initial volume and
+  the new volume"; `FadeOut(FadeOutDuration, FadeVolumeLevel, FadeCurve)` fades, then stops, a time of 0 being `Stop()`.
+- **FMOD Core's `ChannelControl::addFadePoint(dspclock, volume)`** (2.03 manual) adds a sample-exact point at an
+  absolute time on the parent's DSP clock, read with `getDSPClock`, the volume ramped linearly between points; its
+  example reads the clock and adds a point at it and one 4,096 samples later. Its volume ramp (§ 23.5) and Studio's seek
+  speed (§ 12.2) are the changes that start where the mixer takes them.
+
 ## 13. Sample memory (AUD-29, the buffer player's question)
 
 Gathered on 2026-11-20 on the Mac for how an `AudioBuffer`'s samples, and a `setValueCurveAtTime` curve's values, count

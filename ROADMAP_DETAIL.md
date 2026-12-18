@@ -70,8 +70,9 @@ kyoten's fps example (KYR-65).
   - **its check, `examples/sfx`'s first form:** a scripted scene, footsteps with variations around a listener and shots
     past a limit stolen, on two buses under the master. It is rendered offline to its golden on every leg, and played
     live natively and on both web routes, muted, as the loop is, its costs recorded as the loop's are.
-  - **asked on the way:** whether a level changed while a voice plays ramps, and over how long, when Buses' row is
-    built (Godot interpolates every change across its 512-frame step, and FMOD Core ramps one by default); and how far
+  - **asked on the way:** over how long a level changed while a voice plays ramps, when Buses' row is built, since
+    it ramps through its parameter's smoothing time (decision 108; Godot interpolates every change across its
+    512-frame step, and FMOD Core ramps one by default); and how far
     ahead of the update's playhead a frame's plays are stamped on each route, measured.
 - **What it builds:**
   - the upper tier: sounds and their variations, sound definitions as data, voices, limits and stealing, virtual voices,
@@ -125,19 +126,23 @@ stand.
   begins at volume `-1`, the volume the sound has (`third_party/miniaudio/miniaudio.h`, lines 79505 to 79512 and
   79609); its sounds take a `volumeSmoothTimeInPCMFrames` (line 11169), applied where the mixing thread sees the
   change. Godot interpolates every volume change across its mix step, and FMOD Core ramps one by default (RESEARCH.md
-  § 23.5); FMOD Studio moves a parameter toward its target at a seek speed (RESEARCH.md § 12.2).
-- **What it builds,** decision 107's rule for every `AudioParam`, beside Web Audio's methods:
-  - a ramp or a target to a value over a duration, from the quantum its command lands in and the value the
-    parameter has there;
-  - a hold and a cancel at the quantum it lands in;
-  - perhaps a smoothing time a parameter keeps for its sets, which would answer AUD-30's question of whether a level
-    changed while a voice plays ramps, for the whole graph.
+  § 23.5); FMOD Studio moves a parameter toward its target at a seek speed (RESEARCH.md § 12.2). Unreal's
+  `AdjustVolume` and `FadeOut` take a duration from the volume the sound has, and Tone.js's `now()` adds a 0.1 s
+  lookAhead to `currentTime` (RESEARCH.md § 12.3).
+- **What it builds,** decision 108 (the owner, 2026-12-18), decision 107's rule for every `AudioParam`, beside Web
+  Audio's methods:
+  - each flush's landing frame reported on the way back, and placed on the program side;
+  - a ramp, linear or exponential, or a target, to a value over a duration, and a hold, each from the quantum its
+    command lands in and the value the parameter has there, replacing the parameter's later events;
+  - a smoothing time each parameter keeps for `setValue`, 0 by default, over which a set ramps from where it lands,
+    answering AUD-30's question of whether a level changed while a voice plays ramps, for the whole graph.
 - **What is hard:** decision 42 has the program side count each event by its frame, never fewer than the audio side
   holds, and a landing frame is the audio side's. The frame each flush landed in comes back (decision 32 already
   plans it for replay), and until it is read the program side counts such an event as not yet begun.
-- **Settled on the way:** one rule for every late event with a duration. A late fade now begins whole where it lands,
-  and a late ramp renders as if it had landed in time; Chromium moves a late event to its landing time, which keeps a
-  target continuous but still steps a ramp whose end has passed.
+- **One rule for a late event** (decision 108): a call carrying its own duration from now starts whole where it
+  lands, decision 107's fade among them, and Web Audio's timed calls keep decision 32's rule, heard as at their time.
+  Chromium moves a late event to its landing time, which keeps a target continuous but still steps a ramp whose end has
+  passed; it was turned down with a shift of a late timed call by its lateness.
 - **Done:** AUD-30's bus levels, ducking and emitters change through it, each held by a golden on every leg.
 
 <a id="playhead"></a>

@@ -54,8 +54,9 @@ running, and levels are linear gains; a node's parameters past two come from a d
 attributes are parameters from that pool, set at once and never automated (decision 106). Its build is under way,
 test-first: the pool, the lower tier's `PannerNode`, its parameters and attributes, `AudioListener`, and the panner's
 render, `"equalpower"` and the three distance models, were built on 2026-12-16 (SPEC.md § Space: the panner and the
-listener), and a start at 0, Web Audio's "now", never counted late; `audio::sound` is under way, its `Mixer` built.
-AUD-43 to AUD-45 shipped on 2026-12-16. The move to kyoten's pin, 0.9.1165, waits for kama's fix of KAMA_GAPS.md
+listener), and a start at 0, Web Audio's "now", never counted late; `audio::sound` is under way: its `Mixer`, `Sound`,
+plays, stops with a fade, limits and stealing (steps 1 to 3, 2026-12-16), and the picks drawn from the mixer's seed
+(step 4a, 2026-12-18). AUD-43 to AUD-45 shipped on 2026-12-16. The move to kyoten's pin, 0.9.1165, waits for kama's fix of KAMA_GAPS.md
 KAUD-22, as the owner chose on 2026-12-16, its KR-531 port made (`7550801`).
 
 **AUD-29, a sample-exact loop, the first slice, shipped on 2026-12-15,** built test-first, depth-first, on the web and
@@ -1237,15 +1238,64 @@ natively. What it built is SPEC.md; how, session by session, follows.
          (decision 61), and its browser leg, which runs the web device's cases and its gesture's headless in the pinned
          Firefox and Chrome for Testing. A failed browser run keeps its evidence in `tests/out/evidence/`, and a Firefox
          run that lost its first stream is named so (RESEARCH.md § 18.3): run the gate again;
-       - read kama's log on origin's `dev` since `c3ba9e37` (0.9.1161, read on 2026-12-14; the package's pin is
-         0.9.1136, `856223c0`, since `549ba00`, and kyoten's 0.9.1152, `7f9c5a4b`): `git -C ../kama fetch origin dev`,
-         then `git log c3ba9e37..origin/dev`. Never read `../kama`'s own `dev`, which holds kama's Mac session's commits
+       - read kama's log on origin's `dev` since `e036d66b` (about 0.9.1185, read on 2026-12-18; the package's pin is
+         0.9.1136, `856223c0`, since `549ba00`, and kyoten's 0.9.1165, `ab82a732`): `git -C ../kama fetch origin dev`,
+         then `git log e036d66b..origin/dev`. Never read `../kama`'s own `dev`, which holds kama's Mac session's commits
          before it pushes them;
        - read this package's CI on `main`'s newest commit, and fix it first if red: GitHub's API is readable without
          signing in, and `gh` is not on the Mac (`curl -s https://api.github.com/repos/cosmic-canopy/kama-audio/actions/runs?per_page=3`,
          then each job's `check-runs/<id>/annotations`, which carry the FAIL lines);
        - kyoten records the sibling repositories' commits its gate builds in its `.siblings`
          (`tools/siblings.sh check`); fast-forward each clean checkout to its origin.
+
+       **At the session of 2026-12-18** (the owner: "lets start the next session"):
+       - **Step 0:** kyoten was 20 commits behind and pulled; kama-gpu, kama-graphics, kama-jolt and fps were behind
+         and fast-forwarded, every checkout clean. kama-graphics' origin is ahead of kyoten's `.siblings` by the Linux
+         box's glTF work, which the Windows box records. Both pins as they were: kyoten's 0.9.1165, this package's
+         0.9.1136 (`.scratch/env.sh`). CI on `b9af461` was green on Linux, Windows and macOS, so no gate ran first; the
+         native tests in debug were the baseline, 608 cases, none failed, in 27 s. kyoten's CI on `f97f172` was red only
+         for a macOS job GitHub never gave a runner, so there was no macOS-only failure to take.
+       - **kama's `dev` on origin, read from `68915d9e` to `e036d66b`** (0.9.1175 to about 0.9.1185): KR-532 is still
+         at its spike, its next steps the `const` audit's matrix as a guard and its point h, so KAUD-22 stands and the
+         package stays on 0.9.1136. KR-551, filed on 2026-12-16 and claimed by the Linux box, closes with KR-532's step
+         2: a `const fn` handing out a writable copy of a handle held in a `const` field. The package's `const fn`s that
+         copy an `AudioBuffer` out (`Variation.buffer()`, the sound's `bufferAt`) are that shape and are read again at
+         the move. None of the rest touches a KAUD entry: `Shared.intoInner()` (0.9.1182), an adapter's member's return
+         type (0.9.1181), a `slot` filled only by its `out` (0.9.1177), CRC-32 (0.9.1184).
+       - **On 0.9.1165 the package now has three errors, two of them step 2a's** (checked 2026-12-18): the buffer
+         source's array, KAUD-22's; `SoundState`'s `FixedArray<Optional<Variation>>`, KAUD-22's shape again, added to its
+         entry; and `Sound.make`'s copy of each variation out of the program's `ConstView<Variation>`, which KR-531
+         refuses by design, since the copy keeps a writable handle to the samples. That last one is not a kama gap: the
+         package answers it at its move, once KR-532 says what a read-only handle a program can keep is.
+       - **The seed's default, read at source before it was settled:** Godot's `SceneTree` constructor calls
+         `Math::randomize()` (`scene/main/scene_tree.cpp:2092` at `a7f39f70eb`), its docs saying it "is called
+         automatically when the project is run", `seed()` fixing it; Unity's `Random` "is randomly initialized at
+         startup" from the OS's entropy. FMOD's pages gave no text to the fetch. The two read agree, so a mixer given no
+         seed seeds its stream from the OS, a seed given for a run to repeat.
+       - **Step 4a, built** (SPEC.md § The picks): `MixerOptions.seed`, an `Optional<uint64>`, the mixer's one stream
+         std's `Rng`, `fromSeed` or `fromEntropy`; `PickRule`, `SoundOptions.pick`, `RandomNoRepeat` by default, then
+         `Shuffle`, `Sequential` and `Random`, a weight of 0 never played; the stopgap `firstHeard` and its case gone.
+         Details settled for the owner to object to:
+         - **a mixer given no seed draws one from the OS,** as Godot and Unity do, so a game hears another sequence
+           each run; tests and replays give one;
+         - **a pick draws once and only where it has a choice,** one draw in [0, 1) times the open weights' total, the
+           first open variation whose running sum passes it: a sound of one variation heard, or a sequential one, never
+           moves the stream, so adding a plain sound to a program changes no other sound's picks;
+         - **a refused play spends its draw and keeps nothing,** where the sound is in its picks kept only at a play
+           taken, so a replay of the same calls picks the same and a refusal never moves a sound on. The stream cannot
+           be put back, std's `Rng` being move-only with no state to read, and the draw comes before the steal, which
+           step 4b's random volume needs;
+         - **a shuffle's weights order its round,** a weighted draw among the variations the round has not played, and
+           a new round's first pick is never the last round's last, so none plays twice running;
+         - **every copy of a sound shares where it is in its picks,** as Godot keeps the last on the resource;
+         - **a shuffle's round is a byte a variation, drawn with the sound;** a sound of another rule draws none.
+         Red first: the nine `variations` cases against a stub taking the first variation heard and keeping nothing.
+         The `sound` sweep now runs for a shuffled sound too, and counts each make's draws, two or three. 35 mutations,
+         33 caught, two by a trap, 1 shown equivalent and 1 missed that no case can reach (SPEC.md § Proved by
+         mutation, The picks). 616 cases natively in debug and release and 596 on wasm in debug and release, none
+         failed, each seed's picks the same on every leg, the OS's seed read under node too.
+       - **Next:** step 4b, random pitch and volume; then 4c, `Oldest` and the case step 3's equivalent mutation waits
+         on.
 
        **At the session of 2026-12-16** (the owner, on KAUD-22: "If we are not blocked by not bumping to latest kama we
        can continue on latest and wait... I know the linux box is working on const and it would be good for it to read

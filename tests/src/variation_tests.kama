@@ -1,0 +1,607 @@
+// variations: how a play picks among a sound's variations (AUD-30's first part; AGENTS.audio.md decision 103, and the
+// upper tier's step 4).
+// - A play's random picks draw from its mixer's stream: `MixerOptions.seed`'s, the same on every leg, or, with none
+//   given, one the mixer seeds from the OS at its make.
+// - `PickRule`: `RandomNoRepeat` by default, at random by weight, never the variation played last unless it is the only
+//   one heard; `Shuffle`, at random by weight, each variation once a round, never one twice running across rounds;
+//   `Sequential`, in order, wrapping; `Random`, at random by weight, repeats and all. A variation weighted 0 never plays.
+// - A draw is taken only where the rule has a choice, so a sound with one variation heard, or a sequential one, draws
+//   nothing. A random pick is the first open variation whose running sum of weights passes the draw times their total.
+// - Where a sound is in its picks is kept only at a play taken, a refused play's draws spent; every copy of the sound
+//   shares it.
+//
+// Each play is heard alone in its update's quantum: variation k of a test's sound is 64 frames of (k + 1) / 16, so the
+// level at the quantum's first frame names it. What is due comes from `expectedOf`, the rules above written again here,
+// apart from the package's code, on std's `Rng` at the mixer's seed.
+
+import { Tally, named, readyIn, playRefused, filledOf,
+         audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer,
+         audio::RenderRequest,
+         audio::sound::Mixer, audio::sound::MixerOptions, audio::sound::Refusal, audio::sound::Sound,
+         audio::sound::SoundOptions, audio::sound::PickRule, audio::sound::StealRule, audio::sound::Variation,
+         audio::sound::Voice, std::collections::DynamicArray, std::collections::ConstView, std::random::Rng };
+
+export { variationTests };
+
+// ---- helpers ----------------------------------------------------------------------------------------------------------
+
+// A mixer of 8 voices over an offline context of `quanta` updates of 128 frames at 48 kHz, its picks drawn from `seed`;
+// or none.
+fn Optional<Mixer<OfflineAudioContext>> seededIn(int64 quanta, Optional<uint64> seed) {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: quanta * 128, sampleRate: 48000);
+    o.framesPerUpdate = 128;
+    o.nodeCapacity = 64;
+    o.connectionCapacity = 256;
+    o.bufferCapacity = 64;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return Optional::None; } };
+    MixerOptions m = MixerOptions.make();
+    m.voiceCapacity = 8;
+    m.seed = seed;
+    Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> rm = Mixer.make(context: give context, options: m);
+    return match (give rm) { case Ok(value: x): Optional::Some(value: give x); case Err(error: e): Optional::None; };
+}
+
+// The level variation `k` of a test's sound holds: (k + 1) / 16, exact in a float32, so the level heard names it.
+fn float32 levelOf(isize k) { return cast<float32>(k + 1) / 16; }
+
+// A sound in `mixer` of one variation for each of `weights`, the `k`th 64 frames of levelOf(k), playing as `options`
+// says.
+unsafe fn Result<Sound, AudioError> weightedIn(ref Mixer<OfflineAudioContext> mixer, ConstView<float32> weights,
+                                               SoundOptions options) {
+    DynamicArray<Variation> list = DynamicArray::<Variation>.empty();
+    isize k = 0;
+    while (k < weights.length()) {
+        Optional<AudioBuffer> b = filledOf(frames: 64, value: levelOf(k: k));
+        match (give b) {
+            case Some(value: x): list.add(item: Variation.make(buffer: give x, weight: weights[k]));
+            case None: {}
+        };
+        k = k + 1;
+    }
+    return Sound.make(mixer: mixer, variations: list.view(), options: options);
+}
+
+// Options picking by `rule`, the rest the defaults.
+fn SoundOptions pickedBy(PickRule rule) {
+    SoundOptions o = SoundOptions.make();
+    o.pick = rule;
+    return o;
+}
+
+// The variation heard at quantum `q` of `b`: the k whose level its first frame holds, or -1 for none.
+unsafe fn isize heardAt(ref AudioBuffer b, int64 q) {
+    InlineArray<float32>#(1) sink = [7.0; (1)];
+    bool copied = false;
+    borrow sink.viewMut() as v {
+        Result<Unit, AudioError> r = b.copyFromChannel(destination: v, channelNumber: 0, bufferOffset: q * 128);
+        copied = match (r) { case Ok(value: u): true; case Err(error: e): false; };
+    }
+    if (!copied) { return -1; }
+    float32 x = sink[0];
+    isize k = 0;
+    while (k < 16) {
+        if (x == levelOf(k: k)) { return k; }
+        k = k + 1;
+    }
+    return -1;
+}
+
+// The render `r` of `mixer` once it is ready, updating the mixer until it is; or none after 100,000 updates.
+fn Optional<AudioBuffer> renderedIn(ref Mixer<OfflineAudioContext> mixer, ref RenderRequest r) {
+    int32 n = 0;
+    while (n < 100000) {
+        Optional<AudioBuffer> ready = readyIn(r: r);
+        bool done = ready.isSome();
+        if (done) { return give ready; }
+        mixer.update();
+        n = n + 1;
+    }
+    return Optional::None;
+}
+
+// The variations heard at quanta `first`, `first + step`, … of `b`, `count` of them.
+unsafe fn DynamicArray<isize> heardEvery(ref AudioBuffer b, int64 first, int64 step, isize count) {
+    DynamicArray<isize> heard = DynamicArray::<isize>.empty();
+    isize i = 0;
+    while (i < count) {
+        heard.add(item: heardAt(b: b, q: first + step * cast<int64>(i)));
+        i = i + 1;
+    }
+    return heard;
+}
+
+// Plays `sound` once an update of `mixer`, `count` times from its first, and answers the variation each play was heard
+// as; `why` set to what went wrong instead.
+unsafe fn DynamicArray<isize> playedOver(ref Mixer<OfflineAudioContext> mixer, ref Sound sound, isize count, ref string why) {
+    DynamicArray<isize> none = DynamicArray::<isize>.empty();
+    Result<RenderRequest, AudioError> started = mixer.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { why = "the render was refused"; return none; } };
+    isize i = 0;
+    while (i < count) {
+        Result<Voice, AudioError> p = mixer.play(sound: sound);
+        match (p) {
+            case Ok(value: v): {}
+            case Err(error: e): { string n = named(e: e); why = "play ${i} was ${n}"; return none; }
+        };
+        mixer.update();
+        i = i + 1;
+    }
+    Optional<AudioBuffer> ready = renderedIn(mixer: mixer, r: r);
+    AudioBuffer b = match (give ready) { case Some(value: x): give x; case None: { why = "the render was never ready"; return none; } };
+    return heardEvery(b: b, first: 0, step: 1, count: count);
+}
+
+// `count` plays, each taken.
+fn DynamicArray<bool> allTaken(isize count) {
+    DynamicArray<bool> taken = DynamicArray::<bool>.empty();
+    isize i = 0;
+    while (i < count) {
+        taken.add(item: true);
+        i = i + 1;
+    }
+    return taken;
+}
+
+// Whether variation `i` of `weights` is open to a pick by `rule`, the last played `last`, `heard` of them weighted above
+// 0, and a shuffle's round having played those `spent` marks.
+fn bool openTo(ConstView<float32> weights, PickRule rule, isize i, isize last, isize heard, const ref DynamicArray<bool> spent) {
+    if (!(weights[i] > 0)) { return false; }
+    bool notLast = i != last || heard == 1;
+    return match (rule) {
+        case RandomNoRepeat: notLast;
+        case Shuffle: notLast && !spent[i];
+        case Sequential: true;
+        case Random: true;
+    };
+}
+
+// The variation each of a sound's plays picks, by the rules alone: `weights`, picked by `rule`, from a stream of `seed`,
+// each play taken or refused as `taken` says (a refused play's pick is answered too). A draw is taken only where the rule
+// has a choice, and where the sound is in its picks is kept only at a play taken.
+fn DynamicArray<isize> expectedOf(ConstView<float32> weights, PickRule rule, uint64 seed, ConstView<bool> taken) {
+    Rng g = Rng.fromSeed(seed: seed);
+    isize n = weights.length();
+    isize heard = 0;
+    DynamicArray<bool> spent = DynamicArray::<bool>.empty();
+    isize i = 0;
+    while (i < n) {
+        if (weights[i] > 0) { heard = heard + 1; }
+        spent.add(item: false);
+        i = i + 1;
+    }
+    bool sequential = match (rule) { case Sequential: true; case RandomNoRepeat: false; case Shuffle: false; case Random: false; };
+    bool shuffled = match (rule) { case Shuffle: true; case RandomNoRepeat: false; case Sequential: false; case Random: false; };
+    isize last = -1;
+    DynamicArray<isize> picks = DynamicArray::<isize>.empty();
+    isize p = 0;
+    while (p < taken.length()) {
+        isize pick = -1;
+        if (sequential) {
+            isize at = last + 1;
+            while (pick < 0) {
+                if (at >= n) { at = 0; }
+                if (weights[at] > 0) { pick = at; }
+                at = at + 1;
+            }
+        } else {
+            float64 total = 0;
+            isize open = 0;
+            isize lastOpen = -1;
+            i = 0;
+            while (i < n) {
+                if (openTo(weights: weights, rule: rule, i: i, last: last, heard: heard, spent: spent)) {
+                    total = total + cast<float64>(weights[i]);
+                    open = open + 1;
+                    lastOpen = i;
+                }
+                i = i + 1;
+            }
+            if (open == 1) {
+                pick = lastOpen;
+            } else {
+                float64 u = g.nextFloat() * total;
+                float64 sum = 0;
+                i = 0;
+                while (i < n && pick < 0) {
+                    if (openTo(weights: weights, rule: rule, i: i, last: last, heard: heard, spent: spent)) {
+                        sum = sum + cast<float64>(weights[i]);
+                        if (u < sum) { pick = i; }
+                    }
+                    i = i + 1;
+                }
+                if (pick < 0) { pick = lastOpen; }
+            }
+        }
+        picks.add(item: pick);
+        if (taken[p]) {
+            last = pick;
+            if (shuffled) {
+                spent[pick] = true;
+                bool round = true;
+                i = 0;
+                while (i < n) {
+                    if (weights[i] > 0 && !spent[i]) { round = false; }
+                    i = i + 1;
+                }
+                if (round) {
+                    i = 0;
+                    while (i < n) {
+                        spent[i] = false;
+                        i = i + 1;
+                    }
+                }
+            }
+        }
+        p = p + 1;
+    }
+    return picks;
+}
+
+// "" when `heard` is `want`, or the first play where they part.
+fn string sameAs(const ref DynamicArray<isize> heard, const ref DynamicArray<isize> want, const ref string what) {
+    if (heard.length() != want.length()) {
+        isize a = heard.length();
+        isize b = want.length();
+        return "${what}: ${a} plays heard where ${b} were due";
+    }
+    isize i = 0;
+    while (i < heard.length()) {
+        isize h = heard[i];
+        isize x = want[i];
+        if (h != x) { return "${what}: play ${i} was variation ${h} where ${x} was due"; }
+        i = i + 1;
+    }
+    return "";
+}
+
+// "" when no two plays running of `heard` are the same variation, or the first that are.
+fn string neverTwice(const ref DynamicArray<isize> heard, const ref string what) {
+    isize i = 1;
+    while (i < heard.length()) {
+        isize h = heard[i];
+        isize before = heard[i - 1];
+        if (h == before) { return "${what}: plays ${i} and the one before were both variation ${h}"; }
+        i = i + 1;
+    }
+    return "";
+}
+
+// How many of `heard` were variation `k`.
+fn isize timesOf(const ref DynamicArray<isize> heard, isize k) {
+    isize times = 0;
+    isize i = 0;
+    while (i < heard.length()) {
+        isize h = heard[i];
+        if (h == k) { times = times + 1; }
+        i = i + 1;
+    }
+    return times;
+}
+
+// ---- the cases --------------------------------------------------------------------------------------------------------
+
+// By default a play picks at random by weight, never the variation played last, and never one weighted 0.
+unsafe fn string noRepeatByDefault() {
+    SoundOptions d = SoundOptions.make();
+    bool isDefault = match (d.pick) { case RandomNoRepeat: true; case Shuffle: false; case Sequential: false; case Random: false; };
+    if (!isDefault) { return "the default pick was not RandomNoRepeat"; }
+    InlineArray<float32>#(5) w = [1.0, 2.0, 0.0, 3.0, 4.0];
+    Optional<Mixer<OfflineAudioContext>> rm = seededIn(quanta: 400, seed: Optional::Some(value: 42));
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<Sound, AudioError> rs = weightedIn(mixer: m, weights: w.view(), options: d);
+    Sound s = match (give rs) { case Ok(value: x): give x; case Err(error: e): { return "the sound was refused"; } };
+    string why = "";
+    DynamicArray<isize> heard = playedOver(mixer: m, sound: s, count: 300, why: why);
+    if (!why.isEmpty()) { return why; }
+    DynamicArray<bool> taken = allTaken(count: 300);
+    DynamicArray<isize> due = expectedOf(weights: w.view(), rule: PickRule::RandomNoRepeat, seed: 42, taken: taken.view());
+    why = sameAs(heard: heard, want: due, what: "seed 42");
+    if (!why.isEmpty()) { return why; }
+    why = neverTwice(heard: heard, what: "seed 42");
+    if (!why.isEmpty()) { return why; }
+    isize zeroes = timesOf(heard: heard, k: 2);
+    if (zeroes != 0) { return "the variation weighted 0 was heard ${zeroes} times"; }
+    isize k = 0;
+    while (k < 5) {
+        isize times = timesOf(heard: heard, k: k);
+        if (k != 2 && times == 0) { return "variation ${k} was never heard in 300 plays"; }
+        k = k + 1;
+    }
+    return "";
+}
+
+// Random picks by weight, repeats and all: of weights 1 and 3, the second about three plays in four.
+unsafe fn string randomByWeight() {
+    InlineArray<float32>#(2) w = [1.0, 3.0];
+    Optional<Mixer<OfflineAudioContext>> rm = seededIn(quanta: 2100, seed: Optional::Some(value: 7));
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<Sound, AudioError> rs = weightedIn(mixer: m, weights: w.view(), options: pickedBy(rule: PickRule::Random));
+    Sound s = match (give rs) { case Ok(value: x): give x; case Err(error: e): { return "the sound was refused"; } };
+    string why = "";
+    DynamicArray<isize> heard = playedOver(mixer: m, sound: s, count: 2000, why: why);
+    if (!why.isEmpty()) { return why; }
+    DynamicArray<bool> taken = allTaken(count: 2000);
+    DynamicArray<isize> due = expectedOf(weights: w.view(), rule: PickRule::Random, seed: 7, taken: taken.view());
+    why = sameAs(heard: heard, want: due, what: "seed 7");
+    if (!why.isEmpty()) { return why; }
+    isize second = timesOf(heard: heard, k: 1);
+    if (second < 1440 || second > 1560) { return "the variation weighted 3 was heard ${second} times in 2,000, where 1,440 to 1,560 were due"; }
+    string twice = neverTwice(heard: heard, what: "seed 7");
+    if (twice.isEmpty()) { return "no variation was heard twice running in 2,000 random plays"; }
+    return "";
+}
+
+// Shuffle plays each variation weighted above 0 once a round, in an order the weights draw, and never one twice running
+// across rounds.
+unsafe fn string shuffleRounds() {
+    InlineArray<float32>#(5) w = [2.0, 0.0, 1.0, 1.0, 3.0];
+    Optional<Mixer<OfflineAudioContext>> rm = seededIn(quanta: 200, seed: Optional::Some(value: 11));
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<Sound, AudioError> rs = weightedIn(mixer: m, weights: w.view(), options: pickedBy(rule: PickRule::Shuffle));
+    Sound s = match (give rs) { case Ok(value: x): give x; case Err(error: e): { return "the sound was refused"; } };
+    string why = "";
+    DynamicArray<isize> heard = playedOver(mixer: m, sound: s, count: 160, why: why);
+    if (!why.isEmpty()) { return why; }
+    DynamicArray<bool> taken = allTaken(count: 160);
+    DynamicArray<isize> due = expectedOf(weights: w.view(), rule: PickRule::Shuffle, seed: 11, taken: taken.view());
+    why = sameAs(heard: heard, want: due, what: "seed 11");
+    if (!why.isEmpty()) { return why; }
+    why = neverTwice(heard: heard, what: "seed 11");
+    if (!why.isEmpty()) { return why; }
+    isize round = 0;
+    while (round < 40) {
+        InlineArray<int32>#(5) seen = [0; (5)];
+        isize i = 0;
+        while (i < 4) {
+            isize h = heard[round * 4 + i];
+            if (h < 0 || h > 4) { return "round ${round}'s play ${i} was variation ${h}"; }
+            seen[h] = seen[h] + 1;
+            i = i + 1;
+        }
+        if (seen[0] != 1 || seen[1] != 0 || seen[2] != 1 || seen[3] != 1 || seen[4] != 1) {
+            return "round ${round} did not play each variation weighted above 0 once";
+        }
+        round = round + 1;
+    }
+    return "";
+}
+
+// Sequential plays the variations in order, past one weighted 0, wrapping to the first.
+unsafe fn string sequentialOrder() {
+    InlineArray<float32>#(4) w = [1.0, 0.0, 2.0, 1.0];
+    Optional<Mixer<OfflineAudioContext>> rm = seededIn(quanta: 16, seed: Optional::Some(value: 1));
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<Sound, AudioError> rs = weightedIn(mixer: m, weights: w.view(), options: pickedBy(rule: PickRule::Sequential));
+    Sound s = match (give rs) { case Ok(value: x): give x; case Err(error: e): { return "the sound was refused"; } };
+    string why = "";
+    DynamicArray<isize> heard = playedOver(mixer: m, sound: s, count: 9, why: why);
+    if (!why.isEmpty()) { return why; }
+    InlineArray<isize>#(9) order = [0, 2, 3, 0, 2, 3, 0, 2, 3];
+    isize i = 0;
+    while (i < 9) {
+        isize h = heard[i];
+        isize x = order[i];
+        if (h != x) { return "play ${i} was variation ${h} where ${x} was due"; }
+        i = i + 1;
+    }
+    return "";
+}
+
+// Every copy of a sound picks on from where the others left it.
+unsafe fn string copiesShare() {
+    InlineArray<float32>#(3) w = [1.0, 1.0, 1.0];
+    Optional<Mixer<OfflineAudioContext>> rm = seededIn(quanta: 16, seed: Optional::Some(value: 1));
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    Result<Sound, AudioError> rs = weightedIn(mixer: m, weights: w.view(), options: pickedBy(rule: PickRule::Sequential));
+    Sound s = match (give rs) { case Ok(value: x): give x; case Err(error: e): { return "the sound was refused"; } };
+    Sound c = copy s;
+    isize i = 0;
+    while (i < 4) {
+        Result<Voice, AudioError> p = (i % 2 == 0) ? m.play(sound: s) : m.play(sound: c);
+        match (p) { case Ok(value: v): {} case Err(error: e): { string n = named(e: e); return "play ${i} was ${n}"; } };
+        m.update();
+        i = i + 1;
+    }
+    Optional<AudioBuffer> ready = renderedIn(mixer: m, r: r);
+    AudioBuffer b = match (give ready) { case Some(value: x): give x; case None: { return "the render was never ready"; } };
+    DynamicArray<isize> heard = heardEvery(b: b, first: 0, step: 1, count: 4);
+    InlineArray<isize>#(4) order = [0, 1, 2, 0];
+    i = 0;
+    while (i < 4) {
+        isize h = heard[i];
+        isize x = order[i];
+        if (h != x) { return "play ${i}, by the sound and its copy in turn, was variation ${h} where ${x} was due"; }
+        i = i + 1;
+    }
+    return "";
+}
+
+// A play with no choice draws nothing: a sound picking among four, played between sounds of one variation heard and a
+// sequential one, picks as it would alone.
+unsafe fn string drawsOnlyWithChoice() {
+    InlineArray<float32>#(4) w = [1.0, 1.0, 1.0, 1.0];
+    InlineArray<float32>#(2) one = [0.0, 1.0];
+    InlineArray<float32>#(2) both = [1.0, 1.0];
+    Optional<Mixer<OfflineAudioContext>> rm = seededIn(quanta: 130, seed: Optional::Some(value: 5));
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    Result<Sound, AudioError> ra = weightedIn(mixer: m, weights: w.view(), options: SoundOptions.make());
+    Sound a = match (give ra) { case Ok(value: x): give x; case Err(error: e): { return "the sound of four was refused"; } };
+    Result<Sound, AudioError> rb = weightedIn(mixer: m, weights: one.view(), options: SoundOptions.make());
+    Sound alone = match (give rb) { case Ok(value: x): give x; case Err(error: e): { return "the sound of one heard was refused"; } };
+    Result<Sound, AudioError> rr = weightedIn(mixer: m, weights: one.view(), options: pickedBy(rule: PickRule::Random));
+    Sound randomOne = match (give rr) { case Ok(value: x): give x; case Err(error: e): { return "the random sound of one heard was refused"; } };
+    Result<Sound, AudioError> rq = weightedIn(mixer: m, weights: both.view(), options: pickedBy(rule: PickRule::Sequential));
+    Sound inTurn = match (give rq) { case Ok(value: x): give x; case Err(error: e): { return "the sequential sound was refused"; } };
+    isize i = 0;
+    while (i < 60) {
+        Result<Voice, AudioError> p = m.play(sound: a);
+        match (p) { case Ok(value: v): {} case Err(error: e): { string n = named(e: e); return "play ${i} of four was ${n}"; } };
+        m.update();
+        isize which = i % 3;
+        Result<Voice, AudioError> q = which == 0 ? m.play(sound: alone) : (which == 1 ? m.play(sound: randomOne) : m.play(sound: inTurn));
+        match (q) { case Ok(value: v): {} case Err(error: e): { string n = named(e: e); return "the play with no choice after ${i} was ${n}"; } };
+        m.update();
+        i = i + 1;
+    }
+    Optional<AudioBuffer> ready = renderedIn(mixer: m, r: r);
+    AudioBuffer b = match (give ready) { case Some(value: x): give x; case None: { return "the render was never ready"; } };
+    DynamicArray<isize> heard = heardEvery(b: b, first: 0, step: 2, count: 60);
+    DynamicArray<bool> taken = allTaken(count: 60);
+    DynamicArray<isize> due = expectedOf(weights: w.view(), rule: PickRule::RandomNoRepeat, seed: 5, taken: taken.view());
+    return sameAs(heard: heard, want: due, what: "the sound of four, among plays with no choice");
+}
+
+// A refused play keeps the sound where it was in its picks, its draws spent: no-repeat of two then takes the other, and a
+// shuffle of three still plays each once in its round.
+unsafe fn string refusedKeepsPlace() {
+    InlineArray<float32>#(2) two = [1.0, 1.0];
+    InlineArray<float32>#(3) three = [1.0, 1.0, 1.0];
+    InlineArray<bool>#(3) takenTwo = [true, false, true];
+    InlineArray<bool>#(4) takenThree = [true, false, true, true];
+    int32 rule = 0;
+    while (rule < 2) {
+        Optional<Mixer<OfflineAudioContext>> rm = seededIn(quanta: 64, seed: Optional::Some(value: 3));
+        Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+        Result<RenderRequest, AudioError> started = m.context().startRendering();
+        RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+        SoundOptions o = pickedBy(rule: rule == 0 ? PickRule::RandomNoRepeat : PickRule::Shuffle);
+        o.voiceLimit = 1;
+        o.steal = StealRule::RefuseNew;
+        Result<Sound, AudioError> rs = rule == 0 ? weightedIn(mixer: m, weights: two.view(), options: o)
+                                                 : weightedIn(mixer: m, weights: three.view(), options: o);
+        Sound s = match (give rs) { case Ok(value: x): give x; case Err(error: e): { return "the sound was refused"; } };
+        string what = rule == 0 ? "no-repeat of two" : "a shuffle of three";
+        isize plays = rule == 0 ? 3 : 4;
+        DynamicArray<int64> quanta = DynamicArray::<int64>.empty();
+        int64 q = 0;
+        isize p = 0;
+        while (p < plays) {
+            Result<Voice, AudioError> pv = m.play(sound: s);
+            Voice v = match (pv) { case Ok(value: x): x; case Err(error: e): { string n = named(e: e); return "${what}: play ${p} was ${n}"; } };
+            quanta.add(item: q);
+            if (p == 0) {
+                string why = playRefused(r: m.play(sound: s), want: "TooManyVoices", what: "${what}: a play past its limit");
+                if (!why.isEmpty()) { return why; }
+                p = p + 1;
+            }
+            int32 waited = 0;
+            while (m.playing(voice: v)) {
+                if (waited == 8) { return "${what}: play ${p} still played after 8 updates"; }
+                m.update();
+                q = q + 1;
+                waited = waited + 1;
+            }
+            p = p + 1;
+        }
+        Optional<AudioBuffer> ready = renderedIn(mixer: m, r: r);
+        AudioBuffer b = match (give ready) { case Some(value: x): give x; case None: { return "${what}: the render was never ready"; } };
+        DynamicArray<isize> due = rule == 0
+            ? expectedOf(weights: two.view(), rule: PickRule::RandomNoRepeat, seed: 3, taken: takenTwo.view())
+            : expectedOf(weights: three.view(), rule: PickRule::Shuffle, seed: 3, taken: takenThree.view());
+        DynamicArray<isize> heard = DynamicArray::<isize>.empty();
+        DynamicArray<isize> dueTaken = DynamicArray::<isize>.empty();
+        isize t = 0;
+        isize k = 0;
+        while (k < plays) {
+            bool tk = rule == 0 ? takenTwo[k] : takenThree[k];
+            if (tk) {
+                heard.add(item: heardAt(b: b, q: quanta[t]));
+                dueTaken.add(item: due[k]);
+                t = t + 1;
+            }
+            k = k + 1;
+        }
+        string why = sameAs(heard: heard, want: dueTaken, what: what);
+        if (!why.isEmpty()) { return why; }
+        if (rule == 0) {
+            isize first = heard[0];
+            isize then = heard[1];
+            if (first == then) { return "no-repeat of two: the play after a refused one repeated variation ${first}"; }
+        } else {
+            InlineArray<int32>#(3) seen = [0; (3)];
+            isize j = 0;
+            while (j < 3) {
+                isize h = heard[j];
+                if (h < 0 || h > 2) { return "a shuffle of three: play ${j} was variation ${h}"; }
+                seen[h] = seen[h] + 1;
+                j = j + 1;
+            }
+            if (seen[0] != 1 || seen[1] != 1 || seen[2] != 1) {
+                return "a shuffle of three: its round, a refused play among it, did not play each variation once";
+            }
+        }
+        rule = rule + 1;
+    }
+    return "";
+}
+
+// Two mixers of one seed pick the same, and one of another seed otherwise.
+unsafe fn string oneSeedOneStream() {
+    InlineArray<float32>#(8) w = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0];
+    InlineArray<uint64>#(3) seeds = [99, 99, 100];
+    DynamicArray<DynamicArray<isize>> runs = DynamicArray::<DynamicArray<isize>>.empty();
+    isize i = 0;
+    while (i < 3) {
+        Optional<Mixer<OfflineAudioContext>> rm = seededIn(quanta: 80, seed: Optional::Some(value: seeds[i]));
+        Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+        Result<Sound, AudioError> rs = weightedIn(mixer: m, weights: w.view(), options: pickedBy(rule: PickRule::Random));
+        Sound s = match (give rs) { case Ok(value: x): give x; case Err(error: e): { return "the sound was refused"; } };
+        string why = "";
+        DynamicArray<isize> heard = playedOver(mixer: m, sound: s, count: 64, why: why);
+        if (!why.isEmpty()) { return why; }
+        DynamicArray<bool> taken = allTaken(count: 64);
+        DynamicArray<isize> due = expectedOf(weights: w.view(), rule: PickRule::Random, seed: seeds[i], taken: taken.view());
+        uint64 seed = seeds[i];
+        why = sameAs(heard: heard, want: due, what: "seed ${seed}");
+        if (!why.isEmpty()) { return why; }
+        runs.add(item: give heard);
+        i = i + 1;
+    }
+    string same = sameAs(heard: runs[0], want: runs[1], what: "the second mixer of seed 99");
+    if (!same.isEmpty()) { return same; }
+    string other = sameAs(heard: runs[0], want: runs[2], what: "seed 100");
+    if (other.isEmpty()) { return "seeds 99 and 100 picked the same 64 variations"; }
+    return "";
+}
+
+// A mixer given no seed draws one from the OS at its make, so two such mixers pick apart.
+unsafe fn string entropyByDefault() {
+    MixerOptions d = MixerOptions.make();
+    if (d.seed.isSome()) { return "a mixer's seed was given by default"; }
+    InlineArray<float32>#(8) w = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0];
+    DynamicArray<DynamicArray<isize>> runs = DynamicArray::<DynamicArray<isize>>.empty();
+    isize i = 0;
+    while (i < 2) {
+        Optional<Mixer<OfflineAudioContext>> rm = seededIn(quanta: 80, seed: Optional::None);
+        Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+        Result<Sound, AudioError> rs = weightedIn(mixer: m, weights: w.view(), options: pickedBy(rule: PickRule::Random));
+        Sound s = match (give rs) { case Ok(value: x): give x; case Err(error: e): { return "the sound was refused"; } };
+        string why = "";
+        DynamicArray<isize> heard = playedOver(mixer: m, sound: s, count: 64, why: why);
+        if (!why.isEmpty()) { return why; }
+        runs.add(item: give heard);
+        i = i + 1;
+    }
+    string same = sameAs(heard: runs[0], want: runs[1], what: "the second unseeded mixer");
+    if (same.isEmpty()) { return "two mixers given no seed picked the same 64 variations of 8"; }
+    return "";
+}
+
+unsafe fn void variationTests(ref Tally t) {
+    t.verdict(name: "variations: by default a play picks at random by weight, never the variation played last nor one weighted 0",
+              why: noRepeatByDefault());
+    t.verdict(name: "variations: Random picks by weight, repeats and all", why: randomByWeight());
+    t.verdict(name: "variations: Shuffle plays each variation weighted above 0 once a round, never one twice running",
+              why: shuffleRounds());
+    t.verdict(name: "variations: Sequential plays them in order, past a weight of 0, wrapping to the first", why: sequentialOrder());
+    t.verdict(name: "variations: every copy of a sound picks on from where the others left it", why: copiesShare());
+    t.verdict(name: "variations: a play with no choice draws nothing from the mixer's stream", why: drawsOnlyWithChoice());
+    t.verdict(name: "variations: a refused play keeps the sound where it was in its picks", why: refusedKeepsPlace());
+    t.verdict(name: "variations: two mixers of one seed pick the same, and of another seed otherwise", why: oneSeedOneStream());
+    t.verdict(name: "variations: a mixer given no seed draws one from the OS, so two such pick apart", why: entropyByDefault());
+}

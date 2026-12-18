@@ -9,15 +9,19 @@
 //   mixer holds at most `soundCapacity` sounds at once.
 // - **`SoundOptions`** holds its gain, a linear gain (1), its priority, 0 the most important to 256 the least (128),
 //   and the fade a stop takes, in seconds (10 ms) (decisions 103 and 104); and the most voices of its own at once, 0
-//   for no limit but the mixer's (the default), with the rule that chooses which goes at it, `StealRule`.
+//   for no limit but the mixer's (the default), with the rule that chooses which goes at it, `StealRule`; and how a
+//   play picks among its variations, `PickRule`, at random by weight and never the last twice running by default.
+// - **A play's pick** (decision 103) draws from its mixer's stream only where its rule has a choice. Where the sound is
+//   in its picks, its last variation and a shuffle's round, is kept only at a play taken, and every copy shares it.
 // - **A refusal changes nothing:** no variations, or weights all 0, is `NotSupported`; a weight, the gain or the fade
 //   below 0 or not finite, a priority outside 0 to 256, or a voice limit below 0, `Range`; every sound the mixer
 //   declared held, `TooManySounds`; and no room in the mixer's memory, `OutOfMemory`.
 
 import { audio::AudioBuffer, audio::AudioError, audio::AudioMemory, audio::mix::MixerState, audio::mix::MixerKey,
-         std::memory::Shared, std::collections::ConstView, std::collections::FixedArray, std::memory::AllocError };
+         std::memory::Shared, std::collections::ConstView, std::collections::FixedArray, std::memory::AllocError,
+         std::random::Rng };
 
-export { Sound, SoundOptions, StealRule, Variation, SoundMixer };
+export { Sound, SoundOptions, StealRule, PickRule, Variation, SoundMixer };
 
 // What a sound is made from: a mixer's shared state, reached with a key only this package mints.
 type contract SoundMixer for resource {
@@ -51,6 +55,14 @@ type enum StealRule {
     RefuseNew,   // none: the play is TooManyVoices
 }
 
+// How a play picks among a sound's variations (decision 103). A variation weighted 0 never plays by any rule.
+type enum PickRule {
+    RandomNoRepeat,   // at random by weight, never the variation played last unless it is the only one heard: the default
+    Shuffle,          // at random by weight, each variation once a round, and never the last twice running across rounds
+    Sequential,       // in order, wrapping to the first
+    Random,           // at random by weight, repeats and all
+}
+
 // How a sound plays, given at its make (decisions 103 and 104).
 type value SoundOptions {
     public float32 gain = 1;       // its level, a linear gain from 0
@@ -58,6 +70,7 @@ type value SoundOptions {
     public float32 fade = 0.01;    // the seconds a stop fades over
     public isize voiceLimit = 0;   // the most voices of its own at once, 0 for no limit but the mixer's
     public StealRule steal = StealRule::Quietest;   // which of its voices goes at its limit
+    public PickRule pick = PickRule::RandomNoRepeat;   // how a play picks among its variations
 
     public ctor make() {}
 }
@@ -73,14 +86,41 @@ fn bool inRange(float32 value) { return value >= 0 && value <= MOST_FLOAT; }
 type resource SoundState {
     Shared<MixerState, AudioMemory> mixer;
     FixedArray<Optional<Variation>, AudioMemory> held;
+    FixedArray<bool, AudioMemory> spent;   // a shuffle's round: each variation it has played; none for another rule
     SoundOptions given;
+    isize heard = 0;                        // its variations weighted above 0
+    isize last = -1;                        // the variation its last play taken played, -1 before the first
 
     public ctor make(Shared<MixerState, AudioMemory> mixer, FixedArray<Optional<Variation>, AudioMemory> held,
-                     SoundOptions options) {
+                     FixedArray<bool, AudioMemory> spent, SoundOptions options) {
         mixer.takeSound();
         this.mixer = give mixer;
         this.held = give held;
+        this.spent = give spent;
         this.given = options;
+        isize i = 0;
+        while (i < this.held.length()) {
+            if (this.weightAt(index: i) > 0) { this.heard = this.heard + 1; }
+            i = i + 1;
+        }
+    }
+
+    // The weight of its variation at `index`.
+    const fn float32 weightAt(isize index) {
+        return match (this.held[index]) { case Some(value: v): v.weight(); case None: 0; };
+    }
+
+    // Whether its variation at `index` is open to the next pick by its rule: weighted above 0; by RandomNoRepeat and
+    // Shuffle not the variation played last, unless it is the only one heard; and by Shuffle not yet played this round.
+    const fn bool open(isize index) {
+        if (!(this.weightAt(index: index) > 0)) { return false; }
+        bool fresh = index != this.last || this.heard == 1;
+        return match (this.given.pick) {
+            case RandomNoRepeat: fresh;
+            case Shuffle: fresh && !this.spent[index];
+            case Sequential: true;
+            case Random: true;
+        };
     }
 
     public const fn isize variations() { return this.held.length(); }
@@ -93,18 +133,73 @@ type resource SoundState {
     // Where this state is: what tells one sound from another, every copy of one sharing it.
     public unsafe const fn UnsafeConstPtr<SoundState> where() { return addr(of: this); }
 
-    // The buffer a play takes: the first variation weighted above 0, a stopgap until the picks drawn from the mixer's
-    // seed (AGENTS.audio.md, the upper tier's step 4). A make leaves one, so `None` is never answered.
-    public const fn Optional<AudioBuffer> firstHeard() {
+    // The variation the next play takes by its rule (decision 103). Sequential takes the next weighted above 0 after the
+    // last, wrapping. The random rules draw from `rng` only where more than one variation is open: one draw in [0, 1)
+    // times the open weights' total, the first open variation whose running sum passes it taken. A make leaves one
+    // variation heard, so one is always open.
+    public fn isize pick(ref Rng rng) {
+        isize n = this.held.length();
+        bool sequential = match (this.given.pick) { case Sequential: true; case RandomNoRepeat: false; case Shuffle: false; case Random: false; };
+        if (sequential) {
+            isize at = this.last + 1;
+            isize tried = 0;
+            while (tried < n) {
+                if (at >= n) { at = 0; }
+                if (this.weightAt(index: at) > 0) { return at; }
+                at = at + 1;
+                tried = tried + 1;
+            }
+            return 0;
+        }
+        // The open weights' total is a float64, so no count of finite float32 weights can overflow it.
+        float64 total = 0;
+        isize open = 0;
+        isize lastOpen = 0;
         isize i = 0;
-        while (i < this.held.length()) {
-            float32 w = match (this.held[i]) { case Some(value: v): v.weight(); case None: 0; };
-            if (w > 0) {
-                return match (this.held[i]) { case Some(value: v): Optional::Some(value: v.buffer()); case None: Optional::None; };
+        while (i < n) {
+            if (this.open(index: i)) {
+                total = total + cast<float64>(this.weightAt(index: i));
+                open = open + 1;
+                lastOpen = i;
             }
             i = i + 1;
         }
-        return Optional::None;
+        if (open == 1) { return lastOpen; }
+        float64 u = rng.nextFloat() * total;
+        float64 sum = 0;
+        i = 0;
+        while (i < n) {
+            if (this.open(index: i)) {
+                sum = sum + cast<float64>(this.weightAt(index: i));
+                if (u < sum) { return i; }
+            }
+            i = i + 1;
+        }
+        return lastOpen;   // a draw the running sum's rounding left past it
+    }
+
+    // A play of its variation at `index` was taken: the next pick follows it, and a shuffle's round marks it, a new
+    // round starting once every variation heard has played.
+    public fn void played(isize index) {
+        this.last = index;
+        bool shuffled = match (this.given.pick) { case Shuffle: true; case RandomNoRepeat: false; case Sequential: false; case Random: false; };
+        if (!shuffled) { return; }
+        this.spent[index] = true;
+        isize i = 0;
+        while (i < this.spent.length()) {
+            if (this.weightAt(index: i) > 0 && !this.spent[i]) { return; }
+            i = i + 1;
+        }
+        i = 0;
+        while (i < this.spent.length()) {
+            this.spent[i] = false;
+            i = i + 1;
+        }
+    }
+
+    // The buffer of the variation at `index`, a copy sharing its samples.
+    public const fn Optional<AudioBuffer> bufferAt(isize index) {
+        return match (this.held[index]) { case Some(value: v): Optional::Some(value: v.buffer()); case None: Optional::None; };
     }
 
     ~SoundState() { this.mixer.giveSound(); }
@@ -150,8 +245,16 @@ type resource Sound implements Copyable<This>(bare: give) {
             held[i] = give one;
             i = i + 1;
         }
+        // A shuffle's round marks, a byte a variation; any other rule's are none, which draw nothing.
+        bool shuffled = match (options.pick) { case Shuffle: true; case RandomNoRepeat: false; case Sequential: false; case Random: false; };
+        Result<FixedArray<bool, AudioMemory>, AllocError> marked =
+            FixedArray::<bool, AudioMemory>.tryWithAllocator(allocator: memory, size: shuffled ? count : 0);
+        FixedArray<bool, AudioMemory> spent = match (give marked) {
+            case Ok(value: a): give a;
+            case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
+        };
         // Built before its box is drawn, so a box with no room drops it, and its drop gives the place back.
-        SoundState built = SoundState.make(mixer: give shared, held: give held, options: options);
+        SoundState built = SoundState.make(mixer: give shared, held: give held, spent: give spent, options: options);
         Optional<Shared<SoundState, AudioMemory>> boxed = try new(allocator: memory) give built;
         return match (give boxed) {
             case Some(value: b): Result::Ok(value: Sound.adopt(state: give b));
@@ -161,16 +264,19 @@ type resource Sound implements Copyable<This>(bare: give) {
 
     public ctor copy(ref Sound source) { this.state = copy source.state; }
 
-    // The buffer a play of it in the mixer whose state is at `mixer` takes, reached with a key only the package mints.
-    // `InvalidAccess` when another mixer made it.
-    public unsafe fn Result<AudioBuffer, AudioError> pick(MixerKey key, UnsafeConstPtr<MixerState> mixer) {
+    // The variation a play of it in the mixer whose state is at `mixer` takes, by its rule, drawing from `rng` where the
+    // rule has a choice; reached with a key only the package mints. `InvalidAccess` when another mixer made it, before
+    // anything is drawn. Nothing is kept until `played` says the play was taken.
+    public unsafe fn Result<isize, AudioError> pick(MixerKey key, UnsafeConstPtr<MixerState> mixer, ref Rng rng) {
         if (!this.state.madeBy(mixer: mixer)) { return Result::Err(error: AudioError::InvalidAccess); }
-        Optional<AudioBuffer> heard = this.state.firstHeard();
-        return match (give heard) {
-            case Some(value: b): Result::Ok(value: give b);
-            case None: Result::Err(error: AudioError::NotSupported);
-        };
+        return Result::Ok(value: this.state.pick(rng: rng));
     }
+
+    // The buffer of its variation at `index`, which `pick` answered.
+    public const fn Optional<AudioBuffer> bufferAt(MixerKey key, isize index) { return this.state.bufferAt(index: index); }
+
+    // A play of its variation at `index` was taken: every copy of the sound picks on from it.
+    public fn void played(MixerKey key, isize index) { this.state.played(index: index); }
 
     // Whether `other` is a copy of this sound, sharing its state, reached with a key only the package mints: what a
     // sound's own limit counts its voices by (decision 103).
@@ -202,5 +308,10 @@ type resource Sound implements Copyable<This>(bare: give) {
     public const fn StealRule steal() {
         SoundOptions o = this.state.options();
         return o.steal;
+    }
+
+    public const fn PickRule picking() {
+        SoundOptions o = this.state.options();
+        return o.pick;
     }
 }

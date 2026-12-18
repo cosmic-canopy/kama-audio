@@ -197,27 +197,6 @@ unsafe fn string weightZeroSilent() {
     return holds(b: b, channel: 0, from: 0, to: 64, want: 0.5);
 }
 
-// The stopgap until the picks drawn from the mixer's seed (AGENTS.audio.md, the upper tier's step 4), which replace
-// this case: a play takes the first variation weighted above 0, of 0, 3 and 1 the second.
-unsafe fn string firstHeard() {
-    Optional<Mixer<OfflineAudioContext>> rm = voicedIn(voices: 4, sounds: 4, nodes: 16, buffers: 8, length: 128);
-    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
-    Result<RenderRequest, AudioError> started = m.context().startRendering();
-    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
-    DynamicArray<Variation> list = DynamicArray::<Variation>.empty();
-    addFilled(list: list, value: 0.125, weight: 0);
-    addFilled(list: list, value: 0.5, weight: 3);
-    addFilled(list: list, value: 0.25, weight: 1);
-    Result<Sound, AudioError> rs = Sound.make(mixer: m, variations: list.view(), options: SoundOptions.make());
-    Sound s = match (give rs) { case Ok(value: x): give x; case Err(error: e): { return "the sound was refused"; } };
-    Result<Voice, AudioError> played = m.play(sound: s);
-    Voice v = match (played) { case Ok(value: x): x; case Err(error: e): { string n = named(e: e); return "the play was ${n}"; } };
-    m.update();
-    Optional<AudioBuffer> ready = readyIn(r: r);
-    AudioBuffer b = match (give ready) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
-    return holds(b: b, channel: 0, from: 0, to: 64, want: 0.5);
-}
-
 // Every voice held, a play is TooManyVoices, changing nothing; the update after a voice's end frees it, and its slot
 // serves a new voice while the old id answers not playing.
 unsafe fn string frees() {
@@ -549,7 +528,6 @@ unsafe fn void voiceTests(ref Tally t) {
     t.verdict(name: "voice: a play is heard from frame 0, its variation through its sound's gain, playing until the update after its end",
               why: plays());
     t.verdict(name: "voice: a variation weighted 0 never plays", why: weightZeroSilent());
-    t.verdict(name: "voice: until the seeded picks, a play takes the first variation weighted above 0", why: firstHeard());
     t.verdict(name: "voice: every voice held a play less important than each is TooManyVoices, and the update after a voice's end frees its slot for a new voice at its next generation",
               why: frees());
     t.verdict(name: "voice: a voice holds its sound, the program's copy dropped, until it is freed",

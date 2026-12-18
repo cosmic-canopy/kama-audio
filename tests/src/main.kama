@@ -10,7 +10,7 @@
 import { core::println, Tally, ringTests, backlogTests, slotsTests, slotArrayTests, nodesTests, commandsTests,
          audioSideTests, connectTests, disconnectTests, renderTests, suspendTests, destinationTests, constantTests, stopTests,
          paramTests, automationTests, bufferTests, bufferSourceTests, decodeTests, mixTests, goldenTests, loopTests, curveTests,
-         rateTests, pannerTests, spatialTests, mixerTests, soundTests, voiceTests, stealTests, engineStatsTests, deviceTests, tripleTests, realtimeTests, byMessageTests, clockTests, miniaudioTests, realOutputTests, webDeviceRun,
+         rateTests, pannerTests, spatialTests, mixerTests, soundTests, voiceTests, variationTests, stealTests, engineStatsTests, deviceTests, tripleTests, realtimeTests, byMessageTests, clockTests, miniaudioTests, realOutputTests, webDeviceRun,
          webGestureRun, webPageRun, core::env::envOr, core::env::args, core::env::Args };
 
 // The browser's kind after `which` (`web-device` or `web-gesture`) among the program's arguments, or none when it was
@@ -135,6 +135,7 @@ fn uint8 main() {
     mixerTests(t: t);
     soundTests(t: t);
     voiceTests(t: t);
+    variationTests(t: t);
     stealTests(t: t);
     engineStatsTests(t: t);
     deviceTests(t: t);

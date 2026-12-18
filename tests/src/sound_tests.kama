@@ -4,7 +4,8 @@
 //   resource: copies share it, and the last drop gives its place back. The mixer holds at most `soundCapacity` at once,
 //   1,024 by default, and a make past it is `TooManySounds`.
 // - Its variations are each a buffer and a weight; it keeps the list it is given.
-// - `SoundOptions` holds its gain (1), priority (0 the most important to 256, 128) and fade (10 ms).
+// - `SoundOptions` holds its gain (1), priority (0 the most important to 256, 128), fade (10 ms) and pick rule
+//   (`RandomNoRepeat`); a shuffled sound draws its round's marks between its variations and its state.
 // - Its refusals change nothing: no variations, or weights all 0, `NotSupported`; a weight, the gain or the fade below
 //   0 or not finite, or a priority outside 0 to 256, `Range`; no room in the mixer's memory, `OutOfMemory`.
 
@@ -12,7 +13,7 @@ import { Tally, named, countedIn, bufferOf,
          audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer,
          audio::AudioBufferOptions, audio::AudioMemory,
          audio::sound::Mixer, audio::sound::MixerOptions, audio::sound::Refusal, audio::sound::Sound,
-         audio::sound::SoundOptions, audio::sound::Variation, std::collections::DynamicArray };
+         audio::sound::SoundOptions, audio::sound::PickRule, audio::sound::Variation, std::collections::DynamicArray };
 
 export { soundTests, mixerIn, variationsOf, soundOf };
 
@@ -231,30 +232,54 @@ unsafe fn string memoryAndOptions() {
     counted.soundCapacity = 1;
     Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> r2 = Mixer.make(context: give again, options: counted);
     Mixer<OfflineAudioContext> m = match (give r2) { case Ok(value: x): give x; case Err(error: e): { return "the counted mixer was refused"; } };
-    // Every budget from what the mixer drew up to a sound's: each make short of it OutOfMemory, leaving no block drawn;
-    // one at least refused after its first draw; and the make that fits taken, so no refusal kept the mixer's one place.
+    // Every budget from what the mixer drew up to a sound's, for a sound picked at random and for a shuffled one.
+    int64 draws = 0;
+    int64 refusedAfter = 0;
+    string why = sweptFor(mixer: m, cells: c, rule: PickRule::RandomNoRepeat, draws: draws, refusedAfter: refusedAfter);
+    if (!why.isEmpty()) { return why; }
+    if (draws != 2) { return "a sound picked at random drew ${draws} blocks, where 2 were due: its variations and its state"; }
+    if ((refusedAfter & 2) == 0) { return "no budget refused a sound after its first draw"; }
+    why = sweptFor(mixer: m, cells: c, rule: PickRule::Shuffle, draws: draws, refusedAfter: refusedAfter);
+    if (!why.isEmpty()) { return "a shuffled sound: ${why}"; }
+    if (draws != 3) { return "a shuffled sound drew ${draws} blocks, where 3 were due: its variations, its round's marks and its state"; }
+    if ((refusedAfter & 2) == 0) { return "no budget refused a shuffled sound at its round's marks"; }
+    if ((refusedAfter & 4) == 0) { return "no budget refused a shuffled sound at its state"; }
+    return "";
+}
+
+// Every budget from what `mixer` drew, through the counted allocator at `cells`, up to a sound's of two variations picked
+// by `rule`: each make short of it OutOfMemory, leaving no block drawn, and the make that fits taken, so no refusal kept
+// the mixer's one place. "" with `draws` the blocks the taken make drew and bit k of `refusedAfter` set where a make was
+// refused after k draws; or why not.
+unsafe fn string sweptFor(ref Mixer<OfflineAudioContext> mixer, UnsafePtr<int64> cells, PickRule rule, ref int64 draws,
+                          ref int64 refusedAfter) {
+    cells[3] = -1;
     int64 drawn = cells[1];
     int64 blocks = cells[0];
     int64 budget = drawn;
     bool taken = false;
-    bool second = false;
+    refusedAfter = 0;
+    SoundOptions o = SoundOptions.make();
+    o.pick = rule;
     while (!taken) {
         if (budget > drawn + 65536) { return "no budget up to 64 KiB past the mixer's took a sound"; }
         cells[3] = budget;
-        int64 draws = cells[2];
-        Result<Sound, AudioError> r = plainIn(mixer: m, count: 2, weight: 1, options: SoundOptions.make());
+        int64 before = cells[2];
+        Result<Sound, AudioError> r = plainIn(mixer: mixer, count: 2, weight: 1, options: o);
         string n = match (give r) { case Ok(value: x): ""; case Err(error: e): named(e: e); };
+        int64 made = cells[2] - before;
         if (n.isEmpty()) {
             taken = true;
+            draws = made;
         } else {
             if (n != "OutOfMemory") { return "a sound with a budget of ${budget} B was ${n}, not OutOfMemory"; }
             if (cells[0] != blocks) { return "a sound refused with a budget of ${budget} B left ${cells[0]} blocks drawn, where ${blocks} were due"; }
-            if (cells[2] > draws) { second = true; }
+            if (made >= 0 && made < 62) { refusedAfter = refusedAfter | (cast<int64>(1) << made); }
         }
         budget = budget + 1;
     }
+    cells[3] = -1;
     if (budget == drawn + 1) { return "a sound was taken with no room past what the mixer drew"; }
-    if (!second) { return "no budget refused a sound after its first draw"; }
     return "";
 }
 

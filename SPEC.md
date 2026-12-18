@@ -1694,8 +1694,9 @@ public API alone (decision 2), so a program could build it itself.
   resumes a real-time context.
 - **Its master bus is a `GainNode` of its own into the destination:** a node row and a connection of the context's.
 - **`MixerOptions.make()`** declares what it holds (decision 6): `voiceCapacity`, the voices it plays at once, 64 by
-  default (decision 103), at least 1; `soundCapacity`, the sounds held at once, 1,024 by default, at least 1; and
-  `memory`, the `AudioMemory` its own state and every sound's is drawn from (decision 36), the global heap by default.
+  default (decision 103), at least 1; `soundCapacity`, the sounds held at once, 1,024 by default, at least 1;
+  `memory`, the `AudioMemory` its own state and every sound's is drawn from (decision 36), the global heap by default;
+  and `seed`, an `Optional<uint64>` its plays' random picks draw from, none by default (§ The picks).
 - **Its state is drawn from its memory at its make:** the block its sounds share, then its voices' ids and rows, each
   sized by `voiceCapacity`.
 - **The block its sounds share** is held by every sound made from it too, so a sound outliving its mixer gives its
@@ -1722,24 +1723,52 @@ public API alone (decision 2), so a program could build it itself.
   program's. Each buffer is a copy sharing its samples, held while any copy of the sound lives. A `Variation` is a
   counted resource too, its `buffer()` a copy and its `weight()` the weight. The sound's `variations()` answers how
   many it holds.
-- **Its state is drawn from the mixer's memory** (decision 36): one block for its variations, then one for what its
-  copies share, which holds the mixer's place from its make to its last drop. The mixer holds at most `soundCapacity`
+- **Its state is drawn from the mixer's memory** (decision 36): one block for its variations; for a sound that shuffles,
+  one for its round's marks, a byte a variation (§ The picks); then one for what its copies share, which holds the
+  mixer's place from its make to its last drop. The mixer holds at most `soundCapacity`
   sounds at once.
-- **`SoundOptions.make()`** holds how it plays, and the sound's `gain()`, `priority()`, `fade()`, `voiceLimit()` and
-  `steal()` answer them:
+- **`SoundOptions.make()`** holds how it plays, and the sound's `gain()`, `priority()`, `fade()`, `voiceLimit()`,
+  `steal()` and `picking()` answer them:
   - `gain`, a linear gain from 0, 1 by default (decision 104);
   - `priority`, 0 the most important to 256 the least, 128 by default (decision 103);
   - `fade`, the seconds a stop fades over, 0.01 by default (decision 104);
   - `voiceLimit`, the most of its own voices playing at once, 0 by default for none but the mixer's (decision 103);
   - `steal`, a `StealRule`, which of its own voices a play at its limit takes (§ Limits and stealing), `Quietest` by
-    default.
+    default;
+  - `pick`, a `PickRule`, how a play picks among its variations (§ The picks), `RandomNoRepeat` by default.
 - **Its refusals change nothing,** checked in this order:
   - weights summing to 0, no variations included, are `NotSupported`;
   - a weight, the gain or the fade below 0, infinite or NaN, a priority outside 0 to 256, or a voice limit below 0, is
     `Range`;
   - every sound the mixer declared held is `TooManySounds`;
-  - no room in the mixer's memory for either block is `OutOfMemory`. A refusal at the second block gives the place
+  - no room in the mixer's memory for any of its blocks is `OutOfMemory`. A refusal at the last block gives the place
     back as its state drops.
+
+### The picks
+
+- **Each play picks one of its sound's variations by the sound's `PickRule`** (decision 103):
+  - `RandomNoRepeat`, the default: at random by weight, never the variation played last unless it is the only one
+    weighted above 0;
+  - `Shuffle`: at random by weight among the variations its round has not played, so each plays once a round. A new
+    round starts once every variation weighted above 0 has played, and its first pick is never the variation the last
+    round ended on, so none plays twice running;
+  - `Sequential`: in the list's order from the first, wrapping;
+  - `Random`: at random by weight, repeats and all.
+
+  A variation weighted 0 never plays, by any rule.
+- **A random pick draws from its mixer's stream.** `MixerOptions.seed` gives a stream the same on every platform and
+  build: std's `Rng.fromSeed`, xoshiro256** seeded through splitmix64. With none, the default, the mixer seeds one from
+  the OS at its make (`Rng.fromEntropy`), so each run of a program picks its own.
+- **A pick draws once, and only where it has a choice.** With more than one variation open to it, one draw in [0, 1)
+  times the open variations' weights' total, summed in float64; the pick is the first open variation, in the list's
+  order, whose running sum of weights passes the draw. With one open, and by `Sequential`, it draws nothing. So a sound
+  of one variation heard, or a sequential one, never moves the stream, and one seed's stream is its random picks'
+  order.
+- **Where a sound is in its picks is kept only at a play taken:** the variation it played last and a shuffle's round,
+  which every copy of the sound shares. A refused play's draw is spent, and the sound picks on as if the play had not
+  been asked. A sound of another mixer is refused before anything is drawn.
+- **A shuffle's round is a byte a variation,** drawn from the mixer's memory with the sound (§ `audio::sound::Sound`);
+  a sound of another rule draws none.
 
 ### Voices
 
@@ -1752,8 +1781,7 @@ public API alone (decision 2), so a program could build it itself.
 - **The frame's starts go most important first** (§ Limits and stealing). A start the graph refuses, with no room for
   its buffer or its commands, frees the voice, its nodes dropped unheard, so with room for fewer starts than plays the
   least important are those refused. Its id then names nothing, as a voice's that ended does.
-- **A variation weighted 0 never plays.** Until the picks drawn from the mixer's seed, a play takes the first variation
-  weighted above 0.
+- **A play takes the variation its sound's rule picks** (§ The picks), a variation weighted 0 never.
 - **A `Voice` is a value id** (decision 103): a slot of the mixer's and its generation, as a node's id is (decision
   34), which the program may copy, keep or drop, dropping it never stopping the voice. `Voice.none()` names none, as a
   program holds one before its first play. Only the mixer makes one that names a voice.
@@ -1770,7 +1798,7 @@ public API alone (decision 2), so a program could build it itself.
   not yet started is freed with no fade and no command. Its refusals change nothing: a voice that ended, was stopped or
   stolen, or names none is `VoiceGone`, never reaching a voice that took its slot; a full backlog is the graph's
   `TooManyCommands`.
-- **A play's refusals change nothing, the voice given back,** in this order:
+- **A play's refusals change nothing but its pick's draw** (§ The picks), **the voice given back,** in this order:
   - a sound another mixer made is `InvalidAccess`, as Web Audio refuses another context's node;
   - with no room and no voice less important than the play to take, `TooManyVoices` (§ Limits and stealing);
   - a context with no room for the voice's nodes, connections or commands answers as the graph does (`TooManyNodes`,
@@ -1841,13 +1869,15 @@ the budget swept byte by byte, and the fifth written, each proved by mutation (�
   second's drop gives its place to a new sound, after which one more is `TooManySounds`;
 - a `soundCapacity` of 0 is `NotSupported`, the context handed back; a mixer whose memory has no room is `OutOfMemory`,
   no block left drawn, the context handed back; and in a counted mixer of one sound, every budget from what the mixer
-  drew to a sound's, byte by byte: each make short of it `OutOfMemory` with no block left drawn, one at least refused
-  after its first draw, and the make that fits taken, so no refusal kept the mixer's one place.
+  drew to a sound's, byte by byte, for a sound picked at random and for one that shuffles: each make short of it
+  `OutOfMemory` with no block left drawn, and the make that fits taken, so no refusal kept the mixer's one place. The
+  first draws two blocks, its variations and its state, and one of its makes at least was refused after its first; the
+  second draws three, its round's marks between them, and was refused after each of its first two (step 4a).
 
-`tests/src/voice_tests.kama`, the `voice` cases, 12 of them. Six were seen red against a stub first, a play always
+`tests/src/voice_tests.kama`, the `voice` cases, 11 of them. Six were seen red against a stub first, a play always
 refused and a mixer drawing no voice tables; then `plays` was sharpened with a variation longer than two updates,
 `refusedPlays` with a row for the source alone and `voiceMemory` with a refusal after the second draw, and
-`firstHeard` was written; three of the stop's were seen red against a stub taking every stop, then two sharpened with
+`firstHeard` was written, a stopgap the picks replaced (§ The picks); three of the stop's were seen red against a stub taking every stop, then two sharpened with
 a stale voice's stop after its slot was taken again, and the fourth, a stopped voice's copy of its sound dropped, was
 written after a mutation keeping the stopped voice's row went uncaught, and seen red against it. With the start moved
 to the update and the stealing (§ Limits and stealing), `stoppedUnheard` was written and `refusedPlays` made to read
@@ -1857,8 +1887,6 @@ voices' limits):
 - a sound of 300 frames of 0.5 at gain 0.5 is heard at 0.25 from frame 0 to 300 and silent after, its voice playing
   after its play and after the updates to frames 128 and 256, and freed four updates in;
 - a sound of a variation weighted 0 before one weighted 3 plays the second;
-- the stopgap, until the picks drawn from the mixer's seed replace the case: of variations weighted 0, 3 and 1, a play
-  takes the second;
 - in a mixer of one voice, a second play at half the first's gain is `TooManyVoices`, the first playing on; the update
   that reads its end frees it, a play then taken, playing, and the freed voice's id answering not playing, its slot
   reused;
@@ -1886,6 +1914,26 @@ voices' limits):
   playing;
 - a voice of 256 frames of 0.5 stopped in the frame of its play, before the update that starts it, is taken and not
   playing at once, and the render is silent from frame 0 to 256.
+
+`tests/src/variation_tests.kama`, the `variations` cases, 9 of them, each seen red against a stub that took the first
+variation weighted above 0 whatever the rule and kept nothing, then proved by mutation (§ Proved by mutation, The picks).
+Each play is heard alone in its update's quantum, a test's variation k 64 frames of (k + 1) / 16, so the level heard
+names it; what is due is the rules of § The picks written again in the tests, apart from the package's code, on std's
+`Rng` at the mixer's seed:
+- by default, a sound of weights 1, 2, 0, 3 and 4 at seed 42 plays 300 as due, none twice running, the weight of 0
+  never heard and every other heard;
+- `Random` of weights 1 and 3 at seed 7 plays 2,000 as due, the second 1,440 to 1,560 times, some twice running;
+- `Shuffle` of weights 2, 0, 1, 1 and 3 at seed 11 plays 160 as due, none twice running, each round of four playing
+  each variation weighted above 0 once;
+- `Sequential` of weights 1, 0, 2 and 1 plays 0, 2, 3, 0, 2, 3, 0, 2, 3;
+- a sequential sound of three and its copy, played in turn, play 0, 1, 2, 0;
+- at seed 5, a sound of four plays 60 as due alone, each between a play with no choice: of a sound of one variation
+  heard by `RandomNoRepeat`, by `Random`, and of a sequential sound of two;
+- at seed 3, a sound limited to one voice that refuses a new one, a second play refused in its first play's frame: by
+  `RandomNoRepeat` of two the next play taken is the other variation, and by `Shuffle` of three the round the refused
+  play was among plays each once, each play as due with the refused play's draw spent;
+- two mixers of seed 99 pick the same 64 plays of eight variations weighted alike, as due, and one of seed 100 others;
+- a mixer's seed is none by default, and two mixers given none pick 64 plays of eight apart.
 
 `tests/src/steal_tests.kama`, the `priority` and `voice-stealing` cases, 6 and 7 of them. Ten were seen red against
 a stub that never stole, answering `TooManyVoices` wherever the mixer was full, and that started a voice at its play;
@@ -4856,3 +4904,22 @@ taken; the plays never counted, or a play as old as the last; and a limit below 
 its limit by `Quietest` always taking its own least important voice, which in this step is always less important than
 the play, since a sound's voices share its priority and its gain and the play is the newest; step 4's random volume
 must hold it with a case, once a play can be quieter than the sound's own voices.
+
+### The picks (AUD-30's first part, 2026-12-18)
+
+The nine `variations` cases were seen red against a stub that took the first variation weighted above 0 whatever the
+rule and kept nothing; the `sound` case's sweep was extended to a shuffled sound and its draws counted, with the code.
+**35 mutations in one pass, the native tests built in debug, three copies run side by side, each restored byte for
+byte** (`.scratch/aud30-step4/m4a.json`). **33 were caught, two by a trap, 1 was shown equivalent, and 1 missed that
+no case can reach.** The caught: a weight of 0 open to a pick, counted as heard, or played in turn; the last played
+open to a no-repeat pick, left out though it is the only one heard, or left out only then; a shuffle's round ignored,
+its new round free to repeat the last, never marked, never kept, waiting on a weight of 0, never ending or ending at
+its first play; no-repeat picking as `Random`, and `Random` never repeating; a sequential pick repeating the last,
+running past the end, or picking at random; the open weights' total never summed, a pick with one open drawing, every
+pick the last open, the draw not scaled by the total, the running sum not summed or summing a variation that is not
+open; the last never kept, a play kept before it is taken, or never; no marks drawn for a shuffle, marks drawn for every
+rule, and their refusal answered `NotSupported`; the seed ignored, no seed taken as 0; and the first variation's buffer
+played whatever the pick. **The equivalent:** `open`'s arm for `Sequential` closed, which no pick reaches, since a
+sequential pick never asks it. **The missed:** the running sum passed at equality, `u <= sum` for `u < sum`, which
+differs only where a draw times the open total lands exactly on a running sum, about once in 2^52 draws, so no seed a
+case could search for reaches it.

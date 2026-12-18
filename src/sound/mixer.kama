@@ -10,6 +10,8 @@
 // - **Its sounds share its state,** one block drawn from `MixerOptions.memory` at its make (decision 36), and every
 //   sound's is drawn from the same memory, at most `soundCapacity` held at once. It implements `SoundMixer`, through
 //   which `Sound.make` reaches that state with a key only the package mints.
+// - **Its plays' random picks draw from one stream** (decision 103): `MixerOptions.seed`'s, the same on every platform,
+//   or, with none given, one seeded from the OS at its make, so each run picks its own.
 // - **It plays a sound as a voice** (decision 103): `play(sound:)` answers a `Voice`, a value id of its slot and
 //   generation, the voice a source of the sound's variation into a gain at the sound's into the master. It holds the
 //   voice's nodes and a copy of the sound. The nodes are made at the play and the source started by the next
@@ -32,7 +34,8 @@
 import { audio::BaseAudioContext, audio::AudioError, audio::AudioMemory, audio::GainNode, audio::AudioParam,
          audio::AudioBuffer, audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, audio::mix::MixerState,
          audio::mix::MixerKey, audio::rt::SlotTable, audio::rt::CapacityError, audio::rt::slotOf, SoundMixer, Sound, StealRule,
-         std::memory::Shared, std::memory::AllocError, std::collections::FixedArray, std::math::pow, std::math::log10 };
+         std::memory::Shared, std::memory::AllocError, std::collections::FixedArray, std::math::pow, std::math::log10,
+         std::random::Rng };
 
 export { Mixer, MixerOptions, Refusal, Voice, gainOf, decibelsOf };
 
@@ -41,8 +44,17 @@ type value MixerOptions {
     public isize voiceCapacity = 64;               // the voices it plays at once, at least 1 (decision 103)
     public isize soundCapacity = 1024;             // the sounds held at once, at least 1
     public AudioMemory memory = AudioMemory.global();   // what its state and its sounds' are drawn from (decision 36)
+    public Optional<uint64> seed = Optional::None;      // what its picks draw from: none for one from the OS at its make
 
     public ctor make() {}
+}
+
+// The stream a mixer's picks draw from: `seed`'s, the same on every platform, or one seeded from the OS.
+unsafe fn Rng streamOf(Optional<uint64> seed) {
+    return match (seed) {
+        case Some(value: s): Rng.fromSeed(seed: s);
+        case None: Rng.fromEntropy();
+    };
 }
 
 // A make the mixer refused: why, and the context it was given, handed back as it was.
@@ -171,6 +183,7 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
     SlotTable<AudioMemory> slots;                      // the voices' ids (decision 103)
     FixedArray<Optional<VoiceRow>, AudioMemory> voices;   // each playing voice, by its id's slot
     int64 plays = 0;                                   // the plays taken: each voice's order
+    Rng picks;                                         // what every play's random picks draw from, in play order
 
     public ctor Result<Mixer<C>, Refusal<C>> make(C context, MixerOptions options) {
         if (options.voiceCapacity < 1 || options.soundCapacity < 1) {
@@ -209,6 +222,7 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
         this.sounds = give state;
         this.slots = give slots;
         this.voices = give voices;
+        this.picks = streamOf(seed: options.seed);
     }
 
     // A frame's work (decision 10): the frame's plays started, then the context's update, then the upper tier's: each
@@ -366,10 +380,15 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
     // to steal, or the graph's error with no room for the voice's nodes, connections or commands or for the stolen
     // voice's fade, and then nothing changes, the voice given back.
     public unsafe fn Result<Voice, AudioError> play(ref Sound sound) {
-        Result<AudioBuffer, AudioError> picked = sound.pick(key: MixerKey.mint(), mixer: this.sounds.where());
-        AudioBuffer buffer = match (give picked) {
-            case Ok(value: b): give b;
+        Result<isize, AudioError> picked = sound.pick(key: MixerKey.mint(), mixer: this.sounds.where(), rng: this.picks);
+        isize index = match (picked) {
+            case Ok(value: i): i;
             case Err(error: e): { return Result::Err(error: e); }
+        };
+        Optional<AudioBuffer> heard = sound.bufferAt(key: MixerKey.mint(), index: index);
+        AudioBuffer buffer = match (give heard) {
+            case Some(value: b): give b;
+            case None: { return Result::Err(error: AudioError::NotSupported); }
         };
         int64 order = this.plays + 1;
         int64 victim = this.victimFor(sound: sound, priority: sound.priority(), heard: sound.gain(), order: order);
@@ -394,6 +413,7 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
         Optional<VoiceRow> playing = Optional::Some(value: give row);
         this.voices[cast<isize>(slotOf(id: id))] = give playing;
         this.plays = order;
+        sound.played(key: MixerKey.mint(), index: index);
         return Result::Ok(value: Voice.of(id: id));
     }
 

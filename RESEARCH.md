@@ -2772,6 +2772,13 @@ refused every fetch, and its public SDK headers stop at 2017.2 (`AK_DEFAULT_PRIO
 - **Unity's Audio Random Container** is Sequential, Shuffle ("avoids repetition until all audio clips have played") or
   Random with "Avoid Repeating Last" N, with volume and pitch ranges
   (<https://docs.unity.com/en-us/engine/6000.6/manual/audio/random-container/ui>). miniaudio has none.
+- **Where the draws come from** (read on 2026-12-18 for step 4a's seed): Godot's randomizer draws from the engine's
+  global generator (`Math::random` for the pick, `Math::randf` for pitch and volume), a PCG with a fixed default seed
+  that `SceneTree`'s constructor randomizes from the clock at start (`scene/main/scene_tree.cpp:2092`,
+  `core/math/random_pcg.cpp`, at `a7f39f70eb`), its docs saying `randomize()` "is called automatically when the
+  project is run" and `seed()` fixes it. Unity's `Random` "is randomly initialized at startup"
+  (<https://docs.unity.com/en-us/engine/current/script-reference/unityengine/random/initstate>), and the Random
+  Container's pages name no seed. FMOD 2.03's API pages gave no text to the fetch, so its `randomSeed` is not read here.
 
 ### 23.2 What a program holds for a playing voice
 

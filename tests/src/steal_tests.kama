@@ -4,14 +4,16 @@
 //   equals the quietest as heard; among those the oldest. A play less important than every voice held is
 //   `TooManyVoices`, and changes nothing: a higher priority is never stolen by a lower one.
 // - A sound may limit its own voices (`voiceLimit`, 0 for none, the default). At its limit its rule chooses among its own
-//   voices: `Quietest`, the default, the mixer's rule within one priority, or `RefuseNew`, `TooManyVoices`. Another
-//   sound's voices are never counted against it.
+//   voices: `Quietest`, the default, the mixer's rule within one priority, its voices weighed at the levels their plays
+//   drew; `Oldest`, its oldest, however loud; or `RefuseNew`, `TooManyVoices`. Another sound's voices are never counted
+//   against it.
 // - A voice stolen after its start was heard fades over its sound's fade from the quantum the play lands in (decision
 //   104); one stolen before the update that starts it is never heard, its nodes dropped unstarted.
 // - A steal takes one command more than a play, the stolen voice's fade; with no room for it the play is
 //   `TooManyCommands` and changes nothing.
 
-import { Tally, named, holds, fades, voicedIn, voicedWith, filledOf, readyIn, playRefused,
+import { Tally, named, holds, fades, voicedIn, voicedWith, filledOf, readyIn, playRefused, voicesSeededIn, spreadFrom,
+         levelAt, std::random::Rng,
          audio::OfflineAudioContext, audio::AudioError, audio::AudioBuffer, audio::RenderRequest,
          audio::ConstantSourceNode, audio::ConstantSourceOptions,
          audio::sound::Mixer, audio::sound::Sound, audio::sound::SoundOptions, audio::sound::StealRule,
@@ -48,6 +50,45 @@ unsafe fn Result<Sound, AudioError> limitedIn(ref Mixer<OfflineAudioContext> mix
     o.voiceLimit = limit;
     o.steal = rule;
     return Sound.make(mixer: mixer, variations: list.view(), options: o);
+}
+
+// A sound in `mixer` of one variation, 4,096 frames of 0.5 at gain 1, its volume drawn ±12 dB at each play, limited to
+// `limit` voices of its own by `rule`.
+unsafe fn Result<Sound, AudioError> drawnIn(ref Mixer<OfflineAudioContext> mixer, isize limit, StealRule rule) {
+    DynamicArray<Variation> list = DynamicArray::<Variation>.empty();
+    Optional<AudioBuffer> b = filledOf(frames: 4096, value: 0.5);
+    match (give b) {
+        case Some(value: x): list.add(item: Variation.make(buffer: give x, weight: 1));
+        case None: {}
+    };
+    SoundOptions o = SoundOptions.make();
+    o.voiceLimit = limit;
+    o.steal = rule;
+    o.randomVolume = 12;
+    return Sound.make(mixer: mixer, variations: list.view(), options: o);
+}
+
+// How the levels of three plays of `drawnIn`'s sound fall: the second the quietest, the third the quietest, or each
+// quieter than the one before.
+type enum Drawn { SecondQuietest, ThirdQuietest, Falling }
+
+// The first seed below 1,000 whose three draws of ±12 dB give levels as `drawn` says, found by the rules; or 0.
+fn uint64 seedWhere(Drawn drawn) {
+    uint64 seed = 1;
+    while (seed < 1000) {
+        Rng g = Rng.fromSeed(seed: seed);
+        float32 a = levelAt(gain: 1, db: spreadFrom(g: g, by: 12));
+        float32 b = levelAt(gain: 1, db: spreadFrom(g: g, by: 12));
+        float32 c = levelAt(gain: 1, db: spreadFrom(g: g, by: 12));
+        bool fits = match (drawn) {
+            case SecondQuietest: b < a && b < c;
+            case ThirdQuietest: c < a && c < b;
+            case Falling: a > b && b > c;
+        };
+        if (fits) { return seed; }
+        seed = seed + 1;
+    }
+    return 0;
 }
 
 // The voice a play answered, or none, with `why` set to what it answered instead.
@@ -292,6 +333,86 @@ unsafe fn string ownLimitQuietest() {
     return why;
 }
 
+// A sound at its own limit by Quietest weighs its own voices at the levels their plays drew: of two at ±12 dB, its third
+// play takes the quieter, the newer of the two, and a third quieter than both is TooManyVoices, both playing on, though
+// the mixer has room.
+unsafe fn string ownLimitQuietestDrawn() {
+    int32 half = 0;
+    while (half < 2) {
+        Drawn drawn = Drawn::SecondQuietest;
+        if (half == 1) { drawn = Drawn::ThirdQuietest; }
+        uint64 s = seedWhere(drawn: drawn);
+        if (s == 0) { return "no seed below 1,000 drew the levels the case needs"; }
+        Optional<Mixer<OfflineAudioContext>> rm = voicesSeededIn(voices: 8, quanta: 64, seed: Optional::Some(value: s));
+        Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+        Result<Sound, AudioError> rs = drawnIn(mixer: m, limit: 2, rule: StealRule::Quietest);
+        Sound snd = match (give rs) { case Ok(value: x): give x; case Err(error: e): { return "the limited sound was refused"; } };
+        string why = "";
+        Voice a = playedOr(r: m.play(sound: snd), why: why, what: "seed ${s}: the first play");
+        m.update();
+        Voice b = playedOr(r: m.play(sound: snd), why: why, what: "seed ${s}: the second play");
+        if (!why.isEmpty()) { return why; }
+        m.update();
+        if (half == 0) {
+            Voice c = playedOr(r: m.play(sound: snd), why: why, what: "seed ${s}: a third play louder than the second");
+            if (!why.isEmpty()) { return why; }
+            why = playsAs(mixer: m, voice: b, want: false, what: "seed ${s}: the quieter, newer voice");
+            if (why.isEmpty()) { why = playsAs(mixer: m, voice: a, want: true, what: "seed ${s}: the louder, older voice"); }
+            if (why.isEmpty()) { why = playsAs(mixer: m, voice: c, want: true, what: "seed ${s}: the third voice"); }
+        } else {
+            why = playRefused(r: m.play(sound: snd), want: "TooManyVoices",
+                              what: "seed ${s}: a third play quieter than both voices of a sound of two");
+            if (why.isEmpty()) { why = playsAs(mixer: m, voice: a, want: true, what: "seed ${s}: the first voice"); }
+            if (why.isEmpty()) { why = playsAs(mixer: m, voice: b, want: true, what: "seed ${s}: the second voice"); }
+        }
+        if (!why.isEmpty()) { return why; }
+        half = half + 1;
+    }
+    return "";
+}
+
+// A sound at its own limit by Oldest takes its own oldest voice whatever the levels drawn: of two at ±12 dB, the first
+// the louder, a third play quieter than both takes the first, the second playing on, and another sound's voice, older
+// than all three, plays on. In a mixer of four, a fourth play takes the second into the first's slot, freed longest
+// ago, so the fifth must take the third over the fourth, which holds a lower slot.
+unsafe fn string ownLimitOldest() {
+    uint64 s = seedWhere(drawn: Drawn::Falling);
+    if (s == 0) { return "no seed below 1,000 drew the levels the case needs"; }
+    Optional<Mixer<OfflineAudioContext>> rm = voicesSeededIn(voices: 4, quanta: 64, seed: Optional::Some(value: s));
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<Sound, AudioError> rs = drawnIn(mixer: m, limit: 2, rule: StealRule::Oldest);
+    Sound snd = match (give rs) { case Ok(value: x): give x; case Err(error: e): { return "the limited sound was refused"; } };
+    Result<Sound, AudioError> ro = rankedIn(mixer: m, frames: 4096, value: 0.5, gain: 1, priority: 128);
+    Sound other = match (give ro) { case Ok(value: x): give x; case Err(error: e): { return "the other sound was refused"; } };
+    string why = "";
+    Voice o = playedOr(r: m.play(sound: other), why: why, what: "the other sound's play");
+    Voice a = playedOr(r: m.play(sound: snd), why: why, what: "seed ${s}: the first play");
+    m.update();
+    Voice b = playedOr(r: m.play(sound: snd), why: why, what: "seed ${s}: the second play");
+    m.update();
+    Voice c = playedOr(r: m.play(sound: snd), why: why, what: "seed ${s}: a third play quieter than both voices");
+    if (!why.isEmpty()) { return why; }
+    why = playsAs(mixer: m, voice: a, want: false, what: "seed ${s}: the oldest voice, the loudest");
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: b, want: true, what: "seed ${s}: the second voice"); }
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: c, want: true, what: "seed ${s}: the third voice"); }
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: o, want: true, what: "seed ${s}: the other sound's older voice"); }
+    if (!why.isEmpty()) { return why; }
+    m.update();
+    Voice d = playedOr(r: m.play(sound: snd), why: why, what: "seed ${s}: the fourth play");
+    if (!why.isEmpty()) { return why; }
+    why = playsAs(mixer: m, voice: b, want: false, what: "seed ${s}: after the fourth play, the second voice");
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: c, want: true, what: "seed ${s}: after the fourth play, the third voice"); }
+    if (!why.isEmpty()) { return why; }
+    m.update();
+    Voice e = playedOr(r: m.play(sound: snd), why: why, what: "seed ${s}: the fifth play");
+    if (!why.isEmpty()) { return why; }
+    why = playsAs(mixer: m, voice: c, want: false, what: "seed ${s}: after the fifth play, the third voice");
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: d, want: true, what: "seed ${s}: after the fifth play, the fourth voice"); }
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: e, want: true, what: "seed ${s}: the fifth voice"); }
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: o, want: true, what: "seed ${s}: at the end, the other sound's voice"); }
+    return why;
+}
+
 // A sound limited to two voices that refuses a new one answers TooManyVoices at its third play, its two playing on.
 unsafe fn string ownLimitRefusesNew() {
     Optional<Mixer<OfflineAudioContext>> rm = voicedIn(voices: 8, sounds: 4, nodes: 32, buffers: 8, length: 4096);
@@ -339,15 +460,20 @@ unsafe fn string limitKept() {
     isize unset = plain.voiceLimit();
     if (unset != 0) { return "a sound's default limit was ${unset}, not 0"; }
     StealRule given = plain.steal();
-    bool quietest = match (given) { case Quietest: true; case RefuseNew: false; };
+    bool quietest = match (given) { case Quietest: true; case Oldest: false; case RefuseNew: false; };
     if (!quietest) { return "a sound's default rule was not Quietest"; }
     Result<Sound, AudioError> rk = limitedIn(mixer: m, limit: 3, rule: StealRule::RefuseNew);
     Sound kept = match (give rk) { case Ok(value: x): give x; case Err(error: e): { return "the limited sound was refused"; } };
     isize three = kept.voiceLimit();
     if (three != 3) { return "a sound limited to 3 answered ${three}"; }
     StealRule kept3 = kept.steal();
-    bool refuses = match (kept3) { case Quietest: false; case RefuseNew: true; };
-    if (!refuses) { return "a sound that refuses a new voice answered Quietest"; }
+    bool refuses = match (kept3) { case Quietest: false; case Oldest: false; case RefuseNew: true; };
+    if (!refuses) { return "a sound that refuses a new voice answered another rule"; }
+    Result<Sound, AudioError> rl = limitedIn(mixer: m, limit: 2, rule: StealRule::Oldest);
+    Sound first = match (give rl) { case Ok(value: x): give x; case Err(error: e): { return "the sound taking its oldest was refused"; } };
+    StealRule kept2 = first.steal();
+    bool takesOldest = match (kept2) { case Quietest: false; case Oldest: true; case RefuseNew: false; };
+    if (!takesOldest) { return "a sound that takes its oldest answered another rule"; }
     Result<Sound, AudioError> rn = limitedIn(mixer: m, limit: -1, rule: StealRule::Quietest);
     return match (give rn) {
         case Ok(value: x): "a limit of -1 was taken";
@@ -422,6 +548,10 @@ unsafe fn void stealTests(ref Tally t) {
     t.verdict(name: "voice-stealing: a voice stolen before the update that starts it is never heard", why: unheardNeverSounds());
     t.verdict(name: "voice-stealing: a sound at its own limit steals its own oldest by default, another sound's voice untouched",
               why: ownLimitQuietest());
+    t.verdict(name: "voice-stealing: a sound at its own limit by Quietest takes its own quietest as drawn, and refuses a play quieter than each",
+              why: ownLimitQuietestDrawn());
+    t.verdict(name: "voice-stealing: a sound at its own limit by Oldest takes its own oldest, though it is the loudest and the play the quietest",
+              why: ownLimitOldest());
     t.verdict(name: "voice-stealing: a sound at its own limit that refuses a new voice answers TooManyVoices", why: ownLimitRefusesNew());
     t.verdict(name: "voice-stealing: a sound's limit counts its own voices alone", why: ownLimitOwnVoices());
     t.verdict(name: "voice-stealing: a sound's limit and rule are kept, none and Quietest by default, a limit below 0 Range",

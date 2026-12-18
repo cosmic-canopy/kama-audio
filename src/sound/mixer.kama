@@ -292,8 +292,9 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
     }
 
     // The voice a play of `sound`, of `priority`, heard at `heard` and the `order`th, takes the place of (decision 103):
-    // at the sound's own limit, one of its own voices by its rule; with every voice held, the voice least important; in
-    // either case only one less important than the play. 0 with room for it, and -1 when it is refused.
+    // at the sound's own limit, one of its own voices by its rule, `Quietest`'s only one less important than the play,
+    // `Oldest`'s its oldest whatever it is; with every voice held, the voice least important, only one less important
+    // than the play. 0 with room for it, and -1 when it is refused.
     private unsafe fn int64 victimFor(const ref Sound sound, int32 priority, float32 heard, int64 order) {
         isize limit = sound.voiceLimit();
         bool full = this.slots.length() >= this.slots.capacity();
@@ -307,6 +308,8 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
         int32 op = 0;
         float32 oh = 0;
         int64 oo = 0;
+        int64 ownOldest = 0;
+        int64 firstOrder = 0;
         isize i = 0;
         while (i < this.voices.length()) {
             match (this.voices[i]) {
@@ -327,6 +330,10 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
                             oh = v.loudness();
                             oo = v.played();
                         }
+                        if (ownOldest == 0 || v.played() < firstOrder) {
+                            ownOldest = v.id();
+                            firstOrder = v.played();
+                        }
                     }
                 }
                 case None: {}
@@ -335,12 +342,12 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
         }
         if (limit > 0 && own >= limit) {
             StealRule rule = sound.steal();
-            bool steals = match (rule) {
+            return match (rule) {
                 case Quietest: lessImportant(priority: op, heard: oh, order: oo, otherPriority: priority, otherHeard: heard,
-                                             otherOrder: order);
-                case RefuseNew: false;
+                                             otherOrder: order) ? ownLeast : -1;
+                case Oldest: ownOldest;
+                case RefuseNew: -1;
             };
-            return steals ? ownLeast : -1;
         }
         if (!full) { return 0; }
         return lessImportant(priority: lp, heard: lh, order: lo, otherPriority: priority, otherHeard: heard, otherOrder: order)

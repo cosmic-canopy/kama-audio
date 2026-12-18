@@ -1825,7 +1825,9 @@ for a lower, then the quietest (RESEARCH.md § 23.3). Each detail was settled in
 - **A sound at its own limit,** `voiceLimit` above 0 with that many of its own voices playing, takes one of its own by
   its `StealRule`, whatever room the mixer has:
   - `Quietest`, the default: its least important voice, by the mixer's own rule within its one priority, when that is
-    less important than the play;
+    less important than the play, so a play drawn quieter than each of its voices is `TooManyVoices`;
+  - `Oldest`: its oldest voice, however loud, so a play at its limit is never refused, as FMOD's Oldest and Unreal's
+    StopOldest take theirs (RESEARCH.md § 23.3);
   - `RefuseNew`: none, so the play is `TooManyVoices`.
 - **A full mixer,** every one of its `voiceCapacity` voices held, takes its least important voice, when that is less
   important than the play. A play less important than every voice, or as important as each, is `TooManyVoices`, so a
@@ -1837,8 +1839,7 @@ for a lower, then the quietest (RESEARCH.md § 23.3). Each detail was settled in
   takes none. A steal refused for its fade changes nothing, the new voice's nodes made before it dropped unheard.
 - **The frame's starts go most important first,** so with room in the graph for fewer, the least important are those
   refused (§ Voices).
-- **`Oldest` and `Farthest` come with what tells them apart:** `Oldest`, which differs from `Quietest` only once a
-  sound's voices can differ in level, with its random volume (step 4); and `Farthest` with its emitters (step 6).
+- **`Farthest` comes with its emitters** (step 6), which give a voice a distance to tell it apart by.
 
 ### Levels
 
@@ -1957,10 +1958,12 @@ names it; what is due is the rules of § The picks written again in the tests, a
   `Range`; a random volume of 780 dB at gain 1, 10^39 at its loudest, is `Range`, and 760 taken; 760 at gain 10 is
   `Range`, and 780 at gain 0.01 taken.
 
-`tests/src/steal_tests.kama`, the `priority` and `voice-stealing` cases, 6 and 7 of them. Ten were seen red against
+`tests/src/steal_tests.kama`, the `priority` and `voice-stealing` cases, 6 and 9 of them. Ten were seen red against
 a stub that never stole, answering `TooManyVoices` wherever the mixer was full, and that started a voice at its play;
 `higherKept` and `quieterRefused`, green on it, and `startsByImportance`, written after the steal was built, were
-proved by mutation (§ Proved by mutation, The voices' limits):
+proved by mutation (§ Proved by mutation, The voices' limits). Of step 4's two, `ownLimitOldest` was seen red against a
+stub taking a sound's own voice by `Oldest` as `Quietest` does, and `ownLimitQuietestDrawn`, green on the rule step 3
+built, was proved by mutation with it, step 3's one equivalent among them (§ Proved by mutation, `Oldest`):
 - in a mixer of two voices, one of priority 200 at gain 1 and one of 100 at 0.0625, a play of 100 steals the one of
   200, louder though it is, and the two of 100 play;
 - in a mixer of two voices both of priority 50, a play of 100 is `TooManyVoices`, both play on, and the render is the
@@ -1976,10 +1979,18 @@ proved by mutation (§ Proved by mutation, The voices' limits):
   render is the second alone, 0.25 from frame 0 to 256;
 - a sound limited to two voices of its own, by its default rule, takes its own oldest at a third play in a mixer of
   eight, its second and another sound's voice playing on;
+- a sound limited to two voices by `Quietest` at ±12 dB, in a mixer of eight: at the first seed whose second play
+  draws the quietest of three, its third play takes the second, newer though it is, the first playing on; and at the
+  first whose third draws the quietest, the third is `TooManyVoices`, both playing on;
+- a sound limited to two voices by `Oldest` at ±12 dB, in a mixer of four, another sound's voice played first: at the
+  first seed whose three plays each draw quieter than the one before, its third play takes the first, its second and
+  the other sound's playing on; its fourth takes the second, and its fifth the third, though the fourth holds a lower
+  slot, the first's, freed longest ago; the other sound's voice plays on throughout;
 - a sound limited to two that refuses a new voice answers its third play `TooManyVoices`, its two playing on;
 - a sound limited to one that refuses a new voice, playing, leaves another sound of one its own play, and that sound's
   second play takes its own first, the first sound's voice playing on;
-- a sound's limit and rule are 0 and `Quietest` by default, 3 and `RefuseNew` as given, and a limit of −1 is `Range`;
+- a sound's limit and rule are 0 and `Quietest` by default, 3 and `RefuseNew` as given, the rule `Oldest` as given, and
+  a limit of −1 is `Range`;
 - with a backlog of 32, the least room a play of 100 is taken with in a mixer of two voices, a voice of 200 playing,
   leaves the same play in a mixer of one `TooManyCommands`, the voice of 200 playing on; with one command more the
   steal is taken.
@@ -4925,7 +4936,7 @@ heard one never faded, the fade's refusal ignored, the steal's ending refusal ig
 taken; the plays never counted, or a play as old as the last; and a limit below 0 taken. **The equivalent:** a sound at
 its limit by `Quietest` always taking its own least important voice, which in this step is always less important than
 the play, since a sound's voices share its priority and its gain and the play is the newest; step 4's random volume
-must hold it with a case, once a play can be quieter than the sound's own voices.
+must hold it with a case, once a play can be quieter than the sound's own voices. It is caught since (`Oldest`, below).
 
 ### The picks (AUD-30's first part, 2026-12-18)
 
@@ -4959,3 +4970,18 @@ playing; the detune never set, or turned; and the voice's gain its sound's. **Th
 float32, the gain times the float32 of 10^(dB/20), which at the case's gain of 0.5, a power of 2, is the float64
 product rounded once, every play's alike. At 0.3 play 4's level is one float32 step apart, and the case now fails as
 proving nothing unless some play's level is.
+
+### `Oldest` (AUD-30's first part, 2026-12-18)
+
+`ownLimitOldest` was seen red against a stub taking a sound's own voice by `Oldest` as `Quietest` does;
+`ownLimitQuietestDrawn`, green on the rule step 3 built, and the `Oldest` arms added to `limitKept`, were proved here.
+**16 mutations in one pass, the native tests built in debug, three copies run side by side, each restored byte for
+byte** (`.scratch/aud30-step4/m4c.json`). **All 16 were caught**, the first of them the one step 3 showed equivalent: a
+sound at its limit by `Quietest` always taking its own least important voice, caught by a play drawn quieter than each.
+The rest: `Quietest` taking its own oldest, weighing the play at its sound's gain, or weighing its own voices by age
+alone; `Oldest` taking its own least important, the mixer's least important, or the oldest of every sound's voices,
+refusing, or answered as `Quietest` by its sound or by the mixer; the newest taken as the oldest, the first or the
+last its walk meets, and the oldest's order never kept; `RefuseNew` stealing its oldest; and the default rule
+`Oldest`. A rule taking the first of a sound's voices in slot order, and the oldest's order never kept, which comes to
+the same, are caught only at `ownLimitOldest`'s fifth play: a slot freed is reused after every slot freed before it,
+so only in its mixer of four does a newer voice come to hold a lower slot than an older one.

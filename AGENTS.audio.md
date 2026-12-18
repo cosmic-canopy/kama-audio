@@ -55,8 +55,8 @@ attributes are parameters from that pool, set at once and never automated (decis
 test-first: the pool, the lower tier's `PannerNode`, its parameters and attributes, `AudioListener`, and the panner's
 render, `"equalpower"` and the three distance models, were built on 2026-12-16 (SPEC.md § Space: the panner and the
 listener), and a start at 0, Web Audio's "now", never counted late; `audio::sound` is under way: its `Mixer`, `Sound`,
-plays, stops with a fade, limits and stealing (steps 1 to 3, 2026-12-16), the picks drawn from the mixer's seed and
-a play's random pitch and volume (steps 4a and 4b, 2026-12-18). AUD-43 to AUD-45 shipped on 2026-12-16. The move to kyoten's pin, 0.9.1165, waits for kama's fix of KAMA_GAPS.md
+plays, stops with a fade, limits and stealing (steps 1 to 3, 2026-12-16), and the picks drawn from the mixer's seed,
+a play's random pitch and volume, and `Oldest` (step 4, 2026-12-18). AUD-43 to AUD-45 shipped on 2026-12-16. The move to kyoten's pin, 0.9.1165, waits for kama's fix of KAMA_GAPS.md
 KAUD-22, as the owner chose on 2026-12-16, its KR-531 port made (`7550801`).
 
 **AUD-29, a sample-exact loop, the first slice, shipped on 2026-12-15,** built test-first, depth-first, on the web and
@@ -1313,7 +1313,22 @@ natively. What it built is SPEC.md; how, session by session, follows.
          is exact either way, and caught once the case moved to 0.3 and fails unless some play's level would differ so.
          A second pass on the cases as they stand caught all 19 (SPEC.md § Proved by mutation, A play's pitch and
          volume). 619 cases natively in debug and release and 599 on wasm in debug and release, none failed.
-       - **Next:** step 4c, `Oldest` and the case step 3's equivalent mutation waits on.
+       - **Step 4c, built** (SPEC.md § Limits and stealing): `StealRule::Oldest`, a sound at its limit taking its own
+         oldest voice however loud, as FMOD's Oldest and Unreal's StopOldest take theirs (RESEARCH.md § 23.3); and the
+         case step 3 owed, a sound at its limit by `Quietest` whose play draws quieter than each of its own voices,
+         `TooManyVoices`. One detail settled for the owner to object to: **`Oldest` never refuses a play,** taking the
+         oldest whatever the levels drawn, as the peers' rule does, its age step 3's, the play's order; a sound whose
+         quiet plays should give way keeps `Quietest`.
+         Red first: `ownLimitOldest` against a stub taking a sound's own voice by `Oldest` as `Quietest` does.
+         `ownLimitQuietestDrawn`, green on the rule step 3 built, was proved by mutation with it, and step 3's one
+         equivalent mutation, a sound at its limit by `Quietest` always taking its own least important voice, is now
+         caught by its refusal. `ownLimitOldest` plays five times in a mixer of four, since a slot freed is reused
+         after every slot freed before it: only then does a newer voice hold a lower slot than an older one, and two of
+         the mutations, a rule taking the first of its voices in slot order, are caught at the fifth play alone. 16
+         mutations, all caught (SPEC.md § Proved by mutation, `Oldest`). 621 cases natively in debug and release and
+         601 on wasm in debug and release, none failed.
+       - **Next:** AUD-47, a change heard from where it lands: laid out from the code and its questions brought to the
+         owner; then step 5, the buses.
 
        **At the session of 2026-12-16** (the owner, on KAUD-22: "If we are not blocked by not bumping to latest kama we
        can continue on latest and wait... I know the linux box is working on const and it would be good for it to read

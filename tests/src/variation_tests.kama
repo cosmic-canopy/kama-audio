@@ -22,7 +22,7 @@ import { Tally, named, readyIn, playRefused, filledOf, bufferOf,
          audio::sound::SoundOptions, audio::sound::PickRule, audio::sound::StealRule, audio::sound::Variation,
          audio::sound::Voice, std::collections::DynamicArray, std::collections::ConstView, std::random::Rng };
 
-export { variationTests };
+export { variationTests, voicesSeededIn, spreadFrom, levelAt };
 
 // ---- helpers ----------------------------------------------------------------------------------------------------------
 

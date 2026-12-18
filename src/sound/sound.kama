@@ -55,6 +55,7 @@ type resource Variation implements Copyable<This>(bare: give) {
 // Which of a sound's own voices goes when a play finds it at its limit (decision 103).
 type enum StealRule {
     Quietest,    // the quietest as heard, then the oldest: the mixer's own rule, within the sound's one priority
+    Oldest,      // the oldest, however loud: never refuses a play
     RefuseNew,   // none: the play is TooManyVoices
 }
 

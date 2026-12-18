@@ -5,6 +5,11 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- `AudioParam.smoothingTime()` and `setSmoothingTime(smoothingTime:)`: a parameter's smoothing time in seconds, 0 until
+  a program sets it. Above 0, `setValue` is `linearRampToValue(value, smoothingTime())`, a ramp from now, so a level or a
+  position set each frame glides from where the last glide had reached, never stepping and never overshooting; 0 keeps
+  Web Audio's set. Kept on the program side alone: setting it sends nothing. A parameter takes 8 bytes more, so a node
+  row 16 and a chunk of the pool 16 (AUD-47's third part, decision 108, 2026-12-18).
 - `AudioParam.linearRampToValue(value:, duration:)`, `exponentialRampToValue(value:, duration:)` and
   `setTarget(target:, timeConstant:)`: a ramp or a target from now, each Web Audio's call without "AtTime", taking a
   duration where it took a time. Each holds where its command lands, cutting the parameter's later events, then runs

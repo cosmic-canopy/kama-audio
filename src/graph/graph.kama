@@ -138,11 +138,14 @@ comptime float32 MOST_FLOAT = 3.4028234663852886e38;
 
 // A parameter's `[[current value]]` on the program side: what `setValue` set, and the frame it was set at (-1 before).
 // An attribute's is the exact double the program set (decision 106), in the 16 bytes a float32 took with its padding.
-// Then the first of its calls waiting behind a change from now (decision 108), a point of the events' pool, or NO_EVENT.
+// Then the first of its calls waiting behind a change from now (decision 108), a point of the events' pool, or NO_EVENT,
+// and its smoothing time, in seconds (decision 108): above 0 its `setValue` is a linear ramp from now over it, and 0, as
+// a parameter is made, keeps Web Audio's set. Kept on this side alone, since that ramp carries its frames.
 type value Current {
     public float64 value = 0;
     public int64 setAt = -1;
     public int64 waits = -1;
+    public float64 smoothing = 0;
 }
 
 // A call waiting behind a change from now (decision 108), kept as a point of the events' pool until it is placed: a set,
@@ -459,6 +462,7 @@ type resource ContextState {
             this.currents[q].value = 0;
             this.currents[q].setAt = -1;
             this.currents[q].waits = NO_EVENT;
+            this.currents[q].smoothing = 0;
             q = q + 1;
         }
         // The listener's parameters, the context's own (decision 105), at their defaults from the make.
@@ -1040,7 +1044,8 @@ type resource ContextState {
         this.chains.giveBack(owner: owner);
     }
 
-    // A node of `kind` made in row `node`: each parameter's `[[current value]]` its value at the make.
+    // A node of `kind` made in row `node`: each parameter's `[[current value]]` its value at the make, and its smoothing
+    // time 0, whatever node the row held before.
     public fn void resetParameters(int64 node, NodeKind kind) {
         int64 count = kind.parameters();
         int64 i = 0;
@@ -1048,6 +1053,7 @@ type resource ContextState {
             int64 p = this.parameterOf(node: node, index: cast<int32>(i));
             this.currents[p].value = cast<float64>(kind.initial(index: i));
             this.currents[p].setAt = -1;
+            this.currents[p].smoothing = 0;
             i = i + 1;
         }
     }
@@ -1099,15 +1105,35 @@ type resource ContextState {
         match (this.link) { case InPlace(side: s): { } case ByMessage(posted: p): { p.open(options: options); } };
     }
 
-    // Web Audio's `value` setter: `setValueAtTime(value, currentTime)`, and `[[current value]]` set once it is taken.
+    // Web Audio's `value` setter: `setValueAtTime(value, currentTime)`, and `[[current value]]` set once it is taken. With
+    // a smoothing time above 0 (decision 108), a linear ramp from now to `value` over it instead, refused where one is,
+    // which sets no `[[current value]]`: the value read is the one rendered, the glide's.
     public fn Result<Unit, AudioError> setParameter(int64 node, int32 index, float32 value) {
+        int64 p = this.parameterOf(node: node, index: index);
+        float64 smoothing = this.currents[p].smoothing;
+        if (smoothing > 0) {
+            return this.rampNow(node: node, index: index, value: value, duration: smoothing, exponential: false);
+        }
         Result<Unit, AudioError> r = this.setValueAt(node: node, index: index, value: value, time: this.currentTime());
         if (r.isOk()) {
-            int64 p = this.parameterOf(node: node, index: index);
             this.currents[p].value = cast<float64>(value);
             this.currents[p].setAt = this.renderedSoFar;
         }
         return r;
+    }
+
+    // A parameter's smoothing time (decision 108), in seconds, kept here alone, since `setParameter` sends it as a ramp
+    // from now's frames: `Range` for one below 0, not finite or of 2^51 frames, changing nothing. It changes no event,
+    // and a glide under way keeps its own.
+    public fn Result<Unit, AudioError> setSmoothing(int64 node, int32 index, float64 seconds) {
+        Optional<int64> frames = frameAt(time: seconds, sampleRate: this.rate);
+        if (frames.isNone()) { return Result::Err(error: AudioError::Range); }
+        this.currents[this.parameterOf(node: node, index: index)].smoothing = seconds;
+        return Result::Ok(value: Unit::Unit);
+    }
+
+    public const fn float64 smoothingOf(int64 node, int32 index) {
+        return this.currents[this.parameterOf(node: node, index: index)].smoothing;
     }
 
     // Web Audio's `setValueAtTime`.
@@ -1804,6 +1830,13 @@ type resource NodeHold implements Copyable<This>(bare: give) {
 
     public fn Result<Unit, AudioError> setParamValue(int32 index, float32 value) {
         return this.state.setParameter(node: this.row, index: index, value: value);
+    }
+
+    // The parameter's smoothing time, and its set (decision 108: `ContextState.smoothingOf` and `setSmoothing`).
+    public const fn float64 paramSmoothing(int32 index) { return this.state.smoothingOf(node: this.row, index: index); }
+
+    public fn Result<Unit, AudioError> setParamSmoothing(int32 index, float64 smoothingTime) {
+        return this.state.setSmoothing(node: this.row, index: index, seconds: smoothingTime);
     }
 
     public fn Result<Unit, AudioError> setValueAtTime(int32 index, float32 value, float64 startTime) {

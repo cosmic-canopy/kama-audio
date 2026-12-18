@@ -448,23 +448,23 @@ made:
 
   | Capacity | Default | A row | wasm32 | At the default | wasm32 | Share |
   |---|---:|---:|---:|---:|---:|---:|
-  | `nodeCapacity` | 1,024 | 1,589 | 1,561 | 1,627,136 | 1,598,464 | 63.2 % |
-  | `eventCapacity` | 4,096 | 72 | 72 | 294,912 | 294,912 | 11.5 % |
+  | `nodeCapacity` | 1,024 | 1,605 | 1,577 | 1,643,520 | 1,614,848 | 63.2 % |
+  | `eventCapacity` | 4,096 | 72 | 72 | 294,912 | 294,912 | 11.3 % |
   | `bufferCapacity` | 1,024 | 192 | 168 | 196,608 | 172,032 | 7.6 % |
-  | `backlogCapacity` | 4,096 | 40 | 40 | 163,840 | 163,840 | 6.4 % |
-  | `connectionCapacity` | 4,096 | 32 | 32 | 131,072 | 131,072 | 5.1 % |
-  | `parameterCapacity` | 1,280 | 88 | 88 | 112,640 | 112,640 | 4.4 % |
+  | `backlogCapacity` | 4,096 | 40 | 40 | 163,840 | 163,840 | 6.3 % |
+  | `connectionCapacity` | 4,096 | 32 | 32 | 131,072 | 131,072 | 5.0 % |
+  | `parameterCapacity` | 1,280 | 96 | 96 | 122,880 | 122,880 | 4.7 % |
   | `ringCapacity` | 1,024 | 40 | 40 | 40,960 | 40,960 | 1.6 % |
   | `suspendCapacity` | 64 | 8 | 8 | 512 | 512 | 0.02 % |
-  | the rest | | | | 6,580 | 5,832 | 0.3 % |
-  | **the context** | | | | **2,574,260** | **2,520,264** | |
+  | the rest | | | | 6,676 | 5,928 | 0.3 % |
+  | **the context** | | | | **2,600,980** | **2,546,984** | |
 
   - **A node row** is its slot in every part sized for the nodes (§ Parameters, Tested): its blocks, a quantum of
-    float32s for each channel a node carries, 1,024 of its bytes in stereo and 40.7 % of the context, then its
+    float32s for each channel a node carries, 1,024 of its bytes in stereo and 40.3 % of the context, then its
     parameters, the way back's two reports, its snapshot's three copies, its place in the held list, the head of its
     chain of the pool's chunks on each side (decision 105), and its record on the audio side, 56 bytes with a source's
     fade (decision 107).
-  - **`parameterCapacity`** is counted in parameters, two a chunk, so a chunk's 176 bytes are 88 a parameter: on each
+  - **`parameterCapacity`** is counted in parameters, two a chunk, so a chunk's 192 bytes are 96 a parameter: on each
     side its two parameters' list heads and their states or current values and its link in its chain, and its
     snapshot's row (§ Parameters, The pool of a node's parameters).
   - **`channelCapacity`** sizes the blocks: each channel more takes 512 bytes in every node slot, the destination's
@@ -1190,10 +1190,12 @@ RESEARCH.md § 12).
 - **`value()` is Web Audio's `[[current value]]`:** a gain's 1 or a constant's options' `offset` at the make; what
   `setValue(value:)` set, at once; and, once an update has rendered a quantum since, the value the audio side computed
   at that quantum's first frame, read from the snapshot the update took (decision 55). A node the snapshot's row does
-  not hold, since the audio side does not hold it yet or the row was taken again since, reads its own.
+  not hold, since the audio side does not hold it yet or the row was taken again since, reads its own. A smoothed
+  `setValue` sets none, so it reads the glide as the audio side rendered it, never its end before it is reached (§ A
+  change from now).
 - **Its calls, each answering `Result<Unit, AudioError>`,** under Web Audio's names (MDN documents them):
   - `setValue(value:)`, Web Audio's `value` setter: `setValueAtTime(value, currentTime)`, and `[[current value]]` set
-    once it is taken;
+    once it is taken; with a smoothing time above 0, `linearRampToValue(value, smoothingTime())` instead;
   - `setValueAtTime(value:, startTime:)`;
   - `linearRampToValueAtTime(value:, endTime:)` and `exponentialRampToValueAtTime(value:, endTime:)`;
   - `setTargetAtTime(target:, startTime:, timeConstant:)`, the time constant in seconds;
@@ -1203,7 +1205,9 @@ RESEARCH.md § 12).
   - the changes from now (decision 108), each Web Audio's name without "AtTime", taking a duration where it took a time
     (§ A change from now): `cancelAndHold()`, `cancelAndHoldAtTime` at the first frame of the quantum its command lands
     in; and `linearRampToValue(value:, duration:)`, `exponentialRampToValue(value:, duration:)` and
-    `setTarget(target:, timeConstant:)`, each held there first, then from the value there.
+    `setTarget(target:, timeConstant:)`, each held there first, then from the value there;
+  - `smoothingTime()` and `setSmoothingTime(smoothingTime:)`, the parameter's smoothing time in seconds (decision 108),
+    0 until a program sets it, which changes no event and sends nothing.
 
   `automationRate` comes with the synth (decision 41).
 - **A time is Web Audio's float64 seconds,** made a frame by decision 3's rule (`frameAt`), and a time before
@@ -1214,14 +1218,15 @@ RESEARCH.md § 12).
   - `Range`, Web Audio's `RangeError`, and its IDL's `TypeError` folded in: a time negative, not finite or past 2^51
     frames; a value or a target not finite; an exponential ramp to 0; a time constant below 0 or not finite; a curve's
     value not finite, its duration not above 0 or not finite, or its end past 2^51 frames; a ramp from now's duration
-    below 0 or not finite, or ending past 2^51 frames from the frame the program last read;
+    below 0 or not finite, or ending past 2^51 frames from the frame the program last read, a smoothed `setValue`'s
+    among them; a smoothing time below 0, not finite or of 2^51 frames;
   - `NotSupported` for an event, a `setValue` included, at a frame inside a curve's `[T, T + D)`, and for a curve with an
     event strictly between its first frame and its end's. A cancel and a hold are not events;
   - `TooManyCommands` with the backlog full: a ramp that must send its start first needs room for two commands;
   - `TooManyEvents` with the context's pool of events full (decision 40): such a ramp needs room for two events, and a
     hold that adds a set needs room for it once the events it cuts are counted out. Behind a change from now every call
     waits as an event of the pool, a cancel and a hold among them, and a change from now holds one, a ramp or a target
-    from now two. A curve needs three commands, two
+    from now two, a smoothed `setValue` among them. A curve needs three commands, two
     events, a place among the context's buffers (`TooManyBuffers`) and a block of its memory (`OutOfMemory`), in that
     order.
 
@@ -1305,10 +1310,10 @@ Decisions 105 and 106: a node's parameters past its own two come from one pool a
   command, never automated. The program side keeps the exact float64 set, which its getter answers; `Assign` carries it
   as a float32, the value the render uses: a cast that rounds to the nearest, and goes to infinity past the largest
   finite float32, which the setters' ranges leave nothing to reach.
-- **Its cost:** 176 bytes a chunk, 88 a parameter, on each side its two parameters' list heads and their states or
-  current values, each current value with the first of its calls waiting behind a change from now (decision 108), and
-  its link in its chain, and its snapshot's row (§ `audio::OfflineAudioContext`, What each declared row costs). At the
-  default 1,280, a panner's nine for each of 128 panners, 112,640 bytes.
+- **Its cost:** 192 bytes a chunk, 96 a parameter, on each side its two parameters' list heads and their states or
+  current values, each current value with the first of its calls waiting behind a change from now and its smoothing
+  time (decision 108), and its link in its chain, and its snapshot's row (§ `audio::OfflineAudioContext`, What each
+  declared row costs). At the default 1,280, a panner's nine for each of 128 panners, 122,880 bytes.
 
 ### The curve
 
@@ -1343,7 +1348,7 @@ Decisions 105 and 106: a node's parameters past its own two come from one pool a
 
 ### A change from now
 
-Decision 108 (AUD-47's first and second parts): a change a game makes "now", moving a fader, a duck or an emitter each
+Decision 108 (AUD-47's first, second and third parts): a change a game makes "now", moving a fader, a duck or an emitter each
 frame, is heard from where its command lands, never from the program's playhead, which lags the audio side's by up to a
 device's buffer and so would start the change in the past.
 
@@ -1357,8 +1362,13 @@ device's buffer and so would start the change in the past.
   `value`. Its command, `RampNow`, carries the frames, the value and its shape.
 - **`setTarget(target:, timeConstant:)`** holds there, then approaches `target` from the value there, by
   e^(−t/timeConstant), a time constant of 0 a step. Its command is `TargetNow`.
-- Each side applies a change from now alike, so the program side's copy of the timeline stays the audio side's. Each
-  smoothing time for `setValue` comes with AUD-47's next part.
+- **A parameter's smoothing time,** in seconds, 0 until a program sets it (AUD-47's third part), makes its `setValue` a
+  linear ramp from now to its value over that time, refused where one is, so a level or a position set each frame
+  glides from where the glide before it had reached, a quarter of the way to go at each quantum when the time is four
+  quanta, never stepping and never past the value set. 0 keeps Web Audio's set. It lives on the program side alone,
+  since the ramp carries its frames: `setSmoothingTime` sends nothing and changes no event, a glide under way keeps its
+  own, and a node made in a row starts at 0, as the listener's parameters do. A timed call keeps its time.
+- Each side applies a change from now alike, so the program side's copy of the timeline stays the audio side's.
 - **The audio side says where each landed:** it counts the changes from now it applies, and the snapshot's header
   carries the last four quanta that applied any, each the count through it and its first frame (§ The real-time
   context, The snapshot). The program side numbers its changes from now from 1 in the order it sends them, and change k
@@ -1383,10 +1393,10 @@ device's buffer and so would start the change in the past.
   in at most four quanta, in order. With one flush and one read an update, at most two are ever unplaced.
 - **A node freed lets its waiting calls go with its events:** the way back is read before the snapshot is taken, and
   each of its changes landed before its release did.
-- **Its cost:** 8 bytes a parameter on the program side, the first of its waiting calls, so 16 a node row and 16 a
-  chunk; and 416 bytes a context: the snapshot's landings, 64 bytes in each of its three copies, the audio side's
-  count and landings, 72, the program side's counts and the last four flushes', 56, and the destination's and the
-  listener's twelve parameters', 96. A flush whose backlog holds a change from now reads the commands it may stage once
+- **Its cost:** 16 bytes a parameter on the program side, the first of its waiting calls and its smoothing time, so 32
+  a node row and 32 a chunk; and 512 bytes a context: the snapshot's landings, 64 bytes in each of its three copies,
+  the audio side's count and landings, 72, the program side's counts and the last four flushes', 56, and the
+  destination's and the listener's twelve parameters', 192. A flush whose backlog holds a change from now reads the commands it may stage once
   more, and an update looks at each parameter's first waiting call.
 
 ### The commands
@@ -1425,10 +1435,11 @@ The pool adds two (decisions 105 and 106): `Chain(node, chunk)`, a chunk of the 
   - a freed node's events come back, one at frame 0 too;
   - a node the render does not run passes its events all the same;
   - each call sends its frame, a ramp with nothing before it its anchor first, naming the ramp's frame;
-  - an event takes 72 bytes (64 until the curve), and a node row 1,589 in stereo on a 64-bit target and 1,561 on wasm32,
+  - an event takes 72 bytes (64 until the curve), and a node row 1,605 in stereo on a 64-bit target and 1,577 on wasm32,
     the snapshot's three copies of its row 48 of them, its place in the audio side's list of the held 8, the heads
-    of its chains of the pool's chunks on each side 16, and the first of each parameter's calls waiting behind a change
-    from now 16 (1,573 and 1,545 until a change from now, decision 108; 1,541 and 1,513 until the pool, decision 105; 1,533 and
+    of its chains of the pool's chunks on each side 16, the first of each parameter's calls waiting behind a change
+    from now 16, and each parameter's smoothing time 16 (1,589 and 1,561 until the smoothing time, decision 108; 1,573
+    and 1,545 until a change from now; 1,541 and 1,513 until the pool, decision 105; 1,533 and
     1,505 until that list, AUD-43; 1,485 and 1,457 until the real-time context; 1,277 on every
     leg until the buffer player's second parameter, the rows' buffers, playback and loops, the buffer the first part a
     row whose size follows the pointer's).
@@ -1450,12 +1461,14 @@ The pool adds two (decisions 105 and 106): `Chain(node, chunk)`, a chunk of the 
   - an event landing after its frame keeps it, counted late, with a ring of one;
   - the two sides' counts agree after every update through 28 calls of every kind, and nothing is refused;
   - three `setValue`s at one frame with two events declared take one place, and land together.
-- **`tests/src/landing_tests.kama`, the `landing` cases,** 21 of them (decision 108), the program's playhead lagging the
+- **`tests/src/landing_tests.kama`, the `landing` cases,** 26 of them (decision 108), the program's playhead lagging the
   audio side's as a device's does, by quanta rendered on the audio side alone or on a manual device. AUD-47's first part's
   first four were seen red against a stub that held at the program's playhead, and its other seven, green on their first
   run, were proved by mutation (§ Proved by mutation, A change from now). Its second part's first seven were seen red
   against a stub that held, then made the timed call, at the program's playhead, and its other three, green on their
-  first run, were proved by mutation (§ Proved by mutation, The ramps and the target from now):
+  first run, were proved by mutation (§ Proved by mutation, The ramps and the target from now). Its third part's first
+  four were seen red against a stub that kept no smoothing time, and its fifth, written for the mutations it catches, was
+  proved by them (§ Proved by mutation, The smoothing time):
   - a hold from now on a ramp from 0 at frame 0 to 1 at 1,024, made while the program had read frame 128 and the audio
     side had rendered to 896, holds 0.875, the ramp's value where it landed, never 0.125, and the sides count one event;
   - a set at frame 1,408 made after a hold not yet landed renders after it: the program side counts at least the three
@@ -1508,7 +1521,21 @@ The pool adds two (decisions 105 and 106): `Chain(node, chunk)`, a chunk of the 
     `exponential … to 2 over 256 from now`, `target … to 0.25 over 0.5 from now`;
   - with a pool of four events, a target under way on one parameter and a set on another, a ramp from now on the first
     is taken and the audio side refuses none of its events, the set its hold leaves being its start: the sides count
-    three, the first reads the target's value where it landed, frame 384, and three quarters of it at 512.
+    three, the first reads the target's value where it landed, frame 384, and three quarters of it at 512;
+  - an offset of 0 with a smoothing time of 512 frames, set to 1 once the program has read frame 128 and the audio side
+    has rendered to 384, reads 0 there, where it landed, 0.25 at 512 and 1 from 896, and 0 at the call, never the 1 it
+    glides to, the sides counting its start and its end, then its end; a second offset, its smoothing time 0, set at the
+    same moment reads 1 at once and at 384, Web Audio's set rendered as if on time;
+  - set to 1 before each of six updates, it reads 1 − 0.75^(k−1) where the kth landed, 0, 0.25, 0.4375 and on to
+    0.7626953125, then, set to 0, turns from 0.822021484375 and reads three quarters of it a quantum later, the sides
+    counting two events at every update;
+  - a smoothing time below 0, NaN, infinite or of 2^51 frames is `Range`, changing nothing, and one of 0.0125 s, or 0,
+    is answered as set; a smoothed set of NaN is `Range`, one with one event free `TooManyEvents`, where a set with no
+    smoothing time is taken, and one with the backlog full `TooManyCommands`;
+  - in a context on the tests' poisoned memory, the listener's parameters start at 0; setting a smoothing time sends no
+    command; and a node made in the one row a smoothed node was freed from starts at 0, its set read at once;
+  - a panner's positionZ, in a chunk of the pool, smoothed while its positionX and positionY keep 0, glides from where its
+    set lands, 0 at 384 and 0.25 at 512, while positionX set at the same moment reads 1 at once.
 
   The `nodes` cases cover the twenty-five parts (thirty-three since the buffer player's buffers and loops, thirty-four
   since the curve) and
@@ -5176,3 +5203,22 @@ counted when a flush stages it, so no flush holds back behind four of them: four
 show it. And the audio side always adding a ramp from now's start, even where the hold left an event at that frame,
 which needs a third event the pool may not have: a pool of four with two held shows it, the audio side refusing the
 ramp's events.
+
+### The smoothing time (AUD-47's third part, 2026-12-18)
+
+The third part's first four `landing` cases were seen red against a stub that kept no smoothing time, as were the
+capacities' cases of a node row and a chunk of the pool, raised by its 8 bytes a parameter; the context's own bytes
+besides its rows, raised by the listener's and the destination's twelve parameters', 96, were held once the code
+measured them, the 2,601,492 bytes at the defaults the sum the case was written to. **17 mutations in one pass, the
+native tests built in debug, three copies run side by side, each restored byte for byte** (`.scratch/aud47/m5.json`).
+**11 were caught and 6 missed, caught once their cases were sharpened; a second pass on the cases as they stand caught
+all six** (`.scratch/aud47/m6.json`). The caught: every set smoothed, a smoothing time of 0 among them, or none; a glide
+of no duration, exponential, or twice as long; a smoothed set setting the current value, so read at its end at once;
+no `Range` for a smoothing time; one kept doubled; and its getter answering 0, whether in the state, the node's hold or
+`AudioParam`, and `setSmoothingTime` keeping nothing. **The sharpened:** a node's make not setting its parameters'
+smoothing times to 0, which the case of a reused row missed, since the destination's slot comes besides
+`nodeCapacity` and a capacity of two gave the second node a row of its own: one row shows it. A context's parameters
+made with their smoothing times as its memory was left, which only the listener's parameters show, since no node's make
+sets theirs, and only in memory not handed out zeroed: the tests' poisoned memory shows it, a NaN where 0 was due. And
+the smoothing time set or read always on a node's first parameter, in the state or in the node's hold, which every case
+on a constant's offset, its first, missed: a panner's positionZ shows it.

@@ -56,9 +56,9 @@ test-first: the pool, the lower tier's `PannerNode`, its parameters and attribut
 render, `"equalpower"` and the three distance models, were built on 2026-12-16 (SPEC.md § Space: the panner and the
 listener), and a start at 0, Web Audio's "now", never counted late; `audio::sound` is under way: its `Mixer`, `Sound`,
 plays, stops with a fade, limits and stealing (steps 1 to 3, 2026-12-16), and the picks drawn from the mixer's seed,
-a play's random pitch and volume, and `Oldest` (step 4, 2026-12-18); and AUD-47's first two parts, a hold, a ramp and a
-target from now, each begun where its command lands, the program side placing it there once the snapshot says (decision
-108, 2026-12-18). AUD-43 to AUD-45 shipped on 2026-12-16. The move to kyoten's pin, 0.9.1165, waits for kama's fix of KAMA_GAPS.md
+a play's random pitch and volume, and `Oldest` (step 4, 2026-12-18); and AUD-47's first three parts, a hold, a ramp and
+a target from now, each begun where its command lands, the program side placing it there once the snapshot says, and each
+parameter's smoothing time, which makes its `setValue` a ramp from now (decision 108, 2026-12-18). AUD-43 to AUD-45 shipped on 2026-12-16. The move to kyoten's pin, 0.9.1165, waits for kama's fix of KAMA_GAPS.md
 KAUD-22, as the owner chose on 2026-12-16, its KR-531 port made (`7550801`).
 
 **AUD-29, a sample-exact loop, the first slice, shipped on 2026-12-15,** built test-first, depth-first, on the web and
@@ -1424,8 +1424,37 @@ natively. What it built is SPEC.md; how, session by session, follows.
            x86_64, re-recorded with its reason in `8ea4453` (14 a quantum in a container on this Mac: the snapshot's
            landings copied each quantum, 10, and the render's test of whether a change from now was applied, 4); macOS
            cancelled by that push. On `8ea4453` Linux green.
-       - **Next:** AUD-47's third part, each parameter's smoothing time for `setValue`; then its records; then step 5,
-         the buses.
+       - **AUD-47's third part, built** (decision 108; details settled for the owner to object to; SPEC.md § Parameters,
+         A change from now):
+         - **the names:** `AudioParam.smoothingTime()` and `setSmoothingTime(smoothingTime:)`, in seconds, as the
+           panner's attributes are set (`setRefDistance(refDistance:)`); above 0, `setValue` is
+           `linearRampToValue(value, smoothingTime())`, refused where that is;
+         - **it lives on the program side alone,** 8 bytes a parameter, since the ramp from now carries its frames: the
+           audio side holds nothing new, and setting it sends nothing and changes no event, a glide under way keeping its
+           own. Decision 108's cost line named a smoothing time on each side; one is enough;
+         - **`value()` reads the glide as rendered,** never its end before it is reached: a smoothed set sets no
+           `[[current value]]`, as no ramp does, where Web Audio's setter, kept at a smoothing time of 0, sets it at once;
+         - **every smoothed set is a ramp from now,** before a node starts or a context runs too, so a program sets a
+           node's first value in its options, or before its smoothing time;
+         - **a node's make sets its parameters' smoothing times to 0,** whatever node the row held, and a context's make
+           every parameter's, the listener's among them;
+         - **its cost:** 8 bytes a parameter, so a node row 16 more (1,605 natively, 1,577 on wasm32), a chunk of the pool
+           16 (192), and 96 bytes a context, the destination's and the listener's twelve; 26,720 B more at the defaults on
+           both pointer widths, 2,600,980 B natively and 2,546,984 on wasm (`cost.json` re-recorded, the node rows' share
+           still 63.2 %). The loop's web code 143,393 B on the page route, 413 more after brotli, all of it its wasm,
+           2,056 B raw: the player's tick 1,956, where the loop sets its gain with `setValue`, the smoothed branch's ramp
+           from now inlined into it, and a node's make 86 net. The worklet's instance did not move (`web-size.json`
+           re-recorded on each route). FEATURES' loop budgets 143.4 KB and 2.55 MB, WAV's 1.5 KB;
+         - **its proof:** 5 more `landing` cases, the first four red first against a stub that kept no smoothing time,
+           with the capacities' cases of a node row and a chunk raised to their new bytes; the context's bytes besides
+           its rows, 96 more, held once the code measured the sum the case was written to. 17 mutations, 11 caught, and 6
+           caught once their cases were sharpened, in a second pass: a context of one node row, since the destination's
+           slot comes besides `nodeCapacity`; the tests' poisoned memory for the listener's parameters; and a panner's
+           positionZ for a parameter past a node's own two (SPEC.md § Proved by mutation, The smoothing time). 649 cases
+           natively in debug and release, 629 on wasm in debug and release, none failed.
+       - **Next:** AUD-47's records: FEATURES' row "A change from where it lands", its test named `param-landing` where
+         its cases print `landing:`, and its rungs built, which its budget, sfx's, cannot yet hold; then step 5, the
+         buses, the first upper-tier levels changed through it.
 
        **At the session of 2026-12-16** (the owner, on KAUD-22: "If we are not blocked by not bumping to latest kama we
        can continue on latest and wait... I know the linux box is working on const and it would be good for it to read

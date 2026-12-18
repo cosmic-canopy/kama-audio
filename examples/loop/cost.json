@@ -52,6 +52,13 @@
           "context": 2574260,
           "buffer": 384200,
           "why": "AUD-47's first part (decision 108): a change from now lands where its command lands, so the program side keeps the first of each parameter's calls waiting behind one, 8 bytes a parameter: 16 a node row (16,384 B at the 1,024 rows) and 16 a chunk of the pool (10,240 B at its 640 chunks); and 416 B a context: the snapshot's landings, 64 B in each of its three copies, the audio side's count of the changes it applied and its landings, 72, the program side's counts and the last four flushes', 56, and the destination's and the listener's twelve parameters', 96. 27,040 B on both pointer widths; the buffer unchanged."
+        },
+        {
+          "date": "2026-12-18",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2600980,
+          "buffer": 384200,
+          "why": "AUD-47's third part (decision 108): each parameter's smoothing time, kept on the program side alone, 8 bytes a parameter: 16 a node row (16,384 B at the 1,024 rows) and 16 a chunk of the pool (10,240 B at its 640 chunks); and 96 B a context, the destination's and the listener's twelve parameters'. 26,720 B on both pointer widths; the buffer unchanged."
         }
       ]
     },
@@ -106,6 +113,13 @@
           "context": 2520264,
           "buffer": 384124,
           "why": "AUD-47's first part (decision 108): a change from now lands where its command lands, so the program side keeps the first of each parameter's calls waiting behind one, 8 bytes a parameter: 16 a node row (16,384 B at the 1,024 rows) and 16 a chunk of the pool (10,240 B at its 640 chunks); and 416 B a context: the snapshot's landings, 64 B in each of its three copies, the audio side's count of the changes it applied and its landings, 72, the program side's counts and the last four flushes', 56, and the destination's and the listener's twelve parameters', 96. 27,040 B on both pointer widths; the buffer unchanged."
+        },
+        {
+          "date": "2026-12-18",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2546984,
+          "buffer": 384124,
+          "why": "AUD-47's third part (decision 108): each parameter's smoothing time, kept on the program side alone, 8 bytes a parameter: 16 a node row (16,384 B at the 1,024 rows) and 16 a chunk of the pool (10,240 B at its 640 chunks); and 96 B a context, the destination's and the listener's twelve parameters'. 26,720 B on both pointer widths; the buffer unchanged."
         }
       ]
     }

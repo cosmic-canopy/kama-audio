@@ -15,7 +15,8 @@
 //   every frame (decision 41). The value a node uses is clamped to `[minValue(), maxValue()]`, and a NaN is
 //   `defaultValue()`; the timeline itself is never clamped.
 // - **`value()` is Web Audio's `[[current value]]`:** what `setValue(value:)` set, until an update has rendered a quantum
-//   since, and then the value at that quantum's first frame.
+//   since, and then the value at that quantum's first frame. A smoothed `setValue` sets none, so it reads the glide.
+// - **A smoothing time,** 0 until a program sets it, makes `setValue` a ramp from now over it (decision 108).
 // - **What it refuses, changing nothing,** in Web Audio's order: a time negative, not finite or past 2^51 frames, a value
 //   not finite, an exponential ramp to 0 and a time constant below 0 are `Range` (Web Audio's `RangeError`, and its
 //   IDL's `TypeError` for a value not finite); a full backlog is `TooManyCommands`; a full pool is `TooManyEvents`.
@@ -57,7 +58,8 @@ type resource AudioParam implements Copyable<This>(bare: give) {
     // Web Audio's `value` getter, `[[current value]]`.
     public const fn float32 value() { return this.hold.paramValue(index: this.index); }
 
-    // Web Audio's `value` setter: `setValueAtTime(value, currentTime)`, and `[[current value]]` set at once when taken.
+    // Web Audio's `value` setter: `setValueAtTime(value, currentTime)`, and `[[current value]]` set at once when taken;
+    // with a smoothing time above 0, `linearRampToValue(value, smoothingTime())` instead (decision 108).
     public fn Result<Unit, AudioError> setValue(float32 value) { return this.hold.setParamValue(index: this.index, value: value); }
 
     // Web Audio's `setValueAtTime(value, startTime)`: the value from `startTime`'s frame.
@@ -123,5 +125,16 @@ type resource AudioParam implements Copyable<This>(bare: give) {
     // e^(−t/timeConstant).
     public fn Result<Unit, AudioError> setTarget(float32 target, float32 timeConstant) {
         return this.hold.targetNow(index: this.index, target: target, timeConstant: timeConstant);
+    }
+
+    // The parameter's smoothing time (decision 108), in seconds, 0 until a program sets it: above 0, `setValue` is a
+    // linear ramp from now to its value over that time, so a value set each frame glides from where the last had reached,
+    // never stepping and never overshooting; 0 keeps Web Audio's set. Kept on the program side alone: setting it sends
+    // nothing and changes no event, and a glide under way keeps its own.
+    public const fn float64 smoothingTime() { return this.hold.paramSmoothing(index: this.index); }
+
+    // Sets the smoothing time: `Range` for one below 0, not finite or of 2^51 frames, changing nothing.
+    public fn Result<Unit, AudioError> setSmoothingTime(float64 smoothingTime) {
+        return this.hold.setParamSmoothing(index: this.index, smoothingTime: smoothingTime);
     }
 }

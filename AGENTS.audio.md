@@ -1333,8 +1333,28 @@ natively. What it built is SPEC.md; how, session by session, follows.
          questions, the owner choosing each as recommended, the first once asked "is that the production answer?" and
          answered with the engines' calls: a change from now starts where it lands, it replaces the parameter's later
          events, each parameter keeps a smoothing time, 0 by default, and Web Audio's timed calls keep Web Audio's rule.
-       - **Next:** AUD-47 built test-first, from decision 108: the landing frame reported back and placed on the program
-         side first, then the changes from now, then the smoothing time; then step 5, the buses.
+       - **AUD-47's build, laid out from the code** (decision 108; details settled for the owner to object to):
+         - **why the frame must come back, not be guessed:** the program side's copy of a timeline is exact (decision
+           42), and a change from now reshapes it where it lands, a hold there cutting later events and cutting a curve
+           short. Mirrored at the program's own playhead instead, it would count one event fewer than the audio side for
+           the quantum it lands in, and drop events before the audio side does, its frames running ahead by the
+           lateness, which breaks decision 42's "never fewer";
+         - **the landing comes back in the snapshot:** the audio side counts the changes from now it applies, and the
+           snapshot carries the last four quanta that applied any, each the count through it and its first frame. A
+           snapshot is the latest's, so nothing is queued, and no report on the way back grows: an `Event` stays 16
+           bytes. A flush holds back while four flushes holding a change from now have not been placed, as a full ring
+           holds commands back, so four always reach the program side; with one flush and one read an update, at most
+           two are ever unplaced;
+         - **the program side applies a parameter's calls in order:** a change from now on a parameter, and every call
+           on it after it, wait in its order, counted as the events they may add, until the change's landing is read,
+           and are then applied to the copy at their frames, as the audio side applied them. A call's own checks are made
+           at the call; a curve on a parameter whose change from now has not landed, or a timed call on one that holds a
+           curve, is `InvalidState`, since whether it overlaps depends on where the change lands, and every other call is
+           taken;
+         - **its parts, each test-first:** the landing and the program side's order, with the hold from now, the
+           simplest change from now; then the ramps and the target from now; then the smoothing time; then the records.
+       - **Next:** AUD-47's first part, the landing in the snapshot, the program side's order, and the hold from now;
+         then its other parts; then step 5, the buses.
 
        **At the session of 2026-12-16** (the owner, on KAUD-22: "If we are not blocked by not bumping to latest kama we
        can continue on latest and wait... I know the linux box is working on const and it would be good for it to read

@@ -33,6 +33,7 @@ import { Tally, named, takes, refuses, countedIn, bufferOf, readyOf, stereoRampO
          audio::dsp::RateError };
 
 export { realtimeTests, contextStateNamed, realtimeRowsHeldIn, realtimeAudioHeldIn, realtimeFormatIn, realtimeByMessageIn, realtimeRefusedIn,
+         realtimeEventsHeldIn, realtimeAudioEventsIn,
          routeIs, routedOf, playOn, optionsAt, contextOn, playsAsOffline,
          playheadAtUpdate, valueFromTheSnapshot, rowReusedReadsItsOwn, silentDestination, countsOf, playInto, sampleOf };
 
@@ -46,6 +47,10 @@ fn DeviceFormat realtimeFormatIn(ref AudioContext context) { return context.devi
 fn bool realtimeByMessageIn(ref AudioContext context) { return context.byMessage(); }
 
 fn int64 realtimeRefusedIn(ref AudioContext context) { return context.refused(); }
+
+fn isize realtimeEventsHeldIn(ref AudioContext context) { return context.eventsHeld(); }
+
+fn isize realtimeAudioEventsIn(ref AudioContext context) { return context.audioEvents(); }
 
 // Runs `device` once for `frames` frames on its route: its callback in place, its far side on the page route.
 fn bool playOn(ref ManualDevice device, int64 frames) { return device.render(frames: frames) || device.renderFar(frames: frames); }

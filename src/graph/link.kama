@@ -20,11 +20,11 @@ type enum Link {
     InPlace(AudioSide side),
     ByMessage(Posted posted);
 
-    // Stages what `backlog` holds that the crossing has room for, in order: answers how many.
-    public fn isize stageFrom(ref Backlog<Command, AudioMemory> backlog) {
+    // Stages what `backlog` holds that the crossing has room for, in order, at most `most`: answers how many.
+    public fn isize stageFrom(ref Backlog<Command, AudioMemory> backlog, isize most) {
         return match (this) {
-            case InPlace(side: s): s.stageFrom(backlog: backlog);
-            case ByMessage(posted: p): p.stageFrom(backlog: backlog);
+            case InPlace(side: s): s.stageFrom(backlog: backlog, most: most);
+            case ByMessage(posted: p): p.stageFrom(backlog: backlog, most: most);
         };
     }
 

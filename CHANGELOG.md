@@ -5,6 +5,12 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- `AudioParam.cancelAndHold()`, with no time, holds a parameter from now: at the first frame of the quantum its command
+  lands in, not at the playhead the program last read, which a device's run leaves behind it; the program side's copy
+  of the timeline follows once the snapshot says where it landed, and calls on that parameter after it wait their turn
+  (AUD-47's first part, decision 108, 2026-12-18). Until it lands, a curve on its parameter, or an event on one holding
+  a curve, is `InvalidState`. A node row costs 16 bytes more, 1,589 in stereo (1,561 on wasm32), a chunk of the
+  parameter pool 176 (16 more), and a context 416 more.
 - `examples/loop`'s render is held as the instructions it executes, which no load moves (AUD-45, 2026-12-16): the
   harness's `loop count <seconds>` renders it once, and the gate counts it under Valgrind's cachegrind at two lengths
   and holds the count a second of audio to `examples/loop/cost.json`, a toolchain's count to the instruction, where

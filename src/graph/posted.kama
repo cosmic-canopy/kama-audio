@@ -66,8 +66,8 @@ type resource Posted {
 
     // ---- the crossing's calls ----
 
-    public fn isize stageFrom(ref Backlog<Command, AudioMemory> backlog) {
-        isize moved = backlog.stageInto(ring: this.outbox);
+    public fn isize stageFrom(ref Backlog<Command, AudioMemory> backlog, isize most) {
+        isize moved = backlog.stageSome(ring: this.outbox, most: most);
         this.staged = this.staged + cast<int64>(moved);
         return moved;
     }

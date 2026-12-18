@@ -204,8 +204,11 @@ type resource Automation {
         return true;
     }
 
-    // A set at `frame` of the value the timeline has there: a ramp's start, Web Audio's implicit setValueAtTime.
-    @noheap public fn bool anchor(int64 parameter, int64 frame) {
+    // A set at `frame` of the value the timeline has there, a ramp's start, Web Audio's implicit setValueAtTime: when the
+    // ramp at `ramp` has nothing to start from (`Timelines.bare`), as the program side judges it where it places the call.
+    // True when none is due. False when the set had no room.
+    @noheap public fn bool anchor(int64 parameter, int64 frame, int64 ramp) {
+        if (!this.lists.bare(parameter: parameter, frame: frame, ramp: ramp)) { return true; }
         float64 v = this.valueAt(parameter: parameter, frame: frame);
         return this.add(parameter: parameter, frame: frame, kind: SET_VALUE, value: cast<float32>(v), constant: 0);
     }

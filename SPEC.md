@@ -113,12 +113,16 @@ side pops.
   publishes them (decision 33). It answers how many moved. What is left waits, in order, ahead of anything added later,
   and goes first on the next flush.
 - **`stageInto(ring:)`** is the same move, staged and not published, so the caller can stage more behind it and
-  publish everything with one store. `flushInto` is `stageInto` and the ring's `publish()`.
-- **`length()`** is how many it holds now, and **`capacity()`** the capacity it was made with.
+  publish everything with one store. `flushInto` is `stageInto` and the ring's `publish()`. **`stageSome(ring:, most:)`**
+  moves at most `most`: a flush stops before its first change from now while four are unplaced (§ Parameters, A change
+  from now).
+- **`length()`** is how many it holds now, and **`capacity()`** the capacity it was made with. **`at(position:)`** reads
+  the item `position` from the front, in place.
 - **Its two high-water marks:**
   - `highWater()` is the most it has held at once, which its declared capacity must allow;
   - `mostLeft()` is the most a flush has left behind, which says by how much the ring was too small.
-- **Tested** (`tests/src/backlog_tests.kama`, the `backlog` cases, 11 of them):
+- **Tested** (`tests/src/backlog_tests.kama`, the `backlog` cases, 13 of them, the last two green on their first run and
+  proved by mutation, § Proved by mutation, A change from now):
   - a fresh backlog is empty at its declared capacity, with both marks at zero;
   - what is added reaches the ring only at a flush, in order;
   - a flush moves what the ring has room for, and what is left goes first on the next one, ahead of what was added
@@ -131,7 +135,9 @@ side pops.
   - both refusals;
   - the storage comes from an injected allocator exactly once, and goes back at the drop;
   - a million commands flushed in batches of 5, each flush made when the ring surely has room for all of it, cross to a
-    second thread: every such flush moves the whole batch, and the consumer sees each one whole.
+    second thread: every such flush moves the whole batch, and the consumer sees each one whole;
+  - a move of at most n stages n, or the ring's room when less, none at 0, and what is left goes first;
+  - an item is read in place by its position from the front, after the front has wrapped past the slots' end.
 
 ## The slots
 
@@ -442,23 +448,23 @@ made:
 
   | Capacity | Default | A row | wasm32 | At the default | wasm32 | Share |
   |---|---:|---:|---:|---:|---:|---:|
-  | `nodeCapacity` | 1,024 | 1,573 | 1,545 | 1,610,752 | 1,582,080 | 63.2 % |
-  | `eventCapacity` | 4,096 | 72 | 72 | 294,912 | 294,912 | 11.6 % |
-  | `bufferCapacity` | 1,024 | 192 | 168 | 196,608 | 172,032 | 7.7 % |
+  | `nodeCapacity` | 1,024 | 1,589 | 1,561 | 1,627,136 | 1,598,464 | 63.2 % |
+  | `eventCapacity` | 4,096 | 72 | 72 | 294,912 | 294,912 | 11.5 % |
+  | `bufferCapacity` | 1,024 | 192 | 168 | 196,608 | 172,032 | 7.6 % |
   | `backlogCapacity` | 4,096 | 40 | 40 | 163,840 | 163,840 | 6.4 % |
   | `connectionCapacity` | 4,096 | 32 | 32 | 131,072 | 131,072 | 5.1 % |
-  | `parameterCapacity` | 1,280 | 80 | 80 | 102,400 | 102,400 | 4.0 % |
+  | `parameterCapacity` | 1,280 | 88 | 88 | 112,640 | 112,640 | 4.4 % |
   | `ringCapacity` | 1,024 | 40 | 40 | 40,960 | 40,960 | 1.6 % |
   | `suspendCapacity` | 64 | 8 | 8 | 512 | 512 | 0.02 % |
-  | the rest | | | | 6,164 | 5,416 | 0.2 % |
-  | **the context** | | | | **2,547,220** | **2,493,224** | |
+  | the rest | | | | 6,580 | 5,832 | 0.3 % |
+  | **the context** | | | | **2,574,260** | **2,520,264** | |
 
   - **A node row** is its slot in every part sized for the nodes (§ Parameters, Tested): its blocks, a quantum of
-    float32s for each channel a node carries, 1,024 of its bytes in stereo and 41.2 % of the context, then its
+    float32s for each channel a node carries, 1,024 of its bytes in stereo and 40.7 % of the context, then its
     parameters, the way back's two reports, its snapshot's three copies, its place in the held list, the head of its
     chain of the pool's chunks on each side (decision 105), and its record on the audio side, 56 bytes with a source's
     fade (decision 107).
-  - **`parameterCapacity`** is counted in parameters, two a chunk, so a chunk's 160 bytes are 80 a parameter: on each
+  - **`parameterCapacity`** is counted in parameters, two a chunk, so a chunk's 176 bytes are 88 a parameter: on each
     side its two parameters' list heads and their states or current values and its link in its chain, and its
     snapshot's row (§ Parameters, The pool of a node's parameters).
   - **`channelCapacity`** sizes the blocks: each channel more takes 512 bytes in every node slot, the destination's
@@ -565,7 +571,8 @@ made:
   § Parameters. `describe()` gives a command as text, `made gain 0:1` for a gain
   made at slot 0, generation 1. Tests read it that way, since they cannot import the internal module.
 - **What a flush sends,** all published with one store (decision 33):
-  - first, the backlog's commands, in the order the calls were made, as many as the ring has room for;
+  - first, the backlog's commands, in the order the calls were made, as many as the ring has room for, stopping before
+    the first change from now while four flushes holding one have not been placed (§ Parameters, A change from now);
   - then, only once the backlog has drained, the due releases, in the order the last drops were made, while the ring
     has room.
 - **So a release is never refused, and never overtakes a command naming its node.** Every such command was added
@@ -1192,13 +1199,16 @@ RESEARCH.md § 12).
   - `setTargetAtTime(target:, startTime:, timeConstant:)`, the time constant in seconds;
   - `setValueCurveAtTime(values:, startTime:, duration:)`, the values a `ConstView<float32>`, the call `unsafe`, as
     `copyToChannel` is;
-  - `cancelScheduledValues(cancelTime:)` and `cancelAndHoldAtTime(cancelTime:)`.
+  - `cancelScheduledValues(cancelTime:)` and `cancelAndHoldAtTime(cancelTime:)`;
+  - `cancelAndHold()`, a change from now (decision 108): `cancelAndHoldAtTime` at the first frame of the quantum its
+    command lands in (§ A change from now).
 
   `automationRate` comes with the synth (decision 41).
 - **A time is Web Audio's float64 seconds,** made a frame by decision 3's rule (`frameAt`), and a time before
   `currentTime` is clamped to the current frame, as Web Audio's text says. The frame travels in the call's command.
 - **Its refusals change nothing,** in Web Audio's order:
-  - `InvalidState` for a curve of fewer than two values;
+  - `InvalidState` for a curve of fewer than two values; and, while a change from now on its parameter has not landed,
+    for a curve, and for an event on a parameter that holds a curve (§ A change from now);
   - `Range`, Web Audio's `RangeError`, and its IDL's `TypeError` folded in: a time negative, not finite or past 2^51
     frames; a value or a target not finite; an exponential ramp to 0; a time constant below 0 or not finite; a curve's
     value not finite, its duration not above 0 or not finite, or its end past 2^51 frames;
@@ -1206,7 +1216,8 @@ RESEARCH.md § 12).
     event strictly between its first frame and its end's. A cancel and a hold are not events;
   - `TooManyCommands` with the backlog full: a ramp that must send its start first needs room for two commands;
   - `TooManyEvents` with the context's pool of events full (decision 40): such a ramp needs room for two events, and a
-    hold that adds a set needs room for it once the events it cuts are counted out. A curve needs three commands, two
+    hold that adds a set needs room for it once the events it cuts are counted out. Behind a change from now every call
+    waits as an event of the pool, a cancel and a hold among them, and a change from now holds one. A curve needs three commands, two
     events, a place among the context's buffers (`TooManyBuffers`) and a block of its memory (`OutOfMemory`), in that
     order.
 
@@ -1263,7 +1274,8 @@ RESEARCH.md § 12).
 - **A freed node's events leave on both sides,** the audio side's when it frees the node, the program side's when the
   way back reports it, before the row can be taken again.
 - **Its cost:** an event takes 72 bytes, a point of 24 on each side and its values' 24 on the audio side; each row's
-  two parameters 96, 48 on each side, a list head and a state of 16 bytes each.
+  two parameters 112: on each side a list head of 8 and a state of 16 bytes each, and on the program side 8 more each,
+  the first of its calls waiting behind a change from now (decision 108).
 
 ### The pool of a node's parameters
 
@@ -1289,9 +1301,10 @@ Decisions 105 and 106: a node's parameters past its own two come from one pool a
   command, never automated. The program side keeps the exact float64 set, which its getter answers; `Assign` carries it
   as a float32, the value the render uses: a cast that rounds to the nearest, and goes to infinity past the largest
   finite float32, which the setters' ranges leave nothing to reach.
-- **Its cost:** 160 bytes a chunk, 80 a parameter, on each side its two parameters' list heads and their states or
-  current values and its link in its chain, and its snapshot's row (§ `audio::OfflineAudioContext`, What each declared
-  row costs). At the default 1,280, a panner's nine for each of 128 panners, 102,400 bytes.
+- **Its cost:** 176 bytes a chunk, 88 a parameter, on each side its two parameters' list heads and their states or
+  current values, each current value with the first of its calls waiting behind a change from now (decision 108), and
+  its link in its chain, and its snapshot's row (§ `audio::OfflineAudioContext`, What each declared row costs). At the
+  default 1,280, a panner's nine for each of 128 panners, 112,640 bytes.
 
 ### The curve
 
@@ -1324,13 +1337,52 @@ Decisions 105 and 106: a node's parameters past its own two come from one pool a
   over two seconds, its hash `cff67a47…96a87` on every leg, within 2e-15 of a float64 reference's power (-147 dB; it
   measured -150.0).
 
+### A change from now
+
+Decision 108 (AUD-47's first part): a change a game makes "now", moving a fader, a duck or an emitter each frame, is
+heard from where its command lands, never from the program's playhead, which lags the audio side's by up to a device's
+buffer and so would start the change in the past.
+
+- **`cancelAndHold()`** is the first: `cancelAndHoldAtTime` at the first frame of the quantum its command lands in. Its
+  command, `HoldNow`, carries no frame. The ramps and the target from now, and each parameter's smoothing time for
+  `setValue`, come with AUD-47's next parts.
+- **The audio side says where each landed:** it counts the changes from now it applies, and the snapshot's header
+  carries the last four quanta that applied any, each the count through it and its first frame (§ The real-time
+  context, The snapshot). The program side numbers its changes from now from 1 in the order it sends them, and change k
+  landed at the frame of the first of the four whose count reaches k.
+- **The program side places each change where it landed,** so its copy of the timeline stays the audio side's (decision
+  42). A change from now on a parameter, and every call on that parameter after it, wait in their order, each as a point
+  of the context's pool of events, so what they may add is counted while they wait: a change from now holds one, for
+  the set a hold may add; a set, a ramp or a target its own event; a ramp's anchor one; a cancel and a timed hold one
+  each. At each update every parameter's waiting calls are placed as the audio side applied them, up to its first
+  change the snapshot does not say has landed, and the events the program side counts are never fewer than the audio
+  side holds.
+- **A ramp behind a change from now always sends its anchor,** since nothing yet says what is before it, and each side
+  adds the anchor only where the ramp has nothing to start from once the change has landed: no event at or before it,
+  or a target begun by the call's frame (`Timelines.bare`). So `Anchor` names the ramp's frame, and the ramp follows Web
+  Audio's rule as the timeline stands where the change landed. The program side judges it on a copy holding at least
+  the audio side's events, so it adds the anchor wherever the audio side keeps one.
+- **Until the change lands, a curve on its parameter is `InvalidState`, and so is an event on a parameter that holds a
+  curve,** since what either overlaps depends on where the change lands. Every other call is taken.
+- **A flush holds back at its first change from now while four flushes holding one have not been placed,** as a full
+  ring holds commands back, so the four landings always say where each unplaced change landed: those four flushes land
+  in at most four quanta, in order. With one flush and one read an update, at most two are ever unplaced.
+- **A node freed lets its waiting calls go with its events:** the way back is read before the snapshot is taken, and
+  each of its changes landed before its release did.
+- **Its cost:** 8 bytes a parameter on the program side, the first of its waiting calls, so 16 a node row and 16 a
+  chunk; and 416 bytes a context: the snapshot's landings, 64 bytes in each of its three copies, the audio side's
+  count and landings, 72, the program side's counts and the last four flushes', 56, and the destination's and the
+  listener's twelve parameters', 96. A flush whose backlog holds a change from now reads the commands it may stage once
+  more, and an update looks at each parameter's first waiting call.
+
 ### The commands
 
 `Command`'s parameter kinds name their node and the parameter's index, and carry the event's frame: `SetValue`,
 `LinearRamp` and `ExponentialRamp` their value, `SetTarget` its value and time constant, `Anchor` (a set of the value
-the timeline has at its frame), `Cancel` and `Hold`. As text: `set 0:1 param 0 to 0.5 at 900`, `linear … to 1 at 512`,
-`exponential …`, `target … to 2 at 800 over 0.5`, `anchor … at 0`, `cancel … from 850`, `hold … at 700`. A command is
-40 bytes, where it was 24. The audio side refuses, and counts, a parameter's command for a node it does not hold or an
+the timeline has at its frame, where the ramp at its `ramp` frame has nothing to start from), `Cancel` and `Hold`; and
+`HoldNow`, a change from now, which carries no frame (decision 108). As text: `set 0:1 param 0 to 0.5 at 900`,
+`linear … to 1 at 512`, `exponential …`, `target … to 2 at 800 over 0.5`, `anchor … at 0 for 512`, `cancel … from 850`,
+`hold … at 700`, `hold … from now`. A command is 40 bytes, where it was 24. The audio side refuses, and counts, a parameter's command for a node it does not hold or an
 index the node does not have.
 
 The pool adds two (decisions 105 and 106): `Chain(node, chunk)`, a chunk of the pool chained to a node, as text
@@ -1356,10 +1408,11 @@ The pool adds two (decisions 105 and 106): `Chain(node, chunk)`, a chunk of the 
     events;
   - a freed node's events come back, one at frame 0 too;
   - a node the render does not run passes its events all the same;
-  - each call sends its frame, a ramp with nothing before it its anchor first;
-  - an event takes 72 bytes (64 until the curve), and a node row 1,573 in stereo on a 64-bit target and 1,545 on wasm32,
-    the snapshot's three copies of its row 48 of them, its place in the audio side's list of the held 8 and the heads
-    of its chains of the pool's chunks on each side 16 (1,541 and 1,513 until the pool, decision 105; 1,533 and
+  - each call sends its frame, a ramp with nothing before it its anchor first, naming the ramp's frame;
+  - an event takes 72 bytes (64 until the curve), and a node row 1,589 in stereo on a 64-bit target and 1,561 on wasm32,
+    the snapshot's three copies of its row 48 of them, its place in the audio side's list of the held 8, the heads
+    of its chains of the pool's chunks on each side 16, and the first of each parameter's calls waiting behind a change
+    from now 16 (1,573 and 1,545 until a change from now, decision 108; 1,541 and 1,513 until the pool, decision 105; 1,533 and
     1,505 until that list, AUD-43; 1,485 and 1,457 until the real-time context; 1,277 on every
     leg until the buffer player's second parameter, the rows' buffers, playback and loops, the buffer the first part a
     row whose size follows the pointer's).
@@ -1381,6 +1434,37 @@ The pool adds two (decisions 105 and 106): `Chain(node, chunk)`, a chunk of the 
   - an event landing after its frame keeps it, counted late, with a ring of one;
   - the two sides' counts agree after every update through 28 calls of every kind, and nothing is refused;
   - three `setValue`s at one frame with two events declared take one place, and land together.
+- **`tests/src/landing_tests.kama`, the `landing` cases,** 11 of them (decision 108), the program's playhead lagging the
+  audio side's as a device's does, by quanta rendered on the audio side alone or on a manual device; the first four
+  seen red against a stub that held at the program's playhead, the other seven green on their first run and proved by
+  mutation (§ Proved by mutation, A change from now):
+  - a hold from now on a ramp from 0 at frame 0 to 1 at 1,024, made while the program had read frame 128 and the audio
+    side had rendered to 896, holds 0.875, the ramp's value where it landed, never 0.125, and the sides count one event;
+  - a set at frame 1,408 made after a hold not yet landed renders after it: the program side counts at least the three
+    events the audio side holds where it lands, and once it has landed the sides count the same;
+  - until a hold lands, a curve on its parameter is `InvalidState`, and so is a set on one holding a curve, while a set
+    on one holding none is taken; once it has landed, the curve is taken and the set lands past the curve it cut;
+  - four flushes of holds, none landed, and a fifth hold: its flush sends nothing, and once the four have landed the
+    next sends it; and with a ring of 2 and ten holds in the backlog, four flushes each followed by a quantum send 2
+    each, and the fifth nothing until an update has placed the eight, since a flush counts only the holds it stages;
+  - a ramp behind a hold is anchored by what is before it once the hold has landed: from the program's frame 128 where
+    the hold cut the set that was before it, at 2/7 of the way at frame 384; from frame 0's set where the hold kept it,
+    0.375 there, as Web Audio's rule has it; and from a set at 1,024 waiting behind the hold too, on a parameter holding
+    nothing at or before frame 128, neither side adding the anchor, 0.75 at 1,536; the sides counting six events;
+  - a target, a timed hold, a set and a cancel behind a hold are placed in their order: the value holds from frame 640,
+    the set at 896 cut, and the sides count the same at every update;
+  - a node never started, dropped with a hold and a set behind it, is freed in the quantum both land in, and the sides
+    count nothing;
+  - holds landed in different quanta, at frame 128 before a target at 192 it cuts and at 640, are each placed at its
+    own, the first from the older of the four landings;
+  - a hold that has not landed waits while the snapshot moves on: held back behind four, it lands at 384 once the audio
+    side has run on, and holds the target at 256 with a set there;
+  - behind a hold, with the pool full, a second hold from now, a cancel and a timed hold are each `TooManyEvents`, and
+    with the backlog full a hold from now is `TooManyCommands` first; nothing changes, and once the hold has landed the
+    cancel is taken;
+  - a hold from now lands where its command lands on either real-time route, in place and by message: 0.03 on a ramp
+    to 1 at frame 12,800, the device having played to 384 while the program last read frame 0, the sides counting one
+    event at each update.
 
   The `nodes` cases cover the twenty-five parts (thirty-three since the buffer player's buffers and loops, thirty-four
   since the curve) and
@@ -2878,7 +2962,9 @@ front of it, the converter when the rates differ, and the snapshot the program r
   the destination has no parameter, and its row is never staged. `update()` reads the way back, then takes it. So a row the way back has freed is never
   read from a snapshot older than its freeing.
 - **The header** is the frames rendered, the playhead, and the counts a test reads: the nodes the audio side holds, the
-  commands it refused and applied late, the quanta it down-mixed, and the automation events and buffers it holds.
+  commands it refused and applied late, the quanta it down-mixed, and the automation events and buffers it holds; and
+  where the changes from now landed, the last four quanta that applied any, each the count through it and its first
+  frame (§ Parameters, A change from now). 128 bytes, the landings 64 of them.
 - **A row** is the id of the node its slot holds beside its two parameters' values at the quantum's first frame; a
   chunk's row names the node it is chained to, and the listener's rows its id. The audio side stages the rows of each
   node it holds, its own and its chunks', then the listener's, walking the nodes held and never the declared slots (AUD-43), and
@@ -4985,3 +5071,32 @@ last its walk meets, and the oldest's order never kept; `RefuseNew` stealing its
 `Oldest`. A rule taking the first of a sound's voices in slot order, and the oldest's order never kept, which comes to
 the same, are caught only at `ownLimitOldest`'s fifth play: a slot freed is reused after every slot freed before it,
 so only in its mixer of four does a newer voice come to hold a lower slot than an older one.
+
+### A change from now (AUD-47's first part, 2026-12-18)
+
+The first four `landing` cases were seen red against a stub that held at the program's playhead; the other seven, and
+the backlog's two, green on their first run, were proved here. **50 mutations in one pass, the native tests built in
+debug, three copies run side by side, each restored byte for byte** (`.scratch/aud47/m.json`). **45 were caught, one by
+a hang, 1 was shown equivalent, and 4 missed, caught once their cases were sharpened; a second pass on the cases as they
+stand caught those four, and the two the backlog's cases are for** (`.scratch/aud47/m2.json`). The caught: the landings
+never shifted, found by `>` for `>=`, or the newest read as the one before it; the audio side never recording a landing,
+recording it a quantum late, holding a quantum after its command lands, never counting a change from now, or its
+snapshot carrying no landings; the audio side always adding the anchor; a curve never seen on a parameter, or an
+overlap judged without what waits; a curve taken behind a change from now; a kept point not counted as held, its next
+left as it was, or a point let go still counted; the anchor judged on the copy behind, or naming its own frame; a
+waiting anchor never placed, a cancel or a hold not applied, an unlanded change placed at the playhead, or a
+parameter's first waiting call never moved on; nothing placed at an update, or the count placed never moved; the flush
+never holding back, full at `>=`, its last four never shifted, no hold-back, or the changes staged never counted; a
+hold from now not numbered, waiting as a timed hold, or without the backlog's or the pool's check; a cancel or a timed
+hold behind a change from now without the pool's check, or never waiting; no call ever waiting, or the waiting chained
+newest first; a node freed keeping its waiting calls, or its first not cleared; a context's parameters made with their
+first waiting call as its memory was left, which hung; no command a change from now; a move staging past its limit;
+and an item read from the slots' start, not the front. **The equivalent:** a target begun strictly before the call's
+frame, `<` for `<=`, which differs only for a target at that very frame: its value there is its start, so the anchor's
+set and the ramp taking the target's place start alike, and the target leaves once the set at its frame has begun, so
+the counts are alike too. **The sharpened:** the audio side judging the anchor at its own frame, and the program side
+keeping a waiting anchor as a set or always placing it, each adding an anchor at the program's frame 128 that the
+update dropped with the event before it; a third parameter, whose set at 1,024 waits behind the hold too, keeps it, so
+the sides' counts show it. And the flush's scan not bounded by the ring's room, which counts the changes its ring has
+no room for as staged, so the flushes after it stage the rest uncounted and never hold back, and a fifth quantum's
+landing pushes the first out of the four: a ring of 2 shows it.

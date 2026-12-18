@@ -64,7 +64,7 @@
 // is handed the two rings it reads and writes, and owns only its nodes, its connections and its marks.
 
 import { audio::AudioMemory, audio::AudioError, audio::rt::Ring, audio::rt::SlotArray, audio::rt::CapacityError,
-         audio::rt::TripleBuffer, Snapshot, SnapshotRow,
+         audio::rt::TripleBuffer, Snapshot, SnapshotRow, Landings,
          audio::rt::slotOf, audio::store::Slots, Command, NodeKind, Connections, NO_CONNECTION, Automation, Cursor,
          Chains, NO_CHUNK, CHUNK, chunksFor, rowsFor, FIRST_GENERATION_ID, LISTENER_PARAMETERS, listenerInitial,
          SET_VALUE, LINEAR_RAMP, EXPONENTIAL_RAMP, SET_TARGET, CURVE_END, PANNER_PARAMETERS, Pan, panOf, std::math::floor,
@@ -305,6 +305,8 @@ type resource Engine {
     bool walkDue = false;    // a release, a released source's end or a cut from all, so the walk is due
     bool changed = true;     // the graph changed since the order was found, so the search is due
     int64 walkedCount = 0;   // the slots the last quantum's walks over its nodes visited (AUD-43)
+    int64 nowApplied = 0;    // the changes from now it has applied (decision 108)
+    Landings landings = Landings.make();   // where the last four quanta that applied any landed them
 
     public ctor make(SlotArray<EngineNode, AudioMemory> nodes, Connections edges, Slots<Mark, AudioMemory> marks,
                      Slots<int64, AudioMemory> order, Slots<Output, AudioMemory> outputs,
@@ -334,6 +336,8 @@ type resource Engine {
         this.walkDue = false;
         this.changed = true;
         this.walkedCount = 0;
+        this.nowApplied = 0;
+        this.landings = Landings.make();
         int64 slots = this.outputs.count();
         int64 slot = 0;
         while (slot < slots) {
@@ -369,6 +373,8 @@ type resource Engine {
                 case None: { more = false; }
             };
         }
+        // Each change from now applied landed at this quantum's first frame, which the snapshot says (decision 108).
+        if (this.nowApplied != this.landings.newest()) { this.landings.record(count: this.nowApplied, frame: this.clock); }
         if (this.walkDue) {
             this.collect(events: events);
             this.walkDue = false;
@@ -407,6 +413,7 @@ type resource Engine {
         head.downMixed = this.downMixedCount;
         head.events = cast<int64>(this.automation.length());
         head.buffers = cast<int64>(this.views.length());
+        head.landed = this.landings;
         into.stageHeader(header: head);
         isize held = this.nodes.length();
         isize position = 0;
@@ -1279,9 +1286,9 @@ type resource Engine {
                 };
                 this.settle(parameter: p);
             }
-            case Anchor(node: id, frame: f, param: i): {
+            case Anchor(node: id, frame: f, ramp: r, param: i): {
                 int64 p = this.parameterFor(id: id, index: i, frame: f);
-                if (p >= 0 && !this.automation.anchor(parameter: p, frame: f)) { this.refusedCount = this.refusedCount + 1; }
+                if (p >= 0 && !this.automation.anchor(parameter: p, frame: f, ramp: r)) { this.refusedCount = this.refusedCount + 1; }
                 this.settle(parameter: p);
             }
             case Cancel(node: id, frame: f, param: i): {
@@ -1292,6 +1299,14 @@ type resource Engine {
             case Hold(node: id, frame: f, param: i): {
                 int64 p = this.parameterFor(id: id, index: i, frame: f);
                 if (p >= 0 && !this.automation.hold(parameter: p, frame: f)) { this.refusedCount = this.refusedCount + 1; }
+                this.settle(parameter: p);
+            }
+            case HoldNow(node: id, param: i): {
+                // A change from now (decision 108): a hold at this quantum's first frame, where its command lands, counted
+                // whether or not its node is held, as the program side numbers each it sends.
+                this.nowApplied = this.nowApplied + 1;
+                int64 p = this.parameterFor(id: id, index: i, frame: this.clock);
+                if (p >= 0 && !this.automation.hold(parameter: p, frame: this.clock)) { this.refusedCount = this.refusedCount + 1; }
                 this.settle(parameter: p);
             }
             case Chain(node: id, chunk: c): {

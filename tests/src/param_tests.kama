@@ -517,7 +517,8 @@ fn string unrenderedPasses() {
 }
 
 // What each call sends (decision 32): its frame, its value, and for a target its time constant; a ramp with no event
-// before it sends its start first, at the current frame; a cancel and a hold send their frames.
+// before it sends its start first, at the current frame, naming the ramp's frame (decision 108); a cancel and a hold
+// send their frames.
 fn string sendsItsFrame() {
     Optional<OfflineAudioContext> got = contextWith(length: 128, perUpdate: 128, events: 16, ring: 32, backlog: 32);
     OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
@@ -540,7 +541,7 @@ fn string sendsItsFrame() {
     if (!why.isEmpty()) { return why; }
     why = expectSent(context: context, want: "made constant 0:1");
     if (!why.isEmpty()) { return why; }
-    why = expectSent(context: context, want: "anchor 0:1 param 0 at 0");
+    why = expectSent(context: context, want: "anchor 0:1 param 0 at 0 for 512");
     if (!why.isEmpty()) { return why; }
     why = expectSent(context: context, want: "linear 0:1 param 0 to 1 at 512");
     if (!why.isEmpty()) { return why; }
@@ -569,10 +570,11 @@ unsafe fn int64 bytesOf(isize events, isize nodes) {
 }
 
 // What the parameters cost, for a program's budget (decision 40): an event takes 72 bytes, a point of 24 on each side
-// and its values' 24 on the audio side, a curve's buffer among them; and a node row 1,573 bytes in stereo on a 64-bit
-// target, its two parameters' 96 among them (each a list head and a state of 16 bytes on each side), its buffer's 56:
+// and its values' 24 on the audio side, a curve's buffer among them; and a node row 1,589 bytes in stereo on a 64-bit
+// target, its two parameters' 112 among them (each a list head and a state of 16 bytes on each side, and on the program
+// side the first of its calls waiting behind a change from now, 8, decision 108), its buffer's 56:
 // an `Optional<AudioBuffer>`, seven pointers wide (the `Shared`'s pointer and its count's, its allocator's user pointer
-// and three functions, and the optional's tag, padded), so 28 bytes and a row of 1,545 on wasm32; its playback's 56,
+// and three functions, and the optional's tag, padded), so 28 bytes and a row of 1,561 on wasm32; its playback's 56,
 // the id of the buffer its source plays and the audio side's player with its start's fraction; its loop's 48, the
 // attributes on each side; its snapshot's 48, three copies of its row, its id and its parameters' values (decision 55);
 // its place among the nodes the audio side holds, 8, the list a quantum walks (AUD-43); and the head of its chain of
@@ -587,7 +589,7 @@ unsafe fn string eventBytes() {
     if (perEvent != 72) { return "an event took ${perEvent} bytes where 72 were due"; }
     int64 perRow = five - eight;
     int64 pointer = cast<int64>(sizeof(UnsafePtr<uint8>));
-    int64 due = 1517 + 7 * pointer;
+    int64 due = 1533 + 7 * pointer;
     return perRow == due ? "" : "a node row took ${perRow} bytes where ${due} were due, with pointers of ${pointer}";
 }
 
@@ -608,5 +610,5 @@ unsafe fn void paramTests(ref Tally t) {
     t.verdict(name: "param: a freed node's events come back", why: freedGivesBack());
     t.verdict(name: "param: a node the render does not run passes its events all the same", why: unrenderedPasses());
     t.verdict(name: "param: each call sends its frame, a ramp with nothing before it its start too", why: sendsItsFrame());
-    t.verdict(name: "param: an event takes 72 bytes, and a node row 1,573 in stereo (1,545 on wasm32)", why: eventBytes());
+    t.verdict(name: "param: an event takes 72 bytes, and a node row 1,589 in stereo (1,561 on wasm32)", why: eventBytes());
 }

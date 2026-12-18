@@ -40,8 +40,10 @@ type resource AudioSide {
 
     // ---- the program side's ends of the rings and the snapshot ----
 
-    // Stages what `backlog` holds that the command ring has room for, in order: answers how many.
-    public fn isize stageFrom(ref Backlog<Command, AudioMemory> backlog) { return backlog.stageInto(ring: this.commands); }
+    // Stages what `backlog` holds that the command ring has room for, in order, at most `most`: answers how many.
+    public fn isize stageFrom(ref Backlog<Command, AudioMemory> backlog, isize most) {
+        return backlog.stageSome(ring: this.commands, most: most);
+    }
 
     // How many more commands the ring can stage now.
     public fn isize room() { return this.commands.room(); }

@@ -130,7 +130,27 @@ type resource Timelines {
         return at == NO_EVENT ? this.heads[parameter] : this.points[at].next;
     }
 
-    // How many events every parameter holds, how many the pool has, and how many more it can take.
+    // Whether `parameter`'s timeline holds a curve.
+    public const fn bool holdsCurve(int64 parameter) {
+        int64 e = this.heads[parameter];
+        while (e != NO_EVENT) {
+            if (this.points[e].kind == CURVE) { return true; }
+            e = this.points[e].next;
+        }
+        return false;
+    }
+
+    // Whether a ramp at `ramp` has nothing to start from, so a set at `frame` of the value there goes before it, Web
+    // Audio's implicit setValueAtTime: no event at or before it, or a target that began by `frame`. The program side
+    // judges it at the call, or, behind a change from now, where it places the call; the audio side again where it applies
+    // the anchor, and the two agree (decision 108).
+    public const fn bool bare(int64 parameter, int64 frame, int64 ramp) {
+        int64 prev = this.lastAtOrBefore(parameter: parameter, frame: ramp);
+        return prev == NO_EVENT || (this.points[prev].kind == SET_TARGET && this.points[prev].frame <= frame);
+    }
+
+    // How many events every parameter holds, how many the pool has, and how many more it can take. A point the program
+    // side keeps for a call waiting behind a change from now is held.
     public const fn isize length() { return cast<isize>(this.used); }
 
     // The most events it has held at once (AUD-48).
@@ -155,11 +175,44 @@ type resource Timelines {
     // a curve that starts there, where only the end of a curve that touches it can be added: its index, or NO_EVENT with
     // every event held, and then nothing changes.
     public fn int64 add(int64 parameter, int64 frame, uint8 kind) {
+        int64 e = this.keep(frame: frame, kind: kind);
+        if (e != NO_EVENT) { this.place(parameter: parameter, at: e); }
+        return e;
+    }
+
+    // ---- a call waiting behind a change from now (decision 108) -------------------------------------------------------
+    // The program side keeps such a call as a point of the pool, in no timeline, chained to the calls on its parameter
+    // after it, so the events it may add are held while it waits; then places it, or lets it go.
+
+    // A point of `kind` at `frame`, held and in no timeline: its index, or NO_EVENT with every event held.
+    public fn int64 keep(int64 frame, uint8 kind) {
         if (this.freeHead == NO_EVENT) { return NO_EVENT; }
         int64 e = this.freeHead;
         this.freeHead = this.points[e].next;
         this.points[e].frame = frame;
         this.points[e].kind = kind;
+        this.points[e].next = NO_EVENT;
+        this.used = this.used + 1;
+        if (this.used > this.mostUsed) { this.mostUsed = this.used; }
+        return e;
+    }
+
+    // Chains `next` after the kept point `at`; and makes `at` of `kind`.
+    public fn void chain(int64 at, int64 next) { this.points[at].next = next; }
+
+    public fn void setKind(int64 at, uint8 kind) { this.points[at].kind = kind; }
+
+    // Lets the kept point `at` go back to the pool.
+    public fn void letGo(int64 at) {
+        this.points[at].next = this.freeHead;
+        this.freeHead = at;
+        this.used = this.used - 1;
+    }
+
+    // Puts the kept point `at` into `parameter`'s timeline at its frame, where `add` puts a new one.
+    public fn void place(int64 parameter, int64 at) {
+        int64 e = at;
+        int64 frame = this.points[e].frame;
         int64 prev = this.lastAtOrBefore(parameter: parameter, frame: frame);
         if (prev != NO_EVENT && this.points[prev].kind == CURVE && this.points[prev].frame == frame) {
             prev = this.before(parameter: parameter, at: prev);
@@ -171,9 +224,6 @@ type resource Timelines {
             this.points[e].next = this.points[prev].next;
             this.points[prev].next = e;
         }
-        this.used = this.used + 1;
-        if (this.used > this.mostUsed) { this.mostUsed = this.used; }
-        return e;
     }
 
     // Moves event `at` to `frame`: cancelAndHold's ramp, cut to end at the hold. The caller keeps the order, since every

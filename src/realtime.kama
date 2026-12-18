@@ -155,6 +155,8 @@ type resource AudioContext implements BaseAudioContext {
     friend audiotests::realtimeFormatIn[deviceFormat];
     friend audiotests::realtimeByMessageIn[byMessage];
     friend audiotests::realtimeRefusedIn[refused];
+    friend audiotests::realtimeEventsHeldIn[eventsHeld];
+    friend audiotests::realtimeAudioEventsIn[audioEvents];
 
     private ctor adopt(Shared<ContextState, AudioMemory> state, Owned<AudioDevice, AudioMemory> device,
                        Owned<Feed, AudioMemory> feed, Optional<Owned<RateConverter, AudioMemory>> converter,
@@ -459,6 +461,12 @@ type resource AudioContext implements BaseAudioContext {
         Snapshot taken = this.graph.lastSnapshot();
         return taken.refused;
     }
+
+    // The automation events the program side counts, and those the audio side holds, as the snapshot the last update took
+    // says by message (decision 42).
+    private const fn isize eventsHeld() { return this.graph.eventsHeld(); }
+
+    private const fn isize audioEvents() { return this.graph.audioEvents(); }
 
     ~AudioContext() { this.device.close(); }
 }

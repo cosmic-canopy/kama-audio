@@ -174,10 +174,14 @@ type resource Backlog<T: value, A: Allocator = GlobalAllocator> {
     // Moves as many as `ring` has room for, from the front, in order, staged and not yet published: the caller publishes
     // them, with anything it stages after them, in one store. Answers how many moved. What is left waits, in order,
     // ahead of anything added later.
-    public fn isize stageInto(ref Ring<T, A> ring) {
+    public fn isize stageInto(ref Ring<T, A> ring) { return this.stageSome(ring: ring, most: this.length()); }
+
+    // The same, moving at most `most`: what is left waits as above.
+    public fn isize stageSome(ref Ring<T, A> ring, isize most) {
         int64 moved = 0;
         bool room = true;
-        while (room && this.front < this.back) {
+        int64 last = this.front + cast<int64>(most);
+        while (room && this.front < this.back && this.front < last) {
             room = ring.stage(item: this.slots[this.front]);
             if (room) {
                 this.front = this.front + 1;
@@ -199,6 +203,9 @@ type resource Backlog<T: value, A: Allocator = GlobalAllocator> {
 
     // How many it holds now.
     public const fn isize length() { return cast<isize>(this.back - this.front); }
+
+    // The item `position` from the front, of the `length()` it holds.
+    public const fn T at(isize position) { return this.slots[this.front + cast<int64>(position)]; }
 
     // How many it can hold: the capacity it was made with.
     public const fn isize capacity() { return cast<isize>(this.slots.count()); }

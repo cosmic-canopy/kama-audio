@@ -103,4 +103,7 @@ type resource AudioParam implements Copyable<This>(bare: give) {
     public fn Result<Unit, AudioError> cancelAndHoldAtTime(float64 cancelTime) {
         return this.hold.cancelAndHold(index: this.index, cancelTime: cancelTime);
     }
+
+    // A change from now (decision 108): `cancelAndHoldAtTime` where its command lands.
+    public fn Result<Unit, AudioError> cancelAndHold() { return this.hold.holdNow(index: this.index); }
 }

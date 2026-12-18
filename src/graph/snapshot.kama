@@ -15,8 +15,46 @@
 //   row, whose id no node has again, since the slot comes back at the next generation (decision 34), so it says
 //   nothing of a later node, as above. 16 bytes a row, 16 KiB at the default 1,024 rows, three copies of it: 48 bytes a
 //   node row.
+// - **The landings** (decision 108): where the changes from now landed, the last four quanta that applied any, each the
+//   count of changes from now applied through it and its first frame, where each of them landed. The program side numbers
+//   its changes from now in the order it sends them, and places change k at the frame of the first of the four whose count
+//   reaches k. A flush holds back while four flushes holding one have not been placed, so a change not yet placed is
+//   always among the four: they land in at most four quanta, in order. 64 bytes of the header.
 
-export { Snapshot, SnapshotRow };
+export { Snapshot, SnapshotRow, Landings };
+
+type value Landings {
+    public InlineArray<int64>#(4) through = [0; (4)];   // oldest first: the changes from now applied through each quantum
+    public InlineArray<int64>#(4) at = [-1; (4)];       // each quantum's first frame, where its changes landed
+
+    public ctor make() { }
+
+    // A quantum from `frame` that applied changes from now, `count` applied through it: the oldest of the four goes.
+    @noheap public fn void record(int64 count, int64 frame) {
+        isize i = 0;
+        while (i < 3) {
+            this.through[i] = this.through[i + 1];
+            this.at[i] = this.at[i + 1];
+            i = i + 1;
+        }
+        this.through[3] = count;
+        this.at[3] = frame;
+    }
+
+    // The changes from now applied: every one through the newest quantum recorded, since only a quantum that applies one
+    // is.
+    @noheap public const fn int64 newest() { return this.through[3]; }
+
+    // The frame change `change` landed at, counted from 1 in the order they were sent, or -1 while it has not landed.
+    public const fn int64 frameOf(int64 change) {
+        isize i = 0;
+        while (i < 4) {
+            if (this.through[i] >= change) { return this.at[i]; }
+            i = i + 1;
+        }
+        return -1;
+    }
+}
 
 type value Snapshot {
     public int64 rendered = 0;    // the frames rendered: the first frame of the next quantum
@@ -27,6 +65,7 @@ type value Snapshot {
     public int64 downMixed = 0;   // the quanta a node was down-mixed to the capacity
     public int64 events = 0;      // the automation events it holds
     public int64 buffers = 0;     // the buffers it holds
+    public Landings landed = Landings.make();   // where its changes from now landed (decision 108)
 
     public ctor make() { }
 }

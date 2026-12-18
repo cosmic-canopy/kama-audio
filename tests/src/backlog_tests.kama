@@ -5,6 +5,8 @@
 // - What is left waits, in order, and goes first on the next flush.
 // - A full backlog refuses an add and keeps what it holds, so the call can return an error and nothing is lost.
 // - Its capacity is declared, its storage comes from the injected allocator, and its high-water marks are counted.
+// - A move can stop short of what the ring has room for, and the items it holds are read in place from the front: what
+//   a flush holding a change from now reads to stop before its first while four are unplaced (decision 108).
 
 import { Tally, Probe, Crossing, crossing, Counting, COUNT, expectSeq, expectEmpty,
          audio::rt::Ring, audio::rt::Backlog, audio::rt::CapacityError };
@@ -307,6 +309,53 @@ fn string stagesUnpublished(ref Backlog<Probe> b, ref Ring<Probe> r) {
     return expectEmpty(r: r);
 }
 
+// A move of at most `most` stages that many, or what the ring has room for when it has less, and what is left goes first
+// on the next; none at 0.
+fn string stagesAtMost(ref Backlog<Probe> b, ref Ring<Probe> r) {
+    string why = addRange(b: b, from: 0, to: 6);
+    if (!why.isEmpty()) { return why; }
+    isize moved = b.stageSome(ring: r, most: 0);
+    if (moved != 0) { return "a move of at most 0 moved ${moved}"; }
+    moved = b.stageSome(ring: r, most: 2);
+    if (moved != 2) { return "a move of at most 2 moved ${moved}, where 2 was due"; }
+    moved = b.stageSome(ring: r, most: 5);
+    if (moved != 2) { return "a move of at most 5 into a ring of 4 holding 2 moved ${moved}, where its room's 2 was due"; }
+    why = holds(b: b, want: 2);
+    if (!why.isEmpty()) { return why; }
+    r.publish();
+    why = popRange(r: r, from: 0, to: 4);
+    if (!why.isEmpty()) { return why; }
+    moved = b.stageSome(ring: r, most: 8);
+    if (moved != 2) { return "the last move moved ${moved}, where the 2 left were due"; }
+    r.publish();
+    why = popRange(r: r, from: 4, to: 6);
+    if (!why.isEmpty()) { return why; }
+    return expectEmpty(r: r);
+}
+
+// `at(position:)` reads the item that far from the front, in place, the same before a move and after the front has
+// moved on past the slots' end.
+fn string readsInPlace(ref Backlog<Probe> b, ref Ring<Probe> r) {
+    int64 round = 0;
+    while (round < 3) {
+        string why = addRange(b: b, from: round * 3, to: round * 3 + 3);
+        if (!why.isEmpty()) { return why; }
+        isize k = 0;
+        while (k < 3) {
+            Probe p = b.at(position: k);
+            int64 want = round * 3 + cast<int64>(k);
+            if (p.seq != want) { return "round ${round}: the item ${k} from the front was ${p.seq} where ${want} was due"; }
+            k = k + 1;
+        }
+        isize moved = b.flushInto(ring: r);
+        if (moved != 3) { return "round ${round}: the flush moved ${moved}, where 3 was due"; }
+        why = popRange(r: r, from: round * 3, to: round * 3 + 3);
+        if (!why.isEmpty()) { return why; }
+        round = round + 1;
+    }
+    return "";
+}
+
 unsafe fn void backlogTests(ref Tally t) {
     withBoth(t: t, name: "backlog: a fresh backlog is empty, at its declared capacity", backlog: 4, ring: 8, body: freshIsEmpty);
     withBoth(t: t, name: "backlog: what is added reaches the ring only at a flush, in order", backlog: 8, ring: 8,
@@ -321,6 +370,10 @@ unsafe fn void backlogTests(ref Tally t) {
              body: highWaterMarks);
     withBoth(t: t, name: "backlog: a move stages what the ring has room for, unpublished, and what is left goes first on the next",
              backlog: 8, ring: 4, body: stagesUnpublished);
+    withBoth(t: t, name: "backlog: a move of at most n stages n, or the ring's room when less, and what is left goes first",
+             backlog: 8, ring: 4, body: stagesAtMost);
+    withBoth(t: t, name: "backlog: an item is read in place by its position from the front, after the front has wrapped",
+             backlog: 4, ring: 4, body: readsInPlace);
     badCapacity(t: t);
     fromTheAllocator(t: t);
     noRoom(t: t);

@@ -1,0 +1,549 @@
+// landing: a change from now, heard from where its command lands (AUD-47; AGENTS.audio.md decision 108).
+// - A parameter's `cancelAndHold()` holds the value where its command lands, not where the program last read the
+//   playhead: a change from now takes no time of its own.
+// - The audio side's snapshot says where the changes from now landed, and the program side places each in its copy of
+//   the timeline there, with every call on its parameter after it in the order they were made, so both sides count the
+//   same events once it has (decision 42).
+// - Until a change from now has landed, a curve on its parameter, or a timed call on one that holds a curve, is
+//   `InvalidState`, since whether it overlaps depends on where the change lands; every other call is taken.
+// - A flush holds back while four flushes holding a change from now have not been placed.
+// - A ramp waiting behind one is anchored, or not, by what is before it once the change has landed, on each side alike;
+//   every other call waits and is placed in its order; and a node freed lets its waiting calls go with its events.
+// - The landings cross either real-time route, in place and by message, in the snapshot's header.
+//
+// The program's playhead lags the audio side's here as a device's does: the cases render quanta on the audio side
+// through the package's seam, or on a manual device, which moves no playhead the program reads until its next update.
+
+import { Tally, named, eventsHeldIn, audioEventsIn, timeOf, contextWith, playing, takes, refuses, quantumIn, flushIn,
+         constantIn, routeIs, routedOf, playOn, optionsAt, contextOn, realtimeEventsHeldIn, realtimeAudioEventsIn,
+         audio::OfflineAudioContext, audio::AudioContext, audio::AudioError, audio::AudioParam, audio::AudioMemory,
+         audio::ConstantSourceNode, audio::ConstantSourceOptions, audio::ManualDevice, audio::RenderRequest };
+
+export { landingTests };
+
+// ---- helpers ----------------------------------------------------------------------------------------------------------
+
+// A context of 4,096 frames at 48 kHz, 128 an update, with 16 automation events, a ring of 32 and a backlog of 32.
+fn Optional<OfflineAudioContext> landingContext() {
+    return contextWith(length: 4096, perUpdate: 128, events: 16, ring: 32, backlog: 32);
+}
+
+// "" when `param` reads `want`, or what it read.
+fn string reads(ref AudioParam param, float32 want, const ref string what) {
+    float32 v = param.value();
+    return v == want ? "" : "${what}: the value read ${v} where ${want} was due";
+}
+
+// "" when both sides count `want` events, or what they counted.
+fn string counted(ref OfflineAudioContext context, isize want, const ref string what) {
+    isize p = eventsHeldIn(context: context);
+    isize a = audioEventsIn(context: context);
+    return p == want && a == want ? "" : "${what}: the sides counted ${p} and ${a} events where ${want} was due";
+}
+
+// Renders `quanta` quanta on the audio side alone, so its playhead runs ahead of the program's.
+fn void ahead(ref OfflineAudioContext context, int32 quanta) {
+    int32 q = 0;
+    while (q < quanta) {
+        isize applied = quantumIn(context: context);
+        q = q + 1;
+    }
+}
+
+// ---- cases ------------------------------------------------------------------------------------------------------------
+
+// A constant's offset ramping from 0 at frame 0 to 1 at frame 1,024, held from now once the program has read frame 128
+// and the audio side has rendered to 896: it holds 0.875, the ramp's value at 896 where the hold landed, never 0.125, its
+// value at the program's frame; and the sides then count the same one event, the ramp cut to end where the hold landed.
+unsafe fn string holdWhereItLands() {
+    Optional<OfflineAudioContext> got = landingContext();
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<ConstantSourceNode> rc = playing(context: context, offset: 0);
+    ConstantSourceNode c = match (give rc) { case Some(value: n): give n; case None: { return "the constant was refused"; } };
+    AudioParam op = c.offset();
+    string why = takes(r: op.setValueAtTime(value: 0, startTime: 0.0), what: "0 at frame 0");
+    if (why.isEmpty()) { why = takes(r: op.linearRampToValueAtTime(value: 1, endTime: timeOf(frame: 1024)), what: "a ramp to 1"); }
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the start was refused"; } };
+    context.update();
+    why = reads(param: op, want: 0, what: "at frame 0");
+    if (!why.isEmpty()) { return why; }
+    ahead(context: context, quanta: 6);
+    why = takes(r: op.cancelAndHold(), what: "a hold from now");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    why = reads(param: op, want: 0.875, what: "the hold's quantum, from frame 896");
+    if (why.isEmpty()) { why = counted(context: context, want: 1, what: "once the hold had landed"); }
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    why = reads(param: op, want: 0.875, what: "the quantum after it");
+    if (why.isEmpty()) { why = counted(context: context, want: 1, what: "a quantum on"); }
+    return why;
+}
+
+// The calls on a parameter after a hold from now that has not landed are taken and placed after it, in their order: a
+// set of 0.5 at frame 1,408 made after the hold renders after it; before the hold lands the program side counts at least
+// the three events the audio side holds in the quantum it lands in, and once it has the sides count the same.
+unsafe fn string callsAfterInOrder() {
+    Optional<OfflineAudioContext> got = landingContext();
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<ConstantSourceNode> rc = playing(context: context, offset: 0);
+    ConstantSourceNode c = match (give rc) { case Some(value: n): give n; case None: { return "the constant was refused"; } };
+    AudioParam op = c.offset();
+    string why = takes(r: op.setValueAtTime(value: 0, startTime: 0.0), what: "0 at frame 0");
+    if (why.isEmpty()) { why = takes(r: op.linearRampToValueAtTime(value: 1, endTime: timeOf(frame: 1024)), what: "a ramp to 1"); }
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the start was refused"; } };
+    context.update();
+    ahead(context: context, quanta: 6);
+    why = takes(r: op.cancelAndHold(), what: "a hold from now");
+    if (why.isEmpty()) { why = takes(r: op.setValueAtTime(value: 0.5, startTime: timeOf(frame: 1408)), what: "0.5 at frame 1,408"); }
+    if (!why.isEmpty()) { return why; }
+    isize waiting = eventsHeldIn(context: context);
+    if (waiting < 3) {
+        return "before the hold landed the program side counted ${waiting} events, fewer than the 3 the audio side holds where it lands";
+    }
+    context.update();
+    why = reads(param: op, want: 0.875, what: "the hold's quantum, from frame 896");
+    if (why.isEmpty()) { why = counted(context: context, want: 2, what: "once the hold had landed"); }
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    context.update();
+    why = reads(param: op, want: 0.875, what: "the quantum from frame 1,152");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    context.update();
+    why = reads(param: op, want: 0.5, what: "the quantum from frame 1,408, the set's");
+    if (why.isEmpty()) { why = counted(context: context, want: 1, what: "once the set had begun"); }
+    return why;
+}
+
+// Until a hold from now has landed, a curve on its parameter is InvalidState, and so is a timed call on a parameter
+// holding a curve; a timed call on one that holds none is taken. Once it has landed, each is judged as ever.
+unsafe fn string curveWaitsForLanding() {
+    Optional<OfflineAudioContext> got = landingContext();
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<ConstantSourceNode> ra = playing(context: context, offset: 0);
+    ConstantSourceNode a = match (give ra) { case Some(value: n): give n; case None: { return "the first constant was refused"; } };
+    Optional<ConstantSourceNode> rb = playing(context: context, offset: 0);
+    ConstantSourceNode b = match (give rb) { case Some(value: n): give n; case None: { return "the second constant was refused"; } };
+    AudioParam pa = a.offset();
+    AudioParam pb = b.offset();
+    InlineArray<float32>#(3) values = [0.25, 0.5, 0.75];
+    string why = "";
+    borrow values.view() as v {
+        why = takes(r: pb.setValueCurveAtTime(values: v, startTime: timeOf(frame: 2048), duration: timeOf(frame: 512)),
+                    what: "a curve from frame 2,048 on the second");
+    }
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the start was refused"; } };
+    context.update();
+    ahead(context: context, quanta: 2);
+    why = takes(r: pa.cancelAndHold(), what: "a hold from now on the first");
+    if (why.isEmpty()) { why = takes(r: pb.cancelAndHold(), what: "a hold from now on the second"); }
+    if (!why.isEmpty()) { return why; }
+    borrow values.view() as v {
+        why = refuses(r: pa.setValueCurveAtTime(values: v, startTime: timeOf(frame: 1024), duration: timeOf(frame: 256)),
+                      want: "InvalidState", what: "a curve on a parameter whose hold has not landed");
+    }
+    if (why.isEmpty()) {
+        why = refuses(r: pb.setValueAtTime(value: 1, startTime: timeOf(frame: 2304)), want: "InvalidState",
+                      what: "a set on a parameter holding a curve whose hold has not landed");
+    }
+    if (why.isEmpty()) { why = takes(r: pa.setValueAtTime(value: 1, startTime: timeOf(frame: 1536)), what: "a set on the first, which holds no curve"); }
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    borrow values.view() as v {
+        why = takes(r: pa.setValueCurveAtTime(values: v, startTime: timeOf(frame: 1792), duration: timeOf(frame: 128)),
+                    what: "a curve on the first once its hold has landed");
+    }
+    if (why.isEmpty()) {
+        why = takes(r: pb.setValueAtTime(value: 1, startTime: timeOf(frame: 2304)),
+                    what: "a set on the second once its hold has landed and cut its curve");
+    }
+    if (!why.isEmpty()) { return why; }
+    isize p = eventsHeldIn(context: context);
+    isize q = audioEventsIn(context: context);
+    context.update();
+    isize p2 = eventsHeldIn(context: context);
+    isize q2 = audioEventsIn(context: context);
+    return p2 == q2 ? "" : "once every call had landed the sides counted ${p2} and ${q2} events";
+}
+
+// Four flushes holding a change from now, none landed since nothing renders, and a fifth hold: its flush sends nothing,
+// the hold waiting in the backlog; once the render starts the four land and are placed, and the next flush sends it.
+// Then, with a ring of 2, a flush counts only the changes it stages, never those its ring has no room for: ten holds in
+// the backlog, four flushes each followed by a quantum send 2 each, landing in four quanta, and the fifth sends nothing,
+// as a flush counting all ten would not, until an update has placed the eight.
+unsafe fn string heldBackAtFour() {
+    string why = heldBackAtFourIn();
+    if (!why.isEmpty()) { return why; }
+    return heldBackByTheRing();
+}
+
+unsafe fn string heldBackByTheRing() {
+    Optional<OfflineAudioContext> got = contextWith(length: 4096, perUpdate: 128, events: 16, ring: 2, backlog: 32);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the ring of 2's context was refused"; } };
+    Optional<ConstantSourceNode> rc = playing(context: context, offset: 0.5);
+    ConstantSourceNode c = match (give rc) { case Some(value: n): give n; case None: { return "the ring of 2's constant was refused"; } };
+    AudioParam op = c.offset();
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the ring of 2's start was refused"; } };
+    context.update();
+    context.update();
+    int32 i = 0;
+    while (i < 10) {
+        string why = takes(r: op.cancelAndHold(), what: "hold ${i} behind a ring of 2");
+        if (!why.isEmpty()) { return why; }
+        i = i + 1;
+    }
+    i = 0;
+    while (i < 4) {
+        isize moved = flushIn(context: context);
+        if (moved != 2) { return "with a ring of 2, flush ${i} of the ten holds sent ${moved} commands where 2 were due"; }
+        isize applied = quantumIn(context: context);
+        i = i + 1;
+    }
+    isize fifth = flushIn(context: context);
+    if (fifth != 0) { return "with a ring of 2 and four flushes of holds unplaced, the fifth's flush sent ${fifth} commands"; }
+    context.update();
+    isize later = flushIn(context: context);
+    if (later != 2) { return "with a ring of 2, once the eight were placed, the next flush sent ${later} commands where 2 were due"; }
+    context.update();
+    string why = reads(param: op, want: 0.5, what: "after the ten holds behind a ring of 2");
+    if (why.isEmpty()) { why = counted(context: context, want: 0, what: "once the ten holds behind a ring of 2 had landed"); }
+    return why;
+}
+
+unsafe fn string heldBackAtFourIn() {
+    Optional<OfflineAudioContext> got = landingContext();
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<ConstantSourceNode> rc = playing(context: context, offset: 0.5);
+    ConstantSourceNode c = match (give rc) { case Some(value: n): give n; case None: { return "the constant was refused"; } };
+    AudioParam op = c.offset();
+    isize sent = flushIn(context: context);
+    int32 i = 0;
+    while (i < 4) {
+        string why = takes(r: op.cancelAndHold(), what: "hold ${i}");
+        if (!why.isEmpty()) { return why; }
+        isize moved = flushIn(context: context);
+        if (moved != 1) { return "the flush of hold ${i} sent ${moved} commands where its 1 was due"; }
+        i = i + 1;
+    }
+    string why = takes(r: op.cancelAndHold(), what: "a fifth hold");
+    if (!why.isEmpty()) { return why; }
+    isize fifth = flushIn(context: context);
+    if (fifth != 0) { return "with four flushes of holds unplaced, the fifth's flush sent ${fifth} commands"; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the start was refused"; } };
+    context.update();
+    isize later = flushIn(context: context);
+    if (later != 1) { return "once the four had landed, the next flush sent ${later} commands where the fifth hold was due"; }
+    context.update();
+    why = reads(param: op, want: 0.5, what: "after the five holds");
+    if (why.isEmpty()) {
+        isize p = eventsHeldIn(context: context);
+        isize a = audioEventsIn(context: context);
+        if (p != a) { why = "once the five holds had landed the sides counted ${p} and ${a} events"; }
+    }
+    return why;
+}
+
+// A ramp waiting behind a hold from now is anchored by what is before it once the hold has landed, on each side alike:
+// on the first parameter a set at frame 600, which the hold at 384 cuts, leaves the ramp nothing to start from, so it
+// starts from the program's frame, 128, though before the hold it had the set; on the second a set at frame 0, which
+// the hold keeps, is its start, so no anchor is added, as Web Audio's rule has it; on the third, holding no event, a set
+// at frame 1,024 waiting behind the hold too is the ramp's start, so neither side adds the anchor at 128, though nothing
+// is at or before 128, and the ramp to 1 at 2,048 runs from that set's 0.5. That anchor would outlive this update, the
+// set after it still to begin, so the sides' counts show it.
+unsafe fn string anchorJudgedWhereItLands() {
+    Optional<OfflineAudioContext> got = landingContext();
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<ConstantSourceNode> ra = playing(context: context, offset: 0);
+    ConstantSourceNode a = match (give ra) { case Some(value: n): give n; case None: { return "the first constant was refused"; } };
+    Optional<ConstantSourceNode> rb = playing(context: context, offset: 0);
+    ConstantSourceNode b = match (give rb) { case Some(value: n): give n; case None: { return "the second constant was refused"; } };
+    Optional<ConstantSourceNode> rc = playing(context: context, offset: 0);
+    ConstantSourceNode c = match (give rc) { case Some(value: n): give n; case None: { return "the third constant was refused"; } };
+    AudioParam pa = a.offset();
+    AudioParam pb = b.offset();
+    AudioParam pc = c.offset();
+    string why = takes(r: pa.setValueAtTime(value: 0.25, startTime: timeOf(frame: 600)), what: "0.25 at frame 600 on the first");
+    if (why.isEmpty()) { why = takes(r: pb.setValueAtTime(value: 0, startTime: 0.0), what: "0 at frame 0 on the second"); }
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the start was refused"; } };
+    context.update();
+    ahead(context: context, quanta: 2);
+    why = takes(r: pa.cancelAndHold(), what: "a hold from now on the first");
+    if (why.isEmpty()) { why = takes(r: pa.linearRampToValueAtTime(value: 1, endTime: timeOf(frame: 1024)), what: "a ramp on the first"); }
+    if (why.isEmpty()) { why = takes(r: pb.cancelAndHold(), what: "a hold from now on the second"); }
+    if (why.isEmpty()) { why = takes(r: pb.linearRampToValueAtTime(value: 1, endTime: timeOf(frame: 1024)), what: "a ramp on the second"); }
+    if (why.isEmpty()) { why = takes(r: pc.cancelAndHold(), what: "a hold from now on the third"); }
+    if (why.isEmpty()) { why = takes(r: pc.setValueAtTime(value: 0.5, startTime: timeOf(frame: 1024)), what: "0.5 at frame 1,024 on the third"); }
+    if (why.isEmpty()) { why = takes(r: pc.linearRampToValueAtTime(value: 1, endTime: timeOf(frame: 2048)), what: "a ramp on the third"); }
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    float64 fromAnchor = 256.0 / 896.0;
+    why = reads(param: pa, want: cast<float32>(fromAnchor), what: "the first at frame 384, its ramp from frame 128");
+    if (why.isEmpty()) { why = reads(param: pb, want: 0.375, what: "the second at frame 384, its ramp from frame 0"); }
+    if (why.isEmpty()) { why = reads(param: pc, want: 0, what: "the third at frame 384, before its set"); }
+    if (why.isEmpty()) { why = counted(context: context, want: 6, what: "once the three holds had landed"); }
+    if (!why.isEmpty()) { return why; }
+    int32 q = 0;
+    while (q < 9) {
+        context.update();
+        q = q + 1;
+    }
+    return reads(param: pc, want: 0.75, what: "the third at frame 1,536, its ramp from the set at 1,024");
+}
+
+// A target, a timed hold, a set and a cancel waiting behind a hold from now are placed in their order, as the audio side
+// applied them: the ramp held at frame 384, the target from 512, held at 640 with a set, and the set at 896 cut by the
+// cancel from 768, so the value holds from 640 on, the target leaving once that set has begun, and the sides count the
+// same at each update.
+unsafe fn string everyCallWaits() {
+    Optional<OfflineAudioContext> got = landingContext();
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<ConstantSourceNode> rc = playing(context: context, offset: 0);
+    ConstantSourceNode c = match (give rc) { case Some(value: n): give n; case None: { return "the constant was refused"; } };
+    AudioParam op = c.offset();
+    string why = takes(r: op.setValueAtTime(value: 0, startTime: 0.0), what: "0 at frame 0");
+    if (why.isEmpty()) { why = takes(r: op.linearRampToValueAtTime(value: 1, endTime: timeOf(frame: 1024)), what: "a ramp to 1"); }
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the start was refused"; } };
+    context.update();
+    ahead(context: context, quanta: 2);
+    why = takes(r: op.cancelAndHold(), what: "a hold from now");
+    if (why.isEmpty()) {
+        why = takes(r: op.setTargetAtTime(target: 1, startTime: timeOf(frame: 512), timeConstant: cast<float32>(timeOf(frame: 64))),
+                    what: "a target of 1 from frame 512");
+    }
+    if (why.isEmpty()) { why = takes(r: op.cancelAndHoldAtTime(cancelTime: timeOf(frame: 640)), what: "a hold at frame 640"); }
+    if (why.isEmpty()) { why = takes(r: op.setValueAtTime(value: 0.25, startTime: timeOf(frame: 896)), what: "0.25 at frame 896"); }
+    if (why.isEmpty()) { why = takes(r: op.cancelScheduledValues(cancelTime: timeOf(frame: 768)), what: "a cancel from frame 768"); }
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    why = reads(param: op, want: 0.375, what: "the hold's quantum, from frame 384");
+    if (why.isEmpty()) { why = counted(context: context, want: 2, what: "once the hold had landed, the target and its hold's set"); }
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    context.update();
+    float32 held = op.value();
+    if (held == 0.375 || held == 0.25) { return "at frame 640 the value read ${held}, not the target's"; }
+    why = counted(context: context, want: 1, what: "at frame 640, the target gone once the hold's set had begun");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    context.update();
+    why = reads(param: op, want: held, what: "frame 896, held from 640, the set there cut");
+    if (why.isEmpty()) { why = counted(context: context, want: 1, what: "at frame 896"); }
+    return why;
+}
+
+// A node freed with calls waiting behind its hold from now lets them go with its events: a constant never started,
+// dropped with a hold from now and a set behind it, is freed in the quantum both land in, and the sides count nothing.
+unsafe fn string freedLetsGo() {
+    Optional<OfflineAudioContext> got = landingContext();
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    {
+        Optional<ConstantSourceNode> rc = constantIn(context: context, offset: 0);
+        ConstantSourceNode c = match (give rc) { case Some(value: n): give n; case None: { return "the constant was refused"; } };
+        AudioParam op = c.offset();
+        string why = takes(r: op.cancelAndHold(), what: "a hold from now");
+        if (why.isEmpty()) { why = takes(r: op.setValueAtTime(value: 0.5, startTime: timeOf(frame: 1000)), what: "0.5 at frame 1,000"); }
+        if (!why.isEmpty()) { return why; }
+        isize waiting = eventsHeldIn(context: context);
+        if (waiting != 2) { return "the hold and the set waiting counted ${waiting} events where 2 were due"; }
+    }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the start was refused"; } };
+    context.update();
+    return counted(context: context, want: 0, what: "once the constant was freed");
+}
+
+// A hold from now lands where its command lands on either real-time route, in place and by message, the landings
+// crossing in the snapshot's header: a ramp from 0 at frame 0 to 1 at frame 12,800, held from now while the device has
+// played to frame 384 and the program last read frame 0, holds 0.03, its value at 384.
+unsafe fn string holdOnEitherRoute(bool byMessage) {
+    Optional<ManualDevice> md = routedOf(interleaved: false, byMessage: byMessage);
+    ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: optionsAt(rate: 0, memory: AudioMemory.global()));
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    string why = routeIs(context: context, byMessage: byMessage);
+    if (!why.isEmpty()) { return why; }
+    ConstantSourceOptions co = ConstantSourceOptions.make();
+    co.offset = 0;
+    Result<ConstantSourceNode, AudioError> mc = ConstantSourceNode.make(context: context, options: co);
+    ConstantSourceNode c = match (give mc) { case Ok(value: n): give n; case Err(error: e): { return "the constant was refused"; } };
+    AudioParam op = c.offset();
+    why = takes(r: op.setValueAtTime(value: 0, startTime: 0.0), what: "0 at frame 0");
+    if (why.isEmpty()) { why = takes(r: op.linearRampToValueAtTime(value: 1, endTime: timeOf(frame: 12800)), what: "a ramp to 1"); }
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    if (!playOn(device: device, frames: 384)) { return "the device did not run"; }
+    why = takes(r: op.cancelAndHold(), what: "a hold from now");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    if (!playOn(device: device, frames: 256)) { return "the device did not run"; }
+    context.update();
+    float64 atLanding = 384.0 / 12800.0;
+    float32 want = cast<float32>(atLanding);
+    int64 step = 0;
+    while (step < 2) {
+        float32 v = op.value();
+        if (v != want) { return "update ${step} after the hold read ${v} where ${want}, its value at frame 384, was due"; }
+        isize p = realtimeEventsHeldIn(context: context);
+        isize a = realtimeAudioEventsIn(context: context);
+        if (p != 1 || a != 1) { return "update ${step} after the hold counted ${p} and ${a} events where 1 was due"; }
+        if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+        context.update();
+        step = step + 1;
+    }
+    return "";
+}
+
+// Changes from now that landed in different quanta are each placed at its own quantum's frame: a hold on the first
+// parameter lands at frame 128, before its target at 192, which it cuts, and one on the second at 640, both placed at
+// the next update, the first from the older of the snapshot's landings; the sides count the same.
+unsafe fn string landingsInOrder() {
+    Optional<OfflineAudioContext> got = landingContext();
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<ConstantSourceNode> ra = playing(context: context, offset: 0);
+    ConstantSourceNode a = match (give ra) { case Some(value: n): give n; case None: { return "the first constant was refused"; } };
+    Optional<ConstantSourceNode> rb = playing(context: context, offset: 0);
+    ConstantSourceNode b = match (give rb) { case Some(value: n): give n; case None: { return "the second constant was refused"; } };
+    AudioParam pa = a.offset();
+    AudioParam pb = b.offset();
+    string why = takes(r: pa.setTargetAtTime(target: 1, startTime: timeOf(frame: 192), timeConstant: cast<float32>(timeOf(frame: 64))),
+                       what: "a target from frame 192 on the first");
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the start was refused"; } };
+    context.update();
+    why = takes(r: pa.cancelAndHold(), what: "a hold from now on the first");
+    if (!why.isEmpty()) { return why; }
+    isize sent = flushIn(context: context);
+    ahead(context: context, quanta: 4);
+    why = takes(r: pb.cancelAndHold(), what: "a hold from now on the second");
+    if (!why.isEmpty()) { return why; }
+    sent = flushIn(context: context);
+    ahead(context: context, quanta: 1);
+    context.update();
+    return counted(context: context, want: 0, what: "once both had landed, the first having cut its target");
+}
+
+// A change from now that has not landed waits, though the snapshot moves on: four holds flushed before the render, a
+// target at frame 256 and a fifth hold held back; the four land at frame 0 and the target is placed behind them, while
+// the fifth, sent once the audio side has run on to 384, lands there and holds the target with a set.
+unsafe fn string unlandedWaits() {
+    Optional<OfflineAudioContext> got = landingContext();
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<ConstantSourceNode> rc = playing(context: context, offset: 0);
+    ConstantSourceNode c = match (give rc) { case Some(value: n): give n; case None: { return "the constant was refused"; } };
+    AudioParam op = c.offset();
+    isize sent = flushIn(context: context);
+    int32 i = 0;
+    while (i < 4) {
+        string why = takes(r: op.cancelAndHold(), what: "hold ${i}");
+        if (!why.isEmpty()) { return why; }
+        sent = flushIn(context: context);
+        i = i + 1;
+    }
+    string why = takes(r: op.setTargetAtTime(target: 1, startTime: timeOf(frame: 256), timeConstant: cast<float32>(timeOf(frame: 64))),
+                       what: "a target from frame 256");
+    if (why.isEmpty()) { why = takes(r: op.cancelAndHold(), what: "a fifth hold"); }
+    if (!why.isEmpty()) { return why; }
+    sent = flushIn(context: context);
+    if (sent != 1) { return "the flush behind four holds sent ${sent} commands where the target's 1 was due"; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the start was refused"; } };
+    context.update();
+    isize p = eventsHeldIn(context: context);
+    isize a = audioEventsIn(context: context);
+    if (p != 2 || a != 1) {
+        return "with the four placed and the fifth waiting the sides counted ${p} and ${a} events where the target and the fifth's point, and the target, were due";
+    }
+    ahead(context: context, quanta: 2);
+    sent = flushIn(context: context);
+    isize applied = quantumIn(context: context);
+    context.update();
+    return counted(context: context, want: 1, what: "once the fifth had landed at frame 384, the target held there by a set");
+}
+
+// Behind a change from now a call waits as a point of the events' pool: with every event held, a hold from now, a
+// cancel and a timed hold are each `TooManyEvents`, and with the backlog full a hold from now is `TooManyCommands`
+// first; a refusal changes nothing, and once the change has landed the calls are judged as ever.
+unsafe fn string refusalsBehind() {
+    Optional<OfflineAudioContext> got = contextWith(length: 4096, perUpdate: 128, events: 4, ring: 32, backlog: 8);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<ConstantSourceNode> ra = playing(context: context, offset: 0);
+    ConstantSourceNode a = match (give ra) { case Some(value: n): give n; case None: { return "the first constant was refused"; } };
+    Optional<ConstantSourceNode> rb = playing(context: context, offset: 0);
+    ConstantSourceNode b = match (give rb) { case Some(value: n): give n; case None: { return "the second constant was refused"; } };
+    AudioParam pa = a.offset();
+    AudioParam pb = b.offset();
+    isize sent = flushIn(context: context);
+    string why = takes(r: pb.setValueAtTime(value: 1, startTime: timeOf(frame: 1000)), what: "a set at frame 1,000 on the second");
+    if (why.isEmpty()) { why = takes(r: pb.setValueAtTime(value: 2, startTime: timeOf(frame: 2000)), what: "a set at frame 2,000"); }
+    if (why.isEmpty()) { why = takes(r: pb.setValueAtTime(value: 3, startTime: timeOf(frame: 3000)), what: "a set at frame 3,000"); }
+    if (why.isEmpty()) { why = takes(r: pa.cancelAndHold(), what: "a hold from now on the first, the pool's last event"); }
+    if (why.isEmpty()) { why = refuses(r: pa.cancelAndHold(), want: "TooManyEvents", what: "a second hold from now with the pool full"); }
+    if (why.isEmpty()) {
+        why = refuses(r: pa.cancelScheduledValues(cancelTime: timeOf(frame: 500)), want: "TooManyEvents",
+                      what: "a cancel behind it with the pool full");
+    }
+    if (why.isEmpty()) {
+        why = refuses(r: pa.cancelAndHoldAtTime(cancelTime: timeOf(frame: 500)), want: "TooManyEvents",
+                      what: "a timed hold behind it with the pool full");
+    }
+    if (!why.isEmpty()) { return why; }
+    isize held = eventsHeldIn(context: context);
+    if (held != 4) { return "the refusals left ${held} events counted where 4 were due"; }
+    int32 k = 0;
+    while (k < 4) {
+        why = takes(r: pb.cancelScheduledValues(cancelTime: timeOf(frame: 3500)), what: "a cancel filling the backlog");
+        if (!why.isEmpty()) { return why; }
+        k = k + 1;
+    }
+    why = refuses(r: pa.cancelAndHold(), want: "TooManyCommands", what: "a hold from now with the backlog full, before the pool");
+    if (!why.isEmpty()) { return why; }
+    sent = flushIn(context: context);
+    if (sent != 8) { return "the flush sent ${sent} commands where the backlog's 8 were due"; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the start was refused"; } };
+    context.update();
+    why = takes(r: pa.cancelScheduledValues(cancelTime: timeOf(frame: 500)), what: "a cancel once the hold had landed");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    return counted(context: context, want: 3, what: "the second's three sets, the first's hold having added nothing");
+}
+
+unsafe fn void landingTests(ref Tally t) {
+    t.verdict(name: "landing: a hold from now holds the value where its command lands, not at the program's playhead",
+              why: holdWhereItLands());
+    t.verdict(name: "landing: calls on a parameter after a hold from now are placed after it, in their order",
+              why: callsAfterInOrder());
+    t.verdict(name: "landing: until a hold from now lands, a curve on its parameter, or a timed call on one holding a curve, is InvalidState",
+              why: curveWaitsForLanding());
+    t.verdict(name: "landing: a flush holds back while four flushes holding a change from now are unplaced",
+              why: heldBackAtFour());
+    t.verdict(name: "landing: a ramp waiting behind a hold from now is anchored by what is before it once the hold has landed",
+              why: anchorJudgedWhereItLands());
+    t.verdict(name: "landing: a target, a timed hold, a set and a cancel waiting behind a hold from now are placed in their order",
+              why: everyCallWaits());
+    t.verdict(name: "landing: a node freed lets its calls waiting behind a hold from now go with its events", why: freedLetsGo());
+    t.verdict(name: "landing: changes from now that landed in different quanta are each placed at its own quantum's frame",
+              why: landingsInOrder());
+    t.verdict(name: "landing: a change from now that has not landed waits, though the snapshot moves on", why: unlandedWaits());
+    t.verdict(name: "landing: behind a change from now a call needs a place in the pool, and a full backlog answers first",
+              why: refusalsBehind());
+    t.verdict(name: "landing: a hold from now lands where its command lands on either real-time route",
+              why: holdOnEitherRoute(byMessage: false) + holdOnEitherRoute(byMessage: true));
+}

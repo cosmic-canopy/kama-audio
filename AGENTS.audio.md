@@ -36,7 +36,7 @@ carrying none of the program's files (95), the loop's player measured on both we
 memory held and its times compared (98), its costs recorded with their causes (99), the loader that picks a web route
 (100), a device's errors with their cause (101), a second thread's start held to its own bound (102), the upper tier's
 voices, stealing, limit and variations (103), its mixer, emitters, fade and levels (104), a node's parameters past
-two (105) and its attributes (106),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
+two (105) and its attributes (106), a stop's fade (107) and a parameter's change from now (108),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
 This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
@@ -56,7 +56,8 @@ test-first: the pool, the lower tier's `PannerNode`, its parameters and attribut
 render, `"equalpower"` and the three distance models, were built on 2026-12-16 (SPEC.md § Space: the panner and the
 listener), and a start at 0, Web Audio's "now", never counted late; `audio::sound` is under way: its `Mixer`, `Sound`,
 plays, stops with a fade, limits and stealing (steps 1 to 3, 2026-12-16), and the picks drawn from the mixer's seed,
-a play's random pitch and volume, and `Oldest` (step 4, 2026-12-18). AUD-43 to AUD-45 shipped on 2026-12-16. The move to kyoten's pin, 0.9.1165, waits for kama's fix of KAMA_GAPS.md
+a play's random pitch and volume, and `Oldest` (step 4, 2026-12-18); and AUD-47's first part, a hold from now held where
+its command lands, the program side placing it there once the snapshot says (decision 108, 2026-12-18). AUD-43 to AUD-45 shipped on 2026-12-16. The move to kyoten's pin, 0.9.1165, waits for kama's fix of KAMA_GAPS.md
 KAUD-22, as the owner chose on 2026-12-16, its KR-531 port made (`7550801`).
 
 **AUD-29, a sample-exact loop, the first slice, shipped on 2026-12-15,** built test-first, depth-first, on the web and
@@ -1353,8 +1354,45 @@ natively. What it built is SPEC.md; how, session by session, follows.
            taken;
          - **its parts, each test-first:** the landing and the program side's order, with the hold from now, the
            simplest change from now; then the ramps and the target from now; then the smoothing time; then the records.
-       - **Next:** AUD-47's first part, the landing in the snapshot, the program side's order, and the hold from now;
-         then its other parts; then step 5, the buses.
+       - **AUD-47's first part, built** (decision 108; details settled for the owner to object to; SPEC.md § Parameters,
+         A change from now):
+         - **the first change from now is the hold,** `AudioParam.cancelAndHold()` with no time, `HoldNow(node, param)` on
+           the wire, held at the first frame of the quantum its command lands in. The ramps and the target from now are the
+           second part;
+         - **the landings:** the audio side counts the changes from now it applies, and the snapshot's header carries the
+           last four quanta that applied any, each the count through it and its first frame (`Landings`, 64 bytes). The
+           program side numbers its changes from 1 in the order it sends them, and change k landed at the first of the four
+           whose count reaches k;
+         - **a call behind a change from now waits as a point of the pool,** kept, not yet in the timeline, chained after
+           the parameter's earlier waiting calls (`Current.waits`), so what it may add is counted while it waits: a cancel
+           and a timed hold one each, and a hold from now one, for the set a hold may add. `Timelines.add` is now `keep`,
+           then `place`. At each update `settle()` places them as the audio side applied them, up to the first change from
+           now the landings do not hold;
+         - **a ramp behind a change from now always sends its anchor,** `Anchor` naming the ramp's frame, and each side
+           judges it where the change landed by `Timelines.bare`, the rule the immediate path already had: no event at or
+           before the ramp, or a target begun by the anchor's frame;
+         - **until a change lands, a curve on its parameter is `InvalidState`,** and so is an event on one that holds a
+           curve, since whether either overlaps depends on where the change lands; every other call is taken;
+         - **the flush holds back at its first change from now while the oldest of the last four flushes that staged one is
+           unplaced,** reading the backlog in place (`Backlog.at`), staging at most what it read (`Backlog.stageSome`),
+           and counting only the changes it stages. With one flush and one read an update, at most two are ever unplaced;
+         - **a node freed lets its waiting calls go** with its events, the way back read before the snapshot is taken;
+         - **its cost:** 8 bytes a parameter, so a node row 16 more (1,589 natively, 1,561 on wasm32) and a chunk of the
+           pool 16 (176), and 416 bytes a context; 27,040 B more at the defaults on both pointer widths (`cost.json`
+           re-recorded). The loop's web code 142,411 B on the page route, 2,351 more after brotli, 10,258 B raw on its
+           wasm, counted function by function in builds keeping their names (`--cc` a wrapper adding emcc's
+           `--profiling-funcs`): the program side's placing alone 3,967 (`web-size.json` re-recorded on each route, with
+           the functions). Folding `place`'s two placements into one saved 649 B raw and was not kept, the code as the
+           mutations proved it. FEATURES' loop budgets 142.4 KB and 2.52 MB, WAV's 1.3 KB, the node rows' share 63.2 %,
+           stale since the pool (decision 105);
+         - **its proof:** 11 `landing` cases, the first four red first against a stub that held at the program's
+           playhead, and two backlog cases. 50 mutations, 45 caught (one by a hang), 1 shown equivalent, and 4 caught once
+           their cases were sharpened, with the backlog's two in a second pass (SPEC.md § Proved by mutation, A change from
+           now). 634 cases natively in debug and release, 614 on wasm in debug and release, none failed;
+         - **CI on `3e7277d`:** Linux and Windows green; macOS cancelled, GitHub never giving its job a runner ("not
+           acquired"), so nothing to fix.
+       - **Next:** AUD-47's second part, the ramps and the target from now; then each parameter's smoothing time; then
+         its records; then step 5, the buses.
 
        **At the session of 2026-12-16** (the owner, on KAUD-22: "If we are not blocked by not bumping to latest kama we
        can continue on latest and wait... I know the linux box is working on const and it would be good for it to read

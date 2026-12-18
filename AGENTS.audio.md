@@ -1452,9 +1452,11 @@ natively. What it built is SPEC.md; how, session by session, follows.
            slot comes besides `nodeCapacity`; the tests' poisoned memory for the listener's parameters; and a panner's
            positionZ for a parameter past a node's own two (SPEC.md § Proved by mutation, The smoothing time). 649 cases
            natively in debug and release, 629 on wasm in debug and release, none failed.
-       - **Next:** AUD-47's records: FEATURES' row "A change from where it lands", its test named `param-landing` where
-         its cases print `landing:`, and its rungs built, which its budget, sfx's, cannot yet hold; then step 5, the
-         buses, the first upper-tier levels changed through it.
+       - **AUD-47's records:** FEATURES' row "A change from where it lands" names its test `landing`, the name its 26
+         cases print, where it named `param-landing`, so they hold it once it is marked. Its three rungs are built, and
+         it stays `planned` until sfx, its example, measures its budget (step 7), as the rows of steps 1 to 4 do; AUD-47
+         is done when AUD-30's buses, ducking and emitters change through it (ROADMAP_DETAIL.md § AUD-47).
+       - **Next:** step 5, the buses, the first upper-tier levels changed through AUD-47.
 
        **At the session of 2026-12-16** (the owner, on KAUD-22: "If we are not blocked by not bumping to latest kama we
        can continue on latest and wait... I know the linux box is working on const and it would be good for it to read

@@ -132,7 +132,7 @@ that kind needs.
 |---|---|---|---|---|---|---|
 | Parameters | `AudioParam` | — | built | loop | param | 143.4 KB · 2.55 MB, the loop's |
 | The automation timeline | `setValueAtTime`, `linearRampToValueAtTime`, `exponentialRampToValueAtTime`, `setTargetAtTime`, `setValueCurveAtTime`, `cancelScheduledValues`, `cancelAndHoldAtTime` | — | built | loop | param-automation | 143.4 KB · 2.55 MB, the loop's |
-| A change from where it lands | — | a ramp or a target over a duration · a hold now · a smoothing time a parameter keeps | planned | sfx | param-landing | — |
+| A change from where it lands | — | a ramp or a target over a duration · a hold now · a smoothing time a parameter keeps | planned | sfx | landing | — |
 | a-rate and k-rate | `automationRate` | once a block · once a frame | planned | synth | automation-rate | — |
 | A parameter driven by a node | `connect(param)`, `computedValue` | — | planned | synth | param-modulation | — |
 | Modulators | — | an LFO · an envelope · an envelope follower · random | planned | synth | modulators | — |

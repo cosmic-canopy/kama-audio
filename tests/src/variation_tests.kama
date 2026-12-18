@@ -14,9 +14,10 @@
 // level at the quantum's first frame names it. What is due comes from `expectedOf`, the rules above written again here,
 // apart from the package's code, on std's `Rng` at the mixer's seed.
 
-import { Tally, named, readyIn, playRefused, filledOf,
+import { Tally, named, readyIn, playRefused, filledOf, bufferOf,
          audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer,
-         audio::RenderRequest,
+         audio::RenderRequest, audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, audio::GainNode,
+         audio::AudioParam, std::math::pow,
          audio::sound::Mixer, audio::sound::MixerOptions, audio::sound::Refusal, audio::sound::Sound,
          audio::sound::SoundOptions, audio::sound::PickRule, audio::sound::StealRule, audio::sound::Variation,
          audio::sound::Voice, std::collections::DynamicArray, std::collections::ConstView, std::random::Rng };
@@ -28,6 +29,11 @@ export { variationTests };
 // A mixer of 8 voices over an offline context of `quanta` updates of 128 frames at 48 kHz, its picks drawn from `seed`;
 // or none.
 fn Optional<Mixer<OfflineAudioContext>> seededIn(int64 quanta, Optional<uint64> seed) {
+    return voicesSeededIn(voices: 8, quanta: quanta, seed: seed);
+}
+
+// The same of `voices` voices.
+fn Optional<Mixer<OfflineAudioContext>> voicesSeededIn(isize voices, int64 quanta, Optional<uint64> seed) {
     OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: quanta * 128, sampleRate: 48000);
     o.framesPerUpdate = 128;
     o.nodeCapacity = 64;
@@ -36,7 +42,7 @@ fn Optional<Mixer<OfflineAudioContext>> seededIn(int64 quanta, Optional<uint64> 
     Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
     OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return Optional::None; } };
     MixerOptions m = MixerOptions.make();
-    m.voiceCapacity = 8;
+    m.voiceCapacity = voices;
     m.seed = seed;
     Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> rm = Mixer.make(context: give context, options: m);
     return match (give rm) { case Ok(value: x): Optional::Some(value: give x); case Err(error: e): Optional::None; };
@@ -277,6 +283,80 @@ fn isize timesOf(const ref DynamicArray<isize> heard, isize k) {
         i = i + 1;
     }
     return times;
+}
+
+// Whether `r` was taken.
+fn bool ok(Result<Unit, AudioError> r) { return match (r) { case Ok(value: u): true; case Err(error: e): false; }; }
+
+// A mono buffer of 64 frames at 48 kHz ramping up from 1/64 to 1 (`up`), or down from 1 to 1/64, each exact in a
+// float32; or none.
+unsafe fn Optional<AudioBuffer> rampOf(bool up) {
+    Optional<AudioBuffer> made = bufferOf(channels: 1, length: 64, rate: 48000);
+    AudioBuffer b = match (give made) { case Some(value: x): give x; case None: { return Optional::None; } };
+    DynamicArray<float32> values = DynamicArray::<float32>.withCapacity(capacity: 64);
+    isize j = 0;
+    while (j < 64) {
+        isize step = up ? j + 1 : 64 - j;
+        values.add(item: cast<float32>(step) / 64);
+        j = j + 1;
+    }
+    if (!ok(r: b.copyToChannel(source: values.view(), channelNumber: 0, bufferOffset: 0))) { return Optional::None; }
+    return Optional::Some(value: give b);
+}
+
+// What a play draws from `g` for a spread of `by` either way: by × (2u − 1) for one draw u in [0, 1), worked in
+// float64; nothing drawn, and 0, for a spread of 0.
+fn float64 spreadFrom(ref Rng g, float32 by) {
+    if (!(by > 0)) { return 0; }
+    float64 u = g.nextFloat();
+    return cast<float64>(by) * (2.0 * u - 1.0);
+}
+
+// A play's level: the float32 of `gain` times 10^(dB/20), worked in float64.
+fn float32 levelAt(float32 gain, float64 db) { return cast<float32>(cast<float64>(gain) * pow(x: 10.0, y: db / 20.0)); }
+
+// One quantum of a source of `buffer`, detuned by `detune` cents, through a gain at `level`, rendered alone through the
+// lower tier: what a voice of it must sound as; or none.
+unsafe fn Optional<AudioBuffer> soundedAs(AudioBuffer buffer, float32 detune, float32 level) {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 128, sampleRate: 48000);
+    o.framesPerUpdate = 128;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext c = match (give made) { case Ok(value: x): give x; case Err(error: e): { return Optional::None; } };
+    AudioBufferSourceOptions so = AudioBufferSourceOptions.make();
+    so.detune = detune;
+    Result<AudioBufferSourceNode, AudioError> ms = AudioBufferSourceNode.make(context: c, options: so);
+    AudioBufferSourceNode s = match (give ms) { case Ok(value: x): give x; case Err(error: e): { return Optional::None; } };
+    Result<GainNode, AudioError> mg = GainNode.make(context: c);
+    GainNode g = match (give mg) { case Ok(value: x): give x; case Err(error: e): { return Optional::None; } };
+    AudioParam p = g.gain();
+    if (!ok(r: s.setBuffer(buffer: give buffer))) { return Optional::None; }
+    if (!ok(r: p.setValue(value: level))) { return Optional::None; }
+    if (!ok(r: s.connect(destination: g))) { return Optional::None; }
+    if (!ok(r: g.connect(destination: c.destination()))) { return Optional::None; }
+    if (!ok(r: s.start(when: 0, offset: 0, duration: Optional::None))) { return Optional::None; }
+    Result<RenderRequest, AudioError> started = c.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return Optional::None; } };
+    c.update();
+    return readyIn(r: r);
+}
+
+// "" when quantum `q` of `b` is the 128 frames of `want`, or the first frame that is not.
+unsafe fn string quantumIs(ref AudioBuffer b, int64 q, ref AudioBuffer want, const ref string what) {
+    InlineArray<float32>#(128) got = [7.0; (128)];
+    InlineArray<float32>#(128) due = [-7.0; (128)];
+    bool a = false;
+    bool c = false;
+    borrow got.viewMut() as v { a = ok(r: b.copyFromChannel(destination: v, channelNumber: 0, bufferOffset: q * 128)); }
+    borrow due.viewMut() as v { c = ok(r: want.copyFromChannel(destination: v, channelNumber: 0, bufferOffset: 0)); }
+    if (!a || !c) { return "${what}: a copy was refused"; }
+    isize i = 0;
+    while (i < 128) {
+        float32 x = got[i];
+        float32 y = due[i];
+        if (x != y) { return "${what}: frame ${i} was ${x} where ${y} was due"; }
+        i = i + 1;
+    }
+    return "";
 }
 
 // ---- the cases --------------------------------------------------------------------------------------------------------
@@ -592,6 +672,156 @@ unsafe fn string entropyByDefault() {
     return "";
 }
 
+// A play's random pitch and volume are drawn after its variation, each uniformly either way: its voice sounds as its
+// variation detuned by the cents drawn, through the float32 of its sound's gain times 10^(dB/20), the dB drawn, worked
+// in float64 and rounded once: at a gain of 0.3, not a power of 2, some play's level is another worked in float32.
+unsafe fn string pitchAndVolumeDrawn() {
+    Optional<Mixer<OfflineAudioContext>> rm = seededIn(quanta: 32, seed: Optional::Some(value: 13));
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    DynamicArray<Variation> list = DynamicArray::<Variation>.empty();
+    Optional<AudioBuffer> up = rampOf(up: true);
+    match (give up) { case Some(value: x): list.add(item: Variation.make(buffer: give x, weight: 1)); case None: {} };
+    Optional<AudioBuffer> down = rampOf(up: false);
+    match (give down) { case Some(value: x): list.add(item: Variation.make(buffer: give x, weight: 2)); case None: {} };
+    SoundOptions o = pickedBy(rule: PickRule::Random);
+    o.gain = 0.3;
+    o.randomPitch = 300;
+    o.randomVolume = 6;
+    Result<Sound, AudioError> rs = Sound.make(mixer: m, variations: list.view(), options: o);
+    Sound s = match (give rs) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the sound was ${n}"; } };
+    if (s.randomPitch() != 300 || s.randomVolume() != 6) { return "the sound did not keep its random pitch and volume"; }
+    isize i = 0;
+    while (i < 16) {
+        Result<Voice, AudioError> p = m.play(sound: s);
+        match (p) { case Ok(value: v): {} case Err(error: e): { string n = named(e: e); return "play ${i} was ${n}"; } };
+        m.update();
+        i = i + 1;
+    }
+    Optional<AudioBuffer> ready = renderedIn(mixer: m, r: r);
+    AudioBuffer b = match (give ready) { case Some(value: x): give x; case None: { return "the render was never ready"; } };
+    Rng g = Rng.fromSeed(seed: 13);
+    bool moved = false;
+    bool rounded = false;
+    i = 0;
+    while (i < 16) {
+        // Random of weights 1 and 2: the first when the draw times 3 is below 1.
+        float64 u = g.nextFloat() * 3.0;
+        bool first = u < 1.0;
+        float64 cents = spreadFrom(g: g, by: 300);
+        float64 db = spreadFrom(g: g, by: 6);
+        if (cents < -1.0 || cents > 1.0) { moved = true; }
+        float32 level = levelAt(gain: 0.3, db: db);
+        float32 inFloat32 = cast<float32>(0.3) * cast<float32>(pow(x: 10.0, y: db / 20.0));
+        if (level != inFloat32) { rounded = true; }
+        Optional<AudioBuffer> ramp = rampOf(up: first);
+        AudioBuffer a = match (give ramp) { case Some(value: x): give x; case None: { return "the reference's ramp was refused"; } };
+        Optional<AudioBuffer> due = soundedAs(buffer: give a, detune: cast<float32>(cents), level: level);
+        AudioBuffer want = match (give due) { case Some(value: x): give x; case None: { return "the reference render was refused"; } };
+        string why = quantumIs(b: b, q: cast<int64>(i), want: want, what: "play ${i}");
+        if (!why.isEmpty()) { return why; }
+        i = i + 1;
+    }
+    if (!moved) { return "no play of 16 was detuned by more than a cent, so the case proves nothing"; }
+    if (!rounded) { return "no play of 16 had a level its float32 working would change, so the case proves nothing"; }
+    return "";
+}
+
+// The level a play draws is how loud its voice is heard when a full mixer steals: of two voices of one sound, the quieter
+// goes though it is the newer, and a play quieter than both is TooManyVoices, both playing on.
+unsafe fn string heardAtDrawnLevel() {
+    // Seeds whose three draws of ±12 dB are as each half needs, found by the rules.
+    uint64 stealsQuieter = 0;
+    uint64 refusesQuietest = 0;
+    uint64 seed = 1;
+    while (seed < 1000 && (stealsQuieter == 0 || refusesQuietest == 0)) {
+        Rng g = Rng.fromSeed(seed: seed);
+        float32 a = levelAt(gain: 1, db: spreadFrom(g: g, by: 12));
+        float32 b = levelAt(gain: 1, db: spreadFrom(g: g, by: 12));
+        float32 c = levelAt(gain: 1, db: spreadFrom(g: g, by: 12));
+        if (stealsQuieter == 0 && a > b && c > b) { stealsQuieter = seed; }
+        if (refusesQuietest == 0 && c < a && c < b) { refusesQuietest = seed; }
+        seed = seed + 1;
+    }
+    if (stealsQuieter == 0 || refusesQuietest == 0) { return "no seed below 1,000 drew the levels the case needs"; }
+    int32 half = 0;
+    while (half < 2) {
+        uint64 s = half == 0 ? stealsQuieter : refusesQuietest;
+        Optional<Mixer<OfflineAudioContext>> rm = voicesSeededIn(voices: 2, quanta: 64, seed: Optional::Some(value: s));
+        Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+        DynamicArray<Variation> list = DynamicArray::<Variation>.empty();
+        Optional<AudioBuffer> lasting = filledOf(frames: 4096, value: 0.5);
+        match (give lasting) { case Some(value: x): list.add(item: Variation.make(buffer: give x, weight: 1)); case None: {} };
+        SoundOptions o = SoundOptions.make();
+        o.randomVolume = 12;
+        Result<Sound, AudioError> rs = Sound.make(mixer: m, variations: list.view(), options: o);
+        Sound snd = match (give rs) { case Ok(value: x): give x; case Err(error: e): { return "the sound was refused"; } };
+        Result<Voice, AudioError> p1 = m.play(sound: snd);
+        Voice v1 = match (p1) { case Ok(value: x): x; case Err(error: e): { string n = named(e: e); return "seed ${s}: the first play was ${n}"; } };
+        Result<Voice, AudioError> p2 = m.play(sound: snd);
+        Voice v2 = match (p2) { case Ok(value: x): x; case Err(error: e): { string n = named(e: e); return "seed ${s}: the second play was ${n}"; } };
+        m.update();
+        if (half == 0) {
+            Result<Voice, AudioError> p3 = m.play(sound: snd);
+            Voice v3 = match (p3) { case Ok(value: x): x; case Err(error: e): { string n = named(e: e); return "seed ${s}: a play louder than the quieter voice was ${n}"; } };
+            if (!m.playing(voice: v1)) { return "seed ${s}: the louder, older voice was stolen, not the quieter"; }
+            if (m.playing(voice: v2)) { return "seed ${s}: the quieter voice played on past a louder play"; }
+            if (!m.playing(voice: v3)) { return "seed ${s}: the play that stole was not playing"; }
+        } else {
+            string why = playRefused(r: m.play(sound: snd), want: "TooManyVoices", what: "seed ${s}: a play quieter than both voices");
+            if (!why.isEmpty()) { return why; }
+            if (!m.playing(voice: v1) || !m.playing(voice: v2)) { return "seed ${s}: a refused quieter play stopped a voice"; }
+        }
+        half = half + 1;
+    }
+    return "";
+}
+
+// Random pitch and volume are none by default; a spread below 0 or not finite is Range, and so is a volume whose loudest
+// level, the sound's gain times 10^(spread/20), is past a float32's largest.
+unsafe fn string spreadsInRange() {
+    SoundOptions d = SoundOptions.make();
+    if (d.randomPitch != 0 || d.randomVolume != 0) { return "random pitch and volume were not none by default"; }
+    Optional<Mixer<OfflineAudioContext>> rm = seededIn(quanta: 4, seed: Optional::Some(value: 1));
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    InlineArray<float32>#(1) one = [1.0];
+    float32 zero = 0;
+    float32 nan = zero / zero;
+    float32 inf = 1.0 / zero;
+    InlineArray<float32>#(4) bad = [-1, nan, inf, -inf];
+    isize i = 0;
+    while (i < 8) {
+        SoundOptions o = SoundOptions.make();
+        float32 v = bad[i % 4];
+        if (i < 4) { o.randomPitch = v; } else { o.randomVolume = v; }
+        Result<Sound, AudioError> r = weightedIn(mixer: m, weights: one.view(), options: o);
+        string n = match (give r) { case Ok(value: x): "taken"; case Err(error: e): named(e: e); };
+        string which = i < 4 ? "pitch" : "volume";
+        if (n != "Range") { return "a random ${which} of ${v} was ${n}, not Range"; }
+        i = i + 1;
+    }
+    SoundOptions loud = SoundOptions.make();
+    loud.randomVolume = 780;
+    Result<Sound, AudioError> r780 = weightedIn(mixer: m, weights: one.view(), options: loud);
+    string n780 = match (give r780) { case Ok(value: x): "taken"; case Err(error: e): named(e: e); };
+    if (n780 != "Range") { return "a random volume of 780 dB at gain 1, 10^39 at its loudest, was ${n780}, not Range"; }
+    loud.randomVolume = 760;
+    Result<Sound, AudioError> r760 = weightedIn(mixer: m, weights: one.view(), options: loud);
+    string n760 = match (give r760) { case Ok(value: x): "taken"; case Err(error: e): named(e: e); };
+    if (n760 != "taken") { return "a random volume of 760 dB at gain 1, 10^38 at its loudest, was ${n760}"; }
+    loud.gain = 10;
+    Result<Sound, AudioError> r10 = weightedIn(mixer: m, weights: one.view(), options: loud);
+    string n10 = match (give r10) { case Ok(value: x): "taken"; case Err(error: e): named(e: e); };
+    if (n10 != "Range") { return "a random volume of 760 dB at gain 10, 10^39 at its loudest, was ${n10}, not Range"; }
+    loud.gain = 0.01;
+    loud.randomVolume = 780;
+    Result<Sound, AudioError> rq = weightedIn(mixer: m, weights: one.view(), options: loud);
+    string nq = match (give rq) { case Ok(value: x): "taken"; case Err(error: e): named(e: e); };
+    if (nq != "taken") { return "a random volume of 780 dB at gain 0.01, 10^37 at its loudest, was ${nq}"; }
+    return "";
+}
+
 unsafe fn void variationTests(ref Tally t) {
     t.verdict(name: "variations: by default a play picks at random by weight, never the variation played last nor one weighted 0",
               why: noRepeatByDefault());
@@ -604,4 +834,9 @@ unsafe fn void variationTests(ref Tally t) {
     t.verdict(name: "variations: a refused play keeps the sound where it was in its picks", why: refusedKeepsPlace());
     t.verdict(name: "variations: two mixers of one seed pick the same, and of another seed otherwise", why: oneSeedOneStream());
     t.verdict(name: "variations: a mixer given no seed draws one from the OS, so two such pick apart", why: entropyByDefault());
+    t.verdict(name: "variations: a play's random pitch and volume are drawn after its variation, its voice detuned and levelled by them",
+              why: pitchAndVolumeDrawn());
+    t.verdict(name: "variations: a play's drawn level is how loud its voice is heard when a full mixer steals", why: heardAtDrawnLevel());
+    t.verdict(name: "variations: random pitch and volume are none by default, below 0, not finite or past a float32 at their loudest Range",
+              why: spreadsInRange());
 }

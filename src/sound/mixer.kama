@@ -10,8 +10,8 @@
 // - **Its sounds share its state,** one block drawn from `MixerOptions.memory` at its make (decision 36), and every
 //   sound's is drawn from the same memory, at most `soundCapacity` held at once. It implements `SoundMixer`, through
 //   which `Sound.make` reaches that state with a key only the package mints.
-// - **Its plays' random picks draw from one stream** (decision 103): `MixerOptions.seed`'s, the same on every platform,
-//   or, with none given, one seeded from the OS at its make, so each run picks its own.
+// - **Its plays' random picks, pitches and volumes draw from one stream** (decision 103): `MixerOptions.seed`'s, the
+//   same on every platform, or, with none given, one seeded from the OS at its make, so each run draws its own.
 // - **It plays a sound as a voice** (decision 103): `play(sound:)` answers a `Voice`, a value id of its slot and
 //   generation, the voice a source of the sound's variation into a gain at the sound's into the master. It holds the
 //   voice's nodes and a copy of the sound. The nodes are made at the play and the source started by the next
@@ -104,22 +104,25 @@ type resource VoiceRow {
     Sound sound;
     int64 voice = 0;
     int64 order = 0;        // the mixer's count of plays at its play: a lower one is older
-    float32 heard = 0;      // its level as heard: its sound's gain, which a bus's and its distance's will join
+    float32 heard = 0;      // its level as heard: its sound's gain at its drawn volume, which a bus's and its distance's will join
     bool begun = false;     // whether the update that starts it has run
 
-    private ctor adopt(AudioBufferSourceNode source, GainNode level, Sound sound, int64 order) {
+    private ctor adopt(AudioBufferSourceNode source, GainNode level, Sound sound, int64 order, float32 heard) {
         this.source = give source;
         this.level = give level;
-        this.heard = sound.gain();
+        this.heard = heard;
         this.sound = give sound;
         this.order = order;
     }
 
-    // A voice of `sound` in `context`, its `order`th play: a source of `buffer` into a gain at the sound's, into
-    // `master`, not yet started. A refusal answers the graph's error, and the nodes made for it are dropped unheard.
+    // A voice of `sound` in `context`, its `order`th play: a source of `buffer` detuned by `detune` cents into a gain at
+    // `level`, into `master`, not yet started. A refusal answers the graph's error, and the nodes made for it are dropped
+    // unheard.
     public ctor Result<VoiceRow, AudioError> make(BaseAudioContext context, ref GainNode master, ref Sound sound,
-                                                  AudioBuffer buffer, int64 order) {
-        Result<AudioBufferSourceNode, AudioError> ms = AudioBufferSourceNode.make(context: context, options: AudioBufferSourceOptions.make());
+                                                  AudioBuffer buffer, int64 order, float32 detune, float32 level) {
+        AudioBufferSourceOptions so = AudioBufferSourceOptions.make();
+        so.detune = detune;
+        Result<AudioBufferSourceNode, AudioError> ms = AudioBufferSourceNode.make(context: context, options: so);
         AudioBufferSourceNode s = match (give ms) {
             case Ok(value: x): give x;
             case Err(error: e): { return Result::Err(error: e); }
@@ -129,16 +132,16 @@ type resource VoiceRow {
             case Ok(value: x): give x;
             case Err(error: e): { return Result::Err(error: e); }
         };
-        AudioParam level = g.gain();
+        AudioParam param = g.gain();
         Optional<AudioError> why = failed(r: s.setBuffer(buffer: give buffer));
-        if (why.isNone()) { why = failed(r: level.setValue(value: sound.gain())); }
+        if (why.isNone()) { why = failed(r: param.setValue(value: level)); }
         if (why.isNone()) { why = failed(r: s.connect(destination: g)); }
         if (why.isNone()) { why = failed(r: g.connect(destination: master)); }
         match (why) {
             case Some(value: e): { return Result::Err(error: e); }
             case None: {}
         };
-        return Result::Ok(value: VoiceRow.adopt(source: give s, level: give g, sound: copy sound, order: order));
+        return Result::Ok(value: VoiceRow.adopt(source: give s, level: give g, sound: copy sound, order: order, heard: level));
     }
 
     // Names it the voice `voice`, once its place is taken.
@@ -363,6 +366,14 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
         return Result::Ok(value: Unit::Unit);
     }
 
+    // What a play draws for a spread of `by` either way: by × (2u − 1) for one draw u in [0, 1), worked in float64; for
+    // a spread of 0, 0 and nothing drawn.
+    private fn float64 spread(float32 by) {
+        if (!(by > 0)) { return 0; }
+        float64 u = this.picks.nextFloat();
+        return cast<float64>(by) * (2.0 * u - 1.0);
+    }
+
     // Gives the voice `id` names back to the table: its slot free at its next generation.
     private fn void release(int64 id) {
         bool down = this.slots.countDown(id: id);
@@ -390,11 +401,17 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
             case Some(value: b): give b;
             case None: { return Result::Err(error: AudioError::NotSupported); }
         };
+        // Its pitch, then its volume, each drawn only where the sound spreads it: the level the float32 of its gain times
+        // 10^(dB/20), worked in float64, and the level it is heard at when a voice is stolen.
+        float64 cents = this.spread(by: sound.randomPitch());
+        float64 db = this.spread(by: sound.randomVolume());
+        float32 level = cast<float32>(cast<float64>(sound.gain()) * pow(x: 10.0, y: db / 20.0));
         int64 order = this.plays + 1;
-        int64 victim = this.victimFor(sound: sound, priority: sound.priority(), heard: sound.gain(), order: order);
+        int64 victim = this.victimFor(sound: sound, priority: sound.priority(), heard: level, order: order);
         if (victim < 0) { return Result::Err(error: AudioError::TooManyVoices); }
-        Result<VoiceRow, AudioError> made =
-            VoiceRow.make(context: this.held, master: this.master, sound: sound, buffer: give buffer, order: order);
+        Result<VoiceRow, AudioError> made = VoiceRow.make(context: this.held, master: this.master, sound: sound,
+                                                          buffer: give buffer, order: order, detune: cast<float32>(cents),
+                                                          level: level);
         VoiceRow row = match (give made) {
             case Ok(value: v): give v;
             case Err(error: e): { return Result::Err(error: e); }

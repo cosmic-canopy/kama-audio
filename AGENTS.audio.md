@@ -55,8 +55,8 @@ attributes are parameters from that pool, set at once and never automated (decis
 test-first: the pool, the lower tier's `PannerNode`, its parameters and attributes, `AudioListener`, and the panner's
 render, `"equalpower"` and the three distance models, were built on 2026-12-16 (SPEC.md § Space: the panner and the
 listener), and a start at 0, Web Audio's "now", never counted late; `audio::sound` is under way: its `Mixer`, `Sound`,
-plays, stops with a fade, limits and stealing (steps 1 to 3, 2026-12-16), and the picks drawn from the mixer's seed
-(step 4a, 2026-12-18). AUD-43 to AUD-45 shipped on 2026-12-16. The move to kyoten's pin, 0.9.1165, waits for kama's fix of KAMA_GAPS.md
+plays, stops with a fade, limits and stealing (steps 1 to 3, 2026-12-16), the picks drawn from the mixer's seed and
+a play's random pitch and volume (steps 4a and 4b, 2026-12-18). AUD-43 to AUD-45 shipped on 2026-12-16. The move to kyoten's pin, 0.9.1165, waits for kama's fix of KAMA_GAPS.md
 KAUD-22, as the owner chose on 2026-12-16, its KR-531 port made (`7550801`).
 
 **AUD-29, a sample-exact loop, the first slice, shipped on 2026-12-15,** built test-first, depth-first, on the web and
@@ -1294,8 +1294,26 @@ natively. What it built is SPEC.md; how, session by session, follows.
          33 caught, two by a trap, 1 shown equivalent and 1 missed that no case can reach (SPEC.md § Proved by
          mutation, The picks). 616 cases natively in debug and release and 596 on wasm in debug and release, none
          failed, each seed's picks the same on every leg, the OS's seed read under node too.
-       - **Next:** step 4b, random pitch and volume; then 4c, `Oldest` and the case step 3's equivalent mutation waits
-         on.
+       - **Step 4b, built** (SPEC.md § The picks): `SoundOptions.randomPitch`, in cents either way, and `randomVolume`,
+         in dB either way, both 0 by default; a play's source detuned by the cents it draws, its gain its sound's at the
+         dB it draws, and that level the one stealing weighs. Details settled for the owner to object to:
+         - **a play draws its variation, then its pitch, then its volume,** from the mixer's one stream;
+         - **a spread draws only where it is above 0,** as a pick draws only where it has a choice, so a sound with no
+           spread moves no other sound's draws;
+         - **the pitch is uniform in cents and the volume uniform in dB,** Godot's log-uniform rate in [1/r, r] and its
+           ±dB (RESEARCH.md § 23.1), a step up as likely as the same step down;
+         - **a play's level is worked in float64 and rounded once to float32,** the sound's gain times 10^(dB/20);
+         - **stealing weighs the play's drawn level, and its voice is heard at it once playing,** so the draws come
+           before the steal, as 4a's order has them, and a play drawn quiet can be refused where one drawn loud steals;
+         - **a random volume whose loudest level, the gain at the top of its spread, passes a float32 is `Range` at the
+           make,** as a gain past it is; a random pitch is bounded only by being finite, since the lower tier clamps a
+           buffer source's rate to 1,024 either way.
+         Red first: the three new `variations` cases against a stub keeping both spreads and drawing neither. 19
+         mutations, 18 caught; the 19th, the level worked in float32, was missed at the case's gain of 0.5, where halving
+         is exact either way, and caught once the case moved to 0.3 and fails unless some play's level would differ so.
+         A second pass on the cases as they stand caught all 19 (SPEC.md § Proved by mutation, A play's pitch and
+         volume). 619 cases natively in debug and release and 599 on wasm in debug and release, none failed.
+       - **Next:** step 4c, `Oldest` and the case step 3's equivalent mutation waits on.
 
        **At the session of 2026-12-16** (the owner, on KAUD-22: "If we are not blocked by not bumping to latest kama we
        can continue on latest and wait... I know the linux box is working on const and it would be good for it to read

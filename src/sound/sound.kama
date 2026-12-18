@@ -10,16 +10,19 @@
 // - **`SoundOptions`** holds its gain, a linear gain (1), its priority, 0 the most important to 256 the least (128),
 //   and the fade a stop takes, in seconds (10 ms) (decisions 103 and 104); and the most voices of its own at once, 0
 //   for no limit but the mixer's (the default), with the rule that chooses which goes at it, `StealRule`; and how a
-//   play picks among its variations, `PickRule`, at random by weight and never the last twice running by default.
-// - **A play's pick** (decision 103) draws from its mixer's stream only where its rule has a choice. Where the sound is
-//   in its picks, its last variation and a shuffle's round, is kept only at a play taken, and every copy shares it.
+//   play picks among its variations, `PickRule`, at random by weight and never the last twice running by default;
+//   and a play's random pitch, in cents either way, and random volume, in dB either way, none by default (0).
+// - **A play's pick** (decision 103) draws from its mixer's stream only where its rule has a choice, then its pitch and
+//   its volume, each only where it spreads. Where the sound is in its picks, its last variation and a shuffle's round,
+//   is kept only at a play taken, and every copy shares it.
 // - **A refusal changes nothing:** no variations, or weights all 0, is `NotSupported`; a weight, the gain or the fade
-//   below 0 or not finite, a priority outside 0 to 256, or a voice limit below 0, `Range`; every sound the mixer
-//   declared held, `TooManySounds`; and no room in the mixer's memory, `OutOfMemory`.
+//   below 0 or not finite, a priority outside 0 to 256, a voice limit below 0, a random pitch or volume below 0 or not
+//   finite, or a random volume whose loudest play, its gain at the top of the spread, passes a float32, `Range`; every
+//   sound the mixer declared held, `TooManySounds`; and no room in the mixer's memory, `OutOfMemory`.
 
 import { audio::AudioBuffer, audio::AudioError, audio::AudioMemory, audio::mix::MixerState, audio::mix::MixerKey,
          std::memory::Shared, std::collections::ConstView, std::collections::FixedArray, std::memory::AllocError,
-         std::random::Rng };
+         std::random::Rng, std::math::pow };
 
 export { Sound, SoundOptions, StealRule, PickRule, Variation, SoundMixer };
 
@@ -71,6 +74,8 @@ type value SoundOptions {
     public isize voiceLimit = 0;   // the most voices of its own at once, 0 for no limit but the mixer's
     public StealRule steal = StealRule::Quietest;   // which of its voices goes at its limit
     public PickRule pick = PickRule::RandomNoRepeat;   // how a play picks among its variations
+    public float32 randomPitch = 0;    // the most cents a play's pitch moves either way, drawn at each play: none, 0
+    public float32 randomVolume = 0;   // the most dB a play's level moves either way, drawn at each play: none, 0
 
     public ctor make() {}
 }
@@ -230,6 +235,10 @@ type resource Sound implements Copyable<This>(bare: give) {
         if (options.priority < 0 || options.priority > 256 || options.voiceLimit < 0) {
             return Result::Err(error: AudioError::Range);
         }
+        // A spread's loudest play, its gain times 10^(spread/20), must be a finite float32 too, worked in float64.
+        if (!inRange(value: options.randomPitch) || !inRange(value: options.randomVolume)) { return Result::Err(error: AudioError::Range); }
+        float64 loudest = cast<float64>(options.gain) * pow(x: 10.0, y: cast<float64>(options.randomVolume) / 20.0);
+        if (!(loudest <= cast<float64>(MOST_FLOAT))) { return Result::Err(error: AudioError::Range); }
         Shared<MixerState, AudioMemory> shared = mixer.stateFor(key: MixerKey.mint());
         if (!shared.hasRoom()) { return Result::Err(error: AudioError::TooManySounds); }
         AudioMemory memory = shared.memory();
@@ -313,5 +322,15 @@ type resource Sound implements Copyable<This>(bare: give) {
     public const fn PickRule picking() {
         SoundOptions o = this.state.options();
         return o.pick;
+    }
+
+    public const fn float32 randomPitch() {
+        SoundOptions o = this.state.options();
+        return o.randomPitch;
+    }
+
+    public const fn float32 randomVolume() {
+        SoundOptions o = this.state.options();
+        return o.randomVolume;
     }
 }

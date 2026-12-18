@@ -1728,18 +1728,21 @@ public API alone (decision 2), so a program could build it itself.
   mixer's place from its make to its last drop. The mixer holds at most `soundCapacity`
   sounds at once.
 - **`SoundOptions.make()`** holds how it plays, and the sound's `gain()`, `priority()`, `fade()`, `voiceLimit()`,
-  `steal()` and `picking()` answer them:
+  `steal()`, `picking()`, `randomPitch()` and `randomVolume()` answer them:
   - `gain`, a linear gain from 0, 1 by default (decision 104);
   - `priority`, 0 the most important to 256 the least, 128 by default (decision 103);
   - `fade`, the seconds a stop fades over, 0.01 by default (decision 104);
   - `voiceLimit`, the most of its own voices playing at once, 0 by default for none but the mixer's (decision 103);
   - `steal`, a `StealRule`, which of its own voices a play at its limit takes (§ Limits and stealing), `Quietest` by
     default;
-  - `pick`, a `PickRule`, how a play picks among its variations (§ The picks), `RandomNoRepeat` by default.
+  - `pick`, a `PickRule`, how a play picks among its variations (§ The picks), `RandomNoRepeat` by default;
+  - `randomPitch`, the most cents a play's pitch moves either way, and `randomVolume`, the most dB its level moves
+    either way, each drawn at each play (§ The picks), 0 by default for none (decision 103).
 - **Its refusals change nothing,** checked in this order:
   - weights summing to 0, no variations included, are `NotSupported`;
-  - a weight, the gain or the fade below 0, infinite or NaN, a priority outside 0 to 256, or a voice limit below 0, is
-    `Range`;
+  - a weight, the gain, the fade, the random pitch or the random volume below 0, infinite or NaN, a priority outside 0
+    to 256, or a voice limit below 0, is `Range`; so is a random volume whose loudest play, the gain times
+    10^(randomVolume/20) worked in float64, is past the largest float32;
   - every sound the mixer declared held is `TooManySounds`;
   - no room in the mixer's memory for any of its blocks is `OutOfMemory`. A refusal at the last block gives the place
     back as its state drops.
@@ -1769,12 +1772,18 @@ public API alone (decision 2), so a program could build it itself.
   been asked. A sound of another mixer is refused before anything is drawn.
 - **A shuffle's round is a byte a variation,** drawn from the mixer's memory with the sound (§ `audio::sound::Sound`);
   a sound of another rule draws none.
+- **A play's random pitch and volume are drawn after its variation,** the pitch first, each with one draw u in [0, 1)
+  only where its spread is above 0, and worked in float64:
+  - its pitch, randomPitch × (2u − 1) cents, its voice's source's `detune` as a float32, uniform in cents, so the rate
+    is log-uniform, as Godot draws it (RESEARCH.md § 23.1);
+  - its volume, randomVolume × (2u − 1) dB, its voice's level the float32 of the sound's gain times 10^(dB/20). That
+    level is the voice's gain and how loud it is heard when a voice is stolen (§ Limits and stealing).
 
 ### Voices
 
-- **`play(sound:)` plays a sound now** (decisions 103 and 104), and answers `Result<Voice, AudioError>`. The voice is a
-  `AudioBufferSourceNode` of one of the sound's variations into a `GainNode` at the sound's gain, into the master, made
-  at the call.
+- **`play(sound:)` plays a sound now** (decisions 103 and 104), and answers `Result<Voice, AudioError>`. The voice is an
+  `AudioBufferSourceNode` of one of the sound's variations, at the pitch drawn, into a `GainNode` at the level drawn
+  (§ The picks), into the master, made at the call.
 - **The mixer's next `update()` starts it,** before the context's: its source started at 0, Web Audio's "now", so it is
   heard from the quantum that flush lands in, as a start at the call would be. A voice stopped or stolen before that
   update is never heard, and takes no command to end.
@@ -1811,8 +1820,8 @@ public API alone (decision 2), so a program could build it itself.
 **A play with no room steals** (decision 103), as FMOD's Core API steals and Unity virtualizes: never a higher priority
 for a lower, then the quietest (RESEARCH.md § 23.3). Each detail was settled in AUD-30's first part:
 - **A voice's importance:** its sound's priority first, a lower priority (a higher number) less important; then how
-  loud it is heard, for now its sound's gain, the quieter less important; then its play's order, the older less
-  important. A bus's level and the distance join "heard" as they are built.
+  loud it is heard, for now its level, its sound's gain at the volume its play drew, the quieter less important; then
+  its play's order, the older less important. A bus's level and the distance join "heard" as they are built.
 - **A sound at its own limit,** `voiceLimit` above 0 with that many of its own voices playing, takes one of its own by
   its `StealRule`, whatever room the mixer has:
   - `Quietest`, the default: its least important voice, by the mixer's own rule within its one priority, when that is
@@ -1915,8 +1924,11 @@ voices' limits):
 - a voice of 256 frames of 0.5 stopped in the frame of its play, before the update that starts it, is taken and not
   playing at once, and the render is silent from frame 0 to 256.
 
-`tests/src/variation_tests.kama`, the `variations` cases, 9 of them, each seen red against a stub that took the first
-variation weighted above 0 whatever the rule and kept nothing, then proved by mutation (§ Proved by mutation, The picks).
+`tests/src/variation_tests.kama`, the `variations` cases, 12 of them. Nine were seen red against a stub that took the
+first variation weighted above 0 whatever the rule and kept nothing (step 4a), and three against one that kept a random
+pitch and volume and drew neither (step 4b), the range case then sharpened with a loud and a quiet gain, and the first
+moved from a gain of 0.5 to 0.3 once a mutation was missed there; each was proved by mutation (§ Proved by mutation,
+The picks, A play's pitch and volume).
 Each play is heard alone in its update's quantum, a test's variation k 64 frames of (k + 1) / 16, so the level heard
 names it; what is due is the rules of § The picks written again in the tests, apart from the package's code, on std's
 `Rng` at the mixer's seed:
@@ -1933,7 +1945,17 @@ names it; what is due is the rules of § The picks written again in the tests, a
   `RandomNoRepeat` of two the next play taken is the other variation, and by `Shuffle` of three the round the refused
   play was among plays each once, each play as due with the refused play's draw spent;
 - two mixers of seed 99 pick the same 64 plays of eight variations weighted alike, as due, and one of seed 100 others;
-- a mixer's seed is none by default, and two mixers given none pick 64 plays of eight apart.
+- a mixer's seed is none by default, and two mixers given none pick 64 plays of eight apart;
+- at seed 13, `Random` of a ramp up weighted 1 and one down weighted 2, at gain 0.3, ±300 cents and ±6 dB: each of 16
+  plays' quantum is, frame for frame, its variation detuned by the cents drawn through a gain at the level drawn,
+  rendered alone through the lower tier, its draws the variation's, then the pitch's, then the volume's; some play is
+  detuned by more than a cent, and some play's level, worked in float64 and rounded once, is another worked in float32;
+- in a mixer of two voices, a sound at ±12 dB, at the first seed whose draws make the second play the quieter and the
+  third louder than it: the third steals the second, the first, older and louder, playing on; and at the first seed
+  whose third draw is quieter than both: the third is `TooManyVoices`, both playing on;
+- random pitch and volume are 0 by default; a random pitch or volume of −1, NaN, infinity or minus infinity is
+  `Range`; a random volume of 780 dB at gain 1, 10^39 at its loudest, is `Range`, and 760 taken; 760 at gain 10 is
+  `Range`, and 780 at gain 0.01 taken.
 
 `tests/src/steal_tests.kama`, the `priority` and `voice-stealing` cases, 6 and 7 of them. Ten were seen red against
 a stub that never stole, answering `TooManyVoices` wherever the mixer was full, and that started a voice at its play;
@@ -4923,3 +4945,17 @@ played whatever the pick. **The equivalent:** `open`'s arm for `Sequential` clos
 sequential pick never asks it. **The missed:** the running sum passed at equality, `u <= sum` for `u < sum`, which
 differs only where a draw times the open total lands exactly on a running sum, about once in 2^52 draws, so no seed a
 case could search for reaches it.
+
+### A play's pitch and volume (AUD-30's first part, 2026-12-18)
+
+The three cases were seen red against a stub that kept a random pitch and volume and drew neither. **19 mutations in one
+pass, the native tests built in debug, three copies run side by side, each restored byte for byte**
+(`.scratch/aud30-step4/m4b.json`). **18 were caught and 1 was missed, caught once its case was sharpened; a second pass
+on the cases as they stand caught all 19.** The caught: either spread's range unchecked; the loudest level unchecked,
+reckoned without the gain, or with its dB as power; a spread drawn from at 0, drawn upward alone, or as 1 whatever it
+is; the volume drawn before the pitch, or the pitch by the volume's spread; the play's level its sound's gain, reckoned
+without the gain, or with its dB as power; a play weighed at its sound's gain when it steals, or its voice once
+playing; the detune never set, or turned; and the voice's gain its sound's. **The sharpened:** the level worked in
+float32, the gain times the float32 of 10^(dB/20), which at the case's gain of 0.5, a power of 2, is the float64
+product rounded once, every play's alike. At 0.3 play 4's level is one float32 step apart, and the case now fails as
+proving nothing unless some play's level is.

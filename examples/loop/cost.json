@@ -343,6 +343,20 @@
           17251374
         ],
         "why": "Raised by AUD-30's first part's step 2c, a stop's fade (04a076c, decision 107), read from CI's Linux job on 0da6001, its 3 runs the same to the instruction: 750 more a second of audio, 0.0043 %, so 2 more in each of the 375 quanta. Counted function by function in a container on this Mac (aarch64, clang 18.1.3, glibc 2.39, Valgrind 3.22.0; the build with -g counting the stripped build's total to the instruction), 4aa70a5 against 04a076c: the whole rise is in Engine::render, 9,000 instructions a second of audio there, 24 a quantum, and no other function moved. Line by line it is the fade's test after each node renders, whether the node has a fade and its block sounds, and the node's state, three fields larger with the fade's first frame, length and level, copied out of the node table for each node. The loop stops no source with a fade, so its render is otherwise unchanged."
+      },
+      {
+        "date": "2026-12-18",
+        "kama": "0.9.1136+g856223c0",
+        "arch": "x86_64",
+        "cc": "clang 21.1.8",
+        "libc": "glibc 2.43",
+        "valgrind": "valgrind-3.26.0",
+        "runs": [
+          17258499,
+          17258499,
+          17258499
+        ],
+        "why": "Raised by AUD-47's first part, a hold from now (aef8bca, decision 108), read from CI's Linux job on aef8bca, its 3 runs the same to the instruction: 7,125 more a second of audio, 0.04 %, so 19 more in each of the 375 quanta. Counted function by function in a container on this Mac (aarch64, clang 18.1.3, glibc 2.39, Valgrind 3.22.0; the build with -g), b9af461 against aef8bca: 5,250 more a second there, 14 a quantum, all of it in two functions and no other function moved. Engine::stageSnapshot, 10 a quantum: the snapshot's header carries the last four landings, 64 bytes, copied into the staged copy each quantum, the triple buffer's copy inlined into it. Engine::renderQuantum, 4 a quantum: its test after the drain of whether a change from now was applied, so a landing is recorded. The loop makes no change from now, so its render is otherwise unchanged."
       }
     ]
   }

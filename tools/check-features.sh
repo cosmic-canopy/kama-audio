@@ -15,8 +15,10 @@
 #   6. Its budget is `—` while planned, and once a rung is built the measurement its example's rows share (decisions 90,
 #      96 and 98), held to that example's records, its example the row's own:
 #      - `<n.n> KB · <n.nn> MB, the <example>'s`: the page route's web code, the latest `code` of examples/<example>/
-#        web-size.json's `page` build for some emcc, in KB of 1,000 bytes to one decimal; and the context's memory on
-#        the web, the latest `context` of examples/<example>/cost.json's `memory.wasm`, in MB of 1,000,000 bytes to two;
+#        web-size.json's `page` build for some emcc, in KB of 1,000 bytes to one decimal; and the audio's memory on the
+#        web, the latest `context` of examples/<example>/cost.json's `memory.wasm` and, where the record has one, the
+#        latest `mixer`, sfx's (AUD-30's step 7), in MB of 1,000,000 bytes to two: what the sounds' own buffers draw,
+#        content as the loop's WAV is, is apart;
 #      - `<n.n> KB, what <flag> adds to the <example>'s`, a feature behind a flag (decision 90): the page build less the
 #        page build without it, `page-no-<flag>` in lower case, for the same emcc.
 #      Either may be followed by `; ` and the cost's causes, which this guard does not read.
@@ -180,7 +182,9 @@ line $line: \"$f\" says $kb KB, the $ex's, and examples/$ex/web-size.json's page
                 problems="$problems
 line $line: \"$f\" shares the $ex's measurement, and examples/$ex/cost.json does not exist"
             else
-                memory=$(recordValues "$costs" memory wasm context | awk -F '\t' 'NF == 2 { last = $2 } END { if (last != "") printf "%.2f", last / 1000000 }')
+                memory=$({ recordValues "$costs" memory wasm context | sed 's/^/context\t/'
+                           recordValues "$costs" memory wasm mixer | sed 's/^/mixer\t/'; } |
+                    awk -F '\t' 'NF == 3 { last[$1] = $3 } END { if ("context" in last) printf "%.2f", (last["context"] + last["mixer"]) / 1000000 }')
                 [ "$mb" = "$memory" ] || problems="$problems
 line $line: \"$f\" says $mb MB, the $ex's, and examples/$ex/cost.json's wasm memory says ${memory:-nothing}${memory:+ MB}"
             fi

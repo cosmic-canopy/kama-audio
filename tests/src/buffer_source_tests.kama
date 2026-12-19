@@ -1491,10 +1491,10 @@ unsafe fn void bufferSourceTests(ref Tally t) {
               why: looping(frames: 100, length: 1000, options: loopFrom(start: 20, end: 50), offset: 0, duration: 100,
                            check: loopForDuration));
     t.verdict(name: "buffer-source: a loop's points and the loop itself change while it plays", why: loopChanges());
-    t.verdict(name: "buffer-source: a playbackRate of 2 reads every other frame, and it ends at its buffer's end",
+    t.verdict(name: "playback-rate: a playbackRate of 2 reads every other frame, and it ends at its buffer's end",
               why: pitched(frames: 300, rate: 48000, length: 400, options: rated(playbackRate: 2, detune: 0), when: 0, offset: 0,
                            duration: -1, check: everyOther));
-    t.verdict(name: "buffer-source: a detune of 1,200 cents doubles the rate",
+    t.verdict(name: "playback-rate: a detune of 1,200 cents doubles the rate",
               why: pitched(frames: 300, rate: 48000, length: 400, options: rated(playbackRate: 1, detune: 1200), when: 0,
                            offset: 0, duration: -1, check: everyOther));
     t.verdict(name: "resample-voice: a rate of 0.5 reads between frames linearly, and past the last frame extrapolates",
@@ -1509,7 +1509,7 @@ unsafe fn void bufferSourceTests(ref Tally t) {
     t.verdict(name: "sub-sample-start: an offset between frames reads between them",
               why: pitched(frames: 600, rate: 48000, length: 200, options: rated(playbackRate: 1, detune: 0), when: 0,
                            offset: 10.25, duration: -1, check: offsetBetween));
-    t.verdict(name: "buffer-source: a negative rate plays backwards from its offset, and ends at its buffer's start",
+    t.verdict(name: "playback-rate: a negative rate plays backwards from its offset, and ends at its buffer's start",
               why: pitched(frames: 300, rate: 48000, length: 300, options: rated(playbackRate: -1, detune: 0), when: 0,
                            offset: 50, duration: -1, check: backwards));
     t.verdict(name: "buffer-source: a duration counts the buffer it plays at its rate",
@@ -1520,14 +1520,14 @@ unsafe fn void bufferSourceTests(ref Tally t) {
     t.verdict(name: "buffer-source: between the loop's last frame and its start, the reader reads loopStart's",
               why: pitched(frames: 100, rate: 48000, length: 200, options: slowLoop, when: 0, offset: 0, duration: -1,
                            check: seamBetween));
-    t.verdict(name: "buffer-source: the rate is read once a quantum, at its first frame", why: kRate());
-    t.verdict(name: "buffer-source: a rate past 1,024 is clamped to it, as Chromium's and WebKit's are",
+    t.verdict(name: "playback-rate: the rate is read once a quantum, at its first frame", why: kRate());
+    t.verdict(name: "playback-rate: a rate past 1,024 is clamped to it, as Chromium's and WebKit's are",
               why: pitched(frames: 5000, rate: 48000, length: 100, options: rated(playbackRate: 2000, detune: 0), when: 0,
                            offset: 0, duration: -1, check: clamped));
     t.verdict(name: "buffer-source: going backwards, a duration counts what it plays too",
               why: pitched(frames: 300, rate: 48000, length: 300, options: rated(playbackRate: -1, detune: 0), when: 0,
                            offset: 50, duration: 20, check: backwardsForItsDuration));
-    t.verdict(name: "buffer-source: a rate past -1,024 is clamped to it",
+    t.verdict(name: "playback-rate: a rate past -1,024 is clamped to it",
               why: pitched(frames: 5000, rate: 48000, length: 100, options: rated(playbackRate: -2000, detune: 0), when: 0,
                            offset: 4999, duration: -1, check: clampedBackwards));
     t.verdict(name: "sub-sample-start: a duration made from frame 51, whose time multiplies back past it, plays 51 frames",
@@ -1590,8 +1590,8 @@ unsafe fn void bufferSourceTests(ref Tally t) {
     t.verdict(name: "buffer-source: a source that fills one quantum ends in it, read by that quantum's update",
               why: endsInItsQuantum());
     t.verdict(name: "resample-voice: a whole frame is read exactly beside a frame that is not finite", why: wholeBesideInfinity());
-    t.verdict(name: "buffer-source: a detune automated while it plays takes effect from its quantum", why: detuneAutomated());
-    t.verdict(name: "buffer-source: a rate that is not a number holds its frame, as a rate of 0 does",
+    t.verdict(name: "playback-rate: a detune automated while it plays takes effect from its quantum", why: detuneAutomated());
+    t.verdict(name: "playback-rate: a rate that is not a number holds its frame, as a rate of 0 does",
               why: pitched(frames: 300, rate: 48000, length: 300, options: rated(playbackRate: 0, detune: 2000000), when: 0,
                            offset: 0, duration: -1, check: heldStill));
     t.verdict(name: "same-samples: reading between frames makes the same bits on every leg",

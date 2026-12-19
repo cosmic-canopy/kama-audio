@@ -254,6 +254,9 @@ featureCase "an MB that is not the wasm memory's last entry fails, naming it" \
 featureCase "an MB that is the wasm memory's first entry fails" \
     "$(featureFail $'7: "Gain" says 2.30 MB, the loop\'s, and examples/loop/cost.json\'s wasm memory says 2.34 MB')" \
     FEATURES.md 's/\| 123\.5 KB · 2\.34 MB, the loop.s \|$/| 123.5 KB · 2.30 MB, the loop\x27s |/'
+featureCase "an MB is the context's and the mixer's where the record has a mixer, as sfx's does" \
+    "$(printf 'check-features: FAIL —\n    line 7: "Gain" says 2.34 MB, the loop\x27s, and examples/loop/cost.json\x27s wasm memory says 2.36 MB\n    line 8: "Loop points, exact" says 2.34 MB, the loop\x27s, and examples/loop/cost.json\x27s wasm memory says 2.36 MB\nexit 1')" \
+    examples/loop/cost.json 's/"context": 2340496,/"context": 2340496,\n          "mixer": 20000,/'
 featureCase "a row with no cost record fails, naming it" \
     "$(printf 'check-features: FAIL —\n    line 7: "Gain" shares the loop\x27s measurement, and examples/loop/cost.json does not exist\n    line 8: "Loop points, exact" shares the loop\x27s measurement, and examples/loop/cost.json does not exist\nexit 1')" \
     rm examples/loop/cost.json

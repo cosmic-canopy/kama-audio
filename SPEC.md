@@ -5141,7 +5141,7 @@ equivalent and dropped** (`.scratch/play97/mutate4.py`, each file restored byte 
 
 ### The feature map's guard: each built row held by name and to its example's records (AUD-29's step 6, 2026-12-14)
 
-`tools/check-features.sh` takes a root, and the gate holds it to 13 crafted repositories, each a map of three built
+`tools/check-features.sh` takes a root, and the gate holds it to 14 crafted repositories, each a map of three built
 rows and the loop's two records as their tools write them, with one change. Red first: under the old guard, which read
 no record and took a word anywhere in `tests/` as holding a test, every case failed. **22 of 22 caught, none by a
 hang** (`.scratch/rows/mutate_features.py`, the guard restored byte for byte after each):
@@ -5156,6 +5156,10 @@ hang** (`.scratch/rows/mutate_features.py`, the guard restored byte for byte aft
 - the refusals: another example's measurement, no web-size record, no cost record, a flag with no build without it,
   the KB and the MB unchecked, and the root operand ignored: each by its case;
 - a `partial` row's budget left unread: by the pass case, whose WAV row is `partial`.
+
+The MB took the mixer's beside the context's where a record has one, sfx's (AUD-30's step 7, 2026-12-19): red first,
+the 14th crafted repository, whose record's last wasm entry has a mixer, passing under the guard before it. **2 of 2
+caught:** the mixer left out, by that case; and each part's first entry read, by the pass case.
 
 ### A second thread's start held to its own bound, and the window counted from it (decision 102, 2026-12-14)
 

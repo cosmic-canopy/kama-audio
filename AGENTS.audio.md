@@ -61,8 +61,8 @@ over 10 ms, a voice weighed through them when the mixer steals (step 5, decision
 plays, the listener moved by the mixer, and a steal weighing distance (step 6, decision 110, 2026-12-18), and each
 source's start reported, and `examples/sfx`'s first form, offline to its golden on every leg and live natively and on
 both web routes, held bit for bit to its scene rebuilt from where each play started, its player, its player's web code
-held to its record, and its costs measured, the scene's instructions counted on CI's Linux job (step 7's first part and
-its second's first five pieces, decision 111, 2026-12-18 and 19); and AUD-47's first three parts, a hold, a ramp and
+held to its record, its costs measured, the scene's instructions counted on CI's Linux job, and the first part's
+FEATURES rows measured by it (step 7's first part and its second's first six pieces, decision 111, 2026-12-18 and 19); and AUD-47's first three parts, a hold, a ramp and
 a target from now, each begun where its command lands, the program side placing it there once the snapshot says, and each
 parameter's smoothing time, which makes its `setValue` a ramp from now (decision 108, 2026-12-18). AUD-43 to AUD-45 shipped on 2026-12-16. The move to kyoten's pin, 0.9.1165, waits for kama's fix of KAMA_GAPS.md
 KAUD-22, as the owner chose on 2026-12-16, its KR-531 port made (`7550801`).
@@ -1749,12 +1749,21 @@ natively. What it built is SPEC.md; how, session by session, follows.
        - **Found on the way:** the loop's render reads 0.627 to 0.654 ms of one core a second of audio here against its
          record's 0.592, so its times warn on this Mac. That record was written on 2026-12-16 before the parameter pool
          (`8106574`), whose 6.19 % more instructions CI's count recorded; the rest is the podman machine's load.
+       - **Step 7's second part, its sixth piece, built:** the first part's FEATURES rows measured, their budgets
+         sfx's, `157.7 KB · 2.62 MB, the sfx's`: its page route's web code, and the memory of its offline context and its
+         mixer on wasm32, `tools/check-features.sh` now adding a record's mixer to its context where it has one, its
+         sounds' buffers apart as the loop's WAV is. Built: sounds and their variations, voices, voice limits and
+         stealing, priority, buses, emitters and placed plays, and the lower tier's the scene uses, a stop's fade, a
+         change from where it lands and the panner's place. Partial, a rung each built: the listener (one), panning (equal
+         power), distance attenuation (its three models) and playback rate and detune (linear). The voices' 12 cases print
+         as `voices:`, the map's name, and the 8 cases of a source's rate and detune as `playback-rate:`, so each row is
+         held by its own name. Red first, the guard's 14th crafted repository passing under the guard before it; 2
+         mutations, both caught. The package's tests natively in debug: 694 cases, none failed.
        - **Next:** CI first: read `1b74075`'s macOS job, the first to run the sfx web legs, then this push's. Then
          sfx's instructions from CI's Linux job's warning, recorded with `node tools/loop-cost.mjs instructions record
          --example sfx` and the gate's `KAMA_AUDIO_INSTRUCTIONS=0` on sfx's leg dropped, as the loop's first count was
-         (`1c062a2`); then the first part's FEATURES rows measured: `tools/check-features.sh` reading a record's mixer
-         beside its context, and the sound tier's rows' budgets sfx's; and the loop's times re-recorded here, on a quiet
-         machine, with the pool's reason.
+         (`1c062a2`), which closes step 7 and with it AUD-30's first part: its ROADMAP row and kyoten's FIRST-SLICE told
+         what reaches KYR-15. And the loop's times re-recorded here, on a quiet machine, with the pool's reason.
 
        **At the session of 2026-12-16** (the owner, on KAUD-22: "If we are not blocked by not bumping to latest kama we
        can continue on latest and wait... I know the linux box is working on const and it would be good for it to read

@@ -571,25 +571,25 @@ unsafe fn string startsReported() {
 }
 
 unsafe fn void voiceTests(ref Tally t) {
-    t.verdict(name: "voice: a play is heard from frame 0, its variation through its sound's gain, playing until the update after its end",
+    t.verdict(name: "voices: a play is heard from frame 0, its variation through its sound's gain, playing until the update after its end",
               why: plays());
-    t.verdict(name: "voice: each voice reads the frame its source started on once an update reads it, none once it is freed",
+    t.verdict(name: "voices: each voice reads the frame its source started on once an update reads it, none once it is freed",
               why: startsReported());
-    t.verdict(name: "voice: a variation weighted 0 never plays", why: weightZeroSilent());
-    t.verdict(name: "voice: every voice held a play less important than each is TooManyVoices, and the update after a voice's end frees its slot for a new voice at its next generation",
+    t.verdict(name: "voices: a variation weighted 0 never plays", why: weightZeroSilent());
+    t.verdict(name: "voices: every voice held a play less important than each is TooManyVoices, and the update after a voice's end frees its slot for a new voice at its next generation",
               why: frees());
-    t.verdict(name: "voice: a voice holds its sound, the program's copy dropped, until it is freed",
+    t.verdict(name: "voices: a voice holds its sound, the program's copy dropped, until it is freed",
               why: keepsSound());
-    t.verdict(name: "voice: a refused play gives its voice back, a play with no room for its source or its gain answering as the graph does and another mixer's sound InvalidAccess; a start refused at the update leaves the voice gone",
+    t.verdict(name: "voices: a refused play gives its voice back, a play with no room for its source or its gain answering as the graph does and another mixer's sound InvalidAccess; a start refused at the update leaves the voice gone",
               why: refusedPlays());
-    t.verdict(name: "voice: the mixer's voice tables are drawn from its memory at its make, sized by voiceCapacity",
+    t.verdict(name: "voices: the mixer's voice tables are drawn from its memory at its make, sized by voiceCapacity",
               why: voiceMemory());
-    t.verdict(name: "voice: a stop fades the voice over its sound's fade from the quantum it lands in, freeing the voice at once while its nodes play out the fade",
+    t.verdict(name: "voices: a stop fades the voice over its sound's fade from the quantum it lands in, freeing the voice at once while its nodes play out the fade",
               why: stopsWithFade());
-    t.verdict(name: "voice: a sound of fade 0 stops at the quantum its stop lands in", why: stopOfFadeZero());
-    t.verdict(name: "voice: a voice stopped before the update that starts it is never heard", why: stoppedUnheard());
-    t.verdict(name: "voice: a stop drops the voice's copy of its sound at once, its place free for a new sound while the fade plays out",
+    t.verdict(name: "voices: a sound of fade 0 stops at the quantum its stop lands in", why: stopOfFadeZero());
+    t.verdict(name: "voices: a voice stopped before the update that starts it is never heard", why: stoppedUnheard());
+    t.verdict(name: "voices: a stop drops the voice's copy of its sound at once, its place free for a new sound while the fade plays out",
               why: stopDropsSound());
-    t.verdict(name: "voice: a stop on a voice gone or naming none is VoiceGone, never reaching a voice that took its slot, and one with the backlog full TooManyCommands, changing nothing",
+    t.verdict(name: "voices: a stop on a voice gone or naming none is VoiceGone, never reaching a voice that took its slot, and one with the backlog full TooManyCommands, changing nothing",
               why: voiceStopRefusals());
 }

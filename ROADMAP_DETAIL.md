@@ -71,7 +71,8 @@ kyoten's fps example (KYR-65).
     past a limit stolen, on two buses under the master. It is rendered offline to its golden on every leg, and played
     live natively and on both web routes, muted, as the loop is, its costs recorded as the loop's are.
   - **asked on the way:** over how long a level changed while a voice plays ramps, decided for the buses when their
-    row came up: 10 ms by default, each bus able to set its own (decision 109); and how far
+    row came up: 10 ms by default, each bus able to set its own (decision 109); how a program moves the listener,
+    decided for the emitters: through the mixer, its moves gliding as an emitter's (decision 110); and how far
     ahead of the update's playhead a frame's plays are stamped on each route, measured.
 - **What it builds:**
   - the upper tier: sounds and their variations, sound definitions as data, voices, limits and stealing, virtual voices,

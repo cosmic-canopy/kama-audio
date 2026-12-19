@@ -2914,3 +2914,38 @@ long. Every point is from the peer's own docs or source; what none says is named
 - **Unity's** docs for `AudioSource.volume` and `AudioMixer.SetFloat` say nothing of a ramp; its issue 24176, "Audio
   mixer clicks when changing volume in playmode", was a regression fixed in 6000.0.84f1.
 
+### 23.7 Where the listener is moved from (decision 110)
+
+Read on 2026-12-18 for step 6, the emitters: what moves each peer's listener, and how its upper tier and its lower share
+it. FMOD's pages came back empty to the fetcher at fmod.com and were read from its documentation's CDN
+(`d1s9dnlmdewoh1.cloudfront.net/2.03/api/`); Wwise's current SDK page refused the fetch (403), so its 2017.2.1 header
+stands for it.
+- **FMOD Studio** moves the listener with `Studio::System::setListenerAttributes(listener, attributes,
+  attenuationposition)`, an index, its position, velocity, forward and up, and an optional "Position used for
+  calculating attenuation". "The programmer needs to call Studio::System::setListenerAttributes once per frame for the
+  listener", and "It is important to update all orientations before calling Studio::System::update. If some
+  orientations are set before Studio::System::update and some are set afterwards, then some frames may end up having
+  old positions relative to others." Studio and Core share it: "When calling Studio::System::setNumListeners and
+  Studio::System::setListenerAttributes, there is no need to call the equivalent Core API functions
+  System::set3DNumListeners and System::set3DListenerAttributes, as FMOD Studio passes the information into the Core API
+  automatically" (`studio-api-3d-events.html`, 2.03); Core's own call says "Users of the Studio API should call
+  Studio::System::setListenerAttributes instead of this function" (`core-api-system.html`). Whether Studio re-applies
+  its listener over a direct Core set, neither page says.
+- **miniaudio 0.11.26's engine** moves its own: `ma_engine_listener_set_position`, `_set_direction` and `_set_world_up`
+  each set the engine's `ma_spatializer_listener`, the lower tier's (`miniaudio.h`, lines 78389–78396, 11390 and
+  11396). An engine holds several, each sound heard from its closest (`ma_engine_find_closest_listener`, line 11387),
+  and a spatialized sound's gains are smoothed over 8 ms by default (lines 77974–77980), its spatializer's own default
+  360 frames, "7.5ms @ 48K" (line 52272).
+- **Wwise** makes a listener a game object: `SetListeners`, `AddListener` and `SetDefaultListeners` name which game
+  objects an emitter is heard by (`AkSoundEngine.h`, lines 2754–2835, SDK 2017.2.1), and `SetPosition` places any game
+  object, listener or emitter (line 1430).
+- **The engines hear from the camera:** Unity's Audio Listener "is always added to the Main Camera by default", and
+  "Each scene can only have 1 Audio Listener" (docs.unity.com, 6000.7, `class-audio-listener`); Godot's
+  `AudioListener3D`, once `make_current()`, "will override the location sounds are heard from", and `clear_current()`
+  goes back "to use the current camera's listener" (docs.godotengine.org, 4.8); Unreal's `SetAudioListenerOverride`, on
+  the player controller, is "Used to override the default positioning of the audio listener", attaching it to a
+  component with an offset (dev.epicgames.com, 5.9). That page does not say where the default is; its forum answers say
+  the camera, not read at source.
+- **None leaves the listener to its lower tier:** where a peer has two, the upper moves it and the lower's call tells
+  the upper's users not to.
+

@@ -36,7 +36,7 @@ carrying none of the program's files (95), the loop's player measured on both we
 memory held and its times compared (98), its costs recorded with their causes (99), the loader that picks a web route
 (100), a device's errors with their cause (101), a second thread's start held to its own bound (102), the upper tier's
 voices, stealing, limit and variations (103), its mixer, emitters, fade and levels (104), a node's parameters past
-two (105) and its attributes (106), a stop's fade (107), a parameter's change from now (108) and a bus's glide (109),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
+two (105) and its attributes (106), a stop's fade (107), a parameter's change from now (108), a bus's glide (109) and the listener's mover (110),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
 This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
@@ -1509,7 +1509,15 @@ natively. What it built is SPEC.md; how, session by session, follows.
          proved by mutation with them. 7 mutations, all caught, the runner taught to apply a mutation of two edits (SPEC.md
          § Proved by mutation, Buses' weight in a steal). 665 cases natively in debug, none failed.
        - **Its cost:** none to the loop, which links no `audio::sound`.
-       - **Next:** step 6, emitters and placed plays on the panner, with `Farthest`, and the distance joining "heard".
+       - **Step 6's question, asked and decided** (decision 110): the mixer moves the listener, its moves recorded and
+         applied at the next update with the emitters', gliding over 10 ms by default, and the steal weighing it where it
+         was set. Asked first as a choice between the mixer's calls and the context's `AudioListener`; the owner asked
+         whether the first was the production answer and what the others do, and the peers were read at source
+         (RESEARCH.md § 23.7): FMOD Studio's `setListenerAttributes` passes the listener to FMOD Core, whose own call tells
+         Studio's users not to use it; miniaudio's engine moves its own; Wwise positions its listener as any game object;
+         Unity, Godot and Unreal hear from the camera. The owner took the recommendation.
+       - **Next:** step 6, emitters and placed plays on the panner, with `Farthest`, and the distance joining "heard",
+         built test-first on decisions 104 and 110.
 
        **At the session of 2026-12-16** (the owner, on KAUD-22: "If we are not blocked by not bumping to latest kama we
        can continue on latest and wait... I know the linux box is working on const and it would be good for it to read
@@ -5623,6 +5631,39 @@ Those questions stay in kyoten's `audio.md`.
        at once, which leaves every glide to the game and clicks a fader moved each frame.
      - **Why:** a level changed while voices play is a fader, a duck or a mix moving, never meant as a click, and the
        peers that guard it take about one mix step; 10 ms is the package's one declick length, a stop's.
+110. **Decided on 2026-12-18: the mixer moves the listener, each move applied at its next update and gliding over 10
+     ms by default, and a steal weighs a voice's distance from where the listener was set** (AUD-30's step 6;
+     decisions 2, 10, 103, 104, 108 and 109; RESEARCH.md § 23.7). The owner took the recommendation once asked whether
+     it was the production answer and what the others do.
+     - **The problem.** Every placed voice is heard from the context's one `AudioListener`. A listener moved each frame,
+       a camera, steps every placed sound's pan and distance at the frame rate unless its moves glide (decision 108),
+       and a full mixer's steal weighs each voice by its distance from it (decision 103), so whatever moves the listener
+       must give both.
+     - **The peers,** read at source: FMOD Studio's `setListenerAttributes`, called once a frame before its update,
+       passes the listener to FMOD Core, whose `set3DListenerAttributes` tells Studio's users to call Studio's instead;
+       miniaudio's engine moves its own (`ma_engine_listener_set_position`), its spatial gains smoothed over 8 ms; Wwise's
+       listener is a game object, placed by the `SetPosition` an emitter takes; Unity's, Godot's and Unreal's hear from
+       the camera unless a program says otherwise. None leaves the listener to its lower tier.
+     - **The rule:**
+       - **the mixer's own calls set the listener's position and its orientation,** forward and up, their names settled
+         at the build: each records the move, refusing only a value not finite, and the next `update()` applies it to
+         the context's `AudioListener`, before the context's update, so it lands in the flush that carries the frame's
+         emitters' moves, as FMOD asks every orientation set before its update;
+       - **its moves glide over a smoothing time of 10 ms by default,** decision 109's, which the mixer may set, 0 a
+         step, for a cut;
+       - **a steal weighs each voice's distance from the listener where it was set,** as it weighs a bus's level as set
+         (step 5's second part);
+       - **the context's `AudioListener` stays the lower tier's,** for a program's own panners, and its text says a
+         program with a mixer moves the listener through the mixer, as FMOD Core's says of Studio: a program that moves
+         it there directly moves what is heard, and the steal still weighs the mixer's record.
+     - **Turned down:** the program moving the context's `AudioListener` itself, Web Audio's one way, the mixer giving
+       its nine parameters a smoothing time at its make and the steal reading them as the last update rendered them: no
+       new API, but the mixer setting the lower tier's state at its make, a steal weighing the listener a frame and its
+       glide late, and no peer working so.
+     - **Why:** what a game says is where its sounds are and where it hears from, and the tier that places the sounds
+       places the listener, as every peer's upper tier does; it also leaves room for what grows past Web Audio's
+       listener, such as FMOD's separate position for attenuation, a third-person camera panning from the camera and
+       weighing distance from the character.
 
 ## Where the truth is
 

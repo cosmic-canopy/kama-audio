@@ -558,7 +558,7 @@ unsafe fn string refusals() {
 unsafe fn string noRoom(bool converting) {
     InlineArray<int64>#(4) cells = [0; (4)];
     UnsafePtr<int64> c = addr(of: cells[0]);
-    int64 parts = converting ? 42 : 38;
+    int64 parts = converting ? 43 : 39;
     InlineArray<bool>#(44) refusedAfter = [false; (44)];
     int64 budget = 0;
     while (budget <= 400000) {

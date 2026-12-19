@@ -1,0 +1,166 @@
+// started: the frame a source started on, reported on the way back (AUD-30's step 7; AGENTS.audio.md decisions 9, 32
+// and 111).
+// - A source's start is reported in the quantum its command lands in, carrying the frame it takes effect on: its own
+//   frame, the first frame it renders, or, for a start at 0, Web Audio's "now", or one already past, the first frame of
+//   that quantum. `startFrame()` answers it once an update has read the way back, and none before.
+// - A start scheduled ahead is reported when it lands, so it is known before the source plays.
+// - A refused start reports nothing and changes nothing: the program side's refusal sends nothing, and a start the audio
+//   side refuses, which no call sends, reports nothing either.
+// - The way back holds a node's start, its end and its freeing, three reports a row (stop_tests' `threeReportsARow`).
+
+import { Tally, named, takes, refuses, constantIn, bufferSourceIn, bufferOf, idAt, refusedIn,
+         audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer,
+         audio::RenderRequest, audio::ConstantSourceNode, audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions };
+
+export { startedTests, framed, unframed };
+
+// The package's seam: a start no call would send.
+fn bool forgeStartIn(ref OfflineAudioContext context, int64 node, int64 frame) {
+    return context.forgeStart(node: node, frame: frame);
+}
+
+// ---- helpers ----------------------------------------------------------------------------------------------------------
+
+// Why `got` is not the frame `want`, or nothing.
+fn string framed(Optional<int64> got, int64 want, const ref string what) {
+    return match (got) {
+        case Some(value: f): f == want ? "" : "${what} read frame ${f} where ${want} was due";
+        case None: "${what} read no frame where ${want} was due";
+    };
+}
+
+// Why `got` is a frame, or nothing.
+fn string unframed(Optional<int64> got, const ref string what) {
+    return match (got) {
+        case Some(value: f): "${what} read frame ${f} where none was due";
+        case None: "";
+    };
+}
+
+// An offline context of `length` frames at 48 kHz rendering one quantum an update, or none.
+fn Optional<OfflineAudioContext> quantumContext(int64 length) {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: length, sampleRate: 48000);
+    o.framesPerUpdate = 128;
+    o.nodeCapacity = 8;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    return match (give made) { case Ok(value: c): Optional::Some(value: give c); case Err(error: e): Optional::None; };
+}
+
+// ---- the cases --------------------------------------------------------------------------------------------------------
+
+// A start at 0 is reported at the first frame of the quantum it lands in, read by the update that renders it: none
+// before the start, none before that update, 0 for one sent before the render, 384 for one sent after three quanta; a
+// second start is refused and leaves it.
+unsafe fn string startsWhereItLands() {
+    Optional<OfflineAudioContext> got = quantumContext(length: 1024);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<ConstantSourceNode> r1 = constantIn(context: context, offset: 1);
+    ConstantSourceNode c1 = match (give r1) { case Some(value: n): give n; case None: { return "the first constant was refused"; } };
+    string why = unframed(got: c1.startFrame(), what: "a constant never started");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: c1.start(when: 0), what: "the first start");
+    if (!why.isEmpty()) { return why; }
+    why = unframed(got: c1.startFrame(), what: "the first constant, before an update");
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    context.update();
+    why = framed(got: c1.startFrame(), want: 0, what: "the first constant, started before the render");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    context.update();
+    Optional<ConstantSourceNode> r2 = constantIn(context: context, offset: 1);
+    ConstantSourceNode c2 = match (give r2) { case Some(value: n): give n; case None: { return "the second constant was refused"; } };
+    why = takes(r: c2.start(when: 0), what: "the second start");
+    if (!why.isEmpty()) { return why; }
+    why = unframed(got: c2.startFrame(), what: "the second constant, before an update");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    why = framed(got: c2.startFrame(), want: 384, what: "the second constant, started after three quanta");
+    if (!why.isEmpty()) { return why; }
+    why = refuses(r: c2.start(when: 0), want: "InvalidState", what: "a second start");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    why = framed(got: c2.startFrame(), want: 384, what: "the second constant, after a second start was refused");
+    if (!why.isEmpty()) { return why; }
+    return framed(got: c1.startFrame(), want: 0, what: "the first constant, later");
+}
+
+// A start at a frame ahead is reported at its own frame when it lands, before the source plays: a constant at frame
+// 1,000 and one at 128, a quantum's edge, read 1,000 and 128 at the first update; a buffer source started between
+// frames 1,000 and 1,001 reads 1,001, the first frame it renders.
+unsafe fn string startsAtItsFrame() {
+    Optional<OfflineAudioContext> got = quantumContext(length: 2048);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<ConstantSourceNode> r1 = constantIn(context: context, offset: 1);
+    ConstantSourceNode ahead = match (give r1) { case Some(value: n): give n; case None: { return "the first constant was refused"; } };
+    Optional<ConstantSourceNode> r2 = constantIn(context: context, offset: 1);
+    ConstantSourceNode edge = match (give r2) { case Some(value: n): give n; case None: { return "the second constant was refused"; } };
+    Optional<AudioBufferSourceNode> rb = bufferSourceIn(context: context, options: AudioBufferSourceOptions.make());
+    AudioBufferSourceNode between = match (give rb) { case Some(value: n): give n; case None: { return "the buffer source was refused"; } };
+    Optional<AudioBuffer> made = bufferOf(channels: 1, length: 64, rate: 48000);
+    AudioBuffer b = match (give made) { case Some(value: x): give x; case None: { return "the buffer was refused"; } };
+    string why = takes(r: between.setBuffer(buffer: give b), what: "the buffer's set");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: ahead.start(when: 1000.0 / 48000.0), what: "the start at frame 1,000");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: edge.start(when: 128.0 / 48000.0), what: "the start at frame 128");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: between.start(when: 1000.5 / 48000.0, offset: 0, duration: Optional::None), what: "the start at frame 1,000.5");
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    context.update();
+    why = framed(got: ahead.startFrame(), want: 1000, what: "a constant started at frame 1,000, at the first update");
+    if (!why.isEmpty()) { return why; }
+    why = framed(got: edge.startFrame(), want: 128, what: "a constant started at frame 128, at the first update");
+    if (!why.isEmpty()) { return why; }
+    return framed(got: between.startFrame(), want: 1001, what: "a buffer source started at frame 1,000.5, at the first update");
+}
+
+// A start already past when its command lands takes effect at the first frame of the quantum it lands in, and is
+// reported there: one at frame 100 sent after two quanta reads 256.
+unsafe fn string lateStartReported() {
+    Optional<OfflineAudioContext> got = quantumContext(length: 1024);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    context.update();
+    context.update();
+    Optional<ConstantSourceNode> r1 = constantIn(context: context, offset: 1);
+    ConstantSourceNode c = match (give r1) { case Some(value: n): give n; case None: { return "the constant was refused"; } };
+    string why = takes(r: c.start(when: 100.0 / 48000.0), what: "the start at frame 100");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    return framed(got: c.startFrame(), want: 256, what: "a start at frame 100 landing after two quanta");
+}
+
+// A start the audio side refuses reports nothing: a second start of a constant that started at 0, forged as no call
+// sends one, is refused and counted, and the constant still reads 0.
+unsafe fn string refusedReportsNothing() {
+    Optional<OfflineAudioContext> got = quantumContext(length: 1024);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<ConstantSourceNode> r1 = constantIn(context: context, offset: 1);
+    ConstantSourceNode c = match (give r1) { case Some(value: n): give n; case None: { return "the constant was refused"; } };
+    string why = takes(r: c.start(when: 0), what: "the start");
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    context.update();
+    context.update();
+    if (!forgeStartIn(context: context, node: idAt(slot: 0, generation: 1), frame: 0)) { return "the forged start found no room"; }
+    context.update();
+    int64 refused = refusedIn(context: context);
+    if (refused != 1) { return "the audio side refused ${refused} commands where the forged start was due"; }
+    return framed(got: c.startFrame(), want: 0, what: "the constant, once a second start was refused on the audio side");
+}
+
+unsafe fn void startedTests(ref Tally t) {
+    t.verdict(name: "started: a start at 0 reads the first frame of the quantum it lands in, once an update reads it, and a refused start leaves it",
+              why: startsWhereItLands());
+    t.verdict(name: "started: a start ahead reads its own frame, the first it renders, when it lands, before the source plays",
+              why: startsAtItsFrame());
+    t.verdict(name: "started: a start already past when it lands reads the first frame of the quantum it lands in",
+              why: lateStartReported());
+    t.verdict(name: "started: a start the audio side refuses reports nothing", why: refusedReportsNothing());
+}

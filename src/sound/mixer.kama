@@ -274,6 +274,9 @@ type resource VoiceRow {
 
     public const fn bool started() { return this.begun; }
 
+    // The frame its source started on, once an update read it (decision 111).
+    public const fn Optional<int64> startFrame() { return this.source.startFrame(); }
+
     public const fn int64 id() { return this.voice; }
 
     public const fn int64 played() { return this.order; }
@@ -729,6 +732,17 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
 
     // Whether `voice` plays: false once it was freed, its id naming nothing.
     public const fn bool playing(Voice voice) { return this.slots.countOf(id: voice.id) > 0; }
+
+    // The frame `voice` started on, on the context's clock (decision 111): its source's start, at the first frame of the
+    // quantum the update that started it landed in, read by a later update. None before that update reads it, and for a
+    // voice that is freed or names none.
+    public const fn Optional<int64> startFrame(Voice voice) {
+        if (!this.playing(voice: voice)) { return Optional::None; }
+        return match (this.voices[cast<isize>(slotOf(id: voice.id))]) {
+            case Some(value: v): v.startFrame();
+            case None: Optional::None;
+        };
+    }
 
     // Its master, a copy (decision 109): the bus every other is under, into the destination.
     public fn Bus master() { return copy this.top; }

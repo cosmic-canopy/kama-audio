@@ -44,9 +44,10 @@
 // - **A source keeps its start's and its stop's frames** (decision 32), and renders from the one up to the other, inside
 //   a quantum or at its edge; a later stop replaces an earlier one. A start or a stop already past when it lands takes
 //   effect at the quantum it lands in, counted late, but a start at frame 0, which only a time of 0 makes, Web Audio's
-//   "now", is a call with no time of its own and never late. In the quantum that renders up to its stop, a source
-//   ends: it reports `Event::Ended` on the way back, Web Audio's `ended`, and, released, it can no longer sound, so the
-//   walk is due.
+//   "now", is a call with no time of its own and never late. A start applied is reported on the way back,
+//   `Event::Started` with the frame it takes effect on (decision 111), in the quantum it lands in, so one scheduled ahead
+//   is known before it plays. In the quantum that renders up to its stop, a source ends: it reports `Event::Ended` on
+//   the way back, Web Audio's `ended`, and, released, it can no longer sound, so the walk is due.
 // - **A node's parameters are computed at every frame** (decisions 32 and 40 to 42, `automation.kama`): a gain
 //   multiplies its input by its gain's value at each frame, and a constant's output is its offset's value. A parameter's
 //   command adds to or cuts its timeline in the quantum it lands in, its frame as the call sent it, so a command landing
@@ -54,10 +55,10 @@
 //   landed in time. At the end of every quantum, each parameter of every node held keeps its value then, and its
 //   timeline drops the events the rule has passed, a node muted or silent too, so the audio side never holds more
 //   events than the program side counts.
-// - **The way back always has room for a report:** its capacity is twice the node capacity and once the buffer capacity.
-//   A node reports its end at most once and its freeing at most once, and a curve that it has left at most once, before
-//   the program side reads the reports, since only that read lets its slot, or its buffer's place, be taken again. So a
-//   report is never refused, and a row or a place never leaks.
+// - **The way back always has room for a report:** its capacity is three times the node capacity and once the buffer
+//   capacity (`reportsFor`). A node reports its start at most once, its end at most once and its freeing at most once,
+//   and a curve that it has left at most once, before the program side reads the reports, since only that read lets its
+//   slot, or its buffer's place, be taken again. So a report is never refused, and a row or a place never leaks.
 // - **A curve is reported at the end of the quantum it left in,** after every frame that could read it (decision 51).
 //
 // It runs on the audio thread for a real-time context, and on the program's thread for an offline render. Either way it
@@ -70,19 +71,25 @@ import { audio::AudioMemory, audio::AudioError, audio::rt::Ring, audio::rt::Slot
          SET_VALUE, LINEAR_RAMP, EXPONENTIAL_RAMP, SET_TARGET, CURVE_END, PANNER_PARAMETERS, Pan, panOf, std::math::floor,
          std::math::fmod, std::math::pow };
 
-export { Engine, Event, EngineNode, Output, Mark, BufferView, Player, engineFrom, positionAt, QUANTUM };
+export { Engine, Event, EngineNode, Output, Mark, BufferView, Player, engineFrom, positionAt, reportsFor, QUANTUM };
 
 // The frames of one render quantum: Web Audio's 128, until the engine's declared block (decision 15, AUD-9) makes it the
 // program's setting.
 comptime int64 QUANTUM = 128;
 
-// What the audio side reports on the way back (decision 9): a node freed, a source ended, and a curve whose event has
-// left, whose values it reads no more (decision 51). An error and a block handed back arrive with what sends them.
+// What the audio side reports on the way back (decision 9): a node freed, a source started, with the frame its start
+// takes effect on (decision 111), a source ended, and a curve whose event has left, whose values it reads no more
+// (decision 51). An error and a block handed back arrive with what sends them.
 type enum Event {
     Freed(int64 node),
+    Started(int64 node, int64 frame),
     Ended(int64 node),
     CurveDone(int64 buffer);
 }
+
+// The reports the way back holds for `nodes` rows and `buffers` places, so it always has room (the file's head): a
+// node's start, its end and its freeing, and a curve's end a place.
+fn int64 reportsFor(int64 nodes, int64 buffers) { return nodes * 3 + buffers; }
 
 // What the audio side keeps of a node, at its id's slot.
 type value EngineNode {
@@ -367,7 +374,7 @@ type resource Engine {
             Optional<Command> got = commands.pop();
             match (got) {
                 case Some(value: c): {
-                    this.apply(command: c);
+                    this.apply(command: c, events: events);
                     applied = applied + 1;
                 }
                 case None: { more = false; }
@@ -1043,7 +1050,7 @@ type resource Engine {
         }
     }
 
-    @noheap unsafe fn void apply(Command command) {
+    @noheap unsafe fn void apply(Command command, ref Ring<Event, AudioMemory> events) {
         match (command) {
             case Made(node: id, kind: k): {
                 if (this.nodes.put(id: id, value: EngineNode.make(kind: k))) {
@@ -1106,6 +1113,8 @@ type resource Engine {
                                 this.players[slotOf(id: id)].lead = l;
                             }
                             bool set = this.nodes.set(id: id, value: now);
+                            // always room: see the file's head
+                            bool reported = events.stage(item: Event::Started(node: id, frame: now.start));
                         }
                     }
                     case None: { this.refusedCount = this.refusedCount + 1; }

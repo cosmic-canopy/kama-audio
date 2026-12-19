@@ -408,12 +408,12 @@ made:
   - `eventCapacity`, the automation events every parameter of the context holds at once, 4,096 by default, four for
     each node row (decision 40);
   - `bufferCapacity`, 1,024 by default, the buffers its sources play and the curves its parameters hold at once, held for
-    its audio side (decisions 44 and 51): 192 bytes each on a 64-bit target, 168 on wasm32;
+    its audio side (decisions 44 and 51): 200 bytes each on a 64-bit target, 176 on wasm32;
   - `parameterCapacity`, 1,280 by default, the parameters past a node's own two that its nodes hold at once, an even
     count, taken two at a time (§ Parameters, The pool of a node's parameters; decisions 105 and 106): a panner's nine
     for each of 128 panners;
   - `memory`, `AudioMemory.global()` by default.
-- **What a make takes:** forty-one parts, drawn from `options.memory` once each and in this order: the slot table,
+- **What a make takes:** forty-two parts, drawn from `options.memory` once each and in this order: the slot table,
   the command ring, the backlog, the way back, the program side's connections (the connections and a list head for
   each slot, two allocations), the audio side (the chains of the pool, a head for each owner and a link for each chunk,
   two allocations, decision 105, its array of nodes, its connections, two allocations, the marks of the
@@ -421,15 +421,17 @@ made:
   channels a node carries, decision 38, and its parameters: their timelines, the events and a list head for each
   parameter, two allocations, the events' values, the parameters' states and the curves, then the buffers it holds and
   each slot's playback, and the snapshot's three copies, decision 55: their headers, then their rows, one a slot), the
-  rows' source states, a byte each, the rows' buffers, a buffer source's
+  rows' source states, a byte each, the frames the rows' sources started on, 8 bytes each (decision 111), the rows'
+  buffers, a buffer source's
   each (an `Optional<AudioBuffer>`, seven pointers wide: 56 bytes on a 64-bit target, 28 on wasm32), the buffer each
   row's source plays, the rows' loop attributes, the buffers' table and their samples' holds (decision 44), the
   program side's copy of the
   timelines (two allocations), the parameters' current values and its own chains of the pool (two), then the state;
   then the offline render's own
   (`audio::graph::OfflineRender`): its output (its samples, the box that counts them and the box its handles share),
-  its suspends, then the block that holds them. The way back has two places a
-  row and one a buffer; the source states, the rows' buffers and the buffer each plays have `nodeCapacity` places, and
+  its suspends, then the block that holds them. The way back has three places a
+  row and one a buffer (decision 111); the source states, their start frames, the rows' buffers and the buffer each
+  plays have `nodeCapacity` places, and
   the buffers' parts and the curves `bufferCapacity`; the array, the list heads, the marks, the order, the states and
   the blocks have one more, the destination's slot. The parameters' parts and the snapshot's rows have a row for each
   slot, the destination's, the listener's, then one for each chunk of the pool and the listener's four (decision 105),
@@ -448,20 +450,21 @@ made:
 
   | Capacity | Default | A row | wasm32 | At the default | wasm32 | Share |
   |---|---:|---:|---:|---:|---:|---:|
-  | `nodeCapacity` | 1,024 | 1,605 | 1,577 | 1,643,520 | 1,614,848 | 63.2 % |
-  | `eventCapacity` | 4,096 | 72 | 72 | 294,912 | 294,912 | 11.3 % |
-  | `bufferCapacity` | 1,024 | 192 | 168 | 196,608 | 172,032 | 7.6 % |
-  | `backlogCapacity` | 4,096 | 40 | 40 | 163,840 | 163,840 | 6.3 % |
-  | `connectionCapacity` | 4,096 | 32 | 32 | 131,072 | 131,072 | 5.0 % |
-  | `parameterCapacity` | 1,280 | 96 | 96 | 122,880 | 122,880 | 4.7 % |
-  | `ringCapacity` | 1,024 | 40 | 40 | 40,960 | 40,960 | 1.6 % |
+  | `nodeCapacity` | 1,024 | 1,653 | 1,625 | 1,692,672 | 1,664,000 | 63.7 % |
+  | `eventCapacity` | 4,096 | 72 | 72 | 294,912 | 294,912 | 11.1 % |
+  | `bufferCapacity` | 1,024 | 200 | 176 | 204,800 | 180,224 | 7.7 % |
+  | `backlogCapacity` | 4,096 | 40 | 40 | 163,840 | 163,840 | 6.2 % |
+  | `connectionCapacity` | 4,096 | 32 | 32 | 131,072 | 131,072 | 4.9 % |
+  | `parameterCapacity` | 1,280 | 96 | 96 | 122,880 | 122,880 | 4.6 % |
+  | `ringCapacity` | 1,024 | 40 | 40 | 40,960 | 40,960 | 1.5 % |
   | `suspendCapacity` | 64 | 8 | 8 | 512 | 512 | 0.02 % |
-  | the rest | | | | 6,676 | 5,928 | 0.3 % |
-  | **the context** | | | | **2,600,980** | **2,546,984** | |
+  | the rest | | | | 6,724 | 5,960 | 0.3 % |
+  | **the context** | | | | **2,658,372** | **2,604,360** | |
 
   - **A node row** is its slot in every part sized for the nodes (§ Parameters, Tested): its blocks, a quantum of
-    float32s for each channel a node carries, 1,024 of its bytes in stereo and 40.3 % of the context, then its
-    parameters, the way back's two reports, its snapshot's three copies, its place in the held list, the head of its
+    float32s for each channel a node carries, 1,024 of its bytes in stereo and 39.4 % of the context, then its
+    parameters, the way back's three reports, 24 bytes each since a start's carries its frame, and the frame its source
+    started on (decision 111), its snapshot's three copies, its place in the held list, the head of its
     chain of the pool's chunks on each side (decision 105), and its record on the audio side, 56 bytes with a source's
     fade (decision 107).
   - **`parameterCapacity`** is counted in parameters, two a chunk, so a chunk's 192 bytes are 96 a parameter: on each
@@ -614,12 +617,13 @@ so a quantum is a call.
   slot that holds a node; a connection naming a node it does not hold at that generation, one it holds already, or one
   past its declared connections; and a release of a node it does not hold at that generation, or has released. No
   call can send one, so each would be the package's bug, and the count is how it is seen.
-- **The way back** is a `Ring` of `audio::graph::Event`: `Freed(node)`, a source's `Ended(node)` (§ The render and the
-  first source), and `CurveDone(buffer)`, a curve the audio side reads no more (§ Parameters; decision 51). Each later
-  kind arrives with what sends it (decision 9): an error, a block handed back. **It always has room for a report:** its
-  capacity is twice the node capacity and once the buffer capacity. A node reports its end at most once and its freeing
-  at most once, and a curve at most once, before the program side reads the reports, since only that read lets its slot,
-  or its buffer's place, be taken again. A refused command reports nothing, but a refused curve, which still gives its
+- **The way back** is a `Ring` of `audio::graph::Event`: `Freed(node)`, a source's `Started(node, frame)` and
+  `Ended(node)` (§ The render and the first source; decision 111), and `CurveDone(buffer)`, a curve the audio side reads
+  no more (§ Parameters; decision 51). Each later kind arrives with what sends it (decision 9): an error, a block handed
+  back. **It always has room for a report:** its capacity is three times the node capacity and once the buffer capacity
+  (`reportsFor`), on the far side as on the shared route. A node reports its start at most once, its end at most once
+  and its freeing at most once, and a curve at most once, before the program side reads the reports, since only that
+  read lets its slot, or its buffer's place, be taken again. A refused command reports nothing, but a refused curve, which still gives its
   place back.
 - **The program side's read,** `ContextState.poll()`, takes each report in the order the audio side made them, and a
   node freed gives its row back to the table at the next generation. Its public caller is `update()` (AUD-5). Until the
@@ -1102,13 +1106,22 @@ Audio's `AudioDestinationNode`, its `destination` attribute, and its rendering a
     program's frame late under decision 33's batching, and a ramp already past takes effect at once (decision 32), so
     the fade is lost. miniaudio's `ma_sound_stop_with_fade_in_pcm_frames` fades from the engine's current frame, as
     this fades from the frame it lands in.
+- **Its start is reported, not Web Audio's** (decision 111): in the quantum its `Start` command lands in, the source
+  reports `Event::Started` on the way back with the frame its start takes effect on, its own frame, or, for a start at 0
+  or one already past, the first frame of that quantum. `startFrame()` answers that frame once an `update()` has read
+  it, `None` before and for a source never started, kept in its row beside its source state, 8 bytes a row, cleared
+  when the row is taken. A start ahead is reported when it lands, so it is known before the source plays; a refused
+  start reports nothing. It is how a program reads where a play made "now" began, as Unity's `timeSamples`, FMOD's
+  `Channel::getPosition` and miniaudio's `ma_sound_get_cursor_in_pcm_frames` let a game read where its sound is
+  (RESEARCH.md § 23.8).
 - **Its end is Web Audio's `ended` event, polled:** in the quantum that renders up to its stop, the source reports
   `Event::Ended` on the way back (decision 9), and `ended()` answers true once an `update()` has read it, kept in its
   row's source state. A source with no stop never ends.
 - **A started source can sound until it ends** (decision 4): released, it is kept and goes on sounding; once it ends,
   the walk is due and frees it. Released before its start, it is freed.
-- **The way back holds two reports a row,** twice `nodeCapacity` (and one a buffer, § Parameters): a node reports its end at most once and its freeing at
-  most once before the program reads them, and an update may render many quanta before it does.
+- **The way back holds three reports a row,** three times `nodeCapacity` (and one a buffer, § Parameters): a node
+  reports its start at most once, its end at most once and its freeing at most once before the program reads them, and
+  an update may render many quanta before it does, or the far side hold its posts through several (decision 81).
 - **Tested** (`tests/src/constant_tests.kama`, the `constant` cases, 14 of them, each seen red against a stub first,
   or, for the last three, against the mutations they were written for, and the start at 0 against the rule before it,
   which counted it late):
@@ -1144,12 +1157,24 @@ Audio's `AudioDestinationNode`, its `destination` attribute, and its rendering a
     its stop has read the way back, a stop on a quantum's edge ending in the quantum it closes, and never true for a
     source with no stop;
   - a released source is kept while it plays and freed once it ends, its row back;
-  - four released sources that end and are freed within one update, in a context of four rows, all come back: the
-    way back held their eight reports;
+  - four released sources that start, end and are freed within one update, in a context of four rows and one
+    buffer's place, all come back: the way back held their twelve reports (eight, and no buffer's place declared
+    smaller, until a start's report, decision 111);
   - a stop after the end changes nothing;
   - a source reports its end once: a held source that ended early does not fill the way back through sixteen more
     quanta, so a released source ending at the last of them is freed;
   - a stop at 0, called once frames 0 to 256 are rendered, stops the source at frame 256 and is not counted late.
+- **A start's report, tested** (`tests/src/started_tests.kama`, the `started` cases, 4 of them, three seen red against
+  a stub answering none and the fourth written for a mutation that went uncaught, each proved by mutation (§ Proved by
+  mutation, A start's report)), one quantum an update:
+  - a constant never started reads none, and none after its start at 0 before an update; one started at 0 before the
+    render reads 0 after the first update, and one started at 0 after three quanta reads none until the update that
+    renders the quantum it lands in, then 384; a second start is `InvalidState` and leaves it 384;
+  - a constant started at frame 1,000 and one at 128, a quantum's edge, read 1,000 and 128 at the first update, before
+    either plays, and a buffer source started at frame 1,000.5 reads 1,001, the first frame it renders;
+  - a constant started at frame 100, its command landing after two quanta, reads 256;
+  - a second start of a constant that started at 0, forged as no call sends one, is refused and counted on the audio
+    side, and the constant still reads 0.
 - **A stop's fade, tested** (the same file's `stop-fade` cases, 7 of them; six seen red against a stub that stopped
   with no fade, the fade of 0 green on it and proved by mutation, as the fifth case's last part, written before the
   mutations ran, was (§ Proved by mutation, A stop's fade)):
@@ -1435,7 +1460,9 @@ The pool adds two (decisions 105 and 106): `Chain(node, chunk)`, a chunk of the 
   - a freed node's events come back, one at frame 0 too;
   - a node the render does not run passes its events all the same;
   - each call sends its frame, a ramp with nothing before it its anchor first, naming the ramp's frame;
-  - an event takes 72 bytes (64 until the curve), and a node row 1,605 in stereo on a 64-bit target and 1,577 on wasm32,
+  - an event takes 72 bytes (64 until the curve), and a node row 1,653 in stereo on a 64-bit target and 1,625 on wasm32,
+    its three reports on the way back 72 of them and the frame its source started on 8 (1,605 and 1,577 until a start's
+    report, decision 111, which made every report 24 bytes where it was 16),
     the snapshot's three copies of its row 48 of them, its place in the audio side's list of the held 8, the heads
     of its chains of the pool's chunks on each side 16, the first of each parameter's calls waiting behind a change
     from now 16, and each parameter's smoothing time 16 (1,589 and 1,561 until the smoothing time, decision 108; 1,573
@@ -1617,7 +1644,7 @@ Web Audio's § AudioBufferSourceNode).
   (RESEARCH.md § 14.1, disagreement 3).
   A looping source plays until its stop or its duration, which counts what the loop plays; turned off while it plays,
   it plays on to its buffer's end and ends.
-- **`stop(when:)`, `stopWithFade(when:, fade:)` and `ended()` are a constant source's,** a fade taking every channel
+- **`stop(when:)`, `stopWithFade(when:, fade:)`, `ended()` and `startFrame()` are a constant source's,** a fade taking every channel
   of its buffer alike. It ends in the quantum that plays its buffer's last frame,
   its duration's last, or its stop: a buffer of one quantum from frame 0 ends in that quantum.
 - **With no buffer it plays silence, and a buffer set after its start plays from its offset** from the quantum its
@@ -1659,8 +1686,9 @@ Web Audio's § AudioBufferSourceNode).
     handle is dropped; once both have ended, both sides let it go and the samples are freed;
   - a start sends `install`, `cue` and `start`, a second source of the buffer no install, and a set after a start
     `attach`;
-  - the options declare 1,024 buffers, none is `NotSupported`, and each takes 192 bytes on a 64-bit target, 168 on
-    wasm32 (184 and 160 until every slot array listed its held, AUD-43);
+  - the options declare 1,024 buffers, none is `NotSupported`, and each takes 200 bytes on a 64-bit target, 176 on
+    wasm32, its report on the way back 24 of them (192 and 168 until a start's report, decision 111; 184 and 160 until
+    every slot array listed its held, AUD-43);
   - a write into a buffer a source plays goes to a copy: the source plays the ramp it took, every handle reads the
     write, a later source plays it, and the old block is freed once the source is done; with no room for the copy the
     write is `OutOfMemory`, the buffer unchanged, and taken with room; before any start a write draws nothing;
@@ -1980,6 +2008,10 @@ public API alone (decision 2), so a program could build it itself.
   its next generation, so its id names nothing from then on and never reaches the voice that takes the slot.
 - **`playing(voice:)`** answers whether the voice is held: from its play until the update that frees it or its stop,
   and false for a voice freed or `Voice.none()`.
+- **`startFrame(voice:)`** answers the frame the voice started on, on the context's clock (decision 111): its source's
+  `startFrame()`, the first frame of the quantum the update that started it landed in, read by a later update. `None`
+  before that update reads it, and for a voice freed, even with its slot serving another, or `Voice.none()`. A game reads
+  where a play began from it, and `examples/sfx` rebuilds its live render offline from it.
 - **`stop(voice:)` stops a voice with its sound's fade** (decisions 104 and 107): its source's
   `stopWithFade(when: 0, fade:)`, so it fades from the quantum the stop lands in, then stops, a fade of 0 a cut. The
   voice is freed at once, its slot serving a new voice at its next generation, and its nodes, dropped, play out the fade
@@ -2168,7 +2200,7 @@ the budget swept byte by byte, and the fifth written, each proved by mutation (�
   first draws two blocks, its variations and its state, and one of its makes at least was refused after its first; the
   second draws three, its round's marks between them, and was refused after each of its first two (step 4a).
 
-`tests/src/voice_tests.kama`, the `voice` cases, 11 of them. Six were seen red against a stub first, a play always
+`tests/src/voice_tests.kama`, the `voice` cases, 12 of them. Six were seen red against a stub first, a play always
 refused and a mixer drawing no voice tables; then `plays` was sharpened with a variation longer than two updates,
 `refusedPlays` with a row for the source alone and `voiceMemory` with a refusal after the second draw, and
 `firstHeard` was written, a stopgap the picks replaced (§ The picks); three of the stop's were seen red against a stub taking every stop, then two sharpened with
@@ -2176,7 +2208,8 @@ a stale voice's stop after its slot was taken again, and the fourth, a stopped v
 written after a mutation keeping the stopped voice's row went uncaught, and seen red against it. With the start moved
 to the update and the stealing (§ Limits and stealing), `stoppedUnheard` was written and `refusedPlays` made to read
 the buffer's refusal at the update, both seen red against a stub that started a voice at its play, and `frees` now
-plays a quieter sound where the mixer is full. Each was proved by mutation (§ Proved by mutation, The voices, A stop's fade, The
+plays a quieter sound where the mixer is full. `startsReported` was seen red against a stub answering none, then
+sharpened with a new voice in a stopped one's slot (decision 111). Each was proved by mutation (§ Proved by mutation, The voices, A stop's fade, The
 voices' limits):
 - a sound of 300 frames of 0.5 at gain 0.5 is heard at 0.25 from frame 0 to 300 and silent after, its voice playing
   after its play and after the updates to frames 128 and 256, and freed four updates in;
@@ -2207,7 +2240,10 @@ voices' limits):
   is `TooManyCommands`, the voice playing on through the next update, and then a stop is taken, the voice no longer
   playing;
 - a voice of 256 frames of 0.5 stopped in the frame of its play, before the update that starts it, is taken and not
-  playing at once, and the render is silent from frame 0 to 256.
+  playing at once, and the render is silent from frame 0 to 256;
+- in a mixer of two voices, each voice reads the frame its source started on (decision 111): none before an update, 0
+  for a play before the first, 384 for one after three, the first still 0; none once the first is stopped, and none
+  still once a third play takes its slot and reads 512; none for `Voice.none()`.
 
 `tests/src/variation_tests.kama`, the `variations` cases, 12 of them. Nine were seen red against a stub that took the
 first variation weighted above 0 whatever the rule and kept nothing (step 4a), and three against one that kept a random
@@ -3170,9 +3206,9 @@ front of it, the converter when the rates differ, and the snapshot the program r
   then. The state is drawn at the rate asked, or the device's, and, when the device gave another, a converter
   (`RateConverter`, its rates whole, pulled at most the device's period at a time) boxed in a block of the memory; the
   feed is filled in, and the device started.
-- **What a make takes:** the feed's block, the block the device's events are read into, the state's thirty-six parts
-  (the offline context's, less the offline render's), and with a converter its three parts and its block: thirty-eight
-  or forty-two allocations.
+- **What a make takes:** the feed's block, the block the device's events are read into, the state's thirty-seven parts
+  (the offline context's, less the offline render's), and with a converter its three parts and its block: thirty-nine
+  or forty-three allocations.
 - **What a make answers instead:** `NotSupported` for channels outside 1 to 32, a node's channels outside 1 to 32, a
   capacity below one, a `parameterCapacity` below zero or odd, a rate outside 3,000 to 768,000 Hz or not whole, a `latencyHint` in seconds that is not finite (Web
   Audio's IDL `TypeError`, folded in as for a rate; a negative one is handed on, the user agent's to clamp), a request
@@ -3496,10 +3532,12 @@ page route on the web). Both run the far side through one host, `audio::graph::F
 
 ### Tested
 
-`tests/src/bymessage_tests.kama`, the `by message` cases, 21 of them, each seen red against a stub that left every
+`tests/src/bymessage_tests.kama`, the `by message` cases, 23 of them, each seen red against a stub that left every
 context in place first, but the refused copy's, the two installs' and the `loop-exact` graph's, written after the first
-build, and the two the third part added for `FarHost`, each proved by mutation (§ Proved by mutation), and the far
-side's walk, seen red against its walk over every row (AUD-43):
+build, and the two the third part added for `FarHost`, each proved by mutation (§ Proved by mutation), the far
+side's walk, seen red against its walk over every row (AUD-43), and the two of a start's report (decision 111), the
+first seen red against a stub answering none and the second proved by mutation (§ Proved by mutation, A start's
+report):
 - the make posts the far side its options, made at the device's first callback from its own memory, nothing rendered
   before and a quantum a callback of 128 after, and every block of it given back once the context and the device go;
 - the `loop-exact` golden's graph, 2 s of noise looped whole through a ramping gain from frame 37, plays by message as
@@ -3512,6 +3550,11 @@ side's walk, seen red against its walk over every row (AUD-43):
   is refused; with a ring of 3, a post read just after a flush sent more pops only what it says was drained, so six
   makes all arrive unrefused;
 - a source's end and a node's freeing read as in place, each route run;
+- a constant started at 0 once the device has played two quanta reads none after the update that flushes it, and 256
+  at the update after the device plays the quantum it lands in, each route run;
+- with one buffer for its posts and a copy paced at 512 bytes a quantum, a buffer source and three constants, each
+  started and stopped at 0 and dropped, land at the third quantum, end there and are freed at the fourth, neither
+  posted; the four rows are held until the next post, which carries their twelve reports, and then none is;
 - with a budget of 512 bytes, a buffer of 384 floats lands at the third quantum, and a constant made in the next flush
   with it: the first two quanta silent, the third and fourth exactly the constant's 1,000 and the buffer's frames;
 - two installs in one flush each play their own samples;
@@ -5542,3 +5585,20 @@ play's distance, now moved in x and z under `Farthest`; its y left out of the vo
 voices as far by slot rather than the oldest, now a tie whose newer voice holds the slot a stopped one left; and the
 frame's starts ordered with the listener at the origin, or each later voice in the walk taken at a level of 1, caught
 by a new case in a context of one buffer once its nearer play was the earlier in the walk.
+
+### A start's report (AUD-30's step 7, its first part, 2026-12-18)
+
+The `started` cases but the last, the `voice` case `startsReported` and the first of the two `web-routes` cases were
+seen red against a stub answering none; the way back's three reports a row and the far side's were green on it, since
+it reported no start. **17 mutations in a first pass, 14 caught, none by a trap or a hang**
+(`.scratch/aud30-step7/m1.json`, the native tests built in debug, three copies run side by side, each restored byte for
+byte): the way back sized for two reports a row by `reportsFor`, by the program side's make or by the far side's; a
+start reported at its command's frame, at its quantum's first frame, never, or, late, at its own frame; its report
+ignored or read a quantum off; a row's frame not cleared when it is taken, or cleared to 0; a frame of 0 read as none;
+and a voice's frame always none, or 0. **Two caught once their cases were sharpened**, all 17 then run again on them
+(`m2.json`, 16 caught): a start the audio side refuses reported all the same, which no call sends, caught by a fourth
+`started` case through a forged start, `forgeStart`, the tests' seam; and the mixer reading a voice's slot whatever its
+generation, caught once the case's mixer was of two voices, so a new play takes the stopped voice's slot. **One shown
+equivalent:** the far side's post sized for two reports a row and every row. A post holds two reports for each node it
+still holds, and a third only for a node freed, whose rows it no longer posts; a posted row is 24 bytes, its 16 and its
+index, as a report is, so such a post always has room. Its ring and its post are sized from one value all the same.

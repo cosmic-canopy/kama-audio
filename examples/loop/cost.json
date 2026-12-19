@@ -59,6 +59,13 @@
           "context": 2600980,
           "buffer": 384200,
           "why": "AUD-47's third part (decision 108): each parameter's smoothing time, kept on the program side alone, 8 bytes a parameter: 16 a node row (16,384 B at the 1,024 rows) and 16 a chunk of the pool (10,240 B at its 640 chunks); and 96 B a context, the destination's and the listener's twelve parameters'. 26,720 B on both pointer widths; the buffer unchanged."
+        },
+        {
+          "date": "2026-12-18",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2658372,
+          "buffer": 384200,
+          "why": "AUD-30's step 7, its first part, a start's report (decision 111): the way back holds three reports a row where it held two, each 24 bytes where it was 16 since a start's carries its frame, and each row keeps the frame its source started on, so 48 bytes a node row, 72 for its reports where they were 32 and 8 for its frame, 49,152 B at the loop's 1,024 nodes; a buffer's place's report 8 more, 8,192 B at its 1,024; and the state's own field for the frames, 48 B on a 64-bit target and 32 on wasm32. 57,392 B in all, 57,376 on wasm32; the buffer unchanged."
         }
       ]
     },
@@ -120,6 +127,13 @@
           "context": 2546984,
           "buffer": 384124,
           "why": "AUD-47's third part (decision 108): each parameter's smoothing time, kept on the program side alone, 8 bytes a parameter: 16 a node row (16,384 B at the 1,024 rows) and 16 a chunk of the pool (10,240 B at its 640 chunks); and 96 B a context, the destination's and the listener's twelve parameters'. 26,720 B on both pointer widths; the buffer unchanged."
+        },
+        {
+          "date": "2026-12-18",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2604360,
+          "buffer": 384124,
+          "why": "AUD-30's step 7, its first part, a start's report (decision 111): the way back holds three reports a row where it held two, each 24 bytes where it was 16 since a start's carries its frame, and each row keeps the frame its source started on, so 48 bytes a node row, 72 for its reports where they were 32 and 8 for its frame, 49,152 B at the loop's 1,024 nodes; a buffer's place's report 8 more, 8,192 B at its 1,024; and the state's own field for the frames, 48 B on a 64-bit target and 32 on wasm32. 57,392 B in all, 57,376 on wasm32; the buffer unchanged."
         }
       ]
     }

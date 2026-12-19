@@ -5,6 +5,13 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- `AudioBufferSourceNode.startFrame()` and `ConstantSourceNode.startFrame()`: the frame a source started on, on the
+  context's clock, its start's own frame, or, for a start at 0 or one already past, the first frame of the quantum its
+  command landed in; read on the way back by the update after that quantum, `None` before (AUD-30's step 7, decision
+  111, 2026-12-18). Not Web Audio's, whose sources report only their end. The way back holds three reports a row, a
+  start, an end and a freeing, each 24 bytes where it was 16, and a row keeps its frame: a node row costs 48 bytes more,
+  1,653 in stereo (1,625 on wasm32), a buffer's place 8 more, 200 (176), and a context 2,658,372 bytes at the defaults
+  (2,604,360), the render's output apart.
 - `distanceGain(model:, distance:, refDistance:, maxDistance:, rolloffFactor:)`: the gain a panner's distance model
   gives at a distance from the listener, the render's own formula worked in float64, "linear"'s rolloffFactor clamped,
   for a program that weighs a sound by how it will be heard before a panner renders it (AUD-30's step 6, its second

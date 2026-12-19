@@ -13,7 +13,7 @@
 // `ManualDevice`'s page route delivers the page's messages at its next callback and the far side's at the next update,
 // on the test's one thread.
 
-import { Tally, named, takes, countedIn, routeIs, routedOf, playOn, optionsAt, contextOn, playsAsOffline, playheadAtUpdate,
+import { Tally, named, takes, framed, unframed, countedIn, routeIs, routedOf, playOn, optionsAt, contextOn, playsAsOffline, playheadAtUpdate,
          valueFromTheSnapshot, rowReusedReadsItsOwn, silentDestination, countsOf, realtimeAudioHeldIn, realtimeRefusedIn,
          realtimeRowsHeldIn, bufferOf, std::collections::DynamicArray, audio::AudioMemory, audio::AudioError,
          audio::AudioContext, audio::AudioContextOptions, audio::ManualDevice, audio::ManualDeviceOptions,
@@ -245,6 +245,35 @@ unsafe fn string endsAndFrees(bool byMessage) {
     return rows == 0 ? "" : "the dropped constant's row did not come back: ${rows} held";
 }
 
+// A source's start comes back on the way back (decision 111): a constant started at 0 once the device has played two
+// quanta lands in the third and reads 256 at the update after it, none before, by message as in place.
+unsafe fn string startReported(bool byMessage) {
+    Optional<ManualDevice> md = routedOf(interleaved: true, byMessage: byMessage);
+    ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: optionsAt(rate: 0, memory: AudioMemory.global()));
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    string route = routeIs(context: context, byMessage: byMessage);
+    if (!route.isEmpty()) { return route; }
+    context.update();
+    if (!playOn(device: device, frames: 256)) { return "the device did not run"; }
+    context.update();
+    Result<ConstantSourceNode, AudioError> mc = ConstantSourceNode.make(context: context, options: ConstantSourceOptions.make());
+    ConstantSourceNode c = match (give mc) { case Ok(value: n): give n; case Err(error: e): { return "the constant was refused"; } };
+    AudioDestinationNode d = context.destination();
+    string why = takes(r: c.connect(destination: d), what: "the connect");
+    if (why.isEmpty()) { why = takes(r: c.start(when: 0), what: "the start"); }
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    why = unframed(got: c.startFrame(), what: "the constant, before the quantum its start lands in");
+    if (!why.isEmpty()) { return why; }
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+    context.update();
+    return framed(got: c.startFrame(), want: 256, what: "the constant, at the update after its start landed");
+}
+
 // A buffer's samples are copied at most the budget a quantum, and its flush lands whole once they have, the flush behind
 // it after it: with 512 bytes a quantum, a buffer of 384 floats lands at the third quantum, and so does a constant made
 // in the next flush, so the first two quanta are silent, and the third plays both.
@@ -291,6 +320,68 @@ unsafe fn string pacedCopy() {
     if (!why.isEmpty()) { return why; }
     if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
     return playsLine(device: device, frames: 128, first: 1129, step: 1, when: "the quantum after");
+}
+
+// The far side's way back holds three reports a row too, a node's start, its end and its freeing (decision 111), through
+// quanta whose posts it holds: with one buffer for its posts and a copy paced at 512 bytes a quantum, a buffer source and
+// three constants, each started and stopped at 0 and dropped, land at the third quantum and end there, and the fourth
+// frees them, neither posted; the next post carries all twelve reports, so every row of the context's four comes back,
+// with one buffer's place.
+unsafe fn string farHoldsThreeReports() {
+    ManualDeviceOptions mo = ManualDeviceOptions.make();
+    mo.byMessage = true;
+    mo.farBuffers = 1;
+    Result<ManualDevice, DeviceError> md = ManualDevice.make(options: mo);
+    ManualDevice device = match (give md) { case Ok(value: d): give d; case Err(error: e): { return "the device was refused"; } };
+    AudioContextOptions o = optionsAt(rate: 0, memory: AudioMemory.global());
+    o.nodeCapacity = 4;
+    o.bufferCapacity = 1;
+    o.copyBudget = 512;
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: o);
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    string route = routeIs(context: context, byMessage: true);
+    if (!route.isEmpty()) { return route; }
+    AudioDestinationNode d = context.destination();
+    {
+        Optional<AudioBuffer> ramp = monoRampOf(frames: 384);
+        AudioBuffer b = match (give ramp) { case Some(value: x): give x; case None: { return "the buffer was refused"; } };
+        Result<AudioBufferSourceNode, AudioError> ms = AudioBufferSourceNode.make(context: context, options: AudioBufferSourceOptions.make());
+        AudioBufferSourceNode s = match (give ms) { case Ok(value: n): give n; case Err(error: e): { return "the source was refused"; } };
+        Optional<float64> none = Optional::None;
+        string why = takes(r: s.setBuffer(buffer: give b), what: "the set");
+        if (why.isEmpty()) { why = takes(r: s.connect(destination: d), what: "the source's connect"); }
+        if (why.isEmpty()) { why = takes(r: s.start(when: 0, offset: 0, duration: none), what: "the source's start"); }
+        if (why.isEmpty()) { why = takes(r: s.stop(when: 0), what: "the source's stop"); }
+        if (!why.isEmpty()) { return why; }
+        int32 k = 0;
+        while (k < 3) {
+            Result<ConstantSourceNode, AudioError> mc = ConstantSourceNode.make(context: context, options: ConstantSourceOptions.make());
+            ConstantSourceNode c = match (give mc) { case Ok(value: n): give n; case Err(error: e): { return "constant ${k} was refused"; } };
+            why = takes(r: c.connect(destination: d), what: "a constant's connect");
+            if (why.isEmpty()) { why = takes(r: c.start(when: 0), what: "a constant's start"); }
+            if (why.isEmpty()) { why = takes(r: c.stop(when: 0), what: "a constant's stop"); }
+            if (!why.isEmpty()) { return why; }
+            k = k + 1;
+        }
+    }
+    context.update();
+    int32 q = 0;
+    while (q < 4) {
+        if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+        q = q + 1;
+    }
+    int64 posts = device.farPosts();
+    if (posts != 1) { return "four quanta with one buffer posted ${posts} times, not 1"; }
+    isize held = realtimeRowsHeldIn(context: context);
+    if (held != 4) { return "before the held reports were posted, ${held} rows were held, not 4"; }
+    context.update();
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+    context.update();
+    isize rows = realtimeRowsHeldIn(context: context);
+    return rows == 0 ? "" : "${rows} rows were still held once the held reports were posted, so one was lost on the far side";
 }
 
 // Two installs in one flush each play their own samples: the far side finds each one's after the one before it.
@@ -747,6 +838,10 @@ unsafe fn void byMessageTests(ref Tally t) {
               why: roomInFlight());
     t.verdict(name: "web-routes: a source's end and a node's freeing read as in place",
               why: endsAndFrees(byMessage: false) + endsAndFrees(byMessage: true));
+    t.verdict(name: "web-routes: a source's start reads the frame it landed on as in place",
+              why: startReported(byMessage: false) + startReported(byMessage: true));
+    t.verdict(name: "web-routes: the far side's way back holds a node's start, its end and its freeing through quanta whose posts it holds",
+              why: farHoldsThreeReports());
     t.verdict(name: "web-routes: a buffer's copy is paced at the budget a quantum, its flush landing whole once copied and the next flush behind it",
               why: pacedCopy());
     t.verdict(name: "web-routes: two installs in one flush each play their own samples", why: twoInstalls());

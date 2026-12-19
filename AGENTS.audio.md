@@ -1599,12 +1599,41 @@ natively. What it built is SPEC.md; how, session by session, follows.
          source (RESEARCH.md § 23.8) each let a game read where a playing sound is: Unity's `timeSamples`, FMOD Core's
          `Channel::getPosition`, Wwise's `GetSourcePlayPosition` and miniaudio's `ma_sound_get_cursor_in_pcm_frames`.
          The owner took the recommendation over plays scheduled at a time and a search of the live render.
-       - **Next:** step 7, `examples/sfx`'s first form (ROADMAP_DETAIL.md § AUD-30), built on decision 111, its report of
-         a start first: a scripted scene, footsteps with
-         variations around a listener and shots past a limit stolen, on two buses under the master, rendered offline to
-         its golden on every leg and played live, muted, natively and on both web routes, its costs recorded as the
-         loop's are and the first part's FEATURES rows measured there; and how far ahead of the update's playhead a
-         frame's plays are stamped on each route, measured.
+       - **Step 7's first part, built** (SPEC.md § The render and the first source, § The way back, § Voices): the audio
+         side reports `Event::Started(node, frame)` in the quantum a source's start lands in, with the frame it takes
+         effect on, and `AudioBufferSourceNode.startFrame()`, `ConstantSourceNode.startFrame()` and
+         `Mixer.startFrame(voice:)` answer it once an update has read it. The way back holds three reports a row,
+         `reportsFor`, on the far side as on the shared route. Details settled for the owner to object to:
+         - **a frame, an `int64` on the context's clock,** not seconds: exact, as the peers' sample clocks are (FMOD's DSP
+           clock, miniaudio's cursor in PCM frames, Unity's `timeSamples`), where a time in seconds fed back to `start`
+           need not land on the same frame;
+         - **reported where the start lands,** not where the source first sounds, so a start scheduled ahead is known
+           before it plays, and a source stopped before its start still reports the frame it was given; a start at 0 or
+           one already past reports the first frame of the quantum it landed in, where it took effect;
+         - **a voice answers while the mixer holds it,** none once freed: a voice too short to outlive the update after
+           its start is read through another voice of its update, every play of an update landing in one quantum.
+       - **Its proof:** 4 `started` cases, a `voice` case and two `web-routes` cases, the way back's case made three
+         reports a row in a context of one buffer's place; five red first against a stub answering none. 17 mutations,
+         14 caught on the first pass and 2 once their cases were sharpened, a forged start the audio side refuses
+         (`forgeStart`, the tests' seam) and a mixer of two voices, so a new play takes a stopped voice's slot; one shown
+         equivalent, the far side's post sized for two reports a row, which always has room since a third report comes
+         only with a freeing, whose rows are no longer posted (SPEC.md § Proved by mutation, A start's report). 694
+         cases natively in debug and 674 on wasm, none failed.
+       - **Its cost:** every report 24 bytes where it was 16 and a row's start frame kept, 48 bytes a node row (1,653 in
+         stereo, 1,625 on wasm32) and 8 a buffer's place (200 and 176), so the loop's context 57,392 B more natively,
+         2,658,372, and 57,376 on wasm32, 2,604,360, each re-recorded with that reason (FEATURES' 2.60 MB). Its web code
+         after brotli 437 B more on the page route (144,029 B), 546 without WAV and 240 isolated: the program's wasm
+         1,319 to 1,416 B more raw, counted function by function, the update's read of the way back, the engine's
+         quantum, the context's make and drop, and the package's `Slots<int64>` take outlined, and the worklet's
+         instance 309, its fill and its deliver; FEATURES' loop budgets 144.0 KB, and WAV's 1.4 KB. Its render's
+         instructions a second of audio did not move: 13,058,302 before and after, counted under cachegrind at 2 s and
+         4 s in a container on this Mac (aarch64, clang 18.1.3, glibc 2.39, Valgrind 3.22.0), the make 536 more once.
+       - **Next:** step 7's second part, `examples/sfx`'s first form (ROADMAP_DETAIL.md § AUD-30): a scripted scene,
+         footsteps with variations around a listener and shots past a limit stolen, on two buses under the master,
+         rendered offline to its golden on every leg and played live, muted, natively and on both web routes, its live
+         render rebuilt offline from each voice's `startFrame` and held bit-exact, its costs recorded as the loop's are
+         and the first part's FEATURES rows measured there; and how far ahead of the update's playhead each route lands a
+         play, measured from the same frames.
 
        **At the session of 2026-12-16** (the owner, on KAUD-22: "If we are not blocked by not bumping to latest kama we
        can continue on latest and wait... I know the linux box is working on const and it would be good for it to read

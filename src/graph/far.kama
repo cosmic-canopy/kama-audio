@@ -24,7 +24,7 @@
 import { audio::AudioMemory, audio::AudioError, audio::rt::Ring, audio::rt::TripleBuffer, audio::rt::CapacityError,
          audio::rt::slotOf, audio::store::Slots, std::collections::FixedArray, std::memory::AllocError,
          std::memory::replace, AudioSide, Command, Engine, Event, Snapshot, SnapshotRow, engineFrom, QUANTUM,
-         FIRST_GENERATION_ID, FarOptions, FLUSH, POST_HEAD, putAt, getAt, flushBytes, postBytes, rowsFor };
+         FIRST_GENERATION_ID, FarOptions, FLUSH, POST_HEAD, putAt, getAt, flushBytes, postBytes, rowsFor, reportsFor };
 
 export { Far, FarPort, FarCopyFn, FarReleaseFn, FarPostFn, FarReadyFn };
 
@@ -203,8 +203,10 @@ type resource Far {
             case Ok(value: r): give r;
             case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
         };
+        // The way back, three reports a row and one a buffer's place (decision 111), and a post's room for all of them.
+        int64 reports = reportsFor(nodes: options.nodeCapacity, buffers: options.bufferCapacity);
         Result<Ring<Event, AudioMemory>, CapacityError> back =
-            Ring::<Event, AudioMemory>.withCapacityAndAllocator(allocator: memory, capacity: nodes * 2 + buffers);
+            Ring::<Event, AudioMemory>.withCapacityAndAllocator(allocator: memory, capacity: cast<isize>(reports));
         Ring<Event, AudioMemory> events = match (give back) {
             case Ok(value: r): give r;
             case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
@@ -268,7 +270,6 @@ type resource Far {
             case Ok(value: s): give s;
             case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
         };
-        int64 reports = options.nodeCapacity * 2 + options.bufferCapacity;
         Result<Slots<int64, AudioMemory>, CapacityError> out =
             Slots::<int64, AudioMemory>.take(allocator: memory,
                                              capacity: cast<isize>(postBytes(rows: cast<int64>(rows), reportCapacity: reports) / 8));

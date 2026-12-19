@@ -73,6 +73,11 @@ type resource ConstantSourceNode implements AudioNode, Copyable<This>(bare: give
     // Whether the source has ended (Web Audio's `ended` event, polled): its end read on the way back by an `update()`.
     public const fn bool ended() { return this.hold.ended(); }
 
+    // The frame it started on, on the context's clock (decision 111): its start's own frame, or, for a start at 0 or one
+    // already past when its command landed, the first frame of the quantum it landed in. Read on the way back by the
+    // `update()` after that quantum, so none before, and none for a source never started.
+    public const fn Optional<int64> startFrame() { return this.hold.startFrame(); }
+
     // Connects this node's output to `destination`'s input (`AudioNode`'s contract).
     public fn Result<Unit, AudioError> connect(AudioNode destination) { return this.hold.connect(destination: destination); }
 

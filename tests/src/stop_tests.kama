@@ -6,8 +6,8 @@
 //   `Range`; a full backlog, `TooManyCommands`.
 // - A stop already past when its command lands stops at the quantum it lands in, counted late.
 // - Its end is reported on the way back (decision 9), and `ended()` answers it once read: Web Audio's `ended`, polled.
-// - A released source is kept until it ends, then freed (decision 4). The way back holds a node's end and its freeing,
-//   two reports a row, so neither is lost in an update of many quanta.
+// - A released source is kept until it ends, then freed (decision 4). The way back holds a node's start, its end and its
+//   freeing, three reports a row (decision 111), so none is lost in an update of many quanta.
 // - A stop at 0 is Web Audio's "now", a call with no time of its own, as a start at 0 is: never counted late.
 // - `stopWithFade(when:, fade:)` is not Web Audio's (decision 107): the source's output, every channel, ramps linearly to
 //   0 over the fade's frames from `when`'s, frame k of n at level × (n − k) / n, and the source stops at the fade's end.
@@ -215,12 +215,14 @@ unsafe fn string keptUntilItEnds() {
     return rows == 1 ? "" : "once the released source was freed, ${rows} rows were held where the held one's was due";
 }
 
-// The way back holds two reports a row, a node's end and its freeing: four released sources that end and are freed
-// within one update's quanta, in a context of four rows, are all freed and all their rows back.
-unsafe fn string twoReportsARow() {
+// The way back holds three reports a row, a node's start, its end and its freeing (decision 111): four released sources
+// that start, end and are freed within one update's quanta, in a context of four rows and one buffer's place, are all
+// freed and all their rows back.
+unsafe fn string threeReportsARow() {
     OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 2048, sampleRate: 48000);
     o.framesPerUpdate = 2048;
     o.nodeCapacity = 4;
+    o.bufferCapacity = 1;
     Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
     OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return "the context was refused"; } };
     {
@@ -820,7 +822,8 @@ unsafe fn void stopTests(ref Tally t) {
     t.verdict(name: "way-back: a source's end is read on the way back, and one with no stop never ends", why: endedOnceRead());
     t.verdict(name: "node-lifetime: a released source is kept until it ends, then freed", why: keptUntilItEnds());
     t.verdict(name: "stop: a stop after the end changes nothing", why: stopAfterEnd());
-    t.verdict(name: "way-back: the way back holds a node's end and its freeing, two reports a row", why: twoReportsARow());
+    t.verdict(name: "way-back: the way back holds a node's start, its end and its freeing, three reports a row",
+              why: threeReportsARow());
     t.verdict(name: "way-back: a source reports its end once, so the way back keeps room", why: endReportedOnce());
     t.verdict(name: "stop: a stop at 0 is now, stopping at the quantum it lands in, never counted late", why: stopAtZero());
     t.verdict(name: "stop-fade: a fade ramps a source's output linearly to 0 from its time over its frames, every channel, then stops it",

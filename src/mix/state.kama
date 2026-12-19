@@ -3,20 +3,36 @@
 //
 // - **`MixerState`** is drawn from the mixer's memory at its make, by `try new`, and held by the mixer and by every
 //   sound and bus made from it, so a sound or a bus outliving its mixer still gives its place back to a state that is
-//   there. It counts the sounds held and the buses under the master, each against its declared capacity.
-// - **`inRange`** is the upper tier's one range check of a level, a weight or a time: from 0 to the largest float32.
+//   there. It counts the sounds held, the buses under the master and the emitters, each against its declared capacity,
+//   and keeps the context's sample rate, by which a smoothing time is counted in frames.
+// - **`EmitterPlace`** is where an emitter was last set and the seconds its moves glide over, drawn from the mixer's
+//   memory and shared by the emitter and each voice playing at it, so a voice holds where its emitter last was once the
+//   emitter is dropped (decision 104).
+// - **`inRange`** is the upper tier's one range check of a level, a weight or a time: from 0 to the largest float32;
+//   **`finite`** a position's, any float32 but an infinity or NaN; and **`countable`** a smoothing time's, the graph's
+//   own rule, `frameAt`'s: in range, and under 2^51 frames at the context's rate.
 // - **`MixerKey`** is what `SoundMixer`'s members ask for. This module is internal, so a program can name neither the
 //   key nor the state, as `audio::graph`'s `ContextKey` keeps a context's.
 
 import { audio::AudioMemory };
 
-export { MixerState, MixerKey, inRange, MOST_FLOAT };
+export { MixerState, MixerKey, EmitterPlace, inRange, finite, countable, MOST_FLOAT };
 
 // The largest finite float32: a weight, a gain or a time past it, or NaN, is `Range`.
 comptime float32 MOST_FLOAT = 3.4028234663852886e38;
 
 // Whether `value` is from 0 to the largest finite float32: false for one below 0, infinite or NaN.
 fn bool inRange(float32 value) { return value >= 0 && value <= MOST_FLOAT; }
+
+// Whether `value` is a finite float32: false for an infinity or NaN.
+fn bool finite(float32 value) { return value >= -MOST_FLOAT && value <= MOST_FLOAT; }
+
+// Whether `seconds` is a smoothing time the graph counts in frames at `rate`: in range, and its frames, worked in
+// float64, under 2^51, past which `frameAt` tells no two apart and the graph's `setSmoothingTime` is `Range`.
+fn bool countable(float32 seconds, float32 rate) {
+    if (!inRange(value: seconds)) { return false; }
+    return cast<float64>(seconds) * cast<float64>(rate) < 2251799813685248.0;
+}
 
 type value MixerKey {
     public ctor mint() { }
@@ -28,11 +44,16 @@ type resource MixerState {
     isize held = 0;       // the sounds held now
     isize busCapacity = 0;   // the buses under the master held at once (`MixerOptions.busCapacity`)
     isize buses = 0;         // the buses under the master held now
+    isize emitterCapacity = 0;   // the emitters held at once (`MixerOptions.emitterCapacity`)
+    isize emitters = 0;          // the emitters held now
+    float32 rate = 0;            // the context's sample rate
 
-    public ctor make(AudioMemory memory, isize soundCapacity, isize busCapacity) {
+    public ctor make(AudioMemory memory, isize soundCapacity, isize busCapacity, isize emitterCapacity, float32 sampleRate) {
         this.heap = memory;
         this.capacity = soundCapacity;
         this.busCapacity = busCapacity;
+        this.emitterCapacity = emitterCapacity;
+        this.rate = sampleRate;
     }
 
     // Where this state is: what tells one mixer from another.
@@ -56,4 +77,49 @@ type resource MixerState {
     public fn void takeBus() { this.buses = this.buses + 1; }
 
     public fn void giveBus() { this.buses = this.buses - 1; }
+
+    // Whether an emitter can be taken now.
+    public const fn bool hasEmitterRoom() { return this.emitters < this.emitterCapacity; }
+
+    // An emitter's place taken, once its state is built, and given back at its state's drop.
+    public fn void takeEmitter() { this.emitters = this.emitters + 1; }
+
+    public fn void giveEmitter() { this.emitters = this.emitters - 1; }
+
+    // The context's sample rate, by which a smoothing time is counted in frames.
+    public const fn float32 sampleRate() { return this.rate; }
+}
+
+// Where an emitter was last set, and the seconds its moves glide over (decisions 104 and 110), shared by the emitter and
+// each voice playing at it.
+type resource EmitterPlace {
+    float32 px = 0;
+    float32 py = 0;
+    float32 pz = 0;
+    float32 glide = 0;
+
+    public ctor make(float32 x, float32 y, float32 z, float32 smoothingTime) {
+        this.px = x;
+        this.py = y;
+        this.pz = z;
+        this.glide = smoothingTime;
+    }
+
+    public const fn float32 x() { return this.px; }
+
+    public const fn float32 y() { return this.py; }
+
+    public const fn float32 z() { return this.pz; }
+
+    public const fn float32 smoothingTime() { return this.glide; }
+
+    // It was set to `x`, `y` and `z`.
+    public fn void moveTo(float32 x, float32 y, float32 z) {
+        this.px = x;
+        this.py = y;
+        this.pz = z;
+    }
+
+    // Its smoothing time was set to `smoothingTime`.
+    public fn void smoothingSet(float32 smoothingTime) { this.glide = smoothingTime; }
 }

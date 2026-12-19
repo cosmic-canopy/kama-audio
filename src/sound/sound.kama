@@ -11,7 +11,10 @@
 //   and the fade a stop takes, in seconds (10 ms) (decisions 103 and 104); and the most voices of its own at once, 0
 //   for no limit but the mixer's (the default), with the rule that chooses which goes at it, `StealRule`; and how a
 //   play picks among its variations, `PickRule`, at random by weight and never the last twice running by default;
-//   and a play's random pitch, in cents either way, and random volume, in dB either way, none by default (0).
+//   and a play's random pitch, in cents either way, and random volume, in dB either way, none by default (0); and
+//   whether it is placed, unplaced by default, with its panner's distance settings, Web Audio's and at its defaults.
+// - **A placed sound played at an emitter or a position is heard there** (decision 104), through a panner of its voice's
+//   own; played with no place, and an unplaced sound wherever it is played, is heard unplaced, as a play of no place is.
 // - **Its plays go to its bus** (decision 104): the master until `setBus(bus:)` names another of its mixer's, which every
 //   copy shares and later plays take, the voices playing keeping theirs.
 // - **A play's pick** (decision 103) draws from its mixer's stream only where its rule has a choice, then its pitch and
@@ -19,11 +22,12 @@
 //   is kept only at a play taken, and every copy shares it.
 // - **A refusal changes nothing:** no variations, or weights all 0, is `NotSupported`; a weight, the gain or the fade
 //   below 0 or not finite, a priority outside 0 to 256, a voice limit below 0, a random pitch or volume below 0 or not
-//   finite, or a random volume whose loudest play, its gain at the top of the spread, passes a float32, `Range`; every
+//   finite, or a random volume whose loudest play, its gain at the top of the spread, passes a float32, or a distance
+//   setting a panner refuses, `Range`; every
 //   sound the mixer declared held, `TooManySounds`; and no room in the mixer's memory, `OutOfMemory`. A bus of another
 //   mixer set is `InvalidAccess`.
 
-import { audio::AudioBuffer, audio::AudioError, audio::AudioMemory, audio::GainNode, audio::mix::MixerState,
+import { audio::AudioBuffer, audio::AudioError, audio::AudioMemory, audio::GainNode, audio::DistanceModelType, audio::mix::MixerState,
          audio::mix::MixerKey, audio::mix::inRange, audio::mix::MOST_FLOAT, Bus, std::memory::Shared,
          std::collections::ConstView, std::collections::FixedArray, std::memory::AllocError, std::random::Rng,
          std::math::pow };
@@ -84,6 +88,11 @@ type value SoundOptions {
     public PickRule pick = PickRule::RandomNoRepeat;   // how a play picks among its variations
     public float32 randomPitch = 0;    // the most cents a play's pitch moves either way, drawn at each play: none, 0
     public float32 randomVolume = 0;   // the most dB a play's level moves either way, drawn at each play: none, 0
+    public bool placed = false;        // whether a play given a place is heard there, through a panner: none by default
+    public DistanceModelType distanceModel = DistanceModelType::Inverse;   // a placed voice's panner's, Web Audio's
+    public float64 refDistance = 1;       // the distance it is heard at its own level within, from 0
+    public float64 maxDistance = 10000;   // past which it is no quieter, "linear"'s alone, above 0
+    public float64 rolloffFactor = 1;     // how fast it falls off, from 0
 
     public ctor make() {}
 }
@@ -252,6 +261,12 @@ type resource Sound implements Copyable<This>(bare: give) {
         if (!inRange(value: options.randomPitch) || !inRange(value: options.randomVolume)) { return Result::Err(error: AudioError::Range); }
         float64 loudest = cast<float64>(options.gain) * pow(x: 10.0, y: cast<float64>(options.randomVolume) / 20.0);
         if (!(loudest <= cast<float64>(MOST_FLOAT))) { return Result::Err(error: AudioError::Range); }
+        // A panner's own ranges (decision 106), so a placed voice's panner refuses none of them.
+        if (!(options.refDistance >= 0 && options.refDistance - options.refDistance == 0)
+            || !(options.maxDistance > 0 && options.maxDistance - options.maxDistance == 0)
+            || !(options.rolloffFactor >= 0 && options.rolloffFactor - options.rolloffFactor == 0)) {
+            return Result::Err(error: AudioError::Range);
+        }
         Shared<MixerState, AudioMemory> shared = mixer.stateFor(key: MixerKey.mint());
         if (!shared.hasRoom()) { return Result::Err(error: AudioError::TooManySounds); }
         AudioMemory memory = shared.memory();
@@ -358,5 +373,30 @@ type resource Sound implements Copyable<This>(bare: give) {
     public const fn float32 randomVolume() {
         SoundOptions o = this.state.options();
         return o.randomVolume;
+    }
+
+    public const fn bool placed() {
+        SoundOptions o = this.state.options();
+        return o.placed;
+    }
+
+    public const fn DistanceModelType distanceModel() {
+        SoundOptions o = this.state.options();
+        return o.distanceModel;
+    }
+
+    public const fn float64 refDistance() {
+        SoundOptions o = this.state.options();
+        return o.refDistance;
+    }
+
+    public const fn float64 maxDistance() {
+        SoundOptions o = this.state.options();
+        return o.maxDistance;
+    }
+
+    public const fn float64 rolloffFactor() {
+        SoundOptions o = this.state.options();
+        return o.rolloffFactor;
     }
 }

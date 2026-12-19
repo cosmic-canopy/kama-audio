@@ -20,6 +20,16 @@
 //   frees a voice whose source ended, or whose start the graph refused, so a freed voice's id names nothing. A sound of
 //   another mixer is `InvalidAccess`, and a context with no room for the voice's nodes answers as the graph does, the
 //   voice given back.
+// - **A placed sound plays where it is told** (decisions 104 and 110): `playAt(sound:, emitter:)` at an emitter, its
+//   voice following it, and `playAtPosition(sound:, x:, y:, z:)` at a fixed place, each through a panner of the
+//   voice's own, with the sound's distance settings, between its gain and its bus. `play(sound:)`, and an unplaced sound
+//   wherever it is played, plays unplaced. An emitter of another mixer is `InvalidAccess`, and a position not finite
+//   `Range`, before anything is drawn.
+// - **Its `update()` moves what moved, first** (decisions 10 and 110): the context's listener, to where
+//   `setListenerPosition` and `setListenerOrientation` last set it, and each voice at an emitter to where the emitter
+//   was last set, each coordinate that moved gliding over its smoothing time, the listener's 10 ms by default and an
+//   emitter's its own, so they land in one flush. A move the graph refuses, with the backlog full, is tried again at
+//   the next update. Its record of the listener starts where the context's listener is at its make.
 // - **A play with no room steals** (decision 103): at the sound's own limit, one of its own voices by its `StealRule`;
 //   with every voice held, the voice least important, of the lowest priority, then the quietest as heard, its level
 //   times its buses', then the oldest, if it is less important than the play. A play less important than every voice it could take is
@@ -33,8 +43,10 @@
 //   `decibelsOf(gain:)` convert, 20·log10 of the gain, so 0 dB is a gain of 1 and a gain of 0 minus infinity dB.
 
 import { audio::BaseAudioContext, audio::AudioError, audio::AudioMemory, audio::GainNode, audio::AudioParam,
-         audio::AudioBuffer, audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, audio::mix::MixerState,
-         audio::mix::MixerKey, audio::rt::SlotTable, audio::rt::CapacityError, audio::rt::slotOf, SoundMixer, Sound, StealRule, Bus,
+         audio::AudioBuffer, audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, audio::PannerNode,
+         audio::PannerOptions, audio::AudioListener, audio::mix::MixerState, audio::mix::MixerKey, audio::mix::EmitterPlace,
+         audio::mix::finite, audio::mix::countable, audio::rt::SlotTable, audio::rt::CapacityError, audio::rt::slotOf,
+         SoundMixer, Sound, StealRule, Bus, Emitter,
          std::memory::Shared, std::memory::AllocError, std::collections::FixedArray, std::math::pow, std::math::log10,
          std::random::Rng };
 
@@ -45,6 +57,7 @@ type value MixerOptions {
     public isize voiceCapacity = 64;               // the voices it plays at once, at least 1 (decision 103)
     public isize soundCapacity = 1024;             // the sounds held at once, at least 1
     public isize busCapacity = 64;                 // the buses under the master held at once, from 0
+    public isize emitterCapacity = 1024;           // the emitters held at once, from 0
     public AudioMemory memory = AudioMemory.global();   // what its state and its sounds' are drawn from (decision 36)
     public Optional<uint64> seed = Optional::None;      // what its picks draw from: none for one from the OS at its make
 
@@ -85,6 +98,42 @@ type value Voice {
     public ctor none() { }
 }
 
+// Where a play is heard from: placed, at a position, or unplaced.
+type value Spot {
+    public bool placed = false;
+    public float32 x = 0;
+    public float32 y = 0;
+    public float32 z = 0;
+
+    public ctor make() {}
+}
+
+// A placed voice's panner in `context`, at `spot` with `sound`'s distance settings; none for an unplaced one. The
+// graph's refusal.
+fn Result<Optional<PannerNode>, AudioError> pannerFor(BaseAudioContext context, ref Sound sound, Spot spot) {
+    if (!spot.placed) { return Result::Ok(value: Optional::None); }
+    PannerOptions o = PannerOptions.make();
+    o.positionX = spot.x;
+    o.positionY = spot.y;
+    o.positionZ = spot.z;
+    o.distanceModel = sound.distanceModel();
+    o.refDistance = sound.refDistance();
+    o.maxDistance = sound.maxDistance();
+    o.rolloffFactor = sound.rolloffFactor();
+    Result<PannerNode, AudioError> made = PannerNode.make(context: context, options: o);
+    return match (give made) {
+        case Ok(value: p): Result::Ok(value: Optional::Some(value: give p));
+        case Err(error: e): Result::Err(error: e);
+    };
+}
+
+// Moves `param` to `to`, gliding over `glide` seconds: whether the graph took it.
+fn bool moved(AudioParam param, float32 to, float32 glide) {
+    Result<Unit, AudioError> s = param.setSmoothingTime(smoothingTime: cast<float64>(glide));
+    Result<Unit, AudioError> r = param.setValue(value: to);
+    return match (r) { case Ok(value: u): true; case Err(error: e): false; };
+}
+
 // The error a connect answered, or none.
 fn Optional<AudioError> failed(Result<Unit, AudioError> r) {
     return match (r) { case Ok(value: u): Optional::None; case Err(error: e): Optional::Some(value: e); };
@@ -98,12 +147,17 @@ fn bool lessImportant(int32 priority, float32 heard, int64 order, int32 otherPri
     return order < otherOrder;
 }
 
-// What the mixer holds of a voice: its source, its gain, and its sound and its bus, which a voice keeps while it plays;
-// how loud it is heard and when it was played, by which a play with no room chooses which voice goes; and whether it
-// was started.
+// What the mixer holds of a voice: its source, its gain, a placed voice's panner, and its sound and its bus, which a
+// voice keeps while it plays; where the emitter it follows is, and where its panner was last moved; how loud it is heard
+// and when it was played, by which a play with no room chooses which voice goes; and whether it was started.
 type resource VoiceRow {
     AudioBufferSourceNode source;
     GainNode level;
+    Optional<PannerNode> pan;                           // a placed voice's, between its gain and its bus
+    Optional<Shared<EmitterPlace, AudioMemory>> at;     // the emitter it follows: none at a fixed place or unplaced
+    float32 atX = 0;        // where its panner was last moved
+    float32 atY = 0;
+    float32 atZ = 0;
     Sound sound;
     Bus out;
     int64 voice = 0;
@@ -111,9 +165,16 @@ type resource VoiceRow {
     float32 heard = 0;      // its own level: its sound's gain at its drawn volume, which its buses' weigh (loudness)
     bool begun = false;     // whether the update that starts it has run
 
-    private ctor adopt(AudioBufferSourceNode source, GainNode level, Sound sound, Bus bus, int64 order, float32 heard) {
+    private ctor adopt(AudioBufferSourceNode source, GainNode level, Optional<PannerNode> pan,
+                       Optional<Shared<EmitterPlace, AudioMemory>> at, Spot spot, Sound sound, Bus bus, int64 order,
+                       float32 heard) {
         this.source = give source;
         this.level = give level;
+        this.pan = give pan;
+        this.at = give at;
+        this.atX = spot.x;
+        this.atY = spot.y;
+        this.atZ = spot.z;
         this.heard = heard;
         this.sound = give sound;
         this.out = give bus;
@@ -121,10 +182,11 @@ type resource VoiceRow {
     }
 
     // A voice of `sound` in `context`, its `order`th play: a source of `buffer` detuned by `detune` cents into a gain at
-    // `level`, into `bus`, not yet started. A refusal answers the graph's error, and the nodes made for it are dropped
-    // unheard.
+    // `level`, into `bus` or, placed, into a panner at `spot` into `bus`, following the emitter `at` names, not yet
+    // started. A refusal answers the graph's error, and the nodes made for it are dropped unheard.
     public ctor Result<VoiceRow, AudioError> make(BaseAudioContext context, ref Bus bus, ref Sound sound,
-                                                  AudioBuffer buffer, int64 order, float32 detune, float32 level) {
+                                                  AudioBuffer buffer, int64 order, float32 detune, float32 level, Spot spot,
+                                                  Optional<Shared<EmitterPlace, AudioMemory>> at) {
         AudioBufferSourceOptions so = AudioBufferSourceOptions.make();
         so.detune = detune;
         Result<AudioBufferSourceNode, AudioError> ms = AudioBufferSourceNode.make(context: context, options: so);
@@ -137,17 +199,62 @@ type resource VoiceRow {
             case Ok(value: x): give x;
             case Err(error: e): { return Result::Err(error: e); }
         };
+        Result<Optional<PannerNode>, AudioError> mp = pannerFor(context: context, sound: sound, spot: spot);
+        Optional<PannerNode> pan = match (give mp) {
+            case Ok(value: x): give x;
+            case Err(error: e): { return Result::Err(error: e); }
+        };
         AudioParam param = g.gain();
         Optional<AudioError> why = failed(r: s.setBuffer(buffer: give buffer));
         if (why.isNone()) { why = failed(r: param.setValue(value: level)); }
         if (why.isNone()) { why = failed(r: s.connect(destination: g)); }
-        if (why.isNone()) { why = failed(r: bus.feed(key: MixerKey.mint(), from: g)); }
+        if (why.isNone()) {
+            why = match (pan) {
+                case Some(value: p): placedInto(level: g, pan: p, bus: bus);
+                case None: failed(r: bus.feed(key: MixerKey.mint(), from: g));
+            };
+        }
         match (why) {
             case Some(value: e): { return Result::Err(error: e); }
             case None: {}
         };
-        return Result::Ok(value: VoiceRow.adopt(source: give s, level: give g, sound: copy sound, bus: copy bus, order: order,
-                                                heard: level));
+        return Result::Ok(value: VoiceRow.adopt(source: give s, level: give g, pan: give pan, at: give at, spot: spot,
+                                                sound: copy sound, bus: copy bus, order: order, heard: level));
+    }
+
+    // Moves its panner to where the emitter it follows was last set (decision 110), each coordinate that moved gliding
+    // over the emitter's smoothing time; one the graph refuses, with the backlog full, is tried again at the next update.
+    public fn void follow() {
+        float32 x = 0;
+        float32 y = 0;
+        float32 z = 0;
+        float32 glide = 0;
+        bool follows = false;
+        match (this.at) {
+            case Some(value: p): {
+                x = p.x();
+                y = p.y();
+                z = p.z();
+                glide = p.smoothingTime();
+                follows = true;
+            }
+            case None: {}
+        };
+        if (!follows) { return; }
+        bool mx = false;
+        bool my = false;
+        bool mz = false;
+        match (this.pan) {
+            case Some(value: n): {
+                if (x != this.atX) { mx = moved(param: n.positionX(), to: x, glide: glide); }
+                if (y != this.atY) { my = moved(param: n.positionY(), to: y, glide: glide); }
+                if (z != this.atZ) { mz = moved(param: n.positionZ(), to: z, glide: glide); }
+            }
+            case None: {}
+        };
+        if (mx) { this.atX = x; }
+        if (my) { this.atY = y; }
+        if (mz) { this.atZ = z; }
     }
 
     // Names it the voice `voice`, once its place is taken.
@@ -187,6 +294,13 @@ type resource VoiceRow {
     }
 }
 
+// A placed voice's gain into its panner, into its bus: the graph's error, or none.
+fn Optional<AudioError> placedInto(ref GainNode level, ref PannerNode pan, ref Bus bus) {
+    Optional<AudioError> why = failed(r: level.connect(destination: pan));
+    if (why.isNone()) { why = failed(r: bus.feed(key: MixerKey.mint(), from: pan)); }
+    return why;
+}
+
 type resource Mixer<C: BaseAudioContext> implements SoundMixer {
     C held;
     Bus top;                                           // the master (decision 109)
@@ -195,14 +309,19 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
     FixedArray<Optional<VoiceRow>, AudioMemory> voices;   // each playing voice, by its id's slot
     int64 plays = 0;                                   // the plays taken: each voice's order
     Rng picks;                                         // what every play's random picks draw from, in play order
+    InlineArray<float32>#(9) heardFrom = [0; (9)];     // the listener as last set: position, forward and up (decision 110)
+    InlineArray<float32>#(9) sentTo = [0; (9)];        // the listener as last moved
+    float32 listenerGlide = 0.01;                      // the seconds a move of the listener glides over
 
     public ctor Result<Mixer<C>, Refusal<C>> make(C context, MixerOptions options) {
-        if (options.voiceCapacity < 1 || options.soundCapacity < 1 || options.busCapacity < 0) {
+        if (options.voiceCapacity < 1 || options.soundCapacity < 1 || options.busCapacity < 0 || options.emitterCapacity < 0) {
             return Result::Err(error: Refusal::Refused(error: AudioError::NotSupported, context: give context));
         }
         Optional<Shared<MixerState, AudioMemory>> drawn =
             try new(allocator: options.memory) MixerState.make(memory: options.memory, soundCapacity: options.soundCapacity,
-                                                               busCapacity: options.busCapacity);
+                                                               busCapacity: options.busCapacity,
+                                                               emitterCapacity: options.emitterCapacity,
+                                                               sampleRate: context.sampleRate());
         Shared<MixerState, AudioMemory> state = match (give drawn) {
             case Some(value: s): give s;
             case None: { return Result::Err(error: Refusal::Refused(error: AudioError::OutOfMemory, context: give context)); }
@@ -231,11 +350,62 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
         this.slots = give slots;
         this.voices = give voices;
         this.picks = streamOf(seed: options.seed);
+        // Its record of the listener starts where the context's is.
+        isize i = 0;
+        while (i < 9) {
+            AudioParam p = this.listenerParam(index: i);
+            float32 v = p.value();
+            this.heardFrom[i] = v;
+            this.sentTo[i] = v;
+            i = i + 1;
+        }
     }
 
-    // A frame's work (decision 10): the frame's plays started, then the context's update, then the upper tier's: each
-    // voice whose source the update read as ended is freed, its nodes dropped and its slot free at its next generation.
+    // The listener's parameter at `index` of its nine: its position, forward and up, each x, y and z.
+    private fn AudioParam listenerParam(isize index) {
+        AudioListener l = this.held.listener();
+        if (index == 0) { return l.positionX(); }
+        if (index == 1) { return l.positionY(); }
+        if (index == 2) { return l.positionZ(); }
+        if (index == 3) { return l.forwardX(); }
+        if (index == 4) { return l.forwardY(); }
+        if (index == 5) { return l.forwardZ(); }
+        if (index == 6) { return l.upX(); }
+        if (index == 7) { return l.upY(); }
+        return l.upZ();
+    }
+
+    // The listener moved to where it was last set (decision 110), each value that moved gliding over its smoothing time;
+    // one the graph refuses is tried again at the next update.
+    private fn void moveListener() {
+        isize i = 0;
+        while (i < 9) {
+            if (this.heardFrom[i] != this.sentTo[i]) {
+                float32 to = this.heardFrom[i];
+                if (moved(param: this.listenerParam(index: i), to: to, glide: this.listenerGlide)) { this.sentTo[i] = to; }
+            }
+            i = i + 1;
+        }
+    }
+
+    // Each voice at an emitter moved to where the emitter was last set.
+    private fn void followEmitters() {
+        isize i = 0;
+        while (i < this.voices.length()) {
+            match (this.voices[i]) {
+                case Some(value: v): v.follow();
+                case None: {}
+            };
+            i = i + 1;
+        }
+    }
+
+    // A frame's work (decision 10): the listener and each voice at an emitter moved, the frame's plays started, then the
+    // context's update, then the upper tier's: each voice whose source the update read as ended is freed, its nodes
+    // dropped and its slot free at its next generation.
     public fn void update() {
+        this.moveListener();
+        this.followEmitters();
         this.startPlays();
         this.held.update();
         isize i = 0;
@@ -396,13 +566,52 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
     // The context the mixer owns, as its own type.
     public fn ref C context() { return this.held; }
 
-    // Plays `sound` (decisions 103 and 104): a voice of one of its variations, a source into a gain at the sound's into
-    // the sound's bus, started by the next update at 0, Web Audio's "now", and the voice answered. The voice holds the
-    // sound and its bus while it plays. With no room, at the sound's own limit or with every voice held, it steals a voice less important
-    // (`victimFor`), which ends as a stop ends it. `InvalidAccess` for a sound of another mixer, `TooManyVoices` with none
-    // to steal, or the graph's error with no room for the voice's nodes, connections or commands or for the stolen
-    // voice's fade, and then nothing changes, the voice given back.
+    // Plays `sound` unplaced (decisions 103 and 104): a voice of one of its variations, a source into a gain at the
+    // sound's into the sound's bus, started by the next update at 0, Web Audio's "now", and the voice answered. The voice
+    // holds the sound and its bus while it plays. With no room, at the sound's own limit or with every voice held, it
+    // steals a voice less important (`victimFor`), which ends as a stop ends it. `InvalidAccess` for a sound of another
+    // mixer, `TooManyVoices` with none to steal, or the graph's error with no room for the voice's nodes, connections or
+    // commands or for the stolen voice's fade, and then nothing changes, the voice given back.
     public unsafe fn Result<Voice, AudioError> play(ref Sound sound) {
+        Optional<Shared<EmitterPlace, AudioMemory>> none = Optional::None;
+        return this.playFrom(sound: sound, spot: Spot.make(), at: give none);
+    }
+
+    // Plays `sound` at `emitter` (decisions 104 and 110), as `play` does: a placed sound's voice through a panner of its
+    // own where the emitter is, following it as it moves, and holding where it was last set once it is dropped; an
+    // unplaced sound's unplaced. `InvalidAccess` for an emitter of another mixer, before anything is drawn, then
+    // `play`'s refusals and the graph's for the panner; and then nothing changes.
+    public unsafe fn Result<Voice, AudioError> playAt(ref Sound sound, ref Emitter emitter) {
+        if (!emitter.madeBy(key: MixerKey.mint(), mixer: this.sounds.where())) { return Result::Err(error: AudioError::InvalidAccess); }
+        Spot spot = Spot.make();
+        Optional<Shared<EmitterPlace, AudioMemory>> at = Optional::None;
+        if (sound.placed()) {
+            Shared<EmitterPlace, AudioMemory> place = emitter.placeFor(key: MixerKey.mint());
+            spot.placed = true;
+            spot.x = place.x();
+            spot.y = place.y();
+            spot.z = place.z();
+            at = Optional::Some(value: give place);
+        }
+        return this.playFrom(sound: sound, spot: spot, at: give at);
+    }
+
+    // Plays `sound` at the fixed position `x`, `y`, `z` (decision 104), as `play` does: a placed sound's voice through a
+    // panner of its own there, an unplaced sound's unplaced. `Range` for a position not finite, before anything is
+    // drawn, then `play`'s refusals and the graph's for the panner; and then nothing changes.
+    public unsafe fn Result<Voice, AudioError> playAtPosition(ref Sound sound, float32 x, float32 y, float32 z) {
+        if (!finite(value: x) || !finite(value: y) || !finite(value: z)) { return Result::Err(error: AudioError::Range); }
+        Spot spot = Spot.make();
+        spot.placed = sound.placed();
+        spot.x = x;
+        spot.y = y;
+        spot.z = z;
+        Optional<Shared<EmitterPlace, AudioMemory>> none = Optional::None;
+        return this.playFrom(sound: sound, spot: spot, at: give none);
+    }
+
+    // A play of `sound` heard from `spot`, following the emitter `at` names: `play`'s work.
+    private unsafe fn Result<Voice, AudioError> playFrom(ref Sound sound, Spot spot, Optional<Shared<EmitterPlace, AudioMemory>> at) {
         Result<isize, AudioError> picked = sound.pick(key: MixerKey.mint(), mixer: this.sounds.where(), rng: this.picks);
         isize index = match (picked) {
             case Ok(value: i): i;
@@ -426,7 +635,7 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
         if (victim < 0) { return Result::Err(error: AudioError::TooManyVoices); }
         Result<VoiceRow, AudioError> made = VoiceRow.make(context: this.held, bus: bus, sound: sound,
                                                           buffer: give buffer, order: order, detune: cast<float32>(cents),
-                                                          level: level);
+                                                          level: level, spot: spot, at: give at);
         VoiceRow row = match (give made) {
             case Ok(value: v): give v;
             case Err(error: e): { return Result::Err(error: e); }
@@ -473,6 +682,64 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
 
     // A gain in its context, for a bus (`SoundMixer`), reached with a key only the package mints: the graph's refusal.
     public fn Result<GainNode, AudioError> gainFor(MixerKey key) { return GainNode.make(context: this.held); }
+
+    // Sets where the listener is (decision 110), Web Audio's `positionX` to `positionZ`: the next update moves the
+    // context's listener there, gliding over the listener's smoothing time, and a steal weighs each voice's distance from
+    // it as set. `Range` for one not finite, and then nothing changes.
+    public fn Result<Unit, AudioError> setListenerPosition(float32 x, float32 y, float32 z) {
+        if (!finite(value: x) || !finite(value: y) || !finite(value: z)) { return Result::Err(error: AudioError::Range); }
+        this.heardFrom[0] = x;
+        this.heardFrom[1] = y;
+        this.heardFrom[2] = z;
+        return Result::Ok(value: Unit::Unit);
+    }
+
+    // Sets the way the listener faces and the way it holds up (decision 110), Web Audio's `forwardX` to `upZ`, moved by
+    // the next update as its position is. `Range` for one not finite, and then nothing changes.
+    public fn Result<Unit, AudioError> setListenerOrientation(float32 forwardX, float32 forwardY, float32 forwardZ, float32 upX,
+                                                             float32 upY, float32 upZ) {
+        if (!finite(value: forwardX) || !finite(value: forwardY) || !finite(value: forwardZ) || !finite(value: upX)
+            || !finite(value: upY) || !finite(value: upZ)) {
+            return Result::Err(error: AudioError::Range);
+        }
+        this.heardFrom[3] = forwardX;
+        this.heardFrom[4] = forwardY;
+        this.heardFrom[5] = forwardZ;
+        this.heardFrom[6] = upX;
+        this.heardFrom[7] = upY;
+        this.heardFrom[8] = upZ;
+        return Result::Ok(value: Unit::Unit);
+    }
+
+    // The listener as last set, or as the context's was at the mixer's make.
+    public const fn float32 listenerPositionX() { return this.heardFrom[0]; }
+
+    public const fn float32 listenerPositionY() { return this.heardFrom[1]; }
+
+    public const fn float32 listenerPositionZ() { return this.heardFrom[2]; }
+
+    public const fn float32 listenerForwardX() { return this.heardFrom[3]; }
+
+    public const fn float32 listenerForwardY() { return this.heardFrom[4]; }
+
+    public const fn float32 listenerForwardZ() { return this.heardFrom[5]; }
+
+    public const fn float32 listenerUpX() { return this.heardFrom[6]; }
+
+    public const fn float32 listenerUpY() { return this.heardFrom[7]; }
+
+    public const fn float32 listenerUpZ() { return this.heardFrom[8]; }
+
+    // The seconds a move of the listener glides over: 10 ms unless set otherwise (decision 110).
+    public const fn float32 listenerSmoothingTime() { return this.listenerGlide; }
+
+    // Sets the seconds a move of the listener glides over, from its next move on, 0 a step: a glide under way keeps its
+    // own. `Range` for one below 0, not finite, or past what the graph counts in frames; and then nothing changes.
+    public fn Result<Unit, AudioError> setListenerSmoothingTime(float32 smoothingTime) {
+        if (!countable(seconds: smoothingTime, rate: this.held.sampleRate())) { return Result::Err(error: AudioError::Range); }
+        this.listenerGlide = smoothingTime;
+        return Result::Ok(value: Unit::Unit);
+    }
 }
 
 // The linear gain of a level in dB: 10^(dB/20), so 0 dB is 1 and minus infinity 0.

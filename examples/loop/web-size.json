@@ -243,6 +243,18 @@
           },
           "code": 143423,
           "why": "AUD-30 step 5a, the buses: AudioError gains TooManyBuses, and NotSupported's, InvalidAccess' and Range's messages name a mixer's buses, so the wasm's data is 256 B more raw, the only change past __wasm_init_memory's 27 B less, measured function by function on the isolated build (--profiling-funcs); the JS's two numbers naming where the data ends and an EM_ASM address move with it. No function of audio::sound is linked, and the worklet's instance did not move."
+        },
+        {
+          "date": "2026-12-18",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 86347,
+            "loop.js": 13768,
+            "loop-worklet.js": 43477
+          },
+          "code": 143592,
+          "why": "AUD-30 step 6a, emitters and the listener: AudioError gains TooManyEmitters, and NotSupported's, InvalidAccess' and Range's messages name a mixer's emitters, a placed sound's distance settings, the listener and the smoothing times' bound, so the wasm's data is 416 B more raw and its code 4 B, two addresses of the data, measured function by function on the isolated build (--profiling-funcs); the JS's numbers naming where the data ends move with it. No function of audio::sound is linked, and the worklet's instance did not move."
         }
       ]
     },
@@ -468,6 +480,17 @@
           },
           "code": 99824,
           "why": "AUD-30 step 5a, the buses: AudioError gains TooManyBuses, and NotSupported's, InvalidAccess' and Range's messages name a mixer's buses, so the wasm's data is 256 B more raw, the only change past __wasm_init_memory's 27 B less, measured function by function on the isolated build (--profiling-funcs); the JS's two numbers naming where the data ends and an EM_ASM address move with it. No function of audio::sound is linked, and the worklet's instance did not move."
+        },
+        {
+          "date": "2026-12-18",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 86336,
+            "loop.js": 13660
+          },
+          "code": 99996,
+          "why": "AUD-30 step 6a, emitters and the listener: AudioError gains TooManyEmitters, and NotSupported's, InvalidAccess' and Range's messages name a mixer's emitters, a placed sound's distance settings, the listener and the smoothing times' bound, so the wasm's data is 416 B more raw and its code 4 B, two addresses of the data, measured function by function on the isolated build (--profiling-funcs); the JS's numbers naming where the data ends move with it. No function of audio::sound is linked, and the worklet's instance did not move."
         }
       ]
     },
@@ -701,6 +724,18 @@
           },
           "code": 142022,
           "why": "AUD-30 step 5a, the buses: AudioError gains TooManyBuses, and NotSupported's, InvalidAccess' and Range's messages name a mixer's buses, so the wasm's data is 256 B more raw, the only change past __wasm_init_memory's 27 B less, measured function by function on the isolated build (--profiling-funcs); the JS's two numbers naming where the data ends and an EM_ASM address move with it. No function of audio::sound is linked, and the worklet's instance did not move."
+        },
+        {
+          "date": "2026-12-18",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 84824,
+            "loop.js": 13763,
+            "loop-worklet.js": 43477
+          },
+          "code": 142064,
+          "why": "AUD-30 step 6a, emitters and the listener: AudioError gains TooManyEmitters, and NotSupported's, InvalidAccess' and Range's messages name a mixer's emitters, a placed sound's distance settings, the listener and the smoothing times' bound, so the wasm's data is 416 B more raw and its code 4 B, two addresses of the data, measured function by function on the isolated build (--profiling-funcs); the JS's numbers naming where the data ends move with it. No function of audio::sound is linked, and the worklet's instance did not move."
         }
       ]
     }

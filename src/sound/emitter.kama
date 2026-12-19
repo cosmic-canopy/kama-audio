@@ -1,0 +1,135 @@
+// audio::sound::Emitter, a place a game's sounds are played from (AUD-30's first part, its step 6; AGENTS.audio.md
+// decisions 103, 104 and 110).
+//
+// - **An `Emitter` is made from a mixer,** `make(mixer:, options:)`, at a position in the listener's space, Web Audio's
+//   right-handed metres or whatever unit the program keeps, 0, 0, 0 by default. A placed sound played at it
+//   (`Mixer.playAt(sound:, emitter:)`) is heard there, through a panner of its own.
+// - **It is a counted resource the program owns** (decision 104): copies share it, and the last drop gives its place
+//   back. Its state is drawn from the mixer's memory (decision 36), and the mixer holds at most `emitterCapacity` at
+//   once. A voice playing at it does not hold it: once it is dropped, the voice holds where it was last set.
+// - **Its voices follow it** (decision 10): `setPosition(x:, y:, z:)` records where it is, and the mixer's next
+//   `update()` moves each of its voices there, gliding over its smoothing time (decision 110): 10 ms by default, as a
+//   bus's level does (decision 109), so an emitter moved each frame never steps its voices' pan or distance. A
+//   smoothing time of 0 steps, for a jump; one set applies from its next move.
+// - **A refusal changes nothing:** a position not finite, or a smoothing time below 0, not finite, or past what the
+//   graph counts in frames, `Range`; every emitter the mixer declared held, `TooManyEmitters`; and no room in the
+//   mixer's memory, `OutOfMemory`.
+
+import { audio::AudioError, audio::AudioMemory, audio::mix::MixerState, audio::mix::MixerKey, audio::mix::EmitterPlace,
+         audio::mix::finite, audio::mix::countable, SoundMixer, std::memory::Shared };
+
+export { Emitter, EmitterOptions };
+
+// How an emitter is made (decisions 104 and 110).
+type value EmitterOptions {
+    public float32 positionX = 0;
+    public float32 positionY = 0;
+    public float32 positionZ = 0;
+    public float32 smoothingTime = 0.01;   // the seconds a move of its voices glides over, 0 a step (decision 110)
+
+    public ctor make() {}
+}
+
+// What every copy of an emitter shares, drawn from its mixer's memory: the mixer's place, held from its make to its
+// drop, and where it is, which its voices share past it.
+type resource EmitterState {
+    Shared<MixerState, AudioMemory> mixer;
+    Shared<EmitterPlace, AudioMemory> place;
+
+    public ctor make(Shared<MixerState, AudioMemory> mixer, Shared<EmitterPlace, AudioMemory> place) {
+        mixer.takeEmitter();
+        this.mixer = give mixer;
+        this.place = give place;
+    }
+
+    // Whether the mixer whose state is at `mixer` made it.
+    public unsafe const fn bool madeBy(UnsafeConstPtr<MixerState> mixer) { return this.mixer.where() == mixer; }
+
+    public const fn float32 x() { return this.place.x(); }
+
+    public const fn float32 y() { return this.place.y(); }
+
+    public const fn float32 z() { return this.place.z(); }
+
+    public const fn float32 smoothingTime() { return this.place.smoothingTime(); }
+
+    // The context's sample rate, by which its smoothing time is counted in frames.
+    public const fn float32 sampleRate() { return this.mixer.sampleRate(); }
+
+    // Where it is, shared.
+    public fn Shared<EmitterPlace, AudioMemory> shared() { return copy this.place; }
+
+    public fn void moveTo(float32 x, float32 y, float32 z) { this.place.moveTo(x: x, y: y, z: z); }
+
+    public fn void smoothingSet(float32 smoothingTime) { this.place.smoothingSet(smoothingTime: smoothingTime); }
+
+    ~EmitterState() { this.mixer.giveEmitter(); }
+}
+
+type resource Emitter implements Copyable<This>(bare: give) {
+    Shared<EmitterState, AudioMemory> state;
+
+    private ctor adopt(Shared<EmitterState, AudioMemory> state) { this.state = give state; }
+
+    // An emitter in `mixer` at `options`' position, its moves gliding over `options`' smoothing time. `Range` for a
+    // position not finite, or a smoothing time below 0, not finite or past what the graph counts in frames;
+    // `TooManyEmitters` with every emitter the mixer declared held; `OutOfMemory` with no room in the mixer's memory for
+    // its place or its state; and then nothing changes.
+    public ctor Result<Emitter, AudioError> make(SoundMixer mixer, EmitterOptions options) {
+        Shared<MixerState, AudioMemory> shared = mixer.stateFor(key: MixerKey.mint());
+        if (!finite(value: options.positionX) || !finite(value: options.positionY) || !finite(value: options.positionZ)
+            || !countable(seconds: options.smoothingTime, rate: shared.sampleRate())) {
+            return Result::Err(error: AudioError::Range);
+        }
+        if (!shared.hasEmitterRoom()) { return Result::Err(error: AudioError::TooManyEmitters); }
+        AudioMemory memory = shared.memory();
+        Optional<Shared<EmitterPlace, AudioMemory>> placed =
+            try new(allocator: memory) EmitterPlace.make(x: options.positionX, y: options.positionY, z: options.positionZ,
+                                                         smoothingTime: options.smoothingTime);
+        Shared<EmitterPlace, AudioMemory> place = match (give placed) {
+            case Some(value: p): give p;
+            case None: { return Result::Err(error: AudioError::OutOfMemory); }
+        };
+        // Built before its box is drawn, so a box with no room drops it, and its drop gives the place back.
+        EmitterState built = EmitterState.make(mixer: give shared, place: give place);
+        Optional<Shared<EmitterState, AudioMemory>> boxed = try new(allocator: memory) give built;
+        return match (give boxed) {
+            case Some(value: b): Result::Ok(value: Emitter.adopt(state: give b));
+            case None: Result::Err(error: AudioError::OutOfMemory);
+        };
+    }
+
+    public ctor copy(ref Emitter source) { this.state = copy source.state; }
+
+    // Where it was last set, Web Audio's `positionX`, `positionY` and `positionZ`.
+    public const fn float32 positionX() { return this.state.x(); }
+
+    public const fn float32 positionY() { return this.state.y(); }
+
+    public const fn float32 positionZ() { return this.state.z(); }
+
+    // Sets where it is: the mixer's next update moves each of its voices there, gliding over its smoothing time. `Range`
+    // for a position not finite, and then nothing changes.
+    public fn Result<Unit, AudioError> setPosition(float32 x, float32 y, float32 z) {
+        if (!finite(value: x) || !finite(value: y) || !finite(value: z)) { return Result::Err(error: AudioError::Range); }
+        this.state.moveTo(x: x, y: y, z: z);
+        return Result::Ok(value: Unit::Unit);
+    }
+
+    // The seconds a move of its voices glides over: 10 ms unless it was made or set otherwise.
+    public const fn float32 smoothingTime() { return this.state.smoothingTime(); }
+
+    // Sets the seconds a move of its voices glides over, from its next move on, 0 a step: a glide under way keeps its
+    // own. `Range` for one below 0, not finite, or past what the graph counts in frames; and then nothing changes.
+    public fn Result<Unit, AudioError> setSmoothingTime(float32 smoothingTime) {
+        if (!countable(seconds: smoothingTime, rate: this.state.sampleRate())) { return Result::Err(error: AudioError::Range); }
+        this.state.smoothingSet(smoothingTime: smoothingTime);
+        return Result::Ok(value: Unit::Unit);
+    }
+
+    // Whether the mixer whose state is at `mixer` made it, reached with a key only the package mints.
+    public unsafe const fn bool madeBy(MixerKey key, UnsafeConstPtr<MixerState> mixer) { return this.state.madeBy(mixer: mixer); }
+
+    // Where it is, shared, reached with a key only the package mints: what a voice playing at it follows.
+    public fn Shared<EmitterPlace, AudioMemory> placeFor(MixerKey key) { return this.state.shared(); }
+}

@@ -21,8 +21,8 @@ Decision 31 sets the first cut:
 | Module | What it holds |
 |---|---|
 | `audio` | the lower tier, Web Audio's graph under Web Audio's names, Web Audio the model and never the limit (decision 3): `AudioMemory`, with the callbacks a program's allocator is handed over as (`AllocateFn`, `ReallocateFn`, `DeallocateFn`), `BaseAudioContext`, `OfflineAudioContext`, `OfflineAudioContextOptions`, `AudioError`, `AudioNode`, `AudioDestinationNode`, `AudioParam`, `GainNode`, `ConstantSourceNode`, `ConstantSourceOptions`, `AudioBufferSourceNode`, `AudioBufferSourceOptions`, `PannerNode`, `PannerOptions`, `PanningModelType`, `DistanceModelType`, `AudioListener`, `AudioBuffer`, `AudioBufferOptions`, its write window (`SamplesWritable`, `ChannelsMut`), `RenderRequest`, `RenderStatus`; the decode, `decodeAudioData`, `DecodeRequest`, `DecodeStatus` and `DecodeOptions`; the real-time context, `AudioContext`, `AudioContextOptions`, `AudioContextState`, `AudioTimestamp` and `AudioPlaybackStats`; and the device it is handed (decisions 53 and 56), `AudioDevice`, `boxDevice`, `DeviceRender`, `DeviceRequest`, `LatencyHint`, `DeviceFormat`, `DeviceError`, `DeviceState`, `DeviceTimestamp`, `DeviceUnderruns`, `DeviceEvent`, `DeviceEventKind`, `ManualDevice`, `ManualDeviceOptions`, the page route's port (`PagePort`, `PageSegment`, `PagePostFn`, `PageReceiveFn`), natively `MiniaudioDevice` and `MiniaudioDeviceOptions`, and on the web `WebAudioDevice` and `WebAudioDeviceOptions` |
-| `audio::sound` | the upper tier (decisions 103 and 104), on the lower tier's public API alone (decision 2): `Mixer`, `MixerOptions`, `Refusal`, `Voice`, `SoundMixer`, `Sound`, `SoundOptions`, `StealRule`, `PickRule`, `Variation`, `Bus`, `BusOptions`, `gainOf` and `decibelsOf` so far; emitters next |
-| `audio::mix` | **internal**: what a mixer and the sounds and buses made from it share, `MixerState`; `MixerKey`, which `SoundMixer`'s members ask for, so only the package reaches that state; and the upper tier's one range check, `inRange` and `MOST_FLOAT` |
+| `audio::sound` | the upper tier (decisions 103 and 104), on the lower tier's public API alone (decision 2): `Mixer`, `MixerOptions`, `Refusal`, `Voice`, `SoundMixer`, `Sound`, `SoundOptions`, `StealRule`, `PickRule`, `Variation`, `Bus`, `BusOptions`, `Emitter`, `EmitterOptions`, `gainOf` and `decibelsOf` |
+| `audio::mix` | **internal**: what a mixer and the sounds, buses and emitters made from it share, `MixerState`; where an emitter is, `EmitterPlace`, which its voices share past it; `MixerKey`, which `SoundMixer`'s members ask for, so only the package reaches that state; and the upper tier's range checks, `inRange` and `MOST_FLOAT`, `finite` and `countable` |
 | `audio::rt` | the real-time primitives that the engine and a program's own DSP share: `Ring`, `Backlog`, `SlotTable`, `SlotArray`, `TripleBuffer`, `OutputClock`, `CapacityError`, `slotOf`, `generationOf` |
 | `audio::dsp` | the DSP that the engine and a program's own share, public for `audio::rt`'s reasons (the tests program, and the DAW and speech packages, reach only public modules): `RateConverter` and `RateError` |
 | `audio::store` | **internal**: `Slots`, the storage under every declared capacity, taken once from the allocator a part is handed and never grown. std's collections cannot serve, since each traps when its allocator has no room (KAMA_GAPS.md KAUD-7). Its indexer masks a ring's counter at the array, and an index already in the array, as every part kept by slot uses, skips the division |
@@ -1841,23 +1841,26 @@ public API alone (decision 2), so a program could build it itself.
 - **It owns its context:** `Mixer.make(context:, options:)` takes an `OfflineAudioContext` or an `AudioContext` by
   `give`, any type of `BaseAudioContext`, so the mixer's type names it, `Mixer<OfflineAudioContext>` or
   `Mixer<AudioContext>`. It returns `Result<Mixer<C>, Refusal<C>>`.
-- **`update()` is a frame's work:** the frame's plays started, then the context's `update()`, then the upper tier's own,
-  so a program's frame is one call, as FMOD Studio's `update()` runs its Core system and miniaudio's `ma_engine` its node
-  graph. The starts land in the context's flush that follows, and the upper tier's part frees each voice whose source the
-  context's update read as ended (§ Voices).
+- **`update()` is a frame's work:** the listener and each voice at an emitter moved to where they were last set (§
+  Emitters and the listener), the frame's plays started, then the context's `update()`, then the upper tier's own, so a
+  program's frame is one call, as FMOD Studio's `update()` runs its Core system and miniaudio's `ma_engine` its node
+  graph. The moves and the starts land in the context's flush that follows, and the upper tier's part frees each voice
+  whose source the context's update read as ended (§ Voices).
 - **`context()` reaches the graph** as its own type, for a program that also wires nodes, starts an offline render or
   resumes a real-time context.
 - **Its master is a `Bus` of its own** (§ Buses): a `GainNode` into the destination, a node row and a connection of
   the context's, which `master()` reaches.
 - **`MixerOptions.make()`** declares what it holds (decision 6): `voiceCapacity`, the voices it plays at once, 64 by
   default (decision 103), at least 1; `soundCapacity`, the sounds held at once, 1,024 by default, at least 1;
-  `busCapacity`, the buses under the master held at once, 64 by default, from 0 (§ Buses); `memory`, the `AudioMemory`
-  its own state and every sound's and bus's is drawn from (decision 36), the global heap by default; and `seed`, an
+  `busCapacity`, the buses under the master held at once, 64 by default, from 0 (§ Buses); `emitterCapacity`, the
+  emitters held at once, 1,024 by default, from 0 (§ Emitters and the listener); `memory`, the `AudioMemory` its own
+  state and every sound's, bus's and emitter's is drawn from (decision 36), the global heap by default; and `seed`, an
   `Optional<uint64>` its plays' random picks draw from, none by default (§ The picks).
 - **Its state is drawn from its memory at its make:** the block its sounds and buses share, then its voices' ids and
   rows, each sized by `voiceCapacity`, then its master's state.
-- **The block its sounds and buses share** is held by every sound and bus made from it too, so one outliving its mixer
-  gives its place back to a state still there. It implements `SoundMixer` (§ `audio::sound::Sound`).
+- **The block its sounds, buses and emitters share** is held by every one made from it too, so one outliving its mixer
+  gives its place back to a state still there. It keeps the context's sample rate, by which an emitter's smoothing time
+  is counted. It implements `SoundMixer` (§ `audio::sound::Sound`).
 - **A make it refuses hands the context back,** so a refused make never costs the program its context: a `Refusal<C>`
   is `Refused(error:, context:)`, the `AudioError` why and the context as it was, which a consuming `match` gives out.
   Its `error()` reads why, and its `message()` is the error's. Its refusals:
@@ -1876,7 +1879,7 @@ public API alone (decision 2), so a program could build it itself.
 - **It is made through `SoundMixer`,** a contract each `Mixer<C>` implements, as a node is made through
   `BaseAudioContext`, so a sound's type names no context. Its three functions each ask for a `MixerKey`, which only the
   package can make: `stateFor(key:)`, the mixer's shared state; `masterFor(key:)`, its master; and `gainFor(key:)`, a
-  `GainNode` in its context. A bus is made through it too (§ Buses).
+  `GainNode` in its context. A bus and an emitter are made through it too (§ Buses, § Emitters and the listener).
 - **Its variations are a `ConstView<Variation>`,** each made by `Variation.make(buffer:, weight:)`: an `AudioBuffer`,
   and a weight from 0. They are copied into the sound, so the program's list may be any it can view, and stays the
   program's. Each buffer is a copy sharing its samples, held while any copy of the sound lives. A `Variation` is a
@@ -1887,7 +1890,8 @@ public API alone (decision 2), so a program could build it itself.
   mixer's place from its make to its last drop. The mixer holds at most `soundCapacity`
   sounds at once.
 - **`SoundOptions.make()`** holds how it plays, and the sound's `gain()`, `priority()`, `fade()`, `voiceLimit()`,
-  `steal()`, `picking()`, `randomPitch()` and `randomVolume()` answer them:
+  `steal()`, `picking()`, `randomPitch()`, `randomVolume()`, `placed()`, `distanceModel()`, `refDistance()`,
+  `maxDistance()` and `rolloffFactor()` answer them:
   - `gain`, a linear gain from 0, 1 by default (decision 104);
   - `priority`, 0 the most important to 256 the least, 128 by default (decision 103);
   - `fade`, the seconds a stop fades over, 0.01 by default (decision 104);
@@ -1896,7 +1900,11 @@ public API alone (decision 2), so a program could build it itself.
     default;
   - `pick`, a `PickRule`, how a play picks among its variations (§ The picks), `RandomNoRepeat` by default;
   - `randomPitch`, the most cents a play's pitch moves either way, and `randomVolume`, the most dB its level moves
-    either way, each drawn at each play (§ The picks), 0 by default for none (decision 103).
+    either way, each drawn at each play (§ The picks), 0 by default for none (decision 103);
+  - `placed`, whether a play given a place is heard there, through a panner (§ Emitters and the listener), false by
+    default, as FMOD's, Unreal's, Unity's and Wwise's sounds are unplaced until made 3D; and its panner's distance
+    settings, Web Audio's names and defaults (§ `audio::PannerNode`): `distanceModel`, `DistanceModelType::Inverse`,
+    and `refDistance` 1, `maxDistance` 10,000 and `rolloffFactor` 1, each a `float64`.
 - **Its plays go to its bus** (§ Buses): the master until `setBus(bus:)` names another of its mixer's, which every
   copy shares and later plays take, the voices playing keeping theirs. A bus of another mixer is `InvalidAccess`, which
   changes nothing.
@@ -1904,7 +1912,8 @@ public API alone (decision 2), so a program could build it itself.
   - weights summing to 0, no variations included, are `NotSupported`;
   - a weight, the gain, the fade, the random pitch or the random volume below 0, infinite or NaN, a priority outside 0
     to 256, or a voice limit below 0, is `Range`; so is a random volume whose loudest play, the gain times
-    10^(randomVolume/20) worked in float64, is past the largest float32;
+    10^(randomVolume/20) worked in float64, is past the largest float32, and a distance setting a panner refuses,
+    `refDistance` or `rolloffFactor` below 0, `maxDistance` not above 0, or any not finite, placed or not;
   - every sound the mixer declared held is `TooManySounds`;
   - no room in the mixer's memory for any of its blocks is `OutOfMemory`. A refusal at the last block gives the place
     back as its state drops.
@@ -1943,9 +1952,11 @@ public API alone (decision 2), so a program could build it itself.
 
 ### Voices
 
-- **`play(sound:)` plays a sound now** (decisions 103 and 104), and answers `Result<Voice, AudioError>`. The voice is an
-  `AudioBufferSourceNode` of one of the sound's variations, at the pitch drawn, into a `GainNode` at the level drawn
-  (§ The picks), into its sound's bus (§ Buses), made at the call.
+- **`play(sound:)` plays a sound now, unplaced** (decisions 103 and 104), and answers `Result<Voice, AudioError>`. The
+  voice is an `AudioBufferSourceNode` of one of the sound's variations, at the pitch drawn, into a `GainNode` at the
+  level drawn (§ The picks), into its sound's bus (§ Buses), made at the call. `playAt(sound:, emitter:)` and
+  `playAtPosition(sound:, x:, y:, z:)` play it the same way, a placed sound's voice through a `PannerNode` of its own
+  between its gain and its bus (§ Emitters and the listener).
 - **The mixer's next `update()` starts it,** before the context's: its source started at 0, Web Audio's "now", so it is
   heard from the quantum that flush lands in, as a start at the call would be. A voice stopped or stolen before that
   update is never heard, and takes no command to end.
@@ -1970,10 +1981,13 @@ public API alone (decision 2), so a program could build it itself.
   stolen, or names none is `VoiceGone`, never reaching a voice that took its slot; a full backlog is the graph's
   `TooManyCommands`.
 - **A play's refusals change nothing but its pick's draw** (§ The picks), **the voice given back,** in this order:
+  - before anything is drawn, `playAt`'s emitter of another mixer is `InvalidAccess`, and `playAtPosition`'s position
+    not finite `Range`;
   - a sound another mixer made is `InvalidAccess`, as Web Audio refuses another context's node;
   - with no room and no voice less important than the play to take, `TooManyVoices` (§ Limits and stealing);
   - a context with no room for the voice's nodes, connections or commands answers as the graph does (`TooManyNodes`,
-    `TooManyConnections`, `TooManyCommands`), the nodes made for it dropped;
+    `TooManyConnections`, `TooManyCommands`, and a placed voice's panner's `TooManyParameters`), the nodes made for it
+    dropped;
   - a steal with no room in the backlog for the stolen voice's fade is `TooManyCommands`, the stolen voice playing on
     and the new one's nodes dropped unheard.
 
@@ -1986,7 +2000,7 @@ for a lower, then the quietest (RESEARCH.md § 23.3). Each detail was settled in
   is its level, its sound's gain at the volume its play drew, times its bus's level and each parent's up to the
   master's, as last set (§ Buses), as FMOD's audibility counts its channel groups'; it is read at each steal, so a
   level changed since a play counts, and a master at 0 hears every voice at 0, so the oldest goes. A play is weighed
-  the same, through its sound's bus. The distance joins it with the emitters (step 6).
+  the same, through its sound's bus. The distance joins it in step 6's second part.
 - **A sound at its own limit,** `voiceLimit` above 0 with that many of its own voices playing, takes one of its own by
   its `StealRule`, whatever room the mixer has:
   - `Quietest`, the default: its least important voice, by the mixer's own rule within its one priority, when that is
@@ -2004,7 +2018,7 @@ for a lower, then the quietest (RESEARCH.md § 23.3). Each detail was settled in
   takes none. A steal refused for its fade changes nothing, the new voice's nodes made before it dropped unheard.
 - **The frame's starts go most important first,** so with room in the graph for fewer, the least important are those
   refused (§ Voices).
-- **`Farthest` comes with its emitters** (step 6), which give a voice a distance to tell it apart by.
+- **`Farthest` comes with step 6's second part,** which weighs a placed voice by its distance from the listener.
 
 ### Buses
 
@@ -2043,6 +2057,54 @@ Godot's and Unity's mixer groups mix theirs (RESEARCH.md § 23.6):
 - **A set's refusals leave its level and its smoothing time as they were:** a gain below 0 or not finite is `Range`,
   and the graph's `TooManyCommands` or `TooManyEvents` with no room for the change; a smoothing time below 0, not finite
   or of more frames than the graph counts is the graph's `Range`.
+
+### Emitters and the listener
+
+**A placed sound is heard where it is played** (decisions 104 and 110), each voice through a `PannerNode` of its own,
+the lower tier's (§ Space: the panner and the listener), as FMOD's and Wwise's voices are spatialized each their own;
+and the mixer moves the context's listener, as FMOD Studio's `setListenerAttributes` and miniaudio's engine move theirs
+(RESEARCH.md § 23.7):
+- **`Emitter.make(mixer:, options:)`** makes an emitter, a place sounds are played from, and returns
+  `Result<Emitter, AudioError>`. `EmitterOptions.make()`: `positionX`, `positionY` and `positionZ`, 0 by default, and
+  `smoothingTime`, the seconds a move of its voices glides over, 0.01 by default (decision 110, as decision 109's for a
+  bus's level).
+- **An emitter is a counted resource** (decision 104): a copy shares it, and its last drop gives its place back at
+  once. A voice playing at it does not hold it.
+- **Its state is drawn from the mixer's memory** (decision 36), two blocks: where it is, which its voices share, then
+  what its copies share, which holds the mixer's place from its make to its last drop. The mixer holds at most
+  `emitterCapacity` emitters at once.
+- **`positionX()`, `positionY()` and `positionZ()`** read where it was last set, and `setPosition(x:, y:, z:)` sets it;
+  `smoothingTime()` and `setSmoothingTime(smoothingTime:)` read and set its smoothing time, 0 a step, from its next move
+  on, a glide under way keeping its own. Each is kept on the program's side and sends nothing.
+- **`playAt(sound:, emitter:)`** plays a placed sound where the emitter is: its voice's panner made there, with the
+  sound's distance settings, and following the emitter as it moves. **`playAtPosition(sound:, x:, y:, z:)`** plays it at
+  a fixed place, its panner never moved. Each plays an unplaced sound unplaced, and `play(sound:)` plays a placed one
+  unplaced, as Unreal's `PlaySound2D` does, so a sound's own setting says whether it is ever placed.
+- **The mixer's `update()` moves each voice at an emitter** to where the emitter was last set, before the context's
+  update: each coordinate that moved, by its panner's parameter's smoothed `setValue` (decision 108) over the emitter's
+  smoothing time, so an emitter moved each frame glides there and never steps, and one set to 0 steps. A move the graph
+  refuses, with the backlog full, is tried again at the next update.
+- **A voice at an emitter dropped holds where it was last set,** a move set before the drop included: the emitter's
+  place outlives it while a voice plays at it, moved by nothing.
+- **The listener is the mixer's to move** (decision 110): `setListenerPosition(x:, y:, z:)` and
+  `setListenerOrientation(forwardX:, forwardY:, forwardZ:, upX:, upY:, upZ:)`, Web Audio's nine values, are kept as set
+  and moved by the next `update()`, before the context's, with the emitters' moves, each value that moved gliding over
+  the listener's smoothing time, `listenerSmoothingTime()`, 0.01 by default, which `setListenerSmoothingTime(smoothingTime:)`
+  sets from its next move on, 0 a step; one the graph refuses is tried again at the next update.
+  `listenerPositionX()` to `listenerUpZ()` read them as set.
+- **Its record of the listener starts where the context's is** at the mixer's make, each parameter's `value()`, and
+  the mixer sends the listener nothing until one of its values is set apart from it, so what a program scheduled on the
+  context's listener before plays on. The context's `AudioListener` stays the lower tier's, for a program's own panners:
+  a program with a mixer moves the listener through the mixer, as FMOD Core's page tells a Studio program, and one
+  moved through the context's own parameters moves what is heard but not the mixer's record.
+- **Their refusals change nothing:**
+  - an emitter's position, at its make or a move, a play's, or the listener's position or orientation, infinite or
+    NaN, is `Range`;
+  - an emitter's or the listener's smoothing time below 0, infinite, NaN or of 2^51 frames or more at the context's
+    rate, which the graph's `setSmoothingTime` refuses, is `Range`;
+  - an emitter of another mixer at `playAt` is `InvalidAccess`;
+  - every emitter the mixer declared held is `TooManyEmitters`, and no room in its memory `OutOfMemory`, the place
+    given back.
 
 ### Levels
 
@@ -2247,6 +2309,45 @@ mutation with them (§ Proved by mutation, Buses' weight in a steal):
   steals the first, heard at 0.25, and leaves the second, heard at 0.5;
 - of one on the master played first and a newer one on a bus at 0.25, the master set to 0 with no glide, a play at 1 on
   the master steals the first.
+
+`tests/src/emitter_tests.kama`, the `emitters` cases, 12 of them, each placed voice held, every frame of both channels,
+to a source into a panner made by hand in a context of its own given the same calls at the same updates, the spatial
+cases' panner proved apart. Ten were seen red against a stub whose emitters and listener kept nothing, whose placed plays
+played unplaced and whose refusals were none; the other two, the unplaced plays and the memory, green on it, and four
+sharpened before the mutations, a placed play given a height, an emitter's move one, the listener's every value moved,
+and the context's listener carrying a ramp of the program's; each was proved by mutation (§ Proved by mutation,
+Emitters and the listener):
+- a placed sound at an emitter at 3, 1.5, −4 is heard as the panner there, panned and under its 0.5;
+- an emitter moved from −2, 0, 0 to 2, 0.5, −1 after two updates glides its voice there over 10 ms from the third,
+  and set to a smoothing time of 0 and moved to 0, 0, −3 six updates on, steps it there;
+- an emitter moved to −1, 0, 0 and dropped before the update moves its voice there, and in a mixer of one emitter a
+  new one is made at once, its moves moving the voice nowhere;
+- two placed sounds played at fixed places, one at Web Audio's distance settings at −3, 0, 4 and one "linear" from 1.5
+  to 4 m at a rolloff of 0.5 at 0, 0, −2, are heard as two panners with the same settings;
+- an unplaced sound played at an emitter and at a position, and a placed one played with `play`, are each heard as an
+  unplaced play is, their 0.5 on both channels;
+- a new mixer's listener reads Web Audio's nine values and 10 ms; set after two updates to 1, 0.5, 0, facing 1, 0.2, 0
+  with up 0.1, 0.9, 0.3, it reads them and glides there over 10 ms, and set to a smoothing time of 0, steps to
+  1, 0.5, 3, a voice at 2, 0, −2 heard as under a listener given the same moves;
+- a context's listener moved to 3, −2, 5 facing +x with up +z, with a ramp of its x to −3 over 20 ms scheduled, reads
+  so through the mixer made on it, and the ramp plays on under 16 of its updates;
+- with a ring and a backlog of 32 filled by sets of a gain nothing hears, an emitter's move and the listener's are
+  refused by the next update and taken by the one after it, as a panner and a listener moved at that update;
+- `EmitterOptions` are 0, 0, 0 and 0.01 s by default and `emitterCapacity` 1,024; an emitter's position of NaN,
+  infinity or minus infinity, or a smoothing time of −0.001, NaN or 10^30 s, is `Range` at the make and at a set, the
+  emitter's 4, 5, 6 and 0.02 s kept; a move through a copy reads through the first; a third of two is
+  `TooManyEmitters`, again with a copy of the first held, and taken after the copy's drop; a mixer of none holds none,
+  and one of −1 is `NotSupported`;
+- a play at another mixer's emitter is `InvalidAccess` and one at a position not finite `Range`, an unplaced sound's
+  and another mixer's sound's too, the position checked first, eight plays then taken in a mixer of eight voices; a
+  `refDistance` of −1 or infinity, a `maxDistance` of 0 or NaN, and a `rolloffFactor` of −0.5, or minus infinity on an
+  unplaced sound, are `Range`; the listener's position or orientation not finite, or its smoothing time of −0.001, NaN
+  or 10^30 s, is `Range`, its values as set kept;
+- in a context whose pool holds 8 parameters, a placed play is `TooManyParameters` and an unplaced one then taken; in
+  one of three rows, the master's and a voice's source's and gain's, `TooManyNodes`, and an unplaced play taken once two
+  updates of its render have freed the rows;
+- every budget short of an emitter's is `OutOfMemory`, no block left drawn, some after its first draw, and the make
+  that fits, in a mixer of one emitter, draws two blocks.
 
 ## Decoding
 
@@ -5348,3 +5449,28 @@ parent's level, without its own, with the parent's in place of its own, or with 
 at 0 alone shows; a voice weighed by its own level alone; a play weighed without its bus; and a voice weighed through
 its buses as they were at its play, which a level set since shows, one mutation of two edits (the runner now applies a
 list).
+
+### Emitters and the listener (AUD-30's step 6, its first part, 2026-12-18)
+
+Ten of the 12 `emitters` cases were seen red against a stub whose emitters and listener kept nothing, whose placed plays
+played unplaced and which refused nothing; the unplaced plays and the memory were green on it. Four were sharpened after
+the first green run: a placed play given a height, an emitter's move one, the listener's every value moved, and the
+context's listener carrying a ramp of the program's. **68 mutations in a first pass, 65 caught, none by a trap or a
+hang** (`.scratch/aud30-step6/m1.json`, the native tests built in debug, three copies run side by side, each restored
+byte for byte): each of an emitter's range checks skipped, at its make and at its sets; `countable`'s range or its
+2^51 bound dropped; the emitters held unchecked, off by one, never counted or never given back; a coordinate swapped or
+answered for another; a smoothing time not the options', not kept, or always 10 ms; a place or a state drawn from the
+global heap; the listener or the emitters never moved, or moved after the context's update; a coordinate sent
+unmoved, a refused move kept as sent, a glide made a step, a coordinate sent to another's parameter, or never sent; the
+listener's parameters mapped wrong, or its record not read from the context, or not as moved; a play at another
+mixer's emitter taken; an unplaced sound placed at an emitter or a position; a voice following nothing; a play's
+coordinate from another; a play placed by default; each of a panner's distance settings but `refDistance` not the
+sound's; a panner with no y; the gain past the panner; a sound's distance setting a panner refuses taken;
+`emitterCapacity` below 0 taken, or not the options'; the listener's position or orientation unchecked or a value from
+another, its smoothing time unchecked or not kept; and its smoothing time 0 by default. **Two caught once their cases
+were sharpened** (`m2.json`): a play's position unchecked, which the panner's own make refused all the same, now an
+unplaced sound's play and another mixer's sound's at NaN, the position checked first; and a panner's `refDistance` not
+the sound's, which the linear sound's 1, the default, hid, now 1.5. **One shown equivalent here:** a voice's place as
+made not kept, its x 0 until moved, which the next update sends again, a glide from the panner's x to itself, heard the
+same; a voice at a fixed place is never moved. Step 6's second part reads that place as the voice's in a steal, where
+it is run again.

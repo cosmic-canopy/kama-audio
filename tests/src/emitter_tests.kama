@@ -1,0 +1,939 @@
+// emitters: audio::sound's `Emitter`, placed plays and the listener (AUD-30's first part, its step 6; AGENTS.audio.md
+// decisions 103, 104 and 110).
+// - A placed sound played at an emitter (`playAt`) or at a fixed position (`playAtPosition`) is heard there through a
+//   panner of its voice's own, with the sound's distance settings, between its gain and its bus: what a lower-tier
+//   source into a panner made by hand renders, sample for sample, the spatial cases' panner proved apart.
+// - An emitter's voices follow it: a move is applied by the mixer's next update, each coordinate that moved gliding over
+//   the emitter's smoothing time, 10 ms by default, 0 a step; a voice playing at an emitter dropped holds where it was
+//   last set, and the emitter's place is free at once.
+// - The mixer moves the listener (decision 110): its position and orientation as set, applied by the next update with
+//   the emitters' moves, gliding over 10 ms by default; its record starts where the context's listener is.
+// - A move the graph refuses, with the backlog full, is tried again at the next update, the emitter's and the
+//   listener's alike.
+// - `play(sound:)`, and an unplaced sound wherever it is played, plays unplaced.
+// - An emitter is a counted resource drawn from its mixer's memory, two blocks, at most `emitterCapacity` held (1,024).
+// - A refusal changes nothing: a position or a smoothing time out of range, `Range`; an emitter of another mixer,
+//   `InvalidAccess`; every emitter held, `TooManyEmitters`; a placed play with no room for its panner, the graph's.
+
+import { Tally, named, takes, refuses, countedIn, filledOf, readyIn, playRefused,
+         audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer,
+         audio::RenderRequest, audio::AudioMemory, audio::GainNode, audio::AudioParam, audio::AudioListener,
+         audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, audio::PannerNode, audio::PannerOptions,
+         audio::DistanceModelType, audio::AudioDestinationNode,
+         audio::sound::Mixer, audio::sound::MixerOptions, audio::sound::Refusal, audio::sound::Sound,
+         audio::sound::SoundOptions, audio::sound::Variation, audio::sound::Voice, audio::sound::Emitter,
+         audio::sound::EmitterOptions, std::collections::DynamicArray };
+
+export { emitterTests };
+
+// ---- helpers ----------------------------------------------------------------------------------------------------------
+
+// A stereo offline context's options: `length` frames at 48 kHz, 128 an update, room for a few voices and panners.
+fn OfflineAudioContextOptions stereoOf(int64 length) {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: length, sampleRate: 48000);
+    o.numberOfChannels = 2;
+    o.framesPerUpdate = 128;
+    o.nodeCapacity = 32;
+    o.connectionCapacity = 64;
+    o.bufferCapacity = 8;
+    o.parameterCapacity = 80;
+    return o;
+}
+
+// A context made with `options`, or none.
+fn Optional<OfflineAudioContext> contextOf(OfflineAudioContextOptions options) {
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: options);
+    return match (give made) { case Ok(value: c): Optional::Some(value: give c); case Err(error: e): Optional::None; };
+}
+
+// A mixer of 8 voices and 8 sounds holding `emitters` emitters, over a context made with `options`; or none.
+fn Optional<Mixer<OfflineAudioContext>> placedMixer(OfflineAudioContextOptions options, isize emitters) {
+    Optional<OfflineAudioContext> rc = contextOf(options: options);
+    OfflineAudioContext context = match (give rc) { case Some(value: c): give c; case None: { return Optional::None; } };
+    MixerOptions m = MixerOptions.make();
+    m.voiceCapacity = 8;
+    m.soundCapacity = 8;
+    m.emitterCapacity = emitters;
+    Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> rm = Mixer.make(context: give context, options: m);
+    return match (give rm) { case Ok(value: x): Optional::Some(value: give x); case Err(error: e): Optional::None; };
+}
+
+// A placed sound's options, Web Audio's distance settings.
+fn SoundOptions placedOptions() {
+    SoundOptions o = SoundOptions.make();
+    o.placed = true;
+    return o;
+}
+
+// A sound in `mixer` of one variation, `frames` frames of `value`, made with `options`.
+unsafe fn Result<Sound, AudioError> soundIn(ref Mixer<OfflineAudioContext> mixer, int64 frames, float32 value, SoundOptions options) {
+    DynamicArray<Variation> list = DynamicArray::<Variation>.empty();
+    Optional<AudioBuffer> b = filledOf(frames: frames, value: value);
+    match (give b) {
+        case Some(value: x): list.add(item: Variation.make(buffer: give x, weight: 1));
+        case None: {}
+    };
+    return Sound.make(mixer: mixer, variations: list.view(), options: options);
+}
+
+// An emitter's options at `x`, `y`, `z`.
+fn EmitterOptions emitterAt(float32 x, float32 y, float32 z) {
+    EmitterOptions o = EmitterOptions.make();
+    o.positionX = x;
+    o.positionY = y;
+    o.positionZ = z;
+    return o;
+}
+
+// A panner's options at `x`, `y`, `z`, Web Audio's otherwise.
+fn PannerOptions pannerAt(float32 x, float32 y, float32 z) {
+    PannerOptions o = PannerOptions.make();
+    o.positionX = x;
+    o.positionY = y;
+    o.positionZ = z;
+    return o;
+}
+
+// The voice a play answered, or none, `why` saying why.
+fn Voice voiceOf(Result<Voice, AudioError> r, ref string why, const ref string what) {
+    return match (r) {
+        case Ok(value: v): v;
+        case Err(error: e): { string n = named(e: e); if (why.isEmpty()) { why = "${what} was ${n}"; } return Voice.none(); }
+    };
+}
+
+// "" when an emitter's make was refused with the error named `want`, or why not.
+fn string emitterRefused(Result<Emitter, AudioError> r, const ref string want, const ref string what) {
+    return match (give r) {
+        case Ok(value: x): "${what} was made where ${want} was due";
+        case Err(error: e): { string n = named(e: e); if (n == want) { return ""; } return "${what} was ${n}, not ${want}"; }
+    };
+}
+
+// "" when a sound's make was refused with the error named `want`, or why not.
+fn string soundRefused(Result<Sound, AudioError> r, const ref string want, const ref string what) {
+    return match (give r) {
+        case Ok(value: x): "${what} was made where ${want} was due";
+        case Err(error: e): { string n = named(e: e); if (n == want) { return ""; } return "${what} was ${n}, not ${want}"; }
+    };
+}
+
+// The end of an emitter's handle: it is moved in, and dropped when this returns.
+fn void letGoEmitter(Emitter emitter) { }
+
+// Runs `count` updates of `mixer`.
+fn void updates(ref Mixer<OfflineAudioContext> mixer, int32 count) {
+    int32 k = 0;
+    while (k < count) {
+        mixer.update();
+        k = k + 1;
+    }
+}
+
+// Runs `count` updates of `context`.
+fn void contextUpdates(ref OfflineAudioContext context, int32 count) {
+    int32 k = 0;
+    while (k < count) {
+        context.update();
+        k = k + 1;
+    }
+}
+
+// What the hand-made graph holds: a source, and the panner it plays into, into the destination.
+type resource Scene {
+    AudioBufferSourceNode source;
+    PannerNode pan;
+
+    public ctor of(AudioBufferSourceNode source, PannerNode pan) {
+        this.source = give source;
+        this.pan = give pan;
+    }
+
+    public fn AudioParam positionX() { return this.pan.positionX(); }
+
+    public fn AudioParam positionY() { return this.pan.positionY(); }
+
+    public fn AudioParam positionZ() { return this.pan.positionZ(); }
+}
+
+// In `context`, a source of `frames` frames of `value` started at 0 into a panner made with `options` into the
+// destination: what a placed voice is, made by hand; or none.
+unsafe fn Optional<Scene> sceneIn(ref OfflineAudioContext context, int64 frames, float32 value, PannerOptions options) {
+    Result<AudioBufferSourceNode, AudioError> ms = AudioBufferSourceNode.make(context: context, options: AudioBufferSourceOptions.make());
+    AudioBufferSourceNode s = match (give ms) { case Ok(value: x): give x; case Err(error: e): { return Optional::None; } };
+    Result<PannerNode, AudioError> mp = PannerNode.make(context: context, options: options);
+    PannerNode p = match (give mp) { case Ok(value: x): give x; case Err(error: e): { return Optional::None; } };
+    Optional<AudioBuffer> b = filledOf(frames: frames, value: value);
+    AudioBuffer buffer = match (give b) { case Some(value: x): give x; case None: { return Optional::None; } };
+    AudioDestinationNode d = context.destination();
+    string why = takes(r: s.setBuffer(buffer: give buffer), what: "the buffer");
+    if (why.isEmpty()) { why = takes(r: s.connect(destination: p), what: "the source's connection"); }
+    if (why.isEmpty()) { why = takes(r: p.connect(destination: d), what: "the panner's connection"); }
+    if (why.isEmpty()) { why = takes(r: s.start(when: 0, offset: 0, duration: Optional::None), what: "the start"); }
+    if (!why.isEmpty()) { return Optional::None; }
+    return Optional::Some(value: Scene.of(source: give s, pan: give p));
+}
+
+// Moves `param` to `to` as the mixer does, gliding over `glide` seconds: "" or why not.
+fn string glideTo(AudioParam param, float32 to, float32 glide, const ref string what) {
+    string why = takes(r: param.setSmoothingTime(smoothingTime: cast<float64>(glide)), what: what);
+    if (!why.isEmpty()) { return why; }
+    return takes(r: param.setValue(value: to), what: what);
+}
+
+// "" when channels 0 and 1 of `got` equal `want`'s at every frame in [0, frames), or where they first differ.
+unsafe fn string sameAs(ref AudioBuffer got, ref AudioBuffer want, int64 frames) {
+    int32 channel = 0;
+    while (channel < 2) {
+        int64 at = 0;
+        while (at < frames) {
+            InlineArray<float32>#(256) a = [7.0; (256)];
+            InlineArray<float32>#(256) b = [9.0; (256)];
+            bool copied = false;
+            borrow a.viewMut() as v {
+                Result<Unit, AudioError> r = got.copyFromChannel(destination: v, channelNumber: channel, bufferOffset: at);
+                copied = match (r) { case Ok(value: u): true; case Err(error: e): false; };
+            }
+            borrow b.viewMut() as v {
+                Result<Unit, AudioError> r = want.copyFromChannel(destination: v, channelNumber: channel, bufferOffset: at);
+                bool second = match (r) { case Ok(value: u): true; case Err(error: e): false; };
+                copied = copied && second;
+            }
+            if (!copied) { return "a render refused a copy of channel ${channel} from frame ${at}"; }
+            int64 n = frames - at < 256 ? frames - at : 256;
+            isize i = 0;
+            while (cast<int64>(i) < n) {
+                float32 x = a[i];
+                float32 y = b[i];
+                if (x != y) {
+                    int64 frame = at + cast<int64>(i);
+                    return "channel ${channel} held ${x} at frame ${frame} where the panner made by hand held ${y}";
+                }
+                i = i + 1;
+            }
+            at = at + 256;
+        }
+        channel = channel + 1;
+    }
+    return "";
+}
+
+// Frame `frame` of `channel` in `b`, or 7 when it cannot be read.
+unsafe fn float32 sampleIn(ref AudioBuffer b, int32 channel, int64 frame) {
+    InlineArray<float32>#(1) one = [7.0; (1)];
+    borrow one.viewMut() as v {
+        Result<Unit, AudioError> r = b.copyFromChannel(destination: v, channelNumber: channel, bufferOffset: frame);
+    }
+    return one[0];
+}
+
+// "" when frame `frame` is panned: both channels heard, each under `most`, and apart; or why not.
+unsafe fn string panned(ref AudioBuffer b, int64 frame, float32 most, const ref string what) {
+    float32 l = sampleIn(b: b, channel: 0, frame: frame);
+    float32 r = sampleIn(b: b, channel: 1, frame: frame);
+    if (!(l > 0 && r > 0 && l < most && r < most && l != r)) {
+        return "${what} held ${l} and ${r} at frame ${frame}, not a pan of both under ${most}, apart";
+    }
+    return "";
+}
+
+// "" when both channels hold `want` throughout [from, to), or why not.
+unsafe fn string heldBoth(ref AudioBuffer b, int64 from, int64 to, float32 want, const ref string what) {
+    int64 k = from;
+    while (k < to) {
+        float32 l = sampleIn(b: b, channel: 0, frame: k);
+        float32 r = sampleIn(b: b, channel: 1, frame: k);
+        if (l != want || r != want) { return "${what} held ${l} and ${r} at frame ${k}, not ${want} on both"; }
+        k = k + 1;
+    }
+    return "";
+}
+
+// ---- the cases --------------------------------------------------------------------------------------------------------
+
+// A placed sound played at an emitter at 3, 1.5, -4, ahead, to the right and above, is heard there: what a source into
+// a panner at 3, 1.5, -4 made by hand renders, every frame of both channels, panned and quieter than its 0.5.
+unsafe fn string atItsEmitter() {
+    OfflineAudioContextOptions o = stereoOf(length: 512);
+    Optional<Mixer<OfflineAudioContext>> rm = placedMixer(options: o, emitters: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<Emitter, AudioError> re = Emitter.make(mixer: m, options: emitterAt(x: 3, y: 1.5, z: -4));
+    Emitter e = match (give re) { case Ok(value: x): give x; case Err(error: w): { string n = named(e: w); return "the emitter was ${n}"; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: w): { return "the render was refused"; } };
+    Result<Sound, AudioError> rs = soundIn(mixer: m, frames: 512, value: 0.5, options: placedOptions());
+    Sound s = match (give rs) { case Ok(value: x): give x; case Err(error: w): { return "the sound was refused"; } };
+    string why = "";
+    Voice v = voiceOf(r: m.playAt(sound: s, emitter: e), why: why, what: "the play at the emitter");
+    if (!why.isEmpty()) { return why; }
+    updates(mixer: m, count: 4);
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    AudioBuffer got = match (give ready) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    Optional<OfflineAudioContext> rc = contextOf(options: o);
+    OfflineAudioContext c = match (give rc) { case Some(value: x): give x; case None: { return "the hand-made context was refused"; } };
+    Result<RenderRequest, AudioError> hs = c.startRendering();
+    RenderRequest hr = match (give hs) { case Ok(value: q): give q; case Err(error: w): { return "the hand-made render was refused"; } };
+    Optional<Scene> rsc = sceneIn(context: c, frames: 512, value: 0.5, options: pannerAt(x: 3, y: 1.5, z: -4));
+    Scene scene = match (give rsc) { case Some(value: x): give x; case None: { return "the hand-made graph was refused"; } };
+    contextUpdates(context: c, count: 4);
+    Optional<AudioBuffer> hready = readyIn(r: hr);
+    AudioBuffer want = match (give hready) { case Some(value: x): give x; case None: { return "the hand-made render was not ready"; } };
+    why = panned(b: want, frame: 100, most: 0.5, what: "the panner made by hand");
+    if (!why.isEmpty()) { return why; }
+    return sameAs(got: got, want: want, frames: 512);
+}
+
+// An emitter's voices follow it: moved from -2, 0, 0 to 2, 0.5, -1 after two updates, the voice glides there over 10 ms
+// from the next update; then set to a smoothing time of 0 and moved to 0, 0, -3, it steps there. Every frame is what a
+// panner made by hand renders, given the same moves at the same updates.
+unsafe fn string followsItsEmitter() {
+    OfflineAudioContextOptions o = stereoOf(length: 2048);
+    Optional<Mixer<OfflineAudioContext>> rm = placedMixer(options: o, emitters: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<Emitter, AudioError> re = Emitter.make(mixer: m, options: emitterAt(x: -2, y: 0, z: 0));
+    Emitter e = match (give re) { case Ok(value: x): give x; case Err(error: w): { string n = named(e: w); return "the emitter was ${n}"; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: w): { return "the render was refused"; } };
+    Result<Sound, AudioError> rs = soundIn(mixer: m, frames: 2048, value: 0.5, options: placedOptions());
+    Sound s = match (give rs) { case Ok(value: x): give x; case Err(error: w): { return "the sound was refused"; } };
+    string why = "";
+    Voice v = voiceOf(r: m.playAt(sound: s, emitter: e), why: why, what: "the play at the emitter");
+    if (!why.isEmpty()) { return why; }
+    updates(mixer: m, count: 2);
+    why = takes(r: e.setPosition(x: 2, y: 0.5, z: -1), what: "the emitter's move");
+    if (!why.isEmpty()) { return why; }
+    updates(mixer: m, count: 6);
+    why = takes(r: e.setSmoothingTime(smoothingTime: 0), what: "the emitter's smoothing time of 0");
+    if (why.isEmpty()) { why = takes(r: e.setPosition(x: 0, y: 0, z: -3), what: "the emitter's jump"); }
+    if (!why.isEmpty()) { return why; }
+    updates(mixer: m, count: 8);
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    AudioBuffer got = match (give ready) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    Optional<OfflineAudioContext> rc = contextOf(options: o);
+    OfflineAudioContext c = match (give rc) { case Some(value: x): give x; case None: { return "the hand-made context was refused"; } };
+    Result<RenderRequest, AudioError> hs = c.startRendering();
+    RenderRequest hr = match (give hs) { case Ok(value: q): give q; case Err(error: w): { return "the hand-made render was refused"; } };
+    Optional<Scene> rsc = sceneIn(context: c, frames: 2048, value: 0.5, options: pannerAt(x: -2, y: 0, z: 0));
+    Scene scene = match (give rsc) { case Some(value: x): give x; case None: { return "the hand-made graph was refused"; } };
+    contextUpdates(context: c, count: 2);
+    why = glideTo(param: scene.positionX(), to: 2, glide: 0.01, what: "the hand-made x");
+    if (why.isEmpty()) { why = glideTo(param: scene.positionY(), to: 0.5, glide: 0.01, what: "the hand-made y"); }
+    if (why.isEmpty()) { why = glideTo(param: scene.positionZ(), to: -1, glide: 0.01, what: "the hand-made z"); }
+    if (!why.isEmpty()) { return why; }
+    contextUpdates(context: c, count: 6);
+    why = glideTo(param: scene.positionX(), to: 0, glide: 0, what: "the hand-made x's jump");
+    if (why.isEmpty()) { why = glideTo(param: scene.positionY(), to: 0, glide: 0, what: "the hand-made y's jump"); }
+    if (why.isEmpty()) { why = glideTo(param: scene.positionZ(), to: -3, glide: 0, what: "the hand-made z's jump"); }
+    if (!why.isEmpty()) { return why; }
+    contextUpdates(context: c, count: 8);
+    Optional<AudioBuffer> hready = readyIn(r: hr);
+    AudioBuffer want = match (give hready) { case Some(value: x): give x; case None: { return "the hand-made render was not ready"; } };
+    // The glide is under way at frame 400, 144 frames into it, and the voice has left the left.
+    float32 l = sampleIn(b: want, channel: 0, frame: 400);
+    float32 rr = sampleIn(b: want, channel: 1, frame: 400);
+    if (!(rr > 0.05)) { return "the panner made by hand held ${l} and ${rr} at frame 400, not moving right"; }
+    return sameAs(got: got, want: want, frames: 2048);
+}
+
+// A voice holds where its emitter was last set once the emitter is dropped: moved to -1, 0, 0 and dropped before the
+// update, the voice glides there, and a new emitter, made at once in the place the drop gave back (one declared), moves
+// it nowhere.
+unsafe fn string holdsWhereItWas() {
+    OfflineAudioContextOptions o = stereoOf(length: 1024);
+    Optional<Mixer<OfflineAudioContext>> rm = placedMixer(options: o, emitters: 1);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<Emitter, AudioError> re = Emitter.make(mixer: m, options: emitterAt(x: 1, y: 0, z: 0));
+    Emitter e = match (give re) { case Ok(value: x): give x; case Err(error: w): { string n = named(e: w); return "the emitter was ${n}"; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: w): { return "the render was refused"; } };
+    Result<Sound, AudioError> rs = soundIn(mixer: m, frames: 1024, value: 0.5, options: placedOptions());
+    Sound s = match (give rs) { case Ok(value: x): give x; case Err(error: w): { return "the sound was refused"; } };
+    string why = "";
+    Voice v = voiceOf(r: m.playAt(sound: s, emitter: e), why: why, what: "the play at the emitter");
+    if (!why.isEmpty()) { return why; }
+    updates(mixer: m, count: 2);
+    why = takes(r: e.setPosition(x: -1, y: 0, z: 0), what: "the emitter's last move");
+    if (!why.isEmpty()) { return why; }
+    letGoEmitter(emitter: give e);
+    Result<Emitter, AudioError> rn = Emitter.make(mixer: m, options: emitterAt(x: 5, y: 0, z: 0));
+    Emitter other = match (give rn) {
+        case Ok(value: x): give x;
+        case Err(error: w): { string n = named(e: w); return "an emitter made after the drop was ${n}: its place was not given back"; }
+    };
+    why = takes(r: other.setPosition(x: 0, y: 0, z: -5), what: "the new emitter's move");
+    if (!why.isEmpty()) { return why; }
+    updates(mixer: m, count: 6);
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    AudioBuffer got = match (give ready) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    Optional<OfflineAudioContext> rc = contextOf(options: o);
+    OfflineAudioContext c = match (give rc) { case Some(value: x): give x; case None: { return "the hand-made context was refused"; } };
+    Result<RenderRequest, AudioError> hs = c.startRendering();
+    RenderRequest hr = match (give hs) { case Ok(value: q): give q; case Err(error: w): { return "the hand-made render was refused"; } };
+    Optional<Scene> rsc = sceneIn(context: c, frames: 1024, value: 0.5, options: pannerAt(x: 1, y: 0, z: 0));
+    Scene scene = match (give rsc) { case Some(value: x): give x; case None: { return "the hand-made graph was refused"; } };
+    contextUpdates(context: c, count: 2);
+    why = glideTo(param: scene.positionX(), to: -1, glide: 0.01, what: "the hand-made x");
+    if (!why.isEmpty()) { return why; }
+    contextUpdates(context: c, count: 6);
+    Optional<AudioBuffer> hready = readyIn(r: hr);
+    AudioBuffer want = match (give hready) { case Some(value: x): give x; case None: { return "the hand-made render was not ready"; } };
+    return sameAs(got: got, want: want, frames: 1024);
+}
+
+// A placed sound played at a fixed position is heard there, with its own distance settings: one of Web Audio's
+// defaults at -3, 0, 4, behind on the left, and one "linear" from 1.5 to 4 m at a rolloff of 0.5 at 0, 0, -2, together,
+// as two panners made by hand with the same settings render them.
+unsafe fn string atAPosition() {
+    OfflineAudioContextOptions o = stereoOf(length: 512);
+    Optional<Mixer<OfflineAudioContext>> rm = placedMixer(options: o, emitters: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: w): { return "the render was refused"; } };
+    Result<Sound, AudioError> ra = soundIn(mixer: m, frames: 512, value: 0.5, options: placedOptions());
+    Sound a = match (give ra) { case Ok(value: x): give x; case Err(error: w): { return "the first sound was refused"; } };
+    SoundOptions lo = placedOptions();
+    lo.distanceModel = DistanceModelType::Linear;
+    lo.refDistance = 1.5;
+    lo.maxDistance = 4;
+    lo.rolloffFactor = 0.5;
+    Result<Sound, AudioError> rb = soundIn(mixer: m, frames: 512, value: 0.25, options: lo);
+    Sound b = match (give rb) { case Ok(value: x): give x; case Err(error: w): { return "the linear sound was refused"; } };
+    string why = "";
+    Voice va = voiceOf(r: m.playAtPosition(sound: a, x: -3, y: 0, z: 4), why: why, what: "the play behind on the left");
+    Voice vb = voiceOf(r: m.playAtPosition(sound: b, x: 0, y: 0, z: -2), why: why, what: "the linear play ahead");
+    if (!why.isEmpty()) { return why; }
+    updates(mixer: m, count: 4);
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    AudioBuffer got = match (give ready) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    Optional<OfflineAudioContext> rc = contextOf(options: o);
+    OfflineAudioContext c = match (give rc) { case Some(value: x): give x; case None: { return "the hand-made context was refused"; } };
+    Result<RenderRequest, AudioError> hs = c.startRendering();
+    RenderRequest hr = match (give hs) { case Ok(value: q): give q; case Err(error: w): { return "the hand-made render was refused"; } };
+    Optional<Scene> rsa = sceneIn(context: c, frames: 512, value: 0.5, options: pannerAt(x: -3, y: 0, z: 4));
+    Scene sa = match (give rsa) { case Some(value: x): give x; case None: { return "the first hand-made graph was refused"; } };
+    PannerOptions po = pannerAt(x: 0, y: 0, z: -2);
+    po.distanceModel = DistanceModelType::Linear;
+    po.refDistance = 1.5;
+    po.maxDistance = 4;
+    po.rolloffFactor = 0.5;
+    Optional<Scene> rsb = sceneIn(context: c, frames: 512, value: 0.25, options: po);
+    Scene sb = match (give rsb) { case Some(value: x): give x; case None: { return "the linear hand-made graph was refused"; } };
+    contextUpdates(context: c, count: 4);
+    Optional<AudioBuffer> hready = readyIn(r: hr);
+    AudioBuffer want = match (give hready) { case Some(value: x): give x; case None: { return "the hand-made render was not ready"; } };
+    why = panned(b: want, frame: 100, most: 0.75, what: "the panners made by hand");
+    if (!why.isEmpty()) { return why; }
+    return sameAs(got: got, want: want, frames: 512);
+}
+
+// Only a placed sound is placed: an unplaced sound played at an emitter and at a position, and a placed sound played
+// with `play`, are each heard as an unplaced play is, their 0.5 on both channels, one after the other.
+unsafe fn string unplacedWherever() {
+    OfflineAudioContextOptions o = stereoOf(length: 512);
+    Optional<Mixer<OfflineAudioContext>> rm = placedMixer(options: o, emitters: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<Emitter, AudioError> re = Emitter.make(mixer: m, options: emitterAt(x: 3, y: 0, z: -4));
+    Emitter e = match (give re) { case Ok(value: x): give x; case Err(error: w): { string n = named(e: w); return "the emitter was ${n}"; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: w): { return "the render was refused"; } };
+    Result<Sound, AudioError> ru = soundIn(mixer: m, frames: 128, value: 0.5, options: SoundOptions.make());
+    Sound u = match (give ru) { case Ok(value: x): give x; case Err(error: w): { return "the unplaced sound was refused"; } };
+    Result<Sound, AudioError> rp = soundIn(mixer: m, frames: 128, value: 0.5, options: placedOptions());
+    Sound p = match (give rp) { case Ok(value: x): give x; case Err(error: w): { return "the placed sound was refused"; } };
+    string why = "";
+    Voice v1 = voiceOf(r: m.playAt(sound: u, emitter: e), why: why, what: "the unplaced sound at the emitter");
+    if (!why.isEmpty()) { return why; }
+    updates(mixer: m, count: 1);
+    Voice v2 = voiceOf(r: m.playAtPosition(sound: u, x: -3, y: 0, z: 4), why: why, what: "the unplaced sound at a position");
+    if (!why.isEmpty()) { return why; }
+    updates(mixer: m, count: 1);
+    Voice v3 = voiceOf(r: m.play(sound: p), why: why, what: "the placed sound played with no place");
+    if (!why.isEmpty()) { return why; }
+    updates(mixer: m, count: 2);
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    AudioBuffer got = match (give ready) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = heldBoth(b: got, from: 0, to: 128, want: 0.5, what: "the unplaced sound at the emitter");
+    if (why.isEmpty()) { why = heldBoth(b: got, from: 128, to: 256, want: 0.5, what: "the unplaced sound at a position"); }
+    if (why.isEmpty()) { why = heldBoth(b: got, from: 256, to: 384, want: 0.5, what: "the placed sound played with no place"); }
+    return why;
+}
+
+// The mixer moves the listener (decision 110): its position, forward and up as set, 0, 0, 0, 0, 0, -1 and 0, 1, 0 and
+// 10 ms at a context's make; set after two updates to 1, 0.5, 0, facing 1, 0.2, 0 with up 0.1, 0.9, 0.3, each of its
+// nine values moved, the listener glides there over 10 ms from the next update, and with a smoothing time of 0 then
+// steps to 1, 0.5, 3. A voice at 2, 0, -2 is heard as a panner made by hand, its context's listener given the same moves
+// at the same updates.
+unsafe fn string listenerMoves() {
+    OfflineAudioContextOptions o = stereoOf(length: 2048);
+    Optional<Mixer<OfflineAudioContext>> rm = placedMixer(options: o, emitters: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    float32 px = m.listenerPositionX();
+    float32 py = m.listenerPositionY();
+    float32 pz = m.listenerPositionZ();
+    float32 fx = m.listenerForwardX();
+    float32 fy = m.listenerForwardY();
+    float32 fz = m.listenerForwardZ();
+    float32 ux = m.listenerUpX();
+    float32 uy = m.listenerUpY();
+    float32 uz = m.listenerUpZ();
+    if (px != 0 || py != 0 || pz != 0 || fx != 0 || fy != 0 || fz != -1 || ux != 0 || uy != 1 || uz != 0) {
+        return "a new mixer's listener read ${px}, ${py}, ${pz}, ${fx}, ${fy}, ${fz}, ${ux}, ${uy}, ${uz}, not Web Audio's";
+    }
+    float32 glide = m.listenerSmoothingTime();
+    if (glide != 0.01) { return "the listener's smoothing time was ${glide}, not 0.01"; }
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: w): { return "the render was refused"; } };
+    Result<Sound, AudioError> rs = soundIn(mixer: m, frames: 2048, value: 0.5, options: placedOptions());
+    Sound s = match (give rs) { case Ok(value: x): give x; case Err(error: w): { return "the sound was refused"; } };
+    string why = "";
+    Voice v = voiceOf(r: m.playAtPosition(sound: s, x: 2, y: 0, z: -2), why: why, what: "the play");
+    if (!why.isEmpty()) { return why; }
+    updates(mixer: m, count: 2);
+    why = takes(r: m.setListenerPosition(x: 1, y: 0.5, z: 0), what: "the listener's move");
+    if (why.isEmpty()) {
+        why = takes(r: m.setListenerOrientation(forwardX: 1, forwardY: 0.2, forwardZ: 0, upX: 0.1, upY: 0.9, upZ: 0.3),
+                    what: "the listener's turn");
+    }
+    if (!why.isEmpty()) { return why; }
+    px = m.listenerPositionX();
+    py = m.listenerPositionY();
+    pz = m.listenerPositionZ();
+    fx = m.listenerForwardX();
+    fy = m.listenerForwardY();
+    fz = m.listenerForwardZ();
+    ux = m.listenerUpX();
+    uy = m.listenerUpY();
+    uz = m.listenerUpZ();
+    if (px != 1 || py != 0.5 || pz != 0 || fx != 1 || fy != 0.2 || fz != 0 || ux != 0.1 || uy != 0.9 || uz != 0.3) {
+        return "the listener set read ${px}, ${py}, ${pz}, ${fx}, ${fy}, ${fz}, ${ux}, ${uy}, ${uz}, not as set";
+    }
+    updates(mixer: m, count: 6);
+    why = takes(r: m.setListenerSmoothingTime(smoothingTime: 0), what: "the listener's smoothing time of 0");
+    if (why.isEmpty()) { why = takes(r: m.setListenerPosition(x: 1, y: 0.5, z: 3), what: "the listener's jump"); }
+    if (!why.isEmpty()) { return why; }
+    glide = m.listenerSmoothingTime();
+    if (glide != 0) { return "the listener's smoothing time set to 0 read ${glide}"; }
+    updates(mixer: m, count: 8);
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    AudioBuffer got = match (give ready) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    Optional<OfflineAudioContext> rc = contextOf(options: o);
+    OfflineAudioContext c = match (give rc) { case Some(value: x): give x; case None: { return "the hand-made context was refused"; } };
+    Result<RenderRequest, AudioError> hs = c.startRendering();
+    RenderRequest hr = match (give hs) { case Ok(value: q): give q; case Err(error: w): { return "the hand-made render was refused"; } };
+    Optional<Scene> rsc = sceneIn(context: c, frames: 2048, value: 0.5, options: pannerAt(x: 2, y: 0, z: -2));
+    Scene scene = match (give rsc) { case Some(value: x): give x; case None: { return "the hand-made graph was refused"; } };
+    contextUpdates(context: c, count: 2);
+    AudioListener l = c.listener();
+    why = glideTo(param: l.positionX(), to: 1, glide: 0.01, what: "the hand-made listener's x");
+    if (why.isEmpty()) { why = glideTo(param: l.positionY(), to: 0.5, glide: 0.01, what: "the hand-made listener's y"); }
+    if (why.isEmpty()) { why = glideTo(param: l.forwardX(), to: 1, glide: 0.01, what: "the hand-made forward x"); }
+    if (why.isEmpty()) { why = glideTo(param: l.forwardY(), to: 0.2, glide: 0.01, what: "the hand-made forward y"); }
+    if (why.isEmpty()) { why = glideTo(param: l.forwardZ(), to: 0, glide: 0.01, what: "the hand-made forward z"); }
+    if (why.isEmpty()) { why = glideTo(param: l.upX(), to: 0.1, glide: 0.01, what: "the hand-made up x"); }
+    if (why.isEmpty()) { why = glideTo(param: l.upY(), to: 0.9, glide: 0.01, what: "the hand-made up y"); }
+    if (why.isEmpty()) { why = glideTo(param: l.upZ(), to: 0.3, glide: 0.01, what: "the hand-made up z"); }
+    if (!why.isEmpty()) { return why; }
+    contextUpdates(context: c, count: 6);
+    why = glideTo(param: l.positionZ(), to: 3, glide: 0, what: "the hand-made listener's jump");
+    if (!why.isEmpty()) { return why; }
+    contextUpdates(context: c, count: 8);
+    Optional<AudioBuffer> hready = readyIn(r: hr);
+    AudioBuffer want = match (give hready) { case Some(value: x): give x; case None: { return "the hand-made render was not ready"; } };
+    // Facing about +x from 1, 0.5, 3, the voice at 2, 0, -2 is ahead and to the left: the left louder.
+    float32 l1 = sampleIn(b: want, channel: 0, frame: 1900);
+    float32 r1 = sampleIn(b: want, channel: 1, frame: 1900);
+    if (!(l1 > r1)) { return "the panner made by hand held ${l1} and ${r1} at frame 1900, not left of the listener"; }
+    return sameAs(got: got, want: want, frames: 2048);
+}
+
+// The mixer's record of the listener starts where the context's listener is at its make, and the mixer sends it
+// nothing until it is moved: one moved to 3, -2, 5 facing +x with up +z before the make reads so, and a ramp of its x
+// to -3 over 20 ms the program scheduled there plays on under the mixer's updates, a voice at 0, 0, -2 heard as a
+// panner made by hand under a listener given the same calls.
+unsafe fn string listenerFromTheContext() {
+    OfflineAudioContextOptions o = stereoOf(length: 2048);
+    Optional<OfflineAudioContext> rc = contextOf(options: o);
+    OfflineAudioContext c = match (give rc) { case Some(value: x): give x; case None: { return "the context was refused"; } };
+    string why = placedListener(context: c);
+    if (!why.isEmpty()) { return why; }
+    MixerOptions mo = MixerOptions.make();
+    mo.voiceCapacity = 8;
+    mo.soundCapacity = 8;
+    Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> rm = Mixer.make(context: give c, options: mo);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Ok(value: x): give x; case Err(error: w): { return "the mixer was refused"; } };
+    float32 px = m.listenerPositionX();
+    float32 py = m.listenerPositionY();
+    float32 pz = m.listenerPositionZ();
+    float32 fx = m.listenerForwardX();
+    float32 fy = m.listenerForwardY();
+    float32 fz = m.listenerForwardZ();
+    float32 ux = m.listenerUpX();
+    float32 uy = m.listenerUpY();
+    float32 uz = m.listenerUpZ();
+    if (px != 3 || py != -2 || pz != 5 || fx != 1 || fy != 0 || fz != 0 || ux != 0 || uy != 0 || uz != 1) {
+        return "the mixer's listener read ${px}, ${py}, ${pz}, ${fx}, ${fy}, ${fz}, ${ux}, ${uy}, ${uz}, not the context's";
+    }
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: w): { return "the render was refused"; } };
+    Result<Sound, AudioError> rs = soundIn(mixer: m, frames: 2048, value: 0.5, options: placedOptions());
+    Sound s = match (give rs) { case Ok(value: x): give x; case Err(error: w): { return "the sound was refused"; } };
+    Voice v = voiceOf(r: m.playAtPosition(sound: s, x: 0, y: 0, z: -2), why: why, what: "the play");
+    if (!why.isEmpty()) { return why; }
+    updates(mixer: m, count: 16);
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    AudioBuffer got = match (give ready) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    Optional<OfflineAudioContext> rh = contextOf(options: o);
+    OfflineAudioContext h = match (give rh) { case Some(value: x): give x; case None: { return "the hand-made context was refused"; } };
+    why = placedListener(context: h);
+    if (!why.isEmpty()) { return "the hand-made listener: ${why}"; }
+    Result<RenderRequest, AudioError> hs = h.startRendering();
+    RenderRequest hr = match (give hs) { case Ok(value: q): give q; case Err(error: w): { return "the hand-made render was refused"; } };
+    Optional<Scene> rsc = sceneIn(context: h, frames: 2048, value: 0.5, options: pannerAt(x: 0, y: 0, z: -2));
+    Scene scene = match (give rsc) { case Some(value: x): give x; case None: { return "the hand-made graph was refused"; } };
+    contextUpdates(context: h, count: 16);
+    Optional<AudioBuffer> hready = readyIn(r: hr);
+    AudioBuffer want = match (give hready) { case Some(value: x): give x; case None: { return "the hand-made render was not ready"; } };
+    return sameAs(got: got, want: want, frames: 2048);
+}
+
+// Moves `context`'s listener to 3, -2, 5, facing +x with up +z, and schedules a ramp of its x to -3 over 20 ms: "" or
+// why not.
+fn string placedListener(ref OfflineAudioContext context) {
+    AudioListener l = context.listener();
+    string why = takes(r: l.positionX().setValue(value: 3), what: "the context's listener's x");
+    if (why.isEmpty()) { why = takes(r: l.positionY().setValue(value: -2), what: "the context's listener's y"); }
+    if (why.isEmpty()) { why = takes(r: l.positionZ().setValue(value: 5), what: "the context's listener's z"); }
+    if (why.isEmpty()) { why = takes(r: l.forwardX().setValue(value: 1), what: "the context's forward x"); }
+    if (why.isEmpty()) { why = takes(r: l.forwardZ().setValue(value: 0), what: "the context's forward z"); }
+    if (why.isEmpty()) { why = takes(r: l.upY().setValue(value: 0), what: "the context's up y"); }
+    if (why.isEmpty()) { why = takes(r: l.upZ().setValue(value: 1), what: "the context's up z"); }
+    if (why.isEmpty()) { why = takes(r: l.positionX().linearRampToValueAtTime(value: -3, endTime: 0.02), what: "the ramp of its x"); }
+    return why;
+}
+
+// A move the graph refuses, with the backlog full, is tried again at the next update: an emitter's and the listener's,
+// each set with a context's ring and backlog of 32 filled by sets of a gain nothing hears, are refused by the update
+// after and taken by the one after that, as a panner and a listener made by hand moved at that update render.
+unsafe fn string movesTriedAgain() {
+    OfflineAudioContextOptions o = stereoOf(length: 1024);
+    o.ringCapacity = 32;
+    o.backlogCapacity = 32;
+    Optional<Mixer<OfflineAudioContext>> rm = placedMixer(options: o, emitters: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<Emitter, AudioError> re = Emitter.make(mixer: m, options: emitterAt(x: -2, y: 0, z: -1));
+    Emitter e = match (give re) { case Ok(value: x): give x; case Err(error: w): { string n = named(e: w); return "the emitter was ${n}"; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: w): { return "the render was refused"; } };
+    Result<Sound, AudioError> rs = soundIn(mixer: m, frames: 1024, value: 0.5, options: placedOptions());
+    Sound s = match (give rs) { case Ok(value: x): give x; case Err(error: w): { return "the sound was refused"; } };
+    string why = "";
+    Voice v = voiceOf(r: m.playAt(sound: s, emitter: e), why: why, what: "the play at the emitter");
+    if (!why.isEmpty()) { return why; }
+    updates(mixer: m, count: 2);
+    Result<GainNode, AudioError> rf = GainNode.make(context: m.context());
+    GainNode filler = match (give rf) { case Ok(value: x): give x; case Err(error: w): { return "the filler gain was refused"; } };
+    int32 sets = 0;
+    bool full = false;
+    while (!full) {
+        if (sets > 200) { return "200 sets never filled the backlog"; }
+        AudioParam fp = filler.gain();
+        Result<Unit, AudioError> f = fp.setValue(value: 0.5);
+        full = match (f) { case Ok(value: u): false; case Err(error: w): true; };
+        if (!full) { sets = sets + 1; }
+    }
+    why = takes(r: e.setPosition(x: 2, y: 0, z: -1), what: "the emitter's move");
+    if (why.isEmpty()) { why = takes(r: m.setListenerPosition(x: 0, y: 0, z: 1), what: "the listener's move"); }
+    if (!why.isEmpty()) { return why; }
+    updates(mixer: m, count: 1);
+    updates(mixer: m, count: 5);
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    AudioBuffer got = match (give ready) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    Optional<OfflineAudioContext> rc = contextOf(options: o);
+    OfflineAudioContext c = match (give rc) { case Some(value: x): give x; case None: { return "the hand-made context was refused"; } };
+    Result<RenderRequest, AudioError> hs = c.startRendering();
+    RenderRequest hr = match (give hs) { case Ok(value: q): give q; case Err(error: w): { return "the hand-made render was refused"; } };
+    Optional<Scene> rsc = sceneIn(context: c, frames: 1024, value: 0.5, options: pannerAt(x: -2, y: 0, z: -1));
+    Scene scene = match (give rsc) { case Some(value: x): give x; case None: { return "the hand-made graph was refused"; } };
+    contextUpdates(context: c, count: 2);
+    Result<GainNode, AudioError> hf = GainNode.make(context: c);
+    GainNode hfiller = match (give hf) { case Ok(value: x): give x; case Err(error: w): { return "the hand-made filler was refused"; } };
+    int32 k = 0;
+    while (k < sets) {
+        AudioParam fp = hfiller.gain();
+        Result<Unit, AudioError> f = fp.setValue(value: 0.5);
+        k = k + 1;
+    }
+    contextUpdates(context: c, count: 1);
+    AudioListener l = c.listener();
+    why = glideTo(param: scene.positionX(), to: 2, glide: 0.01, what: "the hand-made x");
+    if (why.isEmpty()) { why = glideTo(param: l.positionZ(), to: 1, glide: 0.01, what: "the hand-made listener's z"); }
+    if (!why.isEmpty()) { return "${why}, a quantum after the backlog filled"; }
+    contextUpdates(context: c, count: 5);
+    Optional<AudioBuffer> hready = readyIn(r: hr);
+    AudioBuffer want = match (give hready) { case Some(value: x): give x; case None: { return "the hand-made render was not ready"; } };
+    return sameAs(got: got, want: want, frames: 1024);
+}
+
+// An emitter is a counted resource: made at its options' position and 10 ms, `EmitterOptions`' 0, 0, 0 and 10 ms by
+// default; copies share it, a move through one read through the other; at most `emitterCapacity` held, 1,024 by default,
+// a make past it `TooManyEmitters` until the last copy of one is dropped; a capacity of 0 holds none, and one below 0 is
+// the mixer's `NotSupported`. A refused make, move or smoothing time changes nothing: a position not finite, or a
+// smoothing time below 0, not finite or of 2^51 frames, `Range`.
+unsafe fn string emitterRefusals() {
+    EmitterOptions d = EmitterOptions.make();
+    if (d.positionX != 0 || d.positionY != 0 || d.positionZ != 0 || d.smoothingTime != 0.01) {
+        return "EmitterOptions read ${d.positionX}, ${d.positionY}, ${d.positionZ} and ${d.smoothingTime}, not 0, 0, 0 and 0.01";
+    }
+    MixerOptions dm = MixerOptions.make();
+    if (dm.emitterCapacity != 1024) { return "MixerOptions' emitterCapacity was ${dm.emitterCapacity}, not 1024"; }
+    Optional<Mixer<OfflineAudioContext>> rm = placedMixer(options: stereoOf(length: 512), emitters: 2);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    float32 inf = 3.4028234663852886e38 * 2;
+    float32 nan = inf - inf;
+    string why = emitterRefused(r: Emitter.make(mixer: m, options: emitterAt(x: nan, y: 0, z: 0)), want: "Range", what: "an x of NaN");
+    if (why.isEmpty()) { why = emitterRefused(r: Emitter.make(mixer: m, options: emitterAt(x: 0, y: inf, z: 0)), want: "Range", what: "a y of infinity"); }
+    if (why.isEmpty()) { why = emitterRefused(r: Emitter.make(mixer: m, options: emitterAt(x: 0, y: 0, z: -inf)), want: "Range", what: "a z of minus infinity"); }
+    EmitterOptions slow = EmitterOptions.make();
+    slow.smoothingTime = -0.001;
+    if (why.isEmpty()) { why = emitterRefused(r: Emitter.make(mixer: m, options: slow), want: "Range", what: "a smoothing time below 0"); }
+    slow.smoothingTime = nan;
+    if (why.isEmpty()) { why = emitterRefused(r: Emitter.make(mixer: m, options: slow), want: "Range", what: "a smoothing time of NaN"); }
+    slow.smoothingTime = 1e30;
+    if (why.isEmpty()) { why = emitterRefused(r: Emitter.make(mixer: m, options: slow), want: "Range", what: "a smoothing time of 2^51 frames or more"); }
+    if (!why.isEmpty()) { return why; }
+    EmitterOptions at = emitterAt(x: 1.5, y: -2, z: 3);
+    at.smoothingTime = 0.02;
+    Result<Emitter, AudioError> ra = Emitter.make(mixer: m, options: at);
+    Emitter a = match (give ra) { case Ok(value: x): give x; case Err(error: w): { string n = named(e: w); return "the first emitter was ${n}: the refusals held its place"; } };
+    float32 ax = a.positionX();
+    float32 ay = a.positionY();
+    float32 az = a.positionZ();
+    float32 ag = a.smoothingTime();
+    if (ax != 1.5 || ay != -2 || az != 3 || ag != 0.02) { return "an emitter made at 1.5, -2, 3 and 0.02 read ${ax}, ${ay}, ${az} and ${ag}"; }
+    Emitter twin = copy a;
+    why = takes(r: twin.setPosition(x: 4, y: 5, z: 6), what: "a move through a copy");
+    if (!why.isEmpty()) { return why; }
+    ax = a.positionX();
+    ay = a.positionY();
+    az = a.positionZ();
+    if (ax != 4 || ay != 5 || az != 6) { return "a move through a copy read ${ax}, ${ay}, ${az} through the first, not 4, 5, 6"; }
+    why = refuses(r: a.setPosition(x: nan, y: 0, z: 0), want: "Range", what: "a move to an x of NaN");
+    if (why.isEmpty()) { why = refuses(r: a.setPosition(x: 0, y: inf, z: 0), want: "Range", what: "a move to a y of infinity"); }
+    if (why.isEmpty()) { why = refuses(r: a.setPosition(x: 0, y: 0, z: -inf), want: "Range", what: "a move to a z of minus infinity"); }
+    if (why.isEmpty()) { why = refuses(r: a.setSmoothingTime(smoothingTime: -1), want: "Range", what: "a smoothing time below 0"); }
+    if (why.isEmpty()) { why = refuses(r: a.setSmoothingTime(smoothingTime: nan), want: "Range", what: "a smoothing time of NaN"); }
+    if (why.isEmpty()) { why = refuses(r: a.setSmoothingTime(smoothingTime: 1e30), want: "Range", what: "a smoothing time of 2^51 frames or more"); }
+    if (!why.isEmpty()) { return why; }
+    ax = a.positionX();
+    ay = a.positionY();
+    az = a.positionZ();
+    ag = a.smoothingTime();
+    if (ax != 4 || ay != 5 || az != 6 || ag != 0.02) { return "refused moves and smoothing times left ${ax}, ${ay}, ${az} and ${ag}, not 4, 5, 6 and 0.02"; }
+    why = takes(r: twin.setSmoothingTime(smoothingTime: 0), what: "a smoothing time of 0");
+    if (!why.isEmpty()) { return why; }
+    ag = a.smoothingTime();
+    if (ag != 0) { return "a smoothing time of 0 set through a copy read ${ag}"; }
+    Result<Emitter, AudioError> rb = Emitter.make(mixer: m, options: EmitterOptions.make());
+    Emitter b = match (give rb) { case Ok(value: x): give x; case Err(error: w): { string n = named(e: w); return "the second emitter was ${n}"; } };
+    why = emitterRefused(r: Emitter.make(mixer: m, options: EmitterOptions.make()), want: "TooManyEmitters", what: "a third of two");
+    if (!why.isEmpty()) { return why; }
+    letGoEmitter(emitter: give a);
+    why = emitterRefused(r: Emitter.make(mixer: m, options: EmitterOptions.make()), want: "TooManyEmitters",
+                         what: "a third with a copy of the first held");
+    if (!why.isEmpty()) { return why; }
+    letGoEmitter(emitter: give twin);
+    Result<Emitter, AudioError> rc = Emitter.make(mixer: m, options: EmitterOptions.make());
+    Emitter c = match (give rc) { case Ok(value: x): give x; case Err(error: w): { string n = named(e: w); return "an emitter made after the first's last copy was dropped was ${n}"; } };
+    Optional<Mixer<OfflineAudioContext>> rz = placedMixer(options: stereoOf(length: 512), emitters: 0);
+    Mixer<OfflineAudioContext> z = match (give rz) { case Some(value: x): give x; case None: { return "a mixer of no emitters was refused"; } };
+    why = emitterRefused(r: Emitter.make(mixer: z, options: EmitterOptions.make()), want: "TooManyEmitters", what: "an emitter of a mixer of none");
+    if (!why.isEmpty()) { return why; }
+    Optional<OfflineAudioContext> rn = contextOf(options: stereoOf(length: 512));
+    OfflineAudioContext nc = match (give rn) { case Some(value: x): give x; case None: { return "the context was refused"; } };
+    MixerOptions neg = MixerOptions.make();
+    neg.emitterCapacity = -1;
+    Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> rneg = Mixer.make(context: give nc, options: neg);
+    return match (give rneg) {
+        case Ok(value: x): "a mixer of -1 emitters was made";
+        case Err(error: w): { string n = named(e: w.error()); if (n == "NotSupported") { return ""; } return "a mixer of -1 emitters was ${n}, not NotSupported"; }
+    };
+}
+
+// A refused play, sound or listener call changes nothing: an emitter of another mixer, `InvalidAccess`, and a position
+// not finite, `Range`, an unplaced sound's and another mixer's sound's too, checked first, each playing nothing; a
+// placed sound's distance settings a panner refuses,
+// `Range`; and the listener's position, orientation or smoothing time out of range, `Range`, leaving it as set.
+unsafe fn string playRefusals() {
+    Optional<Mixer<OfflineAudioContext>> rm = placedMixer(options: stereoOf(length: 512), emitters: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Optional<Mixer<OfflineAudioContext>> ro = placedMixer(options: stereoOf(length: 512), emitters: 4);
+    Mixer<OfflineAudioContext> other = match (give ro) { case Some(value: x): give x; case None: { return "the other mixer was refused"; } };
+    Result<Emitter, AudioError> re = Emitter.make(mixer: other, options: EmitterOptions.make());
+    Emitter foreign = match (give re) { case Ok(value: x): give x; case Err(error: w): { return "the other mixer's emitter was refused"; } };
+    Result<Sound, AudioError> rs = soundIn(mixer: m, frames: 128, value: 0.5, options: placedOptions());
+    Sound s = match (give rs) { case Ok(value: x): give x; case Err(error: w): { return "the sound was refused"; } };
+    Result<Sound, AudioError> ru = soundIn(mixer: m, frames: 128, value: 0.5, options: SoundOptions.make());
+    Sound flat = match (give ru) { case Ok(value: x): give x; case Err(error: w): { return "the unplaced sound was refused"; } };
+    Result<Sound, AudioError> rf = soundIn(mixer: other, frames: 128, value: 0.5, options: placedOptions());
+    Sound theirs = match (give rf) { case Ok(value: x): give x; case Err(error: w): { return "the other mixer's sound was refused"; } };
+    float32 inf = 3.4028234663852886e38 * 2;
+    float32 nan = inf - inf;
+    string why = playRefused(r: m.playAt(sound: s, emitter: foreign), want: "InvalidAccess", what: "a play at another mixer's emitter");
+    if (why.isEmpty()) { why = playRefused(r: m.playAtPosition(sound: s, x: nan, y: 0, z: 0), want: "Range", what: "a play at an x of NaN"); }
+    if (why.isEmpty()) { why = playRefused(r: m.playAtPosition(sound: flat, x: nan, y: 0, z: 0), want: "Range", what: "an unplaced sound's play at an x of NaN"); }
+    if (why.isEmpty()) { why = playRefused(r: m.playAtPosition(sound: theirs, x: 0, y: nan, z: 0), want: "Range", what: "another mixer's sound's play at a y of NaN, the position checked first"); }
+    if (why.isEmpty()) { why = playRefused(r: m.playAtPosition(sound: s, x: 0, y: inf, z: 0), want: "Range", what: "a play at a y of infinity"); }
+    if (why.isEmpty()) { why = playRefused(r: m.playAtPosition(sound: s, x: 0, y: 0, z: -inf), want: "Range", what: "a play at a z of minus infinity"); }
+    if (!why.isEmpty()) { return why; }
+    // Nothing played: every voice is free, so eight plays are taken.
+    int32 k = 0;
+    while (k < 8) {
+        Voice v = voiceOf(r: m.playAtPosition(sound: s, x: 1, y: 0, z: 0), why: why, what: "a play after the refusals");
+        k = k + 1;
+    }
+    if (!why.isEmpty()) { return "${why}: a refused play held a voice"; }
+    SoundOptions bad = placedOptions();
+    bad.refDistance = -1;
+    why = soundRefused(r: soundIn(mixer: m, frames: 64, value: 0.5, options: bad), want: "Range", what: "a refDistance below 0");
+    bad = placedOptions();
+    bad.refDistance = cast<float64>(inf);
+    if (why.isEmpty()) { why = soundRefused(r: soundIn(mixer: m, frames: 64, value: 0.5, options: bad), want: "Range", what: "a refDistance of infinity"); }
+    bad = placedOptions();
+    bad.maxDistance = 0;
+    if (why.isEmpty()) { why = soundRefused(r: soundIn(mixer: m, frames: 64, value: 0.5, options: bad), want: "Range", what: "a maxDistance of 0"); }
+    bad = placedOptions();
+    bad.maxDistance = cast<float64>(nan);
+    if (why.isEmpty()) { why = soundRefused(r: soundIn(mixer: m, frames: 64, value: 0.5, options: bad), want: "Range", what: "a maxDistance of NaN"); }
+    bad = placedOptions();
+    bad.rolloffFactor = -0.5;
+    if (why.isEmpty()) { why = soundRefused(r: soundIn(mixer: m, frames: 64, value: 0.5, options: bad), want: "Range", what: "a rolloffFactor below 0"); }
+    bad = SoundOptions.make();
+    bad.rolloffFactor = cast<float64>(-inf);
+    if (why.isEmpty()) { why = soundRefused(r: soundIn(mixer: m, frames: 64, value: 0.5, options: bad), want: "Range", what: "an unplaced sound's rolloffFactor of minus infinity"); }
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: m.setListenerPosition(x: 1, y: 2, z: 3), what: "the listener's move");
+    if (why.isEmpty()) { why = takes(r: m.setListenerOrientation(forwardX: 1, forwardY: 0, forwardZ: 0, upX: 0, upY: 0, upZ: 1), what: "the listener's turn"); }
+    if (why.isEmpty()) { why = takes(r: m.setListenerSmoothingTime(smoothingTime: 0.02), what: "the listener's smoothing time"); }
+    if (why.isEmpty()) { why = refuses(r: m.setListenerPosition(x: nan, y: 0, z: 0), want: "Range", what: "a listener's x of NaN"); }
+    if (why.isEmpty()) { why = refuses(r: m.setListenerPosition(x: 0, y: inf, z: 0), want: "Range", what: "a listener's y of infinity"); }
+    if (why.isEmpty()) { why = refuses(r: m.setListenerPosition(x: 0, y: 0, z: -inf), want: "Range", what: "a listener's z of minus infinity"); }
+    if (why.isEmpty()) { why = refuses(r: m.setListenerOrientation(forwardX: nan, forwardY: 0, forwardZ: 0, upX: 0, upY: 1, upZ: 0), want: "Range", what: "a forward x of NaN"); }
+    if (why.isEmpty()) { why = refuses(r: m.setListenerOrientation(forwardX: 0, forwardY: inf, forwardZ: 0, upX: 0, upY: 1, upZ: 0), want: "Range", what: "a forward y of infinity"); }
+    if (why.isEmpty()) { why = refuses(r: m.setListenerOrientation(forwardX: 0, forwardY: 0, forwardZ: inf, upX: 0, upY: 1, upZ: 0), want: "Range", what: "a forward z of infinity"); }
+    if (why.isEmpty()) { why = refuses(r: m.setListenerOrientation(forwardX: 0, forwardY: 0, forwardZ: -1, upX: -inf, upY: 1, upZ: 0), want: "Range", what: "an up x of minus infinity"); }
+    if (why.isEmpty()) { why = refuses(r: m.setListenerOrientation(forwardX: 0, forwardY: 0, forwardZ: -1, upX: 0, upY: nan, upZ: 0), want: "Range", what: "an up y of NaN"); }
+    if (why.isEmpty()) { why = refuses(r: m.setListenerOrientation(forwardX: 0, forwardY: 0, forwardZ: -1, upX: 0, upY: 1, upZ: inf), want: "Range", what: "an up z of infinity"); }
+    if (why.isEmpty()) { why = refuses(r: m.setListenerSmoothingTime(smoothingTime: -0.001), want: "Range", what: "a listener's smoothing time below 0"); }
+    if (why.isEmpty()) { why = refuses(r: m.setListenerSmoothingTime(smoothingTime: nan), want: "Range", what: "a listener's smoothing time of NaN"); }
+    if (why.isEmpty()) { why = refuses(r: m.setListenerSmoothingTime(smoothingTime: 1e30), want: "Range", what: "a listener's smoothing time of 2^51 frames or more"); }
+    if (!why.isEmpty()) { return why; }
+    float32 px = m.listenerPositionX();
+    float32 py = m.listenerPositionY();
+    float32 pz = m.listenerPositionZ();
+    float32 fx = m.listenerForwardX();
+    float32 fy = m.listenerForwardY();
+    float32 fz = m.listenerForwardZ();
+    float32 ux = m.listenerUpX();
+    float32 uy = m.listenerUpY();
+    float32 uz = m.listenerUpZ();
+    float32 g = m.listenerSmoothingTime();
+    if (px != 1 || py != 2 || pz != 3 || fx != 1 || fy != 0 || fz != 0 || ux != 0 || uy != 0 || uz != 1 || g != 0.02) {
+        return "refused listener calls left ${px}, ${py}, ${pz}, ${fx}, ${fy}, ${fz}, ${ux}, ${uy}, ${uz} and ${g}, not as set";
+    }
+    return "";
+}
+
+// The graph's refusals of a placed play change nothing: with the pool of parameters short of a panner's, a placed play
+// is `TooManyParameters`, its voice given back, and an unplaced play of the same sound then taken; with rows for the
+// master and a voice's source and gain but not its panner, `TooManyNodes`, and once the audio side has freed the two rows
+// its dropped nodes took, read back by the second update of a render, an unplaced play taken.
+unsafe fn string graphRefusals() {
+    OfflineAudioContextOptions o = stereoOf(length: 512);
+    o.parameterCapacity = 8;
+    Optional<Mixer<OfflineAudioContext>> rm = placedMixer(options: o, emitters: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer of a short pool was refused"; } };
+    Result<Sound, AudioError> rs = soundIn(mixer: m, frames: 128, value: 0.5, options: placedOptions());
+    Sound s = match (give rs) { case Ok(value: x): give x; case Err(error: w): { return "the sound was refused"; } };
+    string why = playRefused(r: m.playAtPosition(sound: s, x: 1, y: 0, z: 0), want: "TooManyParameters", what: "a placed play with the pool short");
+    if (!why.isEmpty()) { return why; }
+    Voice v = voiceOf(r: m.play(sound: s), why: why, what: "an unplaced play after it");
+    if (!why.isEmpty()) { return why; }
+    OfflineAudioContextOptions r = stereoOf(length: 512);
+    r.nodeCapacity = 3;
+    Optional<Mixer<OfflineAudioContext>> rr = placedMixer(options: r, emitters: 4);
+    Mixer<OfflineAudioContext> n = match (give rr) { case Some(value: x): give x; case None: { return "the mixer of three rows was refused"; } };
+    Result<Sound, AudioError> rn = soundIn(mixer: n, frames: 128, value: 0.5, options: placedOptions());
+    Sound t = match (give rn) { case Ok(value: x): give x; case Err(error: w): { return "the second sound was refused"; } };
+    Result<RenderRequest, AudioError> started = n.context().startRendering();
+    RenderRequest q = match (give started) { case Ok(value: x): give x; case Err(error: w): { return "the render was refused"; } };
+    why = playRefused(r: n.playAtPosition(sound: t, x: 1, y: 0, z: 0), want: "TooManyNodes", what: "a placed play with rows for its source and gain");
+    if (!why.isEmpty()) { return why; }
+    n.update();
+    n.update();
+    Voice w = voiceOf(r: n.play(sound: t), why: why, what: "an unplaced play after two updates");
+    return why;
+}
+
+// An emitter's place and state are drawn from its mixer's memory, two blocks: every budget short of them is
+// `OutOfMemory`, leaving no block drawn and its place given back, some refused after the first draw, and the make that
+// fits, in a mixer of one emitter, draws two.
+unsafe fn string drawsFromMemory() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    UnsafePtr<int64> c = addr(of: cells[0]);
+    Optional<OfflineAudioContext> rc = contextOf(options: stereoOf(length: 512));
+    OfflineAudioContext context = match (give rc) { case Some(value: x): give x; case None: { return "the context was refused"; } };
+    MixerOptions mo = MixerOptions.make();
+    mo.voiceCapacity = 8;
+    mo.soundCapacity = 8;
+    mo.emitterCapacity = 1;
+    mo.memory = countedIn(cells: c);
+    Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> rm = Mixer.make(context: give context, options: mo);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Ok(value: x): give x; case Err(error: w): { return "the mixer was refused"; } };
+    int64 drawn = cells[1];
+    int64 blocks = cells[0];
+    int64 room = drawn;
+    int64 most = 0;
+    bool taken = false;
+    while (!taken) {
+        if (room > drawn + 4096) { cells[3] = -1; return "no budget up to 4 KiB past the mixer's took an emitter"; }
+        cells[3] = room;
+        int64 before = cells[2];
+        Result<Emitter, AudioError> re = Emitter.make(mixer: m, options: EmitterOptions.make());
+        string n = match (give re) { case Ok(value: x): ""; case Err(error: w): named(e: w); };
+        int64 drew = cells[2] - before;
+        if (n.isEmpty()) {
+            taken = true;
+            if (drew != 2) { cells[3] = -1; return "an emitter drew ${drew} blocks, where 2 were due: its place and its state"; }
+        } else {
+            if (n != "OutOfMemory") { cells[3] = -1; return "an emitter with a budget of ${room} B was ${n}, not OutOfMemory"; }
+            if (cells[0] != blocks) { cells[3] = -1; return "an emitter refused with a budget of ${room} B left ${cells[0]} blocks drawn, where ${blocks} were due"; }
+            if (drew > most) { most = drew; }
+        }
+        room = room + 1;
+    }
+    cells[3] = -1;
+    if (most < 1) { return "no budget refused an emitter after its first draw"; }
+    return "";
+}
+
+unsafe fn void emitterTests(ref Tally t) {
+    t.verdict(name: "emitters: a placed sound played at an emitter is heard there, as a panner made by hand", why: atItsEmitter());
+    t.verdict(name: "emitters: a voice follows its emitter, gliding over 10 ms, a smoothing time of 0 a step", why: followsItsEmitter());
+    t.verdict(name: "emitters: a voice holds where its dropped emitter was last set, the place free at once", why: holdsWhereItWas());
+    t.verdict(name: "emitters: a placed sound played at a position is heard there with its own distance settings",
+              why: atAPosition());
+    t.verdict(name: "emitters: an unplaced sound wherever played, and a placed one played with no place, play unplaced",
+              why: unplacedWherever());
+    t.verdict(name: "emitters: the mixer moves the listener, gliding over 10 ms, a smoothing time of 0 a step",
+              why: listenerMoves());
+    t.verdict(name: "emitters: the mixer's listener starts where the context's is, and is sent nothing until moved",
+              why: listenerFromTheContext());
+    t.verdict(name: "emitters: a move the graph refuses is tried again at the next update, the emitter's and the listener's",
+              why: movesTriedAgain());
+    t.verdict(name: "emitters: an emitter is a counted resource, at most emitterCapacity held, a refusal changing nothing",
+              why: emitterRefusals());
+    t.verdict(name: "emitters: a refused play, sound or listener call changes nothing", why: playRefusals());
+    t.verdict(name: "emitters: the graph's refusals of a placed play change nothing", why: graphRefusals());
+    t.verdict(name: "emitters: an emitter's place and state are drawn from its mixer's memory, two blocks", why: drawsFromMemory());
+}

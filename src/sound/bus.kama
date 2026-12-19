@@ -20,7 +20,7 @@
 //   as it was; and no room in the context for its node, its connection or its set, as the graph answers, the node made
 //   for it dropped.
 
-import { audio::AudioError, audio::AudioMemory, audio::GainNode, audio::AudioParam, audio::BaseAudioContext,
+import { audio::AudioError, audio::AudioMemory, audio::GainNode, audio::AudioParam, audio::AudioNode, audio::BaseAudioContext,
          audio::mix::MixerState, audio::mix::MixerKey, audio::mix::inRange, SoundMixer, std::memory::Shared };
 
 export { Bus, BusOptions };
@@ -208,7 +208,7 @@ type resource Bus implements Copyable<This>(bare: give) {
     // reached with a key only the package mints: what a voice's loudness is weighed by when a mixer steals.
     public const fn float32 heard(MixerKey key) { return this.state.heard(); }
 
-    // Connects `from`'s output into it, reached with a key only the package mints: how a voice, or a bus under it, plays
-    // into it.
-    public fn Result<Unit, AudioError> feed(MixerKey key, ref GainNode from) { return from.connect(destination: this.level); }
+    // Connects `from`'s output into it, reached with a key only the package mints: how a voice, its gain or a placed
+    // one's panner, or a bus under it, plays into it.
+    public fn Result<Unit, AudioError> feed(MixerKey key, AudioNode from) { return from.connect(destination: this.level); }
 }

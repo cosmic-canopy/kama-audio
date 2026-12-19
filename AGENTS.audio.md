@@ -1516,8 +1516,58 @@ natively. What it built is SPEC.md; how, session by session, follows.
          (RESEARCH.md § 23.7): FMOD Studio's `setListenerAttributes` passes the listener to FMOD Core, whose own call tells
          Studio's users not to use it; miniaudio's engine moves its own; Wwise positions its listener as any game object;
          Unity, Godot and Unreal hear from the camera. The owner took the recommendation.
-       - **Next:** step 6, emitters and placed plays on the panner, with `Farthest`, and the distance joining "heard",
-         built test-first on decisions 104 and 110.
+       - **Step 6's first part, built** (SPEC.md § Emitters and the listener): `Emitter.make(mixer:, options:)`, a counted
+         resource made through `SoundMixer`, with `EmitterOptions`' position (0, 0, 0) and smoothing time (10 ms),
+         `positionX()` to `positionZ()`, `setPosition(x:, y:, z:)`, `smoothingTime()` and `setSmoothingTime(smoothingTime:)`;
+         a sound's `placed` and its panner's distance settings in `SoundOptions`; `playAt(sound:, emitter:)` and
+         `playAtPosition(sound:, x:, y:, z:)`, a placed voice's gain into a `PannerNode` of its own and that into its bus;
+         the mixer's listener (decision 110), `setListenerPosition`, `setListenerOrientation`, its nine getters and its
+         smoothing time; `MixerOptions.emitterCapacity` (1,024) and `AudioError::TooManyEmitters`. `audio::mix` gains
+         `EmitterPlace`, `finite` and `countable`. FEATURES gains the upper tier's row "Emitters and placed plays", its
+         test `emitters`, the name its cases print, `planned` until sfx measures it (step 7), as the rows of steps 1 to 5
+         are; the spatial rows `emitter` and `listener` stay the lower tier's panner and listener. Details settled for
+         the owner to object to:
+         - **a sound is unplaced until made placed,** `placed` false by default, as FMOD's, Unreal's, Unity's and Wwise's
+           are until made 3D, and a sound's setting decides: a placed sound played by `play` plays unplaced, as
+           Unreal's `PlaySound2D` plays any sound, and an unplaced one played at a place plays unplaced, the place
+           unused. A play at an emitter of another mixer is refused whether the sound is placed or not, so a program's
+           mistake shows the first time;
+         - **the distance settings are the panner's own,** Web Audio's names and defaults (inverse, 1, 10,000, 1), set
+           on the sound, as Godot's `AudioStreamPlayer3D` and Unity's `AudioSource` hold theirs; the panning model
+           and the cones stay the panner's defaults, equal power and none, until the panner has the others (HRTF's rungs,
+           AUD-15 to AUD-18, and the cones' row);
+         - **a voice holds where its emitter was last set,** `EmitterPlace` shared between the emitter and its voices, so
+           an emitter dropped while its voices play frees its place in the mixer at once and its voices play out where
+           it was, as FMOD Studio's event instance released plays out where it was last set;
+         - **an emitter moves its voices over its own smoothing time,** 10 ms by default, decision 110's for the
+           listener, each coordinate that moved by the panner's smoothed `setValue` (AUD-47), and its smoothing time
+           counted against the context's rate, as the graph counts it, so a time the graph would refuse is refused at the
+           call;
+         - **`emitterCapacity` counts the emitters held, from 0,** 1,024 by default, as `soundCapacity`: a game holds
+           a place for each thing that may sound, many more than it plays at once; one below 0 is `NotSupported`;
+         - **the mixer's record of the listener starts from the context's,** each parameter's `value()` at the make, and
+           sends a value only once one is set apart from it, so a program's own schedule on the context's listener before
+           a mixer is made plays on;
+         - **a move the graph refuses is tried again,** the emitter's and the listener's record of what was sent moved
+           only when the set was taken.
+       - **Its proof:** 12 `emitters` cases (`tests/src/emitter_tests.kama`), each placed voice held, every frame, to a
+         panner made by hand given the same calls at the same updates. Ten red first against a stub whose emitters and
+         listener kept nothing, whose placed plays played unplaced and which refused nothing; the unplaced plays and the
+         memory green on it. 68 mutations, 65 caught, 2 more once their cases were sharpened, a play's position checked
+         first and a panner's `refDistance` not the default, and 1 shown equivalent until step 6's second part reads it,
+         a voice's place as made not kept, which an update re-sends as a glide to where the panner is (SPEC.md § Proved
+         by mutation, Emitters and the listener). 677 cases natively in debug, none failed.
+       - **Its cost:** as step 5's first part's, `AudioError`'s new text alone reaches the loop's web code, which links no
+         `audio::sound`: 416 B more of the wasm's data raw and 4 B of its code, two addresses of the data, counted
+         function by function on the isolated build; the JS's numbers naming where the data ends move with it, and the
+         worklet's instance did not. After brotli 169 B more on the page route (143,592 B), 42 without WAV and 172
+         isolated, each re-recorded with that reason; FEATURES' loop budgets 143.6 KB, and WAV's 1.5 KB, its own code
+         unmoved, the same text compressing apart in the two builds. The context's memory did not move. A placed voice
+         holds a panner, whose parameters a glide keeps computing each frame rather than once a quantum: step 7 measures
+         it.
+       - **Next:** step 6's second part: the distance from the listener joining "heard" (decision 110: a voice's
+         emitter where it was last set, the listener where it was set), `StealRule::Farthest`, and the distance's gain
+         made public in the lower tier so the upper tier weighs it on the public API (decision 2); then step 7, sfx.
 
        **At the session of 2026-12-16** (the owner, on KAUD-22: "If we are not blocked by not bumping to latest kama we
        can continue on latest and wait... I know the linux box is working on const and it would be good for it to read

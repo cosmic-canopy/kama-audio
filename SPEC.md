@@ -3774,8 +3774,9 @@ A feature's golden is the hash of one offline render, the same on every leg (dec
 - **The gate holds every leg to every golden:** a leg's last word, `goldens: <n> declared, <n> matched`, must count the
   files on disk, with no hash printed. A golden no case declares fails, as does a case that skipped one.
 - **node runs from the build's folder,** since emscripten's program opens its packed assets in the working directory.
-- **`examples/loop`'s golden is apart from the tests',** `examples/loop/goldens/loop.hash` (§ `examples/loop`). The same
-  script writes it: it runs the example's four legs beside the tests', and refuses on their disagreement the same way.
+- **`examples/loop`'s golden is apart from the tests',** `examples/loop/goldens/loop.hash` (§ `examples/loop`), and so is
+  `examples/sfx`'s, `examples/sfx/goldens/sfx.hash` (§ `examples/sfx`). The same script writes them: it runs each
+  example's four legs beside the tests', and refuses on their disagreement the same way.
 
 **The first golden is `loop-exact`** (decision 47): 2 s of seeded noise at 48 kHz, looped whole 8 times through a gain
 ramping from 0.25 to 1 over 12 s, 768,037 frames, its hash `37ab5d03…260559` on every leg. The source starts at frame 37,
@@ -3972,6 +3973,62 @@ gain, what cosmic-forge's page needs (its CF-24) without the page. It is a progr
   imports the same names in every build.
 - **Publishing:** the package carries the example without its golden, as `@kama/graphics` carries its cube. The WAV
   ships, since the example cannot play without it.
+
+## `examples/sfx`
+
+The upper tier's own program for AUD-30 (its step 7; decisions 103 to 111): a scripted scene of a game's sounds on
+`audio::sound`, in its first form. It is a program of its own beside the tests, `examples/sfx/kama.json`, on the package by
+path, with `reproducible-float` and `AUDIO_WAV` on.
+- **Its sounds are six WAVs in `assets/`,** mono 16-bit PCM at 48 kHz, written by `tools/make-wavs.mjs` and committed:
+  - four footsteps, `step-1.wav` to `step-4.wav`, 5,760 frames each (0.12 s), and two shots, `shot-1.wav` and
+    `shot-2.wav`, 24,000 frames each (0.5 s);
+  - each seeded noise, xorshift64 (13, 7, 17), through a one-pole lowpass under an envelope that rises linearly over its
+    attack and then falls by a fixed factor a frame, every step an exactly rounded IEEE-754 operation or `Math.round`, so
+    every machine's node writes the same bytes;
+  - the gate holds each file to its script's bytes, and the check to 3 crafted copies of the folder: a sample changed,
+    a short file and a file missing, each refused by name.
+- **Its scene** (`src/scene.kama`) is 13 cues over 144,000 frames, 1,125 quanta (3 s). A cue is a quantum and a play,
+  with the changes made before it:
+  - a mixer of 64 voices, its picks drawn from the seed 2026, and two buses under its master, the steps' at 0.8 and the
+    shots' at 0.5;
+  - **a step:** the four footsteps as variations, `RandomNoRepeat`, each play's pitch drawn within 50 cents and its
+    level within 2 dB either way, placed, played at the walker. The walker is an emitter moved first to the step's place
+    on a circle of 2 m around where the listener starts, an eighth of a turn a step. There are 8 steps, every 150 quanta
+    from quantum 8;
+  - **a shot:** the two shots as variations, placed, at most 3 at once and `Oldest` stolen past that, played at a fixed
+    place ahead of the listener. There are 5 shots from quantum 400, 22 quanta apart, so the fourth and the fifth steal
+    the first and the second while each still plays;
+  - the steps' bus is ducked to 0.3 in the first shot's cue and restored to 0.8 in the step's at quantum 758, and the
+    listener moves to 1, 0, 0 in the step's at quantum 908;
+  - each change is made in a cue with a play, so it lands in the quantum the play starts in, which the play's report
+    names (decision 111).
+- **`renderScene`** renders it offline at 128 frames an update from given landings:
+  - each cue is made before the update whose quantum begins at its landing, and cues landing together are made before
+    one update, in the script's order;
+  - each play must be reported started where it landed;
+  - a landing that is not a quantum's first frame, at or after the cue before's, within the scene, is refused by name.
+- **`sfx offline`** renders the scene from its scripted frames and holds:
+  - each play reported started on its cue's frame;
+  - after the fifth shot, the first two shots no longer playing and the other three playing;
+  - the render heard, its loudest sample above 0.05 and at most 1 (0.38846967), so a silent or clipped render cannot be
+    written as its golden;
+  - the render to its golden, `5762a308…0f67`, on all four legs.
+- **`sfx live`, natively** (decisions 89 and 111):
+  - a real-time context at 48 kHz plays the scene on miniaudio's null device, through the loop's recording device
+    (`src/recorder.kama`);
+  - the cues are made as a game makes its plays: about every 10 ms, those whose scripted frame the playhead has passed,
+    as the last update settled it, then the mixer is updated;
+  - each play's start frame is read from its voice once an update reports it. Each must be a quantum's first frame, at
+    or after the cue before's, and cues made before one update must start on one frame;
+  - each play's lead is printed, its start frame less the playhead the update that carried it settled, and the least and
+    the most of them;
+  - the scene is then rendered offline again from those frames, and the first 144,000 frames the device was handed, both
+    channels, are held to it bit for bit;
+  - on `--target WASM` the run is refused by name (`src/weblive.kama`).
+- **Its files are named by group,** as the loop's are: `FILES`'s `SFX_FILES`, the default, ships `assets/`, and `PART`'s
+  `SFX_HARNESS` adds its golden. Its golden check is the loop's (`src/golden.kama`).
+- **Publishing:** the package carries the example without its golden, as it carries the loop. The WAVs ship, since the
+  example cannot play without them.
 
 ## Proved by mutation
 
@@ -5602,3 +5659,19 @@ generation, caught once the case's mixer was of two voices, so a new play takes 
 equivalent:** the far side's post sized for two reports a row and every row. A post holds two reports for each node it
 still holds, and a third only for a node freed, whose rows it no longer posts; a posted row is 24 bytes, its 16 and its
 index, as a report is, so such a post always has room. Its ring and its post are sized from one value all the same.
+
+### `examples/sfx`'s first form (AUD-30's step 7, its second part, 2026-12-18)
+
+The example's runs were seen red before its golden was written: `sfx offline` failed with no golden yet, printing its
+hash. **12 mutations, all caught, none by a trap or a hang** (`.scratch/aud30-step7/sfxmut/m1.json`, the example built
+natively in debug, each file restored byte for byte):
+- **in the example:**
+  - the live run rebuilt from the scripted frames, or one cue a quantum late, each caught by the live render held to
+    the rebuild;
+  - the shots stealing the quietest, or limited to 4, each caught by the steals held after the fifth shot;
+  - the listener never moved, or the duck never restored, each caught by the golden;
+- **in the package:**
+  - a voice reporting its start a quantum late, the mixer starting its plays after the context's update, and the engine
+    reporting a start a quantum late, each caught offline by a play reported where it did not land, and live by the
+    rebuild's;
+  - no random pitch, no random volume, and a bus's level set but never sent, each caught by the golden.

@@ -1,0 +1,13 @@
+// `sfx live` on the web: not yet in this form of the example, which plays live natively alone (src/live.kama). The web's,
+// on both routes, is AUD-30's step 7's next part.
+
+file @compileFor(ARCH_WASM32);
+
+import { core::println };
+
+export { live };
+
+unsafe fn uint8 live() {
+    println(s: "FAIL sfx: 'live' runs natively alone in this form of the example");
+    return 1;
+}

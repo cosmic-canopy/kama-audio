@@ -3,7 +3,8 @@
 # one: a render that differs from its golden, or has none, is printed as one line, `golden-hash <test> <hash>`. This runs
 # every leg as tools/test.sh does (tools/legs.sh), collects those lines, and writes each to its program's goldens:
 #   - the tests program's, to tests/goldens/<test>.hash;
-#   - examples/loop's offline run (decisions 88 to 90), to examples/loop/goldens/<test>.hash.
+#   - examples/loop's offline run (decisions 88 to 90), to examples/loop/goldens/<test>.hash;
+#   - examples/sfx's offline run (AUD-30's step 7), to examples/sfx/goldens/<test>.hash.
 # Then review the change in its diff, and run tools/test.sh, which must pass, before committing.
 #
 #   tools/update-goldens.sh
@@ -64,9 +65,12 @@ collect "$work/tests" buildLeg runLeg '^goldens: [0-9]* declared, [0-9]* matched
 "$KAMA" pkg install examples/loop/kama.json > /dev/null
 echo "== examples/loop, offline"
 collect "$work/loop" buildLoopLeg runLoopLeg '^loop: offline, [0-9]* failed$' offline
+"$KAMA" pkg install examples/sfx/kama.json > /dev/null
+echo "== examples/sfx, offline"
+collect "$work/sfx" buildSfxLeg runSfxLeg '^sfx: offline, [0-9]* failed$' offline
 
 refused=0
-for program in tests loop; do
+for program in tests loop sfx; do
     problems="$(tools/goldens-agree.sh "$work/$program" || true)"
     if [ -n "$problems" ]; then
         echo
@@ -79,7 +83,7 @@ done
 
 echo
 wrote=0
-for held in "tests tests/goldens" "loop examples/loop/goldens"; do
+for held in "tests tests/goldens" "loop examples/loop/goldens" "sfx examples/sfx/goldens"; do
     program="${held%% *}"
     goldens="${held#* }"
     if [ -s "$work/$program/lines" ]; then
@@ -95,6 +99,6 @@ if [ "$wrote" = 0 ]; then
     exit 0
 fi
 echo
-git status --short -- tests/goldens examples/loop/goldens
+git status --short -- tests/goldens examples/loop/goldens examples/sfx/goldens
 echo
-echo "update-goldens: review the change (git diff -- tests/goldens examples/loop/goldens), then run tools/test.sh"
+echo "update-goldens: review the change (git diff -- tests/goldens examples/loop/goldens examples/sfx/goldens), then run tools/test.sh"

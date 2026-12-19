@@ -1,0 +1,67 @@
+// `sfx offline` (AUD-30's step 7): the scene rendered offline, each cue made before the update whose quantum begins at
+// its scripted frame, then held:
+// - each play reported started on its cue's frame (decision 111), and the shots past their limit stolen, the oldest
+//   first (src/scene.kama's `renderScene`);
+// - heard, its loudest sample above 0.05 and at most 1, so a silent or a clipped render cannot be written as its golden;
+// - to its golden, goldens/sfx.hash, the same on every leg (decision 27, src/golden.kama).
+
+import {
+    core::println, std::collections::DynamicArray, std::collections::FixedArray, audio::AudioBuffer, audio::AudioError,
+    SCENE_FRAMES, CUES, soundsDecoded, scriptedLandings, renderScene, goldenHeld,
+};
+
+export { offline };
+
+// The loudest sample of `render`'s two channels, as a magnitude.
+fn float32 peakOf(ref AudioBuffer render) {
+    FixedArray<float32> out = FixedArray.make(size: cast<isize>(render.length()));
+    float32 most = 0;
+    int32 c = 0;
+    while (c < render.numberOfChannels()) {
+        borrow out.viewMut() as v {
+            Result<Unit, AudioError> r = render.copyFromChannel(destination: v, channelNumber: c, bufferOffset: 0);
+        }
+        isize i = 0;
+        while (i < out.length()) {
+            float32 s = out[i] < 0 ? -out[i] : out[i];
+            if (s > most) { most = s; }
+            i = i + 1;
+        }
+        c = c + 1;
+    }
+    return most;
+}
+
+// `sfx offline`: its exit status.
+unsafe fn uint8 offline() {
+    int32 failed = 0;
+    string why = "";
+    Optional<DynamicArray<AudioBuffer>> decodedSounds = soundsDecoded(why: why);
+    DynamicArray<AudioBuffer> sounds = match (give decodedSounds) {
+        case Some(value: s): give s;
+        case None: {
+            println(s: "FAIL sfx, offline: " + why);
+            return 1;
+        }
+    };
+    DynamicArray<int64> landings = scriptedLandings();
+    Optional<AudioBuffer> rendered = renderScene(landings: landings, sounds: sounds, why: why);
+    AudioBuffer render = match (give rendered) {
+        case Some(value: b): give b;
+        case None: {
+            println(s: "FAIL sfx, offline: " + why);
+            return 1;
+        }
+    };
+    println(s: "ok   sfx, offline: ${CUES} cues over ${SCENE_FRAMES} frames, each play started on its cue's frame, the first two shots stolen past their limit of 3");
+    float32 peak = peakOf(render: render);
+    if (peak > 0.05 && peak <= 1) {
+        println(s: "ok   sfx, offline: heard, its loudest sample ${peak}");
+    } else {
+        println(s: "FAIL sfx, offline: its loudest sample is ${peak}, where one above 0.05 and at most 1 was due");
+        failed = failed + 1;
+    }
+    if (!goldenHeld(test: "sfx", render: render)) { failed = failed + 1; }
+    println(s: "sfx: offline, ${failed} failed");
+    return failed == 0 ? 0 : 1;
+}

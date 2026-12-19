@@ -1,0 +1,112 @@
+// The recording device natively (AGENTS.audio.md decision 89), for `sfx live`: the real-time context is handed
+// miniaudio's null device, which plays to nothing on a timer, wrapped in a device that records every frame the context
+// renders, through the `AudioDevice` contract (decision 53), so the package gains no hook.
+//
+// The recording is a `Tape` the run holds and the device points at, so it outlives the context: the device's callback
+// runs the context's callback into miniaudio's buffer, copies what it wrote, and publishes the count with a release store,
+// on miniaudio's thread. Its frames are drawn before the open, so the callback draws nothing.
+//
+// A stopgap: this file is examples/loop's src/recorder.kama, copied, as src/golden.kama is its golden check. What
+// replaces both is one library of the examples' harness that each example imports, made when a third example needs them.
+
+file @compileFor(!ARCH_WASM32);
+import {
+    std::collections::FixedArray, std::concurrent::Atomic, std::concurrent::MemoryOrder,
+    audio::AudioDevice, audio::DeviceRender, audio::DeviceRequest, audio::DeviceFormat, audio::DeviceError,
+    audio::DeviceState, audio::DeviceTimestamp, audio::DeviceUnderruns, audio::DeviceEvent, audio::PagePort, audio::MiniaudioDevice,
+};
+
+export { Tape, RecordingDevice };
+
+// Writes nothing: a tape's callback until the device it records is opened.
+@noheap unsafe fn void unwired(UnsafePtr user, UnsafePtr<float32> output, int32 channels, int64 frameStride,
+                               int64 channelStride, int64 frames) { }
+
+// What the recording device's callback reads and writes: the context's callback and user pointer, set at the open, and
+// the first `capacity` frames the context rendered, two channels interleaved, counted by `recorded`.
+type resource Tape {
+    DeviceRender render;
+    UnsafePtr user;
+    FixedArray<float32> frames;
+    int64 capacity;
+    Atomic<int64> recorded;
+
+    public unsafe ctor make(int64 capacity) {
+        this.render = unwired;
+        this.user = null;
+        this.frames = FixedArray.make(size: cast<isize>(capacity * 2));
+        this.capacity = capacity;
+        this.recorded = Atomic.make(value: 0);
+    }
+
+    // The context's callback and user pointer, set before the device it records is opened.
+    public unsafe fn void wire(DeviceRender render, UnsafePtr user) {
+        this.render = render;
+        this.user = user;
+    }
+
+    // The frames recorded so far, read on the program's thread.
+    public fn int64 count() { return this.recorded.loadExplicit(order: MemoryOrder::Acquire); }
+
+    // Channel `channel`'s frame `frame` of the recording; read only below `count()`.
+    public const fn float32 at(int64 frame, int32 channel) { return this.frames[cast<isize>(frame * 2 + cast<int64>(channel))]; }
+
+    // The device's callback: the context renders into `output`, then what it wrote is kept while there is room. A device
+    // of one channel is kept as two equal ones.
+    @noheap public unsafe fn void played(UnsafePtr<float32> output, int32 channels, int64 frameStride, int64 channelStride,
+                                         int64 frames) {
+        this.render(user: this.user, output: output, channels: channels, frameStride: frameStride,
+                    channelStride: channelStride, frames: frames);
+        int64 at = this.recorded.loadExplicit(order: MemoryOrder::Relaxed);
+        int64 f = 0;
+        while (f < frames && at < this.capacity) {
+            int64 right = channels > 1 ? channelStride : 0;
+            this.frames[cast<isize>(at * 2)] = output[cast<isize>(f * frameStride)];
+            this.frames[cast<isize>(at * 2 + 1)] = output[cast<isize>(f * frameStride + right)];
+            at = at + 1;
+            f = f + 1;
+        }
+        this.recorded.storeExplicit(value: at, order: MemoryOrder::Release);
+    }
+}
+
+// The callback the recording device opens its inner device with: its user pointer is the tape.
+@noheap unsafe fn void recordInto(UnsafePtr user, UnsafePtr<float32> output, int32 channels, int64 frameStride,
+                                  int64 channelStride, int64 frames) {
+    UnsafePtr<Tape> tape = cast<UnsafePtr<Tape>>(user);
+    tape[0].played(output: output, channels: channels, frameStride: frameStride, channelStride: channelStride, frames: frames);
+}
+
+// A device that records, over miniaudio's: every call but the open is the inner device's, and it carries no page's port.
+type resource RecordingDevice implements AudioDevice {
+    MiniaudioDevice inner;
+    UnsafePtr<Tape> tape;
+
+    public unsafe ctor make(MiniaudioDevice inner, UnsafePtr<Tape> tape) {
+        this.inner = give inner;
+        this.tape = tape;
+    }
+
+    public unsafe fn Result<DeviceFormat, DeviceError> open(DeviceRequest request, DeviceRender render, UnsafePtr user) {
+        this.tape[0].wire(render: render, user: user);
+        return this.inner.open(request: request, render: recordInto, user: cast<UnsafePtr>(this.tape));
+    }
+
+    public fn Result<Unit, DeviceError> start() { return this.inner.start(); }
+
+    public fn Result<Unit, DeviceError> stop() { return this.inner.stop(); }
+
+    public fn void close() { this.inner.close(); }
+
+    public const fn DeviceState state() { return this.inner.state(); }
+
+    public fn DeviceTimestamp timestamp() { return this.inner.timestamp(); }
+
+    public fn DeviceUnderruns underruns() { return this.inner.underruns(); }
+
+    public fn Optional<PagePort> pagePort() { return Optional::None; }
+
+    public fn Optional<DeviceEvent> takeEvent() { return this.inner.takeEvent(); }
+
+    public fn int64 eventsDropped() { return this.inner.eventsDropped(); }
+}

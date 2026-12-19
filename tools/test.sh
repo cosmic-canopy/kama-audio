@@ -19,7 +19,10 @@
 #     memory (decision 75), held to every case they name; a run that fails keeps its evidence (tools/stall-watch.sh, and
 #     Firefox's audio graph log) in tests/out/evidence/. KAMA_BROWSER_LEGS=0 leaves the leg out, saying so, and =1 fails
 #     where it would be skipped, as CI's runners differ (kyoten's web-and-native.md § Decided, 2026-12-08), held to
-#     crafted cases.
+#     crafted cases;
+#   - the examples, each rendered offline on every leg and held to its golden, and played live natively on miniaudio's
+#     null device, recorded and held to its offline render: examples/loop (decisions 88 to 90), with its costs, its
+#     player and its web routes, and examples/sfx (AUD-30's step 7), its live render rebuilt from where each play started.
 #
 # Every leg is held to every golden (tests/goldens/<test>.hash, decision 27): it must declare exactly the goldens on disk,
 # and match each. The goldens are never written here. A render that differs from its golden, or has none, fails its leg
@@ -278,6 +281,8 @@ step "kama check"
 "$KAMA" check tests/kama.json || failed=1
 "$KAMA" pkg install examples/loop/kama.json > /dev/null
 "$KAMA" check examples/loop/kama.json || failed=1
+"$KAMA" pkg install examples/sfx/kama.json > /dev/null
+"$KAMA" check examples/sfx/kama.json || failed=1
 
 step "update-goldens refuses when the legs disagree (tools/goldens-agree.sh, on crafted records)"
 # One case: its name, what goldens-agree.sh must say and its status, then the records (ran, verdicts, lines; \n between).
@@ -487,6 +492,42 @@ if command -v node >/dev/null 2>&1; then
     rm -rf "$crafted"
 else
     echo "FAIL no node on PATH, which examples/loop's WAV check needs"
+    failed=1
+fi
+
+# examples/sfx's sounds (AUD-30's step 7): six mono WAVs, written once by the example's script and committed. Each must
+# be the one the script writes. Held to crafted copies of the folder, each with one change; the check runs in the copy
+# on its bare name, so its message names each file alone, the same on every host.
+step "examples/sfx's sounds are their script's (examples/sfx/tools/make-wavs.mjs, on the files and crafted copies)"
+if command -v node >/dev/null 2>&1; then
+    node examples/sfx/tools/make-wavs.mjs check examples/sfx/assets || failed=1
+    crafted="$OUT/sfx-wav-cases"
+    # One case: its name, what the check must say, the file changed, and a node statement changing its bytes `b` (a
+    # Buffer), or `rm` for none. Each refusal exits 1.
+    sfxWavCase() {
+        local name="$1" want="$2" file="$3" change="$4" got
+        rm -rf "$crafted"
+        mkdir -p "$crafted"
+        cp examples/sfx/assets/*.wav "$crafted/"
+        if [ "$change" = rm ]; then
+            rm "$crafted/$file"
+        elif ! node -e "const fs = require('fs'); let b = fs.readFileSync(process.argv[1]); $change; fs.writeFileSync(process.argv[1], b);" \
+            "$crafted/$file"; then
+            echo "FAIL gate: make-wavs: $name: the copy could not be made"
+            failed=1
+            return
+        fi
+        got="$(cd "$crafted" && node "$ROOT/examples/sfx/tools/make-wavs.mjs" check . 2>&1; echo "exit $?")"
+        gateCase "make-wavs: $name" "FAIL sfx's sounds: $want"$'\n'"exit 1" "$got"
+    }
+    sfxWavCase "one sample changed is refused, naming its file and byte" \
+        "shot-2.wav is not the file its script writes, its first difference at byte 1044" shot-2.wav "b[1044] ^= 1"
+    sfxWavCase "a short file is refused for its length" \
+        "step-3.wav is 11,562 bytes, where its script writes 11,564" step-3.wav "b = b.subarray(0, b.length - 2)"
+    sfxWavCase "a file missing is refused" "step-1.wav: there is no such file" step-1.wav rm
+    rm -rf "$crafted"
+else
+    echo "FAIL no node on PATH, which examples/sfx's sounds' check needs"
     failed=1
 fi
 
@@ -1213,6 +1254,48 @@ else
     loopHeld "$OUT/run-loop-offline-native-release-wav-off.log" "offline, native, release, AUDIO_WAV off" release "$noWav" \
         '^ok   loop, offline: ' '^ok   golden loop$' '^loop: offline, 0 failed$'
 fi
+
+# examples/sfx (AUD-30's step 7; decisions 103 to 111) on the tests' legs (tools/legs.sh): `sfx offline`, the scene
+# rendered offline, each cue at its scripted frame, held to where each play started, to its steals and to its golden,
+# examples/sfx/goldens/sfx.hash, on every leg; and natively `sfx live`, the scene played on miniaudio's null device
+# through a recording device as a game makes its plays, each play's lead printed, and every frame held to the scene
+# rendered offline again from where each play started (decision 111). A run is held to the build it names and to every
+# line its verdict needs, and fails on any FAIL or golden-hash line.
+sfxHeld() {   # <log> <what> <mode> <pattern>...: each pattern a line the run must print
+    local log="$1" what="$2" mode="$3" pattern absent=""
+    shift 3
+    for pattern in "^build: $mode\$" "$@"; do
+        grep -qE "$pattern" "$log" || absent="${absent:+$absent, }'$pattern'"
+    done
+    if [ -z "$absent" ] && ! grep -qE '^(FAIL|golden-hash )' "$log"; then
+        echo "ok   examples/sfx, $what"
+    else
+        echo "FAIL examples/sfx, $what: ${absent:+it never printed $absent; }$(grep -E '^(FAIL|golden-hash )' "$log" | cut -c1-300 | head -2 | tr '\n' ' ')"
+        failed=1
+    fi
+}
+for host in native wasm; do
+    for mode in debug release; do
+        step "examples/sfx, $host, $mode"
+        if [ "$host" = wasm ] && ! haveWasm; then
+            echo "skip no emcc or node on PATH (run from an interactive UCRT64 shell on Windows, bash -lic)"
+            continue
+        fi
+        if ! buildSfxLeg "$host" "$mode"; then
+            echo "FAIL examples/sfx, $host, $mode: it did not build"
+            failed=1
+            continue
+        fi
+        runSfxLeg "$host" "$mode" offline "$OUT/run-sfx-offline-$host-$mode.log" || failed=1
+        sfxHeld "$OUT/run-sfx-offline-$host-$mode.log" "offline, $host, $mode" "$mode" \
+            '^ok   sfx, offline: ' '^ok   golden sfx$' '^sfx: offline, 0 failed$'
+        if [ "$host" = native ]; then
+            runSfxLeg native "$mode" live "$OUT/run-sfx-live-$mode.log" || failed=1
+            sfxHeld "$OUT/run-sfx-live-$mode.log" "live on the null device, $mode" "$mode" \
+                '^sfx: live, leads from -?[0-9]+ to -?[0-9]+ frames$' '^ok   sfx, live: ' '^sfx: live, 0 failed$'
+        fi
+    done
+done
 
 # examples/loop's costs (decisions 98 and 99): `loop cost`, from the harness's release builds above, natively and on wasm
 # under node. Its memory is held to examples/loop/cost.json on each leg, a pointer width. Its times are compared with the

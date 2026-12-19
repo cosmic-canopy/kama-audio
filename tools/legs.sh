@@ -71,6 +71,29 @@ runLoopLeg() {
     fi
 }
 
+# examples/sfx, a scripted scene on the sound tier (AUD-30's step 7; decisions 103 to 111), on the same legs: built into
+# $OUT/sfx-<host>-<mode>/ with its assets beside it (packed, on the web), and `sfx <run>` run there. Its golden is
+# examples/sfx/goldens/sfx.hash.
+buildSfxLeg() {   # <native|wasm> <debug|release>
+    local host="$1" mode="$2" flags=() to
+    [ "$mode" = release ] && flags+=(--release)
+    to="$OUT/sfx-$host-$mode/sfx$EXE"
+    if [ "$host" = wasm ]; then flags+=(--target WASM); to="$OUT/sfx-wasm-$mode/sfx.js"; fi
+    if ! "$KAMA" build examples/sfx/kama.json ${flags[@]+"${flags[@]}"} -o "$to" > "$OUT/build-sfx-$host-$mode.log" 2>&1; then
+        tail -n 20 "$OUT/build-sfx-$host-$mode.log"
+        return 1
+    fi
+}
+
+runSfxLeg() {
+    local host="$1" mode="$2" run="$3" log="$4"
+    if [ "$host" = wasm ]; then
+        (cd "$OUT/sfx-wasm-$mode" && node sfx.js "$run") 2>&1 | tr -d '\r' | tee "$log"
+    else
+        (cd "$OUT/sfx-native-$mode" && "./sfx$EXE" "$run") 2>&1 | tr -d '\r' | tee "$log"
+    fi
+}
+
 # examples/loop's player as a player gets it (decisions 90 and 96): built for the web at --release with its harness left
 # out, on a route, into $OUT/loop-player-web-<route>/, as the player's web runs build it. The page route's worklet
 # instance is built first, with none of the loop's files (decision 95), and packed by the page's build from

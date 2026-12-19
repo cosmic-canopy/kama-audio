@@ -1,0 +1,36 @@
+// sfx: a scripted scene of a game's sounds on @kama/audio's upper tier, `audio::sound` (AUD-30's first part, its step 7;
+// AGENTS.audio.md decisions 103 to 111): footsteps with variations around a listener and shots past their limit stolen,
+// on two buses under the master (src/scene.kama).
+//
+// - `sfx offline`: the scene rendered offline, each cue made at its scripted frame, held to where each play started and
+//   to its golden, goldens/sfx.hash, the same on every leg (src/harness.kama). A render that is not its golden prints
+//   `golden-hash sfx <hash>` for tools/update-goldens.sh.
+// - `sfx live`, natively: the scene played by a real-time context on miniaudio's null device, recorded, its cues made as
+//   a game makes its plays, each play's lead printed, and every frame held to the scene rendered offline again from where
+//   each play started (src/live.kama).
+//
+// Its first line names the build, which the gate holds each run to.
+
+import { core::println, core::env::args, core::env::Args, offline, live };
+
+// The run named by the program's first argument, or "" when none was given.
+unsafe fn string runNamed() {
+    Args a = args();
+    Optional<string> first = a.get(at: 0);
+    return match (give first) { case Some(value: s): give s; case None: ""; };
+}
+
+@compileFor(RELEASE)
+fn string buildKind() { return "release"; }
+@compileFor(DEBUG)
+fn string buildKind() { return "debug"; }
+
+fn uint8 main() {
+    string built = buildKind();
+    println(s: "build: ${built}");
+    string run = runNamed();
+    if (run == "offline") { return offline(); }
+    if (run == "live") { return live(); }
+    println(s: "FAIL sfx: no run named '${run}': the runs are 'offline' and 'live'");
+    return 1;
+}

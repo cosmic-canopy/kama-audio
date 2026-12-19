@@ -1,0 +1,104 @@
+// The golden's check (AGENTS.audio.md decision 27): a render held to goldens/<test>.hash, shipped by the harness's
+// builds, read through std::asset. The hash is the SHA-256 of the render, over its channels (a uint32), frames (an
+// int64) and rate (a float32), then every sample's bits, channel after channel, each little-endian, as the tests' and
+// the loop's are. The harness never writes it: a render that differs, or has none yet, prints `golden-hash <test>
+// <hash>`, which tools/update-goldens.sh, run on purpose, writes.
+//
+// A stopgap: this file is examples/loop's src/harness.kama's golden half, copied, as src/recorder.kama is its
+// src/recorder.kama. What replaces both is one library of the examples' harness, the golden check and the recording
+// device, that each example imports, made when a third example needs them.
+
+import {
+    core::println, std::asset::readText, std::io::IoError, std::digest::sha256::Sha256,
+    std::encoding::hex::encode as hexEncode, audio::AudioBuffer, audio::AudioError,
+};
+
+export { goldenHeld };
+
+// The render's hash, 64 lowercase hex digits.
+unsafe fn string renderHash(ref AudioBuffer buffer) {
+    Sha256 h = Sha256.make();
+    int32 channels = buffer.numberOfChannels();
+    int64 frames = buffer.length();
+    feed(h: h, value: cast<uint64>(channels), bytes: 4);
+    feed(h: h, value: cast<uint64>(frames), bytes: 8);
+    feed(h: h, value: cast<uint64>(bitcast<uint32>(buffer.sampleRate())), bytes: 4);
+    InlineArray<float32>#(256) slice = [0.0; (256)];
+    InlineArray<uint8>#(1024) bytes = [0; (1024)];
+    int32 channel = 0;
+    while (channel < channels) {
+        int64 at = 0;
+        while (at < frames) {
+            borrow slice.viewMut() as v {
+                Result<Unit, AudioError> r = buffer.copyFromChannel(destination: v, channelNumber: channel, bufferOffset: at);
+            }
+            isize n = frames - at < 256 ? cast<isize>(frames - at) : 256;
+            isize i = 0;
+            while (i < n) {
+                uint32 bits = bitcast<uint32>(slice[i]);
+                bytes[i * 4] = truncate<uint8>(bits);
+                bytes[i * 4 + 1] = truncate<uint8>(bits >> 8);
+                bytes[i * 4 + 2] = truncate<uint8>(bits >> 16);
+                bytes[i * 4 + 3] = truncate<uint8>(bits >> 24);
+                i = i + 1;
+            }
+            borrow bytes.view() as v { h.update(bytes: v.slice(from: 0, count: n * 4)); }
+            at = at + 256;
+        }
+        channel = channel + 1;
+    }
+    InlineArray<uint8>#(32) digest = h.finish();
+    string hex = "";
+    borrow digest.view() as v { hex = hexEncode(bytes: v); }
+    return hex;
+}
+
+// Adds `value`'s low `bytes` bytes to `h`, little-endian.
+unsafe fn void feed(ref Sha256 h, uint64 value, int32 bytes) {
+    InlineArray<uint8>#(8) le = [0; (8)];
+    isize i = 0;
+    while (i < 8) {
+        le[i] = truncate<uint8>(value >> cast<uint64>(i * 8));
+        i = i + 1;
+    }
+    borrow le.view() as v { h.update(bytes: v.slice(from: 0, count: cast<isize>(bytes))); }
+}
+
+// Whether `text` is a golden file's text: a hash, 64 lowercase hex digits, then at most one line's end.
+fn bool isHash(const ref string text) {
+    isize n = text.length();
+    if (n == 65 && text[64] != 10ui8) { return false; }
+    if (n != 64 && n != 65) { return false; }
+    for (isize i = 0; i < 64; i = i + 1) {
+        uint8 c = text[i];
+        bool letter = c >= 97ui8 && c <= 102ui8;
+        bool digit = c >= 48ui8 && c <= 57ui8;
+        if (!letter && !digit) { return false; }
+    }
+    return true;
+}
+
+// The case `golden <test>`: the render held to goldens/<test>.hash, its verdict printed. A render that is not its golden
+// is printed as its line, for tools/update-goldens.sh. Whether it matched.
+unsafe fn bool goldenHeld(const ref string test, ref AudioBuffer render) {
+    string hash = renderHash(buffer: render);
+    Result<string, IoError> saved = readText(name: test + ".hash");
+    string why = match (saved) {
+        case Ok(value: text): {
+            string want = text.length() == 65 ? text.substring(start: 0, end: 64) : copy text;
+            := !isHash(text: text) ? "the golden is not a hash: 64 lowercase hex digits and a line's end"
+                : want == hash ? "" : "the render hashed " + hash + ", its golden is " + want;
+        }
+        case Err(error: e): {
+            bool missing = match (e.kind()) { case NotFound: true; case _: false; };
+            := missing ? "no golden yet" : "the golden could not be read: " + e.message();
+        }
+    };
+    if (why.isEmpty()) {
+        println(s: "ok   golden " + test);
+        return true;
+    }
+    println(s: "golden-hash " + test + " " + hash);
+    println(s: "FAIL golden " + test + ": " + why);
+    return false;
+}

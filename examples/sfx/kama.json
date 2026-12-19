@@ -1,0 +1,30 @@
+{
+  "name": "sfx",
+  "version": "0.1.0",
+  "license": "MIT OR Apache-2.0",
+  "kind": "executable",
+  "kama": ">=0.9.1136",
+  "description": "A scripted scene on @kama/audio's sound tier: footsteps around a listener and shots past their limit, on two buses, played offline and live and held bit-exact",
+  "entry": "src/main.kama",
+  "reproducible-float": true,
+  "emSettings": { "WASM_WORKERS": 1, "AUDIO_WORKLET": 1 },
+  "flags": { "AUDIO_WAV": { "default": true } },
+  "select": {
+    "PART": {
+      "SFX_HARNESS": { "assets": "goldens", "default": true }
+    },
+    "FILES": {
+      "SFX_FILES": { "assets": "assets", "default": true }
+    },
+    "TARGET": {
+      "HOST": {},
+      "WASM": {}
+    }
+  },
+  "modules": {
+    ".": { "visibility": "internal" }
+  },
+  "dependencies": {
+    "@kama/audio": { "path": "../.." }
+  }
+}

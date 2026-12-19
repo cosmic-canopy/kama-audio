@@ -57,7 +57,11 @@ render, `"equalpower"` and the three distance models, were built on 2026-12-16 (
 listener), and a start at 0, Web Audio's "now", never counted late; `audio::sound` is under way: its `Mixer`, `Sound`,
 plays, stops with a fade, limits and stealing (steps 1 to 3, 2026-12-16), and the picks drawn from the mixer's seed,
 a play's random pitch and volume, and `Oldest` (step 4, 2026-12-18), and buses under the master, each level gliding
-over 10 ms, a voice weighed through them when the mixer steals (step 5, decision 109, 2026-12-18); and AUD-47's first three parts, a hold, a ramp and
+over 10 ms, a voice weighed through them when the mixer steals (step 5, decision 109, 2026-12-18), emitters and placed
+plays, the listener moved by the mixer, and a steal weighing distance (step 6, decision 110, 2026-12-18), and each
+source's start reported, and `examples/sfx`'s first form, offline to its golden on every leg and live natively, held
+bit for bit to its scene rebuilt from where each play started (step 7's first part and its second's first piece,
+decision 111, 2026-12-18); and AUD-47's first three parts, a hold, a ramp and
 a target from now, each begun where its command lands, the program side placing it there once the snapshot says, and each
 parameter's smoothing time, which makes its `setValue` a ramp from now (decision 108, 2026-12-18). AUD-43 to AUD-45 shipped on 2026-12-16. The move to kyoten's pin, 0.9.1165, waits for kama's fix of KAMA_GAPS.md
 KAUD-22, as the owner chose on 2026-12-16, its KR-531 port made (`7550801`).
@@ -1628,12 +1632,40 @@ natively. What it built is SPEC.md; how, session by session, follows.
          instance 309, its fill and its deliver; FEATURES' loop budgets 144.0 KB, and WAV's 1.4 KB. Its render's
          instructions a second of audio did not move: 13,058,302 before and after, counted under cachegrind at 2 s and
          4 s in a container on this Mac (aarch64, clang 18.1.3, glibc 2.39, Valgrind 3.22.0), the make 536 more once.
-       - **Next:** step 7's second part, `examples/sfx`'s first form (ROADMAP_DETAIL.md § AUD-30): a scripted scene,
-         footsteps with variations around a listener and shots past a limit stolen, on two buses under the master,
-         rendered offline to its golden on every leg and played live, muted, natively and on both web routes, its live
-         render rebuilt offline from each voice's `startFrame` and held bit-exact, its costs recorded as the loop's are
-         and the first part's FEATURES rows measured there; and how far ahead of the update's playhead each route lands a
-         play, measured from the same frames.
+       - **Step 7's second part, its first piece, built** (SPEC.md § `examples/sfx`): `examples/sfx`, a program of its
+         own beside the loop. Its six WAVs are written by its script, four footsteps and two shots. Its scene is 13 cues
+         over 3 s on a mixer of 64 voices seeded 2026: steps with variations, random pitch and volume at a walker circling
+         the listener, and five shots past their limit of 3, the oldest stolen, on two buses under the master, the steps'
+         ducked at the first shot and restored, and the listener moved once. `sfx offline` holds its render to its golden,
+         `5762a308…0f67`, on every leg, each play reported where its cue landed and the steals as due. `sfx live` plays it
+         natively on the null device, its cues made as a game makes its plays, then rebuilds it offline from each play's
+         start frame and holds the device's every frame to it, bit for bit. The gate runs both on the tests' legs and
+         checks its sounds, and `tools/update-goldens.sh` writes its golden. Details settled for the owner to object to:
+         - **each change is made in a cue with a play,** so it lands in the quantum the play's report names. A change
+           made alone lands in a quantum nothing reports, which no rebuild could place. A game's changes need no such
+           care; the example's do, to be held;
+         - **the live run makes a cue once the playhead passes its scripted frame, checking every 10 ms,** as a game's
+           frame makes its plays, so each lands where a game's would, a little later than scripted;
+         - **a lead is measured from the playhead the update that carried the play settled,** after its flush: how far
+           past what the program last knew the play lands. Natively on the null device, on this Mac, it was 0 or 128
+           frames, varying from run to run: 0 to 128 in one debug run, and 0 alone in another and in a release run;
+         - **its sounds are written by a script, as the loop's is:** seeded noise shaped as a footstep and a shot, so
+           every machine's bytes are the script's, and the repository holds no recording it cannot regenerate;
+         - **a stopgap: its golden check and its recording device are the loop's, copied** (`src/golden.kama`,
+           `src/recorder.kama`), each file saying so. What replaces them is one library of the examples' harness, the
+           golden check and the recording device, that each example imports by path, made when a third example needs
+           them, or sooner at the owner's word.
+       - **Its proof:** its runs red first, `sfx offline` failing with no golden yet. 12 mutations, all caught: six in
+         the example, by the live render's hold, the steals' and the golden; six in the package, a start reported or
+         made a quantum late caught offline and live, and the random pitch, the random volume and a bus's level caught
+         by the golden (SPEC.md § Proved by mutation, `examples/sfx`'s first form). Its legs green natively in debug and
+         release and on wasm under node, debug and release, and the gate's 3 crafted cases on its sounds.
+       - **Its cost:** none to the package or to the loop, since no package code changed. The gate gains about 30 s on
+         this Mac: four builds, four offline runs and two live runs of 3 s.
+       - **Next:** step 7's second part, its next piece: `sfx live` on the web, on both routes, in the pinned browsers,
+         its render read back as the loop's is and held to the scene rebuilt from where each play started, and how far
+         ahead of the update's playhead each route lands a play, measured there. Then the player's build, its costs
+         recorded as the loop's are, and the first part's FEATURES rows measured there.
 
        **At the session of 2026-12-16** (the owner, on KAUD-22: "If we are not blocked by not bumping to latest kama we
        can continue on latest and wait... I know the linux box is working on const and it would be good for it to read

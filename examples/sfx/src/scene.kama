@@ -1,0 +1,443 @@
+// The scene (AUD-30's first part, its step 7; AGENTS.audio.md decisions 103 to 111): 3 s of a game's sounds on the
+// package's upper tier, `audio::sound`, made by a script of cues, each at a quantum.
+//
+// - Its sounds are six WAVs in assets/, mono, 16-bit, 48 kHz, written once by tools/make-wavs.mjs: four footsteps and
+//   two shots, decoded by decodeAudioData, which the program turns on with AUDIO_WAV (decision 83).
+// - Its mixer: 64 voices, its picks drawn from a fixed seed, so one script picks, pitches and levels the same on every
+//   leg; two buses under its master, the steps' at 0.8 and the shots' at 0.5.
+// - A step: the four footsteps as variations, never the last twice running, each play's pitch drawn within 50 cents
+//   and its level within 2 dB either way, placed, played at the walker, an emitter moved first to the step's place on
+//   a circle of 2 m around where the listener starts, a step every 0.4 s.
+// - A shot: the two shots as variations, placed, played at a fixed place, at most 3 at once, the oldest stolen past
+//   that: five shots 22 quanta apart, so the fourth and the fifth take the first and the second, each still playing.
+// - The steps' bus ducks to 0.3 at the first shot and is restored at the step after the shots ended, and the listener
+//   moves once, near the end. Each change is made in a cue with a play, so it lands in the quantum the play starts in,
+//   which the mixer reports (decision 111).
+//
+// The scene is made by `Scene`, over a mixer of either context: before an update, the program makes the cues due, then
+// updates, and the update after reads where each play started. `renderScene` renders it offline from given landings:
+// its scripted frames for the golden (src/harness.kama), and a live run's reported ones to rebuild it (src/live.kama).
+
+import {
+    std::asset::read, std::io::IoError, std::collections::DynamicArray, std::math::floor,
+    audio::decodeAudioData, audio::DecodeOptions, audio::DecodeRequest, audio::DecodeStatus, audio::AudioBuffer,
+    audio::AudioError, audio::BaseAudioContext, audio::OfflineAudioContext, audio::OfflineAudioContextOptions,
+    audio::RenderRequest, audio::RenderStatus,
+    audio::sound::Mixer, audio::sound::MixerOptions, audio::sound::Refusal, audio::sound::Sound,
+    audio::sound::SoundOptions, audio::sound::StealRule, audio::sound::Variation, audio::sound::Voice,
+    audio::sound::Emitter, audio::sound::EmitterOptions, audio::sound::Bus, audio::sound::BusOptions,
+};
+
+export { QUANTUM, SCENE_FRAMES, CUES, Scene, mixerOptions, soundsDecoded, scriptedLandings, renderScene, framesAt };
+
+comptime int64 QUANTUM = 128;
+comptime int64 SCENE_QUANTA = 1125;
+comptime int64 SCENE_FRAMES = 144000;   // SCENE_QUANTA quanta, 3 s at 48 kHz
+comptime isize CUES = 13;
+comptime isize FIRST_SHOT = 3;          // the cue of the scene's first shot, stolen by its fourth
+comptime isize LAST_SHOT = 8;           // the cue of its fifth, which steals its second
+comptime uint64 SEED = 2026;            // what its mixer's picks draw from
+comptime float32 STEPS_GAIN = 0.8;
+comptime float32 STEPS_DUCKED = 0.3;
+comptime float32 SHOTS_GAIN = 0.5;
+comptime float32 LISTENER_X = 1;        // where the listener moves, 1 m to the right
+comptime float32 DIAGONAL = 1.4142135;  // the circle's 45 degrees, 2 m out: 2 / √2
+
+// A cue of the script: the quantum it is scripted at, and what is made there, a play and the changes made before it.
+type value Cue {
+    public int64 quantum = 0;
+    public bool shot = false;        // a shot at x, 0, z; else a step at the walker, moved to x, 0, z first
+    public float32 x = 0;
+    public float32 z = 0;
+    public float32 steps = -1;       // the steps' bus set to this level first, or -1 for none
+    public bool listener = false;    // the listener moved first, to LISTENER_X, 0, 0
+
+    public ctor make() {}
+}
+
+fn Cue stepAt(int64 quantum, float32 x, float32 z) {
+    Cue c = Cue.make();
+    c.quantum = quantum;
+    c.x = x;
+    c.z = z;
+    return c;
+}
+
+fn Cue shotAt(int64 quantum, float32 x, float32 z) {
+    Cue c = stepAt(quantum: quantum, x: x, z: z);
+    c.shot = true;
+    return c;
+}
+
+// The script, in the order its cues are made: a step every 150 quanta from quantum 8, round the circle an eighth of a
+// turn a step, and five shots from quantum 400, 22 quanta apart, ahead of the listener.
+fn DynamicArray<Cue> script() {
+    DynamicArray<Cue> s = DynamicArray::<Cue>.empty();
+    s.add(item: stepAt(quantum: 8, x: 2, z: 0));
+    s.add(item: stepAt(quantum: 158, x: DIAGONAL, z: -DIAGONAL));
+    s.add(item: stepAt(quantum: 308, x: 0, z: -2));
+    Cue duck = shotAt(quantum: 400, x: 3, z: -2);
+    duck.steps = STEPS_DUCKED;
+    s.add(item: duck);
+    s.add(item: shotAt(quantum: 422, x: -2, z: -3));
+    s.add(item: shotAt(quantum: 444, x: 1, z: -4));
+    s.add(item: stepAt(quantum: 458, x: -DIAGONAL, z: -DIAGONAL));
+    s.add(item: shotAt(quantum: 466, x: -3, z: -1));
+    s.add(item: shotAt(quantum: 488, x: 2, z: -2));
+    s.add(item: stepAt(quantum: 608, x: -2, z: 0));
+    Cue restore = stepAt(quantum: 758, x: -DIAGONAL, z: DIAGONAL);
+    restore.steps = STEPS_GAIN;
+    s.add(item: restore);
+    Cue moves = stepAt(quantum: 908, x: 0, z: 2);
+    moves.listener = true;
+    s.add(item: moves);
+    s.add(item: stepAt(quantum: 1058, x: DIAGONAL, z: DIAGONAL));
+    return s;
+}
+
+// The scene's frames where each cue is scripted, its quantum's first: the landings its golden is rendered from.
+fn DynamicArray<int64> scriptedLandings() {
+    DynamicArray<Cue> s = script();
+    DynamicArray<int64> at = DynamicArray::<int64>.empty();
+    isize i = 0;
+    while (i < s.length()) {
+        Cue c = s[i];
+        at.add(item: c.quantum * QUANTUM);
+        i = i + 1;
+    }
+    return at;
+}
+
+// The mixer's options: the defaults, 64 voices, its picks drawn from SEED.
+fn MixerOptions mixerOptions() {
+    MixerOptions o = MixerOptions.make();
+    o.seed = Optional::Some(value: SEED);
+    return o;
+}
+
+// The frame `seconds` in, at 48 kHz, to the nearest.
+fn int64 framesAt(float64 seconds) { return cast<int64>(floor(x: seconds * 48000.0 + 0.5)); }
+
+// The scene over a mixer of either context, made by its script a cue at a time, and where each play started.
+type resource Scene<C: BaseAudioContext> {
+    Mixer<C> mixer;
+    Bus steps;
+    Bus shots;
+    Sound footstep;
+    Sound gunshot;
+    Emitter walker;
+    DynamicArray<Cue> cues;
+    DynamicArray<Voice> voices;      // each cue's voice, made so far
+    DynamicArray<int64> started;     // the frame each started on, as the mixer reported it, or -1
+    DynamicArray<int64> madeIn;      // the update each was made before, counted from 0
+    int64 updates;
+
+    private ctor of(Mixer<C> mixer, Bus steps, Bus shots, Sound footstep, Sound gunshot, Emitter walker) {
+        this.mixer = give mixer;
+        this.steps = give steps;
+        this.shots = give shots;
+        this.footstep = give footstep;
+        this.gunshot = give gunshot;
+        this.walker = give walker;
+        this.cues = script();
+        this.voices = DynamicArray::<Voice>.empty();
+        this.started = DynamicArray::<int64>.empty();
+        this.madeIn = DynamicArray::<int64>.empty();
+        this.updates = 0;
+    }
+
+    // The scene's buses, sounds and walker made over `mixer`, from `sounds` as soundsDecoded gives them; or the first
+    // refusal.
+    public unsafe ctor Result<Scene<C>, AudioError> make(Mixer<C> mixer, ref DynamicArray<AudioBuffer> sounds) {
+        Mixer<C> m = give mixer;
+        Bus master = m.master();
+        BusOptions stepsLevel = BusOptions.make();
+        stepsLevel.gain = STEPS_GAIN;
+        Result<Bus, AudioError> madeSteps = Bus.make(mixer: m, parent: master, options: stepsLevel);
+        Bus steps = match (give madeSteps) { case Ok(value: b): give b; case Err(error: e): { return Result::Err(error: e); } };
+        BusOptions shotsLevel = BusOptions.make();
+        shotsLevel.gain = SHOTS_GAIN;
+        Result<Bus, AudioError> madeShots = Bus.make(mixer: m, parent: master, options: shotsLevel);
+        Bus shots = match (give madeShots) { case Ok(value: b): give b; case Err(error: e): { return Result::Err(error: e); } };
+        DynamicArray<Variation> footsteps = DynamicArray::<Variation>.empty();
+        isize i = 0;
+        while (i < 4) {
+            footsteps.add(item: Variation.make(buffer: copy sounds[i], weight: 1));
+            i = i + 1;
+        }
+        SoundOptions walking = SoundOptions.make();
+        walking.randomPitch = 50;
+        walking.randomVolume = 2;
+        walking.placed = true;
+        Result<Sound, AudioError> madeStep = Sound.make(mixer: m, variations: footsteps.view(), options: walking);
+        Sound footstep = match (give madeStep) { case Ok(value: s): give s; case Err(error: e): { return Result::Err(error: e); } };
+        Result<Unit, AudioError> routed = footstep.setBus(bus: steps);
+        match (routed) { case Ok(value: u): {} case Err(error: e): { return Result::Err(error: e); } };
+        DynamicArray<Variation> shooting = DynamicArray::<Variation>.empty();
+        shooting.add(item: Variation.make(buffer: copy sounds[4], weight: 1));
+        shooting.add(item: Variation.make(buffer: copy sounds[5], weight: 1));
+        SoundOptions firing = SoundOptions.make();
+        firing.voiceLimit = 3;
+        firing.steal = StealRule::Oldest;
+        firing.placed = true;
+        Result<Sound, AudioError> madeShot = Sound.make(mixer: m, variations: shooting.view(), options: firing);
+        Sound gunshot = match (give madeShot) { case Ok(value: s): give s; case Err(error: e): { return Result::Err(error: e); } };
+        routed = gunshot.setBus(bus: shots);
+        match (routed) { case Ok(value: u): {} case Err(error: e): { return Result::Err(error: e); } };
+        Result<Emitter, AudioError> madeWalker = Emitter.make(mixer: m, options: EmitterOptions.make());
+        Emitter walker = match (give madeWalker) { case Ok(value: w): give w; case Err(error: e): { return Result::Err(error: e); } };
+        return Result::Ok(value: Scene.of(mixer: give m, steps: give steps, shots: give shots, footstep: give footstep,
+                                          gunshot: give gunshot, walker: give walker));
+    }
+
+    // The context its mixer owns.
+    public fn ref C context() { return this.mixer.context(); }
+
+    // The cues in its script, and those made so far.
+    public const fn isize cueCount() { return this.cues.length(); }
+
+    public const fn isize made() { return this.voices.length(); }
+
+    // The frame cue `cue` is scripted at, its quantum's first.
+    public const fn int64 scripted(isize cue) {
+        Cue c = this.cues[cue];
+        return c.quantum * QUANTUM;
+    }
+
+    // The frame cue `cue`'s play started on, as the mixer reported it, or -1 while it has not.
+    public const fn int64 startedAt(isize cue) { return this.started[cue]; }
+
+    // The update cue `cue` was made before, counted from 0.
+    public const fn int64 madeBefore(isize cue) { return this.madeIn[cue]; }
+
+    // Whether every cue was made and each play's start reported.
+    public const fn bool allStarted() {
+        if (this.voices.length() < this.cues.length()) { return false; }
+        isize i = 0;
+        while (i < this.started.length()) {
+            if (this.started[i] < 0) { return false; }
+            i = i + 1;
+        }
+        return true;
+    }
+
+    // The cue's changes, then its play: the voice, or the first refusal.
+    private unsafe fn Result<Voice, AudioError> perform(Cue cue) {
+        if (cue.steps >= 0) {
+            Result<Unit, AudioError> set = this.steps.setGain(gain: cue.steps);
+            match (set) { case Ok(value: u): {} case Err(error: e): { return Result::Err(error: e); } };
+        }
+        if (cue.listener) {
+            Result<Unit, AudioError> moved = this.mixer.setListenerPosition(x: LISTENER_X, y: 0, z: 0);
+            match (moved) { case Ok(value: u): {} case Err(error: e): { return Result::Err(error: e); } };
+        }
+        if (cue.shot) { return this.mixer.playAtPosition(sound: this.gunshot, x: cue.x, y: 0, z: cue.z); }
+        Result<Unit, AudioError> walked = this.walker.setPosition(x: cue.x, y: 0, z: cue.z);
+        match (walked) { case Ok(value: u): {} case Err(error: e): { return Result::Err(error: e); } };
+        return this.mixer.playAt(sound: this.footstep, emitter: this.walker);
+    }
+
+    // The next cue made, before the next update: "", or why it was refused; after the scene's fifth shot, "" when its
+    // first two shots were stolen and the other three play, or which is not so.
+    public unsafe fn string performNext() {
+        isize i = this.voices.length();
+        if (i >= this.cues.length()) { return "a cue was made past the script's last"; }
+        Cue cue = this.cues[i];
+        Result<Voice, AudioError> played = this.perform(cue: cue);
+        Voice v = match (played) {
+            case Ok(value: x): x;
+            case Err(error: e): { return "cue ${i} was refused: " + e.message(); }
+        };
+        this.voices.add(item: v);
+        this.started.add(item: -1);
+        this.madeIn.add(item: this.updates);
+        return i == LAST_SHOT ? this.stealsHeld() : "";
+    }
+
+    // "" when the shots up to the fifth are as its limit of 3 and Oldest leave them, the first two stolen, the rest
+    // playing; or the first that is not.
+    private fn string stealsHeld() {
+        isize i = 0;
+        while (i <= LAST_SHOT) {
+            Cue c = this.cues[i];
+            if (c.shot) {
+                bool stolen = i == FIRST_SHOT || i == FIRST_SHOT + 1;
+                if (this.mixer.playing(voice: this.voices[i]) == stolen) {
+                    return stolen ? "the shot of cue ${i} still plays, where the limit of 3 had it stolen, the oldest"
+                                  : "the shot of cue ${i} no longer plays, where it was within the limit of 3";
+                }
+            }
+            i = i + 1;
+        }
+        return "";
+    }
+
+    // The mixer's update, then where each play not yet reported started, read.
+    public fn void update() {
+        this.mixer.update();
+        this.updates = this.updates + 1;
+        isize i = 0;
+        while (i < this.voices.length()) {
+            if (this.started[i] < 0) {
+                Optional<int64> f = this.mixer.startFrame(voice: this.voices[i]);
+                match (f) { case Some(value: x): { this.started[i] = x; } case None: {} };
+            }
+            i = i + 1;
+        }
+    }
+}
+
+// The name of sound `index`'s file: the steps', then the shots'.
+fn string fileName(isize index) {
+    if (index < 4) {
+        int64 n = cast<int64>(index) + 1;
+        return "step-${n}.wav";
+    }
+    int64 n = cast<int64>(index) - 3;
+    return "shot-${n}.wav";
+}
+
+// The scene's six sounds, each read through std::asset and decoded, the four steps', then the two shots'; or None with
+// why.
+unsafe fn Optional<DynamicArray<AudioBuffer>> soundsDecoded(ref string why) {
+    DynamicArray<AudioBuffer> sounds = DynamicArray::<AudioBuffer>.empty();
+    isize i = 0;
+    while (i < 6) {
+        string name = fileName(index: i);
+        Result<DynamicArray<uint8>, IoError> file = read(name: name);
+        DynamicArray<uint8> bytes = match (give file) {
+            case Ok(value: b): give b;
+            case Err(error: e): {
+                why = name + " could not be read: " + e.message();
+                return Optional::None;
+            }
+        };
+        Optional<AudioBuffer> made = decoded(bytes: give bytes, name: name, why: why);
+        match (give made) {
+            case Some(value: b): sounds.add(item: give b);
+            case None: { return Optional::None; }
+        };
+        i = i + 1;
+    }
+    return Optional::Some(value: give sounds);
+}
+
+// `bytes` decoded in one poll, each file well under a poll's 65,536 frames; or None with why.
+@compileFor(AUDIO_WAV)
+unsafe fn Optional<AudioBuffer> decoded(DynamicArray<uint8> bytes, const ref string name, ref string why) {
+    Result<DecodeRequest, AudioError> made = decodeAudioData(audioData: give bytes, options: DecodeOptions.make());
+    DecodeRequest request = match (give made) {
+        case Ok(value: q): give q;
+        case Err(error: e): {
+            why = name + "'s decode was refused: " + e.message();
+            return Optional::None;
+        }
+    };
+    DecodeStatus status = request.poll();
+    return match (give status) {
+        case Ready(buffer: b): Optional::Some(value: give b);
+        case Failed(error: e): {
+            why = name + "'s decode failed: " + e.message();
+            := Optional::None;
+        }
+        case Pending(framesDecoded: n): {
+            why = name + "'s decode was still pending after a poll, at frame ${n}";
+            := Optional::None;
+        }
+    };
+}
+
+// Without the WAV decoder (AUDIO_WAV off, decision 83) the scene has no sounds.
+@compileFor(!AUDIO_WAV)
+unsafe fn Optional<AudioBuffer> decoded(DynamicArray<uint8> bytes, const ref string name, ref string why) {
+    why = "sfx decodes its sounds with the WAV decoder, which this build leaves out (AUDIO_WAV off)";
+    return Optional::None;
+}
+
+// The scene rendered offline at 128 frames an update, each cue made before the update whose quantum begins at its
+// landing in `landings`, cues landing together made in one update in the script's order; or None with why. Each play
+// must be reported started where it landed.
+unsafe fn Optional<AudioBuffer> renderScene(const ref DynamicArray<int64> landings, ref DynamicArray<AudioBuffer> sounds,
+                                            ref string why) {
+    if (landings.length() != CUES) {
+        isize n = landings.length();
+        why = "${n} landings were given for the script's ${CUES} cues";
+        return Optional::None;
+    }
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: SCENE_FRAMES, sampleRate: 48000);
+    o.numberOfChannels = 2;
+    o.framesPerUpdate = QUANTUM;
+    Result<OfflineAudioContext, AudioError> madeContext = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give madeContext) {
+        case Ok(value: c): give c;
+        case Err(error: e): {
+            why = "the context was refused: " + e.message();
+            return Optional::None;
+        }
+    };
+    Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> madeMixer = Mixer.make(context: give context,
+                                                                                             options: mixerOptions());
+    Mixer<OfflineAudioContext> mixer = match (give madeMixer) {
+        case Ok(value: m): give m;
+        case Err(error: e): {
+            why = "the mixer was refused: " + e.message();
+            return Optional::None;
+        }
+    };
+    Result<Scene<OfflineAudioContext>, AudioError> madeScene = Scene::<OfflineAudioContext>.make(mixer: give mixer, sounds: sounds);
+    Scene<OfflineAudioContext> scene = match (give madeScene) {
+        case Ok(value: s): give s;
+        case Err(error: e): {
+            why = "the scene was refused: " + e.message();
+            return Optional::None;
+        }
+    };
+    Result<RenderRequest, AudioError> began = scene.context().startRendering();
+    RenderRequest request = match (give began) {
+        case Ok(value: q): give q;
+        case Err(error: e): {
+            why = "the render was refused: " + e.message();
+            return Optional::None;
+        }
+    };
+    int64 q = 0;
+    while (q < SCENE_QUANTA) {
+        while (scene.made() < CUES && landings[scene.made()] == q * QUANTUM) {
+            string off = scene.performNext();
+            if (!off.isEmpty()) {
+                why = give off;
+                return Optional::None;
+            }
+        }
+        scene.update();
+        q = q + 1;
+    }
+    if (scene.made() < CUES) {
+        isize n = scene.made();
+        int64 at = landings[n];
+        why = "cue ${n} lands at frame ${at}, not a quantum's first frame within the scene, at or after the cue before's";
+        return Optional::None;
+    }
+    isize i = 0;
+    while (i < CUES) {
+        int64 want = landings[i];
+        int64 got = scene.startedAt(cue: i);
+        if (got != want) {
+            why = "cue ${i}'s play was reported started on frame ${got}, where it landed at ${want}";
+            return Optional::None;
+        }
+        i = i + 1;
+    }
+    RenderStatus status = request.poll();
+    return match (give status) {
+        case Ready(buffer: b): Optional::Some(value: give b);
+        case Pending(framesRendered: n): {
+            why = "the render was pending after its last update, at frame ${n}";
+            := Optional::None;
+        }
+        case Suspended(framesRendered: n): {
+            why = "the render was suspended at frame ${n}, where none was asked";
+            := Optional::None;
+        }
+    };
+}

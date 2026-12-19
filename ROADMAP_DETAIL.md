@@ -164,13 +164,20 @@ From the audit of 2026-12-16 (AUD-47's section).
   started again resuming from its cursor (`ma_sound_start`, line 79020); Wwise's virtual voices returning from the
   start or the elapsed time (RESEARCH.md § 10.1); FMOD's `Channel::getPosition`, `setPosition` and `setPaused`, Godot's
   `get_playback_position`, `seek` and `stream_paused`, and Unity's `AudioSource.time` and `Pause` (as generally known).
-- **What it builds:**
-  - the frame a source began, reported on the way back or in the snapshot;
-  - its playhead in its buffer, in the snapshot, about 24 bytes a node row across the snapshot's three copies;
-  - pause and resume, its playhead held and its level faded by AUD-47's rule, with the rule for a stop scheduled while
-    it is paused;
+- **What it builds** (decision 113, 2026-12-19):
+  - the frame a source began, reported on the way back: built with decision 111 (2026-12-18);
+  - its playhead in its buffer, in the snapshot, read in seconds of the buffer's time, about 24 bytes a node row across
+    the snapshot's three copies;
+  - pause and resume, faded as a stop is, the playhead held, on the context's one clock;
   - later, a node paused so it pulls no input, a bus, as miniaudio's stopped node does, when a pause menu or the music
     slice asks.
+- **Its steps, each test-first and proved by mutation:**
+  1. the playhead: each buffer source's position in its snapshot row, natively, on the isolated route and in the page
+     route's posts; `AudioBufferSourceNode.playbackPosition()` and `Mixer.position(voice:)`, held under loops, a rate
+     changed and its clamp;
+  2. `pause(when:, fade:)` and `resume(when:, fade:)` on a buffer source, with the rules decision 113 leaves to the
+     build;
+  3. the mixer's `pause(voice:)` and `resume(voice:)`, at the sound's fade.
 - **Done:** AUD-30's virtual voices built on it.
 
 <a id="restart"></a>

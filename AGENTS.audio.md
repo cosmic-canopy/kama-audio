@@ -36,7 +36,7 @@ carrying none of the program's files (95), the loop's player measured on both we
 memory held and its times compared (98), its costs recorded with their causes (99), the loader that picks a web route
 (100), a device's errors with their cause (101), a second thread's start held to its own bound (102), the upper tier's
 voices, stealing, limit and variations (103), its mixer, emitters, fade and levels (104), a node's parameters past
-two (105) and its attributes (106), a stop's fade (107), a parameter's change from now (108), a bus's glide (109), the listener's mover (110), a start reported (111) and a hitch held on the context's clock (112),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
+two (105) and its attributes (106), a stop's fade (107), a parameter's change from now (108), a bus's glide (109), the listener's mover (110), a start reported (111), a hitch held on the context's clock (112) and a source's playhead and pause (113),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
 This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
@@ -6056,6 +6056,47 @@ Those questions stay in kyoten's `audio.md`.
        not the latest alone, and refuses a hitch that did not take on the clock it is a hitch of. On Chrome's fake
        output and natively, at real time, each play is then held at least about 9,600 frames late, where the latest
        alone was held at 4,800.
+
+113. **Decided on 2026-12-19: a source's playhead is read in seconds of its buffer from the snapshot, and a pause and a
+     resume fade as a stop does, on the context's one clock** (AUD-49; decisions 3, 32, 33, 55, 104, 107 and 111;
+     ROADMAP_DETAIL.md § AUD-49). The owner took the three recommendations, asking of the second and the third whether
+     each is the production answer; each is.
+     - **The problem.** The way back reports `Freed`, `Started`, `Ended` and `CurveDone`, and the snapshot no playhead.
+       With loops, a rate's changes, its clamp and the loop's wrap, only the audio side knows where a source reads, and
+       there is no pause. So virtual voices, a pause menu, a clip's playhead under varispeed and a progress bar cannot
+       be built on the public API. A source's start frame is reported since decision 111, AUD-49's first item.
+     - **The peers,** as generally known: miniaudio's `ma_sound_get_cursor_in_pcm_frames` and `_in_seconds`, and a
+       stopped sound started again resuming from its cursor; FMOD's `Channel::getPosition`, in a unit the caller
+       picks, and `setPaused`; Unity's `AudioSource.time` and `timeSamples`, and `Pause`; Godot's
+       `get_playback_position` and `stream_paused`; Wwise's pause and resume actions, each with a fade time. Web Audio
+       has neither: a page tracks `currentTime − when`, and pauses by stopping and making a source anew.
+     - **The rule:**
+       - **the playhead:** each buffer source's read position, as the audio side keeps it in its buffer's frames,
+         published in its snapshot row at the quantum's first frame, the instant `currentTime()` names. A program reads
+         it as `AudioBufferSourceNode.playbackPosition()` and `Mixer.position(voice:)`, in seconds of the buffer's time,
+         the unit of `start`'s `offset`, `loopStart` and `duration`. It costs 8 bytes a row, 24 across the snapshot's
+         three copies, and 8 more a row in each snapshot the page route posts;
+       - **a pause:** `pause(when:, fade:)` and `resume(when:, fade:)` on a buffer source, built as `stopWithFade`. From
+         where its command lands, or at `when`, 0 being now, its output ramps linearly to 0 over `fade`, the playhead
+         moving through the fade. Then it holds: silent, its playhead still, its node kept, reporting no `Ended`. A
+         resume ramps up from where the fade ended, so nothing is heard twice. The mixer's `pause(voice:)` and
+         `resume(voice:)` take the sound's fade;
+       - **one clock:** a stop at T ends a source at T, paused or not, reporting `Ended`. A `duration` given to `start`
+         counts the buffer's audio played, so a pause holds it. A pause before `start` is `InvalidState`, as Web Audio
+         refuses a `stop` before a `start`;
+       - **later,** as ROADMAP_DETAIL has it: a node paused so it pulls no input, a bus, when a pause menu or the music
+         slice asks.
+     - **Turned down:** the playhead in buffer frames, exact with no rounding rule but the one frame-unit time a source
+       would have; both units, two ways to read one thing; an instant pause, which clicks on a loud sound and leaves
+       the fade to the program, whose fade lands late (decision 107); a faded pause for now only, unlike
+       `stopWithFade` beside it, which a music slice pausing on a beat would need added; and a source's own clock, on
+       which a stop scheduled before a pause moves later by its length, so every time on a source has two meanings,
+       where a DAW's paused timeline is a transport's, a layer above (AUD-31).
+     - **Why:** every peer lets a game read where a sound plays and pause it. Web Audio's way loses the place under
+       loops and rate changes and clicks at a page's pause, and one clock keeps every scheduled time one meaning.
+     - **Left to the build, for the owner to object to:** a resume of a source not paused, a second pause, a pause
+       landing inside a stop's fade or a stop inside a pause's, and whether a paused voice counts against its sound's
+       limit and can be stolen, which AUD-30's virtual voices settle.
 
 ## Where the truth is
 

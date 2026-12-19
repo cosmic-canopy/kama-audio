@@ -44,17 +44,16 @@ This repository's documents, each to one purpose:
   reasoning;
 - [SPEC.md](SPEC.md) is what is built.
 
-**Now: AUD-30's first part, the sounds an fps needs** (ROADMAP.md § NOW; decision 62): sounds and their variations,
+**AUD-30's first part, the sounds an fps needs, is built** (2026-12-16 to 19; ROADMAP.md § NOW; decision 62): sounds and their variations,
 voices with limits and stealing, priority, buses, and an emitter and a listener with equal-power panning and distance
 attenuation, which kyoten's audio module binds. Its questions were answered and it was laid out on 2026-12-16 (decisions
 103 and 104; ROADMAP_DETAIL.md § AUD-30): a `Mixer` owns its context and runs it in one `update()`; a voice is a value
 id safe when stale, an emitter, a bus and a sound counted resources; a limit steals the lowest priority then the
 quietest, a context holds 64 voices, a voice cut short fades over 10 ms, a sound never plays the same variation twice
 running, and levels are linear gains; a node's parameters past two come from a declared pool (decision 105), and its
-attributes are parameters from that pool, set at once and never automated (decision 106). Its build is under way,
-test-first: the pool, the lower tier's `PannerNode`, its parameters and attributes, `AudioListener`, and the panner's
+attributes are parameters from that pool, set at once and never automated (decision 106). It was built test-first: the pool, the lower tier's `PannerNode`, its parameters and attributes, `AudioListener`, and the panner's
 render, `"equalpower"` and the three distance models, were built on 2026-12-16 (SPEC.md § Space: the panner and the
-listener), and a start at 0, Web Audio's "now", never counted late; `audio::sound` is under way: its `Mixer`, `Sound`,
+listener), and a start at 0, Web Audio's "now", never counted late; then `audio::sound`: its `Mixer`, `Sound`,
 plays, stops with a fade, limits and stealing (steps 1 to 3, 2026-12-16), and the picks drawn from the mixer's seed,
 a play's random pitch and volume, and `Oldest` (step 4, 2026-12-18), and buses under the master, each level gliding
 over 10 ms, a voice weighed through them when the mixer steals (step 5, decision 109, 2026-12-18), emitters and placed
@@ -62,7 +61,9 @@ plays, the listener moved by the mixer, and a steal weighing distance (step 6, d
 source's start reported, and `examples/sfx`'s first form, offline to its golden on every leg and live natively and on
 both web routes, held bit for bit to its scene rebuilt from where each play started, its player, its player's web code
 held to its record, its costs measured, the scene's instructions counted on CI's Linux job, and the first part's
-FEATURES rows measured by it (step 7's first part and its second's first six pieces, decision 111, 2026-12-18 and 19); and AUD-47's first three parts, a hold, a ramp and
+FEATURES rows measured by it (step 7, decision 111, 2026-12-18 and 19), with CI's macOS job's fix: a voice freed
+keeps its start until its slot is freed again, an ended source is silent, and a scene played late is held whole; and
+AUD-47's first three parts, a hold, a ramp and
 a target from now, each begun where its command lands, the program side placing it there once the snapshot says, and each
 parameter's smoothing time, which makes its `setValue` a ramp from now (decision 108, 2026-12-18). AUD-43 to AUD-45 shipped on 2026-12-16. The move to kyoten's pin, 0.9.1165, waits for kama's fix of KAMA_GAPS.md
 KAUD-22, as the owner chose on 2026-12-16, its KR-531 port made (`7550801`).
@@ -1252,7 +1253,9 @@ natively. What it built is SPEC.md; how, session by session, follows.
          before it pushes them;
        - read this package's CI on `main`'s newest commit, and fix it first if red: GitHub's API is readable without
          signing in, and `gh` is not on the Mac (`curl -s https://api.github.com/repos/cosmic-canopy/kama-audio/actions/runs?per_page=3`,
-         then each job's `check-runs/<id>/annotations`, which carry the FAIL lines);
+         then each job's `check-runs/<id>/annotations`, which carry the FAIL lines). A run's own FAIL line is an
+         annotation even where the gate then skips it: on Windows' runners, which have no output, the native players'
+         "the context was refused" lines are always there, green job or red;
        - kyoten records the sibling repositories' commits its gate builds in its `.siblings`
          (`tools/siblings.sh check`); fast-forward each clean checkout to its origin.
 
@@ -1808,21 +1811,29 @@ natively. What it built is SPEC.md; how, session by session, follows.
          (+164), 142,799 without WAV (+189) and 100,294 isolated (+58), the engine's change alone, its size wasm-opt's
          inlining, since the same test as a short-circuit measured +50 and +107. FEATURES' sfx rows say `159.8 KB · 2.63
          MB, the sfx's` and the loop's 144.2 KB; WAV's 1.4 KB stands.
-       - **CI on `3eb3c3c`, every job red:** sfx's web size on all three, and macOS's `sfx live`, both above; and on
-         Windows, new, the loop's and sfx's native players refused their context ("an option is outside what Web Audio
-         allows") on an output the real-output leg had opened and written to, the first Windows runner to list one: on
-         `1b74075` its leg found none and the players skipped with it. Neither player changed between the runs. The
-         job's log needs the repository's admin, and GitHub kept only ten of the step's annotations, dropping the
-         gate's own, so the cause is not read: the likeliest is a device at a rate other than 48 kHz whose period reads
-         0, which the rate converter refuses. A native player that fails now says first what the leg opened the output
-         at (`legOpened`, 2 crafted cases, red first), so the next such runner's summary names it.
-       - **Next:** CI on this push first. If Windows' players fail again, read the output's rate and period from the
-         summary, reproduce them on a fake device and fix the context's path test-first. Then sfx's instructions from
-         this push's Linux warning, since the mixer's update and the engine both moved sfx's render, recorded with
-         `node tools/loop-cost.mjs instructions record --example sfx`, and the gate's `KAMA_AUDIO_INSTRUCTIONS=0` on
-         sfx's leg dropped, as the loop's first count was (`1c062a2`), which closes step 7 and with it AUD-30's first
-         part: its ROADMAP row and kyoten's FIRST-SLICE told what reaches KYR-15. And the loop's times re-recorded here,
-         on a quiet machine, with the pool's reason.
+       - **CI on `3eb3c3c`, every job red:** sfx's web size on all three, and macOS's `sfx live`, both above. Its
+         Windows annotations also carried both examples' native players' "the context was refused" lines, which I read
+         as a new failure on an output the real-output leg had opened, and answered in `fc844cf` with the gate printing
+         what the leg opened. **That was a misreading:** each is the player's own FAIL line on a runner with no output,
+         printed before the gate skips the player with the leg (`playSkipped`); `1b74075`'s green Windows job carries
+         the same five, and so does `fc844cf`'s. The gate's change, `legOpened`, was taken out in the next commit, and
+         `fc844cf`'s message and FIRST-SLICE's first account of it are wrong on that point. **Found on the way:** an
+         annotation of a skipped run's FAIL line reads as a failure, and the gate's summary of a red job lists it too;
+         marking a skipped player's lines, or `.github/annotate.awk` dropping a FAIL its next verdict skips, would end
+         it. Not done: the awk is kyoten's, shared.
+       - **CI on `fc844cf`:** green on all three, macOS's job 71 min where `3eb3c3c`'s red one took 50, its sfx web
+         block running the hitched runs and waiting for each scene's landed end. Linux's job counted sfx's render at 79,299,500
+         instructions a second of audio on its toolchain (x86_64, clang 21.1.8, glibc 2.43, Valgrind 3.26.0), its 3
+         runs the same to the instruction, 275,884 more than on `3eb3c3c` (0.35 %), the mixer's kept rows settled each
+         update and the engine's ended source skipped; about 4.6 times the loop's. **Step 7 closed with it:** that is
+         `examples/sfx/cost.json`'s first instructions entry, written by `node tools/loop-cost.mjs instructions record
+         --example sfx` with its reason, and the gate's `KAMA_AUDIO_INSTRUCTIONS=0` on sfx's leg dropped, so CI's Linux
+         job requires it, as the loop's first count was (`1c062a2`). AUD-30's first part is built: its ROADMAP row says
+         so, its second part after AUD-49, and kyoten's FIRST-SLICE says what reaches KYR-15.
+       - **Next:** AUD-49, where a source plays and a pause, which AUD-30's second part needs first (ROADMAP.md), its
+         questions laid out from the code and brought to the owner; then AUD-30's second part with AUD-50. And the
+         loop's times re-recorded on a quiet machine, with the pool's reason: this Mac was busy with kama's own build
+         when this session ended (a load of 14).
 
        **At the session of 2026-12-16** (the owner, on KAUD-22: "If we are not blocked by not bumping to latest kama we
        can continue on latest and wait... I know the linux box is working on const and it would be good for it to read

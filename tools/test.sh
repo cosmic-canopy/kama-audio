@@ -1480,11 +1480,11 @@ else
 fi
 # examples/sfx's instructions (AUD-45's way, AUD-30's step 7): `sfx count` at 2 and 4 times its scene under Valgrind's
 # cachegrind, three runs, each run's difference over the 6 s between them the scene's render's instructions a second of
-# audio, held to examples/sfx/cost.json on its toolchain as the loop's are. Its first count on CI's toolchain is read
-# from this step's warning there, so until it is recorded a toolchain the record lacks warns here even where
-# KAMA_AUDIO_INSTRUCTIONS=1: the commit that records it drops the override, as the loop's first count was (0eb86a7).
+# audio, held to examples/sfx/cost.json on its toolchain as the loop's are; its first count, CI's Linux job's on
+# fc844cf, read from this step's warning there, as the loop's first was (0eb86a7). Where KAMA_AUDIO_INSTRUCTIONS=1, as on
+# that job, a missing Valgrind or a toolchain the record lacks fails.
 step "examples/sfx's instructions, native, release (sfx count, under Valgrind's cachegrind)"
-KAMA_AUDIO_INSTRUCTIONS=0 instructionsCounted "$OUT/sfx-native-release/sfx$EXE" "$(costRecord sfx)" valgrind "$(uname -m)" \
+instructionsCounted "$OUT/sfx-native-release/sfx$EXE" "$(costRecord sfx)" valgrind "$(uname -m)" \
     "$(countCc)" "$(countLibc)" sfx
 
 # examples/sfx's player build (AUD-30's step 7; decisions 90, 96 and 97), each mode: `--select PART=SFX_PLAYER` leaves
@@ -1779,18 +1779,6 @@ skipCase "a run that failed where the leg skipped its mode is skipped" 1 debug "
 skipCase "a run that failed where the leg ran is not" 1 debug "" no
 skipCase "a run that failed where the leg skipped the other mode is not" 1 debug " release" no
 skipCase "a run that passed is held, whatever the leg did" 0 debug " debug" no
-# A native player that fails where the real-output leg ran says first what the leg opened the default output at in this
-# run, `<rate> Hz, a period of <frames>` (`legOpened <log>`), so CI's summary, which keeps a FAIL line's first 150
-# characters, says what the output gave: 3eb3c3c's Windows job refused both players' contexts on an output the leg had
-# opened, and GitHub dropped the annotations that followed. Held to crafted logs first.
-legOpened() { sed -n 's/^real-output: \([0-9]* Hz, a period of -*[0-9]*\);.*/\1/p' "$1" 2>/dev/null | head -n 1; }   # <log>
-step "a failed native player says what the real-output leg opened (legOpened, crafted)"
-openedCase() {   # <name> <the log's lines> <what it must say>
-    printf '%s\n' "$2" > "$OUT/leg-opened-case.log"
-    gateCase "legOpened: $1" "$3" "$(legOpened "$OUT/leg-opened-case.log")"
-}
-openedCase "a leg that ran says its rate and period" $'real-output: 1 outputs listed\nreal-output: 44100 Hz, a period of 441; a longest latency of 20000 us, 3 ns from the open\'s 960 frames\nreal-output: ran' "44100 Hz, a period of 441"
-openedCase "a leg that skipped says nothing" $'real-output: 0 outputs listed\nreal-output: skipped, no output' ""
 for kind in debug release release-wav-off; do
     mode="${kind%%-*}"
     step "examples/loop's player plays natively, $kind, at volume 0 (the default output, in silence)"
@@ -1810,8 +1798,7 @@ for kind in debug release release-wav-off; do
         continue
     fi
     if [ "$status" != 0 ]; then
-        opened="$(legOpened "$OUT/run-real-$mode.log")"
-        echo "FAIL examples/loop's player, native, $kind: its status was $status${opened:+, the output the leg opened at $opened}"
+        echo "FAIL examples/loop's player, native, $kind: its status was $status"
         failed=1
     fi
     made='^loop: play, native$'
@@ -1846,8 +1833,7 @@ for mode in debug release; do
         continue
     fi
     if [ "$status" != 0 ]; then
-        opened="$(legOpened "$OUT/run-real-$mode.log")"
-        echo "FAIL examples/sfx's player, native, $mode: its status was $status${opened:+, the output the leg opened at $opened}"
+        echo "FAIL examples/sfx's player, native, $mode: its status was $status"
         failed=1
     fi
     sfxHeldAs out "$log" "the player, native, $mode, at volume 0" "$mode" '^sfx: play, native$' \

@@ -23,12 +23,13 @@ that needs each ([§ The parts](#the-parts)).
 ## NOW: a game's sounds, an fps's first
 
 The first slice, `examples/loop`, has shipped: its record is [SPEC.md](SPEC.md) and the log. The two costs its profile
-found (decision 99) are fixed, and its render's work is held as the instructions it executes (2026-12-16). Next is the
-second slice, in two parts, the sounds an fps needs first (decision 62), which kyoten's audio module binds.
+found (decision 99) are fixed, and its render's work is held as the instructions it executes (2026-12-16). The second
+slice is in two parts (decision 62): the sounds an fps needs, which kyoten's audio module binds, are built, held by
+`examples/sfx`'s first form (2026-12-19); the rest follows AUD-49.
 
 | id | item | why |
 |---|---|---|
-| AUD-30 | *Claimed: the Mac, 2026-12-16, its first part* **A game's sounds**: the upper tier's sounds, variations, voices, stealing, buses, sends and ducking; emitters and a listener with panning and HRTF; Vorbis and Opus; the voices' resampling; a streamed bed; the reverbs. In two parts, an fps's sounds first (decision 62) | [detail](ROADMAP_DETAIL.md#sfx) |
+| AUD-30 | *Its first part built by the Mac, 2026-12-19* **A game's sounds**: the upper tier's sounds, variations, voices, stealing, buses, sends and ducking; emitters and a listener with panning and HRTF; Vorbis and Opus; the voices' resampling; a streamed bed; the reverbs. In two parts, an fps's sounds first (decision 62) | [detail](ROADMAP_DETAIL.md#sfx) |
 
 ## NEXT: a slice per example
 

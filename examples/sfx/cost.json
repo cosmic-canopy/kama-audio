@@ -109,6 +109,21 @@
   },
   "instructions": {
     "measures": "the instructions sfx's offline render of its scene executes a second of audio, counted by Valgrind's cachegrind (`sfx count` at 2 and at 4 times the scene, the difference over the 6 s between them), three runs an entry, each entry a toolchain's: the processor's architecture, the C compiler, the C library and Valgrind (AUD-45)",
-    "history": []
+    "history": [
+      {
+        "date": "2026-12-19",
+        "kama": "0.9.1136+g856223c0",
+        "arch": "x86_64",
+        "cc": "clang 21.1.8",
+        "libc": "glibc 2.43",
+        "valgrind": "valgrind-3.26.0",
+        "runs": [
+          79299500,
+          79299500,
+          79299500
+        ],
+        "why": "The first count of sfx's render (AUD-30's step 7), on CI's Linux job, ubuntu-26.04 on x86-64, read from its gate's warning on fc844cf: the scene of 13 plays in 3 s, its cues made and its mixer updated, played 2 and 4 times over on one offline context and one mixer, its 3 runs the same to the instruction. About 4.6 times the loop's render on the same toolchain (17,258,499). On 3eb3c3c it counted 79,023,616, before the mixer kept each freed voice's start and the engine stopped rendering an ended source: 275,884 more a second of audio, 0.35 %."
+      }
+    ]
   }
 }

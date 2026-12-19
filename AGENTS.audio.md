@@ -1248,9 +1248,9 @@ natively. What it built is SPEC.md; how, session by session, follows.
          (decision 61), and its browser leg, which runs the web device's cases and its gesture's headless in the pinned
          Firefox and Chrome for Testing. A failed browser run keeps its evidence in `tests/out/evidence/`, and a Firefox
          run that lost its first stream is named so (RESEARCH.md § 18.3): run the gate again;
-       - read kama's log on origin's `dev` since `e036d66b` (about 0.9.1185, read on 2026-12-18; the package's pin is
+       - read kama's log on origin's `dev` since `efff8766` (0.9.1222, read on 2026-12-19; the package's pin is
          0.9.1136, `856223c0`, since `549ba00`, and kyoten's 0.9.1165, `ab82a732`): `git -C ../kama fetch origin dev`,
-         then `git log e036d66b..origin/dev`. Never read `../kama`'s own `dev`, which holds kama's Mac session's commits
+         then `git log efff8766..origin/dev`. Never read `../kama`'s own `dev`, which holds kama's Mac session's commits
          before it pushes them;
        - read this package's CI on `main`'s newest commit, and fix it first if red: GitHub's API is readable without
          signing in, and `gh` is not on the Mac (`curl -s https://api.github.com/repos/cosmic-canopy/kama-audio/actions/runs?per_page=3`,
@@ -1259,6 +1259,57 @@ natively. What it built is SPEC.md; how, session by session, follows.
          "the context was refused" lines are always there, green job or red;
        - kyoten records the sibling repositories' commits its gate builds in its `.siblings`
          (`tools/siblings.sh check`); fast-forward each clean checkout to its origin.
+
+       **At the session of 2026-12-19** (the owner: "lets start the next session"):
+       - **Step 0:** every repository was clean and even with its origin, kyoten, the four packages, this one, fps and
+         vr; the packages one CI-only commit past kyoten's `.siblings`, as the Linux box's readying left them. Both pins
+         as they were: kyoten's 0.9.1165, this package's 0.9.1136 (`.scratch/env.sh`). kyoten's CI on `15f87f8`, its
+         newest code, was green, so the Mac had no kyoten failure to take. This package's CI on `df61a08` was red on
+         macOS alone, the session's first work; on `0fabc79`, which changed no code, it was green on every leg, the
+         same hitched run passing on the old guard, as on `fc844cf`.
+       - **kama's `dev` on origin, read from `e036d66b` to `efff8766`** (about 0.9.1185 to 0.9.1222): KR-532 is not
+         done, so KAUD-22 stands and the package stays on 0.9.1136. KAUD-21 is fixed upstream as KR-528 (0.9.1186): a
+         build whose ENVIRONMENT is `worklet` alone packs no file. 0.9.1220 turned memory growth on in every wasm build,
+         and 0.9.1222 keeps a worklet build's memory fixed, its growth KR-575, to be measured in a real AudioWorklet;
+         both are read again at the move. None of the rest touches a KAUD entry: fibers and isolates (KR-502's step 2),
+         locks in one `borrow`, `foreach` temporaries, a `do … while`'s condition, deflate's preset dictionary.
+       - **CI's macOS red, fixed** (decision 112; RESEARCH.md § 20.5): `sfx live --hitch 200` in Firefox on its mock,
+         on the isolated route at release, its latest play 4,736 frames late under the guard's 4,800. Reproduced on a
+         copy of the example printing each acting tick's wall time and playheads and each cue's (`.scratch/aud30-hitch/`):
+         at rest the mock ran at 0.89 of real time, its latest play 16,512 frames late; under the utility QoS clamp, the
+         runner's pace, at 0.24 to 0.25, the latest 4,736 to 6,144, under 4,800 in 2 runs of 8, in CI's words. Every play
+         of 13 runs, every leg, landed at least its update's step late. The owner took the guard held on the context's
+         own clock, asking "what is the production grade answer? is that option 1?": it is.
+         - **Built test-first:** `hitchHeld` takes each update's wall time and each cue's made-at playhead, its
+           update's, and its start, and holds the frames that could make cues at least the hitch apart and each play at
+           least its update's step late, the scene printing what the run made. Every live run holds it first on crafted
+           runs, the playheads of a run at the runner's pace: taken, red first against the floor of half the hitch in
+           CI's words; and refused with every frame 10 ms apart, its first two or its last two 199 ms apart, none
+           recorded, or its first or its last cue made a quantum early, each red first against a stub. The gate holds
+           the crafted cases' line in every live run and the guard's summary in every hitched one.
+         - **Its proof:** 22 mutations, 21 caught and one of the checks themselves (G14: the made-at playhead recorded as
+           the cue's scripted frame, which every correct run passes, since a cue is made only once the playhead has
+           passed it), after two sharpenings: the hiccup put at the first gap and at the last in two cases, and the
+           run's summary printed by the scene alone (SPEC.md § Proved by mutation).
+         - **Its runs:** natively, the package's 697 cases in debug, and `sfx live` and `live --hitch 200` in debug
+           and at release with `offline` (its latest play 19,712 frames late, its least step 9,216); on the web at
+           release, both routes, in Firefox and Chrome for Testing, hitched and not, and Firefox's isolated route
+           hitched once more at the runner's pace (its latest play 5,248 frames late, its least step 2,304), all
+           green, no browser left running. The batch before the last sharpening ran that one three times, one run's
+           latest play 4,480 frames late, which the old guard would have refused.
+         - **Its web size:** `Scene.madeAt` reaches the player's build, so sfx's records were written with that reason:
+           the page route 159,887 B (+114), the isolated 115,753 B (+5), each first measured at `HEAD` in a worktree,
+           which matched the old records to the byte; FEATURES.md's 14 rows read 159.9 KB.
+       - **AUD-49 decided by the owner** (decision 113): a source's playhead read in seconds of its buffer from the
+         snapshot, `playbackPosition()` and `Mixer.position(voice:)`; `pause(when:, fade:)` and `resume(when:, fade:)`,
+         faded as `stopWithFade` from where the command lands; one clock, a stop at its time paused or not. The second
+         and the third were asked "is option 1 the production answer?": each is. Its steps are in ROADMAP_DETAIL.md
+         § AUD-49.
+       - **CI** on `4506bd1`, this session's two code commits (`5c59dfb`, `4506bd1`) in one run: running when this
+         record was written.
+       - **Next:** AUD-49's step 1, the playhead in the snapshot, test-first; then its steps 2 and 3, the pause; then
+         AUD-30's second part with AUD-50. And the loop's times re-recorded on a quiet machine, with the pool's reason:
+         this Mac was busy with kama's own session again (a load of 3 to 8).
 
        **At the session of 2026-12-18** (the owner: "lets start the next session"):
        - **Step 0:** kyoten was 20 commits behind and pulled; kama-gpu, kama-graphics, kama-jolt and fps were behind

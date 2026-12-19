@@ -21,8 +21,8 @@
 //   another mixer is `InvalidAccess`, and a context with no room for the voice's nodes answers as the graph does, the
 //   voice given back.
 // - **A play with no room steals** (decision 103): at the sound's own limit, one of its own voices by its `StealRule`;
-//   with every voice held, the voice least important, of the lowest priority, then the quietest as heard, then the
-//   oldest, if it is less important than the play. A play less important than every voice it could take is
+//   with every voice held, the voice least important, of the lowest priority, then the quietest as heard, its level
+//   times its buses', then the oldest, if it is less important than the play. A play less important than every voice it could take is
 //   `TooManyVoices`. A stolen voice ends as a stop ends it: one heard fades over its sound's fade, one not yet started is
 //   dropped unheard.
 // - **A make it refuses hands the context back,** in a `Refusal` with the `AudioError` why, so a refused make never
@@ -108,7 +108,7 @@ type resource VoiceRow {
     Bus out;
     int64 voice = 0;
     int64 order = 0;        // the mixer's count of plays at its play: a lower one is older
-    float32 heard = 0;      // its level as heard: its sound's gain at its drawn volume, which a bus's and its distance's will join
+    float32 heard = 0;      // its own level: its sound's gain at its drawn volume, which its buses' weigh (loudness)
     bool begun = false;     // whether the update that starts it has run
 
     private ctor adopt(AudioBufferSourceNode source, GainNode level, Sound sound, Bus bus, int64 order, float32 heard) {
@@ -171,7 +171,9 @@ type resource VoiceRow {
 
     public const fn int64 played() { return this.order; }
 
-    public const fn float32 loudness() { return this.heard; }
+    // How loud it is heard (decision 103): its own level times its bus's and each parent's up to the master's, as last
+    // set, read at each call so a level changed since its play counts; its distance's will join it.
+    public const fn float32 loudness() { return this.heard * this.out.heard(key: MixerKey.mint()); }
 
     public const fn int32 priority() { return this.sound.priority(); }
 
@@ -412,14 +414,16 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
             case None: { return Result::Err(error: AudioError::NotSupported); }
         };
         // Its pitch, then its volume, each drawn only where the sound spreads it: the level the float32 of its gain times
-        // 10^(dB/20), worked in float64, and the level it is heard at when a voice is stolen.
+        // 10^(dB/20), worked in float64, which its buses' levels weigh when a voice is stolen.
         float64 cents = this.spread(by: sound.randomPitch());
         float64 db = this.spread(by: sound.randomVolume());
         float32 level = cast<float32>(cast<float64>(sound.gain()) * pow(x: 10.0, y: db / 20.0));
-        int64 order = this.plays + 1;
-        int64 victim = this.victimFor(sound: sound, priority: sound.priority(), heard: level, order: order);
-        if (victim < 0) { return Result::Err(error: AudioError::TooManyVoices); }
+        // Heard through its sound's bus and each parent's, as a voice playing is (`loudness`).
         Bus bus = sound.busFor(key: MixerKey.mint());
+        float32 heardAt = level * bus.heard(key: MixerKey.mint());
+        int64 order = this.plays + 1;
+        int64 victim = this.victimFor(sound: sound, priority: sound.priority(), heard: heardAt, order: order);
+        if (victim < 0) { return Result::Err(error: AudioError::TooManyVoices); }
         Result<VoiceRow, AudioError> made = VoiceRow.make(context: this.held, bus: bus, sound: sound,
                                                           buffer: give buffer, order: order, detune: cast<float32>(cents),
                                                           level: level);

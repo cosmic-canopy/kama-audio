@@ -1982,8 +1982,11 @@ public API alone (decision 2), so a program could build it itself.
 **A play with no room steals** (decision 103), as FMOD's Core API steals and Unity virtualizes: never a higher priority
 for a lower, then the quietest (RESEARCH.md § 23.3). Each detail was settled in AUD-30's first part:
 - **A voice's importance:** its sound's priority first, a lower priority (a higher number) less important; then how
-  loud it is heard, for now its level, its sound's gain at the volume its play drew, the quieter less important; then
-  its play's order, the older less important. A bus's level and the distance join "heard" as they are built.
+  loud it is heard, the quieter less important; then its play's order, the older less important. How loud it is heard
+  is its level, its sound's gain at the volume its play drew, times its bus's level and each parent's up to the
+  master's, as last set (§ Buses), as FMOD's audibility counts its channel groups'; it is read at each steal, so a
+  level changed since a play counts, and a master at 0 hears every voice at 0, so the oldest goes. A play is weighed
+  the same, through its sound's bus. The distance joins it with the emitters (step 6).
 - **A sound at its own limit,** `voiceLimit` above 0 with that many of its own voices playing, takes one of its own by
   its `StealRule`, whatever room the mixer has:
   - `Quietest`, the default: its least important voice, by the mixer's own rule within its one priority, when that is
@@ -2024,6 +2027,9 @@ Godot's and Unity's mixer groups mix theirs (RESEARCH.md § 23.6):
   under way keeps its own. The master's is 10 ms too.
 - **A sound's plays go to its bus:** the master until `Sound.setBus(bus:)` names another of its mixer's. Every copy of
   the sound shares it; later plays take it, and the voices playing keep theirs.
+- **A voice is heard through its buses when a mixer steals** (decision 103; § Limits and stealing): its level times its
+  bus's and each parent's up to the master's, as last set, multiplied from the master down in float32, and read at
+  each steal.
 - **Its state is drawn from the mixer's memory** (decision 36), one block, before its node is made, so a refusal for
   memory leaves the graph as it was; the master's is drawn at the mixer's make, with the mixer's own. The mixer holds
   at most `busCapacity` buses under the master at once; the master holds no place.
@@ -2192,8 +2198,8 @@ built, was proved by mutation with it, step 3's one equivalent among them (§ Pr
   leaves the same play in a mixer of one `TooManyCommands`, the voice of 200 playing on; with one command more the
   steal is taken.
 
-`tests/src/bus_tests.kama`, the `buses` cases, 11 of them, each seen red against a stub whose `Bus.make` answered its
-parent and whose sets and `setBus` kept nothing. The memory case then moved to a context of two rows, which a bus
+`tests/src/bus_tests.kama`, the `buses` cases, 16 of them. Step 5's first 11 were each seen red against a stub whose
+`Bus.make` answered its parent and whose sets and `setBus` kept nothing. The memory case then moved to a context of two rows, which a bus
 refused for memory after its node was made ran out of, so a bus's state came to be drawn before its node, as the
 mixer's master's is; and the graph case gained the refusals' order and a set refused by a full backlog. Each was proved
 by mutation (§ Proved by mutation, Buses):
@@ -2228,6 +2234,19 @@ by mutation (§ Proved by mutation, Buses):
   handed back, some after its third draw, and its make draws four blocks, its state, ids, rows and master's; every
   budget short of a bus's is `OutOfMemory`, no block left drawn, and the bus that fits draws one block and takes the
   context's one free row.
+
+Its second part's five, on a mixer of two voices: four were seen red against the first part's code, which weighed a
+voice by its own level alone; the fifth, the master at 0, green on it, where every voice weighs alike, was proved by
+mutation with them (§ Proved by mutation, Buses' weight in a steal):
+- of two voices at 1, one on the master played first and one on a bus at 0.25, a play at 1 on the master steals the
+  one on the bus, newer though it is;
+- with two at 1 on the master held, a play at 1 on a bus at 0.5 is `TooManyVoices`, both playing on;
+- of one on the master played first and one on a bus at 1, the bus then set to 0.25, a play at 1 on the master steals
+  the one on the bus;
+- of a voice on a bus at 0.5 under one at 0.5 and a newer one on the outer bus alone, a play at 0.3 on the master
+  steals the first, heard at 0.25, and leaves the second, heard at 0.5;
+- of one on the master played first and a newer one on a bus at 0.25, the master set to 0 with no glide, a play at 1 on
+  the master steals the first.
 
 ## Decoding
 
@@ -5319,3 +5338,13 @@ time kept though refused, or not kept though taken; a smoothing time not sent to
 mixer's `busCapacity` unchecked, at least 1, or 63 by default; `BusOptions`' gain or smoothing time changed; every play
 on the master; and a sound's bus not set or set from another mixer. **Step 2b's equivalent,** a voice's gain into the
 destination past its bus and the master, was run again on these cases and caught (`.scratch/aud30-step5/m2.json`).
+
+### Buses' weight in a steal (AUD-30's step 5, its second part, 2026-12-18)
+
+Four of the second part's five `buses` cases were seen red against the first part's code; the fifth, green on it, is
+the master at 0. **7 mutations in one pass, all caught, none by a trap or a hang** (`.scratch/aud30-step5/m3.json`, the
+native tests built in debug, three copies run side by side, each restored byte for byte): a bus heard without its
+parent's level, without its own, with the parent's in place of its own, or with the master's left out, which the master
+at 0 alone shows; a voice weighed by its own level alone; a play weighed without its bus; and a voice weighed through
+its buses as they were at its play, which a level set since shows, one mutation of two edits (the runner now applies a
+list).

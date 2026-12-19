@@ -7,6 +7,8 @@
 // - A bus's level, the master's included, glides over its smoothing time when it changes (decision 109): 10 ms by
 //   default, a straight line from where it had reached when the change lands; a bus made at a level is heard at it from
 //   its first frame; and a smoothing time of 0 steps.
+// - A voice is heard through its buses when a full mixer steals (decision 103): its level times its bus's and each
+//   parent's up to the master's, as last set, read at each steal.
 // - A bus is a counted resource: a voice holds its bus while it plays, a bus its parent and a sound its bus, so the last
 //   of them dropped gives the bus's place back. The mixer holds at most `busCapacity` buses under the master (64), and a
 //   make past it is `TooManyBuses`.
@@ -693,6 +695,177 @@ unsafe fn string drawsFromMemory() {
     return "";
 }
 
+// A mixer of two voices, holding four buses under its master, over an offline context of 32 rows and 4,096 frames.
+fn Optional<Mixer<OfflineAudioContext>> twoVoiced() {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 4096, sampleRate: 48000);
+    o.framesPerUpdate = 128;
+    o.nodeCapacity = 32;
+    o.connectionCapacity = 64;
+    o.bufferCapacity = 8;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return Optional::None; } };
+    MixerOptions m = MixerOptions.make();
+    m.voiceCapacity = 2;
+    m.soundCapacity = 8;
+    m.busCapacity = 4;
+    Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> rm = Mixer.make(context: give context, options: m);
+    return match (give rm) { case Ok(value: x): Optional::Some(value: give x); case Err(error: e): Optional::None; };
+}
+
+// "" when `voice` plays as `want` says, or why not.
+fn string playsAs(ref Mixer<OfflineAudioContext> mixer, Voice voice, bool want, const ref string what) {
+    bool p = mixer.playing(voice: voice);
+    if (p == want) { return ""; }
+    return want ? "${what} was gone where it was due to play" : "${what} played on where it was due to be stolen";
+}
+
+// A voice's buses weigh it as heard when a full mixer steals (decision 103): of two voices at 1, one on the master played
+// first and one on a bus at 0.25, a play at 1 on the master steals the one on the bus, newer though it is.
+unsafe fn string stealsTheQuietBus() {
+    Optional<Mixer<OfflineAudioContext>> rm = twoVoiced();
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Bus master = m.master();
+    Result<Bus, AudioError> rb = Bus.make(mixer: m, parent: master, options: levelled(gain: 0.25, smoothing: 0.01));
+    Bus quiet = match (give rb) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the bus was ${n}"; } };
+    Result<Sound, AudioError> ra = steadyIn(mixer: m, frames: 4096, value: 0.5);
+    Sound loud = match (give ra) { case Ok(value: x): give x; case Err(error: e): { return "the sound on the master was refused"; } };
+    Result<Sound, AudioError> rs = steadyIn(mixer: m, frames: 4096, value: 0.5);
+    Sound bussed = match (give rs) { case Ok(value: x): give x; case Err(error: e): { return "the sound on the bus was refused"; } };
+    string why = takes(r: bussed.setBus(bus: quiet), what: "the second sound's bus");
+    if (!why.isEmpty()) { return why; }
+    Voice a = voiceOf(r: m.play(sound: loud), why: why, what: "the play on the master");
+    m.update();
+    Voice b = voiceOf(r: m.play(sound: bussed), why: why, what: "the play on the bus at 0.25");
+    m.update();
+    Voice c = voiceOf(r: m.play(sound: loud), why: why, what: "a play on the master in a full mixer");
+    if (!why.isEmpty()) { return why; }
+    why = playsAs(mixer: m, voice: b, want: false, what: "the voice on the bus at 0.25");
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: a, want: true, what: "the older voice on the master"); }
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: c, want: true, what: "the new voice"); }
+    return why;
+}
+
+// A play heard through a quiet bus is weighed by it too: in a full mixer of two voices at 1 on the master, a play at 1 on
+// a bus at 0.5 is TooManyVoices, both voices playing on.
+unsafe fn string refusesThroughAQuietBus() {
+    Optional<Mixer<OfflineAudioContext>> rm = twoVoiced();
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Bus master = m.master();
+    Result<Bus, AudioError> rb = Bus.make(mixer: m, parent: master, options: levelled(gain: 0.5, smoothing: 0.01));
+    Bus half = match (give rb) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the bus was ${n}"; } };
+    Result<Sound, AudioError> ra = steadyIn(mixer: m, frames: 4096, value: 0.5);
+    Sound loud = match (give ra) { case Ok(value: x): give x; case Err(error: e): { return "the sound on the master was refused"; } };
+    Result<Sound, AudioError> rs = steadyIn(mixer: m, frames: 4096, value: 0.5);
+    Sound bussed = match (give rs) { case Ok(value: x): give x; case Err(error: e): { return "the sound on the bus was refused"; } };
+    string why = takes(r: bussed.setBus(bus: half), what: "the second sound's bus");
+    if (!why.isEmpty()) { return why; }
+    Voice a = voiceOf(r: m.play(sound: loud), why: why, what: "the first play on the master");
+    Voice b = voiceOf(r: m.play(sound: loud), why: why, what: "the second play on the master");
+    if (!why.isEmpty()) { return why; }
+    m.update();
+    why = playRefused(r: m.play(sound: bussed), want: "TooManyVoices", what: "a play at 1 on a bus at 0.5 with two at 1 held");
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: a, want: true, what: "the first voice on the master"); }
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: b, want: true, what: "the second voice on the master"); }
+    return why;
+}
+
+// A bus's level is read at each steal, as last set: of two voices at 1, one on the master played first and one on a bus
+// at 1, the bus then set to 0.25, a play at 1 on the master steals the one on the bus.
+unsafe fn string weighsTheLevelAsSet() {
+    Optional<Mixer<OfflineAudioContext>> rm = twoVoiced();
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Bus master = m.master();
+    Result<Bus, AudioError> rb = Bus.make(mixer: m, parent: master, options: BusOptions.make());
+    Bus bus = match (give rb) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the bus was ${n}"; } };
+    Result<Sound, AudioError> ra = steadyIn(mixer: m, frames: 4096, value: 0.5);
+    Sound loud = match (give ra) { case Ok(value: x): give x; case Err(error: e): { return "the sound on the master was refused"; } };
+    Result<Sound, AudioError> rs = steadyIn(mixer: m, frames: 4096, value: 0.5);
+    Sound bussed = match (give rs) { case Ok(value: x): give x; case Err(error: e): { return "the sound on the bus was refused"; } };
+    string why = takes(r: bussed.setBus(bus: bus), what: "the second sound's bus");
+    if (!why.isEmpty()) { return why; }
+    Voice a = voiceOf(r: m.play(sound: loud), why: why, what: "the play on the master");
+    m.update();
+    Voice b = voiceOf(r: m.play(sound: bussed), why: why, what: "the play on the bus at 1");
+    m.update();
+    if (why.isEmpty()) { why = takes(r: bus.setGain(gain: 0.25), what: "the bus's gain of 0.25"); }
+    if (!why.isEmpty()) { return why; }
+    Voice c = voiceOf(r: m.play(sound: loud), why: why, what: "a play on the master in a full mixer");
+    if (!why.isEmpty()) { return why; }
+    why = playsAs(mixer: m, voice: b, want: false, what: "the voice on the bus set to 0.25");
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: a, want: true, what: "the older voice on the master"); }
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: c, want: true, what: "the new voice"); }
+    return why;
+}
+
+// Each parent's level weighs a voice too: of a voice on a bus at 0.5 under one at 0.5, heard at 0.25, and a newer one on
+// the outer bus alone, heard at 0.5, a play at 0.3 on the master steals the first and leaves the second.
+unsafe fn string weighsEachParent() {
+    Optional<Mixer<OfflineAudioContext>> rm = twoVoiced();
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Bus master = m.master();
+    Result<Bus, AudioError> ro = Bus.make(mixer: m, parent: master, options: levelled(gain: 0.5, smoothing: 0.01));
+    Bus outer = match (give ro) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the outer bus was ${n}"; } };
+    Result<Bus, AudioError> ri = Bus.make(mixer: m, parent: outer, options: levelled(gain: 0.5, smoothing: 0.01));
+    Bus inner = match (give ri) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the inner bus was ${n}"; } };
+    Result<Sound, AudioError> ri2 = steadyIn(mixer: m, frames: 4096, value: 0.5);
+    Sound deep = match (give ri2) { case Ok(value: x): give x; case Err(error: e): { return "the sound on the inner bus was refused"; } };
+    Result<Sound, AudioError> ro2 = steadyIn(mixer: m, frames: 4096, value: 0.5);
+    Sound shallow = match (give ro2) { case Ok(value: x): give x; case Err(error: e): { return "the sound on the outer bus was refused"; } };
+    DynamicArray<Variation> list = DynamicArray::<Variation>.empty();
+    Optional<AudioBuffer> fb = filledOf(frames: 4096, value: 0.5);
+    match (give fb) {
+        case Some(value: x): list.add(item: Variation.make(buffer: give x, weight: 1));
+        case None: {}
+    };
+    SoundOptions so = SoundOptions.make();
+    so.gain = 0.3;
+    Result<Sound, AudioError> rq = Sound.make(mixer: m, variations: list.view(), options: so);
+    Sound third = match (give rq) { case Ok(value: x): give x; case Err(error: e): { return "the sound at 0.3 was refused"; } };
+    string why = takes(r: deep.setBus(bus: inner), what: "the first sound's bus");
+    if (why.isEmpty()) { why = takes(r: shallow.setBus(bus: outer), what: "the second sound's bus"); }
+    if (!why.isEmpty()) { return why; }
+    Voice a = voiceOf(r: m.play(sound: deep), why: why, what: "the play on the inner bus");
+    m.update();
+    Voice b = voiceOf(r: m.play(sound: shallow), why: why, what: "the play on the outer bus");
+    m.update();
+    Voice c = voiceOf(r: m.play(sound: third), why: why, what: "a play at 0.3 on the master in a full mixer");
+    if (!why.isEmpty()) { return why; }
+    why = playsAs(mixer: m, voice: a, want: false, what: "the voice heard at 0.25 through two buses");
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: b, want: true, what: "the voice heard at 0.5 through one"); }
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: c, want: true, what: "the new voice"); }
+    return why;
+}
+
+// The master's level weighs every voice alike, so at 0 it hears each at 0 and the oldest goes: of a voice on the master
+// played first and a newer one on a bus at 0.25, the master set to 0 with no glide, a play at 1 on the master steals the
+// first, louder though it is through the master's level of 1.
+unsafe fn string weighsTheMaster() {
+    Optional<Mixer<OfflineAudioContext>> rm = twoVoiced();
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Bus master = m.master();
+    Result<Bus, AudioError> rb = Bus.make(mixer: m, parent: master, options: levelled(gain: 0.25, smoothing: 0.01));
+    Bus quiet = match (give rb) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the bus was ${n}"; } };
+    Result<Sound, AudioError> ra = steadyIn(mixer: m, frames: 4096, value: 0.5);
+    Sound loud = match (give ra) { case Ok(value: x): give x; case Err(error: e): { return "the sound on the master was refused"; } };
+    Result<Sound, AudioError> rs = steadyIn(mixer: m, frames: 4096, value: 0.5);
+    Sound bussed = match (give rs) { case Ok(value: x): give x; case Err(error: e): { return "the sound on the bus was refused"; } };
+    string why = takes(r: bussed.setBus(bus: quiet), what: "the second sound's bus");
+    if (!why.isEmpty()) { return why; }
+    Voice a = voiceOf(r: m.play(sound: loud), why: why, what: "the play on the master");
+    m.update();
+    Voice b = voiceOf(r: m.play(sound: bussed), why: why, what: "the play on the bus at 0.25");
+    m.update();
+    if (why.isEmpty()) { why = takes(r: master.setSmoothingTime(smoothingTime: 0), what: "the master's smoothing time of 0"); }
+    if (why.isEmpty()) { why = takes(r: master.setGain(gain: 0), what: "the master's gain of 0"); }
+    if (!why.isEmpty()) { return why; }
+    Voice c = voiceOf(r: m.play(sound: loud), why: why, what: "a play on the master in a full mixer");
+    if (!why.isEmpty()) { return why; }
+    why = playsAs(mixer: m, voice: a, want: false, what: "the older voice, heard at 0 through the master");
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: b, want: true, what: "the newer voice on the bus"); }
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: c, want: true, what: "the new voice"); }
+    return why;
+}
+
 unsafe fn void busTests(ref Tally t) {
     t.verdict(name: "buses: a sound's voices play through its bus at its level, from its first frame, the master's by default",
               why: playsThroughItsBus());
@@ -711,4 +884,10 @@ unsafe fn void busTests(ref Tally t) {
     t.verdict(name: "buses: the graph's refusals of a bus change nothing", why: graphRefusals());
     t.verdict(name: "buses: a bus's state is drawn from its mixer's memory, one block, the master's at the mixer's make",
               why: drawsFromMemory());
+    t.verdict(name: "buses: a full mixer weighs a voice through its bus, stealing one on a quiet bus first", why: stealsTheQuietBus());
+    t.verdict(name: "buses: a play through a quiet bus is weighed by it, TooManyVoices against louder voices",
+              why: refusesThroughAQuietBus());
+    t.verdict(name: "buses: a bus's level is weighed at each steal as last set", why: weighsTheLevelAsSet());
+    t.verdict(name: "buses: each parent's level weighs a voice too", why: weighsEachParent());
+    t.verdict(name: "buses: the master's level weighs every voice alike, so at 0 the oldest goes", why: weighsTheMaster());
 }

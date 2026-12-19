@@ -57,7 +57,7 @@ render, `"equalpower"` and the three distance models, were built on 2026-12-16 (
 listener), and a start at 0, Web Audio's "now", never counted late; `audio::sound` is under way: its `Mixer`, `Sound`,
 plays, stops with a fade, limits and stealing (steps 1 to 3, 2026-12-16), and the picks drawn from the mixer's seed,
 a play's random pitch and volume, and `Oldest` (step 4, 2026-12-18), and buses under the master, each level gliding
-over 10 ms (step 5's first part, decision 109, 2026-12-18); and AUD-47's first three parts, a hold, a ramp and
+over 10 ms, a voice weighed through them when the mixer steals (step 5, decision 109, 2026-12-18); and AUD-47's first three parts, a hold, a ramp and
 a target from now, each begun where its command lands, the program side placing it there once the snapshot says, and each
 parameter's smoothing time, which makes its `setValue` a ramp from now (decision 108, 2026-12-18). AUD-43 to AUD-45 shipped on 2026-12-16. The move to kyoten's pin, 0.9.1165, waits for kama's fix of KAMA_GAPS.md
 KAUD-22, as the owner chose on 2026-12-16, its KR-531 port made (`7550801`).
@@ -1495,9 +1495,21 @@ natively. What it built is SPEC.md; how, session by session, follows.
          function on the isolated build; the JS's two numbers naming where the data ends move with it, and the worklet's
          instance did not. After brotli 30 B more on the page route (143,423 B), 96 without WAV and 204 isolated, each
          re-recorded with that reason; FEATURES' WAV 1.4 KB. The context's memory did not move.
-       - **Next:** step 5's second part, a voice heard through its buses when a mixer steals: decision 103's "heard",
-         its level times its bus's and each parent's up to the master's, as FMOD's audibility counts its channel
-         groups', read at each steal so a level changed since a play counts.
+       - **CI:** 8c3fd4d's run, docs alone, was cancelled by 978c8f6's push (step 5's first part), whose Linux and
+         Windows jobs were running and macOS's queued at the second part's commit.
+       - **Step 5's second part, built** (SPEC.md § Limits and stealing, § Buses): a voice is heard through its buses
+         when a mixer steals, decision 103's "heard": its level times its bus's and each parent's up to the master's, as
+         last set, multiplied from the master down in float32 (`Bus.heard(key:)`), as FMOD's audibility counts its
+         channel groups'. `VoiceRow.loudness()` reads it at each call, so a level set since a play counts, and a play is
+         weighed the same through its sound's bus. Settled for the owner to object to: **the master's level counts,**
+         as heard: it weighs every voice alike, and at 0 hears each at 0, so the oldest goes; and **a bus's level as
+         last set, not as its glide has reached,** the level the program chose.
+       - **Its proof:** 5 more `buses` cases, 16 in all; four red first against the first part's code, which weighed a
+         voice by its own level alone, and the fifth, the master at 0, green on it, where every voice weighs alike,
+         proved by mutation with them. 7 mutations, all caught, the runner taught to apply a mutation of two edits (SPEC.md
+         § Proved by mutation, Buses' weight in a steal). 665 cases natively in debug, none failed.
+       - **Its cost:** none to the loop, which links no `audio::sound`.
+       - **Next:** step 6, emitters and placed plays on the panner, with `Farthest`, and the distance joining "heard".
 
        **At the session of 2026-12-16** (the owner, on KAUD-22: "If we are not blocked by not bumping to latest kama we
        can continue on latest and wait... I know the linux box is working on const and it would be good for it to read

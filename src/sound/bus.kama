@@ -12,6 +12,8 @@
 //   (decision 109): 10 ms by default, a straight line from where its level had reached when the change lands, so a
 //   level set while its voices play, or set each frame, never steps. A smoothing time of 0 steps, for a deliberate
 //   cut. The master's is 10 ms too. The level at its make is its level from its first frame, with no glide.
+// - **A voice is heard through its buses** when a mixer steals (decision 103): its level times its bus's and each
+//   parent's up to the master's, as last set.
 // - **A refusal changes nothing:** a gain or a smoothing time below 0 or not finite, or a smoothing time the graph
 //   cannot count in frames, `Range`; a parent of another mixer, `InvalidAccess`; every bus the mixer declared held,
 //   `TooManyBuses`; no room in the mixer's memory, `OutOfMemory`, drawn before its node is made so the graph is left
@@ -61,6 +63,17 @@ type resource BusState {
     public const fn float32 gain() { return this.set; }
 
     public const fn float32 smoothingTime() { return this.glide; }
+
+    // Its level as a voice on it is heard through it (decision 103): its own times each parent's up to the master's, as
+    // last set, multiplied from the master down.
+    public const fn float32 heard() {
+        float32 h = this.set;
+        match (this.up) {
+            case Some(value: p): { h = h * p.heard(key: MixerKey.mint()); }
+            case None: {}
+        };
+        return h;
+    }
 
     // Its level was set to `gain`.
     public fn void gainSet(float32 gain) { this.set = gain; }
@@ -190,6 +203,10 @@ type resource Bus implements Copyable<This>(bare: give) {
 
     // Whether the mixer whose state is at `mixer` made it, reached with a key only the package mints.
     public unsafe const fn bool madeBy(MixerKey key, UnsafeConstPtr<MixerState> mixer) { return this.state.madeBy(mixer: mixer); }
+
+    // Its level as a voice on it is heard through it, its own times each parent's up to the master's, as last set,
+    // reached with a key only the package mints: what a voice's loudness is weighed by when a mixer steals.
+    public const fn float32 heard(MixerKey key) { return this.state.heard(); }
 
     // Connects `from`'s output into it, reached with a key only the package mints: how a voice, or a bus under it, plays
     // into it.

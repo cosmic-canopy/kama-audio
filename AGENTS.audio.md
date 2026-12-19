@@ -1305,11 +1305,35 @@ natively. What it built is SPEC.md; how, session by session, follows.
          faded as `stopWithFade` from where the command lands; one clock, a stop at its time paused or not. The second
          and the third were asked "is option 1 the production answer?": each is. Its steps are in ROADMAP_DETAIL.md
          § AUD-49.
-       - **CI** on `4506bd1`, this session's two code commits (`5c59dfb`, `4506bd1`) in one run: running when this
-         record was written.
-       - **Next:** AUD-49's step 1, the playhead in the snapshot, test-first; then its steps 2 and 3, the pause; then
-         AUD-30's second part with AUD-50. And the loop's times re-recorded on a quiet machine, with the pool's reason:
-         this Mac was busy with kama's own session again (a load of 3 to 8).
+       - **CI** on `4506bd1`, this session's two code commits (`5c59dfb`, `4506bd1`) in one run: macOS green (52 min),
+         its hitched runs held by decision 112's guard, and Windows green; Linux red on one count, sfx's render 79,299,811
+         instructions a second of audio, 311 over its record (0.00039 %), the scene's `madeAt`, which no machine here can
+         count: recorded from that job's line in `8a2ef44`, its median written for each of its three runs, since an
+         annotation gives no more.
+       - **AUD-49's step 1 built, test-first** (decision 113): each buffer source's playhead in its snapshot row, in its
+         buffer's frames after the quantum, so at the instant `currentTime()` names; a NaN in every other row and a
+         source not placed in its buffer, a node's make clearing its slot's playback. `playbackPosition()` and
+         `Mixer.position(voice:)` read it in seconds of the buffer's time, held between the buffer's start and its end,
+         `None` until placed; on the page route a playing source's row is posted each quantum it moves.
+         - **Its cases:** the `playhead` cases, 7, the first six seen red against a stub answering none; the page
+           route's two, the read on both routes and a playing source's posts, and the voices' one, each seen red against
+           the far side's old compare or the mixer's stub; and three written for the mutations: a slot taken again, an
+           end overshot at a rate of 1.5, and a voice's slot serving the next play. 19 mutations, all caught, 17 as
+           first written, two after sharpening: the read on both routes wraps a loop, which a far side posting only a
+           growing playhead missed, and the taken slot's first source is held three quanta, so every copy of the
+           snapshot names it (SPEC.md § Proved by mutation, A source's playhead).
+         - **Its records, each with its reason:** a node row 1,677 B in stereo (1,649 on wasm32) and a chunk 216, the
+           playhead's 24 in the snapshot's three copies; a context at the defaults 2,698,964 B (2,644,952), and the
+           loop's and sfx's contexts 40,080 B more on each leg, 2,698,452 and 2,644,440, to the byte what 1,670 rows of
+           24 make; the web code 79 to 350 B more, the loop's page route 144,272 B and sfx's 160,015; FEATURES' 144.3 KB
+           · 2.64 MB and 160.0 KB · 2.67 MB, and the playhead's row partial. CI's Linux job counts the render's
+           instructions, which no machine here can, so its raise is read from that job after the push, as each before.
+         - **Its runs:** natively in debug, the package's 707 cases; on wasm under node in debug, 687, the wasm32
+           records among them; `kama check` on the package and both examples; check-features and check-roadmap.
+       - **Next:** AUD-49's step 2, `pause(when:, fade:)` and `resume(when:, fade:)` on a buffer source, with the rules
+         decision 113 leaves to the build laid out first; then its step 3, the mixer's; then AUD-30's second part with
+         AUD-50. And the loop's times re-recorded on a quiet machine, with the pool's reason: this Mac was busy with
+         kama's own session again (a load of 3 to 8).
 
        **At the session of 2026-12-18** (the owner: "lets start the next session"):
        - **Step 0:** kyoten was 20 commits behind and pulled; kama-gpu, kama-graphics, kama-jolt and fps were behind

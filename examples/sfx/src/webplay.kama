@@ -1,0 +1,161 @@
+// `sfx play` on the web (AUD-30's step 7; AGENTS.audio.md decisions 96 and 97, as examples/loop's player): the scene
+// played by a real-time context on the package's web device, on either route, as the build is (src/web.kama), as a game
+// makes its plays: at each of the app's ticks, at most 100 a second, the cues whose scripted frame the playhead has
+// passed are made, then the mixer is updated, until every cue was made and the playhead passed the scene's end. Its
+// master is set to the volume asked first, at once. It is what a page that plays the scene runs; the gate plays it at
+// volume 0 on each browser's fake output. It says its route and the master's gain, read back from the bus, and holds
+// nothing else: what the scene sounds like is the harness's `sfx live` to hold.
+
+file @compileFor(ARCH_WASM32, !AUDIO_WORKLET_INSTANCE);
+
+import {
+    core::println, std::app::App, std::app::Lifecycle, std::app::Pace, std::app::run, std::app::quit,
+    std::collections::DynamicArray, std::memory::Owned,
+    audio::AudioContext, audio::AudioContextOptions, audio::AudioError, audio::AudioBuffer, audio::AudioDevice,
+    audio::AudioMemory, audio::AudioContextState, audio::boxDevice, audio::WebAudioDevice, audio::WebAudioDeviceOptions,
+    audio::DeviceError, audio::sound::Mixer, audio::sound::Refusal,
+    SCENE_FRAMES, Scene, mixerOptions, soundsDecoded,
+    nowNs, onPage, instancePath, instanceModule,
+};
+
+export { play };
+
+comptime int64 PATIENCE_NS = 20000000000;   // the most the run waits for the scene's end, about 7 times its length
+
+type resource PlayWeb implements App {
+    int32 volume;
+    Optional<Scene<AudioContext>> scene = Optional::None;
+    bool begun = false;
+    int64 began = 0;                // the run's start on kama's clock, in ns
+    string fault = "";
+
+    public ctor make(int32 volume) {
+        this.volume = volume;
+        this.began = nowNs();
+    }
+
+    // The sounds decoded, the device, the context, the mixer and the scene made, the master set to the volume, and the
+    // context's first update run.
+    unsafe fn void begin() {
+        string why = "";
+        Optional<DynamicArray<AudioBuffer>> decodedSounds = soundsDecoded(why: why);
+        DynamicArray<AudioBuffer> sounds = match (give decodedSounds) {
+            case Some(value: s): give s;
+            case None: { this.fault = give why; return; }
+        };
+        string module = instanceModule();
+        if (onPage() && module.isEmpty()) {
+            string path = instancePath();
+            this.fault = "the page route's worklet instance, ${path}, is not packed";
+            return;
+        }
+        WebAudioDeviceOptions o = WebAudioDeviceOptions.make();
+        Result<WebAudioDevice, DeviceError> madeDevice = WebAudioDevice.make(options: o, module: module);
+        WebAudioDevice d = match (give madeDevice) {
+            case Ok(value: x): give x;
+            case Err(error: e): { this.fault = "the web device was refused: " + e.message(); return; }
+        };
+        Optional<Owned<AudioDevice, AudioMemory>> boxed = boxDevice(memory: AudioMemory.global(), device: give d);
+        Owned<AudioDevice, AudioMemory> device = match (give boxed) {
+            case Some(value: b): give b;
+            case None: { this.fault = "no room to box the device"; return; }
+        };
+        AudioContextOptions options = AudioContextOptions.make();
+        options.numberOfChannels = 2;
+        options.sampleRate = 48000;
+        Result<AudioContext, AudioError> madeContext = AudioContext.make(options: options, device: give device);
+        AudioContext ctx = match (give madeContext) {
+            case Ok(value: c): give c;
+            case Err(error: e): { this.fault = "the context was refused: " + e.message(); return; }
+        };
+        Result<Mixer<AudioContext>, Refusal<AudioContext>> madeMixer = Mixer.make(context: give ctx, options: mixerOptions());
+        Mixer<AudioContext> mixer = match (give madeMixer) {
+            case Ok(value: m): give m;
+            case Err(error: e): { this.fault = "the mixer was refused: " + e.message(); return; }
+        };
+        Result<Scene<AudioContext>, AudioError> madeScene = Scene::<AudioContext>.make(mixer: give mixer, sounds: sounds);
+        Scene<AudioContext> s = match (give madeScene) {
+            case Ok(value: x): give x;
+            case Err(error: e): { this.fault = "the scene was refused: " + e.message(); return; }
+        };
+        Result<float32, AudioError> level = s.setVolume(volume: this.volume);
+        match (level) {
+            case Ok(value: g): {
+                int32 v = this.volume;
+                println(s: "sfx: play at volume ${v}, the master's gain ${g}");
+            }
+            case Err(error: e): { this.fault = "the master's gain was refused: " + e.message(); }
+        };
+        s.update();
+        this.scene = Optional::Some(value: give s);
+    }
+
+    unsafe fn void end(uint8 code, float64 reached) {
+        match (this.scene) { case Some(value: s): { Result<Unit, AudioError> r = s.context().close(); } case None: { } };
+        if (code == 0) {
+            float64 end = endTime();
+            println(s: "ok   sfx, play: played to ${reached} s, the scene's end ${end} s, every cue made, on the web device");
+            println(s: "sfx: play, 0 failed");
+        } else {
+            println(s: "FAIL sfx, play: " + this.fault);
+            println(s: "sfx: play, 1 failed");
+        }
+        quit(code: code);
+    }
+
+    public unsafe fn bool tick() {
+        if (!this.begun) {
+            this.begin();
+            this.begun = true;
+            if (!this.fault.isEmpty()) { this.end(code: 1, reached: 0); return false; }
+            return true;
+        }
+        float64 reached = 0;
+        bool closed = false;
+        bool through = false;
+        isize made = 0;
+        string why = "";
+        match (this.scene) {
+            case Some(value: s): {
+                why = s.performDue();
+                s.update();
+                reached = s.context().currentTime();
+                closed = s.context().state() == AudioContextState::Closed;
+                through = s.playedThrough();
+                made = s.made();
+            }
+            case None: { why = "the scene was never made"; }
+        };
+        float64 end = endTime();
+        if (!why.isEmpty()) {
+            this.fault = give why;
+            this.end(code: 1, reached: reached);
+            return false;
+        }
+        if (closed) {
+            this.fault = "the context closed at ${reached} s, before the scene's end at ${end} s: its device lost";
+            this.end(code: 1, reached: reached);
+            return false;
+        }
+        if (through) { this.end(code: 0, reached: reached); return false; }
+        if (nowNs() - this.began > PATIENCE_NS) {
+            this.fault = "in ${PATIENCE_NS} ns the context's clock reached ${reached} s and ${made} cues were made, where the scene ends at ${end} s";
+            this.end(code: 1, reached: reached);
+            return false;
+        }
+        return true;
+    }
+
+    public fn void lifecycle(Lifecycle event) { }
+}
+
+// The scene's end on the context's clock, in s.
+fn float64 endTime() { return cast<float64>(SCENE_FRAMES) / 48000.0; }
+
+// `sfx play` on the web: the app ends the program with its status.
+unsafe fn uint8 play(int32 volume) {
+    string route = onPage() ? "page" : "isolated";
+    println(s: "sfx: play, web, on the ${route} route");
+    run(app: new PlayWeb.make(volume: volume), pace: Pace::AtMost(hz: 100.0));
+    return 0;
+}

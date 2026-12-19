@@ -4046,9 +4046,19 @@ path, with `reproducible-float` and `AUDIO_WAV` on.
     for it. It says so in a line the gate holds;
   - in the pinned Firefox and Chrome for Testing, debug and release, on each route (`kama run --headless --target WASM
     -- live`, and `--target WEB_PAGE`), held as the native run is, and to its route.
+- **`sfx play [--volume <0 to 100>]`,** every build's, as the loop's player (decisions 96 and 97):
+  - the scene played on the platform's default output, natively miniaudio's and on the web the package's web device on
+    either route, its cues made as `sfx live` makes them, until every cue was made and the playhead passed the scene's
+    end;
+  - its master set first to the volume over 100, 100 by default, at once rather than over the bus's glide, so the scene
+    is heard at it from its first play. It says the master's gain, read back from the bus, and holds nothing else;
+  - it takes a whole number from 0 to 100 or nothing, and refuses anything else by name;
+  - the gate plays the player's build at volume 0, natively in debug and release, skipped only where the loop's player
+    is, and on the web at `--release` on each route in each pinned browser on its fake output, and holds the clock it
+    reached to the scene's end, 3 s.
 - **Its files are named by group,** as the loop's are: `FILES`'s `SFX_FILES`, the default, ships `assets/`, and
   `SFX_NO_FILES` none; `PART`'s `SFX_HARNESS`, the default, adds its golden, and `SFX_PLAYER` carries no harness,
-  refusing `offline` and `live` by name. Its golden check, its recording device and its page JS are the loop's
+  refusing `offline` and `live` by name. Each run's first two lines name the build and whether the harness is in. Its golden check, its recording device and its page JS are the loop's
   (`src/golden.kama`, `src/recorder.kama`, `js/sfx.js`).
 - **Publishing:** the package carries the example without its golden, as it carries the loop. The WAVs ship, since the
   example cannot play without them.
@@ -5707,3 +5717,18 @@ Testing on the isolated route in debug, each file restored byte for byte):
   failing the run;
 - the tape's first frame with sound held, which no real run reaches, caught once the run first held its comparison on
   crafted tapes; all 8 and a ninth, a tape short of the scene's end held, then caught on a second pass (`w2.json`).
+
+Its player's runs were seen red first, `sfx play` having no run of that name. **19 mutations, 14 caught on the first
+pass, 3 once the gate was sharpened, and 2 shown equivalent** (`.scratch/aud30-step7/sfxmut/p1.json` and `p2.json`, the
+player built natively in debug and held as the gate holds it; `wp1.json`, its web run in Chrome for Testing on the
+isolated route; and the gate's `playedThrough` on its crafted lines; each file restored byte for byte):
+- **caught:** the harness said in, the volume asked never given, a volume of 101 or below 0 taken, the master never
+  set, natively and on the web, the run ended at the last cue rather than the scene's end, no cue made, natively and on
+  the web, the web run never ending at the scene's end, and `playedThrough` reading only the loop's line, only a
+  render's end or any example's, or never told the example;
+- **caught once the gate was sharpened:** a flag other than `--volume` taken and more arguments than it and one taken,
+  once the gate also refused `play --loud 0` and `play --volume 0 --volume 0`; and the scene's end said as half of it,
+  once the gate held that end to 3 s rather than to any number;
+- **shown equivalent:** the run ending before every cue was made, which needs a tick 179 ms late, since the last cue is
+  scripted 8,576 frames before the scene's end and the cues due are made before each update; and a cue's refusal
+  passed over, since no cue of the scene is refused, as `sfx offline` holds on every leg.

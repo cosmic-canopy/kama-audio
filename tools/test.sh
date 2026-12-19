@@ -1197,29 +1197,33 @@ loopHeldAs() {   # <in or out> <log> <what> <mode> <pattern>...: each pattern a 
     fi
 }
 loopHeld() { loopHeldAs in "$@"; }
-# The player's claim held by the gate too (decision 97): the clock its run reached is at or past the render's end it names.
-playedThrough() {   # <log> <what>
-    local said reached end
-    said="$(sed -n "s/^ok   loop, play: played to \([0-9.]*\) s, the render's end \([0-9.]*\) s.*/\1 \2/p" "$1")"
+# The player's claim held by the gate too (decision 97): the clock its run reached is at or past the end it names, the
+# loop's render's or sfx's scene's.
+playedThrough() {   # <log> <what> [<example>, loop by default]
+    local example="${3:-loop}" said reached end
+    said="$(sed -nE "s/^ok   $example, play: played to ([0-9.]+) s, the (render|scene)'s end ([0-9.]+) s.*/\1 \3/p" "$1")"
     reached="${said% *}"
     end="${said#* }"
     if [ -n "$said" ] && awk -v r="$reached" -v e="$end" 'BEGIN { exit !(r + 0 >= e + 0) }'; then
-        echo "ok   examples/loop, $2: its clock reached $reached s, the render's end $end s"
+        echo "ok   examples/$example, $2: its clock reached $reached s, the end $end s"
     else
-        echo "FAIL examples/loop, $2: its clock did not reach the render's end (${said:-no line saying so})"
+        echo "FAIL examples/$example, $2: its clock did not reach the end (${said:-no line saying so})"
         failed=1
     fi
 }
 step "the player's clock held by the gate (playedThrough, crafted)"
 mkdir -p "$OUT/played-through"
-throughCase() {   # <name> <the run's line> <ok or FAIL>
+throughCase() {   # <name> <the run's line> <ok or FAIL> [<example>]
     printf '%s\n' "$2" > "$OUT/played-through/log"
-    gateCase "playedThrough: $1" "$3" "$(failed=0; playedThrough "$OUT/played-through/log" crafted | cut -d' ' -f1)"
+    gateCase "playedThrough: $1" "$3" "$(failed=0; playedThrough "$OUT/played-through/log" crafted ${4:-} | cut -d' ' -f1)"
 }
 throughCase "a clock past the render's end passes" "ok   loop, play: played to 2.509 s, the render's end 2.5007 s, on the web device" ok
 throughCase "a clock at it passes" "ok   loop, play: played to 2.5007 s, the render's end 2.5007 s, on the default output" ok
 throughCase "a clock short of it fails" "ok   loop, play: played to 0.01 s, the render's end 2.5007 s, on the web device" FAIL
 throughCase "no line saying so fails" "loop: play, 0 failed" FAIL
+throughCase "sfx's clock past the scene's end passes" "ok   sfx, play: played to 3.0027 s, the scene's end 3 s, every cue made, on the web device" ok sfx
+throughCase "sfx's clock short of it fails" "ok   sfx, play: played to 2.99 s, the scene's end 3 s, every cue made, on the default output" FAIL sfx
+throughCase "the loop's line does not pass for sfx's" "ok   loop, play: played to 2.509 s, the render's end 2.5007 s, on the web device" FAIL sfx
 for host in native wasm; do
     for mode in debug release; do
         step "examples/loop, $host, $mode"
@@ -1260,12 +1264,13 @@ fi
 # rendered offline, each cue at its scripted frame, held to where each play started, to its steals and to its golden,
 # examples/sfx/goldens/sfx.hash, on every leg; and natively `sfx live`, the scene played on miniaudio's null device
 # through a recording device as a game makes its plays, each play's lead printed, and every frame held to the scene
-# rendered offline again from where each play started (decision 111). A run is held to the build it names and to every
-# line its verdict needs, and fails on any FAIL or golden-hash line.
-sfxHeld() {   # <log> <what> <mode> <pattern>...: each pattern a line the run must print
-    local log="$1" what="$2" mode="$3" pattern absent=""
-    shift 3
-    for pattern in "^build: $mode\$" "$@"; do
+# rendered offline again from where each play started (decision 111). A run is held to the build it names, to its
+# harness being in (out, for the player's build), and to every line its verdict needs, and fails on any FAIL or
+# golden-hash line.
+sfxHeldAs() {   # <in or out> <log> <what> <mode> <pattern>...: each pattern a line the run must print
+    local harness="$1" log="$2" what="$3" mode="$4" pattern absent=""
+    shift 4
+    for pattern in "^build: $mode\$" "^harness: $harness\$" "$@"; do
         grep -qE "$pattern" "$log" || absent="${absent:+$absent, }'$pattern'"
     done
     if [ -z "$absent" ] && ! grep -qE '^(FAIL|golden-hash )' "$log"; then
@@ -1275,6 +1280,7 @@ sfxHeld() {   # <log> <what> <mode> <pattern>...: each pattern a line the run mu
         failed=1
     fi
 }
+sfxHeld() { sfxHeldAs in "$@"; }
 for host in native wasm; do
     for mode in debug release; do
         step "examples/sfx, $host, $mode"
@@ -1296,6 +1302,52 @@ for host in native wasm; do
                 '^sfx: live, leads from -?[0-9]+ to -?[0-9]+ frames$' '^ok   sfx, live: ' '^sfx: live, 0 failed$'
         fi
     done
+done
+
+# examples/sfx's player build (AUD-30's step 7; decisions 90, 96 and 97), each mode: `--select PART=SFX_PLAYER` leaves
+# the harness out, so it refuses a harness's run by name, and ships its six sounds alone, its golden left out with the
+# harness's `assets`. Its own run, `sfx play [--volume <0 to 100>]`, takes a whole number from 0 to 100 or nothing and
+# refuses anything else by name, as the loop's does; it plays natively after the loop's player, below, and on the web
+# after sfx's web legs.
+sfxPlayRefused() {   # <the line it must refuse with> <argument>...: the debug player's run, refused by name
+    local want="$1" said
+    shift
+    said="$(cd "$OUT/sfx-player-native-debug" && "./sfx$EXE" "$@" 2>&1 | tr -d '\r'; echo "exit ${PIPESTATUS[0]}")"
+    gateCase "the sfx player refuses '$*' by name" "build: debug"$'\n'"harness: out"$'\n'"$want"$'\n'"exit 1" "$said"
+}
+for mode in debug release; do
+    step "examples/sfx's player build, $mode (--select PART=SFX_PLAYER): no harness, its six sounds its only assets"
+    player="$OUT/sfx-player-native-$mode"
+    rm -rf "$player"
+    flag=""
+    [ "$mode" = release ] && flag="--release"
+    if ! "$KAMA" build examples/sfx/kama.json $flag --select PART=SFX_PLAYER -o "$player/sfx$EXE" \
+            > "$OUT/build-sfx-player-$mode.log" 2>&1; then
+        tail -n 20 "$OUT/build-sfx-player-$mode.log"
+        echo "FAIL examples/sfx's player build, $mode, did not build"
+        failed=1
+        continue
+    fi
+    said="$(cd "$player" && "./sfx$EXE" offline 2>&1 | tr -d '\r'; echo "exit ${PIPESTATUS[0]}")"
+    gateCase "the sfx player build, $mode, refuses a harness's run by name" \
+        "build: $mode"$'\n'"harness: out"$'\n'"FAIL sfx: the player's build carries no harness: the run names 'offline'"$'\n'"exit 1" \
+        "$said"
+    gateCase "the sfx player build, $mode, ships its six sounds alone" \
+        "shot-1.wav shot-2.wav step-1.wav step-2.wav step-3.wav step-4.wav" \
+        "$(ls "$player/assets" 2>&1 | tr '\n' ' ' | sed 's/ $//')"
+    if [ "$mode" = debug ]; then
+        volumeTakes="FAIL sfx: --volume takes a whole number from 0 to 100"
+        playTakes="FAIL sfx: play takes nothing, or --volume and a whole number from 0 to 100"
+        sfxPlayRefused "$volumeTakes, not '101'" play --volume 101
+        sfxPlayRefused "$volumeTakes, not '-1'" play --volume -1
+        sfxPlayRefused "$volumeTakes, not '5x'" play --volume 5x
+        sfxPlayRefused "$playTakes" play --volume
+        sfxPlayRefused "$playTakes" play --loud
+        sfxPlayRefused "$playTakes" play --loud 0
+        sfxPlayRefused "$playTakes" play --volume 0 --volume 0
+        sfxPlayRefused "FAIL sfx: the player's build carries no harness: the run names 'live'" live
+        sfxPlayRefused "FAIL sfx: no run named 'loud': the runs are 'offline', 'live' and 'play'" loud
+    fi
 done
 
 # examples/loop's costs (decisions 98 and 99): `loop cost`, from the harness's release builds above, natively and on wasm
@@ -1573,6 +1625,36 @@ for kind in debug release release-wav-off; do
         failed=1
     fi
     playedThrough "$log" "the player, native, $kind"
+done
+
+# examples/sfx's player plays natively at volume 0 (AUD-30's step 7; decisions 96 and 97), each mode: `sfx play --volume
+# 0`, the scene played on the machine's default output as a game makes its plays, to the scene's end, in silence, its
+# master's gain read back and held at 0, and skipped only as the loop's player is (playSkipped).
+for mode in debug release; do
+    step "examples/sfx's player plays natively, $mode, at volume 0 (the default output, in silence)"
+    player="$OUT/sfx-player-native-$mode"
+    log="$OUT/run-sfx-play-native-$mode.log"
+    if [ ! -x "$player/sfx$EXE" ]; then
+        echo "FAIL examples/sfx's player, native, $mode: no build to play"
+        failed=1
+        continue
+    fi
+    set +e
+    (cd "$player" && "./sfx$EXE" play --volume 0) 2>&1 | tr -d '\r' | tee "$log"
+    status=${PIPESTATUS[0]}
+    set -e
+    if playSkipped "$status" "$mode" "${noOutput:-}"; then
+        echo "skip no output here: the sfx player could not play, and the real-output leg found none ($mode)"
+        continue
+    fi
+    if [ "$status" != 0 ]; then
+        echo "FAIL examples/sfx's player, native, $mode: its status was $status"
+        failed=1
+    fi
+    sfxHeldAs out "$log" "the player, native, $mode, at volume 0" "$mode" '^sfx: play, native$' \
+        "^sfx: play at volume 0, the master's gain 0\$" '^ok   sfx, play: played to [0-9.]+ s, the scene.s end 3 s, every cue made, ' \
+        '^sfx: play, 0 failed$'
+    playedThrough "$log" "the player, native, $mode" sfx
 done
 
 # The package's emscripten settings are its own target's alone, AUDIO_WORKLET_INSTANCE, the build a program adopts by
@@ -2328,6 +2410,32 @@ for route in isolated page; do
             sfxHeld "$log" "live on the web, the $route route, in $kind, $mode" "$mode" "^sfx: live, web, on the $route route\$" \
                 '^ok   sfx, live, web: the hold refuses a tape begun at the first sound, ' \
                 '^sfx: live, leads from -?[0-9]+ to -?[0-9]+ frames$' '^ok   sfx, live, web: the scene read in ' '^sfx: live, 0 failed$'
+        done <<< "$browsers"
+        # The player (decisions 96 and 97), as a player gets it: at --release, on the same route and instance, in each
+        # browser on its fake output, at volume 0, as the loop's is.
+        [ "$mode" = release ] || continue
+        while IFS= read -r browser; do
+            kind="$(node tools/browsers.mjs kind "$browser" | tr -d '\r')"
+            flags=()
+            while IFS= read -r f; do [ -n "$f" ] && flags+=("$f"); done < <(node tools/browsers.mjs flags "$browser" | tr -d '\r')
+            fake=()
+            while IFS= read -r f; do [ -n "$f" ] && fake+=("$f"); done < <(KAMA_AUDIO_BROWSER_OUTPUT_FAKE=1 node tools/browsers.mjs fake "$browser" | tr -d '\r')
+            [ "${#fake[@]}" = 0 ] && continue   # said by the live run above
+            log="$OUT/run-sfx-play-web-$route-$kind.log"
+            echo "-- kama run, $browser, release, the player, the $route route${flags[*]:+ ${flags[*]}} ${fake[*]} -- play --volume 0"
+            set +e
+            KAMA_BROWSER="$browser" bounded "$KAMA" run examples/sfx/kama.json --release --select PART=SFX_PLAYER \
+                --target "$target" --headless ${flags[@]+"${flags[@]}"} "${fake[@]}" -- play --volume 0 2>&1 | live | tee "$log"
+            status=${PIPESTATUS[0]}
+            set -e
+            if [ "$status" != 0 ]; then
+                echo "FAIL examples/sfx, the player on the web, the $route route, in $kind: the run's status was $status"
+                failed=1
+            fi
+            sfxHeldAs out "$log" "the player on the web, the $route route, in $kind, release, at volume 0" release \
+                "^sfx: play, web, on the $route route\$" "^sfx: play at volume 0, the master's gain 0\$" \
+                '^ok   sfx, play: played to [0-9.]+ s, the scene.s end 3 s, every cue made, ' '^sfx: play, 0 failed$'
+            playedThrough "$log" "the player on the web, the $route route, in $kind" sfx
         done <<< "$browsers"
     done
 done

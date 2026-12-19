@@ -1,0 +1,113 @@
+// `sfx play`, natively (AUD-30's step 7; AGENTS.audio.md decisions 96 and 97, as examples/loop's player): the scene
+// played on the machine's default output through miniaudio as a game makes its plays: about every 10 ms, the cues whose
+// scripted frame the playhead has passed are made, then the mixer is updated, until every cue was made and the playhead
+// passed the scene's end. Its master is set to the volume asked first, at once, so the scene is heard at it from its
+// first play. It is what a program that plays the scene runs, the player's own path: the default output opened, played
+// and closed. It says the master's gain, read back from the bus, and holds nothing else: what the scene sounds like is
+// the harness's `sfx live` to hold, frame for frame. The gate plays it at volume 0, in silence.
+
+file @compileFor(!ARCH_WASM32);
+
+import {
+    core::println, std::collections::DynamicArray, std::memory::Owned, std::time::sleep, std::time::Duration,
+    audio::AudioContext, audio::AudioContextOptions, audio::AudioContextState, audio::AudioError, audio::AudioBuffer,
+    audio::AudioDevice, audio::AudioMemory, audio::boxDevice, audio::MiniaudioDevice, audio::MiniaudioDeviceOptions,
+    audio::DeviceError, audio::sound::Mixer, audio::sound::Refusal,
+    SCENE_FRAMES, Scene, mixerOptions, soundsDecoded,
+};
+
+export { play };
+
+comptime int64 PATIENCE_MS = 10000;   // the most the run waits for the scene's end, 3 s of audio
+
+// The run's failure, said, and its status.
+fn uint8 failed(const ref string why) {
+    println(s: "FAIL sfx, play: " + why);
+    println(s: "sfx: play, 1 failed");
+    return 1;
+}
+
+// `sfx play`: the scene on the default output at `volume`, from 0 to 100, to its end. Its exit status.
+unsafe fn uint8 play(int32 volume) {
+    println(s: "sfx: play, native");
+    string why = "";
+    Optional<DynamicArray<AudioBuffer>> decodedSounds = soundsDecoded(why: why);
+    DynamicArray<AudioBuffer> sounds = match (give decodedSounds) {
+        case Some(value: s): give s;
+        case None: { return failed(why: why); }
+    };
+    Result<MiniaudioDevice, DeviceError> madeDevice = MiniaudioDevice.make(options: MiniaudioDeviceOptions.make());
+    MiniaudioDevice d = match (give madeDevice) {
+        case Ok(value: x): give x;
+        case Err(error: e): {
+            string refused = e.message();
+            return failed(why: "the default output could not be opened: " + refused);
+        }
+    };
+    Optional<Owned<AudioDevice, AudioMemory>> boxed = boxDevice(memory: AudioMemory.global(), device: give d);
+    Owned<AudioDevice, AudioMemory> device = match (give boxed) {
+        case Some(value: b): give b;
+        case None: { return failed(why: "no room to box the device"); }
+    };
+    AudioContextOptions options = AudioContextOptions.make();
+    options.numberOfChannels = 2;
+    options.sampleRate = 48000;
+    Result<AudioContext, AudioError> madeContext = AudioContext.make(options: options, device: give device);
+    AudioContext context = match (give madeContext) {
+        case Ok(value: c): give c;
+        case Err(error: e): {
+            string refused = e.message();
+            return failed(why: "the context was refused: " + refused);
+        }
+    };
+    Result<Mixer<AudioContext>, Refusal<AudioContext>> madeMixer = Mixer.make(context: give context, options: mixerOptions());
+    Mixer<AudioContext> mixer = match (give madeMixer) {
+        case Ok(value: m): give m;
+        case Err(error: e): {
+            string refused = e.message();
+            return failed(why: "the mixer was refused: " + refused);
+        }
+    };
+    Result<Scene<AudioContext>, AudioError> madeScene = Scene::<AudioContext>.make(mixer: give mixer, sounds: sounds);
+    Scene<AudioContext> scene = match (give madeScene) {
+        case Ok(value: s): give s;
+        case Err(error: e): {
+            string refused = e.message();
+            return failed(why: "the scene was refused: " + refused);
+        }
+    };
+    Result<float32, AudioError> level = scene.setVolume(volume: volume);
+    float32 held = match (level) {
+        case Ok(value: g): g;
+        case Err(error: e): {
+            string refused = e.message();
+            return failed(why: "the master's gain was refused: " + refused);
+        }
+    };
+    println(s: "sfx: play at volume ${volume}, the master's gain ${held}");
+    scene.update();
+    int64 waited = 0;
+    while (why.isEmpty() && waited < PATIENCE_MS && !scene.playedThrough()
+           && scene.context().state() != AudioContextState::Closed) {
+        sleep(d: Duration.fromMillis(ms: 10));
+        waited = waited + 10;
+        why = scene.performDue();
+        scene.update();
+    }
+    float64 reached = scene.context().currentTime();
+    bool lost = scene.context().state() == AudioContextState::Closed;
+    bool through = scene.playedThrough();
+    isize made = scene.made();
+    Result<Unit, AudioError> closed = scene.context().close();
+    float64 end = cast<float64>(SCENE_FRAMES) / 48000.0;
+    if (!why.isEmpty()) { return failed(why: why); }
+    if (lost) { return failed(why: "the context closed at ${reached} s, before the scene's end at ${end} s: its device lost"); }
+    if (!through) {
+        return failed(why: "after ${waited} ms the context's clock reached ${reached} s and ${made} cues were made, where the scene ends at ${end} s");
+    }
+    string closing = match (closed) { case Ok(value: u): ""; case Err(error: e): e.message(); };
+    if (!closing.isEmpty()) { return failed(why: "the context did not close: " + closing); }
+    println(s: "ok   sfx, play: played to ${reached} s, the scene's end ${end} s, every cue made, on the default output");
+    println(s: "sfx: play, 0 failed");
+    return 0;
+}

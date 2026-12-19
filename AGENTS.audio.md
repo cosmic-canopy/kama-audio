@@ -59,9 +59,9 @@ plays, stops with a fade, limits and stealing (steps 1 to 3, 2026-12-16), and th
 a play's random pitch and volume, and `Oldest` (step 4, 2026-12-18), and buses under the master, each level gliding
 over 10 ms, a voice weighed through them when the mixer steals (step 5, decision 109, 2026-12-18), emitters and placed
 plays, the listener moved by the mixer, and a steal weighing distance (step 6, decision 110, 2026-12-18), and each
-source's start reported, and `examples/sfx`'s first form, offline to its golden on every leg and live natively, held
-bit for bit to its scene rebuilt from where each play started (step 7's first part and its second's first piece,
-decision 111, 2026-12-18); and AUD-47's first three parts, a hold, a ramp and
+source's start reported, and `examples/sfx`'s first form, offline to its golden on every leg and live natively and on
+both web routes, held bit for bit to its scene rebuilt from where each play started, and its player (step 7's first part
+and its second's first three pieces, decision 111, 2026-12-18); and AUD-47's first three parts, a hold, a ramp and
 a target from now, each begun where its command lands, the program side placing it there once the snapshot says, and each
 parameter's smoothing time, which makes its `setValue` a ramp from now (decision 108, 2026-12-18). AUD-43 to AUD-45 shipped on 2026-12-16. The move to kyoten's pin, 0.9.1165, waits for kama's fix of KAMA_GAPS.md
 KAUD-22, as the owner chose on 2026-12-16, its KR-531 port made (`7550801`).
@@ -1677,10 +1677,10 @@ natively. What it built is SPEC.md; how, session by session, follows.
            frame with sound in each, so a tape begun late, cut short or a frame off fails, and the run first holds that
            comparison on crafted tapes, one held and three refused, since no real run reaches a tape begun at its first
            sound;
-         - **a lead, measured as natively, from the playhead the carrying update settled:** on this Mac 0 to 128 frames
-           on the isolated route in debug, and up to 512 in Firefox and 256 in Chrome on the page route in debug, where
-           an update's commands cross by `postMessage`; 0 in release on both routes in both browsers. It varies from run
-           to run, so the gate prints it and holds none;
+         - **a lead, measured as natively, from the playhead the carrying update settled:** on this Mac, over four runs
+           of the gate's block, 0 to 128 frames on the isolated route, and up to 512 in Firefox and 256 in Chrome on the
+           page route, where an update's commands cross by `postMessage`, in debug and release alike; most runs read 0
+           throughout. It varies from run to run, so the gate prints it and holds none;
          - **a stopgap: its page JS and its web half are the loop's, copied** (`js/sfx.js`, `src/web.kama`), each file
            saying so, to be replaced by the same library of the examples' harness as its golden check and recording
            device.
@@ -1692,9 +1692,26 @@ natively. What it built is SPEC.md; how, session by session, follows.
        - **Its cost:** none to the package or to the loop, since no package code changed. The gate gains about 2 min on
          this Mac: eight browser runs of about 4 s of audio and their builds, and two worklet instances, 1,641,643 B in
          debug and 137,995 B in release.
-       - **Next:** step 7's second part, its last piece: the player's build, `sfx play`, its costs recorded as the
-         loop's are (its memory, its render's instructions a second of audio, its web code after brotli), and the first
-         part's FEATURES rows measured there. CI first: read `dc985f0`'s and `2643929`'s runs.
+       - **Step 7's second part, its third piece, built** (SPEC.md § `examples/sfx`): `sfx play [--volume <0 to 100>]`,
+         the player's own run, as the loop's: the scene on the default output, natively miniaudio's and on the web the
+         package's web device on either route, its cues made as `sfx live` makes them, to the scene's end. The gate
+         plays the player's build, `--select PART=SFX_PLAYER`, its six sounds its only assets, at volume 0: natively in
+         debug and release, and on the web at `--release` on each route in each pinned browser. Each run now says
+         whether its harness is in, as the loop's do. Details settled for the owner to object to:
+         - **the volume is the master's,** set first at once, with no glide, so the scene is heard at it from its first
+           play; the loop's player sets its one gain the same way;
+         - **it holds nothing but that it played to the scene's end, every cue made,** and the master's gain read back:
+           what the scene sounds like is `sfx live`'s to hold.
+       - **Its proof:** its runs red first, `sfx play` having no run of that name. 19 mutations, 14 caught on the first
+         pass, 3 once the gate was sharpened (two more refusals, and the scene's end held to 3 s rather than any number),
+         and 2 shown equivalent (SPEC.md § Proved by mutation, `examples/sfx`'s first form). The gate's sfx blocks green
+         natively, on wasm and in both browsers on both routes, no browser left running.
+       - **Its cost:** none to the package or to the loop. The gate gains about 40 s on this Mac: two player builds and
+         two native plays of 3 s, and four web plays, the sfx web block 168 s in all.
+       - **Next:** step 7's second part, its last piece: the player's costs recorded as the loop's are, its web code
+         after brotli on each route (`examples/sfx/web-size.json`), its memory and times and its render's instructions a
+         second of audio (`examples/sfx/cost.json`), and the first part's FEATURES rows measured there. CI first: read
+         `a6685e3`'s and this commit's runs.
 
        **At the session of 2026-12-16** (the owner, on KAUD-22: "If we are not blocked by not bumping to latest kama we
        can continue on latest and wait... I know the linux box is working on const and it would be good for it to read

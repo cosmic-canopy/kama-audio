@@ -215,6 +215,20 @@ type resource Scene<C: BaseAudioContext> {
         return framesAt(seconds: t);
     }
 
+    // Whether every cue was made and the playhead has passed the scene's end, as a player plays it through.
+    public fn bool playedThrough() { return this.voices.length() >= this.cues.length() && this.playhead() >= SCENE_FRAMES; }
+
+    // The master set to `volume` over 100 at once, with no glide, so the scene is heard at it from its first play, as the
+    // loop's player sets its gain (decision 97): the master's gain, read back from it, or the refusal.
+    public fn Result<float32, AudioError> setVolume(int32 volume) {
+        Bus master = this.mixer.master();
+        Result<Unit, AudioError> set = master.setSmoothingTime(smoothingTime: 0);
+        match (set) { case Ok(value: u): {} case Err(error: e): { return Result::Err(error: e); } };
+        set = master.setGain(gain: cast<float32>(volume) / 100);
+        match (set) { case Ok(value: u): {} case Err(error: e): { return Result::Err(error: e); } };
+        return Result::Ok(value: master.gain());
+    }
+
     // Whether every cue was made and each play's start reported.
     public const fn bool allStarted() {
         if (this.voices.length() < this.cues.length()) { return false; }

@@ -1,14 +1,17 @@
 // The worklet's instance of this program (`--target AUDIO_WORKLET_INSTANCE`, the package's target adopted; decision 74):
 // the program built again for the page route's AudioWorklet, which runs only the package's far side, through its entry
 // points. It carries none of the program's page code, since emscripten's HTML5 library, which std::app brings, names
-// `document` as it loads, and a worklet has none: src/weblive.kama is left out, and this is its twin, so `main.kama`
-// imports the same names in every build. Its `main` is the stub in main.kama, never run, so this is never linked into
-// it. The gate builds the instance with none of the example's files (`--select PART=SFX_PLAYER --select
-// FILES=SFX_NO_FILES`, decision 95), which a worklet cannot fetch, where src/player.kama gives `live`; the harness's
-// instance, which `kama check` analyzes too, takes this one's.
+// `document` as it loads, and a worklet has none: src/weblive.kama and src/webplay.kama are left out, and these are
+// their twins, so `main.kama` imports the same names in every build. Its `main` is the stub in main.kama, never run, so
+// none of these is linked into it. The gate builds the instance with none of the example's files (`--select
+// PART=SFX_PLAYER --select FILES=SFX_NO_FILES`, decision 95), which a worklet cannot fetch, where src/player.kama gives
+// `live`; the harness's instance, which `kama check` analyzes too, takes this one's.
 
-file @compileFor(ARCH_WASM32, AUDIO_WORKLET_INSTANCE, !SFX_PLAYER);
+file @compileFor(ARCH_WASM32, AUDIO_WORKLET_INSTANCE);
 
-export { live };
+export { live, play };
 
+@compileFor(!SFX_PLAYER)
 unsafe fn uint8 live() { return 1; }
+
+unsafe fn uint8 play(int32 volume) { return 1; }

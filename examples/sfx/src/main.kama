@@ -10,13 +10,22 @@
 //   miniaudio's null device, recorded, every frame (src/live.kama); on the web on the package's web device on either
 //   route, as the build is (`--target WASM` or `WEB_PAGE`), on the browser's fake output, read through an analyser and
 //   stitched (src/weblive.kama).
+// - `sfx play [--volume <0 to 100>]`, every build's: the scene played on the platform's default output, natively
+//   miniaudio's and on the web the package's web device on either route, as a game makes its plays, to the scene's end,
+//   its master at the volume over 100, 100 by default, as the loop's player is (decision 97). It says the master's gain,
+//   read back from it, and holds nothing else: what the scene sounds like is the harness's to hold (src/play.kama,
+//   src/webplay.kama).
 // - Its files are named by group, none at the root: `FILES`'s default ships assets/, and the page route's worklet
 //   instance is built with none (`--select FILES=SFX_NO_FILES`), and with the player's part, which carries no golden
 //   (`--select PART=SFX_PLAYER`): a worklet cannot fetch a file (decision 95, KAUD-21).
 //
-// Its first line names the build, which the gate holds each run to.
+// The player's build, `--select PART=SFX_PLAYER`, leaves the harness and its golden out and ships the six sounds alone
+// (src/player.kama). Each run's first two lines name the build and whether the harness is in, which the gate holds each
+// run to.
 
-import { core::println, core::env::args, core::env::Args, offline, live };
+import {
+    core::println, core::env::args, core::env::Args, std::fmt::Parseable, std::fmt::ParseError, offline, live, play,
+};
 
 // The run named by the program's first argument, or "" when none was given.
 unsafe fn string runNamed() {
@@ -30,6 +39,35 @@ fn string buildKind() { return "release"; }
 @compileFor(DEBUG)
 fn string buildKind() { return "debug"; }
 
+// Whether this build carries the harness, its second line. The player's build leaves it out.
+@compileFor(SFX_PLAYER)
+fn bool harnessIn() { return false; }
+@compileFor(!SFX_PLAYER)
+fn bool harnessIn() { return true; }
+
+// `play`'s volume, as the loop's player takes it (decision 97): 100 when it is given nothing, the whole number after
+// `--volume` when that is all it is given, from 0 to 100; else `None`, with what was refused printed.
+unsafe fn Optional<int32> volumeAsked() {
+    Args a = args();
+    int32 n = a.count();
+    if (n == 1) { return Optional::Some(value: 100); }
+    Optional<string> flag = a.get(at: 1);
+    string named = match (give flag) { case Some(value: s): give s; case None: ""; };
+    if (n != 3 || named != "--volume") {
+        println(s: "FAIL sfx: play takes nothing, or --volume and a whole number from 0 to 100");
+        return Optional::None;
+    }
+    Optional<string> given = a.get(at: 2);
+    string text = match (give given) { case Some(value: s): give s; case None: ""; };
+    Result<int32, ParseError> parsed = Parseable::<int32>.parse(text: text);
+    int32 v = match (parsed) { case Ok(value: x): x; case Err(error: e): -1; };
+    if (v < 0 || v > 100) {
+        println(s: "FAIL sfx: --volume takes a whole number from 0 to 100, not '${text}'");
+        return Optional::None;
+    }
+    return Optional::Some(value: v);
+}
+
 // The worklet's instance (`--target AUDIO_WORKLET_INSTANCE`, the package's target adopted, decision 74): its `main` is
 // never run, and runs nothing, so none of the program's runs is linked into it (the package's SPEC.md, *The template*).
 @compileFor(AUDIO_WORKLET_INSTANCE)
@@ -39,9 +77,14 @@ fn uint8 main() { return 0; }
 fn uint8 main() {
     string built = buildKind();
     println(s: "build: ${built}");
+    println(s: harnessIn() ? "harness: in" : "harness: out");
     string run = runNamed();
     if (run == "offline") { return offline(); }
     if (run == "live") { return live(); }
-    println(s: "FAIL sfx: no run named '${run}': the runs are 'offline' and 'live'");
+    if (run == "play") {
+        Optional<int32> volume = volumeAsked();
+        return match (volume) { case Some(value: v): play(volume: v); case None: 1; };
+    }
+    println(s: "FAIL sfx: no run named '${run}': the runs are 'offline', 'live' and 'play'");
     return 1;
 }

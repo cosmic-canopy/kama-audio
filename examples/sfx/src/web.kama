@@ -1,5 +1,6 @@
-// What the web's runs share (`sfx live`'s, src/weblive.kama): which route the build is, and the module the package's
-// web device is given on it (decisions 7 and 75), as examples/loop's src/web.kama says them, its names its own.
+// What the web's runs share (`sfx live`'s and `sfx play`'s, src/weblive.kama and src/webplay.kama): which route the
+// build is, and the module the package's web device is given on it (decisions 7 and 75), as examples/loop's
+// src/web.kama says them, its names its own.
 // - the isolated route, `--target WASM`: one build whose memory is shared, its device given no module;
 // - the page route, `--target WEB_PAGE`: the device given the URL of its worklet's instance, the program built again for
 //   the package's AUDIO_WORKLET_INSTANCE, packed as an asset and loaded from a Blob URL (js/sfx.js), as the package's

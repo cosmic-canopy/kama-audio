@@ -1392,10 +1392,13 @@ natively. What it built is SPEC.md; how, session by session, follows.
            padding. The web code: the worklet's JS 32 B less on each page route, the per-frame test gone; the routes moved
            by −219 to +135 B after brotli, the loop's page 145,677 B and sfx's 161,437 B, each measured at this code.
            FEATURES' sfx budgets 161.4 KB · 2.69 MB, WAV's 1.4 KB still (1,429 B).
-       - **Next:** CI on this commit, its Linux count of the loop's render (and sfx's) written to the record from its
-         line, with this session's reason. Then AUD-30's second part with AUD-50: virtual voices, which keep a paused
-         voice taken by a steal, and AUD-49's *Done*. And the loop's times re-recorded on a quiet machine, with the
-         pool's reason: this Mac was busy with kama's own session again (a load of 3 to 8).
+       - **CI on `fbb45e0`:** Linux green, the loop's render and sfx's held to their records with the held frames left
+         out once a quantum, so neither record moves; a green job's count is in its log alone, which needs signing in.
+         Windows and macOS green.
+       - **Next:** AUD-30's second part with AUD-50, laid out first: its steps from ROADMAP_DETAIL § AUD-30, virtual
+         voices among them, which keep a paused voice a steal takes and close AUD-49, and the questions each leaves for
+         the owner. And the loop's times re-recorded on a quiet machine, with the pool's reason: this Mac was busy with
+         kama's own session again (a load of 3 to 8).
 
        **At the session of 2026-12-18** (the owner: "lets start the next session"):
        - **Step 0:** kyoten was 20 commits behind and pulled; kama-gpu, kama-graphics, kama-jolt and fps were behind

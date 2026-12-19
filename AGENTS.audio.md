@@ -1830,10 +1830,27 @@ natively. What it built is SPEC.md; how, session by session, follows.
          --example sfx` with its reason, and the gate's `KAMA_AUDIO_INSTRUCTIONS=0` on sfx's leg dropped, so CI's Linux
          job requires it, as the loop's first count was (`1c062a2`). AUD-30's first part is built: its ROADMAP row says
          so, its second part after AUD-49, and kyoten's FIRST-SLICE says what reaches KYR-15.
-       - **Next:** AUD-49, where a source plays and a pause, which AUD-30's second part needs first (ROADMAP.md), its
-         questions laid out from the code and brought to the owner; then AUD-30's second part with AUD-50. And the
-         loop's times re-recorded on a quiet machine, with the pool's reason: this Mac was busy with kama's own build
-         when this session ended (a load of 14).
+       - **CI on `df61a08`:** Linux and Windows green, Linux's job with no annotation, so sfx's required count held.
+         **macOS red on one run** (50 min): `examples/sfx`, live on the web, hitched, the isolated route, in Firefox,
+         release, its own guard failing: "hitched by 200 ms, its latest play landed 4736 frames late, under the 4800
+         its frames that far apart make" (`hitchHeld`, `examples/sfx/src/scene.kama`, a floor of half the hitch, 24
+         frames a ms). Every other hitched run passed, natively and on the web; Chrome for Testing's page route on the
+         same job printed its latest play 29,696 frames late. On `fc844cf` the same runs were all green, and the commit
+         changed no code the run takes. So the floor is not what a 200 ms hitch guarantees: its comment says frames that
+         far apart make half the hitch "whatever their phase", and the record above says the scene's cue times land its
+         latest play about 53 quanta late (6,784 frames). Neither is shown. Not yet read, only noted: the steps fall
+         every 0.4 s, all at one phase of a 200 ms hitch, and the five shots 22 quanta (58.7 ms) apart, so ticks exactly
+         200 ms apart would leave one shot about 141 ms late whatever their phase; this run's latest was 98.7 ms. The
+         ticks act on the wall clock (`nowNs`), and a play's lateness is counted in the context's frames from where it
+         landed.
+       - **Next:** CI's red first, `df61a08`'s macOS run above: reproduce it on the Mac (the pinned Firefox, the
+         isolated route, release, `sfx live --hitch 200`, run several times, the leads and every play's lateness
+         printed), find what the hitch guarantees a play's lateness from the scene's cue times, the ticks' pace and
+         the two clocks, and hold the guard to that, a test red first; a floor lowered is a ratchet loosened, so it
+         goes with its reason. Then AUD-49 (*Claimed*, 2026-12-19), where a source plays and a pause, which AUD-30's
+         second part needs first (ROADMAP.md), its questions laid out from the code and brought to the owner; then
+         AUD-30's second part with AUD-50. And the loop's times re-recorded on a quiet machine, with the pool's reason:
+         this Mac was busy with kama's own build when this session ended (a load of 14).
 
        **At the session of 2026-12-16** (the owner, on KAUD-22: "If we are not blocked by not bumping to latest kama we
        can continue on latest and wait... I know the linux box is working on const and it would be good for it to read

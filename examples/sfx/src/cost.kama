@@ -1,0 +1,331 @@
+// The harness's `sfx cost`: what the scene costs, measured (AUD-30's step 7; AGENTS.audio.md decisions 90 and 98;
+// FEATURES.md § Budget), as examples/loop's `loop cost` measures the loop.
+//
+// - Its render: the scene played COST_TIMES times over on one offline context and one mixer, each time after the last's
+//   end, as a game keeps playing (`Scene.playedOver`), each cue made before the update whose quantum begins at its
+//   scripted frame. The whole render, the cues made and the updates, is timed on kama's clock as ms of one core per
+//   second of the audio it made (its frames over its rate): 3 renders after WARMUPS untimed, the median of the 3. Each
+//   render holds what the scene's own run does, the shots past their limit stolen and each play started on its
+//   scripted frame, so what is timed is the scene.
+// - Its decode: the six sounds decoded before each render, each poll timed the same way, a second being the frames
+//   decoded.
+// - Its memory: what the offline context at the scene's options, its mixer with the scene's buses, sounds and walker,
+//   and its sounds' buffers draw from the program's memory, a counted `AudioMemory` (decision 36), the render's own
+//   output apart. The context's is what is out at the render's end that is none of the others', so what its graph still
+//   holds for the plays, and memory a render kept, which the next render's count starts from, show as its growth
+//   against the record (decision 98).
+//
+// The harness's `sfx count <times>`: the scene played that many times over offline once, nothing timed, the same render
+// as each of `cost`'s. The gate counts the instructions it executes under Valgrind's cachegrind at 2 and 4 times, so
+// their difference is the render's alone, the program's start, the decodes and the makes the same in both (AUD-45).
+//
+// The counted memory is the loop's (examples/loop/src/cost.kama), copied, as each example is a program of its own.
+
+file @compileFor(!SFX_PLAYER);
+
+import {
+    core::println, core::env::args, core::env::Args, std::time::monotonicNow, std::collections::DynamicArray,
+    std::fmt::Parseable, std::fmt::ParseError, std::asset::read, std::io::IoError,
+    audio::AudioBuffer, audio::AudioError, audio::AudioMemory, audio::OfflineAudioContext,
+    audio::OfflineAudioContextOptions, audio::RenderRequest, audio::RenderStatus, audio::decodeAudioData,
+    audio::DecodeOptions, audio::DecodeRequest, audio::DecodeStatus,
+    audio::sound::Mixer, audio::sound::MixerOptions, audio::sound::Refusal,
+    QUANTUM, SCENE_QUANTA, SCENE_FRAMES, Scene, mixerOptions, fileName,
+};
+
+export { cost, count };
+
+comptime int64 COST_TIMES = 8;            // the scene played 8 times over a render, 24 s
+comptime int64 COST_RATE = 48000;         // the scene's sample rate, as every context of the example's
+comptime int32 CHANNELS = 2;
+comptime isize SOUNDS = 6;
+comptime isize WARMUPS = 2;               // renders first, untimed: wasm's code is tiered up while they run
+
+fn int64 nowNs() { return cast<int64>(monotonicNow().rawNanos); }
+
+// ---- a counted memory: 0, the bytes out now; 1, the most out at once; 2, the blocks drawn -------------------------
+unsafe fn Optional<UnsafePtr> tallyAllocate(UnsafePtr user, usize bytes, usize align) {
+    UnsafePtr<int64> c = cast<UnsafePtr<int64>>(user);
+    Optional<UnsafePtr> got = GlobalAllocator.make().allocate(bytes: bytes, align: align);
+    match (got) {
+        case Some(value: p): {
+            c[0] = c[0] + cast<int64>(bytes);
+            if (c[0] > c[1]) { c[1] = c[0]; }
+            c[2] = c[2] + 1;
+        }
+        case None: { }
+    };
+    return got;
+}
+
+unsafe fn Optional<UnsafePtr> tallyReallocate(UnsafePtr user, UnsafePtr pointer, usize bytes, usize newBytes, usize align) {
+    UnsafePtr<int64> c = cast<UnsafePtr<int64>>(user);
+    Optional<UnsafePtr> got = GlobalAllocator.make().reallocate(pointer: pointer, bytes: bytes, newBytes: newBytes, align: align);
+    match (got) {
+        case Some(value: p): {
+            c[0] = c[0] - cast<int64>(bytes) + cast<int64>(newBytes);
+            if (c[0] > c[1]) { c[1] = c[0]; }
+        }
+        case None: { }
+    };
+    return got;
+}
+
+unsafe fn void tallyDeallocate(UnsafePtr user, UnsafePtr pointer, usize bytes, usize align) {
+    UnsafePtr<int64> c = cast<UnsafePtr<int64>>(user);
+    c[0] = c[0] - cast<int64>(bytes);
+    GlobalAllocator.make().deallocate(pointer: pointer, bytes: bytes, align: align);
+}
+
+// The median of three.
+fn int64 median(int64 a, int64 b, int64 c) {
+    if ((a <= b && b <= c) || (c <= b && b <= a)) { return b; }
+    if ((b <= a && a <= c) || (c <= a && a <= b)) { return a; }
+    return c;
+}
+
+// What one render measured: its render's and its decodes' ns, the frames each made and at what rate, and its memory:
+// its sounds' buffers', its mixer's, what was out once the render started and at its end, and the most at once.
+type value Measured {
+    public int64 renderNs = 0;
+    public isize plays = 0;
+    public int64 rendered = 0;
+    public int64 renderRate = 0;
+    public int64 decodeNs = 0;
+    public int64 decoded = 0;
+    public int64 decodeRate = 0;
+    public int64 buffers = 0;
+    public int64 mixer = 0;
+    public int64 started = 0;
+    public int64 ended = 0;
+    public int64 peak = 0;
+
+    public ctor make() { }
+}
+
+// The scene's six sounds read and decoded into `memory`, each poll timed into `m`; or None with why.
+unsafe fn Optional<DynamicArray<AudioBuffer>> timedSounds(AudioMemory memory, ref Measured m, ref string why) {
+    DynamicArray<AudioBuffer> sounds = DynamicArray::<AudioBuffer>.empty();
+    m.decodeNs = 0;
+    m.decoded = 0;
+    isize i = 0;
+    while (i < SOUNDS) {
+        string name = fileName(index: i);
+        Result<DynamicArray<uint8>, IoError> file = read(name: name);
+        DynamicArray<uint8> bytes = match (give file) {
+            case Ok(value: b): give b;
+            case Err(error: e): {
+                why = name + " could not be read: " + e.message();
+                return Optional::None;
+            }
+        };
+        DecodeOptions options = DecodeOptions.make();
+        options.memory = memory;
+        Result<DecodeRequest, AudioError> made = decodeAudioData(audioData: give bytes, options: options);
+        DecodeRequest request = match (give made) {
+            case Ok(value: q): give q;
+            case Err(error: e): {
+                why = name + "'s decode was refused: " + e.message();
+                return Optional::None;
+            }
+        };
+        int64 began = nowNs();
+        DecodeStatus status = request.poll();
+        m.decodeNs = m.decodeNs + (nowNs() - began);
+        AudioBuffer buffer = match (give status) {
+            case Ready(buffer: b): give b;
+            case Failed(error: e): {
+                why = name + "'s decode failed: " + e.message();
+                return Optional::None;
+            }
+            case Pending(framesDecoded: n): {
+                why = name + "'s decode was still pending after a poll, at frame ${n}";
+                return Optional::None;
+            }
+        };
+        m.decoded = m.decoded + buffer.length();
+        m.decodeRate = cast<int64>(buffer.sampleRate());
+        sounds.add(item: give buffer);
+        i = i + 1;
+    }
+    return Optional::Some(value: give sounds);
+}
+
+// One render of the scene played `times` over, on a counted memory over `cells`, what it measured into `m`. Returns ""
+// or what went wrong.
+unsafe fn string timedRender(UnsafePtr<int64> cells, ref Measured m, int64 times) {
+    AudioMemory memory = AudioMemory.make(user: cast<UnsafePtr>(cells), allocate: tallyAllocate,
+                                          reallocate: tallyReallocate, deallocate: tallyDeallocate);
+    string why = "";
+    int64 before = cells[0];
+    Optional<DynamicArray<AudioBuffer>> decodedSounds = timedSounds(memory: memory, m: m, why: why);
+    DynamicArray<AudioBuffer> sounds = match (give decodedSounds) {
+        case Some(value: s): give s;
+        case None: { return why; }
+    };
+    m.buffers = cells[0] - before;
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: times * SCENE_FRAMES, sampleRate: cast<float32>(COST_RATE));
+    o.numberOfChannels = CHANNELS;
+    o.framesPerUpdate = QUANTUM;
+    o.memory = memory;
+    Result<OfflineAudioContext, AudioError> madeContext = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give madeContext) {
+        case Ok(value: c): give c;
+        case Err(error: e): { return "the context was refused: " + e.message(); }
+    };
+    before = cells[0];
+    MixerOptions mixing = mixerOptions();
+    mixing.memory = memory;
+    Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> madeMixer = Mixer.make(context: give context,
+                                                                                             options: mixing);
+    Mixer<OfflineAudioContext> mixer = match (give madeMixer) {
+        case Ok(value: x): give x;
+        case Err(error: e): { return "the mixer was refused: " + e.message(); }
+    };
+    Result<Scene<OfflineAudioContext>, AudioError> madeScene = Scene::<OfflineAudioContext>.make(mixer: give mixer, sounds: sounds);
+    Scene<OfflineAudioContext> scene = match (give madeScene) {
+        case Ok(value: s): give s;
+        case Err(error: e): { return "the scene was refused: " + e.message(); }
+    };
+    m.mixer = cells[0] - before;
+    scene.playedOver(times: times);
+    Result<RenderRequest, AudioError> began = scene.context().startRendering();
+    RenderRequest request = match (give began) {
+        case Ok(value: q): give q;
+        case Err(error: e): { return "the render was refused: " + e.message(); }
+    };
+    m.started = cells[0];
+    isize cues = scene.cueCount();
+    int64 quanta = times * SCENE_QUANTA;
+    int64 clock = nowNs();
+    int64 q = 0;
+    while (q < quanta) {
+        while (scene.made() < cues && scene.scripted(cue: scene.made()) == q * QUANTUM) {
+            string off = scene.performNext();
+            if (!off.isEmpty()) { return give off; }
+        }
+        scene.update();
+        q = q + 1;
+    }
+    m.renderNs = nowNs() - clock;
+    m.ended = cells[0];
+    m.plays = scene.made();
+    if (scene.made() < cues) {
+        isize n = scene.made();
+        return "${n} of the ${cues} cues were made";
+    }
+    isize i = 0;
+    while (i < cues) {
+        int64 want = scene.scripted(cue: i);
+        int64 got = scene.startedAt(cue: i);
+        if (got != want) { return "cue ${i}'s play started on frame ${got}, where it was scripted at ${want}"; }
+        i = i + 1;
+    }
+    RenderStatus status = request.poll();
+    AudioBuffer render = match (give status) {
+        case Ready(buffer: b): give b;
+        case Pending(framesRendered: n): { return "the render was pending after its last update, at frame ${n}"; }
+        case Suspended(framesRendered: n): { return "the render was suspended at frame ${n}"; }
+    };
+    m.rendered = render.length();
+    m.renderRate = cast<int64>(render.sampleRate());
+    m.peak = cells[1];
+    return "";
+}
+
+// `ns` spent on `frames` of audio at `rate`, as ms a second of it, to the thousandth: the cost of the audio made, whatever
+// length was asked.
+fn string msPerSecond(int64 ns, int64 frames, int64 rate) {
+    int64 us = (ns * rate + frames * 500) / (frames * 1000);
+    int64 whole = us / 1000;
+    int64 part = us % 1000;
+    string pad = part < 10 ? "00" : (part < 100 ? "0" : "");
+    return "${whole}.${pad}${part}";
+}
+
+unsafe fn uint8 cost() {
+    InlineArray<int64>#(3) cells = [0; (3)];
+    UnsafePtr<int64> c = addr(of: cells[0]);
+    InlineArray<int64>#(3) renders = [0; (3)];
+    InlineArray<int64>#(3) decodes = [0; (3)];
+    Measured m = Measured.make();
+    isize run = 0;
+    while (run < WARMUPS + 3) {
+        string off = timedRender(cells: c, m: m, times: COST_TIMES);
+        if (!off.isEmpty()) {
+            println(s: "FAIL sfx, cost: " + off);
+            return 1;
+        }
+        if (run >= WARMUPS) {
+            renders[run - WARMUPS] = m.renderNs;
+            decodes[run - WARMUPS] = m.decodeNs;
+        }
+        run = run + 1;
+    }
+    isize plays = m.plays;
+    int64 rendered = m.rendered;
+    int64 renderRate = m.renderRate;
+    int64 decoded = m.decoded;
+    int64 decodeRate = m.decodeRate;
+    int64 r0 = renders[0];
+    int64 r1 = renders[1];
+    int64 r2 = renders[2];
+    string render = msPerSecond(ns: median(a: r0, b: r1, c: r2), frames: rendered, rate: renderRate);
+    string ra = msPerSecond(ns: r0, frames: rendered, rate: renderRate);
+    string rb = msPerSecond(ns: r1, frames: rendered, rate: renderRate);
+    string rc = msPerSecond(ns: r2, frames: rendered, rate: renderRate);
+    int64 d0 = decodes[0];
+    int64 d1 = decodes[1];
+    int64 d2 = decodes[2];
+    string decode = msPerSecond(ns: median(a: d0, b: d1, c: d2), frames: decoded, rate: decodeRate);
+    string da = msPerSecond(ns: d0, frames: decoded, rate: decodeRate);
+    string db = msPerSecond(ns: d1, frames: decoded, rate: decodeRate);
+    string dc = msPerSecond(ns: d2, frames: decoded, rate: decodeRate);
+    int64 buffers = m.buffers;
+    int64 mixer = m.mixer;
+    int64 peak = m.peak;
+    int64 output = cast<int64>(CHANNELS) * rendered * 4;
+    int64 context = m.ended - buffers - mixer - output;
+    int64 played = m.ended - m.started;
+    println(s: "sfx: cost, render: ${render} ms of one core per second of audio, the median of 3 renders of the scene ${COST_TIMES} times over, its ${plays} plays in ${rendered} frames at ${renderRate} Hz offline after ${WARMUPS} untimed (${ra}, ${rb} and ${rc})");
+    println(s: "sfx: cost, decode: ${decode} ms of one core per second of audio, the median of 3 decodes of its ${SOUNDS} sounds' ${decoded} frames at ${decodeRate} Hz (${da}, ${db} and ${dc})");
+    println(s: "sfx: cost, memory: ${context} bytes drawn by the offline context at the scene's options and ${mixer} by its mixer with the scene's buses, sounds and walker, beside its sounds' buffers' ${buffers} and the render's output's ${output}; ${played} of them drawn while it played and held at its end, ${peak} at the most");
+    return 0;
+}
+
+// `count`'s times: the one argument after it, a whole number from 1 to COUNT_MOST; else `None`, with what was refused
+// printed: no argument or more than one, or one that is not such a number.
+comptime int32 COUNT_MOST = 200;
+unsafe fn Optional<int32> timesAsked() {
+    Args a = args();
+    if (a.count() != 2) {
+        println(s: "FAIL sfx: count takes a whole number of times to play the scene, from 1 to ${COUNT_MOST}, and nothing else");
+        return Optional::None;
+    }
+    Optional<string> given = a.get(at: 1);
+    string text = match (give given) { case Some(value: s): give s; case None: ""; };
+    Result<int32, ParseError> parsed = Parseable::<int32>.parse(text: text);
+    int32 n = match (parsed) { case Ok(value: x): x; case Err(error: e): -1; };
+    if (n < 1 || n > COUNT_MOST) {
+        println(s: "FAIL sfx: count takes a whole number of times to play the scene, from 1 to ${COUNT_MOST}, not '${text}'");
+        return Optional::None;
+    }
+    return Optional::Some(value: n);
+}
+
+unsafe fn uint8 count() {
+    Optional<int32> asked = timesAsked();
+    int32 times = match (asked) { case Some(value: n): n; case None: { return 1; } };
+    InlineArray<int64>#(3) cells = [0; (3)];
+    UnsafePtr<int64> c = addr(of: cells[0]);
+    Measured m = Measured.make();
+    string off = timedRender(cells: c, m: m, times: cast<int64>(times));
+    if (!off.isEmpty()) {
+        println(s: "FAIL sfx, count: " + off);
+        return 1;
+    }
+    int64 rendered = m.rendered;
+    int64 rate = m.renderRate;
+    println(s: "sfx: count, rendered ${rendered} frames at ${rate} Hz offline, once");
+    return 0;
+}

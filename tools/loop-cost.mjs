@@ -1,15 +1,19 @@
-// tools/loop-cost.mjs: examples/loop's costs compared with their record, examples/loop/cost.json (AUD-29's Done, step 6;
-// AGENTS.audio.md decisions 90, 98 and 99). `loop cost`, the harness's run, prints them; tools/test.sh compares them here,
-// and tools/update-loop-cost.sh writes them. node 22 or later; no npm packages.
+// tools/loop-cost.mjs: an example's costs compared with their record, examples/<example>/cost.json: examples/loop's
+// (AUD-29's Done, step 6; AGENTS.audio.md decisions 90, 98 and 99), whose name it keeps, and examples/sfx's (AUD-30's
+// step 7). Each example's harness's `cost` run prints them; tools/test.sh compares them here, and tools/update-loop-cost.sh
+// writes them. node 22 or later; no npm packages.
 //
-//   node tools/loop-cost.mjs memory check <record.json> <leg> context=<bytes> buffer=<bytes>
-//   node tools/loop-cost.mjs memory record <record.json> <leg> <kama> <why> context=<bytes> buffer=<bytes>
-//   node tools/loop-cost.mjs time check <record.json> <machine> <leg> render=<ms> decode=<ms>
-//   node tools/loop-cost.mjs time record <record.json> <machine> <about> <kama> <emcc> <why> <leg>.<what>=<ms>,<ms>,...
-//   node tools/loop-cost.mjs instructions check <record.json> <required|optional> <arch> <cc> <libc> <valgrind> runs=<n>,<n>,<n>
-//   node tools/loop-cost.mjs instructions record <record.json> <arch> <cc> <libc> <valgrind> <kama> <why> runs=<n>,<n>,<n>
+//   node tools/loop-cost.mjs memory check [--example <name>] <record.json> <leg> <part>=<bytes>...
+//   node tools/loop-cost.mjs memory record [--example <name>] <record.json> <leg> <kama> <why> <part>=<bytes>...
+//   node tools/loop-cost.mjs time check [--example <name>] <record.json> <machine> <leg> render=<ms> decode=<ms>
+//   node tools/loop-cost.mjs time record [--example <name>] <record.json> <machine> <about> <kama> <emcc> <why> <leg>.<what>=<ms>,...
+//   node tools/loop-cost.mjs instructions check [--example <name>] <record.json> <required|optional> <arch> <cc> <libc> <valgrind> runs=<n>,<n>,<n>
+//   node tools/loop-cost.mjs instructions record [--example <name>] <record.json> <arch> <cc> <libc> <valgrind> <kama> <why> runs=<n>,<n>,<n>
 //
-// **Memory** is what the offline context at the loop's options and its decoded buffer draw from a counted `AudioMemory`:
+// `--example` names the example whose record it is, the loop's by default: its memory's parts are its own, the loop's
+// `context` and `buffer`, sfx's `context`, `mixer` and `buffers`, and every way to write its record says its name.
+//
+// **Memory** is what the offline context at the example's options and what it plays draw from a counted `AudioMemory`:
 // the same bytes on every run at a pointer width, so a leg is a width, `native` (64-bit) or `wasm` (wasm32). It is held as
 // the web code is: above the last entry fails, saying by how much; below it passes and says to lower the record, so the
 // record keeps telling growth (decision 96: "a way to detect when we grow and make sure we understand why").
@@ -31,11 +35,52 @@
 // toolchain the record lacks fails where the count is `required`, as on CI's Linux job, and warns elsewhere.
 import fs from 'node:fs';
 
-const RECORD_HOW = {
-    memory: 'tools/update-loop-cost.sh memory "<why>"',
-    time: 'tools/update-loop-cost.sh times "<why>"',
-    instructions: 'tools/update-loop-cost.sh instructions "<why>"',
+const listed = xs => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+
+// Each example: what its record says it is, how its costs are named, and its memory's parts.
+const EXAMPLES = {
+    loop: {
+        who: "the loop's",
+        how: 'tools/update-loop-cost.sh',
+        memoryParts: ['context', 'buffer'],
+        measures: "examples/loop's costs (AGENTS.audio.md decisions 90, 98 and 99), measured by its harness's `loop cost` " +
+            '(tools/loop-cost.mjs): the memory the offline context at the loop\'s options and its decoded buffer draw, ' +
+            'a leg a pointer width; the render and decode in ms of one core a second of audio, a machine each; and the ' +
+            "render's instructions a second of audio, a toolchain each. Each entry is what the loop cost when it was " +
+            'written, and why.',
+        instructions: "the instructions the loop's offline render executes a second of audio, counted by " +
+            "Valgrind's cachegrind (`loop count` at 2 s and at 4 s, the difference over the 2 s between them), three runs an " +
+            'entry, each entry a toolchain\'s: the processor\'s architecture, the C compiler, the C library and Valgrind (AUD-45)',
+    },
+    sfx: {
+        who: "sfx's",
+        how: 'tools/update-loop-cost.sh --example sfx',
+        memoryParts: ['context', 'mixer', 'buffers'],
+        measures: "examples/sfx's costs (AUD-30's step 7; AGENTS.audio.md decisions 90 and 98), measured by its " +
+            "harness's `sfx cost` (tools/loop-cost.mjs): the memory the offline context at the scene's options, the mixer " +
+            "at its options with the scene's buses, sounds and walker, and its six sounds' decoded buffers draw, a leg a " +
+            'pointer width; the scene\'s render and its sounds\' decode in ms of one core a second of audio, a machine ' +
+            "each; and the scene's render's instructions a second of audio, a toolchain each. Each entry is what sfx " +
+            'cost when it was written, and why.',
+        instructions: "the instructions sfx's offline render of its scene executes a second of audio, counted by " +
+            "Valgrind's cachegrind (`sfx count` at 2 and at 4 times the scene, the difference over the 6 s between them), " +
+            'three runs an entry, each entry a toolchain\'s: the processor\'s architecture, the C compiler, the C library ' +
+            'and Valgrind (AUD-45)',
+    },
 };
+let example = EXAMPLES.loop;
+let RECORD_HOW = {};
+let MEMORY_PARTS = [];
+function chosen(name) {
+    example = EXAMPLES[name];
+    RECORD_HOW = {
+        memory: `${example.how} memory "<why>"`,
+        time: `${example.how} times "<why>"`,
+        instructions: `${example.how} instructions "<why>"`,
+    };
+    MEMORY_PARTS = example.memoryParts;
+}
+chosen('loop');
 const MEMORY_LEGS = {
     native: 'a native build at --release, 64-bit',
     wasm: 'a wasm build at --release under node, wasm32',
@@ -46,7 +91,6 @@ const TIME_LEGS = {
     'wasm-oz': 'a wasm build at --release, optimized for size (-Oz), under node: recorded beside, never compared',
 };
 const COMPARED_TIMES = ['native', 'wasm'];
-const MEMORY_PARTS = ['context', 'buffer'];
 const TIME_PARTS = ['render', 'decode'];
 const RUNS = 5;
 
@@ -62,14 +106,14 @@ function named(args, names, parse, what) {
     for (const a of args) {
         const m = /^([^=]+)=(.*)$/.exec(a);
         if (!m) return { why: `FAIL '${a}' is not <name>=<${what}>` };
-        if (!names.includes(m[1])) return { why: `FAIL '${m[1]}' is not one of ${names.join(' and ')}` };
+        if (!names.includes(m[1])) return { why: `FAIL '${m[1]}' is not one of ${listed(names)}` };
         if (Object.hasOwn(got, m[1])) return { why: `FAIL ${m[1]} is given twice` };
         const v = parse(m[2]);
         if (v === undefined) return { why: `FAIL ${m[1]}=${m[2]} is not ${what}` };
         got[m[1]] = v;
     }
     const missing = names.filter(n => !Object.hasOwn(got, n));
-    if (missing.length > 0) return { why: `FAIL ${missing.join(' and ')} not given` };
+    if (missing.length > 0) return { why: `FAIL ${listed(missing)} not given` };
     return { got };
 }
 const bytesOf = s => (/^[0-9]+$/.test(s) && Number(s) > 0 ? Number(s) : undefined);
@@ -93,7 +137,7 @@ function lastMemory(record, file, leg, starting) {
     }
     const last = m.history[m.history.length - 1];
     const of = `the ${leg} leg's last memory entry, of ${last && last.date},`;
-    if (!last || !MEMORY_PARTS.every(p => Number.isInteger(last[p]) && last[p] > 0)) return { why: `FAIL ${of} does not give ${MEMORY_PARTS.join(' and ')} as byte counts` };
+    if (!last || !MEMORY_PARTS.every(p => Number.isInteger(last[p]) && last[p] > 0)) return { why: `FAIL ${of} does not give ${listed(MEMORY_PARTS)} as byte counts` };
     if (typeof last.why !== 'string' || last.why.trim() === '') return { why: `FAIL ${of} gives no reason` };
     return { last };
 }
@@ -106,7 +150,7 @@ function memoryCheck(file, leg, args) {
     if (f.why) return [f.why, 1];
     const r = lastMemory(f.record, file, leg, false);
     if (r.why) return [r.why, 1];
-    const at = `the loop's memory on the ${leg} leg, its context ${n.got.context} B and its buffer ${n.got.buffer} B`;
+    const at = `${example.who} memory on the ${leg} leg, ${saidMemory(n.got)}`;
     const over = MEMORY_PARTS.filter(p => n.got[p] > r.last[p]).map(p => `its ${p} ${n.got[p] - r.last[p]} B over its record's ${r.last[p]} B`);
     if (over.length > 0) return [`FAIL ${at}: ${over.join(', ')}: raising the record takes a written reason (${RECORD_HOW.memory})`, 1];
     const under = MEMORY_PARTS.filter(p => n.got[p] < r.last[p]).map(p => `its ${p} ${r.last[p] - n.got[p]} B under its record's ${r.last[p]} B`);
@@ -125,16 +169,19 @@ function memoryRecord(file, leg, kama, why, args) {
     const r = lastMemory(f.record, file, leg, true);
     if (r.why) return [r.why, 1];
     if (r.last && MEMORY_PARTS.every(p => r.last[p] === n.got[p])) {
-        return [`FAIL the record already says ${n.got.context} B and ${n.got.buffer} B for the ${leg} leg`, 1];
+        return [`FAIL the record already says ${listed(MEMORY_PARTS.map(p => `${n.got[p]} B`))} for the ${leg} leg`, 1];
     }
     const rec = f.record || fresh();
     if (!rec.memory) rec.memory = {};
     if (!rec.memory[leg]) rec.memory[leg] = { measures: MEMORY_LEGS[leg], history: [] };
-    rec.memory[leg].history.push({ date: today(), kama, context: n.got.context, buffer: n.got.buffer, why: why.trim() });
+    rec.memory[leg].history.push({ date: today(), kama, ...Object.fromEntries(MEMORY_PARTS.map(p => [p, n.got[p]])), why: why.trim() });
     fs.writeFileSync(file, JSON.stringify(rec, null, 2) + '\n');
-    const before = r.last ? `, where it said ${r.last.context} B and ${r.last.buffer} B` : '';
-    return [`recorded the loop's memory on the ${leg} leg, its context ${n.got.context} B and its buffer ${n.got.buffer} B, in ${file}${before}`, 0];
+    const before = r.last ? `, where it said ${listed(MEMORY_PARTS.map(p => `${r.last[p]} B`))}` : '';
+    return [`recorded ${example.who} memory on the ${leg} leg, ${saidMemory(n.got)}, in ${file}${before}`, 0];
 }
+
+// A memory's parts as said: `its context <n> B and its buffer <n> B`, the example's parts in order.
+function saidMemory(got) { return listed(MEMORY_PARTS.map(p => `its ${p} ${got[p]} B`)); }
 
 // ---- times --------------------------------------------------------------------------------------------------------------
 
@@ -173,7 +220,7 @@ function timeCheck(file, machine, leg, args) {
     if (!COMPARED_TIMES.includes(leg)) return [`FAIL '${leg}' is not a leg whose times are compared: they are ${COMPARED_TIMES.join(' and ')}`, 1];
     const n = named(args, TIME_PARTS, x => (msOf(x) > 0 ? msOf(x) : undefined), 'ms');
     if (n.why) return [n.why, 1];
-    const at = `the loop's times on the ${leg} leg, its render ${fixed(n.got.render)} ms and its decode ${fixed(n.got.decode)} ms of one core a second of audio`;
+    const at = `${example.who} times on the ${leg} leg, its render ${fixed(n.got.render)} ms and its decode ${fixed(n.got.decode)} ms of one core a second of audio`;
     if (machine === '') return [`note ${at}: no machine is named (KAMA_AUDIO_MACHINE), so they are compared with no record (decision 98)`, 0];
     const f = readFile(file, RECORD_HOW.time, false);
     if (f.why) return [f.why, 1];
@@ -222,7 +269,7 @@ function timeRecord(file, machine, about, kama, emcc, why, args) {
     rec.times[machine].history.push({ date: today(), kama, emcc, legs, why: why.trim() });
     fs.writeFileSync(file, JSON.stringify(rec, null, 2) + '\n');
     const said = Object.keys(TIME_LEGS).map(l => `${l} ${fixed(median(legs[l].render))}`).join(', ');
-    return [`recorded the loop's times on ${machine}, its render's medians ${said} ms of one core a second of audio, in ${file}`, 0];
+    return [`recorded ${example.who} times on ${machine}, its render's medians ${said} ms of one core a second of audio, in ${file}`, 0];
 }
 
 // ---- instructions -------------------------------------------------------------------------------------------------------
@@ -233,7 +280,6 @@ const toolchainOf = (arch, cc, libc, valgrind) => ({ arch, cc, libc, valgrind })
 const saidToolchain = t => `${t.arch}, ${t.cc}, ${t.libc} and ${t.valgrind}`;
 const sameToolchain = (a, b) => TOOLCHAIN.every(k => a[k] === b[k]);
 const countOf = s => (/^[0-9]+$/.test(s) && Number(s) > 0 && Number.isSafeInteger(Number(s)) ? Number(s) : undefined);
-const listed = xs => `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
 
 // `runs=<n>,<n>,<n>`, the only argument a count takes: COUNTED_RUNS whole numbers of instructions.
 function countedRuns(args) {
@@ -294,7 +340,7 @@ function instructionsCheck(file, need, t, args) {
     if (r.why) return [r.why, 1];
     const mid = median(c.runs);
     const differ = Math.max(...c.runs) !== Math.min(...c.runs) ? ` (its runs ${listed(c.runs)})` : '';
-    const at = `the loop's render, ${mid} instructions a second of audio${differ} on ${saidToolchain(t)}`;
+    const at = `${example.who} render, ${mid} instructions a second of audio${differ} on ${saidToolchain(t)}`;
     if (!r.last) {
         const word = need === 'required' ? 'FAIL' : 'warn';
         const other = r.other ? `, its last on ${saidToolchain(r.other)}` : '';
@@ -326,34 +372,32 @@ function instructionsRecord(file, t, kama, why, args) {
         return [`FAIL the record already says ${listed(c.runs)} on ${saidToolchain(t)}`, 1];
     }
     const rec = f.record || fresh();
-    if (!rec.instructions) rec.instructions = { measures: INSTRUCTIONS_MEASURE, history: [] };
+    if (!rec.instructions) rec.instructions = { measures: example.instructions, history: [] };
     if (!Array.isArray(rec.instructions.history)) rec.instructions.history = [];
     rec.instructions.history.push({ date: today(), kama, ...t, runs: c.runs, why: why.trim() });
     fs.writeFileSync(file, JSON.stringify(rec, null, 2) + '\n');
     const before = r.last ? `, where it said ${median(r.last.runs)}` : '';
-    return [`recorded the loop's render on ${saidToolchain(t)}, ${median(c.runs)} instructions a second of audio, in ${file}${before}`, 0];
+    return [`recorded ${example.who} render on ${saidToolchain(t)}, ${median(c.runs)} instructions a second of audio, in ${file}${before}`, 0];
 }
-
-const INSTRUCTIONS_MEASURE = "the instructions the loop's offline render executes a second of audio, counted by " +
-    "Valgrind's cachegrind (`loop count` at 2 s and at 4 s, the difference over the 2 s between them), three runs an " +
-    'entry, each entry a toolchain\'s: the processor\'s architecture, the C compiler, the C library and Valgrind (AUD-45)';
 
 function fresh() {
-    return {
-        measures: "examples/loop's costs (AGENTS.audio.md decisions 90, 98 and 99), measured by its harness's `loop cost` " +
-            '(tools/loop-cost.mjs): the memory the offline context at the loop\'s options and its decoded buffer draw, ' +
-            'a leg a pointer width; the render and decode in ms of one core a second of audio, a machine each; and the ' +
-            "render's instructions a second of audio, a toolchain each. Each entry is what the loop cost when it was " +
-            'written, and why.',
-        memory: {},
-        times: {},
-        instructions: { measures: INSTRUCTIONS_MEASURE, history: [] },
-    };
+    return { measures: example.measures, memory: {}, times: {}, instructions: { measures: example.instructions, history: [] } };
 }
 
-const [kind, cmd, ...args] = process.argv.slice(2);
+let [kind, cmd, ...args] = process.argv.slice(2);
 let out;
-if (kind === 'memory' && cmd === 'check' && args.length >= 2) out = memoryCheck(args[0], args[1], args.slice(2));
+if (args[0] === '--example') {
+    const name = args[1];
+    if (name === undefined) out = [`FAIL --example names no example: they are ${listed(Object.keys(EXAMPLES))}`, 1];
+    else if (!Object.hasOwn(EXAMPLES, name)) out = [`FAIL '${name}' is not an example: they are ${listed(Object.keys(EXAMPLES))}`, 1];
+    else {
+        chosen(name);
+        args = args.slice(2);
+    }
+}
+if (out) {
+    // said above
+} else if (kind === 'memory' && cmd === 'check' && args.length >= 2) out = memoryCheck(args[0], args[1], args.slice(2));
 else if (kind === 'memory' && cmd === 'record' && args.length >= 4) out = memoryRecord(args[0], args[1], args[2], args[3], args.slice(4));
 else if (kind === 'time' && cmd === 'check' && args.length >= 3) out = timeCheck(args[0], args[1], args[2], args.slice(3));
 else if (kind === 'time' && cmd === 'record' && args.length >= 6) out = timeRecord(args[0], args[1], args[2], args[3], args[4], args[5], args.slice(6));
@@ -363,11 +407,11 @@ else if (kind === 'instructions' && cmd === 'check' && args.length >= 6) {
     out = instructionsRecord(args[0], toolchainOf(args[1], args[2], args[3], args[4]), args[5], args[6], args.slice(7));
 }
 else {
-    out = ['usage: node tools/loop-cost.mjs memory check <record> <leg> context=<B> buffer=<B> | memory record <record> <leg> ' +
-        '<kama> <why> context=<B> buffer=<B> | time check <record> <machine> <leg> render=<ms> decode=<ms> | time record ' +
-        '<record> <machine> <about> <kama> <emcc> <why> <leg>.<what>=<ms>,... | instructions check <record> <required|optional> ' +
-        '<arch> <cc> <libc> <valgrind> runs=<n>,<n>,<n> | instructions record <record> <arch> <cc> <libc> <valgrind> <kama> ' +
-        '<why> runs=<n>,<n>,<n>', 2];
+    out = ['usage: node tools/loop-cost.mjs <memory|time|instructions> <check|record> [--example <name>] ...: memory check ' +
+        '<record> <leg> <part>=<B>... | memory record <record> <leg> <kama> <why> <part>=<B>... | time check <record> ' +
+        '<machine> <leg> render=<ms> decode=<ms> | time record <record> <machine> <about> <kama> <emcc> <why> ' +
+        '<leg>.<what>=<ms>,... | instructions check <record> <required|optional> <arch> <cc> <libc> <valgrind> ' +
+        'runs=<n>,<n>,<n> | instructions record <record> <arch> <cc> <libc> <valgrind> <kama> <why> runs=<n>,<n>,<n>', 2];
 }
 console.log(out[0]);
 process.exit(out[1]);

@@ -60,8 +60,9 @@ a play's random pitch and volume, and `Oldest` (step 4, 2026-12-18), and buses u
 over 10 ms, a voice weighed through them when the mixer steals (step 5, decision 109, 2026-12-18), emitters and placed
 plays, the listener moved by the mixer, and a steal weighing distance (step 6, decision 110, 2026-12-18), and each
 source's start reported, and `examples/sfx`'s first form, offline to its golden on every leg and live natively and on
-both web routes, held bit for bit to its scene rebuilt from where each play started, and its player (step 7's first part
-and its second's first three pieces, decision 111, 2026-12-18); and AUD-47's first three parts, a hold, a ramp and
+both web routes, held bit for bit to its scene rebuilt from where each play started, its player, its player's web code
+held to its record, and its costs measured, the scene's instructions counted on CI's Linux job (step 7's first part and
+its second's first five pieces, decision 111, 2026-12-18 and 19); and AUD-47's first three parts, a hold, a ramp and
 a target from now, each begun where its command lands, the program side placing it there once the snapshot says, and each
 parameter's smoothing time, which makes its `setValue` a ramp from now (decision 108, 2026-12-18). AUD-43 to AUD-45 shipped on 2026-12-16. The move to kyoten's pin, 0.9.1165, waits for kama's fix of KAMA_GAPS.md
 KAUD-22, as the owner chose on 2026-12-16, its KR-531 port made (`7550801`).
@@ -1716,10 +1717,44 @@ natively. What it built is SPEC.md; how, session by session, follows.
          71), its worklet's instance the loop's to the byte; the isolated route 114,190 B, 13,954 more. Red first, 5 new
          crafted cases and the gate's two sfx steps with no record; the loop's three builds held to their record as
          before.
-       - **Next:** step 7's second part, its last pieces: the player's memory and times (`sfx cost`, held to
-         `examples/sfx/cost.json` as the loop's), its render's instructions a second of audio (`sfx count`, counted on
-         CI's Linux job), and the first part's FEATURES rows measured there. CI first: read `1b74075`'s run, its macOS
-         job the first to run the sfx web legs.
+       - **Step 7's second part, its fifth piece, built** (SPEC.md § `examples/sfx`): its costs, as the loop's. `sfx
+         cost` plays the scene 8 times over on one offline context and one mixer, its 104 plays in 24 s, the cues made
+         and the updates timed together, and its six sounds' decodes timed; the memory its offline context, its mixer
+         with the scene's buses, sounds and walker, and its sounds' buffers draw is held to `examples/sfx/cost.json`.
+         `sfx count <times>` plays the scene that many times over once, which the gate counts under Valgrind at 2 and 4
+         times. `tools/loop-cost.mjs`, `tools/update-loop-cost.sh` and `tools/legs.sh`'s readers and count take
+         `--example sfx`, the loop's by default, and the `-Oz` build takes any example; sfx's manifest gains the
+         `WASM_SIZE` target. The scene's update reads only the plays whose start it has not read, so an update's own cost
+         stays the mixer's however many plays were made. Details settled for the owner to object to:
+         - **the scene played 8 times over a render,** each time after the last's end, rather than a longer script: a
+           game keeps playing the same sounds, the record's figures are a second's, and 24 s keeps a render's time far
+           above the clock's resolution;
+         - **the context's memory is what is out at the render's end that is no other part's,** so what its graph keeps
+           for the plays would show as the context's growth; the run also says what was drawn while the scene played,
+           none today.
+       - **What it measured** (kama 0.9.1136, emcc 7.0.4): the offline context at the scene's options draws the loop's
+         to the byte on each leg, 2,658,372 B natively and 2,604,360 on wasm32, so the scene's plays draw nothing from
+         it; nothing is drawn while the scene plays, and the most out at once is the four parts' sum. The mixer with the
+         scene's buses, sounds and walker draws 31,608 B natively and 19,508 on wasm32, the six buffers 285,360 and
+         284,904. On this Mac, a podman machine busy on two of its cores, the scene's render is 2.994 ms of one core a
+         second of audio natively, about 4.7 times the loop's beside it, 3.197 on wasm and 6.306 at `-Oz`; its decodes
+         0.003, 0.012 and 0.017, mono files needing no split of channels.
+       - **Its proof:** its runs red first, `sfx cost` and `sfx count` having no runs of those names, and the tool's 10
+         `--example` cases each red against the tool that took none. 22 mutations, 19 caught, one of them by `sfx live`,
+         1 a cost alone that the count will show and 2 shown equivalent (SPEC.md § Proved by mutation, `examples/sfx`'s
+         first form). Two sharpenings came of it: the render's line says its plays, held by the gate, and a case holds
+         the count's warning words, from which CI's first count is read.
+       - **Its cost:** none to the package or the loop. The gate gains a few seconds here, two cost runs of 120 s of
+         audio and six count cases, and on CI's Linux job six runs of `sfx count` under Valgrind.
+       - **Found on the way:** the loop's render reads 0.627 to 0.654 ms of one core a second of audio here against its
+         record's 0.592, so its times warn on this Mac. That record was written on 2026-12-16 before the parameter pool
+         (`8106574`), whose 6.19 % more instructions CI's count recorded; the rest is the podman machine's load.
+       - **Next:** CI first: read `1b74075`'s macOS job, the first to run the sfx web legs, then this push's. Then
+         sfx's instructions from CI's Linux job's warning, recorded with `node tools/loop-cost.mjs instructions record
+         --example sfx` and the gate's `KAMA_AUDIO_INSTRUCTIONS=0` on sfx's leg dropped, as the loop's first count was
+         (`1c062a2`); then the first part's FEATURES rows measured: `tools/check-features.sh` reading a record's mixer
+         beside its context, and the sound tier's rows' budgets sfx's; and the loop's times re-recorded here, on a quiet
+         machine, with the pool's reason.
 
        **At the session of 2026-12-16** (the owner, on KAUD-22: "If we are not blocked by not bumping to latest kama we
        can continue on latest and wait... I know the linux box is working on const and it would be good for it to read

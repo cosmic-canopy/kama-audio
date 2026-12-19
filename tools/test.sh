@@ -785,18 +785,19 @@ fi
 # (decision 98, amended 2026-12-14): information, never a failure, since a time is the machine's and its load's. A time
 # over its record's band says `warn`, with the machine's load; what fails is a run that never said its times, a time of
 # nothing, or a record that cannot be read. Held to crafted runs first, below.
-costTimesSaid() {
-    local leg="$1" log="$2" times said code=0
-    if ! times="$(costTimes "$log")"; then
-        echo "FAIL examples/loop's costs, $leg: the run never said its times"
+costTimesSaid() {   # <leg> <log> [<example>, the loop's by default, held to examples/<example>/cost.json]
+    local leg="$1" log="$2" example="${3:-loop}" times said code=0 record="$COST_RECORD" named=()
+    [ "$example" = loop ] || { record="$(costRecord "$example")"; named=(--example "$example"); }
+    if ! times="$(costTimes "$log" "$example")"; then
+        echo "FAIL examples/$example's costs, $leg: the run never said its times"
         failed=1
         return
     fi
-    said="$(node "$ROOT/tools/loop-cost.mjs" time check "$COST_RECORD" "${KAMA_AUDIO_MACHINE:-}" "$leg" $times 2>&1)" && code=0 || code=$?
+    said="$(node "$ROOT/tools/loop-cost.mjs" time check ${named[@]+"${named[@]}"} "$record" "${KAMA_AUDIO_MACHINE:-}" "$leg" $times 2>&1)" && code=0 || code=$?
     case "$said" in
         "warn "*" over its record's "*) said="$said; the machine's load: $(uptime 2>/dev/null | sed 's/.*load average[s]*: //')" ;;
     esac
-    echo "${said:0:5}examples/loop's costs: ${said:5}"
+    echo "${said:0:5}examples/$example's costs: ${said:5}"
     if [ "$code" != 0 ]; then
         [ "${said:0:4}" = FAIL ] || echo "FAIL tools/loop-cost.mjs time check: exit $code"
         failed=1
@@ -966,39 +967,71 @@ else
     } > "$dir/run.log"
     gateCase "costTimes: a run's times read as the tool takes them" "render=1.397 decode=0.022" "$(costTimes "$dir/run.log")"
     gateCase "costMemory: a run's memory read as the tool takes it" "context=2394428 buffer=384200" "$(costMemory "$dir/run.log")"
+
+    # `--example <name>` after the kind and the command names the example whose record it is, the loop's by default
+    # (AUD-30's step 7): sfx's memory is three parts, its offline context's, its mixer's and its six sounds' buffers',
+    # its times the loop's two, and every way to write its record names it.
+    sfxMem='{"memory":{"wasm":{"history":[{"date":"2026-12-19","kama":"0.9.1136","context":100,"mixer":60,"buffers":50,"why":"first"}]}}}'
+    sfxRaise='raising the record takes a written reason (tools/update-loop-cost.sh --example sfx memory "<why>")'
+    costCase "sfx's memory at its record passes, naming its three parts" \
+        $'ok   sfx\'s memory on the wasm leg, its context 100 B, its mixer 60 B and its buffers 50 B, as its record says\nexit 0' \
+        "$sfxMem" memory check --example sfx record.json wasm context=100 mixer=60 buffers=50
+    costCase "sfx's mixer a byte over its record fails, naming sfx's way to raise it" \
+        "FAIL sfx's memory on the wasm leg, its context 100 B, its mixer 61 B and its buffers 50 B: its mixer 1 B over its record's 60 B: $sfxRaise"$'\nexit 1' \
+        "$sfxMem" memory check --example sfx record.json wasm context=100 mixer=61 buffers=50
+    costCase "sfx's memory takes its own parts" $'FAIL \'buffer\' is not one of context, mixer and buffers\nexit 1' \
+        "$sfxMem" memory check --example sfx record.json wasm context=100 buffer=50
+    costCase "sfx's memory takes every part" $'FAIL mixer and buffers not given\nexit 1' \
+        "$sfxMem" memory check --example sfx record.json wasm context=100
+    costCase "an example that is none fails" $'FAIL \'other\' is not an example: they are loop and sfx\nexit 1' \
+        "$sfxMem" memory check --example other record.json wasm context=100
+    costCase "--example with no name fails" $'FAIL --example names no example: they are loop and sfx\nexit 1' - memory check --example
+    costCase "sfx's times name it" \
+        "warn sfx's times on the native leg, its render 1.000 ms and its decode 0.020 ms of one core a second of audio: the record has no times for the machine other (KAMA_AUDIO_MACHINE): write them with tools/update-loop-cost.sh --example sfx times \"<why>\""$'\nexit 0' \
+        "$oneTime" time check --example sfx record.json other native render=1.0 decode=0.02
+    rm -f "$dir/sfx.json"
+    lc memory record --example sfx sfx.json wasm 0.9.1136 'the first measurement' context=100 mixer=60 buffers=50 > /dev/null
+    said="$(node -e 'const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); const e = r.memory.wasm.history[0]; console.log(r.measures.slice(0, 22) + "|" + [e.context, e.mixer, e.buffers].join(","))' "$dir/sfx.json" 2>&1 || true)"
+    gateCase "loop-cost: sfx's new record says it is sfx's, its memory in its three parts" "examples/sfx's costs (|100,60,50" "$said"
+    gateCase "loop-cost: sfx's memory record that changes nothing is refused" \
+        $'FAIL the record already says 100 B, 60 B and 50 B for the wasm leg\nexit 1' \
+        "$(lc memory record --example sfx sfx.json wasm 0.9.1136 again context=100 mixer=60 buffers=50)"
 fi
 # `instructionsCounted <loop> <record> <valgrind> <arch> <cc> <libc>`: examples/loop's render counted in the instructions it
-# executes (AUD-45), `loop count` under Valgrind's cachegrind (countLoopRuns), and held to the record's last count on this
+# executes (AUD-45), `loop count` under Valgrind's cachegrind (countRuns), and held to the record's last count on this
 # toolchain, the processor's architecture, the C compiler kama builds with, the C library and Valgrind: a rise fails until
 # it is written down, as the memory's does. Where KAMA_AUDIO_INSTRUCTIONS=1, as on CI's Linux job, a machine with no
 # valgrind fails, and so does a toolchain the record lacks; elsewhere each says so and passes. Held to a fake valgrind
 # first, below.
+# `instructionsCounted <program> <record> <valgrind> <arch> <cc> <libc> [<example>]` counts examples/sfx's the same way
+# (AUD-30's step 7), `sfx count` at 2 and 4 times its scene.
 instructionsCounted() {
-    local loop="$1" record="$2" valgrind="$3" need=optional runs said code=0
+    local loop="$1" record="$2" valgrind="$3" example="${7:-loop}" need=optional runs said code=0 named=()
+    [ "$example" = loop ] || named=(--example "$example")
     [ "${KAMA_AUDIO_INSTRUCTIONS:-}" = 1 ] && need=required
     if ! command -v "$valgrind" > /dev/null 2>&1; then
         if [ "$need" = required ]; then
-            echo "FAIL examples/loop's instructions: no $valgrind on PATH, and KAMA_AUDIO_INSTRUCTIONS=1 asks for them"
+            echo "FAIL examples/$example's instructions: no $valgrind on PATH, and KAMA_AUDIO_INSTRUCTIONS=1 asks for them"
             failed=1
         else
-            echo "skip no $valgrind on PATH: the loop's instructions are counted where Valgrind runs, Linux (AUD-45)"
+            echo "skip no $valgrind on PATH: examples/$example's instructions are counted where Valgrind runs, Linux (AUD-45)"
         fi
         return
     fi
     if [ ! -e "$loop" ]; then
-        echo "FAIL examples/loop's instructions: no release build to count"
+        echo "FAIL examples/$example's instructions: no release build to count"
         failed=1
         return
     fi
-    if ! runs="$(countLoopRuns "$loop" "$valgrind")"; then
+    if ! runs="$(countRuns "$loop" "$valgrind" "$example")"; then
         printf '%s\n' "$runs" | sed '$d'
-        echo "FAIL examples/loop's instructions: $(printf '%s\n' "$runs" | tail -n 1)"
+        echo "FAIL examples/$example's instructions: $(printf '%s\n' "$runs" | tail -n 1)"
         failed=1
         return
     fi
-    said="$(node "$ROOT/tools/loop-cost.mjs" instructions check "$record" "$need" "$4" "$5" "$6" \
+    said="$(node "$ROOT/tools/loop-cost.mjs" instructions check ${named[@]+"${named[@]}"} "$record" "$need" "$4" "$5" "$6" \
         "$("$valgrind" --version 2>&1 | head -n 1)" "$runs" 2>&1)" && code=0 || code=$?
-    echo "${said:0:5}examples/loop's instructions: ${said:5}"
+    echo "${said:0:5}examples/$example's instructions: ${said:5}"
     if [ "$code" != 0 ]; then
         [ "${said:0:4}" = FAIL ] || echo "FAIL tools/loop-cost.mjs instructions check: exit $code"
         failed=1
@@ -1072,6 +1105,9 @@ else
     costCase "an entry without 3 runs fails" \
         "FAIL the last count on $toolchain, of 2026-12-16, does not give 3 runs, each a whole number of instructions"$'\nexit 1' \
         "$(insOf "$(ins 1000,1000 two)")" instructions check record.json required "${tc[@]}" runs=1000,1000,1000
+    costCase "sfx's count with none on the toolchain names sfx's way to write one" \
+        "warn sfx's render, 1000 instructions a second of audio on $toolchain: the record has no count on that toolchain: write one with tools/update-loop-cost.sh --example sfx instructions \"<why>\""$'\nexit 0' \
+        "$oneMem" instructions check --example sfx record.json optional "${tc[@]}" runs=1000,1000,1000
     costCase "a need that is neither required nor optional fails" $'FAIL \'maybe\' is neither required nor optional\nexit 1' \
         "$oneIns" instructions check record.json maybe "${tc[@]}" runs=1000,1000,1000
     costCase "a toolchain not named in full fails" \
@@ -1123,14 +1159,19 @@ else
 
     # The leg on a fake valgrind: it prints the line `loop count <s>` prints, its frames FAKE_RATE a second, and a count
     # of FAKE_START plus FAKE_PER a second, on its exit status FAKE_EXIT; so a run of the leg is held without Valgrind,
-    # and the count's start falls out of the two lengths or the case fails.
-    mkdir -p "$dir/bin" "$dir/loop"
+    # and the count's start falls out of the two lengths or the case fails. Handed sfx, it prints `sfx count <times>`'s
+    # line, its frames FAKE_RATE a time, the scene's 144,000 by default, and FAKE_PER is then a time's, 3 s of audio.
+    mkdir -p "$dir/bin" "$dir/loop" "$dir/sfx"
     : > "$dir/loop/loop"
+    : > "$dir/sfx/sfx"
     cat > "$dir/bin/valgrind" <<'FAKE'
 #!/usr/bin/env bash
 [ "$1" = --version ] && { echo valgrind-3.25.1; exit 0; }
 s="${@: -1}"
-echo "loop: count, rendered $((s * ${FAKE_RATE:-48000})) frames at 48000 Hz offline, once"
+example="$(basename "${@: -3:1}")"
+each=48000
+[ "$example" = sfx ] && each=144000
+echo "$example: count, rendered $((s * ${FAKE_RATE:-$each})) frames at 48000 Hz offline, once"
 n=$((${FAKE_START:-123457} + s * ${FAKE_PER:-1000}))
 n="$(echo "$n" | awk '{ s = ""; while (length($0) > 3) { s = "," substr($0, length($0) - 2) s; $0 = substr($0, 1, length($0) - 3) } print $0 s }')"
 [ -n "${FAKE_SILENT:-}" ] || echo "==4242== I refs:        $n" >&2
@@ -1139,12 +1180,14 @@ FAKE
     chmod +x "$dir/bin/valgrind"
     printf '%s' "$oneIns" > "$dir/counts.json"
     # Its lines by their first word and its verdict, run in this shell so its `failed` holds.
-    countSaid() {   # <KAMA_AUDIO_INSTRUCTIONS> <valgrind> <cc> [<env>=<value>...]
+    countSaid() {   # [sfx] <KAMA_AUDIO_INSTRUCTIONS> <valgrind> <cc> [<env>=<value>...]: the loop's, or sfx's
+        local example=loop
+        if [ "$1" = sfx ]; then example=sfx; shift; fi
         local need="$1" vg="$2" cc="$3"
         shift 3
         failed=0
-        (export "$@"; KAMA_AUDIO_INSTRUCTIONS="$need" instructionsCounted "$dir/loop/loop" "$dir/counts.json" "$vg" x86_64 "$cc" 'glibc 2.42' \
-            > "$dir/said"; echo "$failed" > "$dir/failed")
+        (export "$@"; KAMA_AUDIO_INSTRUCTIONS="$need" instructionsCounted "$dir/$example/$example" "$dir/counts.json" "$vg" x86_64 "$cc" \
+            'glibc 2.42' "$example" > "$dir/said"; echo "$failed" > "$dir/failed")
         echo "$(cut -d' ' -f1 "$dir/said" | tr '\n' ' ')failed $(cat "$dir/failed")"
     }
     fake="$dir/bin/valgrind"
@@ -1166,6 +1209,18 @@ FAKE
         "$(countSaid 1 "$fake" 'clang 20.1.8' FAKE_PER=1000 FAKE_EXIT=1)"
     gateCase "instructionsCounted: a run that printed no count fails, printing its last lines" "loop: FAIL failed 1" \
         "$(countSaid 1 "$fake" 'clang 20.1.8' FAKE_PER=1000 FAKE_SILENT=1)"
+    # sfx's (AUD-30's step 7): `sfx count` at 2 and 4 times the scene, the difference over the 6 s between them, so 3,000
+    # instructions a time are 1,000 a second, its record's.
+    gateCase "instructionsCounted: sfx's count at its record passes, a time of the scene 3 s of audio" "ok failed 0" \
+        "$(countSaid sfx 1 "$fake" 'clang 20.1.8' FAKE_PER=3000)"
+    gateCase "instructionsCounted: sfx's count an instruction a second over its record fails" "FAIL failed 1" \
+        "$(countSaid sfx 1 "$fake" 'clang 20.1.8' FAKE_PER=3003)"
+    gateCase "instructionsCounted: sfx's run that rendered a second a time, not the scene, fails" "sfx: ==4242== FAIL failed 1" \
+        "$(countSaid sfx 1 "$fake" 'clang 20.1.8' FAKE_PER=3000 FAKE_RATE=48000)"
+    countSaid sfx 0 "$fake" 'clang 21.1.0' FAKE_PER=3000 > /dev/null
+    gateCase "instructionsCounted: sfx's count on a toolchain its record lacks names sfx's way to write it" \
+        "warn examples/sfx's instructions: sfx's render, 1000 instructions a second of audio on x86_64, clang 21.1.0, glibc 2.42 and valgrind-3.25.1: the record has no count on that toolchain, its last on x86_64, clang 20.1.8, glibc 2.42 and valgrind-3.25.1: write one with tools/update-loop-cost.sh --example sfx instructions \"<why>\"" \
+        "$(head -n 1 "$dir/said")"
     rm -f "$dir/loop/loop"
     gateCase "instructionsCounted: no release build to count fails" "FAIL failed 1" \
         "$(countSaid 0 "$fake" 'clang 20.1.8' FAKE_PER=1000)"
@@ -1324,6 +1379,79 @@ for host in native wasm; do
     done
 done
 
+# examples/sfx's costs (AUD-30's step 7; decisions 90 and 98), as the loop's: `sfx cost`, from the harness's release
+# builds above, natively and on wasm under node. Its scene is played 8 times over on one offline context and one mixer, as
+# a game keeps playing, each render's cues made and updates run timed, ms of one core a second of the audio it made, and
+# its six sounds' decodes the same; and the memory its offline context at the scene's options, its mixer with the scene's
+# buses, sounds and walker, and its sounds' buffers draw from a counted memory. Its memory is held to
+# examples/sfx/cost.json on each leg, a pointer width, and its times compared with the record of a machine that names
+# itself in KAMA_AUDIO_MACHINE, warning and never failing, as the loop's are.
+for host in native wasm; do
+    step "examples/sfx's costs, $host, release (sfx cost)"
+    if [ "$host" = wasm ] && ! haveWasm; then
+        echo "skip no emcc or node on PATH (run from an interactive UCRT64 shell on Windows, bash -lic)"
+        continue
+    fi
+    built="$OUT/sfx-native-release/sfx$EXE"
+    [ "$host" = wasm ] && built="$OUT/sfx-wasm-release/sfx.js"
+    if [ ! -e "$built" ]; then
+        echo "FAIL examples/sfx's costs, $host: no release build to measure"
+        failed=1
+        continue
+    fi
+    log="$OUT/run-sfx-cost-$host.log"
+    runSfxLeg "$host" release cost "$log" || failed=1
+    sfxHeld "$log" "cost, $host, release" release \
+        '^sfx: cost, render: [0-9.]* ms of one core per second of audio, the median of 3 renders of the scene 8 times over, its 104 plays in 1152000 frames at 48000 Hz offline after 2 untimed ' \
+        '^sfx: cost, decode: [0-9.]* ms of one core per second of audio, the median of 3 decodes of its 6 sounds. 71040 frames at 48000 Hz ' \
+        '^sfx: cost, memory: '
+    if memory="$(costMemory "$log" sfx)"; then
+        said="$(node tools/loop-cost.mjs memory check --example sfx "$(costRecord sfx)" "$host" $memory 2>&1)" && code=0 || code=$?
+        echo "${said:0:5}examples/sfx's costs: ${said:5}"
+        if [ "$code" != 0 ]; then
+            [ "${said:0:4}" = FAIL ] || echo "FAIL tools/loop-cost.mjs memory check: exit $code"
+            failed=1
+        fi
+    else
+        echo "FAIL examples/sfx's costs, $host: the run never said its memory"
+        failed=1
+    fi
+    costTimesSaid "$host" "$log" sfx
+done
+# `sfx count <times>` (AUD-45's way, AUD-30's step 7), the run sfx's instructions are counted on, natively at release on
+# every machine, so it is held where Valgrind does not run: the scene rendered offline that many times over, once,
+# saying its frames; any other shape, and a number outside 1 to 200, refused by name.
+step "examples/sfx's count run, native, release (sfx count)"
+sfxCountRefused() {   # <the line it must refuse with> <argument>...
+    local want="$1" said shown="no times"
+    shift
+    said="$(cd "$OUT/sfx-native-release" && "./sfx$EXE" count "$@" 2>&1 | tr -d '\r'; echo "exit ${PIPESTATUS[0]}")"
+    [ "$#" = 0 ] || shown="$(printf "'%s' " "$@" | sed 's/ $//')"
+    gateCase "sfx's count refuses $shown by name" "build: release"$'\n'"harness: in"$'\n'"$want"$'\n'"exit 1" "$said"
+}
+if [ ! -e "$OUT/sfx-native-release/sfx$EXE" ]; then
+    echo "FAIL examples/sfx's count run: no release build to run"
+    failed=1
+else
+    said="$(cd "$OUT/sfx-native-release" && "./sfx$EXE" count 2 2>&1 | tr -d '\r'; echo "exit ${PIPESTATUS[0]}")"
+    gateCase "sfx's count renders its scene twice over once, saying its frames" \
+        "build: release"$'\n'"harness: in"$'\n'"sfx: count, rendered 288000 frames at 48000 Hz offline, once"$'\n'"exit 0" "$said"
+    takes="FAIL sfx: count takes a whole number of times to play the scene, from 1 to 200"
+    sfxCountRefused "$takes, and nothing else"
+    sfxCountRefused "$takes, and nothing else" 2 2
+    sfxCountRefused "$takes, not '0'" 0
+    sfxCountRefused "$takes, not '201'" 201
+    sfxCountRefused "$takes, not 'x'" x
+fi
+# examples/sfx's instructions (AUD-45's way, AUD-30's step 7): `sfx count` at 2 and 4 times its scene under Valgrind's
+# cachegrind, three runs, each run's difference over the 6 s between them the scene's render's instructions a second of
+# audio, held to examples/sfx/cost.json on its toolchain as the loop's are. Its first count on CI's toolchain is read
+# from this step's warning there, so until it is recorded a toolchain the record lacks warns here even where
+# KAMA_AUDIO_INSTRUCTIONS=1: the commit that records it drops the override, as the loop's first count was (0eb86a7).
+step "examples/sfx's instructions, native, release (sfx count, under Valgrind's cachegrind)"
+KAMA_AUDIO_INSTRUCTIONS=0 instructionsCounted "$OUT/sfx-native-release/sfx$EXE" "$(costRecord sfx)" valgrind "$(uname -m)" \
+    "$(countCc)" "$(countLibc)" sfx
+
 # examples/sfx's player build (AUD-30's step 7; decisions 90, 96 and 97), each mode: `--select PART=SFX_PLAYER` leaves
 # the harness out, so it refuses a harness's run by name, and ships its six sounds alone, its golden left out with the
 # harness's `assets`. Its own run, `sfx play [--volume <0 to 100>]`, takes a whole number from 0 to 100 or nothing and
@@ -1366,7 +1494,9 @@ for mode in debug release; do
         sfxPlayRefused "$playTakes" play --loud 0
         sfxPlayRefused "$playTakes" play --volume 0 --volume 0
         sfxPlayRefused "FAIL sfx: the player's build carries no harness: the run names 'live'" live
-        sfxPlayRefused "FAIL sfx: no run named 'loud': the runs are 'offline', 'live' and 'play'" loud
+        sfxPlayRefused "FAIL sfx: the player's build carries no harness: the run names 'cost'" cost
+        sfxPlayRefused "FAIL sfx: the player's build carries no harness: the run names 'count'" count 2
+        sfxPlayRefused "FAIL sfx: no run named 'loud': the runs are 'offline', 'live', 'cost', 'count' and 'play'" loud
     fi
 done
 

@@ -4064,9 +4064,36 @@ path, with `reproducible-float` and `AUDIO_WAV` on.
   or the six sounds, each built at `--release` with its harness left out and run through Closure.
   `tools/update-web-size.sh --example sfx <page|isolated> "<why>"` alone writes an entry. Its worklet's instance is the
   loop's to the byte, since the audio side renders every kind of node whichever a program makes.
+- **Its costs are measured as the loop's are** (decisions 90 and 98; `examples/sfx/cost.json`, `tools/loop-cost.mjs
+  --example sfx`):
+  - the harness's `sfx cost` plays the scene 8 times over on one offline context and one mixer, each time after the
+    last's end, as a game keeps playing (`Scene.playedOver`): its 104 plays in 1,152,000 frames (24 s), each cue made
+    before the update whose quantum begins at its scripted frame. Each play is held to have started there, and the
+    first time's steals as `sfx offline` holds them, so what is timed is the scene;
+  - the whole render, the cues made and the updates, is timed in ms of one core a second of the audio it made, the
+    median of 3 renders after 2 untimed; the six sounds' decodes before each render are timed the same way, a second
+    being the frames decoded;
+  - its memory is drawn from a counted `AudioMemory` (decision 36) in three parts, each held to the record a pointer
+    width as the loop's is: the offline context's at the scene's options, which is everything out at the render's end
+    that is no other part's, so what its graph still holds for the plays and what a render kept show as its growth; its
+    mixer's, with the scene's buses, sounds and walker; and its six sounds' buffers'. The render's own output is apart.
+    The run also says what was drawn while the scene played and held at its end, and the most out at once;
+  - `Scene.update` reads the start of each play not yet read and passes over the rest, so an update's own cost stays the
+    mixer's however many plays were made;
+  - the harness's `sfx count <times>` plays the scene that many times over offline once, from 1 to 200, as each of
+    `sfx cost`'s renders does, untimed, and says the frames it rendered. No argument or more than one, and a number
+    outside 1 to 200, are refused by name;
+  - the gate runs `sfx cost` from the release builds natively and on wasm, holding its lines, its plays and its frames,
+    holding its memory to the record and comparing its times with it; and counts `sfx count` under Valgrind's
+    cachegrind at 2 and 4 times the scene, three runs each, each run's difference over the 6 s between them the
+    scene's render's instructions a second of audio, held to the record on its toolchain as the loop's are;
+  - `tools/update-loop-cost.sh --example sfx <memory|times|instructions> "<why>"` writes the record. The tool's
+    `--example` is held to 10 crafted cases, the gate's leg to 4 runs of a fake `valgrind` handed sfx, and `sfx count`
+    to 6 cases natively; the player refuses `cost` and `count` by name.
 - **Its files are named by group,** as the loop's are: `FILES`'s `SFX_FILES`, the default, ships `assets/`, and
   `SFX_NO_FILES` none; `PART`'s `SFX_HARNESS`, the default, adds its golden, and `SFX_PLAYER` carries no harness,
-  refusing `offline` and `live` by name. Each run's first two lines name the build and whether the harness is in. Its golden check, its recording device and its page JS are the loop's
+  refusing `offline`, `live`, `cost` and `count` by name. Each run's first two lines name the build and whether the
+  harness is in. Its golden check, its recording device and its page JS are the loop's
   (`src/golden.kama`, `src/recorder.kama`, `js/sfx.js`).
 - **Publishing:** the package carries the example without its golden, as it carries the loop. The WAVs ship, since the
   example cannot play without them.
@@ -5740,3 +5767,22 @@ isolated route; and the gate's `playedThrough` on its crafted lines; each file r
 - **shown equivalent:** the run ending before every cue was made, which needs a tick 179 ms late, since the last cue is
   scripted 8,576 frames before the scene's end and the cues due are made before each update; and a cue's refusal
   passed over, since no cue of the scene is refused, as `sfx offline` holds on every leg.
+
+Its costs' runs were seen red first, `sfx cost` and `sfx count` having no runs of those names, and the cost tool's
+`--example` cases each red first against the tool that took none. **22 mutations, 19 caught, one of them by `sfx live`
+rather than the cost run, 1 a cost alone and 2 shown equivalent** (`.scratch/aud30-step7/costmut/muts.json`, the
+example built natively at release and its cost and count steps run as the gate runs them; the scene's cursor also under
+`sfx live` natively in debug; the count's leg on its fake `valgrind`; and the player's refusals in debug; each file
+restored byte for byte):
+- **caught:** `playedOver` repeating nothing or each time landing on the one before; the mixer's memory 8 B over, the
+  output taken at half its size, the decodes' frames the last sound's alone, the scene played 7 times over, and the
+  mixer's memory read as the buffers'; `count` playing the scene once whatever it is asked, taking 201 times, 0 times
+  or two arguments, and running `cost`; the count's leg taking sfx at a second a time, its difference over 2 s, sfx
+  counted as the loop, and the tool never told the example, this last once a case held the warning's words, CI's first
+  count being read from them; and the player refusing `cost` under the count's name, or taking `count` in silence;
+- **caught by `sfx live`:** the scene's cursor passing a play not yet reported started, which offline cannot reach,
+  since an offline update reports each play it starts;
+- **a cost alone:** each update walking every play made, which the count shows once it is recorded;
+- **shown equivalent:** the starts' guard never firing, unreachable while the scene is right, as `sfx offline` holds the
+  same starts; and the context's memory read as the render starts rather than at its end, since nothing is drawn while
+  the scene plays.

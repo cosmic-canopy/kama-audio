@@ -28,7 +28,10 @@ import {
     audio::sound::Emitter, audio::sound::EmitterOptions, audio::sound::Bus, audio::sound::BusOptions,
 };
 
-export { QUANTUM, SCENE_FRAMES, CUES, Scene, mixerOptions, soundsDecoded, scriptedLandings, renderScene, framesAt };
+export {
+    QUANTUM, SCENE_QUANTA, SCENE_FRAMES, CUES, Scene, mixerOptions, fileName, soundsDecoded, scriptedLandings, renderScene,
+    framesAt,
+};
 
 comptime int64 QUANTUM = 128;
 comptime int64 SCENE_QUANTA = 1125;
@@ -131,6 +134,7 @@ type resource Scene<C: BaseAudioContext> {
     DynamicArray<int64> started;     // the frame each started on, as the mixer reported it, or -1
     DynamicArray<int64> madeIn;      // the update each was made before, counted from 0
     DynamicArray<int64> heads;       // the playhead that update settled, or -1 before it
+    isize settled;                   // the cues before it have their playhead and their start read
     int64 updates;
 
     private ctor of(Mixer<C> mixer, Bus steps, Bus shots, Sound footstep, Sound gunshot, Emitter walker) {
@@ -145,6 +149,7 @@ type resource Scene<C: BaseAudioContext> {
         this.started = DynamicArray::<int64>.empty();
         this.madeIn = DynamicArray::<int64>.empty();
         this.heads = DynamicArray::<int64>.empty();
+        this.settled = 0;
         this.updates = 0;
     }
 
@@ -190,6 +195,23 @@ type resource Scene<C: BaseAudioContext> {
         Emitter walker = match (give madeWalker) { case Ok(value: w): give w; case Err(error: e): { return Result::Err(error: e); } };
         return Result::Ok(value: Scene.of(mixer: give m, steps: give steps, shots: give shots, footstep: give footstep,
                                           gunshot: give gunshot, walker: give walker));
+    }
+
+    // The script played `times` over, each time SCENE_QUANTA quanta after the last began, as a game keeps playing: the
+    // cost run's (src/cost.kama). Made before any cue is.
+    public fn void playedOver(int64 times) {
+        DynamicArray<Cue> once = script();
+        int64 t = 1;
+        while (t < times) {
+            isize i = 0;
+            while (i < once.length()) {
+                Cue c = once[i];
+                c.quantum = c.quantum + t * SCENE_QUANTA;
+                this.cues.add(item: c);
+                i = i + 1;
+            }
+            t = t + 1;
+        }
     }
 
     // The context its mixer owns.
@@ -304,12 +326,13 @@ type resource Scene<C: BaseAudioContext> {
     }
 
     // The mixer's update, then the playhead it settled kept for each cue made before it, and where each play not yet
-    // reported started, read.
+    // reported started, read. The cues whose both are read are passed over, so an update's own cost stays the mixer's
+    // however many plays were made.
     public fn void update() {
         this.mixer.update();
         this.updates = this.updates + 1;
         int64 head = this.playhead();
-        isize i = 0;
+        isize i = this.settled;
         while (i < this.voices.length()) {
             if (this.heads[i] < 0) { this.heads[i] = head; }
             if (this.started[i] < 0) {
@@ -317,6 +340,9 @@ type resource Scene<C: BaseAudioContext> {
                 match (f) { case Some(value: x): { this.started[i] = x; } case None: {} };
             }
             i = i + 1;
+        }
+        while (this.settled < this.voices.length() && this.started[this.settled] >= 0) {
+            this.settled = this.settled + 1;
         }
     }
 

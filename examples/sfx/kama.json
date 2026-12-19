@@ -23,6 +23,7 @@
     "TARGET": {
       "HOST": {},
       "WASM": {},
+      "WASM_SIZE": { "triple": "wasm32-emscripten-none", "release": { "optimize": "size" } },
       "WEB_PAGE": {
         "triple": "wasm32-emscripten-none",
         "assets": "instance",

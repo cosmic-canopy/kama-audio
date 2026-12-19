@@ -10,6 +10,11 @@
 //   miniaudio's null device, recorded, every frame (src/live.kama); on the web on the package's web device on either
 //   route, as the build is (`--target WASM` or `WEB_PAGE`), on the browser's fake output, read through an analyser and
 //   stitched (src/weblive.kama).
+// - `sfx cost`: what the scene costs, as `loop cost` measures the loop (decisions 90 and 98): its render and its sounds'
+//   decodes in ms of one core a second of audio, and the memory its offline context, its mixer and its sounds' buffers
+//   draw, the gate holding the memory to cost.json and comparing the times with it. `sfx count <times>` plays the
+//   scene that many times over offline once, nothing timed, the run the gate counts its instructions on under
+//   Valgrind (AUD-45, src/cost.kama).
 // - `sfx play [--volume <0 to 100>]`, every build's: the scene played on the platform's default output, natively
 //   miniaudio's and on the web the package's web device on either route, as a game makes its plays, to the scene's end,
 //   its master at the volume over 100, 100 by default, as the loop's player is (decision 97). It says the master's gain,
@@ -24,7 +29,8 @@
 // run to.
 
 import {
-    core::println, core::env::args, core::env::Args, std::fmt::Parseable, std::fmt::ParseError, offline, live, play,
+    core::println, core::env::args, core::env::Args, std::fmt::Parseable, std::fmt::ParseError, offline, live, cost,
+    count, play,
 };
 
 // The run named by the program's first argument, or "" when none was given.
@@ -81,10 +87,12 @@ fn uint8 main() {
     string run = runNamed();
     if (run == "offline") { return offline(); }
     if (run == "live") { return live(); }
+    if (run == "cost") { return cost(); }
+    if (run == "count") { return count(); }
     if (run == "play") {
         Optional<int32> volume = volumeAsked();
         return match (volume) { case Some(value: v): play(volume: v); case None: 1; };
     }
-    println(s: "FAIL sfx: no run named '${run}': the runs are 'offline', 'live' and 'play'");
+    println(s: "FAIL sfx: no run named '${run}': the runs are 'offline', 'live', 'cost', 'count' and 'play'");
     return 1;
 }

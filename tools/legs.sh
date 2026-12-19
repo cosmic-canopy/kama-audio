@@ -141,57 +141,71 @@ measurePlayer() {   # <example> <page|page-no-wav|isolated>
     for i in "${!names[@]}"; do printf '%s=%s ' "${names[$i]}" "${sizes[$i]}"; done
 }
 
-# examples/loop's costs (decisions 98 and 99): `loop cost`, the harness's run, prints its render's and its decode's ms of
-# one core a second of audio and the memory its offline context and buffer draw, the memory held to
-# examples/loop/cost.json and the times compared with it (tools/loop-cost.mjs), which tools/update-loop-cost.sh writes. `costTimes <log>` and `costMemory <log>` read a run's
-# numbers as the tool takes them, or print nothing when the run did not say them.
+# An example's costs (decisions 98 and 99): `<example> cost`, the harness's run, prints its render's and its decode's ms of
+# one core a second of audio and the memory it draws, the memory held to examples/<example>/cost.json and the times
+# compared with it (tools/loop-cost.mjs), which tools/update-loop-cost.sh writes: examples/loop's, its offline context's
+# and its buffer's, and examples/sfx's (AUD-30's step 7), its offline context's, its mixer's and its sounds' buffers'.
+# `costTimes <log> [<example>]` and `costMemory <log> [<example>]`, the loop's by default, read a run's numbers as the
+# tool takes them, or print nothing when the run did not say them.
 COST_RECORD="examples/loop/cost.json"
+costRecord() { echo "examples/$1/cost.json"; }   # <example>
 costTimes() {
-    local render decode
-    render="$(sed -n 's/^loop: cost, render: \([0-9.]*\) ms of one core per second of audio, .*/\1/p' "$1")"
-    decode="$(sed -n 's/^loop: cost, decode: \([0-9.]*\) ms of one core per second of audio, .*/\1/p' "$1")"
+    local example="${2:-loop}" render decode
+    render="$(sed -n "s/^$example: cost, render: \([0-9.]*\) ms of one core per second of audio, .*/\1/p" "$1")"
+    decode="$(sed -n "s/^$example: cost, decode: \([0-9.]*\) ms of one core per second of audio, .*/\1/p" "$1")"
     [ -n "$render" ] && [ -n "$decode" ] && echo "render=$render decode=$decode"
 }
 costMemory() {
-    local context buffer
+    local context buffer mixer buffers line
+    if [ "${2:-loop}" = sfx ]; then
+        line="^sfx: cost, memory: \([0-9]*\) bytes drawn by the offline context at the scene's options and \([0-9]*\) by its mixer with the scene's buses, sounds and walker, beside its sounds' buffers' \([0-9]*\) and .*"
+        context="$(sed -n "s/$line/\1/p" "$1")"
+        mixer="$(sed -n "s/$line/\2/p" "$1")"
+        buffers="$(sed -n "s/$line/\3/p" "$1")"
+        [ -n "$context" ] && [ -n "$mixer" ] && [ -n "$buffers" ] && echo "context=$context mixer=$mixer buffers=$buffers"
+        return
+    fi
     context="$(sed -n "s/^loop: cost, memory: \([0-9]*\) bytes drawn by the offline context at the loop's options, beside the buffer's \([0-9]*\) and .*/\1/p" "$1")"
     buffer="$(sed -n "s/^loop: cost, memory: \([0-9]*\) bytes drawn by the offline context at the loop's options, beside the buffer's \([0-9]*\) and .*/\2/p" "$1")"
     [ -n "$context" ] && [ -n "$buffer" ] && echo "context=$context buffer=$buffer"
 }
-# examples/loop's instructions (AUD-45): `loop count <seconds>`, the harness's, renders the loop offline once, and
-# Valgrind's cachegrind counts every instruction it executes on a simulated processor, which no load moves. A count at 2 s
-# and one at 4 s, three times over: each run's difference over the 2 s between them is the render's instructions a second
-# of audio, what a run costs once (the program's start, the WAV's decode and the context's make) falling out of it.
-# `countInstructions <log>` reads cachegrind's count from a run's log, or prints nothing.
+# An example's instructions (AUD-45): `<example> count <n>`, the harness's, renders offline once, and Valgrind's
+# cachegrind counts every instruction it executes on a simulated processor, which no load moves. A count at a length and
+# one at twice it, three times over: each run's difference over the seconds between them is the render's instructions a
+# second of audio, what a run costs once (the program's start, the decode and the context's make) falling out of it.
+# examples/loop's `loop count <seconds>` renders the loop for 2 s and 4 s; examples/sfx's `sfx count <times>` renders its
+# 3 s scene 2 and 4 times over, 6 s and 12 s. `countInstructions <log>` reads cachegrind's count from a run's log, or
+# prints nothing.
 countInstructions() { sed -n 's/^==[0-9]*== I *refs: *\([0-9,]*\)$/\1/p' "$1" | tr -d ,; }
-# `countLoopRuns <loop> <valgrind>`: runs=<n>,<n>,<n>, each run's instructions a second of audio, as tools/loop-cost.mjs
-# takes them; or the failing run's last lines, then what went wrong, and a failure.
-countLoopRuns() {
-    local loop="$1" valgrind="$2" run seconds log frames counted at2 at4 runs=()
+# `countRuns <program> <valgrind> [<example>]`, the loop's by default: runs=<n>,<n>,<n>, each run's instructions a second
+# of audio, as tools/loop-cost.mjs takes them; or the failing run's last lines, then what went wrong, and a failure.
+countRuns() {
+    local program="$1" valgrind="$2" example="${3:-loop}" run n log frames counted at2 at4 runs=() each=48000 what=s
+    if [ "$example" = sfx ]; then each=144000; what=times; fi
     for run in 1 2 3; do
-        for seconds in 2 4; do
-            log="$OUT/count-loop-$seconds-$run.log"
-            if ! (cd "$(dirname "$loop")" && "$valgrind" --tool=cachegrind --cache-sim=no --cachegrind-out-file=/dev/null \
-                    "./$(basename "$loop")" count "$seconds") > "$log" 2>&1; then
+        for n in 2 4; do
+            log="$OUT/count-$example-$n-$run.log"
+            if ! (cd "$(dirname "$program")" && "$valgrind" --tool=cachegrind --cache-sim=no --cachegrind-out-file=/dev/null \
+                    "./$(basename "$program")" count "$n") > "$log" 2>&1; then
                 tail -n 20 "$log"
-                echo "its run $run of $seconds s failed"
+                echo "its run $run of $n $what failed"
                 return 1
             fi
-            frames=$((seconds * 48000))
-            if ! tr -d '\r' < "$log" | grep -qx "loop: count, rendered $frames frames at 48000 Hz offline, once"; then
+            frames=$((n * each))
+            if ! tr -d '\r' < "$log" | grep -qx "$example: count, rendered $frames frames at 48000 Hz offline, once"; then
                 tail -n 20 "$log"
-                echo "its run $run of $seconds s did not say it rendered its $frames frames"
+                echo "its run $run of $n $what did not say it rendered its $frames frames"
                 return 1
             fi
             counted="$(countInstructions "$log")"
             if [ -z "$counted" ]; then
                 tail -n 20 "$log"
-                echo "its run $run of $seconds s printed no count"
+                echo "its run $run of $n $what printed no count"
                 return 1
             fi
-            if [ "$seconds" = 2 ]; then at2="$counted"; else at4="$counted"; fi
+            if [ "$n" = 2 ]; then at2="$counted"; else at4="$counted"; fi
         done
-        runs+=("$(((at4 - at2) / 2))")
+        runs+=("$(((at4 - at2) * 48000 / (2 * each)))")
     done
     echo "runs=$(IFS=,; echo "${runs[*]}")"
 }
@@ -201,12 +215,12 @@ countLoopRuns() {
 countCc() { clang --version 2>/dev/null | sed -n '1s/.*clang version \([0-9][0-9.]*\).*/clang \1/p'; }
 countLibc() { getconf GNU_LIBC_VERSION 2>/dev/null || true; }
 
-# The harness at --release optimized for size (-Oz), a size-first program's level, into $OUT/loop-wasm-oz/: its times are
-# recorded beside the compared ones (FEATURES.md § Budget), never compared.
-buildLoopWasmOz() {
-    if ! "$KAMA" build examples/loop/kama.json --release --target WASM_SIZE -o "$OUT/loop-wasm-oz/loop.js" \
-            > "$OUT/build-loop-wasm-oz.log" 2>&1; then
-        tail -n 20 "$OUT/build-loop-wasm-oz.log"
+# An example's harness at --release optimized for size (-Oz), a size-first program's level, into
+# $OUT/<example>-wasm-oz/: its times are recorded beside the compared ones (FEATURES.md § Budget), never compared.
+buildWasmOz() {   # <example>
+    if ! "$KAMA" build "examples/$1/kama.json" --release --target WASM_SIZE -o "$OUT/$1-wasm-oz/$1.js" \
+            > "$OUT/build-$1-wasm-oz.log" 2>&1; then
+        tail -n 20 "$OUT/build-$1-wasm-oz.log"
         return 1
     fi
 }

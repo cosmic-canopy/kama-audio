@@ -1,0 +1,98 @@
+{
+  "measures": "examples/sfx's costs (AUD-30's step 7; AGENTS.audio.md decisions 90 and 98), measured by its harness's `sfx cost` (tools/loop-cost.mjs): the memory the offline context at the scene's options, the mixer at its options with the scene's buses, sounds and walker, and its six sounds' decoded buffers draw, a leg a pointer width; the scene's render and its sounds' decode in ms of one core a second of audio, a machine each; and the scene's render's instructions a second of audio, a toolchain each. Each entry is what sfx cost when it was written, and why.",
+  "memory": {
+    "native": {
+      "measures": "a native build at --release, 64-bit",
+      "history": [
+        {
+          "date": "2026-12-19",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2658372,
+          "mixer": 31608,
+          "buffers": 285360,
+          "why": "The first measurement (decision 98; AUD-30's step 7): the offline context at the scene's options, its declared capacities the defaults, draws what the loop's does to the byte on each leg, so the scene played 8 times over, its 104 plays over 24 s, draws nothing from it and leaves nothing held at the render's end; its mixer, 64 voices, with the scene's two buses, its two sounds of six variations between them and its walker, draws 31,608 B natively and 19,508 on wasm32; and its six sounds' buffers, 71,040 frames of mono, 285,360 and 284,904."
+        }
+      ]
+    },
+    "wasm": {
+      "measures": "a wasm build at --release under node, wasm32",
+      "history": [
+        {
+          "date": "2026-12-19",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2604360,
+          "mixer": 19508,
+          "buffers": 284904,
+          "why": "The first measurement (decision 98; AUD-30's step 7): the offline context at the scene's options, its declared capacities the defaults, draws what the loop's does to the byte on each leg, so the scene played 8 times over, its 104 plays over 24 s, draws nothing from it and leaves nothing held at the render's end; its mixer, 64 voices, with the scene's two buses, its two sounds of six variations between them and its walker, draws 31,608 B natively and 19,508 on wasm32; and its six sounds' buffers, 71,040 frames of mono, 285,360 and 284,904."
+        }
+      ]
+    }
+  },
+  "times": {
+    "mac-mini-m4": {
+      "about": "Apple M4, 10 cores, macOS 26.7.3",
+      "history": [
+        {
+          "date": "2026-12-19",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "legs": {
+            "native": {
+              "render": [
+                2.994,
+                2.993,
+                3.027,
+                2.986,
+                3.009
+              ],
+              "decode": [
+                0.003,
+                0.003,
+                0.003,
+                0.003,
+                0.003
+              ]
+            },
+            "wasm": {
+              "render": [
+                3.21,
+                3.182,
+                3.202,
+                3.186,
+                3.197
+              ],
+              "decode": [
+                0.012,
+                0.012,
+                0.012,
+                0.013,
+                0.012
+              ]
+            },
+            "wasm-oz": {
+              "render": [
+                6.295,
+                6.372,
+                6.307,
+                6.306,
+                6.291
+              ],
+              "decode": [
+                0.017,
+                0.017,
+                0.017,
+                0.017,
+                0.017
+              ]
+            }
+          },
+          "why": "The first times (decision 98; AUD-30's step 7), 5 runs a leg on this Mac at a load average of about 3, a podman machine busy on two of its ten cores, the loop's render reading 0.653 ms of one core a second of audio beside them, steady to the microsecond over three runs: the scene played 8 times over, its 104 plays and 9,000 updates of 128 frames, the cues made and the updates timed together; and its six sounds' decodes, mono, so a decode is a conversion with no channels to split."
+        }
+      ]
+    }
+  },
+  "instructions": {
+    "measures": "the instructions sfx's offline render of its scene executes a second of audio, counted by Valgrind's cachegrind (`sfx count` at 2 and at 4 times the scene, the difference over the 6 s between them), three runs an entry, each entry a toolchain's: the processor's architecture, the C compiler, the C library and Valgrind (AUD-45)",
+    "history": []
+  }
+}

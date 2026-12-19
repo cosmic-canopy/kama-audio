@@ -2883,3 +2883,34 @@ Read the same day for the first part's layout, at Godot's `ca637b8` (`servers/au
   means silence and 1 means no change" (`SetGameObjectOutputBusVolume`); miniaudio's `ma_sound_set_volume` is linear,
   with `ma_volume_db_to_linear` and `ma_engine_set_gain_db` beside it; Unity's `AudioSource.volume` and Unreal's
   multipliers are linear. Godot's API (`volume_db`) and the authoring tools' faders are dB.
+
+### 23.6 A level changed while its voices play (decision 109)
+
+Read on 2026-12-18 for step 5, the buses: whether each peer ramps a volume set on a playing sound or a bus, and over how
+long. Every point is from the peer's own docs or source; what none says is named so.
+- **FMOD Core** ramps a volume change on a `Channel` and a `ChannelGroup` alike, `ChannelControl::setVolumeRamp`,
+  "Default: True": "Volume changes when not paused will be ramped to the target value to avoid a pop sound"
+  (core-api-channelcontrol, 2.03). The ramp's length is in no doc page; a forum answer of 2020-06-16 gives "over 64
+  samples" (qa.fmod.com, thread 15883), and FMOD's staff advise leaving it on, since off gives "instant volume changes
+  and popping" (thread 19689). It is on or off, its length not the program's; `addFadePoint` ramps linearly between
+  sample-accurate points for a fade of a chosen length. Its mix block is 1,024 samples by default
+  (`System::setDSPBufferSize`). FMOD Studio's `Bus::setVolume` and `EventInstance::setVolume` say nothing of a ramp; a
+  seek speed moves a parameter "at a fixed rate when it is set to a new value".
+- **Wwise** ramps every input a mixer takes, "voice or bus", across one audio frame, its `AkRamp` from "the beginning"
+  to "the end of the buffer" (`IAkMixerPlugin.h`, lines 63 and 73, SDK 2017.2.1); a frame is 1,024 samples at 48 kHz on
+  many platforms, 21.3 ms (`AkSoundEngine.h`, line 156). `SetRTPCValue` takes a duration to interpolate over and a
+  curve, and warns against it when called every game frame (lines 2870–2887). The current SDK's wording was not
+  reachable.
+- **Unreal 4.18's mixer** ramps a source's volume across one callback buffer: `VolumeSourceParam.SetValue(Volume,
+  NumOutputFrames)`, its step `(InValue - CurrentValue) / InNumInterpFrames` (`AudioMixerSourceManager.cpp`, line 731;
+  `DSP/ParamInterpolator.h`, lines 20–36, from a public mirror). Its callback's default size, and UE5's, were not
+  verified.
+- **Godot** lerps a player's volume across one mix step, `buffer_size = 512`, "11ms with default mix rate"
+  (`servers/audio/audio_server.cpp`, lines 477–491 and 1339, master `1c20993e`), but a bus's volume is stored and
+  applied flat across the step, so a bus steps (lines 822–830 and 403–417).
+- **miniaudio** smooths nothing by default: `volumeSmoothTimeInPCMFrames` "Defaults to 0 in which case no smoothing is
+  used", for a sound and, through `defaultVolumeSmoothTimeInPCMFrames`, the engine (lines 11169, 11238 and 11317); a
+  group is a sound. Its spatializer's gain is smoothed over 8 ms by default (lines 77974–77980).
+- **Unity's** docs for `AudioSource.volume` and `AudioMixer.SetFloat` say nothing of a ramp; its issue 24176, "Audio
+  mixer clicks when changing volume in playmode", was a regression fixed in 6000.0.84f1.
+

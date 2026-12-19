@@ -70,9 +70,8 @@ kyoten's fps example (KYR-65).
   - **its check, `examples/sfx`'s first form:** a scripted scene, footsteps with variations around a listener and shots
     past a limit stolen, on two buses under the master. It is rendered offline to its golden on every leg, and played
     live natively and on both web routes, muted, as the loop is, its costs recorded as the loop's are.
-  - **asked on the way:** over how long a level changed while a voice plays ramps, when Buses' row is built, since
-    it ramps through its parameter's smoothing time (decision 108; Godot interpolates every change across its
-    512-frame step, and FMOD Core ramps one by default); and how far
+  - **asked on the way:** over how long a level changed while a voice plays ramps, decided for the buses when their
+    row came up: 10 ms by default, each bus able to set its own (decision 109); and how far
     ahead of the update's playhead a frame's plays are stamped on each route, measured.
 - **What it builds:**
   - the upper tier: sounds and their variations, sound definitions as data, voices, limits and stealing, virtual voices,

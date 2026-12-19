@@ -36,7 +36,7 @@ carrying none of the program's files (95), the loop's player measured on both we
 memory held and its times compared (98), its costs recorded with their causes (99), the loader that picks a web route
 (100), a device's errors with their cause (101), a second thread's start held to its own bound (102), the upper tier's
 voices, stealing, limit and variations (103), its mixer, emitters, fade and levels (104), a node's parameters past
-two (105) and its attributes (106), a stop's fade (107) and a parameter's change from now (108),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
+two (105) and its attributes (106), a stop's fade (107), a parameter's change from now (108) and a bus's glide (109),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
 This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
@@ -1456,7 +1456,11 @@ natively. What it built is SPEC.md; how, session by session, follows.
          cases print, where it named `param-landing`, so they hold it once it is marked. Its three rungs are built, and
          it stays `planned` until sfx, its example, measures its budget (step 7), as the rows of steps 1 to 4 do; AUD-47
          is done when AUD-30's buses, ducking and emitters change through it (ROADMAP_DETAIL.md § AUD-47).
-       - **Next:** step 5, the buses, the first upper-tier levels changed through AUD-47.
+       - **Step 5's question, asked and decided** (decision 109): a bus's level, the master's included, glides over 10
+         ms by default, each bus able to set its own, 0 included. Asked with the peers read at source (RESEARCH.md §
+         23.6): Godot ramps a player's volume over its 11 ms mix step and steps a bus's, Wwise ramps every input across
+         its 21 ms frame, FMOD Core over 64 samples, and miniaudio not at all. The owner took the recommendation.
+       - **Next:** step 5, the buses, built test-first on decision 109.
 
        **At the session of 2026-12-16** (the owner, on KAUD-22: "If we are not blocked by not bumping to latest kama we
        can continue on latest and wait... I know the linux box is working on const and it would be good for it to read
@@ -5552,6 +5556,24 @@ Those questions stay in kyoten's `audio.md`.
      - **Why:** a game's reaction is a target and a duration from where the audio thread takes it, as every engine read
        gives one, heard whole on every leg however late the program's frame; it lands, like theirs, up to a frame and a
        callback after its call, and the timed calls stay for what must land on an exact sample.
+109. **Decided on 2026-12-18: a bus's level, the master's included, glides over a smoothing time of 10 ms by default,
+     each bus able to set its own, 0 included** (AUD-30's step 5; decisions 103, 104 and 108; RESEARCH.md § 23.6).
+     - **The problem.** A bus's level set while its voices play steps every voice on it at once, which clicks; decision
+       108 gave each parameter a smoothing time, over which a set ramps from where its command lands, and left the
+       lower tier's at 0, Web Audio's. The upper tier sets its own levels' default.
+     - **The peers,** read at source: Godot ramps a player's volume over its 512-frame mix step, about 11 ms, but steps a
+       bus's; Wwise ramps every voice and bus input across its audio frame, 1,024 samples, 21 ms; FMOD Core ramps a
+       channel's and a group's volume, on by default, over 64 samples by an FMOD forum answer; miniaudio smooths nothing
+       by default.
+     - **The rule:** a bus's gain, the master's among them, takes a smoothing time of 10 ms at its make, the length of a
+       stopped voice's fade (decision 104) and near Godot's step, so a 1 to 0 change does not tick and a change is
+       heard whole within 10 ms. Sets every 16.7 ms, a frame at 60 fps, each finish their glide and hold until the
+       next, a staircase with no step. A bus may set its own, 0 a step, for a deliberate cut.
+     - **Turned down:** 21 ms, Wwise's frame, longer than a frame at 60 fps so a level moved each frame never holds,
+       but every change, a duck among them, late by about 21 ms; and 0, miniaudio's and Godot's for a bus, a step heard
+       at once, which leaves every glide to the game and clicks a fader moved each frame.
+     - **Why:** a level changed while voices play is a fader, a duck or a mix moving, never meant as a click, and the
+       peers that guard it take about one mix step; 10 ms is the package's one declick length, a stop's.
 
 ## Where the truth is
 

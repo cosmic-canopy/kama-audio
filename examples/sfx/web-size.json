@@ -51,6 +51,18 @@
           },
           "code": 160015,
           "why": "A buffer source's playhead in its snapshot row (AUD-49's step 1, decision 113): the audio side stages it each quantum, a slot's playback cleared at a node's make, and the far side's post compares it"
+        },
+        {
+          "date": "2026-12-19",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 102489,
+            "sfx.js": 13873,
+            "sfx-worklet.js": 43646
+          },
+          "code": 160008,
+          "why": "AUD-49's step 1 measured again at its commit (a107f4a), as CI's Linux job measured it to the byte: the entry before was measured before that commit's last two changes to the code"
         }
       ]
     },
@@ -100,6 +112,17 @@
           },
           "code": 116073,
           "why": "A buffer source's playhead in its snapshot row (AUD-49's step 1, decision 113): the audio side stages it each quantum, a slot's playback cleared at a node's make, and the far side's post compares it"
+        },
+        {
+          "date": "2026-12-19",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 102232,
+            "sfx.js": 13738
+          },
+          "code": 115970,
+          "why": "AUD-49's step 1 measured again at its commit (a107f4a), as CI's Linux job measured it to the byte: the entry before was measured before that commit's last two changes to the code"
         }
       ]
     }

@@ -153,6 +153,20 @@
           79299811
         ],
         "why": "Raised by decision 112's guard (5c59dfb, AUD-30's step 7, CI's macOS job on df61a08), read from CI's Linux job on 4506bd1, the one count its FAIL line gives, its median, written for each of its three runs: 311 more a second of audio, 0.00039 %. The scene keeps the playhead each cue was made at (Scene.madeAt), a DynamicArray add for each play, about 72 instructions each at its 104 plays over 24 s; the engine and the mixer are unchanged."
+      },
+      {
+        "date": "2026-12-19",
+        "kama": "0.9.1136+g856223c0",
+        "arch": "x86_64",
+        "cc": "clang 21.1.8",
+        "libc": "glibc 2.43",
+        "valgrind": "valgrind-3.26.0",
+        "runs": [
+          79332302,
+          79332302,
+          79332302
+        ],
+        "why": "AUD-49's step 1 (a107f4a, decision 113), read from CI's Linux job on febe8fd: 32,491 more (0.04 %), each held node's row staging its playhead each quantum"
       }
     ]
   }

@@ -1325,11 +1325,23 @@ natively. What it built is SPEC.md; how, session by session, follows.
          - **Its records, each with its reason:** a node row 1,677 B in stereo (1,649 on wasm32) and a chunk 216, the
            playhead's 24 in the snapshot's three copies; a context at the defaults 2,698,964 B (2,644,952), and the
            loop's and sfx's contexts 40,080 B more on each leg, 2,698,452 and 2,644,440, to the byte what 1,670 rows of
-           24 make; the web code 79 to 350 B more, the loop's page route 144,272 B and sfx's 160,015; FEATURES' 144.3 KB
-           · 2.64 MB and 160.0 KB · 2.67 MB, and the playhead's row partial. CI's Linux job counts the render's
-           instructions, which no machine here can, so its raise is read from that job after the push, as each before.
+           24 make; the web code 12 to 217 B more on each route, the loop's page route 144,329 B and sfx's 160,008;
+           FEATURES' 144.3 KB · 2.64 MB and 160.0 KB · 2.67 MB, and the playhead's row partial. CI's Linux job counts
+           the render's instructions, which no machine here can, so its raise is read from that job after the push, as
+           each before.
          - **Its runs:** natively in debug, the package's 707 cases; on wasm under node in debug, 687, the wasm32
            records among them; `kama check` on the package and both examples; check-features and check-roadmap.
+       - **CI on `febe8fd`** (`a107f4a`'s code): Linux red on the render's instructions, the loop's 17,271,624 a second
+         of audio (13,125 more, 0.08 %) and sfx's 79,332,302 (32,491 more, 0.04 %), each held node's row staging its
+         playhead each quantum, recorded from that job's lines; and Linux and Windows red on the loop's page route, 144,329
+         B of web code, 57 over the record. **The web size was mine:** I measured the five routes before the commit's last
+         two changes to the code and wrote those records, and quoted their growth against Linux's records, which is
+         where "79 to 350 B" came from. Measured again here at the commit, each route matched CI's Linux job to the
+         byte, so the Mac and Linux build the same web code, and each route's record took a new entry from that measure
+         with that reason, four of the five lower and the loop's page route 57 B higher. FEATURES' WAV row now reads
+         1.5 KB, the page route less page-no-wav, 1,518 B where it was 1,394: the page route's wasm 120 B more with the
+         step, page-no-wav's 21 B less, a difference of two compressed builds (check-features). Measured at the same commit on the same host, the step's growth is 12 to 217 B.
+         Windows' players' "the context was refused" lines were there as always (step 0).
        - **Next:** AUD-49's step 2, `pause(when:, fade:)` and `resume(when:, fade:)` on a buffer source, with the rules
          decision 113 leaves to the build laid out first; then its step 3, the mixer's; then AUD-30's second part with
          AUD-50. And the loop's times re-recorded on a quiet machine, with the pool's reason: this Mac was busy with

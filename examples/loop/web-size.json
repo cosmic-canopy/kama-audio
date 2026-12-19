@@ -291,6 +291,18 @@
           },
           "code": 144272,
           "why": "A buffer source's playhead in its snapshot row (AUD-49's step 1, decision 113): the audio side stages it each quantum, a slot's playback cleared at a node's make, and the far side's post compares it"
+        },
+        {
+          "date": "2026-12-19",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 86918,
+            "loop.js": 13765,
+            "loop-worklet.js": 43646
+          },
+          "code": 144329,
+          "why": "AUD-49's step 1 measured again at its commit (a107f4a), as CI's Linux job measured it to the byte: the entry before was measured before that commit's last two changes to the code"
         }
       ]
     },
@@ -560,6 +572,17 @@
           },
           "code": 100644,
           "why": "A buffer source's playhead in its snapshot row (AUD-49's step 1, decision 113): the audio side stages it each quantum, a slot's playback cleared at a node's make, and the far side's post compares it"
+        },
+        {
+          "date": "2026-12-19",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 86761,
+            "loop.js": 13660
+          },
+          "code": 100421,
+          "why": "AUD-49's step 1 measured again at its commit (a107f4a), as CI's Linux job measured it to the byte: the entry before was measured before that commit's last two changes to the code"
         }
       ]
     },
@@ -841,6 +864,18 @@
           },
           "code": 142888,
           "why": "A buffer source's playhead in its snapshot row (AUD-49's step 1, decision 113): the audio side stages it each quantum, a slot's playback cleared at a node's make, and the far side's post compares it"
+        },
+        {
+          "date": "2026-12-19",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 85401,
+            "loop.js": 13764,
+            "loop-worklet.js": 43646
+          },
+          "code": 142811,
+          "why": "AUD-49's step 1 measured again at its commit (a107f4a), as CI's Linux job measured it to the byte: the entry before was measured before that commit's last two changes to the code"
         }
       ]
     }

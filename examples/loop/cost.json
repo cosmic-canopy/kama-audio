@@ -399,6 +399,20 @@
           17258499
         ],
         "why": "Raised by AUD-47's first part, a hold from now (aef8bca, decision 108), read from CI's Linux job on aef8bca, its 3 runs the same to the instruction: 7,125 more a second of audio, 0.04 %, so 19 more in each of the 375 quanta. Counted function by function in a container on this Mac (aarch64, clang 18.1.3, glibc 2.39, Valgrind 3.22.0; the build with -g), b9af461 against aef8bca: 5,250 more a second there, 14 a quantum, all of it in two functions and no other function moved. Engine::stageSnapshot, 10 a quantum: the snapshot's header carries the last four landings, 64 bytes, copied into the staged copy each quantum, the triple buffer's copy inlined into it. Engine::renderQuantum, 4 a quantum: its test after the drain of whether a change from now was applied, so a landing is recorded. The loop makes no change from now, so its render is otherwise unchanged."
+      },
+      {
+        "date": "2026-12-19",
+        "kama": "0.9.1136+g856223c0",
+        "arch": "x86_64",
+        "cc": "clang 21.1.8",
+        "libc": "glibc 2.43",
+        "valgrind": "valgrind-3.26.0",
+        "runs": [
+          17271624,
+          17271624,
+          17271624
+        ],
+        "why": "AUD-49's step 1 (a107f4a, decision 113), read from CI's Linux job on febe8fd: 13,125 more (0.08 %), each held node's row staging its playhead each quantum"
       }
     ]
   }

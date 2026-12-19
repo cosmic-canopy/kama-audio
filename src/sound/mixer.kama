@@ -277,6 +277,9 @@ type resource VoiceRow {
     // The frame its source started on, once an update read it (decision 111).
     public const fn Optional<int64> startFrame() { return this.source.startFrame(); }
 
+    // Where its source reads in its buffer, in seconds (decision 113).
+    public const fn Optional<float64> position() { return this.source.playbackPosition(); }
+
     // A copy of its source while it was started and no update has read where (decision 111); none otherwise.
     public fn Optional<AudioBufferSourceNode> unread() {
         if (!this.begun || this.source.startFrame().isSome()) { return Optional::None; }
@@ -808,6 +811,17 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
         }
         return match (this.voices[slot]) {
             case Some(value: v): v.startFrame();
+            case None: Optional::None;
+        };
+    }
+
+    // Where `voice` reads in its variation's buffer, in seconds of the buffer's time (decision 113): its source's
+    // playhead, from the snapshot the last update took. None before an update has read its start, and once it is freed,
+    // ended, stopped or stolen, its id naming nothing.
+    public const fn Optional<float64> position(Voice voice) {
+        if (!this.playing(voice: voice)) { return Optional::None; }
+        return match (this.voices[cast<isize>(slotOf(id: voice.id))]) {
+            case Some(value: v): v.position();
             case None: Optional::None;
         };
     }

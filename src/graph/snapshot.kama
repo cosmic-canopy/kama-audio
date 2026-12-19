@@ -6,14 +6,17 @@
 // - **A row for each owner of parameters and each chunk of the pool** (decision 105): each node's slot, the
 //   destination's, which has none, and the listener's, then each chunk's. A row holds the id of the node it holds, or
 //   of the node its chunk is chained to, or the listener's, beside two parameters' values at the quantum's first frame,
-//   Web Audio's `[[current value]]`. A row whose id is not a
+//   Web Audio's `[[current value]]`, and a playhead (decision 113). A row whose id is not a
 //   node's, because the audio side does not hold it yet or the row was taken again since, says nothing of that node, so
 //   the program side reads its own `[[current value]]` instead.
+// - **The playhead is a buffer source's own row's** (decision 113): where it reads in its buffer, in its buffer's frames,
+//   after the quantum, so at the next quantum's first frame, the instant `currentTime()` names; once the audio side has
+//   placed it in its buffer. Every other row, and a source not placed, holds none, a NaN, which no position is.
 // - **The row of each node held is written every quantum,** since a publish is of the whole copy and the copy the audio
 //   side gets back is stale, walking the nodes held and never the declared slots (AUD-43). A slot holding no node is
 //   not written: a slot never used keeps the empty row, 0, that each copy was made with; a freed one, its last node's
 //   row, whose id no node has again, since the slot comes back at the next generation (decision 34), so it says
-//   nothing of a later node, as above. 16 bytes a row, 16 KiB at the default 1,024 rows, three copies of it: 48 bytes a
+//   nothing of a later node, as above. 24 bytes a row, 24 KiB at the default 1,024 rows, three copies of it: 72 bytes a
 //   node row.
 // - **The landings** (decision 108): where the changes from now landed, the last four quanta that applied any, each the
 //   count of changes from now applied through it and its first frame, where each of them landed. The program side numbers
@@ -21,7 +24,13 @@
 //   reaches k. A flush holds back while four flushes holding one have not been placed, so a change not yet placed is
 //   always among the four: they land in at most four quanta, in order. 64 bytes of the header.
 
-export { Snapshot, SnapshotRow, Landings };
+export { Snapshot, SnapshotRow, Landings, noPlayhead };
+
+// A NaN's bits: the playhead of a row that holds none (decision 113).
+comptime uint64 NO_PLAYHEAD = 0x7FF8000000000000;
+
+// The playhead of a row that holds none: a NaN, which no position in a buffer is (decision 113).
+@noheap fn float64 noPlayhead() { return bitcast<float64>(NO_PLAYHEAD); }
 
 type value Landings {
     public InlineArray<int64>#(4) through = [0; (4)];   // oldest first: the changes from now applied through each quantum
@@ -74,11 +83,13 @@ type value SnapshotRow {
     public int64 id = 0;          // the node the slot holds, or 0
     public float32 first = 0;     // its parameter 0's value at the quantum's first frame
     public float32 second = 0;    // its parameter 1's
+    public float64 playhead = 0;  // a buffer source's position in its buffer's frames after the quantum, or a NaN
 
-    public ctor make(int64 id, float32 first, float32 second) {
+    public ctor make(int64 id, float32 first, float32 second, float64 playhead) {
         this.id = id;
         this.first = first;
         this.second = second;
+        this.playhead = playhead;
     }
 
     // Its parameter `index`'s value: 0 or 1, as a row holds two (decision 105).

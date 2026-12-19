@@ -66,6 +66,13 @@
           "context": 2658372,
           "buffer": 384200,
           "why": "AUD-30's step 7, its first part, a start's report (decision 111): the way back holds three reports a row where it held two, each 24 bytes where it was 16 since a start's carries its frame, and each row keeps the frame its source started on, so 48 bytes a node row, 72 for its reports where they were 32 and 8 for its frame, 49,152 B at the loop's 1,024 nodes; a buffer's place's report 8 more, 8,192 B at its 1,024; and the state's own field for the frames, 48 B on a 64-bit target and 32 on wasm32. 57,392 B in all, 57,376 on wasm32; the buffer unchanged."
+        },
+        {
+          "date": "2026-12-19",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2698452,
+          "buffer": 384200,
+          "why": "The snapshot's row holds a buffer source's playhead (AUD-49's step 1, decision 113): 8 bytes a row in each of its three copies, 24 a row, over the context's 1,024 node rows, its 640 chunks' and the six past its slots, 40,080 bytes on each leg"
         }
       ]
     },
@@ -134,6 +141,13 @@
           "context": 2604360,
           "buffer": 384124,
           "why": "AUD-30's step 7, its first part, a start's report (decision 111): the way back holds three reports a row where it held two, each 24 bytes where it was 16 since a start's carries its frame, and each row keeps the frame its source started on, so 48 bytes a node row, 72 for its reports where they were 32 and 8 for its frame, 49,152 B at the loop's 1,024 nodes; a buffer's place's report 8 more, 8,192 B at its 1,024; and the state's own field for the frames, 48 B on a 64-bit target and 32 on wasm32. 57,392 B in all, 57,376 on wasm32; the buffer unchanged."
+        },
+        {
+          "date": "2026-12-19",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2644440,
+          "buffer": 384124,
+          "why": "The snapshot's row holds a buffer source's playhead (AUD-49's step 1, decision 113): 8 bytes a row in each of its three copies, 24 a row, over the context's 1,024 node rows, its 640 chunks' and the six past its slots, 40,080 bytes on each leg"
         }
       ]
     }

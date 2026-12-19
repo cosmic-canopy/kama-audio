@@ -19,6 +19,14 @@
           "mixer": 37240,
           "buffers": 285360,
           "why": "the mixer keeps, for each of its voices' slots, the voice last freed from it, its start, or its source while its start is unread (decision 111, CI's macOS job on 1b74075: a start read in the update that freed its voice was lost): 64 kept rows at the scene's options"
+        },
+        {
+          "date": "2026-12-19",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2698452,
+          "mixer": 37240,
+          "buffers": 285360,
+          "why": "The snapshot's row holds a buffer source's playhead (AUD-49's step 1, decision 113): 8 bytes a row in each of its three copies, 24 a row, over the context's 1,024 node rows, its 640 chunks' and the six past its slots, 40,080 bytes on each leg; the mixer and the buffers draw what they did"
         }
       ]
     },
@@ -40,6 +48,14 @@
           "mixer": 23604,
           "buffers": 284904,
           "why": "the mixer keeps, for each of its voices' slots, the voice last freed from it, its start, or its source while its start is unread (decision 111, CI's macOS job on 1b74075: a start read in the update that freed its voice was lost): 64 kept rows at the scene's options"
+        },
+        {
+          "date": "2026-12-19",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2644440,
+          "mixer": 23604,
+          "buffers": 284904,
+          "why": "The snapshot's row holds a buffer source's playhead (AUD-49's step 1, decision 113): 8 bytes a row in each of its three copies, 24 a row, over the context's 1,024 node rows, its 640 chunks' and the six past its slots, 40,080 bytes on each leg; the mixer and the buffers draw what they did"
         }
       ]
     }

@@ -13,7 +13,7 @@
 //   once a post has come since the last.
 
 import { audio::AudioMemory, audio::PagePort, audio::PageSegment, audio::rt::Ring, audio::rt::Backlog,
-         audio::store::Slots, Command, Event, Snapshot, SnapshotRow, FarOptions, OPEN, FLUSH, POST_HEAD, putAt, getAt,
+         audio::store::Slots, Command, Event, Snapshot, SnapshotRow, noPlayhead, FarOptions, OPEN, FLUSH, POST_HEAD, putAt, getAt,
          openBytes };
 
 export { Posted };
@@ -50,7 +50,7 @@ type resource Posted {
         int64 slot = 0;
         int64 count = this.rows.count();
         while (slot < count) {
-            this.rows[slot] = SnapshotRow.make(id: 0, first: 0, second: 0);
+            this.rows[slot] = SnapshotRow.make(id: 0, first: 0, second: 0, playhead: noPlayhead());
             slot = slot + 1;
         }
     }

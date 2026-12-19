@@ -5,6 +5,15 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- `AudioBufferSourceNode.playbackPosition()` and `Mixer.position(voice:)`: where a source reads in its buffer, in
+  seconds of its buffer's time, from the snapshot the last `update()` took, so at the instant `currentTime()` names;
+  its start's offset until its first frame, then where its rate, its loop and their changes have taken it, its end once
+  played to it, and where a stop left it; `None` until the audio side has placed it in its buffer (AUD-49's step 1,
+  decision 113, 2026-12-19). Not Web Audio's, whose sources have no position. Each snapshot row carries it, 8 bytes in
+  each of its three copies: a node row costs 1,677 bytes in stereo (1,649 on wasm32), a chunk of the parameter pool
+  216, and a context 2,698,452 bytes at the defaults (2,644,440), the render's output apart. On the page route a
+  playing source's row is posted each quantum it moves.
+
 - An ended `AudioBufferSourceNode` is silent from the quantum after the one it ends in, held or not, as Chromium's
   finished source, so it adds nothing to what it fed. It rendered zeros on every quantum a program still held it, which
   a mix it fed added, turning a −0 there into +0 until the program dropped it (AUD-30's step 7, 2026-12-19, CI's macOS

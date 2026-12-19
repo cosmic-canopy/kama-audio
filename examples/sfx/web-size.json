@@ -39,6 +39,18 @@
           },
           "code": 159887,
           "why": "Decision 112, the hitched run held to its hitch, 114 B: the scene, which the player shares, keeps each cue's playhead where it was made (Scene.madeAt), read and added as each cue is made and dropped with the scene. The guard and its crafted runs are the live run's alone and leave the player's build. Measured against the same build at 0fabc79 in the same session, 159,773 B, the record to the byte."
+        },
+        {
+          "date": "2026-12-19",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 102555,
+            "sfx.js": 13851,
+            "sfx-worklet.js": 43609
+          },
+          "code": 160015,
+          "why": "A buffer source's playhead in its snapshot row (AUD-49's step 1, decision 113): the audio side stages it each quantum, a slot's playback cleared at a node's make, and the far side's post compares it"
         }
       ]
     },
@@ -77,6 +89,17 @@
           },
           "code": 115753,
           "why": "Decision 112, the hitched run held to its hitch, 5 B: the scene, which the player shares, keeps each cue's playhead where it was made (Scene.madeAt), as on the page route, whose build wasm-opt inlined otherwise (114 B there). Measured against the same build at 0fabc79 in the same session, 115,748 B, the record to the byte."
+        },
+        {
+          "date": "2026-12-19",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 102335,
+            "sfx.js": 13738
+          },
+          "code": 116073,
+          "why": "A buffer source's playhead in its snapshot row (AUD-49's step 1, decision 113): the audio side stages it each quantum, a slot's playback cleared at a node's make, and the far side's post compares it"
         }
       ]
     }

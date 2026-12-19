@@ -67,7 +67,7 @@
 // is handed the two rings it reads and writes, and owns only its nodes, its connections and its marks.
 
 import { audio::AudioMemory, audio::AudioError, audio::rt::Ring, audio::rt::SlotArray, audio::rt::CapacityError,
-         audio::rt::TripleBuffer, Snapshot, SnapshotRow, Landings,
+         audio::rt::TripleBuffer, Snapshot, SnapshotRow, Landings, noPlayhead,
          audio::rt::slotOf, audio::store::Slots, Command, NodeKind, Connections, NO_CONNECTION, Automation, Cursor,
          Chains, NO_CHUNK, CHUNK, chunksFor, rowsFor, FIRST_GENERATION_ID, LISTENER_PARAMETERS, listenerInitial,
          SET_VALUE, LINEAR_RAMP, EXPONENTIAL_RAMP, SET_TARGET, CURVE_END, PANNER_PARAMETERS, Pan, panOf, std::math::floor,
@@ -437,9 +437,11 @@ type resource Engine {
     }
 
     // Stages `owner`'s rows (decision 105): its own, then each chunk's, each naming `id`, beside its two parameters'
-    // values at the quantum's first frame.
+    // values at the quantum's first frame and its playhead (decision 113), which only a buffer source has, and it has no
+    // chunk, its two parameters its own.
     @noheap fn void stageRows(ref TripleBuffer<Snapshot, SnapshotRow, AudioMemory> into, int64 id, int64 owner) {
         int64 rows = into.count();
+        float64 playhead = this.playheadOf(owner: owner);
         int64 row = owner;
         int64 c = this.chains.first(owner: owner);
         bool more = true;
@@ -447,7 +449,8 @@ type resource Engine {
             if (row < rows) {
                 float32 first = this.automation.snapshot(parameter: row * CHUNK);
                 float32 second = this.automation.snapshot(parameter: row * CHUNK + 1);
-                bool staged = into.stageRow(index: row, row: SnapshotRow.make(id: id, first: first, second: second));
+                bool staged = into.stageRow(index: row, row: SnapshotRow.make(id: id, first: first, second: second,
+                                                                              playhead: playhead));
             }
             if (c == NO_CHUNK) {
                 more = false;
@@ -456,6 +459,15 @@ type resource Engine {
                 c = this.chains.next(chunk: c);
             }
         }
+    }
+
+    // The playhead `owner`'s rows publish (decision 113): a buffer source's position in its buffer's frames once the
+    // audio side has placed it there, a `Cue` or an `Attach` naming its buffer, and none otherwise: a node of another
+    // kind, whose playback its make cleared, and the listener, past the slots.
+    @noheap const fn float64 playheadOf(int64 owner) {
+        if (owner >= this.players.count()) { return noPlayhead(); }
+        Player p = this.players[owner];
+        return p.buffer != 0 ? p.position : noPlayhead();
     }
 
     // The listener's id (decision 105): the owner past the destination's, which no node holds.
@@ -1060,6 +1072,8 @@ type resource Engine {
             case Made(node: id, kind: k): {
                 if (this.nodes.put(id: id, value: EngineNode.make(kind: k))) {
                     this.outputs[slotOf(id: id)].most = k.mostInputs();
+                    // Its playback, so a slot taken again publishes no playhead of the node before (decision 113).
+                    this.players[slotOf(id: id)] = Player.make();
                     int64 count = k.parameters();
                     int64 i = 0;
                     while (i < count && i < CHUNK) {

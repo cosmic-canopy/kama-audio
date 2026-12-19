@@ -106,6 +106,13 @@ type resource AudioBufferSourceNode implements AudioNode, Copyable<This>(bare: g
     // `update()` after that quantum, so none before, and none for a source never started.
     public const fn Optional<int64> startFrame() { return this.hold.startFrame(); }
 
+    // Where it reads in its buffer, in seconds of its buffer's time (decision 113): its playhead as the audio side keeps
+    // it, from the snapshot the last update took, so at the instant `currentTime()` names. Its start's offset until its
+    // first frame, then where its rate, its loop and their changes have taken it, and once played to an end that end, its
+    // buffer's duration forwards and 0 backwards; where its stop left it once stopped. None until the audio side has
+    // placed it in its buffer: before an update has read its start and its buffer landed, and with no buffer.
+    public const fn Optional<float64> playbackPosition() { return this.hold.playbackPosition(); }
+
     // Web Audio's `loop`, `loopStart` and `loopEnd`, in seconds: the options' at the make, then each setter's. A loop with
     // no points, or points that make none, loops the whole buffer; its seam is spliced at `loopEnd`, so the frame after
     // the loop's last is its start's. Set while it plays, they take effect from the quantum their command lands in.

@@ -13,7 +13,7 @@
 // `ManualDevice`'s page route delivers the page's messages at its next callback and the far side's at the next update,
 // on the test's one thread.
 
-import { Tally, named, takes, framed, unframed, countedIn, routeIs, routedOf, playOn, optionsAt, contextOn, playsAsOffline, playheadAtUpdate,
+import { Tally, named, takes, framed, unframed, placed, unplaced, countedIn, routeIs, routedOf, playOn, optionsAt, contextOn, playsAsOffline, playheadAtUpdate,
          valueFromTheSnapshot, rowReusedReadsItsOwn, silentDestination, countsOf, realtimeAudioHeldIn, realtimeRefusedIn,
          realtimeRowsHeldIn, bufferOf, std::collections::DynamicArray, audio::AudioMemory, audio::AudioError,
          audio::AudioContext, audio::AudioContextOptions, audio::ManualDevice, audio::ManualDeviceOptions,
@@ -272,6 +272,90 @@ unsafe fn string startReported(bool byMessage) {
     if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
     context.update();
     return framed(got: c.startFrame(), want: 256, what: "the constant, at the update after its start landed");
+}
+
+// A source of `frames` frames of mono at 48 kHz in `context`, looping them whole when `loop`, into its destination,
+// started at 0; or why not.
+unsafe fn string playedIn(ref AudioContext context, int64 frames, bool loop, ref Optional<AudioBufferSourceNode> into) {
+    AudioBufferSourceOptions options = AudioBufferSourceOptions.make();
+    options.loop = loop;
+    Result<AudioBufferSourceNode, AudioError> ms = AudioBufferSourceNode.make(context: context, options: options);
+    AudioBufferSourceNode s = match (give ms) { case Ok(value: n): give n; case Err(error: e): { return "the source was refused"; } };
+    Optional<AudioBuffer> mb = bufferOf(channels: 1, length: frames, rate: 48000);
+    AudioBuffer b = match (give mb) { case Some(value: x): give x; case None: { return "the buffer was refused"; } };
+    AudioDestinationNode d = context.destination();
+    string why = takes(r: s.setBuffer(buffer: give b), what: "the buffer's set");
+    if (why.isEmpty()) { why = takes(r: s.connect(destination: d), what: "the connect"); }
+    if (why.isEmpty()) { why = takes(r: s.start(when: 0, offset: 0, duration: Optional::None), what: "the start"); }
+    if (!why.isEmpty()) { return why; }
+    into = Optional::Some(value: give s);
+    return "";
+}
+
+// A source's playhead reads as in place (decision 113): a buffer source of 200 frames looped whole, started at 0 once
+// the device has played two quanta, lands in the third, and reads none before it, 128 frames in at the update after it,
+// and 56 after the next, its loop wrapped.
+unsafe fn string playheadReported(bool byMessage) {
+    Optional<ManualDevice> md = routedOf(interleaved: true, byMessage: byMessage);
+    ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: optionsAt(rate: 0, memory: AudioMemory.global()));
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    string route = routeIs(context: context, byMessage: byMessage);
+    if (!route.isEmpty()) { return route; }
+    context.update();
+    if (!playOn(device: device, frames: 256)) { return "the device did not run"; }
+    context.update();
+    Optional<AudioBufferSourceNode> got = Optional::None;
+    string why = playedIn(context: context, frames: 200, loop: true, into: got);
+    if (!why.isEmpty()) { return why; }
+    AudioBufferSourceNode s = match (give got) { case Some(value: n): give n; case None: { return "no source was made"; } };
+    context.update();
+    why = unplaced(got: s.playbackPosition(), what: "the source, before the quantum its start lands in");
+    if (!why.isEmpty()) { return why; }
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+    context.update();
+    why = placed(got: s.playbackPosition(), frames: 128, rate: 48000, what: "the source, at the update after its start landed");
+    if (!why.isEmpty()) { return why; }
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+    context.update();
+    return placed(got: s.playbackPosition(), frames: 56, rate: 48000, what: "the source, a quantum later, its loop of 200 frames wrapped");
+}
+
+// The far side posts a playing source's row each quantum its playhead moves, and none once it stops (decisions 72 and
+// 113): a source of 200 frames started at 0 posts its row in the quantum it starts in and the one it ends in, then
+// none, and reads its end, 200.
+unsafe fn string playheadPosted() {
+    Optional<ManualDevice> md = routedOf(interleaved: true, byMessage: true);
+    ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: optionsAt(rate: 0, memory: AudioMemory.global()));
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    string route = routeIs(context: context, byMessage: true);
+    if (!route.isEmpty()) { return route; }
+    context.update();
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+    Optional<AudioBufferSourceNode> got = Optional::None;
+    string why = playedIn(context: context, frames: 200, loop: false, into: got);
+    if (!why.isEmpty()) { return why; }
+    AudioBufferSourceNode s = match (give got) { case Some(value: n): give n; case None: { return "no source was made"; } };
+    context.update();
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+    int64 rows = device.farRows();
+    if (rows != 1) { return "the quantum the source started in posted ${rows} rows, not 1"; }
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+    rows = device.farRows();
+    if (rows != 1) { return "the quantum the source ended in posted ${rows} rows, not 1"; }
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+    rows = device.farRows();
+    if (rows != 0) { return "a quantum after the source ended posted ${rows} rows"; }
+    context.update();
+    if (!s.ended()) { return "the source had not ended"; }
+    return placed(got: s.playbackPosition(), frames: 200, rate: 48000, what: "the source, ended");
 }
 
 // A buffer's samples are copied at most the budget a quantum, and its flush lands whole once they have, the flush behind
@@ -840,6 +924,10 @@ unsafe fn void byMessageTests(ref Tally t) {
               why: endsAndFrees(byMessage: false) + endsAndFrees(byMessage: true));
     t.verdict(name: "web-routes: a source's start reads the frame it landed on as in place",
               why: startReported(byMessage: false) + startReported(byMessage: true));
+    t.verdict(name: "web-routes: a source's playhead reads as in place",
+              why: playheadReported(byMessage: false) + playheadReported(byMessage: true));
+    t.verdict(name: "web-routes: the far side posts a playing source's row each quantum its playhead moves, and none once it stops",
+              why: playheadPosted());
     t.verdict(name: "web-routes: the far side's way back holds a node's start, its end and its freeing through quanta whose posts it holds",
               why: farHoldsThreeReports());
     t.verdict(name: "web-routes: a buffer's copy is paced at the budget a quantum, its flush landing whole once copied and the next flush behind it",

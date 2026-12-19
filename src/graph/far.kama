@@ -23,7 +23,7 @@
 
 import { audio::AudioMemory, audio::AudioError, audio::rt::Ring, audio::rt::TripleBuffer, audio::rt::CapacityError,
          audio::rt::slotOf, audio::store::Slots, std::collections::FixedArray, std::memory::AllocError,
-         std::memory::replace, AudioSide, Command, Engine, Event, Snapshot, SnapshotRow, engineFrom, QUANTUM,
+         std::memory::replace, AudioSide, Command, Engine, Event, Snapshot, SnapshotRow, noPlayhead, engineFrom, QUANTUM,
          FIRST_GENERATION_ID, FarOptions, FLUSH, POST_HEAD, putAt, getAt, flushBytes, postBytes, rowsFor, reportsFor };
 
 export { Far, FarPort, FarCopyFn, FarReleaseFn, FarPostFn, FarReadyFn };
@@ -158,7 +158,7 @@ type resource Far {
         this.lastRows = 0;
         int64 slot = 0;
         while (slot < this.nodes) {
-            this.posted[slot] = SnapshotRow.make(id: 0, first: 0, second: 0);
+            this.posted[slot] = SnapshotRow.make(id: 0, first: 0, second: 0, playhead: noPlayhead());
             slot = slot + 1;
         }
         slot = 0;
@@ -214,7 +214,7 @@ type resource Far {
         Result<TripleBuffer<Snapshot, SnapshotRow, AudioMemory>, CapacityError> copied =
             TripleBuffer::<Snapshot, SnapshotRow, AudioMemory>.withCapacityAndAllocator(allocator: memory, rows: rows,
                                                                                         header: Snapshot.make(),
-                                                                                        row: SnapshotRow.make(id: 0, first: 0, second: 0));
+                                                                                        row: SnapshotRow.make(id: 0, first: 0, second: 0, playhead: noPlayhead()));
         TripleBuffer<Snapshot, SnapshotRow, AudioMemory> snapshots = match (give copied) {
             case Ok(value: c): give c;
             case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
@@ -506,7 +506,8 @@ type resource Far {
                         case Some(value: r): {
                             SnapshotRow was = this.posted[row];
                             if (r.id != was.id || bitcast<uint32>(r.first) != bitcast<uint32>(was.first)
-                                || bitcast<uint32>(r.second) != bitcast<uint32>(was.second)) {
+                                || bitcast<uint32>(r.second) != bitcast<uint32>(was.second)
+                                || bitcast<uint64>(r.playhead) != bitcast<uint64>(was.playhead)) {
                                 putAt::<int64>(bytes: out, at: at, item: row);
                                 putAt::<SnapshotRow>(bytes: out, at: at + 8, item: r);
                                 at = at + 8 + cast<int64>(sizeof(SnapshotRow));

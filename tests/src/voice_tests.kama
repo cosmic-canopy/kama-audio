@@ -13,7 +13,7 @@
 //   play out the fade. A stop on a voice that ended, was stopped, or names none is `VoiceGone`; one refused with no
 //   room for its command changes nothing.
 
-import { Tally, named, countedIn, bufferOf, holds, fades, framed, unframed, routedOf, contextOn, optionsAt, playOn,
+import { Tally, named, countedIn, bufferOf, holds, fades, framed, unframed, placed, unplaced, routedOf, contextOn, optionsAt, playOn,
          realtimeRowsHeldIn, audio::AudioContext, audio::ManualDevice, audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer,
          audio::RenderRequest, audio::RenderStatus, audio::AudioMemory, audio::ConstantSourceNode,
          audio::ConstantSourceOptions,
@@ -596,6 +596,58 @@ unsafe fn string startsReported() {
     return unframed(got: m.startFrame(voice: far), what: "a voice of a mixer of four, in its third slot");
 }
 
+// Each voice answers where its source reads in its buffer (decision 113), from the snapshot the last update took: none
+// before an update, 128 frames after the first, 384 after three; none once it is stopped, also with its slot serving
+// the next play, which reads its own 128; none once it has played through and an update has freed it, and for a voice
+// naming none. A mixer of one voice, so each play takes the one slot.
+unsafe fn string positionsReported() {
+    Optional<Mixer<OfflineAudioContext>> rm = voicedIn(voices: 1, sounds: 4, nodes: 16, buffers: 8, length: 2048);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    Result<Sound, AudioError> rs = longIn(mixer: m, frames: 1500, value: 0.5, gain: 0.5);
+    Sound s = match (give rs) { case Ok(value: x): give x; case Err(error: e): { return "the sound was refused"; } };
+    Result<Sound, AudioError> rq = longIn(mixer: m, frames: 64, value: 0.5, gain: 0.5);
+    Sound quick = match (give rq) { case Ok(value: x): give x; case Err(error: e): { return "the short sound was refused"; } };
+    Result<Voice, AudioError> p1 = m.play(sound: s);
+    Voice v = match (p1) { case Ok(value: x): x; case Err(error: e): { string n = named(e: e); return "the play was ${n}"; } };
+    string why = unplaced(got: m.position(voice: v), what: "a voice, before an update");
+    if (!why.isEmpty()) { return why; }
+    m.update();
+    why = placed(got: m.position(voice: v), frames: 128, rate: 48000, what: "a voice played before the first update, after it");
+    if (!why.isEmpty()) { return why; }
+    m.update();
+    m.update();
+    why = placed(got: m.position(voice: v), frames: 384, rate: 48000, what: "a voice played before the first update, after three");
+    if (!why.isEmpty()) { return why; }
+    Result<Unit, AudioError> stopped = m.stop(voice: v);
+    match (stopped) {
+        case Ok(value: u): {}
+        case Err(error: e): { string n = named(e: e); return "the voice's stop was ${n}"; }
+    };
+    why = unplaced(got: m.position(voice: v), what: "a voice stopped");
+    if (!why.isEmpty()) { return why; }
+    Result<Voice, AudioError> pn = m.play(sound: s);
+    Voice next = match (pn) { case Ok(value: x): x; case Err(error: e): { string n = named(e: e); return "the play after the stop was ${n}"; } };
+    m.update();
+    why = placed(got: m.position(voice: next), frames: 128, rate: 48000, what: "the voice in the stopped one's slot, after an update");
+    if (!why.isEmpty()) { return why; }
+    why = unplaced(got: m.position(voice: v), what: "a voice stopped, its slot serving the next");
+    if (!why.isEmpty()) { return why; }
+    stopped = m.stop(voice: next);
+    match (stopped) {
+        case Ok(value: u): {}
+        case Err(error: e): { string n = named(e: e); return "the next voice's stop was ${n}"; }
+    };
+    Result<Voice, AudioError> p2 = m.play(sound: quick);
+    Voice q = match (p2) { case Ok(value: x): x; case Err(error: e): { string n = named(e: e); return "the short play was ${n}"; } };
+    m.update();
+    if (m.playing(voice: q)) { return "the short voice still played after the update that read its end"; }
+    why = unplaced(got: m.position(voice: q), what: "a voice played through, freed");
+    if (!why.isEmpty()) { return why; }
+    return unplaced(got: m.position(voice: Voice.none()), what: "a voice naming none");
+}
+
 // A voice whose start and end one update reads answers its start once that update frees it (decision 111): in a mixer of
 // two voices a sound of 64 frames played before the first update starts at 0 and ends in its quantum, so the update
 // frees it and it answers 0; the next, in the other slot, answers 128 the same way, and the first still answers 0.
@@ -686,6 +738,8 @@ unsafe fn void voiceTests(ref Tally t) {
               why: startsAtTheirEnd());
     t.verdict(name: "voices: a voice stopped before an update read its start answers it once a later update does, its source held until then",
               why: startsOfStopped());
+    t.verdict(name: "voices: each voice reads where its source reads in its buffer once an update reads it, and none once freed",
+              why: positionsReported());
     t.verdict(name: "voices: a variation weighted 0 never plays", why: weightZeroSilent());
     t.verdict(name: "voices: every voice held a play less important than each is TooManyVoices, and the update after a voice's end frees its slot for a new voice at its next generation",
               why: frees());

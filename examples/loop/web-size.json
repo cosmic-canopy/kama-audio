@@ -279,6 +279,18 @@
           },
           "code": 144193,
           "why": "an ended buffer source is silent from the quantum after its end, held or not (CI's macOS job on 1b74075): the engine's render skips an ended source; the same test as a short-circuit measured 50 B over on the page route and 107 B on the isolated one, so the bytes are wasm-opt's inlining around the buffer's render, not work added"
+        },
+        {
+          "date": "2026-12-19",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 86876,
+            "loop.js": 13787,
+            "loop-worklet.js": 43609
+          },
+          "code": 144272,
+          "why": "A buffer source's playhead in its snapshot row (AUD-49's step 1, decision 113): the audio side stages it each quantum, a slot's playback cleared at a node's make, and the far side's post compares it"
         }
       ]
     },
@@ -537,6 +549,17 @@
           },
           "code": 100294,
           "why": "an ended buffer source is silent from the quantum after its end, held or not (CI's macOS job on 1b74075): the engine's render skips an ended source; the same test as a short-circuit measured 50 B over on the page route and 107 B on the isolated one, so the bytes are wasm-opt's inlining around the buffer's render, not work added"
+        },
+        {
+          "date": "2026-12-19",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 86984,
+            "loop.js": 13660
+          },
+          "code": 100644,
+          "why": "A buffer source's playhead in its snapshot row (AUD-49's step 1, decision 113): the audio side stages it each quantum, a slot's playback cleared at a node's make, and the far side's post compares it"
         }
       ]
     },
@@ -806,6 +829,18 @@
           },
           "code": 142799,
           "why": "an ended buffer source is silent from the quantum after its end, held or not (CI's macOS job on 1b74075): the engine's render skips an ended source; the same test as a short-circuit measured 50 B over on the page route and 107 B on the isolated one, so the bytes are wasm-opt's inlining around the buffer's render, not work added"
+        },
+        {
+          "date": "2026-12-19",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 85478,
+            "loop.js": 13801,
+            "loop-worklet.js": 43609
+          },
+          "code": 142888,
+          "why": "A buffer source's playhead in its snapshot row (AUD-49's step 1, decision 113): the audio side stages it each quantum, a slot's playback cleared at a node's make, and the far side's post compares it"
         }
       ]
     }

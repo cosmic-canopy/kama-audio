@@ -174,7 +174,7 @@ From the audit of 2026-12-16 (AUD-47's section).
 - **Its steps, each test-first and proved by mutation:**
   1. the playhead: each buffer source's position in its snapshot row, natively, on the isolated route and in the page
      route's posts; `AudioBufferSourceNode.playbackPosition()` and `Mixer.position(voice:)`, held under loops, a rate
-     changed and its clamp;
+     changed and its clamp. *Built 2026-12-19* (SPEC.md § `audio::AudioBufferSourceNode`, § Proved by mutation);
   2. `pause(when:, fade:)` and `resume(when:, fade:)` on a buffer source, with the rules decision 113 leaves to the
      build;
   3. the mixer's `pause(voice:)` and `resume(voice:)`, at the sound's fade.

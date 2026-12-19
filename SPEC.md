@@ -450,26 +450,27 @@ made:
 
   | Capacity | Default | A row | wasm32 | At the default | wasm32 | Share |
   |---|---:|---:|---:|---:|---:|---:|
-  | `nodeCapacity` | 1,024 | 1,653 | 1,625 | 1,692,672 | 1,664,000 | 63.7 % |
-  | `eventCapacity` | 4,096 | 72 | 72 | 294,912 | 294,912 | 11.1 % |
-  | `bufferCapacity` | 1,024 | 200 | 176 | 204,800 | 180,224 | 7.7 % |
-  | `backlogCapacity` | 4,096 | 40 | 40 | 163,840 | 163,840 | 6.2 % |
+  | `nodeCapacity` | 1,024 | 1,677 | 1,649 | 1,717,248 | 1,688,576 | 63.6 % |
+  | `eventCapacity` | 4,096 | 72 | 72 | 294,912 | 294,912 | 10.9 % |
+  | `bufferCapacity` | 1,024 | 200 | 176 | 204,800 | 180,224 | 7.6 % |
+  | `backlogCapacity` | 4,096 | 40 | 40 | 163,840 | 163,840 | 6.1 % |
+  | `parameterCapacity` | 1,280 | 108 | 108 | 138,240 | 138,240 | 5.1 % |
   | `connectionCapacity` | 4,096 | 32 | 32 | 131,072 | 131,072 | 4.9 % |
-  | `parameterCapacity` | 1,280 | 96 | 96 | 122,880 | 122,880 | 4.6 % |
   | `ringCapacity` | 1,024 | 40 | 40 | 40,960 | 40,960 | 1.5 % |
   | `suspendCapacity` | 64 | 8 | 8 | 512 | 512 | 0.02 % |
-  | the rest | | | | 6,724 | 5,960 | 0.3 % |
-  | **the context** | | | | **2,658,372** | **2,604,360** | |
+  | the rest | | | | 6,868 | 6,104 | 0.3 % |
+  | **the context** | | | | **2,698,452** | **2,644,440** | |
 
   - **A node row** is its slot in every part sized for the nodes (§ Parameters, Tested): its blocks, a quantum of
-    float32s for each channel a node carries, 1,024 of its bytes in stereo and 39.4 % of the context, then its
+    float32s for each channel a node carries, 1,024 of its bytes in stereo and 38.9 % of the context, then its
     parameters, the way back's three reports, 24 bytes each since a start's carries its frame, and the frame its source
-    started on (decision 111), its snapshot's three copies, its place in the held list, the head of its
+    started on (decision 111), its snapshot's three copies, 72 bytes with a buffer source's playhead (decision 113),
+    its place in the held list, the head of its
     chain of the pool's chunks on each side (decision 105), and its record on the audio side, 56 bytes with a source's
     fade (decision 107).
-  - **`parameterCapacity`** is counted in parameters, two a chunk, so a chunk's 192 bytes are 96 a parameter: on each
+  - **`parameterCapacity`** is counted in parameters, two a chunk, so a chunk's 216 bytes are 108 a parameter: on each
     side its two parameters' list heads and their states or current values and its link in its chain, and its
-    snapshot's row (§ Parameters, The pool of a node's parameters).
+    snapshot's row, whose playhead a chunk's row holds none of (§ Parameters, The pool of a node's parameters).
   - **`channelCapacity`** sizes the blocks: each channel more takes 512 bytes in every node slot, the destination's
     among them, so 524,800 at the defaults. It is the one capacity whose cost grows with another's.
   - **A command,** in the ring or the backlog, is 40 bytes: its widest kinds, a buffer's install, a source's cue and
@@ -1335,10 +1336,11 @@ Decisions 105 and 106: a node's parameters past its own two come from one pool a
   command, never automated. The program side keeps the exact float64 set, which its getter answers; `Assign` carries it
   as a float32, the value the render uses: a cast that rounds to the nearest, and goes to infinity past the largest
   finite float32, which the setters' ranges leave nothing to reach.
-- **Its cost:** 192 bytes a chunk, 96 a parameter, on each side its two parameters' list heads and their states or
+- **Its cost:** 216 bytes a chunk, 108 a parameter, on each side its two parameters' list heads and their states or
   current values, each current value with the first of its calls waiting behind a change from now and its smoothing
-  time (decision 108), and its link in its chain, and its snapshot's row (§ `audio::OfflineAudioContext`, What each
-  declared row costs). At the default 1,280, a panner's nine for each of 128 panners, 122,880 bytes.
+  time (decision 108), and its link in its chain, and its snapshot's row, 72 bytes in three copies since a row holds a
+  playhead (decision 113), which a chunk's holds none of (§ `audio::OfflineAudioContext`, What each declared row costs).
+  At the default 1,280, a panner's nine for each of 128 panners, 138,240 bytes.
 
 ### The curve
 
@@ -1460,10 +1462,10 @@ The pool adds two (decisions 105 and 106): `Chain(node, chunk)`, a chunk of the 
   - a freed node's events come back, one at frame 0 too;
   - a node the render does not run passes its events all the same;
   - each call sends its frame, a ramp with nothing before it its anchor first, naming the ramp's frame;
-  - an event takes 72 bytes (64 until the curve), and a node row 1,653 in stereo on a 64-bit target and 1,625 on wasm32,
+  - an event takes 72 bytes (64 until the curve), and a node row 1,677 in stereo on a 64-bit target and 1,649 on wasm32,
     its three reports on the way back 72 of them and the frame its source started on 8 (1,605 and 1,577 until a start's
     report, decision 111, which made every report 24 bytes where it was 16),
-    the snapshot's three copies of its row 48 of them, its place in the audio side's list of the held 8, the heads
+    the snapshot's three copies of its row 72 of them (1,653 and 1,625 until its playhead, decision 113), its place in the audio side's list of the held 8, the heads
     of its chains of the pool's chunks on each side 16, the first of each parameter's calls waiting behind a change
     from now 16, and each parameter's smoothing time 16 (1,589 and 1,561 until the smoothing time, decision 108; 1,573
     and 1,545 until a change from now; 1,541 and 1,513 until the pool, decision 105; 1,533 and
@@ -1652,6 +1654,38 @@ Web Audio's § AudioBufferSourceNode).
 - **With no buffer it plays silence, and a buffer set after its start plays from its offset** from the quantum its
   command lands in, as Chromium's does, which leaves its read index where it is while it has no buffer (Web Audio's
   text leaves it to the implementation). The set sends the buffer's install, if new, and an `Attach`.
+- **`playbackPosition()` is where it reads in its buffer, in seconds of its buffer's time** (decision 113; not Web
+  Audio's, whose source has no position): its playhead as the audio side keeps it, read from the snapshot the last
+  `update()` took (§ The snapshot), so at the instant `currentTime()` names, its buffer's frames over its buffer's
+  rate. Its start's offset until its first frame, clamped to its buffer's end as the start clamps it; then where its
+  step, its loop and their changes have taken it, a playhead moved by a rate of 2 reading 256 frames a quantum and one
+  past the loop's end wrapped into it; once played to an end that end, its buffer's duration forwards and 0 backwards,
+  never past either; and where its stop left it once stopped. `Optional<float64>`: `None` until the audio side has
+  placed it in its buffer, before an update has read its start and its buffer landed, and while it has no buffer; a
+  buffer set after its start reads from its start's offset once it lands. It is how a game reads where a sound plays,
+  under loops and varispeed, for a progress bar, a clip's playhead or a voice resumed from where it was, as miniaudio's
+  `ma_sound_get_cursor_in_seconds`, FMOD's `Channel::getPosition`, Unity's `AudioSource.time` and Godot's
+  `get_playback_position` let one. It costs no call to the audio side and 8 bytes in each copy of a row (§ The
+  snapshot).
+- **Its playhead, tested** (`tests/src/playhead_tests.kama`, the `playhead` cases, 7 of them, the first six seen red
+  against a stub answering none, the seventh written for a mutation, each proved by mutation (§ Proved by mutation, A
+  source's playhead)), one quantum an update at 48 kHz:
+  - a source never started reads none, with no buffer and with one; one started at 0, 1,200 frames in, reads none
+    before an update, then 1,328 frames, 1,584 after three quanta and 2,224 after eight; one started at frame 1,000,
+    480 frames in, reads 480 until then and 504 after eight quanta, each its own;
+  - one started with no buffer, 480 frames in, reads none after two quanta though its start was read, and 608 once its
+    buffer, set after its start, landed in the third;
+  - a buffer at 24 kHz reads 64 of its frames, over 24,000, after a quantum and 128 after two;
+  - a buffer of 1,000 frames looped whole reads 24 after eight quanta, and one looped from frame 240 to 480, 272 after
+    four;
+  - a rate of 2 reads 256 after a quantum and 320 after a second at 0.5; a detune of 1,200 cents, 256; and a rate of
+    2,000 on a loop of 1,000 frames, clamped to 1,024 frames a frame, 72, where the rate unclamped would read 0;
+  - 64 frames played through read 64, their duration, and still three quanta later; at a rate of 1.5, its playhead
+    stepping to 64.5, 64; 64 frames started a second in read 64; a stop at frame 200 reads 200; and one played backwards from frame 480 reads 352 after a quantum and 0
+    once past its start;
+  - in a context of one row, a source made in the slot of one that played through, was held three quanta and was
+    freed reads none before an update, the snapshot's row still naming the first and its playhead, and none after its
+    make landed, its buffer set and never started.
 - **The context holds a buffer once for all the sources that play it** (decision 44): a table of `bufferCapacity`
   ids, each counted by its sources, with its samples held. The first source's start sends an `Install`, the samples'
   address, frames, channels and rate, which the audio side reads in place; another source of the same buffer counts
@@ -2024,6 +2058,13 @@ public API alone (decision 2), so a program could build it itself.
   so the start is kept as long as the mixer's capacity allows. `None` before an update reads the start, for a voice
   never started, for one whose slot was freed again, and for `Voice.none()`. A game reads where a play began from it,
   and `examples/sfx` rebuilds its live render offline from it.
+- **`position(voice:)`** answers where the voice reads in its variation's buffer, in seconds of the buffer's time
+  (decision 113): its source's `playbackPosition()`, from the snapshot the last update took. `None` before an update
+  reads its start, and once it is freed, ended, stopped or stolen, its id naming nothing; for `Voice.none()`. Tested
+  with the voices' cases, in a mixer of one voice: a voice played before the first update reads none, then 128 frames
+  after it and 384 after three; none once stopped, and still with its slot serving the next play, which reads its own
+  128; none once played through and freed by the update that read its end, and for a voice naming none (seen red
+  against a stub answering none, its slot's part through the mutation it was written for).
 - **`stop(voice:)` stops a voice with its sound's fade** (decisions 104 and 107): its source's
   `stopWithFade(when: 0, fade:)`, so it fades from the quantum the stop lands in, then stops, a fade of 0 a cut. The
   voice is freed at once, its slot serving a new voice at its next generation, and its nodes, dropped, play out the fade
@@ -3342,7 +3383,11 @@ front of it, the converter when the rates differ, and the snapshot the program r
   commands it refused and applied late, the quanta it down-mixed, and the automation events and buffers it holds; and
   where the changes from now landed, the last four quanta that applied any, each the count through it and its first
   frame (§ Parameters, A change from now). 128 bytes, the landings 64 of them.
-- **A row** is the id of the node its slot holds beside its two parameters' values at the quantum's first frame; a
+- **A row** is the id of the node its slot holds beside its two parameters' values at the quantum's first frame, and a
+  playhead (decision 113): a buffer source's own row holds where it reads in its buffer, in its buffer's frames, after
+  the quantum, so at the next quantum's first frame, the instant `currentTime()` names, once the audio side has placed
+  it in its buffer; every other row, and a source not placed, holds none, a NaN, which no position is, and a node's
+  make clears its slot's playback, so a slot taken again publishes no playhead of the node before. A
   chunk's row names the node it is chained to, and the listener's rows its id. The audio side stages the rows of each
   node it holds, its own and its chunks', then the listener's, walking the nodes held and never the declared slots (AUD-43), and
   stages no other: a slot never used keeps the empty row each copy was made with, its id and values 0, never its
@@ -3351,8 +3396,8 @@ front of it, the converter when the rates differ, and the snapshot the program r
   the slot comes back at the next generation (decision 34). A parameter's `value()` is the row's when the row holds
   that node, and the snapshot's quantum is at or after the node's last `setValue`; otherwise what `setValue` set, so a
   row naming another node, not yet made or freed, reads as none.
-- **What it costs:** 16 bytes a row, three copies, so 48 bytes a node row (§ Parameters, Tested), 48 KiB at the default
-  1,024 rows. Staging walks the nodes held since AUD-43, so its time follows the graph, not the rows declared: with the
+- **What it costs:** 24 bytes a row, three copies, so 72 bytes a node row (§ Parameters, Tested), 72 KiB at the default
+  1,024 rows; 48 until the playhead (decision 113). Staging walks the nodes held since AUD-43, so its time follows the graph, not the rows declared: with the
   automation's walk beside it, it was 31 % of the loop's render at the default 1,024 rows holding 2 nodes (decision 99),
   and the render fell a quarter without it (`examples/loop/cost.json`, 2026-12-16). Staging every row cost about 2 µs a
   quantum at 1,024 rows, natively and on wasm, under 0.1% of a 2.67 ms quantum: a 128-frame callback on an empty graph took 2.5 to 3.0 µs natively and 3.4 to 4.1 µs on wasm as built, and
@@ -3512,7 +3557,8 @@ page route on the web). Both run the far side through one host, `audio::graph::F
   5. it posts what it has drained, the reports since its last post, the snapshot's header, and each row that changed
      since its last post, beside its slot (decision 72), walking the nodes the audio side holds and never the declared
      rows (AUD-43), each node's own row then its chunks', then the listener's (decision 105): a freed slot's row, which the audio side no longer stages, is never posted again, and reads as none
-     on the page as in place. "Drained" counts every command taken off a flush, applied or
+     on the page as in place. A playing buffer source's row changes with its playhead each quantum it moves, so it is
+     posted each, 32 bytes with its slot, and none once it stops (decision 113). "Drained" counts every command taken off a flush, applied or
      refused, so the page's room comes back for each.
 - **It posts only with a buffer in hand** (decision 81): it asks its port first, and a quantum whose port holds none
   posts nothing and loses nothing. Its reports wait in the audio side's ring, which a slot's freeing bounds (decision 9),
@@ -3576,6 +3622,11 @@ report):
 - a source's end and a node's freeing read as in place, each route run;
 - a constant started at 0 once the device has played two quanta reads none after the update that flushes it, and 256
   at the update after the device plays the quantum it lands in, each route run;
+- a buffer source of 200 frames looped whole, started at 0 the same way, reads no playhead after the update that
+  flushes it, 128 frames at the update after the quantum it lands in and 56 a quantum later, its loop wrapped, each
+  route run (decision 113);
+- a buffer source of 200 frames started at 0 posts its row in the quantum it starts in and in the one it ends in, then
+  none, and reads its end, 200 frames (decision 113);
 - with one buffer for its posts and a copy paced at 512 bytes a quantum, a buffer source and three constants, each
   started and stopped at 0 and dropped, land at the third quantum, end there and are freed at the fourth, neither
   posted; the four rows are held until the next post, which carries their twelve reports, and then none is;
@@ -5906,3 +5957,21 @@ the gate's pattern for the live run's.
 - **of the checks themselves:** the made-at playhead recorded as the cue's scripted frame, which leaves the guard
   holding each play's lead alone. Every correct run passes either way, since a cue is made only once the playhead has
   passed it, so no run notices it, as none notices a check taken out.
+
+### A source's playhead (AUD-49's step 1, decision 113, 2026-12-19)
+
+**19 mutations, all caught, 17 as the cases were first written** (the session's runner built the
+package's tests natively in debug for each, named the cases that failed, and restored each file byte for byte, its hash
+checked). Three cases were written for the mutations they answer and seen red through them: a slot taken again (a make
+leaving its slot's playback), an end overshot at a rate of 1.5 (no ceiling at the buffer's end) and a voice's slot
+serving the next play (a voice freed reading its slot's). Two sharpenings answered the two the first run missed: the
+read on both routes now wraps a loop, so a playhead that moves back is posted (the far side posting a playhead only when
+its bits grow), and the first source in the taken slot is held three quanta, so every copy of the snapshot names it with
+its playhead (the row read whatever node it names; the copy read before held a slot never used, its playhead none).
+- **the audio side:** no playhead staged; a source not placed publishing its position; the listener's row read past
+  the slots' storage; a make leaving its slot's playback; every row staged with 0; the next slot's playhead staged;
+- **the row:** none staged as 0 where it is a NaN; the row's make dropping its playhead;
+- **the page route:** the far side's post blind to the playhead, and posting it only when its bits grow;
+- **the program side:** the row read whatever node it names; a NaN read as a playhead; no floor at the buffer's start,
+  and no ceiling at its end; seconds at the context's rate; the row after the node's read; a source reading none;
+- **the mixer:** a voice freed reading its slot's; a voice reading none.

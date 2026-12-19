@@ -1,0 +1,309 @@
+// playhead: where a buffer source reads in its buffer, read from the snapshot (AUD-49's step 1; AGENTS.audio.md decisions
+// 46, 49, 50, 55 and 113).
+// - `playbackPosition()` answers the playhead as the last update's snapshot holds it, in seconds of its buffer's time,
+//   its frames over its buffer's rate: where the next quantum reads, at the instant `currentTime()` names.
+// - None until the audio side has placed it in its buffer: before its start and its buffer have landed, and while it
+//   has no buffer; then its offset until its first frame, where it reads as it plays, and where it stopped once ended.
+// - It moves at the source's step: its rate and detune, its buffer's rate over the context's, clamped to 1,024 frames
+//   a frame either way, and wraps as its loop does.
+// - Once played to an end it reads that end, its buffer's duration forwards and 0 backwards, never past either.
+
+import { Tally, takes, bufferSourceIn, bufferOf,
+         audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer,
+         audio::RenderRequest, audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions };
+
+export { playheadTests, placed, unplaced };
+
+// ---- helpers ----------------------------------------------------------------------------------------------------------
+
+// Why `got` is not `frames` frames of a buffer at `rate`, in seconds, or nothing.
+fn string placed(Optional<float64> got, int64 frames, float32 rate, const ref string what) {
+    float64 want = cast<float64>(frames) / cast<float64>(rate);
+    return match (got) {
+        case Some(value: s): s == want ? "" : "${what} read ${s} s where ${want} s, ${frames} frames, was due";
+        case None: "${what} read no playhead where ${want} s, ${frames} frames, was due";
+    };
+}
+
+// Why `got` is a playhead, or nothing.
+fn string unplaced(Optional<float64> got, const ref string what) {
+    return match (got) {
+        case Some(value: s): "${what} read ${s} s where no playhead was due";
+        case None: "";
+    };
+}
+
+// An offline context of `length` frames at 48 kHz rendering one quantum an update, or none.
+fn Optional<OfflineAudioContext> quantaOf(int64 length) {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: length, sampleRate: 48000);
+    o.framesPerUpdate = 128;
+    o.nodeCapacity = 8;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    return match (give made) { case Ok(value: c): Optional::Some(value: give c); case Err(error: e): Optional::None; };
+}
+
+// A source in `context` made with `options`, its buffer `frames` frames of mono at `rate` set, started at `when`,
+// `offset` into it; or none, any step refused.
+fn Optional<AudioBufferSourceNode> startedIn(ref OfflineAudioContext context, AudioBufferSourceOptions options, int64 frames,
+                                            float32 rate, float64 when, float64 offset) {
+    Optional<AudioBufferSourceNode> rs = bufferSourceIn(context: context, options: options);
+    AudioBufferSourceNode s = match (give rs) { case Some(value: n): give n; case None: { return Optional::None; } };
+    Optional<AudioBuffer> made = bufferOf(channels: 1, length: frames, rate: rate);
+    AudioBuffer b = match (give made) { case Some(value: x): give x; case None: { return Optional::None; } };
+    string why = takes(r: s.setBuffer(buffer: give b), what: "the buffer's set");
+    if (why.isEmpty()) { why = takes(r: s.start(when: when, offset: offset, duration: Optional::None), what: "the start"); }
+    if (!why.isEmpty()) { return Optional::None; }
+    return Optional::Some(value: give s);
+}
+
+// `count` updates of `context`.
+fn void updates(ref OfflineAudioContext context, int32 count) {
+    int32 k = 0;
+    while (k < count) {
+        context.update();
+        k = k + 1;
+    }
+}
+
+// ---- the cases --------------------------------------------------------------------------------------------------------
+
+// A source reads none before it is started and before an update has read it, then its offset until its first frame,
+// then where it reads as it plays: one started at 0, 1,200 frames in, reads 1,328 after a quantum, 1,584 after three
+// and 2,224 after eight; one started at frame 1,000, 480 frames in, reads 480 until then and 504 after eight quanta, each
+// its own.
+unsafe fn string readsWhereItPlays() {
+    Optional<OfflineAudioContext> got = quantaOf(length: 4096);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<AudioBufferSourceNode> rn = bufferSourceIn(context: context, options: AudioBufferSourceOptions.make());
+    AudioBufferSourceNode never = match (give rn) { case Some(value: n): give n; case None: { return "the source never started was refused"; } };
+    string why = unplaced(got: never.playbackPosition(), what: "a source never started, with no buffer");
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> nb = bufferOf(channels: 1, length: 4800, rate: 48000);
+    AudioBuffer b = match (give nb) { case Some(value: x): give x; case None: { return "its buffer was refused"; } };
+    why = takes(r: never.setBuffer(buffer: give b), what: "its buffer's set");
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBufferSourceNode> rs = startedIn(context: context, options: AudioBufferSourceOptions.make(), frames: 4800,
+                                                   rate: 48000, when: 0, offset: 1200.0 / 48000.0);
+    AudioBufferSourceNode s = match (give rs) { case Some(value: n): give n; case None: { return "the source started at 0 was refused"; } };
+    Optional<AudioBufferSourceNode> ra = startedIn(context: context, options: AudioBufferSourceOptions.make(), frames: 4800,
+                                                   rate: 48000, when: 1000.0 / 48000.0, offset: 480.0 / 48000.0);
+    AudioBufferSourceNode ahead = match (give ra) { case Some(value: n): give n; case None: { return "the source started ahead was refused"; } };
+    why = unplaced(got: s.playbackPosition(), what: "a source started at 0, before an update");
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    context.update();
+    why = placed(got: s.playbackPosition(), frames: 1328, rate: 48000, what: "a source started at 0, 1,200 frames in, after a quantum");
+    if (!why.isEmpty()) { return why; }
+    why = placed(got: ahead.playbackPosition(), frames: 480, rate: 48000, what: "a source started at frame 1,000, 480 frames in, before it");
+    if (!why.isEmpty()) { return why; }
+    why = unplaced(got: never.playbackPosition(), what: "a source never started, with its buffer, after a quantum");
+    if (!why.isEmpty()) { return why; }
+    updates(context: context, count: 2);
+    why = placed(got: s.playbackPosition(), frames: 1584, rate: 48000, what: "a source started at 0, 1,200 frames in, after three quanta");
+    if (!why.isEmpty()) { return why; }
+    updates(context: context, count: 5);
+    why = placed(got: s.playbackPosition(), frames: 2224, rate: 48000, what: "a source started at 0, 1,200 frames in, after eight quanta");
+    if (!why.isEmpty()) { return why; }
+    return placed(got: ahead.playbackPosition(), frames: 504, rate: 48000, what: "a source started at frame 1,000, 480 frames in, after eight quanta");
+}
+
+// A source with no buffer reads none though it started, and once its buffer lands reads from its start's offset: one
+// started at 0, 480 frames in, reads none after two quanta, and 608 after the third, its buffer set before it.
+unsafe fn string readsNoneWithoutABuffer() {
+    Optional<OfflineAudioContext> got = quantaOf(length: 2048);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<AudioBufferSourceNode> rs = bufferSourceIn(context: context, options: AudioBufferSourceOptions.make());
+    AudioBufferSourceNode s = match (give rs) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+    string why = takes(r: s.start(when: 0, offset: 480.0 / 48000.0, duration: Optional::None), what: "the start");
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    updates(context: context, count: 2);
+    if (s.startFrame().isNone()) { return "the source with no buffer read no start after two quanta"; }
+    why = unplaced(got: s.playbackPosition(), what: "a source started with no buffer, after two quanta");
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> nb = bufferOf(channels: 1, length: 4800, rate: 48000);
+    AudioBuffer b = match (give nb) { case Some(value: x): give x; case None: { return "the buffer was refused"; } };
+    why = takes(r: s.setBuffer(buffer: give b), what: "the buffer's set after the start");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    return placed(got: s.playbackPosition(), frames: 608, rate: 48000, what: "a source whose buffer landed in the third quantum, 480 frames in");
+}
+
+// A source reads in its buffer's time, its frames over its buffer's rate: a buffer at 24 kHz in a context at 48 kHz
+// reads 64 of its frames after a quantum, and 128 after two.
+unsafe fn string readsInItsBuffersTime() {
+    Optional<OfflineAudioContext> got = quantaOf(length: 2048);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<AudioBufferSourceNode> rs = startedIn(context: context, options: AudioBufferSourceOptions.make(), frames: 2400,
+                                                   rate: 24000, when: 0, offset: 0);
+    AudioBufferSourceNode s = match (give rs) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    context.update();
+    string why = placed(got: s.playbackPosition(), frames: 64, rate: 24000, what: "a buffer at 24 kHz, after a quantum");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    return placed(got: s.playbackPosition(), frames: 128, rate: 24000, what: "a buffer at 24 kHz, after two quanta");
+}
+
+// A looping source reads where its loop has wrapped it (decisions 49 and 50): a buffer of 1,000 frames looped whole
+// reads 24 after eight quanta; with its loop from frame 240 to 480, 272 after four.
+unsafe fn string readsThroughLoops() {
+    Optional<OfflineAudioContext> got = quantaOf(length: 2048);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    AudioBufferSourceOptions whole = AudioBufferSourceOptions.make();
+    whole.loop = true;
+    Optional<AudioBufferSourceNode> rw = startedIn(context: context, options: whole, frames: 1000, rate: 48000, when: 0, offset: 0);
+    AudioBufferSourceNode w = match (give rw) { case Some(value: n): give n; case None: { return "the whole loop was refused"; } };
+    AudioBufferSourceOptions points = AudioBufferSourceOptions.make();
+    points.loop = true;
+    points.loopStart = 240.0 / 48000.0;
+    points.loopEnd = 480.0 / 48000.0;
+    Optional<AudioBufferSourceNode> rp = startedIn(context: context, options: points, frames: 1000, rate: 48000, when: 0, offset: 0);
+    AudioBufferSourceNode p = match (give rp) { case Some(value: n): give n; case None: { return "the loop of two points was refused"; } };
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    updates(context: context, count: 4);
+    string why = placed(got: p.playbackPosition(), frames: 272, rate: 48000, what: "a loop from frame 240 to 480, after four quanta");
+    if (!why.isEmpty()) { return why; }
+    updates(context: context, count: 4);
+    return placed(got: w.playbackPosition(), frames: 24, rate: 48000, what: "a buffer of 1,000 frames looped whole, after eight quanta");
+}
+
+// A source reads at its step: at a rate of 2, 256 after a quantum, and 320 after a second at 0.5; a detune of 1,200
+// cents doubles it, 256; and a rate of 2,000 is clamped to 1,024 frames a frame, a loop of 1,000 frames reading 72
+// after a quantum, where the rate unclamped would read 0.
+unsafe fn string readsAtItsStep() {
+    Optional<OfflineAudioContext> got = quantaOf(length: 2048);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    AudioBufferSourceOptions twice = AudioBufferSourceOptions.make();
+    twice.playbackRate = 2;
+    Optional<AudioBufferSourceNode> rt = startedIn(context: context, options: twice, frames: 4800, rate: 48000, when: 0, offset: 0);
+    AudioBufferSourceNode t = match (give rt) { case Some(value: n): give n; case None: { return "the source at a rate of 2 was refused"; } };
+    string why = takes(r: t.playbackRate().setValueAtTime(value: 0.5, startTime: 128.0 / 48000.0), what: "the rate's set");
+    if (!why.isEmpty()) { return why; }
+    AudioBufferSourceOptions cents = AudioBufferSourceOptions.make();
+    cents.detune = 1200;
+    Optional<AudioBufferSourceNode> rd = startedIn(context: context, options: cents, frames: 4800, rate: 48000, when: 0, offset: 0);
+    AudioBufferSourceNode d = match (give rd) { case Some(value: n): give n; case None: { return "the detuned source was refused"; } };
+    AudioBufferSourceOptions fast = AudioBufferSourceOptions.make();
+    fast.playbackRate = 2000;
+    fast.loop = true;
+    Optional<AudioBufferSourceNode> rf = startedIn(context: context, options: fast, frames: 1000, rate: 48000, when: 0, offset: 0);
+    AudioBufferSourceNode f = match (give rf) { case Some(value: n): give n; case None: { return "the source at a rate of 2,000 was refused"; } };
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    context.update();
+    why = placed(got: t.playbackPosition(), frames: 256, rate: 48000, what: "a source at a rate of 2, after a quantum");
+    if (!why.isEmpty()) { return why; }
+    why = placed(got: d.playbackPosition(), frames: 256, rate: 48000, what: "a source detuned 1,200 cents, after a quantum");
+    if (!why.isEmpty()) { return why; }
+    why = placed(got: f.playbackPosition(), frames: 72, rate: 48000, what: "a loop of 1,000 frames at a rate of 2,000, after a quantum");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    return placed(got: t.playbackPosition(), frames: 320, rate: 48000, what: "a source at a rate of 2, then 0.5, after two quanta");
+}
+
+// A source played to an end reads that end and stays there: 64 frames played through read 64, its duration, and at a
+// rate of 1.5, whose playhead steps past it to 64.5, 64 still; an offset past its end reads its end; a stop at frame
+// 200 reads 200 three quanta on; and one played backwards from frame 480 reads 352 after a quantum and 0 once past its
+// start, never below.
+unsafe fn string readsAtItsEnd() {
+    Optional<OfflineAudioContext> got = quantaOf(length: 2048);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<AudioBufferSourceNode> rs = startedIn(context: context, options: AudioBufferSourceOptions.make(), frames: 64,
+                                                   rate: 48000, when: 0, offset: 0);
+    AudioBufferSourceNode s = match (give rs) { case Some(value: n): give n; case None: { return "the short source was refused"; } };
+    Optional<AudioBufferSourceNode> rp = startedIn(context: context, options: AudioBufferSourceOptions.make(), frames: 64,
+                                                   rate: 48000, when: 0, offset: 1);
+    AudioBufferSourceNode past = match (give rp) { case Some(value: n): give n; case None: { return "the source started past its end was refused"; } };
+    AudioBufferSourceOptions over = AudioBufferSourceOptions.make();
+    over.playbackRate = 1.5;
+    Optional<AudioBufferSourceNode> ro = startedIn(context: context, options: over, frames: 64, rate: 48000, when: 0, offset: 0);
+    AudioBufferSourceNode o = match (give ro) { case Some(value: n): give n; case None: { return "the source at a rate of 1.5 was refused"; } };
+    Optional<AudioBufferSourceNode> rl = startedIn(context: context, options: AudioBufferSourceOptions.make(), frames: 4800,
+                                                   rate: 48000, when: 0, offset: 0);
+    AudioBufferSourceNode stopped = match (give rl) { case Some(value: n): give n; case None: { return "the source stopped was refused"; } };
+    string why = takes(r: stopped.stop(when: 200.0 / 48000.0), what: "the stop at frame 200");
+    if (!why.isEmpty()) { return why; }
+    AudioBufferSourceOptions back = AudioBufferSourceOptions.make();
+    back.playbackRate = -1;
+    Optional<AudioBufferSourceNode> rb = startedIn(context: context, options: back, frames: 4800, rate: 48000, when: 0,
+                                                   offset: 480.0 / 48000.0);
+    AudioBufferSourceNode b = match (give rb) { case Some(value: n): give n; case None: { return "the source played backwards was refused"; } };
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    context.update();
+    why = placed(got: s.playbackPosition(), frames: 64, rate: 48000, what: "64 frames played through");
+    if (!why.isEmpty()) { return why; }
+    why = placed(got: past.playbackPosition(), frames: 64, rate: 48000, what: "64 frames started a second in");
+    if (!why.isEmpty()) { return why; }
+    why = placed(got: o.playbackPosition(), frames: 64, rate: 48000, what: "64 frames played through at a rate of 1.5");
+    if (!why.isEmpty()) { return why; }
+    why = placed(got: b.playbackPosition(), frames: 352, rate: 48000, what: "a source played backwards from frame 480, after a quantum");
+    if (!why.isEmpty()) { return why; }
+    updates(context: context, count: 3);
+    if (!s.ended() || !stopped.ended() || !b.ended()) { return "a source had not ended after four quanta"; }
+    why = placed(got: s.playbackPosition(), frames: 64, rate: 48000, what: "64 frames played through, three quanta later");
+    if (!why.isEmpty()) { return why; }
+    why = placed(got: stopped.playbackPosition(), frames: 200, rate: 48000, what: "a source stopped at frame 200, after four quanta");
+    if (!why.isEmpty()) { return why; }
+    return placed(got: b.playbackPosition(), frames: 0, rate: 48000, what: "a source played backwards past its start");
+}
+
+// A source in a slot another source played in reads none until its own is placed (the node's make clears its slot's
+// playback): in a context of one row, a source of 64 frames plays through and reads 64, is held three quanta, so every
+// copy of the snapshot holds its row, then dropped and freed; the source made in its slot after it reads none before an
+// update, with the snapshot's row still naming the first and its playhead, and none after the update its make lands
+// in, its buffer set but never started.
+unsafe fn string readsNoneInATakenSlot() {
+    OfflineAudioContextOptions options = OfflineAudioContextOptions.make(length: 2048, sampleRate: 48000);
+    options.framesPerUpdate = 128;
+    options.nodeCapacity = 1;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: options);
+    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return "the context was refused"; } };
+    Optional<AudioBufferSourceNode> first = startedIn(context: context, options: AudioBufferSourceOptions.make(), frames: 64,
+                                                      rate: 48000, when: 0, offset: 0);
+    if (first.isNone()) { return "the first source was refused"; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    context.update();
+    string why = match (first) {
+        case Some(value: s): placed(got: s.playbackPosition(), frames: 64, rate: 48000, what: "the first source, played through");
+        case None: "the first source was lost";
+    };
+    if (!why.isEmpty()) { return why; }
+    updates(context: context, count: 2);
+    first = Optional::None;
+    Optional<AudioBufferSourceNode> second = Optional::None;
+    int32 tries = 0;
+    while (second.isNone() && tries < 4) {
+        context.update();
+        second = bufferSourceIn(context: context, options: AudioBufferSourceOptions.make());
+        tries = tries + 1;
+    }
+    AudioBufferSourceNode s = match (give second) { case Some(value: n): give n; case None: { return "no source could be made in the first one's slot"; } };
+    Optional<AudioBuffer> nb = bufferOf(channels: 1, length: 64, rate: 48000);
+    AudioBuffer b = match (give nb) { case Some(value: x): give x; case None: { return "its buffer was refused"; } };
+    why = takes(r: s.setBuffer(buffer: give b), what: "its buffer's set");
+    if (!why.isEmpty()) { return why; }
+    why = unplaced(got: s.playbackPosition(), what: "a source made in a freed source's slot, before an update");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    return unplaced(got: s.playbackPosition(), what: "a source made in a freed source's slot, never started, after its make landed");
+}
+
+unsafe fn void playheadTests(ref Tally t) {
+    t.verdict(name: "playhead: a source reads none until placed, then its offset until its first frame, then where it reads",
+              why: readsWhereItPlays());
+    t.verdict(name: "playhead: a source with no buffer reads none, then from its start's offset once its buffer lands",
+              why: readsNoneWithoutABuffer());
+    t.verdict(name: "playhead: a source reads in its buffer's time", why: readsInItsBuffersTime());
+    t.verdict(name: "playhead: a looping source reads where its loop wrapped it", why: readsThroughLoops());
+    t.verdict(name: "playhead: a source reads at its step, its rate and detune, clamped to 1,024 frames a frame",
+              why: readsAtItsStep());
+    t.verdict(name: "playhead: a source played to an end reads that end, never past it", why: readsAtItsEnd());
+    t.verdict(name: "playhead: a source in a slot another played in reads none until its own is placed", why: readsNoneInATakenSlot());
+}

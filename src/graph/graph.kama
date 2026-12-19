@@ -23,7 +23,7 @@ import { audio::AudioMemory, audio::AudioError, audio::AudioEngineStats, audio::
          audio::BaseAudioContext, audio::AudioNode, audio::AudioBuffer,
          audio::rt::SlotTable, std::collections::FixedArray, std::memory::AllocError,
          audio::rt::Ring, audio::rt::Backlog, audio::rt::CapacityError, audio::rt::slotOf, audio::rt::generationOf,
-         audio::store::Slots, std::memory::Shared, Engine, Event, reportsFor, AudioSide, Link, Posted, Snapshot, SnapshotRow, Landings, audio::rt::TripleBuffer, Connections, engineFrom, Samples, SampleData,
+         audio::store::Slots, std::memory::Shared, Engine, Event, reportsFor, AudioSide, Link, Posted, Snapshot, SnapshotRow, Landings, noPlayhead, audio::rt::TripleBuffer, Connections, engineFrom, Samples, SampleData,
          samplesFrom, blockFrom, QUANTUM, frameAt, positionAt, Timelines, NO_EVENT, SET_VALUE, LINEAR_RAMP,
          EXPONENTIAL_RAMP, SET_TARGET, CURVE, CURVE_END, isRamp, Chains, NO_CHUNK, CHUNK, chunksFor, rowsFor,
          std::collections::ConstView, std::math::ceil };
@@ -363,6 +363,9 @@ type enum Command {
     }
 }
 
+// `frames` held between a buffer's start and its `end` (decision 113): a playhead played past either end reads it.
+fn float64 within(float64 frames, float64 end) { return frames < 0 ? 0 : frames > end ? end : frames; }
+
 // A parameter in a command's text: `0:1 param 0`, its node's slot and generation, and its index.
 fn string parameterNamed(int64 node, uint8 param) {
     int64 slot = slotOf(id: node);
@@ -679,6 +682,25 @@ type resource ContextState {
         int64 frame = this.starts[slotOf(id: node)];
         if (frame < 0) { return Optional::None; }
         return Optional::Some(value: frame);
+    }
+
+    // Where the buffer source in row `node` reads in its buffer, in seconds of its buffer's time, from the snapshot the
+    // last update took (decision 113): its frames there over its buffer's rate, held between its buffer's start and its
+    // end, so a source played to an end reads that end. None while the snapshot does not hold it, or holds it not yet
+    // placed in its buffer, and with no buffer set.
+    public const fn Optional<float64> sourcePosition(int64 node) {
+        int64 slot = slotOf(id: node);
+        Optional<SnapshotRow> row = this.link.rowAt(slot: slot);
+        float64 frames = match (row) {
+            case Some(value: r): r.id == node ? r.playhead : noPlayhead();
+            case None: noPlayhead();
+        };
+        if (!(frames == frames)) { return Optional::None; }
+        return match (this.buffers[slot]) {
+            case Some(value: b): Optional::Some(value: within(frames: frames, end: cast<float64>(b.length()))
+                                                     / cast<float64>(b.sampleRate()));
+            case None: Optional::None;
+        };
     }
 
     // The buffer source in row `node`'s buffer, once set (Web Audio's `buffer`), shared with the caller.
@@ -1678,7 +1700,7 @@ fn Result<Link, AudioError> inPlaceFrom(AudioMemory memory, Ring<Command, AudioM
     Result<TripleBuffer<Snapshot, SnapshotRow, AudioMemory>, CapacityError> copies =
         TripleBuffer::<Snapshot, SnapshotRow, AudioMemory>.withCapacityAndAllocator(allocator: memory, rows: rows,
                                                                                     header: Snapshot.make(),
-                                                                                    row: SnapshotRow.make(id: 0, first: 0, second: 0));
+                                                                                    row: SnapshotRow.make(id: 0, first: 0, second: 0, playhead: noPlayhead()));
     TripleBuffer<Snapshot, SnapshotRow, AudioMemory> snapshots = match (give copies) {
         case Ok(value: c): give c;
         case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
@@ -1804,6 +1826,8 @@ type resource NodeHold implements Copyable<This>(bare: give) {
     public const fn bool ended() { return this.state.sourceEnded(node: this.row); }
 
     public const fn Optional<int64> startFrame() { return this.state.sourceStartFrame(node: this.row); }
+
+    public const fn Optional<float64> playbackPosition() { return this.state.sourcePosition(node: this.row); }
 
     // The buffer source's buffer, and its one set (`ContextState.bufferOf`, `setBufferOf`).
     public fn Optional<AudioBuffer> buffer() { return this.state.bufferOf(node: this.row); }

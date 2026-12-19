@@ -1367,10 +1367,35 @@ natively. What it built is SPEC.md; how, session by session, follows.
            at the code committed, the build carrying the code's lines and order, so each entry was written again from
            that measure before the commit. FEATURES' budgets 145.7 KB · 2.67 MB and 161.3 KB · 2.69 MB, and WAV's 1.4 KB
            still (1,450 B). The render's instructions are CI's Linux job's to count, after the push.
-       - **Next:** AUD-49's step 3, the mixer's `pause(voice:)` and `resume(voice:)` at its sound's fade, with whether a
-         paused voice counts against its sound's limit and can be stolen laid out first; then AUD-30's second part with
-         AUD-50. And the loop's times re-recorded on a quiet machine, with the pool's reason: this Mac was busy with
-         kama's own session again (a load of 3 to 8).
+       - **CI on `ae9a835`:** Windows green, and on Linux every route's web code held to its record and sfx's count
+         to its own. Linux red on the loop's render, 17,473,383 instructions a second of audio, 201,759 over its record
+         (1.17 %). macOS was cancelled by the next push, whose run covers the same code.
+       - **That count, explained in a container on this Mac** (aarch64, clang 18.1.3, glibc 2.39, Valgrind 3.22.0;
+         `.scratch/aud49/linux`, its `cmp.sh` and `lines.sh`), a second of audio: `a852fe3` 13,072,177, `ae9a835`
+         12,310,940, and `ae9a835` with its held frames left out once a quantum 12,067,563. All of it is
+         `renderBuffer`'s: step 2 cut the engine's own lines there by 1.6 M and moved 0.86 M to lines the compiler gave
+         no source line, a reshuffle of the code that copies the player in and out each quantum, 24 B larger, and tests
+         each frame. So it netted 5.8 % less on this toolchain and 1.17 % more on CI's x86_64 with clang 21. The test of
+         each frame was the step's own cost, and is gone: the frames a quantum holds are one run, at its start or its
+         end, so the render narrows the frames it reads once, in a quantum a ramp crosses, 243,377 less here (2.0 %).
+         CI's Linux job counts it on its own toolchain after the push, and the record is written from its line.
+       - **AUD-49's step 3 built, test-first** (decision 113, its rules settled in the build and recorded there): the
+         mixer's `pause(voice:)` and `resume(voice:)`, its source's at its sound's fade. A paused voice keeps its place,
+         a steal weighs it silent, one paused before its start waits for its resume to start, and a refused call
+         changes nothing.
+         - **Its cases:** 6 `voice pause` cases. Four were seen red against stubs that took every call and did nothing;
+           a paused voice holding its place needs no code of the pause's, and the refused call's weighing was written
+           after the code, before its mutation. 25 mutations, all caught: the mixer's 16, 13 by the cases as first
+           written and 3 by parts written for them before the run, and the 9 of the frames left out (SPEC.md § Proved
+           by mutation, A voice's pause). 724 cases natively in debug, 704 on wasm under node.
+         - **Its records, each with its reason:** sfx's memory unchanged on both legs, the voice row's flag in its
+           padding. The web code: the worklet's JS 32 B less on each page route, the per-frame test gone; the routes moved
+           by −219 to +135 B after brotli, the loop's page 145,677 B and sfx's 161,437 B, each measured at this code.
+           FEATURES' sfx budgets 161.4 KB · 2.69 MB, WAV's 1.4 KB still (1,429 B).
+       - **Next:** CI on this commit, its Linux count of the loop's render (and sfx's) written to the record from its
+         line, with this session's reason. Then AUD-30's second part with AUD-50: virtual voices, which keep a paused
+         voice taken by a steal, and AUD-49's *Done*. And the loop's times re-recorded on a quiet machine, with the
+         pool's reason: this Mac was busy with kama's own session again (a load of 3 to 8).
 
        **At the session of 2026-12-18** (the owner: "lets start the next session"):
        - **Step 0:** kyoten was 20 commits behind and pulled; kama-gpu, kama-graphics, kama-jolt and fps were behind
@@ -6227,6 +6252,19 @@ Those questions stay in kyoten's `audio.md`.
          quantum and is freed, where it would otherwise hold its row forever. Released with a resume still due, it
          plays on;
        - the mixer's voice and its sound's limit stay with step 3.
+     - **Settled in step 3's build** (2026-12-19), for the owner to object to:
+       - **a paused voice keeps its place:** it holds its slot and its nodes, so it counts against its sound's limit and
+         the mixer's voices. Not counting it would let a sound of four play four more over four paused, and eight sound
+         at the resume;
+       - **a steal weighs it as heard, silent** (decisions 103 and 110), from its pause's call to its resume's, started
+         or not, so among its priority it goes before a voice heard, and its resume is then `VoiceGone`. Weighing it at
+         its level before the pause was turned down: it would cut a sound the player hears to keep one nobody hears.
+         AUD-30's virtual voices, next, keep a paused voice taken, so its resume plays on from where it held;
+       - **one paused before its start waits:** not started until its resume, then started as a play is, from its
+         variation's start at its full level, so a pause and a play in one frame never fade a sound's attack in, and
+         one resumed before that update starts as if never paused. A source paused before its start's frame holds at
+         its offset instead (step 2), as a source has no update to wait for;
+       - **a refused call changes nothing,** the voice weighed as before, as a refused stop leaves it playing.
 
 ## Where the truth is
 

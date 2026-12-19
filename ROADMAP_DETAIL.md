@@ -178,8 +178,11 @@ From the audit of 2026-12-16 (AUD-47's section).
   2. `pause(when:, fade:)` and `resume(when:, fade:)` on a buffer source, with the rules decision 113 leaves to the
      build: the latest call wins, as a later stop does, and a frame at level 0 reads nothing; a stop ends it paused or
      not; a released source held for good ends and is freed. *Built 2026-12-19* (SPEC.md §
-     `audio::AudioBufferSourceNode`, § Proved by mutation); 3. the mixer's `pause(voice:)` and `resume(voice:)`, at the
-     sound's fade.
+     `audio::AudioBufferSourceNode`, § Proved by mutation);
+  3. the mixer's `pause(voice:)` and `resume(voice:)`, at the sound's fade, with the rules decision 113 leaves to the
+     build: a paused voice keeps its slot and its nodes, so it counts against its sound's limit and the mixer's voices,
+     and a steal weighs it as heard, silent; one paused before its start waits for its resume to start. *Built
+     2026-12-19* (SPEC.md § `audio::sound::Mixer`, § Proved by mutation).
 - **Done:** AUD-30's virtual voices built on it.
 
 <a id="restart"></a>

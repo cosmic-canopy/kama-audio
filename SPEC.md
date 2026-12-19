@@ -1693,8 +1693,11 @@ Web Audio's § AudioBufferSourceNode).
   frames to 0 paused or to 1 resumed, at k frames into n from level a to b (a × (n − k) + b × k) / n, worked in float64
   and rounded once to a float32, as a stop's fade. **A frame at level 0 is held:** silent, reading nothing, so its
   playhead and its duration stand still and the frame after reads where it stopped. So a pause's fade plays on through
-  its frames and holds at its end, a resume's first frame is held, and nothing is heard twice. Held, it keeps its node
-  and reports no end, and a quantum it is held through writes nothing, as a silent node. **The latest pause or resume
+  its frames and holds at its end, a resume's first frame is held, and nothing is heard twice. The frames a quantum holds
+  are one run, at its start or at its end, so the render leaves them out of the frames it reads, found once a quantum
+  and only in a quantum a ramp crosses: a held frame changes nothing of its playback, not even a loop's wrap, and a
+  source never paused tests nothing a frame. Held, it keeps its node and reports no end, and a quantum it is held
+  through writes nothing, as a silent node. **The latest pause or resume
   wins,** as a later stop does (decision 107): one landing on a ramp under way takes over where it lands, from the level
   reached, to its own target at its own end; one landing before the last has begun replaces it whole, from the level
   held before it. So a resume of a source playing and a pause of one held change nothing, and a pause and a resume
@@ -2122,6 +2125,34 @@ public API alone (decision 2), so a program could build it itself.
   not yet started is freed with no fade and no command. Its refusals change nothing: a voice that ended, was stopped or
   stolen, or names none is `VoiceGone`, never reaching a voice that took its slot; a full backlog is the graph's
   `TooManyCommands`.
+- **`pause(voice:)` and `resume(voice:)` pause a voice at its sound's fade** (decision 113, AUD-49's step 3): its
+  source's `pause(when: 0, fade:)` and `resume(when: 0, fade:)` (§ The buffer player), so it fades from the quantum the
+  call lands in, a fade of 0 a cut, its playhead held while it is paused and read on from where it held, so nothing is
+  heard twice. A paused voice keeps its slot and its nodes: it still plays, and its variation's end never frees it while
+  it holds. So it counts against its sound's limit and the mixer's voices, and a steal weighs it as heard, silent
+  (§ Limits and stealing), taking it before a voice heard of its priority; its resume is then `VoiceGone`, until AUD-30's
+  virtual voices keep it. A voice paused before the update that starts it is not started until it is resumed, and then
+  starts as a play does, from its variation's start at its full level, so nothing of it is heard faded; paused and
+  resumed before that update, it starts there as if never paused. A stop ends it, paused or not. Its refusals change
+  nothing, the voice weighed as before: `VoiceGone` as `stop`'s, and the graph's `TooManyCommands` with the backlog
+  full.
+- **Its pause, tested** with the voice pause cases, each red against stubs that took every call and did nothing, but
+  the place's, which needs no code of the pause's:
+  - a counting variation of 1,000 frames, its sound fading over 480, paused at 128: it fades there reading 129 to 608,
+    holds to 1,024 still playing, past where it would have ended, and resumed there fades in from 609, the frame its
+    resume lands on held, reads 735 frames at 1,152 and plays to its end, freed then;
+  - a voice paused before its start is silent through three updates, with no start and no playhead, then resumed
+    starts at 384 counting from 1 at its full level; one paused and resumed before its start starts at 0;
+  - a paused voice holds its place: a sound of one voice that refuses a new one answers `TooManyVoices`, and a mixer
+    of one voice to a play of a lower priority;
+  - a steal takes a paused voice at 1 before a voice heard at 0.25, of one priority, and its resume is then
+    `VoiceGone`; resumed, it weighs 1 again and the voice at 0.25 goes; at a sound's own limit by `Quietest` its newer
+    voice paused goes before its older; and a voice paused before its start goes before a voice heard;
+  - a pause refused with the backlog full leaves the voice heard, so a play at 1 takes the quieter, and a resume
+    refused leaves it silent, so a play at 0.25 takes it;
+  - `VoiceGone` for `Voice.none()`, a voice freed at its end with its slot serving another, and one stopped while
+    paused; and with the backlog full a pause of a voice playing and a resume of one paused are `TooManyCommands`, the
+    one playing on to 896 frames and the other held at 608, each taken with room after.
 - **A play's refusals change nothing but its pick's draw** (§ The picks), **the voice given back,** in this order:
   - before anything is drawn, `playAt`'s emitter of another mixer is `InvalidAccess`, and `playAtPosition`'s position
     not finite `Range`;
@@ -2145,7 +2176,8 @@ for a lower, then the quietest (RESEARCH.md § 23.3). Each detail was settled in
   fixed place and the listener were last set (decision 110), as FMOD's Quietest takes "distance attenuation into
   consideration"; an unplaced voice is heard at the listener, at its level. It is read at each steal, so a level, an
   emitter or the listener changed since a play counts, and a master at 0 hears every voice at 0, so the oldest goes. A
-  play is weighed the same, through its sound's bus and, placed, where it is played.
+  paused voice is heard at 0, from its pause's call until its resume's, started or not (decision 113). A play is
+  weighed the same, through its sound's bus and, placed, where it is played.
 - **A sound at its own limit,** `voiceLimit` above 0 with that many of its own voices playing, takes one of its own by
   its `StealRule`, whatever room the mixer has:
   - `Quietest`, the default: its least important voice, by the mixer's own rule within its one priority, when that is
@@ -6052,3 +6084,22 @@ fails its own case too.
   unrouted, and its resume a pause;
 - **shown equivalent:** no quantum open, every frame then multiplied by exactly 1, which leaves it bit for bit; and a
   made source's level before its first ramp 0, which no frame reads, its ramp at frame 0 and of none.
+
+### A voice's pause, and a pause's held frames left out once a quantum (AUD-49's step 3, decision 113, 2026-12-19)
+
+**25 mutations: 25 caught, 22 as the cases were first written** (the same runner, on a copy of the tree). The three
+others were caught by parts written for them before the run: a pause and a resume refused with the backlog full
+leaving the voice weighed as before, a voice freed at its end whose slot serves another, and a voice paused before its
+start weighed silent. The held frames left out once a quantum replace step 2's test of each frame, which CI's Linux job
+counted 1.17 % over the loop's record on `ae9a835`. Step 2's cases hold them, and its mutation "a held frame read" has
+no code left to mutate: the nine here of the frames left out take its place.
+- **the mixer's weighing:** a paused voice weighed as set; every voice weighed silent but a paused one; a voice paused
+  before its start weighed as set;
+- **a voice's call:** a started voice's source never told; a voice not started told as one started; a pause sent as a
+  resume, and a resume as a pause; a pause cut, its fade 0, and a resume; a refused call marking the voice all the
+  same; a voice never marked, and marked paused whatever the call; a voice paused before its start started all the
+  same; the mixer's pause a resume, and its resume a pause; a voice gone reached through its slot;
+- **the frames left out:** a pause from a level above 0 held from before its ramp; a resume's first frame read; an
+  instant resume's first frame held; a pause of a held source holding nothing before its ramp; a pause never held at
+  its end, or held a frame after its fade; a held run at a quantum's start read, and one at its end; the frames left out
+  only of a quantum open.

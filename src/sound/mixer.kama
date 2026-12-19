@@ -35,6 +35,11 @@
 //   times its buses' and, placed, its distance's gain from the listener (decision 110), then the oldest, if it is less
 //   important than the play. A play less important than every voice it could take is `TooManyVoices`. A stolen voice
 //   ends as a stop ends it: one heard fades over its sound's fade, one not yet started is dropped unheard.
+// - **A voice pauses and resumes at its sound's fade** (decision 113): `pause(voice:)` and `resume(voice:)` are its
+//   source's, faded over its sound's fade from the quantum the call lands in, its playhead held while it is paused. One
+//   paused before the update that starts it is not started until it is resumed, so nothing of it is heard faded. A
+//   paused voice keeps its slot and its nodes, so it counts against its sound's limit and the mixer's voices, and a
+//   steal weighs it as heard, silent.
 // - **A make it refuses hands the context back,** in a `Refusal` with the `AudioError` why, so a refused make never
 //   costs the program its context: an option outside its range is `NotSupported`, checked before anything is made; no
 //   room in its memory for its state or its master's is `OutOfMemory`, all drawn before the graph is asked for anything;
@@ -149,7 +154,7 @@ fn bool lessImportant(int32 priority, float32 heard, int64 order, int32 otherPri
 
 // What the mixer holds of a voice: its source, its gain, a placed voice's panner, and its sound and its bus, which a
 // voice keeps while it plays; where the emitter it follows is, and where its panner was last moved; how loud it is heard
-// and when it was played, by which a play with no room chooses which voice goes; and whether it was started.
+// and when it was played, by which a play with no room chooses which voice goes; and whether it was started, and paused.
 type resource VoiceRow {
     AudioBufferSourceNode source;
     GainNode level;
@@ -164,6 +169,7 @@ type resource VoiceRow {
     int64 order = 0;        // the mixer's count of plays at its play: a lower one is older
     float32 heard = 0;      // its own level: its sound's gain at its drawn volume, which its buses' weigh (loudness)
     bool begun = false;     // whether the update that starts it has run
+    bool paused = false;    // whether a pause was the last of its pause and its resume taken (decision 113)
 
     private ctor adopt(AudioBufferSourceNode source, GainNode level, Optional<PannerNode> pan,
                        Optional<Shared<EmitterPlace, AudioMemory>> at, Spot spot, Sound sound, Bus bus, int64 order,
@@ -302,8 +308,9 @@ type resource VoiceRow {
 
     // How loud it is heard with the listener at `lx`, `ly`, `lz` (decision 103): its own level times its bus's and each
     // parent's up to the master's, as last set, and placed, times the gain its sound's distance settings give at its
-    // distance (decision 110), read at each call so a change since its play counts.
+    // distance (decision 110), read at each call so a change since its play counts; paused, 0 (decision 113).
     public const fn float32 loudness(float32 lx, float32 ly, float32 lz) {
+        if (this.paused) { return 0; }
         float32 own = this.heard * this.out.heard(key: MixerKey.mint());
         if (this.pan.isNone()) { return own; }
         return heardAtDistance(sound: this.sound, heard: own, distance: this.distanceFrom(lx: lx, ly: ly, lz: lz));
@@ -319,6 +326,24 @@ type resource VoiceRow {
     public fn Result<Unit, AudioError> fadeOut() {
         return this.source.stopWithFade(when: 0, fade: cast<float64>(this.sound.fade()));
     }
+
+    // Pauses it, `paused`, or resumes it (decision 113): a voice started, its source over its sound's fade from the
+    // quantum the call lands in; one not yet started is only marked, so the update that would start it leaves it until
+    // it is resumed. The graph's refusal, which changes nothing.
+    public fn Result<Unit, AudioError> hold(bool paused) {
+        if (this.begun) {
+            float64 fade = cast<float64>(this.sound.fade());
+            Result<Unit, AudioError> r = paused ? this.source.pause(when: 0, fade: fade) : this.source.resume(when: 0, fade: fade);
+            match (r) {
+                case Ok(value: u): {}
+                case Err(error: e): { return r; }
+            };
+        }
+        this.paused = paused;
+        return Result::Ok(value: Unit::Unit);
+    }
+
+    public const fn bool waiting() { return this.paused && !this.begun; }
 }
 
 // The distance from `x`, `y`, `z` to the listener at `lx`, `ly`, `lz`, worked in float64.
@@ -524,7 +549,7 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
     }
 
     // The frame's plays started (decision 104), the most important first, each source at 0, Web Audio's "now", so they
-    // land in the context's flush that follows. One the graph refuses, with no room for its buffer or its commands, is
+    // land in the context's flush that follows; one paused before its start waits for its resume (decision 113). One the graph refuses, with no room for its buffer or its commands, is
     // freed, its nodes dropped unheard: with room for fewer, the least important are those refused.
     private fn void startPlays() {
         float32 lx = this.heardFrom[0];
@@ -540,7 +565,7 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
             while (i < this.voices.length()) {
                 match (this.voices[i]) {
                     case Some(value: v): {
-                        if (!v.started() && (next == 0 || lessImportant(priority: np, heard: nh, order: no, otherPriority: v.priority(),
+                        if (!v.started() && !v.waiting() && (next == 0 || lessImportant(priority: np, heard: nh, order: no, otherPriority: v.priority(),
                                                                          otherHeard: v.loudness(lx: lx, ly: ly, lz: lz),
                                                                          otherOrder: v.played()))) {
                             next = v.id();
@@ -791,6 +816,26 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
     public fn Result<Unit, AudioError> stop(Voice voice) {
         if (!this.playing(voice: voice)) { return Result::Err(error: AudioError::VoiceGone); }
         return this.end(id: voice.id);
+    }
+
+    // Pauses `voice` (decision 113): its source fades out over its sound's fade from the quantum the call lands in and
+    // holds, its playhead still, the voice kept, its slot and its nodes held, until it is resumed or stopped. One not yet
+    // started is not started until it is resumed. `VoiceGone` for a voice that ended, was stopped or stolen, or names
+    // none, or the graph's `TooManyCommands` with the backlog full; a refusal changes nothing.
+    public fn Result<Unit, AudioError> pause(Voice voice) { return this.holdVoice(voice: voice, paused: true); }
+
+    // Resumes `voice` (decision 113): its source fades back in over its sound's fade from the quantum the call lands in,
+    // reading on from where it held, so nothing is heard twice; one paused before its start is started by the next
+    // update, as a play is. A voice playing goes on playing. Refused as `pause` is.
+    public fn Result<Unit, AudioError> resume(Voice voice) { return this.holdVoice(voice: voice, paused: false); }
+
+    // `voice` paused or resumed, as `pause` and `resume` say.
+    private fn Result<Unit, AudioError> holdVoice(Voice voice, bool paused) {
+        if (!this.playing(voice: voice)) { return Result::Err(error: AudioError::VoiceGone); }
+        return match (this.voices[cast<isize>(slotOf(id: voice.id))]) {
+            case Some(value: v): v.hold(paused: paused);
+            case None: Result::Err(error: AudioError::VoiceGone);
+        };
     }
 
     // Whether `voice` plays: false once it was freed, its id naming nothing.

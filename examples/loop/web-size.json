@@ -315,6 +315,18 @@
           },
           "code": 145708,
           "why": "A buffer source's pause and resume (AUD-49's step 2, decision 113): the audio side's two commands, a player's ramp, its held frames and its level applied in the render"
+        },
+        {
+          "date": "2026-12-19",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 87576,
+            "loop.js": 13774,
+            "loop-worklet.js": 44327
+          },
+          "code": 145677,
+          "why": "A source's frames held by its pause left out of its render once a quantum, rather than tested each frame (decision 113; AUD-49's step 2's render, counted 1.17 % over by CI's Linux job on ae9a835)"
         }
       ]
     },
@@ -606,6 +618,17 @@
           },
           "code": 101013,
           "why": "A buffer source's pause and resume (AUD-49's step 2, decision 113): the audio side's two commands, a player's ramp, its held frames and its level applied in the render"
+        },
+        {
+          "date": "2026-12-19",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 87488,
+            "loop.js": 13660
+          },
+          "code": 101148,
+          "why": "A source's frames held by its pause left out of its render once a quantum, rather than tested each frame (decision 113; AUD-49's step 2's render, counted 1.17 % over by CI's Linux job on ae9a835)"
         }
       ]
     },
@@ -911,6 +934,18 @@
           },
           "code": 144258,
           "why": "A buffer source's pause and resume (AUD-49's step 2, decision 113): the audio side's two commands, a player's ramp, its held frames and its level applied in the render"
+        },
+        {
+          "date": "2026-12-19",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 86137,
+            "loop.js": 13784,
+            "loop-worklet.js": 44327
+          },
+          "code": 144248,
+          "why": "A source's frames held by its pause left out of its render once a quantum, rather than tested each frame (decision 113; AUD-49's step 2's render, counted 1.17 % over by CI's Linux job on ae9a835)"
         }
       ]
     }

@@ -5,6 +5,12 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- `Mixer.pause(voice:)` and `resume(voice:)`: a voice's source paused and resumed over its sound's fade from the
+  quantum the call lands in, its playhead held while it is paused, so nothing is heard twice (AUD-49's step 3, decision
+  113, 2026-12-19). A paused voice keeps its slot and its nodes, so it counts against its sound's limit and the mixer's
+  voices, and a steal weighs it as heard, silent, taking it before a voice heard of its priority. One paused before the
+  update that starts it is started only by its resume, from its variation's start at its full level.
+
 - `AudioBufferSourceNode.pause(when:, fade:)` and `resume(when:, fade:)`: a source's output ramps linearly to 0 over
   the fade from `when`, its playhead moving through it, then holds, silent, its playhead and its `duration` still, its
   node kept and no end reported; a resume ramps it back up from where it held, so nothing is heard twice. The latest

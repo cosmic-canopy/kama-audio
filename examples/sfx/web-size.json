@@ -75,6 +75,18 @@
           },
           "code": 161343,
           "why": "A buffer source's pause and resume (AUD-49's step 2, decision 113): the audio side's two commands, a player's ramp, its held frames and its level applied in the render"
+        },
+        {
+          "date": "2026-12-19",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 103250,
+            "sfx.js": 13860,
+            "sfx-worklet.js": 44327
+          },
+          "code": 161437,
+          "why": "AUD-49's step 3, the mixer's pause and resume of a voice (decision 113), and a source's frames held by its pause left out of its render once a quantum, rather than tested each frame"
         }
       ]
     },
@@ -146,6 +158,17 @@
           },
           "code": 116809,
           "why": "A buffer source's pause and resume (AUD-49's step 2, decision 113): the audio side's two commands, a player's ramp, its held frames and its level applied in the render"
+        },
+        {
+          "date": "2026-12-19",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 102861,
+            "sfx.js": 13729
+          },
+          "code": 116590,
+          "why": "AUD-49's step 3, the mixer's pause and resume of a voice (decision 113), and a source's frames held by its pause left out of its render once a quantum, rather than tested each frame"
         }
       ]
     }

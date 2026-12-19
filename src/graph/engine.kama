@@ -195,6 +195,20 @@ type value Player {
     // Whether its pause holds it from `frame` on, for good unless a resume comes: paused, its fade done.
     @noheap public const fn bool heldFrom(int64 frame) { return this.paused && frame >= this.pauseFrom + this.pauseFrames; }
 
+    // The frames its level is 0 at (decision 113), as one run: every frame before `heldUntil()`, and every frame from
+    // `heldSince(frame:)` on. From a level of 0, a pause holds every frame, and a resume each before its ramp and the
+    // ramp's first; from a level above 0, a pause holds from its ramp's end on, and a resume none. `heldUntil()` is 0
+    // with none held before, and `heldSince(frame:)` the end of the quantum from `frame` with none held after.
+    @noheap public const fn int64 heldUntil() {
+        if (this.pauseLevel != 0) { return 0; }
+        if (this.paused) { return this.pauseFrom + this.pauseFrames; }
+        return this.pauseFrames > 0 ? this.pauseFrom + 1 : this.pauseFrom;
+    }
+
+    @noheap public const fn int64 heldSince(int64 frame) {
+        return this.paused ? this.pauseFrom + this.pauseFrames : frame + QUANTUM;
+    }
+
     // Whether its level is `level` at every frame of the quantum from `frame`: the whole quantum before its ramp, or
     // past its end.
     @noheap public const fn bool steadyAt(int64 frame, float64 level) {
@@ -662,6 +676,14 @@ type resource Engine {
         BufferView v = match (held) { case Some(value: x): x; case None: { return false; } };
         int64 from = start > this.clock ? start - this.clock : 0;
         int64 to = stop >= 0 && stop < this.clock + QUANTUM ? stop - this.clock : QUANTUM;
+        // The frames its pause holds (decision 113) are left out: a run at the quantum's start or at its end, silent,
+        // reading nothing and changing nothing of its playback, so nothing counts toward its duration.
+        if (!open) {
+            int64 until = p.heldUntil() - this.clock;
+            int64 since = p.heldSince(frame: this.clock) - this.clock;
+            from = until > from ? until : from;
+            to = since < to ? since : to;
+        }
         int32 channels = v.channels < this.capacity ? v.channels : this.capacity;
         // A buffer of more channels than a node carries plays down-mixed to them by the speaker rules (decision 38), as
         // a mix into a node of fewer would be: each frame reads every channel, and each output channel is their sum in
@@ -709,11 +731,7 @@ type resource Engine {
             if (p.loop && step >= 0 && p.position >= loopEnd) { p.position = loopStart; }
             if (p.loop && step < 0 && p.position < loopStart) { p.position = loopStart; }
             bool past = !p.loop && (step >= 0 ? p.position >= frames : p.position < 0);
-            if (!open && p.levelAt(frame: this.clock + i) == 0) {
-                // A frame its pause holds (decision 113): silent, reading nothing, so nothing counts toward its
-                // duration.
-                i = i + 1;
-            } else if (past || (p.duration >= 0 && p.remaining <= 0)) {
+            if (past || (p.duration >= 0 && p.remaining <= 0)) {
                 done = true;
             } else {
                 // Going backwards, a playhead at or past the buffer's end is past its last frame: a silent frame, as Web

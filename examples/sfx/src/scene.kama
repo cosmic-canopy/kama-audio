@@ -30,7 +30,7 @@ import {
 
 export {
     QUANTUM, SCENE_QUANTA, SCENE_FRAMES, CUES, Scene, mixerOptions, fileName, soundsDecoded, scriptedLandings, framesFor,
-    hitchHeld, renderScene, framesAt,
+    hitchHeld, hitchCrafted, renderScene, framesAt,
 };
 
 comptime int64 QUANTUM = 128;
@@ -126,13 +126,124 @@ fn int64 framesFor(const ref DynamicArray<int64> landings) {
     return SCENE_FRAMES + late;
 }
 
-// A live run hitched by `hitch` ms, its plays where `landings` puts them: its latest play's lateness said, and "" when it
-// is at least half the hitch, as frames that far apart make it whatever their phase, or why the hitch did not take.
-fn string hitchHeld(int32 hitch, const ref DynamicArray<int64> landings) {
-    int64 late = framesFor(landings: landings) - SCENE_FRAMES;
-    println(s: "sfx: live, hitched: its latest play landed ${late} frames after its scripted frame");
-    int64 least = cast<int64>(hitch) * 24;
-    if (late < least) { return "hitched by ${hitch} ms, its latest play landed ${late} frames late, under the ${least} its frames that far apart make"; }
+// A live run hitched by `hitch` ms (decision 112): "" when the hitch took and each play landed as late as it makes, or
+// the first way it did not. `acted` holds the wall clock's ns at each update that could make cues, and `madeAt`, `heads`
+// and `landings` each cue's: the playhead it was made at, the playhead the update that carried it settled, and the frame
+// it started on, every cue's, as a run holds them once `startsHeld` has. When it holds, `said` is what the run made: its
+// latest play's lateness, its least step and its frames' least gap.
+// - The hitch is held on the clock a game's frames run on: those updates at least `hitch` ms apart.
+// - A play's lateness is held on the context's own. A cue is made once the playhead the update before read has passed
+//   its scripted frame, and its play starts at or after the playhead its own update settles, so it lands at least that
+//   update's step late: the frames the context's clock moved between the two, whatever that clock's pace. A floor in the
+//   wall clock's frames would hold the clock instead: Firefox's mock output runs at what the machine leaves of real time
+//   (decision 94), a step of 200 ms about 2,000 frames on CI's macOS runner, and 9,600 at real time.
+fn string hitchHeld(int32 hitch, const ref DynamicArray<int64> acted, const ref DynamicArray<int64> madeAt,
+                    const ref DynamicArray<int64> heads, const ref DynamicArray<int64> landings, ref string said) {
+    isize updates = acted.length();
+    if (updates < 2) { return "hitched by ${hitch} ms, ${updates} of its frames made cues"; }
+    int64 apart = cast<int64>(hitch) * 1000000;
+    int64 closest = acted[1] - acted[0];
+    isize i = 1;
+    while (i < updates) {
+        int64 gap = acted[i] - acted[i - 1];
+        if (gap < apart) {
+            isize before = i - 1;
+            return "hitched by ${hitch} ms, its frames ${before} and ${i} made cues ${gap} ns apart";
+        }
+        if (gap < closest) { closest = gap; }
+        i = i + 1;
+    }
+    DynamicArray<int64> at = scriptedLandings();
+    isize cues = at.length();
+    int64 latest = 0;
+    int64 leastStep = 0;
+    i = 0;
+    while (i < cues) {
+        int64 late = landings[i] - at[i];
+        int64 step = heads[i] - madeAt[i];
+        if (late < step) {
+            return "hitched by ${hitch} ms, cue ${i}'s play landed ${late} frames after its scripted frame, inside the ${step} its update moved the playhead";
+        }
+        if (late > latest) { latest = late; }
+        if (i == 0 || step < leastStep) { leastStep = step; }
+        i = i + 1;
+    }
+    int64 closestMs = closest / 1000000;
+    said = "its latest play landed ${latest} frames after its scripted frame, each at least its update's step late, the least ${leastStep} frames, its frames at least ${closestMs} ms apart";
+    return "";
+}
+
+// The playheads of a crafted hitched run (decision 112): `sfx live --hitch 200` on the isolated route, in Firefox on its
+// mock output at a quarter of real time, as CI's macOS runner plays it, read on this Mac on 2026-12-19, its latest play
+// 4,736 frames late; but cue 2 made at its scripted frame, 39,424, where that run made it at 40,832, so its play lands
+// exactly its update's step late. `which` 0 is each cue's playhead when made, 1 the one its update settled, 2 where it
+// started.
+fn DynamicArray<int64> craftedPlays(int32 which) {
+    DynamicArray<int64> made = DynamicArray::<int64>.empty();
+    DynamicArray<int64> heads = DynamicArray::<int64>.empty();
+    made.add(item: 1408);    heads.add(item: 3840);
+    made.add(item: 20608);   heads.add(item: 23040);
+    made.add(item: 39424);   heads.add(item: 43136);
+    made.add(item: 52736);   heads.add(item: 55168);
+    made.add(item: 55168);   heads.add(item: 58112);
+    made.add(item: 58112);   heads.add(item: 60416);
+    made.add(item: 60416);   heads.add(item: 63360);
+    made.add(item: 60416);   heads.add(item: 63360);
+    made.add(item: 63360);   heads.add(item: 65792);
+    made.add(item: 78720);   heads.add(item: 80640);
+    made.add(item: 97920);   heads.add(item: 99840);
+    made.add(item: 119040);  heads.add(item: 120960);
+    made.add(item: 136832);  heads.add(item: 138752);
+    if (which == 0) { return made; }
+    return heads;           // on the isolated route each play starts at the playhead its update settled
+}
+
+// The wall clock's ns at `n` updates `apartMs` ms apart, but the pair after update `shortAt` `shortMs` apart.
+fn DynamicArray<int64> craftedActs(int32 n, int64 apartMs, int32 shortAt, int64 shortMs) {
+    DynamicArray<int64> at = DynamicArray::<int64>.empty();
+    int64 t = 5000000;
+    int32 i = 0;
+    while (i < n) {
+        at.add(item: t);
+        t = t + (i == shortAt ? shortMs : apartMs) * 1000000;
+        i = i + 1;
+    }
+    return at;
+}
+
+// The hitch's guard held first (decision 112), on crafted runs: "" when it takes a run whose clock made a quarter of
+// real time, its frames 200 ms apart and its latest play 4,736 frames late, one play exactly its step late; and refuses
+// the same run with every frame 10 ms apart, as one whose hitch did not take, with its first two 199 ms apart, with its
+// last two, with no frame recorded, and with its first or its last cue made a quantum before the playhead reached its
+// scripted frame; or which it did not.
+fn string hitchCrafted() {
+    DynamicArray<int64> made = craftedPlays(which: 0);
+    DynamicArray<int64> heads = craftedPlays(which: 1);
+    DynamicArray<int64> landed = craftedPlays(which: 2);
+    string said = "";
+    DynamicArray<int64> acts = craftedActs(n: 80, apartMs: 200, shortAt: -1, shortMs: 0);
+    string slow = hitchHeld(hitch: 200, acted: acts, madeAt: made, heads: heads, landings: landed, said: said);
+    if (!slow.isEmpty()) { return "a run at a quarter of real time, its frames 200 ms apart, was refused: " + slow; }
+    DynamicArray<int64> ignored = craftedActs(n: 80, apartMs: 10, shortAt: -1, shortMs: 0);
+    string quick = hitchHeld(hitch: 200, acted: ignored, madeAt: made, heads: heads, landings: landed, said: said);
+    if (quick.isEmpty()) { return "a run with its frames 10 ms apart was not refused"; }
+    DynamicArray<int64> firstShort = craftedActs(n: 80, apartMs: 200, shortAt: 0, shortMs: 199);
+    string first = hitchHeld(hitch: 200, acted: firstShort, madeAt: made, heads: heads, landings: landed, said: said);
+    if (first.isEmpty()) { return "a run with its first two frames 199 ms apart was not refused"; }
+    DynamicArray<int64> lastShort = craftedActs(n: 80, apartMs: 200, shortAt: 78, shortMs: 199);
+    string last = hitchHeld(hitch: 200, acted: lastShort, madeAt: made, heads: heads, landings: landed, said: said);
+    if (last.isEmpty()) { return "a run with its last two frames 199 ms apart was not refused"; }
+    DynamicArray<int64> none = DynamicArray::<int64>.empty();
+    string unrecorded = hitchHeld(hitch: 200, acted: none, madeAt: made, heads: heads, landings: landed, said: said);
+    if (unrecorded.isEmpty()) { return "a run with no frame recorded was not refused"; }
+    DynamicArray<int64> early = craftedPlays(which: 0);
+    early[0] = 896;         // cue 0, scripted at 1,024, made a quantum before the playhead reached it
+    string soon = hitchHeld(hitch: 200, acted: acts, madeAt: early, heads: heads, landings: landed, said: said);
+    if (soon.isEmpty()) { return "a run with cue 0 made before the playhead passed its scripted frame was not refused"; }
+    DynamicArray<int64> late = craftedPlays(which: 0);
+    late[12] = 135296;      // cue 12, scripted at 135,424, the same
+    string soonLast = hitchHeld(hitch: 200, acted: acts, madeAt: late, heads: heads, landings: landed, said: said);
+    if (soonLast.isEmpty()) { return "a run with cue 12 made before the playhead passed its scripted frame was not refused"; }
     return "";
 }
 
@@ -159,6 +270,7 @@ type resource Scene<C: BaseAudioContext> {
     DynamicArray<int64> started;     // the frame each started on, as the mixer reported it, or -1
     DynamicArray<int64> madeIn;      // the update each was made before, counted from 0
     DynamicArray<int64> heads;       // the playhead that update settled, or -1 before it
+    DynamicArray<int64> madeAt;      // the playhead each was made at, as the update before it settled it
     isize settled;                   // the cues before it have their playhead and their start read
     int64 updates;
 
@@ -174,6 +286,7 @@ type resource Scene<C: BaseAudioContext> {
         this.started = DynamicArray::<int64>.empty();
         this.madeIn = DynamicArray::<int64>.empty();
         this.heads = DynamicArray::<int64>.empty();
+        this.madeAt = DynamicArray::<int64>.empty();
         this.settled = 0;
         this.updates = 0;
     }
@@ -322,6 +435,7 @@ type resource Scene<C: BaseAudioContext> {
         this.started.add(item: -1);
         this.madeIn.add(item: this.updates);
         this.heads.add(item: -1);
+        this.madeAt.add(item: this.playhead());
         return i == LAST_SHOT ? this.stealsHeld() : "";
     }
 
@@ -415,6 +529,15 @@ type resource Scene<C: BaseAudioContext> {
             i = i + 1;
         }
         return "";
+    }
+
+    // The hitch's guard over this scene's plays (`hitchHeld`, decision 112), `acted` the wall clock's ns at each update
+    // that could make cues: "" with what the run made said, or why the hitch did not take.
+    public const fn string hitched(int32 hitch, const ref DynamicArray<int64> acted) {
+        string said = "";
+        string why = hitchHeld(hitch: hitch, acted: acted, madeAt: this.madeAt, heads: this.heads, landings: this.started, said: said);
+        if (why.isEmpty()) { println(s: "sfx: live, hitched: " + said); }
+        return why;
     }
 
     // The frame each cue's play started on, in the script's order, as the mixer reported them.

@@ -2692,6 +2692,49 @@ quanta in each 10 ms block. At the Mac's background priority that count failed t
 
 Decision 94 leaves those two checks out on Firefox's mock, and the close case's words now name its counts.
 
+### 20.5 A hitched run's lateness on Firefox's mock (measured on 2026-12-19; decision 112)
+
+**The red, on `df61a08`:** CI's macOS job failed `examples/sfx`'s `sfx live --hitch 200` in Firefox on its mock, on the
+isolated route at release: "its latest play landed 4736 frames late, under the 4800 its frames that far apart make".
+Every other hitched run passed, natively and on the web, and the same runs passed on `fc844cf` with no code changed.
+
+**How a hitched run makes its plays** (`examples/sfx/src/weblive.kama` and `src/scene.kama` as of `df61a08`):
+- a tick acts at least the hitch after the one before that did, on the wall clock (`nowNs`);
+- an acting tick makes every cue whose scripted frame the playhead has passed, then updates the mixer. The playhead is
+  the context's `currentTime`, settled by the last update (`renderedSoFar / rate`), so the cue is judged by the update
+  before: made once P(k−1) ≥ s;
+- its update lands the play at P(k) + its lead, P(k) the playhead it settled;
+- so a play's lateness is (P(k−1) − s) + (P(k) − P(k−1)) + lead: at least its update's step, P(k) − P(k−1), when its
+  lead is not negative.
+
+**Measured** on a copy of the example with each acting tick's wall time and playheads, and each cue's scripted frame,
+made-at playhead, update's playhead and start printed (`.scratch/aud30-hitch/`). Runs at release, the web ones in the
+pinned browsers on their fake outputs. The runner's pace came from the utility QoS clamp (`taskpolicy -c utility`);
+background priority (`taskpolicy -b`) slowed the mock to 0.11, too slow to end the scene in the run's 20 s:
+
+| run | pace of real time | its acting updates' steps, in frames | its leads | its latest play |
+|---|---|---|---|---|
+| Firefox, isolated, at rest | 0.89 | 7,168 to 9,600 | 0 | 16,512 |
+| Firefox, isolated, clamped, 8 runs | 0.24 to 0.25 | 896 to 3,456 | 0 | 4,736 to 6,144; under 4,800 in 2 |
+| Chrome for Testing, isolated | 1.06 | 9,216 to 10,496 | 0 | 20,224 |
+| Chrome for Testing, page | 1.02 | 4,096 to 10,496 | 5,376 to 6,400 | 23,808 |
+| Firefox, page | 0.83 | 0 to 9,600 | 3,200 to 5,504 | 19,968 |
+| native, the null device | (the wall clock's sleeps) | 9,088 to 10,240 | 0 | 19,328 |
+
+The page route's smallest steps: Chrome's 4,096 is its first, from the context's start; Firefox's 0 is one pair of
+acting updates 200 ms apart with no playhead between them, the page having read nothing from the worklet in that time,
+seen once and not explained. A step of 0 holds nothing of its play, and the plays around it held.
+- **Each play of each run,** 13 runs with their unhitched page run, landed at least its update's step late: made at a
+  playhead at or past its scripted frame, and started at or after its update's playhead.
+- **The page route's leads** are the page's snapshot behind the worklet's render. Unhitched they were 0: the page reads
+  the worklet's posts every tick, so its playhead is fresh at the update.
+- **At the runner's pace the latest play is about two steps,** one of the phase of the hitch against the cues and one
+  of the update's step, so a 200 ms hitch makes about 4,700 to 6,100 frames there and 16,000 to 24,000 at real time.
+
+**So the floor of half the hitch held the context's clock, not the hitch.** Decision 112 holds the hitch where it acts,
+the frames that could make cues at least its ms apart on the wall clock, and a play's lateness on the context's own
+clock, at least its update's step.
+
 ## 21. A worklet's instance that packs the program's files (measured on 2026-12-13; AUD-29)
 
 `examples/loop` on the page route (AUD-29's step 5) played exactly in debug, in both browsers, and in release was

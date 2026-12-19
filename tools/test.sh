@@ -1346,7 +1346,9 @@ fi
 # offline again from where each play started (decision 111), as long as its latest play's lateness makes it, the hold
 # held first on crafted tapes; then `sfx live --hitch 200`, the same with its frames 200 ms apart, as a game whose frames
 # hitch, so plays land late, some past the scripted scene, steps start and end between two frames and a shot can be
-# stolen before the frame that would start it. A run is held to the build it names, to its harness being in (out, for
+# stolen before the frame that would start it, the run held to what the hitch makes (decision 112): its frames that far
+# apart on the wall clock and each play at least its update's step late on the context's own, the guard held first on
+# crafted runs in every live run. A run is held to the build it names, to its harness being in (out, for
 # the player's build), and to every line its verdict needs, and fails on any FAIL or golden-hash line.
 sfxHeldAs() {   # <in or out> <log> <what> <mode> <pattern>...: each pattern a line the run must print
     local harness="$1" log="$2" what="$3" mode="$4" pattern absent=""
@@ -1382,11 +1384,14 @@ for host in native wasm; do
             runSfxLeg native "$mode" live "$OUT/run-sfx-live-$mode.log" || failed=1
             sfxHeld "$OUT/run-sfx-live-$mode.log" "live on the null device, $mode" "$mode" \
                 '^ok   sfx, live: the hold refuses a tape with a frame changed past the scripted scene ' \
+                '^ok   sfx, live: the hitch.s guard takes a run at a quarter of real time, ' \
                 '^sfx: live, leads from -?[0-9]+ to -?[0-9]+ frames$' '^ok   sfx, live: the first ' '^sfx: live, 0 failed$'
             runSfxLeg native "$mode" live "$OUT/run-sfx-live-hitched-$mode.log" --hitch 200 || failed=1
             sfxHeld "$OUT/run-sfx-live-hitched-$mode.log" "live on the null device, hitched, $mode" "$mode" \
                 '^sfx: live, hitched: its frames 200 ms apart$' \
                 '^ok   sfx, live: the hold refuses a tape with a frame changed past the scripted scene ' \
+                '^ok   sfx, live: the hitch.s guard takes a run at a quarter of real time, ' \
+                '^sfx: live, hitched: its latest play landed [0-9]+ frames after its scripted frame, each at least its update.s step late, ' \
                 '^sfx: live, leads from -?[0-9]+ to -?[0-9]+ frames$' '^ok   sfx, live: the first ' '^sfx: live, 0 failed$'
         fi
     done
@@ -2576,7 +2581,8 @@ fi
 
 # examples/sfx's `sfx live` on the web (AUD-30's step 7; decisions 89, 92 and 111), on both routes: in each browser the
 # leg names, debug and release, always on the browser's fake output, as the loop's live runs are, and at release hitched
-# too (`--hitch 200`), as natively. The scene's cues are made as a game makes its plays and each play's lead printed; its
+# too (`--hitch 200`), as natively, held to what the hitch makes (decision 112), which on Firefox's mock output is held on
+# the mock's own clock (decision 94). The scene's cues are made as a game makes its plays and each play's lead printed; its
 # output is read through an analyser on the worklet's node, the windows stitched into one tape, and the tape held, bit
 # for bit, to the scene rendered offline again from where each play started, as long as its latest play's lateness
 # makes it. The run is held as the native one is (sfxHeld), and to the route it names. The page route's worklet
@@ -2626,11 +2632,13 @@ for route in isolated page; do
                 args=(live)
                 what="live on the web, the $route route, in $kind, $mode"
                 hitched='^sfx: live, web, on the '
+                landed='^sfx: live, web, on the '
                 log="$OUT/run-sfx-web-$route-$kind-$mode.log"
                 if [ "$hitch" != 0 ]; then
                     args+=(--hitch "$hitch")
                     what="live on the web, hitched, the $route route, in $kind, $mode"
                     hitched="^sfx: live, hitched: its frames $hitch ms apart\$"
+                    landed="^sfx: live, hitched: its latest play landed [0-9]+ frames after its scripted frame, each at least its update.s step late, "
                     log="$OUT/run-sfx-web-$route-$kind-$mode-hitched.log"
                 fi
                 echo "-- kama run, $browser, $mode, the $route route${flags[*]:+ ${flags[*]}} ${fake[*]} -- ${args[*]}"
@@ -2643,8 +2651,9 @@ for route in isolated page; do
                     echo "FAIL examples/sfx, $what: the run's status was $status"
                     failed=1
                 fi
-                sfxHeld "$log" "$what" "$mode" "^sfx: live, web, on the $route route\$" "$hitched" \
+                sfxHeld "$log" "$what" "$mode" "^sfx: live, web, on the $route route\$" "$hitched" "$landed" \
                     '^ok   sfx, live, web: the hold refuses a tape begun at the first sound, ' \
+                    '^ok   sfx, live, web: the hitch.s guard takes a run at a quarter of real time, ' \
                     '^sfx: live, leads from -?[0-9]+ to -?[0-9]+ frames$' '^ok   sfx, live, web: the scene read in ' '^sfx: live, 0 failed$'
             done
         done <<< "$browsers"

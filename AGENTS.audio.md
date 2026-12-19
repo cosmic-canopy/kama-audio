@@ -36,7 +36,7 @@ carrying none of the program's files (95), the loop's player measured on both we
 memory held and its times compared (98), its costs recorded with their causes (99), the loader that picks a web route
 (100), a device's errors with their cause (101), a second thread's start held to its own bound (102), the upper tier's
 voices, stealing, limit and variations (103), its mixer, emitters, fade and levels (104), a node's parameters past
-two (105) and its attributes (106), a stop's fade (107), a parameter's change from now (108), a bus's glide (109), the listener's mover (110) and a start reported (111),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
+two (105) and its attributes (106), a stop's fade (107), a parameter's change from now (108), a bus's glide (109), the listener's mover (110), a start reported (111) and a hitch held on the context's clock (112),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
 This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
@@ -62,7 +62,8 @@ source's start reported, and `examples/sfx`'s first form, offline to its golden 
 both web routes, held bit for bit to its scene rebuilt from where each play started, its player, its player's web code
 held to its record, its costs measured, the scene's instructions counted on CI's Linux job, and the first part's
 FEATURES rows measured by it (step 7, decision 111, 2026-12-18 and 19), with CI's macOS job's fix: a voice freed
-keeps its start until its slot is freed again, an ended source is silent, and a scene played late is held whole; and
+keeps its start until its slot is freed again, an ended source is silent, and a scene played late is held whole, and
+the hitched run held to what a hitch makes, on the wall clock and the context's own (decision 112, 2026-12-19); and
 AUD-47's first three parts, a hold, a ramp and
 a target from now, each begun where its command lands, the program side placing it there once the snapshot says, and each
 parameter's smoothing time, which makes its `setValue` a ramp from now (decision 108, 2026-12-18). AUD-43 to AUD-45 shipped on 2026-12-16. The move to kyoten's pin, 0.9.1165, waits for kama's fix of KAMA_GAPS.md
@@ -6027,6 +6028,34 @@ Those questions stay in kyoten's `audio.md`.
        stopgap in the tests alone, ambiguous where plays overlap, which measures nothing a game can use.
      - **Why:** a game can read where its sounds are, which syncing a subtitle, a line or a beat to one needs, as every
        peer's can; and the example then holds, frame for frame, the plays a game makes.
+
+112. **Decided on 2026-12-19: a hitched run holds its hitch on the wall clock and each play's lateness on the context's
+     own** (AUD-30's step 7; decisions 89, 94 and 111; RESEARCH.md § 20.5). The owner took the recommendation, asking
+     "what is the production grade answer? is that option 1?"; it is.
+     - **The problem.** CI's macOS job on `df61a08` failed `sfx live --hitch 200` in Firefox, on the isolated route at
+       release: "its latest play landed 4736 frames late, under the 4800 its frames that far apart make". The guard
+       held the latest play to half the hitch, `hitch × 24` frames, which takes 200 ms of the wall clock as 9,600 of the
+       context's frames. Firefox's mock output runs at what the machine leaves of real time (decision 94): about 0.25 on
+       the runner, so a hitch of 200 ms is about 2,000 to 3,000 of its frames. Reproduced here at the runner's pace,
+       under the utility QoS clamp, in 2 runs of 8, with the same words.
+     - **What the hitch guarantees, read from the code and held on every run measured.** A cue is made once the
+       playhead the update before settled has passed its scripted frame, and its play starts at or after the playhead
+       its own update settles, so every play lands at least that update's step late: the frames the context's clock
+       moved between the two updates, whatever its pace. 13 runs, every leg, each play of each.
+     - **The rule:**
+       - on the wall clock, the clock a game's frames run on: the frames that could make cues at least the hitch apart;
+       - on the context's own clock: each play landed at least its update's step after its scripted frame;
+       - the guard held first, in every live run, on crafted runs: one at a quarter of real time, its latest play
+         4,736 frames late, taken; the same with every frame 10 ms apart, with its first two or its last two 199 ms
+         apart, with none recorded, and with its first or last cue made a quantum before the playhead reached it, each
+         refused.
+     - **Turned down:** half the hitch kept, in frames at the context's measured pace, a smaller change that holds the
+       latest play alone with a floor no derivation gives; and the floor left out on Firefox's mock by name, as
+       decision 94 left two checks out, which holds nothing of the hitch in Firefox's leg.
+     - **Why:** the guard then holds what the code guarantees on any output whatever its clock's pace, every play and
+       not the latest alone, and refuses a hitch that did not take on the clock it is a hitch of. On Chrome's fake
+       output and natively, at real time, each play is then held at least about 9,600 frames late, where the latest
+       alone was held at 4,800.
 
 ## Where the truth is
 

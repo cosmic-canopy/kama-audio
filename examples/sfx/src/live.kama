@@ -3,7 +3,9 @@
 // plays: about every 10 ms, the cues whose scripted frame the playhead has passed are made, then the mixer is updated.
 // - Each play is read back where it started, the frame the mixer reports for its voice (decision 111). Cues made before
 //   one update must start on one frame, each a quantum's first.
-// - `--hitch <ms>` puts its frames that many ms apart instead, as a game whose frames hitch.
+// - `--hitch <ms>` puts its frames that many ms apart instead, as a game whose frames hitch, and holds the hitch to what
+//   it makes (decision 112): its frames that far apart on the wall clock, and each play at least its update's step late
+//   on the context's own. The guard is held first, on crafted runs.
 // - Each play's lead is printed: the frames from the playhead the update that carried it settled to the frame it
 //   started on, how far ahead of the update's playhead this route lands a play.
 // - The scene is then rendered offline again from where each play started (src/scene.kama's `renderScene`), as long as
@@ -15,11 +17,11 @@ file @compileFor(!SFX_PLAYER, !ARCH_WASM32);
 
 import {
     core::println, std::collections::DynamicArray, std::collections::FixedArray, std::memory::Owned, std::time::sleep,
-    std::time::Duration,
+    std::time::Duration, std::time::monotonicNow,
     audio::AudioContext, audio::AudioContextOptions, audio::AudioError, audio::AudioBuffer, audio::AudioDevice,
     audio::AudioMemory, audio::boxDevice, audio::MiniaudioDevice, audio::MiniaudioDeviceOptions, audio::DeviceError,
     audio::AudioBufferOptions, audio::sound::Mixer, audio::sound::Refusal,
-    SCENE_FRAMES, Scene, mixerOptions, soundsDecoded, hitchHeld, renderScene, Tape, RecordingDevice,
+    SCENE_FRAMES, Scene, mixerOptions, soundsDecoded, hitchCrafted, renderScene, Tape, RecordingDevice,
 };
 
 export { live };
@@ -129,10 +131,10 @@ unsafe fn string holdsCrafted() {
     return "";
 }
 
-// The scene played on the null device into `tape`, its frames `every` ms apart: each cue made once the playhead passed
-// its scripted frame, then the update; its plays' start frames in `landings`, read back, its leads said. "" or why it
-// failed.
-unsafe fn string played(ref DynamicArray<AudioBuffer> sounds, ref Tape tape, ref DynamicArray<int64> landings, int64 every) {
+// The scene played on the null device into `tape`, its frames `hitch` ms apart, or 10 for 0: each cue made once the
+// playhead passed its scripted frame, then the update; its plays' start frames in `landings`, read back, its leads said,
+// and a hitched run held to its hitch (decision 112). "" or why it failed.
+unsafe fn string played(ref DynamicArray<AudioBuffer> sounds, ref Tape tape, ref DynamicArray<int64> landings, int32 hitch) {
     MiniaudioDeviceOptions nullOutput = MiniaudioDeviceOptions.make();
     nullOutput.nullOutput = true;
     Result<MiniaudioDevice, DeviceError> madeDevice = MiniaudioDevice.make(options: nullOutput);
@@ -166,11 +168,14 @@ unsafe fn string played(ref DynamicArray<AudioBuffer> sounds, ref Tape tape, ref
         case Err(error: e): { return "the scene was refused: " + e.message(); }
     };
     scene.update();
+    int64 every = hitch > 0 ? cast<int64>(hitch) : 10;
+    DynamicArray<int64> acted = DynamicArray::<int64>.empty();
     int64 waited = 0;
     string why = "";
     while (why.isEmpty() && waited < PATIENCE_MS && (tape.count() < scene.endFrame() || !scene.allStarted())) {
         sleep(d: Duration.fromMillis(ms: every));
         waited = waited + every;
+        acted.add(item: cast<int64>(monotonicNow().rawNanos));
         why = scene.performDue();
         scene.update();
         int64 end = scene.endFrame();
@@ -187,6 +192,7 @@ unsafe fn string played(ref DynamicArray<AudioBuffer> sounds, ref Tape tape, ref
     if (!starts.isEmpty()) { return starts + ", in ${PATIENCE_MS} ms"; }
     scene.sayLeads();
     landings = scene.landings();
+    if (hitch > 0) { return scene.hitched(hitch: hitch, acted: acted); }
     return "";
 }
 
@@ -208,11 +214,15 @@ unsafe fn uint8 live(int32 hitch) {
         return 1;
     }
     println(s: "ok   sfx, live: the hold refuses a tape with a frame changed past the scripted scene and one a frame short, and holds one of the render");
+    string guard = hitchCrafted();
+    if (!guard.isEmpty()) {
+        println(s: "FAIL sfx, live: the hitch's guard: " + guard);
+        return 1;
+    }
+    println(s: "ok   sfx, live: the hitch's guard takes a run at a quarter of real time, and refuses it with its frames 10 ms apart, its first or last two 199 ms apart, none recorded, or its first or last cue made a quantum early");
     Owned<Tape> tape = new Tape.make(capacity: TAPE_FRAMES);
     DynamicArray<int64> landings = DynamicArray::<int64>.empty();
-    int64 every = hitch > 0 ? cast<int64>(hitch) : 10;
-    why = played(sounds: sounds, tape: tape.derefMut(), landings: landings, every: every);
-    if (why.isEmpty() && hitch > 0) { why = hitchHeld(hitch: hitch, landings: landings); }
+    why = played(sounds: sounds, tape: tape.derefMut(), landings: landings, hitch: hitch);
     if (!why.isEmpty()) {
         println(s: "FAIL sfx, live: " + why);
         return 1;

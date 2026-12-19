@@ -4055,10 +4055,18 @@ path, with `reproducible-float` and `AUDIO_WAV` on.
   - the cues are made as a game makes its plays: about every 10 ms, those whose scripted frame the playhead has passed,
     as the last update settled it, then the mixer is updated;
   - `sfx live --hitch <ms>`, a whole number from 1 to 1000, makes its frames that many ms apart instead, as a game's
-    that stalls, so plays land late, some past the scripted scene. It prints its latest play's lateness, and fails a run
-    whose latest is under half the hitch, `hitch × 24` frames, since a hitched run that landed nothing late proves
-    nothing. Anything else after `live` is refused by name, which the gate holds in 6 cases; it runs `--hitch 200`
-    natively in debug and release;
+    that stalls, so plays land late, some past the scripted scene. The run is held to what the hitch makes (decision
+    112), since a hitched run that landed nothing late proves nothing:
+    - on the wall clock, the clock a game's frames run on, its frames that could make cues at least the hitch apart;
+    - on the context's own clock, each play landed at least its update's step after its scripted frame: the frames from
+      the playhead it was made at, the one the update before settled, to the one its own update settled;
+    - it prints its latest play's lateness, its least step and its frames' least gap. Anything else after `live` is
+      refused by name, which the gate holds in 6 cases; it runs `--hitch 200` natively in debug and release;
+  - every live run, hitched or not, first holds that guard on crafted runs. The playheads of a run on Firefox's mock at
+    a quarter of real time, its frames 200 ms apart and its latest play 4,736 frames late, one play exactly its step
+    late, are taken. The same run is refused with every frame 10 ms apart, with its first two or its last two 199 ms
+    apart, with no frame recorded, and with its first or its last cue made a quantum before the playhead reached it. It
+    says so in a line the gate holds;
   - each play's start frame is read from its voice once an update reports it. Each must be a quantum's first frame, at
     or after the cue before's, and cues made before one update must start on one frame;
   - each play's lead is printed, its start frame less the playhead the update that carried it settled, and the least and
@@ -4077,7 +4085,8 @@ path, with `reproducible-float` and `AUDIO_WAV` on.
   - a real-time context at 48 kHz plays the scene on the package's web device, on each browser's fake output, its cues
     made as natively at each of the app's ticks, at most 100 a second, once its output is tapped; each play's start
     frame is read and held as natively, and each play's lead printed. With `--hitch <ms>` the app acts, making its cues
-    and updating its mixer, only at ticks that many ms apart, and its lateness is held as natively;
+    and updating its mixer, only at ticks that many ms apart, and is held as natively, its frames those ticks from its
+    output's tap on;
   - its output is read through an `AnalyserNode` on the worklet's node (`js/sfx.js`), the newest 32,768 frames, both
     channels mixed as `(L + R) / 2`, every 0.1 s at most;
   - the windows with sound are stitched into one tape: the first begins it, and each later one is placed where every
@@ -5877,3 +5886,23 @@ refusals run as the gate runs them, each file restored byte for byte):
 Chrome for Testing, with each mutation's own arguments, each file restored byte for byte): the hold over the scripted
 scene's frames, a crafted render the scripted scene's length, the read ended at the scripted scene's end, and the
 hitch ignored.
+
+### A hitched run held to its hitch (AUD-30's step 7, CI's macOS job on `df61a08`, 2026-12-19)
+
+**22 mutations, 21 caught and one of the checks themselves** (`.scratch/aud30-hitch/mn.json` and `mw.json`, by its
+`run.py` and `web.py`: the example built natively in debug, `sfx live` and `live --hitch 200` held to the gate's
+patterns; the web's by `kama run` on the isolated route at release in Chrome for Testing, hitched; each file restored
+byte for byte). Two sharpenings before the last run answered three mutations its first run missed: the hiccup of
+199 ms put at the first gap and at the last in two cases, where one case with both missed a guard skipping either end;
+and the run's summary handed back by the guard and printed by the scene alone, where a crafted run's line had passed
+the gate's pattern for the live run's.
+- **caught by the crafted runs:** the guard's empty run let through to its first gap, by a trap; the hitch read in µs;
+  a gap of exactly the hitch refused, and one a ms short taken; the first gap skipped, and the last; a play exactly its
+  step late refused, and one a quantum inside its step taken; no step; lateness counted from the made-at playhead; the
+  first play skipped, and the last;
+- **caught live, natively:** no frame recorded; the hitch ignored; and by the gate's pattern, the guard not called, the
+  scene's guard skipped, its summary left empty, and its summary not printed;
+- **caught live, on the web:** every tick recorded, the hitch ignored, and, by the gate's pattern, the guard not called;
+- **of the checks themselves:** the made-at playhead recorded as the cue's scripted frame, which leaves the guard
+  holding each play's lead alone. Every correct run passes either way, since a cue is made only once the playhead has
+  passed it, so no run notices it, as none notices a check taken out.

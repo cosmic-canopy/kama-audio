@@ -27,6 +27,18 @@
           },
           "code": 159773,
           "why": "Two changes since the record. AUD-30's step 7f, unrecorded: the scene's update reading only the plays whose start it has not read, 186 B (157,863 B, as CI measured it on 3eb3c3c, failing on it on every job). And the fix of CI's macOS job on 1b74075, 1,910 B: the mixer keeps the start of each voice freed until its slot is freed again (decision 111), the scene puts a play never heard where the plays made with it landed and renders as long as its latest play's lateness makes it, and an ended buffer source is silent from the quantum after its end, held or not, 164 B of the loop's page build measured in the same run (144,193 B)."
+        },
+        {
+          "date": "2026-12-19",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 102392,
+            "sfx.js": 13860,
+            "sfx-worklet.js": 43635
+          },
+          "code": 159887,
+          "why": "Decision 112, the hitched run held to its hitch, 114 B: the scene, which the player shares, keeps each cue's playhead where it was made (Scene.madeAt), read and added as each cue is made and dropped with the scene. The guard and its crafted runs are the live run's alone and leave the player's build. Measured against the same build at 0fabc79 in the same session, 159,773 B, the record to the byte."
         }
       ]
     },
@@ -54,6 +66,17 @@
           },
           "code": 115748,
           "why": "Two changes since the record. AUD-30's step 7f, unrecorded: the scene's update reading only the plays whose start it has not read, 271 B (114,461 B, as CI measured it on 3eb3c3c, failing on it on every job). And the fix of CI's macOS job on 1b74075, 1,287 B: the mixer keeps the start of each voice freed until its slot is freed again (decision 111), the scene puts a play never heard where the plays made with it landed and renders as long as its latest play's lateness makes it, and an ended buffer source is silent from the quantum after its end, held or not, 58 B of the loop's isolated build measured in the same run (100,294 B)."
+        },
+        {
+          "date": "2026-12-19",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 102015,
+            "sfx.js": 13738
+          },
+          "code": 115753,
+          "why": "Decision 112, the hitched run held to its hitch, 5 B: the scene, which the player shares, keeps each cue's playhead where it was made (Scene.madeAt), as on the page route, whose build wasm-opt inlined otherwise (114 B there). Measured against the same build at 0fabc79 in the same session, 115,748 B, the record to the byte."
         }
       ]
     }

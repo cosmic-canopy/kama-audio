@@ -4,7 +4,9 @@
 // - Its cues are made as `sfx live` natively makes them: at each of the app's ticks, at most 100 a second, those whose
 //   scripted frame the playhead has passed, then the mixer's update. Each play's start is read back and its lead said.
 //   `--hitch <ms>` makes them, and updates the mixer, only at a tick at least that many ms after the last that did, as
-//   a game whose frames hitch.
+//   a game whose frames hitch, and holds the hitch to what it makes (decision 112): those ticks that far apart on the
+//   wall clock, and each play at least its update's step late on the context's own. The guard is held first, on
+//   crafted runs.
 // - Its output is read through an AnalyserNode on the worklet's node (js/sfx.js), as the loop's is: the newest 32,768
 //   frames, both channels mixed as (L + R) / 2, read every 0.1 s at most, each read less than a window after the one
 //   before. The windows with sound are stitched into one tape: the first begins it, and each later one goes where its
@@ -22,7 +24,7 @@ import {
     audio::AudioContext, audio::AudioContextOptions, audio::AudioError, audio::AudioBuffer, audio::AudioDevice,
     audio::AudioMemory, audio::AudioContextState, audio::boxDevice, audio::WebAudioDevice, audio::WebAudioDeviceOptions,
     audio::DeviceError, audio::AudioBufferOptions, audio::sound::Mixer, audio::sound::Refusal,
-    SCENE_FRAMES, Scene, mixerOptions, soundsDecoded, hitchHeld, renderScene,
+    SCENE_FRAMES, Scene, mixerOptions, soundsDecoded, hitchCrafted, renderScene,
     nowNs, onPage, instancePath, instanceModule,
 };
 
@@ -54,6 +56,7 @@ type resource LiveWeb implements App {
     int64 reached = 0;              // the playhead at the newest tick
     int64 hitch = 0;                // the least ns between two ticks that make cues and update, or 0
     int64 actedAt = 0;              // the newest such tick's
+    DynamicArray<int64> acted;      // each such tick's, from the analyser's tap on, when its cues could be made
     string fault = "";
 
     public ctor make(DynamicArray<AudioBuffer> sounds, int32 hitch) {
@@ -61,6 +64,7 @@ type resource LiveWeb implements App {
         this.hitch = cast<int64>(hitch) * 1000000;
         this.seen = FixedArray.make(size: cast<isize>(WINDOW));
         this.tape = FixedArray.make(size: cast<isize>(TAPE));
+        this.acted = DynamicArray::<int64>.empty();
         this.began = nowNs();
     }
 
@@ -290,15 +294,13 @@ type resource LiveWeb implements App {
                 if (starts.isEmpty()) {
                     s.sayLeads();
                     landings = s.landings();
+                    if (this.hitch > 0) { starts = s.hitched(hitch: cast<int32>(this.hitch / 1000000), acted: this.acted); }
                 }
                 Result<Unit, AudioError> closed = s.context().close();
             }
             case None: { starts = "the scene was never made"; }
         };
         this.scene = Optional::None;
-        if (starts.isEmpty() && this.hitch > 0) {
-            starts = hitchHeld(hitch: cast<int32>(this.hitch / 1000000), landings: landings);
-        }
         if (!starts.isEmpty()) {
             this.fault = give starts;
             return 1;
@@ -342,6 +344,13 @@ type resource LiveWeb implements App {
                 return false;
             }
             println(s: "ok   sfx, live, web: the hold refuses a tape begun at the first sound, one with a frame changed, one with a frame past the scripted scene changed and one short of the end, and holds one read from silence");
+            string guard = hitchCrafted();
+            if (!guard.isEmpty()) {
+                this.fault = "the hitch's guard: " + guard;
+                this.end(code: 1);
+                return false;
+            }
+            println(s: "ok   sfx, live, web: the hitch's guard takes a run at a quarter of real time, and refuses it with its frames 10 ms apart, its first or last two 199 ms apart, none recorded, or its first or last cue made a quantum early");
             this.begin();
             this.stage = 1;
             if (!this.fault.isEmpty()) { this.end(code: 1); return false; }
@@ -358,6 +367,7 @@ type resource LiveWeb implements App {
         int64 now = nowNs();
         bool acts = this.hitch == 0 || now - this.actedAt >= this.hitch;
         if (acts) { this.actedAt = now; }
+        if (acts && tapped) { this.acted.add(item: now); }
         match (this.scene) {
             case Some(value: s): {
                 if (acts && tapped) { why = s.performDue(); }

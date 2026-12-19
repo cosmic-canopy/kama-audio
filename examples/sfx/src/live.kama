@@ -3,32 +3,39 @@
 // plays: about every 10 ms, the cues whose scripted frame the playhead has passed are made, then the mixer is updated.
 // - Each play is read back where it started, the frame the mixer reports for its voice (decision 111). Cues made before
 //   one update must start on one frame, each a quantum's first.
+// - `--hitch <ms>` puts its frames that many ms apart instead, as a game whose frames hitch.
 // - Each play's lead is printed: the frames from the playhead the update that carried it settled to the frame it
 //   started on, how far ahead of the update's playhead this route lands a play.
-// - The scene is then rendered offline again from where each play started (src/scene.kama's `renderScene`), and every
-//   frame the device was handed, from the context's first, is held to it bit for bit: so the device's callback, the
-//   context's feed, its audio side and the mixer keep a game's plays exact in real time, wherever they land.
+// - The scene is then rendered offline again from where each play started (src/scene.kama's `renderScene`), as long as
+//   its latest play's lateness needs, and every frame the device was handed, from the context's first, is held to it bit
+//   for bit: so the device's callback, the context's feed, its audio side and the mixer keep a game's plays exact in
+//   real time, wherever they land. The hold is held first, on crafted tapes.
 
 file @compileFor(!SFX_PLAYER, !ARCH_WASM32);
 
 import {
-    core::println, std::collections::DynamicArray, std::memory::Owned, std::time::sleep, std::time::Duration,
+    core::println, std::collections::DynamicArray, std::collections::FixedArray, std::memory::Owned, std::time::sleep,
+    std::time::Duration,
     audio::AudioContext, audio::AudioContextOptions, audio::AudioError, audio::AudioBuffer, audio::AudioDevice,
     audio::AudioMemory, audio::boxDevice, audio::MiniaudioDevice, audio::MiniaudioDeviceOptions, audio::DeviceError,
-    audio::sound::Mixer, audio::sound::Refusal,
-    SCENE_FRAMES, Scene, mixerOptions, soundsDecoded, renderScene, Tape, RecordingDevice,
+    audio::AudioBufferOptions, audio::sound::Mixer, audio::sound::Refusal,
+    SCENE_FRAMES, Scene, mixerOptions, soundsDecoded, hitchHeld, renderScene, Tape, RecordingDevice,
 };
 
 export { live };
 
 comptime int64 PATIENCE_MS = 10000;   // the most the run waits for the scene, 3 s of audio
+comptime int64 TAPE_FRAMES = 288000;  // the most frames the tape holds: the scene's, and 3 s more for plays made late
 
-// "" when the tape's first SCENE_FRAMES frames are, bit for bit, `render`'s, or the first that is not.
+// "" when the tape's first frames, as many as `render` has, are, bit for bit, `render`'s, or the first that is not.
 unsafe fn string heldTo(ref Tape tape, ref AudioBuffer render) {
+    int64 frames = render.length();
+    int64 had = tape.count();
+    if (had < frames) { return "the tape holds ${had} frames, short of the rebuilt render's ${frames}"; }
     InlineArray<float32>#(256) left = [0.0; (256)];
     InlineArray<float32>#(256) right = [0.0; (256)];
     int64 at = 0;
-    while (at < SCENE_FRAMES) {
+    while (at < frames) {
         borrow left.viewMut() as v {
             Result<Unit, AudioError> r = render.copyFromChannel(destination: v, channelNumber: 0, bufferOffset: at);
         }
@@ -36,7 +43,7 @@ unsafe fn string heldTo(ref Tape tape, ref AudioBuffer render) {
             Result<Unit, AudioError> r = render.copyFromChannel(destination: v, channelNumber: 1, bufferOffset: at);
         }
         isize i = 0;
-        while (i < 256 && at + cast<int64>(i) < SCENE_FRAMES) {
+        while (i < 256 && at + cast<int64>(i) < frames) {
             int64 f = at + cast<int64>(i);
             float32 gotL = tape.at(frame: f, channel: 0);
             float32 gotR = tape.at(frame: f, channel: 1);
@@ -55,9 +62,77 @@ unsafe fn string heldTo(ref Tape tape, ref AudioBuffer render) {
     return "";
 }
 
-// The scene played on the null device into `tape`: each cue made once the playhead passed its scripted frame, then the
-// update; its plays' start frames in `landings`, read back, its leads said. "" or why it failed.
-unsafe fn string played(ref DynamicArray<AudioBuffer> sounds, ref Tape tape, ref DynamicArray<int64> landings) {
+// A tape of `capacity` frames recorded from `render`'s two channels, its first `filled`, with channel 0's frame
+// `changed` set to `to` when it is at least 0: the crafted tapes the hold is held to first.
+unsafe fn Tape craftedFrom(ref AudioBuffer render, int64 capacity, int64 filled, int64 changed, float32 to) {
+    Tape tape = Tape.make(capacity: capacity);
+    int64 frames = render.length();
+    FixedArray<float32> left = FixedArray.make(size: cast<isize>(frames));
+    FixedArray<float32> right = FixedArray.make(size: cast<isize>(frames));
+    borrow left.viewMut() as v {
+        Result<Unit, AudioError> r = render.copyFromChannel(destination: v, channelNumber: 0, bufferOffset: 0);
+    }
+    borrow right.viewMut() as v {
+        Result<Unit, AudioError> r = render.copyFromChannel(destination: v, channelNumber: 1, bufferOffset: 0);
+    }
+    FixedArray<float32> both = FixedArray.make(size: cast<isize>(filled * 2));
+    int64 f = 0;
+    while (f < filled) {
+        both[cast<isize>(f * 2)] = f == changed ? to : left[cast<isize>(f)];
+        both[cast<isize>(f * 2 + 1)] = right[cast<isize>(f)];
+        f = f + 1;
+    }
+    tape.played(output: addr(of: both[0]), channels: 2, frameStride: 2, channelStride: 1, frames: filled);
+    return give tape;
+}
+
+// The hold held first, against a crafted render of 256 frames past the scripted scene's, both channels a ramp of 100
+// frames from frame 1,000 and 0.25 at the scene's frame 200 past its scripted end, past the block of 256 its last
+// frame falls in: a tape of it is held; and one with that frame changed and one a frame short of it are each refused.
+// "" or the first that is not so.
+unsafe fn string holdsCrafted() {
+    int64 frames = SCENE_FRAMES + 256;
+    AudioBufferOptions o = AudioBufferOptions.make(length: frames, sampleRate: 48000);
+    o.numberOfChannels = 2;
+    Result<AudioBuffer, AudioError> made = AudioBuffer.make(options: o);
+    AudioBuffer render = match (give made) {
+        case Ok(value: b): give b;
+        case Err(error: e): { return "the crafted render was refused: " + e.message(); }
+    };
+    FixedArray<float32> sound = FixedArray.make(size: cast<isize>(frames));
+    isize f = 0;
+    while (f < cast<isize>(frames)) {
+        sound[f] = f >= 1000 && f < 1100 ? cast<float32>(f - 999) / 1024.0 : 0.0;
+        f = f + 1;
+    }
+    sound[cast<isize>(SCENE_FRAMES + 200)] = 0.25;
+    int32 c = 0;
+    while (c < 2) {
+        Result<Unit, AudioError> copied = Result::Ok(value: Unit::Unit);
+        borrow sound.view() as v { copied = render.copyToChannel(source: v, channelNumber: c, bufferOffset: 0); }
+        match (copied) { case Ok(value: u): {} case Err(error: e): { return "the crafted render's channel was refused: " + e.message(); } };
+        c = c + 1;
+    }
+    Tape same = craftedFrom(render: render, capacity: frames, filled: frames, changed: -1, to: 0);
+    string held = heldTo(tape: same, render: render);
+    if (!held.isEmpty()) { return "a tape of the crafted render was refused: " + held; }
+    Tape changed = craftedFrom(render: render, capacity: frames, filled: frames, changed: SCENE_FRAMES + 200, to: 0);
+    string off = heldTo(tape: changed, render: render);
+    if (!off.contains(substring: "channel 0's frame 144200 played 0 where the rebuilt render has 0.25")) {
+        return "a tape with the crafted render's frame past the scripted scene changed was not refused for it: '${off}'";
+    }
+    Tape shy = craftedFrom(render: render, capacity: frames, filled: frames - 1, changed: -1, to: 0);
+    string shortOf = heldTo(tape: shy, render: render);
+    if (!shortOf.contains(substring: "short of the rebuilt render's")) {
+        return "a tape a frame short of the crafted render was not refused for it: '${shortOf}'";
+    }
+    return "";
+}
+
+// The scene played on the null device into `tape`, its frames `every` ms apart: each cue made once the playhead passed
+// its scripted frame, then the update; its plays' start frames in `landings`, read back, its leads said. "" or why it
+// failed.
+unsafe fn string played(ref DynamicArray<AudioBuffer> sounds, ref Tape tape, ref DynamicArray<int64> landings, int64 every) {
     MiniaudioDeviceOptions nullOutput = MiniaudioDeviceOptions.make();
     nullOutput.nullOutput = true;
     Result<MiniaudioDevice, DeviceError> madeDevice = MiniaudioDevice.make(options: nullOutput);
@@ -93,16 +168,21 @@ unsafe fn string played(ref DynamicArray<AudioBuffer> sounds, ref Tape tape, ref
     scene.update();
     int64 waited = 0;
     string why = "";
-    while (why.isEmpty() && waited < PATIENCE_MS && (tape.count() < SCENE_FRAMES || !scene.allStarted())) {
-        sleep(d: Duration.fromMillis(ms: 10));
-        waited = waited + 10;
+    while (why.isEmpty() && waited < PATIENCE_MS && (tape.count() < scene.endFrame() || !scene.allStarted())) {
+        sleep(d: Duration.fromMillis(ms: every));
+        waited = waited + every;
         why = scene.performDue();
         scene.update();
+        int64 end = scene.endFrame();
+        if (why.isEmpty() && end > TAPE_FRAMES) {
+            why = "the scene's plays landed so late that it ends on frame ${end}, past the ${TAPE_FRAMES} the tape holds";
+        }
     }
+    int64 end = scene.endFrame();
     Result<Unit, AudioError> closed = scene.context().close();
     if (!why.isEmpty()) { return why; }
     int64 heard = tape.count();
-    if (heard < SCENE_FRAMES) { return "the device was handed ${heard} frames in ${PATIENCE_MS} ms, where ${SCENE_FRAMES} were awaited"; }
+    if (heard < end) { return "the device was handed ${heard} frames in ${PATIENCE_MS} ms, where ${end} were awaited"; }
     string starts = scene.startsHeld();
     if (!starts.isEmpty()) { return starts + ", in ${PATIENCE_MS} ms"; }
     scene.sayLeads();
@@ -110,8 +190,9 @@ unsafe fn string played(ref DynamicArray<AudioBuffer> sounds, ref Tape tape, ref
     return "";
 }
 
-// `sfx live`: its exit status.
-unsafe fn uint8 live() {
+// `sfx live`, its frames `hitch` ms apart, or 10 for 0: its exit status.
+unsafe fn uint8 live(int32 hitch) {
+    if (hitch > 0) { println(s: "sfx: live, hitched: its frames ${hitch} ms apart"); }
     string why = "";
     Optional<DynamicArray<AudioBuffer>> decodedSounds = soundsDecoded(why: why);
     DynamicArray<AudioBuffer> sounds = match (give decodedSounds) {
@@ -121,9 +202,17 @@ unsafe fn uint8 live() {
             return 1;
         }
     };
-    Owned<Tape> tape = new Tape.make(capacity: SCENE_FRAMES);
+    string crafted = holdsCrafted();
+    if (!crafted.isEmpty()) {
+        println(s: "FAIL sfx, live: " + crafted);
+        return 1;
+    }
+    println(s: "ok   sfx, live: the hold refuses a tape with a frame changed past the scripted scene and one a frame short, and holds one of the render");
+    Owned<Tape> tape = new Tape.make(capacity: TAPE_FRAMES);
     DynamicArray<int64> landings = DynamicArray::<int64>.empty();
-    why = played(sounds: sounds, tape: tape.derefMut(), landings: landings);
+    int64 every = hitch > 0 ? cast<int64>(hitch) : 10;
+    why = played(sounds: sounds, tape: tape.derefMut(), landings: landings, every: every);
+    if (why.isEmpty() && hitch > 0) { why = hitchHeld(hitch: hitch, landings: landings); }
     if (!why.isEmpty()) {
         println(s: "FAIL sfx, live: " + why);
         return 1;
@@ -141,7 +230,8 @@ unsafe fn uint8 live() {
         println(s: "FAIL sfx, live: " + off);
         return 1;
     }
-    println(s: "ok   sfx, live: the first ${SCENE_FRAMES} frames the null device was handed are the scene rendered offline from where each play started");
+    int64 frames = render.length();
+    println(s: "ok   sfx, live: the first ${frames} frames the null device was handed are the scene rendered offline from where each play started");
     println(s: "sfx: live, 0 failed");
     return 0;
 }

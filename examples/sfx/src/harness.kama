@@ -4,12 +4,17 @@
 //   first (src/scene.kama's `renderScene`);
 // - heard, its loudest sample above 0.05 and at most 1, so a silent or a clipped render cannot be written as its golden;
 // - to its golden, goldens/sfx.hash, the same on every leg (decision 27, src/golden.kama).
+// Then two scenes as a game's late frames leave them, which its live runs meet only when a frame is late enough:
+// - its last play landed 40 quanta late: rendered 40 quanta past the scripted scene, its last step heard past it and
+//   its last quantum silent;
+// - cues 4 to 8 made before one update, as a frame late by 66 quanta makes them: the shot of cue 4 is stolen before the
+//   update that would start it, never heard, and put where they landed, each play reported there.
 
 file @compileFor(!SFX_PLAYER);
 
 import {
     core::println, std::collections::DynamicArray, std::collections::FixedArray, audio::AudioBuffer, audio::AudioError,
-    SCENE_FRAMES, CUES, soundsDecoded, scriptedLandings, renderScene, goldenHeld,
+    QUANTUM, SCENE_FRAMES, CUES, soundsDecoded, scriptedLandings, renderScene, goldenHeld,
 };
 
 export { offline };
@@ -32,6 +37,56 @@ fn float32 peakOf(ref AudioBuffer render) {
         c = c + 1;
     }
     return most;
+}
+
+// "" when channel 0 of `render` has sound somewhere in frames [from, to) exactly when `heard`, or what it has instead.
+fn string soundIn(ref AudioBuffer render, int64 from, int64 to, bool heard) {
+    FixedArray<float32> out = FixedArray.make(size: cast<isize>(to - from));
+    borrow out.viewMut() as v {
+        Result<Unit, AudioError> r = render.copyFromChannel(destination: v, channelNumber: 0, bufferOffset: from);
+    }
+    isize i = 0;
+    while (i < out.length()) {
+        if (out[i] != 0) {
+            if (heard) { return ""; }
+            int64 f = from + cast<int64>(i);
+            float32 x = out[i];
+            return "its frame ${f} holds ${x}, where frames ${from} to ${to} were due silent";
+        }
+        i = i + 1;
+    }
+    return heard ? "frames ${from} to ${to} are silent, where sound was due" : "";
+}
+
+// The scene whose last play landed 40 quanta late: "" when it renders 40 quanta past the scripted scene, with sound past
+// the scene's frame SCENE_FRAMES and none in its last quantum, or what is not so.
+unsafe fn string lateRendered(ref DynamicArray<AudioBuffer> sounds) {
+    DynamicArray<int64> landings = scriptedLandings();
+    landings[CUES - 1] = landings[CUES - 1] + 40 * QUANTUM;
+    string why = "";
+    Optional<AudioBuffer> rendered = renderScene(landings: landings, sounds: sounds, why: why);
+    AudioBuffer render = match (give rendered) { case Some(value: b): give b; case None: { return why; } };
+    int64 frames = render.length();
+    int64 due = SCENE_FRAMES + 40 * QUANTUM;
+    if (frames != due) { return "it rendered ${frames} frames, where ${due} were due"; }
+    string past = soundIn(render: render, from: SCENE_FRAMES, to: frames - QUANTUM, heard: true);
+    if (!past.isEmpty()) { return past; }
+    return soundIn(render: render, from: frames - QUANTUM, to: frames, heard: false);
+}
+
+// Cues 4 to 8 made before one update, the fifth shot's: "" when the scene renders, each play reported where it landed,
+// the shot of cue 4 among them though it was stolen before it started, and the first two shots stolen; or why not.
+unsafe fn string stalledRendered(ref DynamicArray<AudioBuffer> sounds) {
+    DynamicArray<int64> landings = scriptedLandings();
+    int64 at = landings[8];
+    isize i = 4;
+    while (i < 8) {
+        landings[i] = at;
+        i = i + 1;
+    }
+    string why = "";
+    Optional<AudioBuffer> rendered = renderScene(landings: landings, sounds: sounds, why: why);
+    return match (give rendered) { case Some(value: b): ""; case None: copy why; };
 }
 
 // `sfx offline`: its exit status.
@@ -64,6 +119,20 @@ unsafe fn uint8 offline() {
         failed = failed + 1;
     }
     if (!goldenHeld(test: "sfx", render: render)) { failed = failed + 1; }
+    string late = lateRendered(sounds: sounds);
+    if (late.isEmpty()) {
+        println(s: "ok   sfx, offline: a scene whose last play landed 40 quanta late renders 40 quanta past the scripted scene, its last step heard past it");
+    } else {
+        println(s: "FAIL sfx, offline: a scene whose last play landed 40 quanta late: " + late);
+        failed = failed + 1;
+    }
+    string stalled = stalledRendered(sounds: sounds);
+    if (stalled.isEmpty()) {
+        println(s: "ok   sfx, offline: cues 4 to 8 made before one update, the shot of cue 4 stolen before it started is put where they landed");
+    } else {
+        println(s: "FAIL sfx, offline: cues 4 to 8 made before one update: " + stalled);
+        failed = failed + 1;
+    }
     println(s: "sfx: offline, ${failed} failed");
     return failed == 0 ? 0 : 1;
 }

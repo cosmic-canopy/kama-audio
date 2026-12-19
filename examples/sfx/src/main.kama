@@ -9,7 +9,9 @@
 //   printed, and what it played held to the scene rendered offline again from where each play started. Natively on
 //   miniaudio's null device, recorded, every frame (src/live.kama); on the web on the package's web device on either
 //   route, as the build is (`--target WASM` or `WEB_PAGE`), on the browser's fake output, read through an analyser and
-//   stitched (src/weblive.kama).
+//   stitched (src/weblive.kama). `sfx live --hitch <ms>` plays it as a game whose frames hitch: its frames that many ms
+//   apart, from 1 to 1000, so its plays land late, some after the scripted scene's end, and a voice can start and end
+//   between two of its frames, or be stolen before the frame that would start it.
 // - `sfx cost`: what the scene costs, as `loop cost` measures the loop (decisions 90 and 98): its render and its sounds'
 //   decodes in ms of one core a second of audio, and the memory its offline context, its mixer and its sounds' buffers
 //   draw, the gate holding the memory to cost.json and comparing the times with it. `sfx count <times>` plays the
@@ -74,6 +76,29 @@ unsafe fn Optional<int32> volumeAsked() {
     return Optional::Some(value: v);
 }
 
+// `live`'s hitch: 0, the run's own frames, when it is given nothing; the whole number after `--hitch` when that is all it
+// is given, from 1 to 1000, the ms between its frames; else `None`, with what was refused printed.
+unsafe fn Optional<int32> hitchAsked() {
+    Args a = args();
+    int32 n = a.count();
+    if (n == 1) { return Optional::Some(value: 0); }
+    Optional<string> flag = a.get(at: 1);
+    string named = match (give flag) { case Some(value: s): give s; case None: ""; };
+    if (n != 3 || named != "--hitch") {
+        println(s: "FAIL sfx: live takes nothing, or --hitch and a whole number of ms from 1 to 1000");
+        return Optional::None;
+    }
+    Optional<string> given = a.get(at: 2);
+    string text = match (give given) { case Some(value: s): give s; case None: ""; };
+    Result<int32, ParseError> parsed = Parseable::<int32>.parse(text: text);
+    int32 v = match (parsed) { case Ok(value: x): x; case Err(error: e): 0; };
+    if (v < 1 || v > 1000) {
+        println(s: "FAIL sfx: --hitch takes a whole number of ms from 1 to 1000, not '${text}'");
+        return Optional::None;
+    }
+    return Optional::Some(value: v);
+}
+
 // The worklet's instance (`--target AUDIO_WORKLET_INSTANCE`, the package's target adopted, decision 74): its `main` is
 // never run, and runs nothing, so none of the program's runs is linked into it (the package's SPEC.md, *The template*).
 @compileFor(AUDIO_WORKLET_INSTANCE)
@@ -86,7 +111,10 @@ fn uint8 main() {
     println(s: harnessIn() ? "harness: in" : "harness: out");
     string run = runNamed();
     if (run == "offline") { return offline(); }
-    if (run == "live") { return live(); }
+    if (run == "live") {
+        Optional<int32> hitch = hitchAsked();
+        return match (hitch) { case Some(value: h): live(hitch: h); case None: 1; };
+    }
     if (run == "cost") { return cost(); }
     if (run == "count") { return count(); }
     if (run == "play") {

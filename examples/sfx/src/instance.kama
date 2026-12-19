@@ -12,6 +12,6 @@ file @compileFor(ARCH_WASM32, AUDIO_WORKLET_INSTANCE);
 export { live, play };
 
 @compileFor(!SFX_PLAYER)
-unsafe fn uint8 live() { return 1; }
+unsafe fn uint8 live(int32 hitch) { return 1; }
 
 unsafe fn uint8 play(int32 volume) { return 1; }

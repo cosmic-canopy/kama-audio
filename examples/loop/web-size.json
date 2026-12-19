@@ -267,6 +267,18 @@
           },
           "code": 144029,
           "why": "AUD-30 step 7's first part, a start's report (decision 111): the way back's reports are 24 bytes where they were 16, a start's carrying its frame, and the context draws a third table of int64s, the rows' start frames. Counted function by function with their names: the program's wasm 1,416 B more raw, its data unmoved: the update 376; the loop's tick 287, the update inlined into it; the engine's quantum 231; the context's make 229 and its drop 60; and Slots<int64>'s take, 233, now a function of its own where it was inlined; and the worklet's instance, the far side, 309 B more raw, its fill 280, the quantum staging Started and its post copying 24-byte reports, and its deliver 29, the make sizing its way back once for its ring and its post. After brotli the wasm 292 B more, the worklet 126 and the JS 19, 437 in all."
+        },
+        {
+          "date": "2026-12-19",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 86798,
+            "loop.js": 13760,
+            "loop-worklet.js": 43635
+          },
+          "code": 144193,
+          "why": "an ended buffer source is silent from the quantum after its end, held or not (CI's macOS job on 1b74075): the engine's render skips an ended source; the same test as a short-circuit measured 50 B over on the page route and 107 B on the isolated one, so the bytes are wasm-opt's inlining around the buffer's render, not work added"
         }
       ]
     },
@@ -514,6 +526,17 @@
           },
           "code": 100236,
           "why": "AUD-30 step 7's first part, a start's report (decision 111): the way back's reports are 24 bytes where they were 16, a start's carrying its frame, and the context draws a third table of int64s, the rows' start frames. Counted function by function with their names: the wasm's code 1,319 B more raw, its data and its JS's code unmoved: the update 376, its read of the way back taking Started; the engine's quantum 233, staging Started where a start lands; the context's make 225 and its drop 60, the start frames drawn and given back; the loop's tick 192, the update inlined into it; and Slots<int64>'s take, 233, now a function of its own where it was inlined."
+        },
+        {
+          "date": "2026-12-19",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 86634,
+            "loop.js": 13660
+          },
+          "code": 100294,
+          "why": "an ended buffer source is silent from the quantum after its end, held or not (CI's macOS job on 1b74075): the engine's render skips an ended source; the same test as a short-circuit measured 50 B over on the page route and 107 B on the isolated one, so the bytes are wasm-opt's inlining around the buffer's render, not work added"
         }
       ]
     },
@@ -771,6 +794,18 @@
           },
           "code": 142610,
           "why": "AUD-30 step 7's first part, a start's report (decision 111): the way back's reports are 24 bytes where they were 16, a start's carrying its frame, and the context draws a third table of int64s, the rows' start frames. Counted function by function with their names, the same functions as the page build's: the program's wasm 1,416 B more raw and the worklet's instance 309. After brotli the wasm 415 B more, the worklet 126 and the JS 5, 546 in all."
+        },
+        {
+          "date": "2026-12-19",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 85422,
+            "loop.js": 13742,
+            "loop-worklet.js": 43635
+          },
+          "code": 142799,
+          "why": "an ended buffer source is silent from the quantum after its end, held or not (CI's macOS job on 1b74075): the engine's render skips an ended source; the same test as a short-circuit measured 50 B over on the page route and 107 B on the isolated one, so the bytes are wasm-opt's inlining around the buffer's render, not work added"
         }
       ]
     }

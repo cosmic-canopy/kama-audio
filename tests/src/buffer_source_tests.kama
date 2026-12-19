@@ -159,6 +159,64 @@ unsafe fn string silent(ref AudioBuffer b, int64 from, int64 to) {
     return "";
 }
 
+// "" when frames [from, to) of channel 0 of `b` are each -0, bit for bit, or the first that is not.
+unsafe fn string negativeZeros(ref AudioBuffer b, int64 from, int64 to) {
+    int64 f = from;
+    while (f < to) {
+        InlineArray<float32>#(1) one = [-7.0; (1)];
+        borrow one.viewMut() as v {
+            Result<Unit, AudioError> r = b.copyFromChannel(destination: v, channelNumber: 0, bufferOffset: f);
+        }
+        float32 x = one[0];
+        uint32 bits = bitcast<uint32>(x);
+        if (bits != 0x80000000) { return "frame ${f} held ${x}, its bits ${bits}, where -0 was due"; }
+        f = f + 1;
+    }
+    return "";
+}
+
+// An ended source is silent, as Chromium's silent flag has it: from the quantum after the one it ends in, it writes
+// nothing and adds nothing, while the program still holds it, so it changes nothing it fed, not even a zero's sign.
+// Beside a source playing -0 throughout, a held source of 64 frames started at 0 plays its ramp, then 0 to the end of
+// the quantum it ends in, and the destination holds the other's -0 alone from frame 128 on.
+unsafe fn string endedSilent() {
+    Optional<OfflineAudioContext> got = contextFor(length: 512, perUpdate: 512, buffers: 4, backlog: 32);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<AudioBuffer> ramp = rampOf(frames: 64, c: null);
+    AudioBuffer b = match (give ramp) { case Some(value: x): give x; case None: { return "the ramp was refused"; } };
+    Optional<AudioBufferSourceNode> made = playerOf(context: context, buffer: give b);
+    AudioBufferSourceNode ending = match (give made) { case Some(value: n): give n; case None: { return "the ramp's source was refused"; } };
+    Optional<AudioBuffer> zeros = bufferOf(channels: 1, length: 512, rate: 48000);
+    AudioBuffer z = match (give zeros) { case Some(value: x): give x; case None: { return "the buffer of -0 was refused"; } };
+    DynamicArray<float32> values = DynamicArray::<float32>.withCapacity(capacity: 512);
+    isize k = 0;
+    while (k < 512) {
+        values.add(item: -0.0);
+        k = k + 1;
+    }
+    bool copied = false;
+    borrow values.view() as v {
+        Result<Unit, AudioError> r = z.copyToChannel(source: v, channelNumber: 0, bufferOffset: 0);
+        copied = match (r) { case Ok(value: u): true; case Err(error: e): false; };
+    }
+    if (!copied) { return "the buffer of -0 was not written"; }
+    Optional<AudioBufferSourceNode> under = playerOf(context: context, buffer: give z);
+    AudioBufferSourceNode minus = match (give under) { case Some(value: n): give n; case None: { return "the -0 source was refused"; } };
+    string why = takes(r: ending.start(when: 0, offset: 0, duration: Optional::None), what: "the ramp's start");
+    if (why.isEmpty()) { why = takes(r: minus.start(when: 0, offset: 0, duration: Optional::None), what: "the -0 source's start"); }
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render did not start"; } };
+    context.update();
+    Optional<AudioBuffer> out = readyOf(r: r);
+    AudioBuffer o = match (give out) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    if (!ending.ended()) { return "the ramp's source had not ended after its buffer played"; }
+    why = counts(b: o, from: 0, to: 64, first: 1);
+    if (why.isEmpty()) { why = silent(b: o, from: 64, to: 128); }
+    if (why.isEmpty()) { why = negativeZeros(b: o, from: 128, to: 512); }
+    return why;
+}
+
 // What a playing case reads of the render's output, and whether its source had ended.
 fnptr string OutputCheck(ref AudioBuffer o, bool ended);
 
@@ -1453,6 +1511,8 @@ unsafe fn void bufferSourceTests(ref Tally t) {
     t.verdict(name: "buffer-source: a buffer of one quantum ends in the quantum it fills",
               why: playing(frames: 128, length: 256, when: 0, offset: 0, duration: none, stopAt: none,
                            check: onAQuantumEdge));
+    t.verdict(name: "buffer-source: an ended source is silent from the quantum after its end, held or not, adding nothing to what it fed",
+              why: endedSilent());
     t.verdict(name: "buffer-source: its refusals change nothing, in Web Audio's order", why: refusals());
     t.verdict(name: "buffer-source: with no buffer it plays silence, and one set after the start plays from its offset",
               why: setAfterStart());

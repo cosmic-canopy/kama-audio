@@ -277,6 +277,12 @@ type resource VoiceRow {
     // The frame its source started on, once an update read it (decision 111).
     public const fn Optional<int64> startFrame() { return this.source.startFrame(); }
 
+    // A copy of its source while it was started and no update has read where (decision 111); none otherwise.
+    public fn Optional<AudioBufferSourceNode> unread() {
+        if (!this.begun || this.source.startFrame().isSome()) { return Optional::None; }
+        return Optional::Some(value: copy this.source);
+    }
+
     public const fn int64 id() { return this.voice; }
 
     public const fn int64 played() { return this.order; }
@@ -335,12 +341,51 @@ fn Optional<AudioError> placedInto(ref GainNode level, ref PannerNode pan, ref B
     return why;
 }
 
+// What the mixer keeps of the voice last freed from a slot (decision 111), so a voice answers where it started once
+// freed, until its slot is freed again: its id and its start, read by the update that freed it or before; or, stopped
+// or stolen before an update read it, a copy of its source, which an update reads, dropping the copy then.
+type resource FreedRow {
+    int64 voice = 0;
+    int64 start = -1;                               // the frame its source started on, or -1 before it is read
+    Optional<AudioBufferSourceNode> source;         // its source, while its start is unread
+
+    // What is kept of `row`, the voice `voice` names, as it is freed.
+    public ctor of(int64 voice, ref VoiceRow row) {
+        this.voice = voice;
+        Optional<int64> read = row.startFrame();
+        int64 at = match (read) { case Some(value: f): f; case None: -1; };
+        this.start = at;
+        this.source = row.unread();
+    }
+
+    // Its start read from its source, once an update has, and the copy of its source dropped then.
+    public fn void settle() {
+        if (this.start >= 0) { return; }
+        Optional<int64> read = match (this.source) { case Some(value: n): n.startFrame(); case None: Optional::None; };
+        match (read) {
+            case Some(value: f): {
+                this.start = f;
+                Optional<AudioBufferSourceNode> none = Optional::None;
+                this.source = give none;
+            }
+            case None: {}
+        };
+    }
+
+    // Where the voice `voice` started, if it is the one kept and its start was read.
+    public const fn Optional<int64> startOf(int64 voice) {
+        if (voice != this.voice || this.start < 0) { return Optional::None; }
+        return Optional::Some(value: this.start);
+    }
+}
+
 type resource Mixer<C: BaseAudioContext> implements SoundMixer {
     C held;
     Bus top;                                           // the master (decision 109)
     Shared<MixerState, AudioMemory> sounds;
     SlotTable<AudioMemory> slots;                      // the voices' ids (decision 103)
     FixedArray<Optional<VoiceRow>, AudioMemory> voices;   // each playing voice, by its id's slot
+    FixedArray<Optional<FreedRow>, AudioMemory> freed;    // the voice last freed from each slot, for its start
     int64 plays = 0;                                   // the plays taken: each voice's order
     Rng picks;                                         // what every play's random picks draw from, in play order
     InlineArray<float32>#(9) heardFrom = [0; (9)];     // the listener as last set: position, forward and up (decision 110)
@@ -372,6 +417,12 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
             case Ok(value: v): give v;
             case Err(error: e): { return Result::Err(error: Refusal::Refused(error: AudioError::OutOfMemory, context: give context)); }
         };
+        Result<FixedArray<Optional<FreedRow>, AudioMemory>, AllocError> kept =
+            FixedArray::<Optional<FreedRow>, AudioMemory>.tryWithAllocator(allocator: options.memory, size: options.voiceCapacity);
+        FixedArray<Optional<FreedRow>, AudioMemory> freed = match (give kept) {
+            case Ok(value: v): give v;
+            case Err(error: e): { return Result::Err(error: Refusal::Refused(error: AudioError::OutOfMemory, context: give context)); }
+        };
         // The master's state is drawn with the rest, before its node is made (decision 109).
         Result<Bus, AudioError> topped = Bus.masterOf(key: MixerKey.mint(), mixer: copy state, context: context);
         Bus top = match (give topped) {
@@ -383,6 +434,7 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
         this.sounds = give state;
         this.slots = give slots;
         this.voices = give voices;
+        this.freed = give freed;
         this.picks = streamOf(seed: options.seed);
         // Its record of the listener starts where the context's is.
         isize i = 0;
@@ -435,8 +487,9 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
     }
 
     // A frame's work (decision 10): the listener and each voice at an emitter moved, the frame's plays started, then the
-    // context's update, then the upper tier's: each voice whose source the update read as ended is freed, its nodes
-    // dropped and its slot free at its next generation.
+    // context's update, then the upper tier's: each voice freed before its start was read takes it now (decision 111),
+    // and each voice whose source the update read as ended is freed, its nodes dropped and its slot free at its next
+    // generation.
     public fn void update() {
         this.moveListener();
         this.followEmitters();
@@ -444,14 +497,27 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
         this.held.update();
         isize i = 0;
         while (i < this.voices.length()) {
+            match (this.freed[i]) {
+                case Some(value: f): f.settle();
+                case None: {}
+            };
             int64 ended = match (this.voices[i]) { case Some(value: v): v.ended() ? v.id() : 0; case None: 0; };
-            if (ended != 0) {
-                Optional<VoiceRow> none = Optional::None;
-                this.voices[i] = give none;
-                this.release(id: ended);
-            }
+            if (ended != 0) { this.freeVoice(slot: i, id: ended); }
             i = i + 1;
         }
+    }
+
+    // Frees the voice `id` names, in `slot`: what its start needs kept (decision 111), its row dropped, its nodes with it,
+    // and its slot free at its next generation.
+    private fn void freeVoice(isize slot, int64 id) {
+        Optional<FreedRow> kept = match (this.voices[slot]) {
+            case Some(value: v): Optional::Some(value: FreedRow.of(voice: id, row: v));
+            case None: Optional::None;
+        };
+        this.freed[slot] = give kept;
+        Optional<VoiceRow> none = Optional::None;
+        this.voices[slot] = give none;
+        this.release(id: id);
     }
 
     // The frame's plays started (decision 104), the most important first, each source at 0, Web Audio's "now", so they
@@ -494,11 +560,7 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
                 };
                 match (r) {
                     case Ok(value: u): {}
-                    case Err(error: e): {
-                        Optional<VoiceRow> none = Optional::None;
-                        this.voices[slot] = give none;
-                        this.release(id: next);
-                    }
+                    case Err(error: e): { this.freeVoice(slot: slot, id: next); }
                 };
             }
         }
@@ -596,9 +658,7 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
             case Ok(value: u): {}
             case Err(error: e): { return Result::Err(error: e); }
         };
-        Optional<VoiceRow> none = Optional::None;
-        this.voices[slot] = give none;
-        this.release(id: id);
+        this.freeVoice(slot: slot, id: id);
         return Result::Ok(value: Unit::Unit);
     }
 
@@ -614,7 +674,7 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
     private fn void release(int64 id) {
         bool down = this.slots.countDown(id: id);
         Optional<int64> marked = this.slots.nextRelease();
-        bool freed = this.slots.free(id: id);
+        bool given = this.slots.free(id: id);
     }
 
     // The context the mixer owns, as its own type.
@@ -734,11 +794,19 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
     public const fn bool playing(Voice voice) { return this.slots.countOf(id: voice.id) > 0; }
 
     // The frame `voice` started on, on the context's clock (decision 111): its source's start, at the first frame of the
-    // quantum the update that started it landed in, read by a later update. None before that update reads it, and for a
-    // voice that is freed or names none.
+    // quantum the update that started it landed in, read by a later update. Freed, it still answers it until its slot is
+    // freed again, one stopped or stolen before its start was read once an update reads it. None before that update
+    // reads it, for a voice never started, and for one whose slot was freed again or that names none.
     public const fn Optional<int64> startFrame(Voice voice) {
-        if (!this.playing(voice: voice)) { return Optional::None; }
-        return match (this.voices[cast<isize>(slotOf(id: voice.id))]) {
+        isize slot = cast<isize>(slotOf(id: voice.id));
+        if (slot < 0 || slot >= this.voices.length()) { return Optional::None; }
+        if (!this.playing(voice: voice)) {
+            return match (this.freed[slot]) {
+                case Some(value: f): f.startOf(voice: voice.id);
+                case None: Optional::None;
+            };
+        }
+        return match (this.voices[slot]) {
             case Some(value: v): v.startFrame();
             case None: Optional::None;
         };

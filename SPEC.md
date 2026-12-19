@@ -1646,7 +1646,9 @@ Web Audio's § AudioBufferSourceNode).
   it plays on to its buffer's end and ends.
 - **`stop(when:)`, `stopWithFade(when:, fade:)`, `ended()` and `startFrame()` are a constant source's,** a fade taking every channel
   of its buffer alike. It ends in the quantum that plays its buffer's last frame,
-  its duration's last, or its stop: a buffer of one quantum from frame 0 ends in that quantum.
+  its duration's last, or its stop: a buffer of one quantum from frame 0 ends in that quantum. **From the next quantum
+  on it is silent, held or not,** as Chromium's finished source: it writes nothing and adds nothing, so what it fed
+  sums the same whenever the program drops it, to the sign of a zero.
 - **With no buffer it plays silence, and a buffer set after its start plays from its offset** from the quantum its
   command lands in, as Chromium's does, which leaves its read index where it is while it has no buffer (Web Audio's
   text leaves it to the implementation). The set sends the buffer's install, if new, and an `Attach`.
@@ -1663,10 +1665,11 @@ Web Audio's § AudioBufferSourceNode).
   `cue 0:1 on buffer 0:1 from 0.125 for 0.5`; and `Attach(node, buffer)`, `attach buffer 0:1 to 2:1`. The audio side
   refuses and counts an install at a held id, a forget of none, a cue to a node that is not a buffer source or has
   started, or naming a buffer it does not hold, and an attach to a source that has one.
-- **Tested** (`tests/src/buffer_source_tests.kama`, the `buffer source` cases, 66 of them: the first 41 each seen red
+- **Tested** (`tests/src/buffer_source_tests.kama`, the `buffer source` cases, 67 of them: the first 41 each seen red
   against a stub first, the defaults' against options stubbed wrong, but the last two, which mutations proved: a wrong
   frame count in the install and a cue without its duration, each caught; then the cases the mutation pass wrote,
-  § Proved by mutation, the buffer player; then the loop's edges, each seen red first or proved by mutation):
+  § Proved by mutation, the buffer player; then the loop's edges, each seen red first or proved by mutation; then an
+  ended source's silence, seen red first):
   - the options take Web Audio's defaults;
   - a make sends `made buffer source 0:1 at rate 2 detune -300`, its parameters start at 2 and −300, their defaults
     are 1 and 0, and it has no input and one output;
@@ -1678,6 +1681,9 @@ Web Audio's § AudioBufferSourceNode).
   - a ramp's frames play from frame 100 to 399 and then silence, the source ended; from an offset of 50 frames; from
     0.1 s, frame 4,800; for a duration of 100 frames from an offset of 10; up to a stop at frame 150; and a buffer of
     128 frames ends in the quantum it fills;
+  - a held source of a 64-frame ramp, started at 0 beside a source of −0 over 512 frames, plays 1 to 64, then 0 to
+    frame 128, and has ended; from 128 the destination holds the other's −0 bit for bit to 512: seen red first, frame
+    128 holding +0, the ended source's zeros added on every quantum it was held;
   - its refusals in order: −1 s, NaN, an offset of −1 s or infinity, a duration of −1 s or NaN `Range`; a backlog
     with room for two of three commands `TooManyCommands`, holding no buffer; a second start `InvalidState`, also at
     −1 s; a second buffer in a context of one `TooManyBuffers`, while a third source of the held one is taken;
@@ -1891,8 +1897,9 @@ public API alone (decision 2), so a program could build it itself.
   emitters held at once, 1,024 by default, from 0 (§ Emitters and the listener); `memory`, the `AudioMemory` its own
   state and every sound's, bus's and emitter's is drawn from (decision 36), the global heap by default; and `seed`, an
   `Optional<uint64>` its plays' random picks draw from, none by default (§ The picks).
-- **Its state is drawn from its memory at its make:** the block its sounds and buses share, then its voices' ids and
-  rows, each sized by `voiceCapacity`, then its master's state.
+- **Its state is drawn from its memory at its make:** the block its sounds and buses share, then its voices' ids, their
+  rows and what it keeps of each slot's voice last freed (§ Voices, `startFrame`), each sized by `voiceCapacity`, then
+  its master's state.
 - **The block its sounds, buses and emitters share** is held by every one made from it too, so one outliving its mixer
   gives its place back to a state still there. It keeps the context's sample rate, by which an emitter's smoothing time
   is counted. It implements `SoundMixer` (§ `audio::sound::Sound`).
@@ -2009,9 +2016,14 @@ public API alone (decision 2), so a program could build it itself.
 - **`playing(voice:)`** answers whether the voice is held: from its play until the update that frees it or its stop,
   and false for a voice freed or `Voice.none()`.
 - **`startFrame(voice:)`** answers the frame the voice started on, on the context's clock (decision 111): its source's
-  `startFrame()`, the first frame of the quantum the update that started it landed in, read by a later update. `None`
-  before that update reads it, and for a voice freed, even with its slot serving another, or `Voice.none()`. A game reads
-  where a play began from it, and `examples/sfx` rebuilds its live render offline from it.
+  `startFrame()`, the first frame of the quantum the update that started it landed in, read by a later update. **A voice
+  freed still answers it until its slot is freed again:** the mixer keeps, for each slot, the id of the voice last
+  freed from it and its start, so a voice that ended, was stopped or was stolen in the update that read its start, or
+  before any update read it, still answers. One stopped or stolen before its start was read answers from the update
+  that reads it, the mixer holding a copy of its source until then. A slot freed waits longest before it serves again,
+  so the start is kept as long as the mixer's capacity allows. `None` before an update reads the start, for a voice
+  never started, for one whose slot was freed again, and for `Voice.none()`. A game reads where a play began from it,
+  and `examples/sfx` rebuilds its live render offline from it.
 - **`stop(voice:)` stops a voice with its sound's fade** (decisions 104 and 107): its source's
   `stopWithFade(when: 0, fade:)`, so it fades from the quantum the stop lands in, then stops, a fade of 0 a cut. The
   voice is freed at once, its slot serving a new voice at its next generation, and its nodes, dropped, play out the fade
@@ -2200,7 +2212,7 @@ the budget swept byte by byte, and the fifth written, each proved by mutation (�
   first draws two blocks, its variations and its state, and one of its makes at least was refused after its first; the
   second draws three, its round's marks between them, and was refused after each of its first two (step 4a).
 
-`tests/src/voice_tests.kama`, the `voice` cases, 12 of them. Six were seen red against a stub first, a play always
+`tests/src/voice_tests.kama`, the `voice` cases, 14 of them. Six were seen red against a stub first, a play always
 refused and a mixer drawing no voice tables; then `plays` was sharpened with a variation longer than two updates,
 `refusedPlays` with a row for the source alone and `voiceMemory` with a refusal after the second draw, and
 `firstHeard` was written, a stopgap the picks replaced (§ The picks); three of the stop's were seen red against a stub taking every stop, then two sharpened with
@@ -2209,7 +2221,9 @@ written after a mutation keeping the stopped voice's row went uncaught, and seen
 to the update and the stealing (§ Limits and stealing), `stoppedUnheard` was written and `refusedPlays` made to read
 the buffer's refusal at the update, both seen red against a stub that started a voice at its play, and `frees` now
 plays a quieter sound where the mixer is full. `startsReported` was seen red against a stub answering none, then
-sharpened with a new voice in a stopped one's slot (decision 111). Each was proved by mutation (§ Proved by mutation, The voices, A stop's fade, The
+sharpened with a new voice in a stopped one's slot (decision 111); then made to the rule that a voice freed answers
+until its slot is freed again, and `startsAtTheirEnd` and `startsOfStopped` written, the three seen red against the
+mixer that answered none for every voice freed. Each was proved by mutation (§ Proved by mutation, The voices, A stop's fade, The
 voices' limits):
 - a sound of 300 frames of 0.5 at gain 0.5 is heard at 0.25 from frame 0 to 300 and silent after, its voice playing
   after its play and after the updates to frames 128 and 256, and freed four updates in;
@@ -2242,8 +2256,17 @@ voices' limits):
 - a voice of 256 frames of 0.5 stopped in the frame of its play, before the update that starts it, is taken and not
   playing at once, and the render is silent from frame 0 to 256;
 - in a mixer of two voices, each voice reads the frame its source started on (decision 111): none before an update, 0
-  for a play before the first, 384 for one after three, the first still 0; none once the first is stopped, and none
-  still once a third play takes its slot and reads 512; none for `Voice.none()`.
+  for a play before the first, 384 for one after three, the first still 0; the first, stopped, still 0, and still 0
+  once a third play takes its slot and reads 512; once the third is stopped, the first none, its slot freed again, and
+  the second still 384; none for `Voice.none()`, and none for a voice of a mixer of four voices in a slot past this
+  mixer's two;
+- in a mixer of two voices, a sound of 64 frames played before the first update starts at 0 and ends in its quantum,
+  so that update frees it, and it answers 0; the next play, in the other slot, answers 128 the same way, and the first
+  still 0;
+- on a device run by hand, a play the first update starts, stopped before the device runs, answers none, then 0 once
+  the device has played its first quantum and an update read it; a second play, stopped before an update started it,
+  answers none throughout; and once the first's fade has played out, the context holds as many rows as before the
+  plays, the copy of its source let go.
 
 `tests/src/variation_tests.kama`, the `variations` cases, 12 of them. Nine were seen red against a stub that took the
 first variation weighted above 0 whatever the rule and kept nothing (step 4a), and three against one that kept a random
@@ -2348,7 +2371,8 @@ by mutation (§ Proved by mutation, Buses):
   with a ring and a backlog of 8 each filled by the program's gains, a set is `TooManyCommands`, the gain kept at 0.5,
   and taken after an update;
 - every budget short of a mixer's, in a context of two rows, is `OutOfMemory`, no block left drawn and the context
-  handed back, some after its third draw, and its make draws four blocks, its state, ids, rows and master's; every
+  handed back, some after its fourth draw, and its make draws five blocks, its state, ids, rows, freed voices' and
+  master's; every
   budget short of a bus's is `OutOfMemory`, no block left drawn, and the bus that fits draws one block and takes the
   context's one free row.
 
@@ -4007,25 +4031,44 @@ path, with `reproducible-float` and `AUDIO_WAV` on.
 - **`renderScene`** renders it offline at 128 frames an update from given landings:
   - each cue is made before the update whose quantum begins at its landing, and cues landing together are made before
     one update, in the script's order;
+  - it renders `framesFor(landings:)` frames, the scripted scene's 144,000 and the latest play's lateness, its landing
+    less its scripted frame, so a scene played late is rendered through its last sound;
   - each play must be reported started where it landed;
   - a landing that is not a quantum's first frame, at or after the cue before's, within the scene, is refused by name.
+- **A play never heard is put where the plays made with it landed** (`Scene.update`): a play stolen before the update
+  that would start it, by one made before that same update, is never started and never reported, so it is taken as
+  started where the first later play reported started began, which is of its update. `Scene.endFrame()` is the scene's
+  end as it landed, its scripted end and the latest lateness, once every play has started.
 - **`sfx offline`** renders the scene from its scripted frames and holds:
   - each play reported started on its cue's frame;
   - after the fifth shot, the first two shots no longer playing and the other three playing;
   - the render heard, its loudest sample above 0.05 and at most 1 (0.38846967), so a silent or clipped render cannot be
     written as its golden;
-  - the render to its golden, `5762a308…0f67`, on all four legs.
+  - the render to its golden, `5762a308…0f67`, on all four legs;
+  - then two crafted landings: the last cue 40 quanta late renders 149,120 frames, 40 quanta past the scripted scene,
+    its last step heard past frame 144,000 and its last quantum silent; and cues 4 to 8 made before one update, at the
+    eighth's 62,464, so the fifth shot steals the second before either starts, each play reported started at 62,464,
+    the second shot's by the rule above.
 - **`sfx live`, natively** (decisions 89 and 111):
   - a real-time context at 48 kHz plays the scene on miniaudio's null device, through the loop's recording device
     (`src/recorder.kama`);
   - the cues are made as a game makes its plays: about every 10 ms, those whose scripted frame the playhead has passed,
     as the last update settled it, then the mixer is updated;
+  - `sfx live --hitch <ms>`, a whole number from 1 to 1000, makes its frames that many ms apart instead, as a game's
+    that stalls, so plays land late, some past the scripted scene. It prints its latest play's lateness, and fails a run
+    whose latest is under half the hitch, `hitch × 24` frames, since a hitched run that landed nothing late proves
+    nothing. Anything else after `live` is refused by name, which the gate holds in 6 cases; it runs `--hitch 200`
+    natively in debug and release;
   - each play's start frame is read from its voice once an update reports it. Each must be a quantum's first frame, at
     or after the cue before's, and cues made before one update must start on one frame;
   - each play's lead is printed, its start frame less the playhead the update that carried it settled, and the least and
     the most of them;
-  - the scene is then rendered offline again from those frames, and the first 144,000 frames the device was handed, both
-    channels, are held to it bit for bit.
+  - the device plays until it has been handed the scene's landed end (`Scene.endFrame()`), onto a tape of up to
+    288,000 frames (6 s). The scene is then rendered offline again from those frames, and every frame of that render,
+    both channels, is held bit for bit to what the device was handed, a tape short of it refused by name;
+  - the run first holds that comparison against a crafted render of the scripted scene and 256 frames more: a tape with
+    a frame changed past the scripted scene, at 144,200, and one a frame short each refused for it, and the render's own
+    held. It says so in a line the gate holds.
 - **`sfx live`, on the web,** on both routes (decisions 89, 92 and 111):
   - the isolated route is one build whose memory is shared; the page route is the `WEB_PAGE` build, its worklet's
     instance built first for the mode from the player's part with none of the example's files (`--select PART=SFX_PLAYER
@@ -4033,21 +4076,25 @@ path, with `reproducible-float` and `AUDIO_WAV` on.
     URL (`js/sfx.js`'s `sfx_url`). Each run prints its route;
   - a real-time context at 48 kHz plays the scene on the package's web device, on each browser's fake output, its cues
     made as natively at each of the app's ticks, at most 100 a second, once its output is tapped; each play's start
-    frame is read and held as natively, and each play's lead printed;
+    frame is read and held as natively, and each play's lead printed. With `--hitch <ms>` the app acts, making its cues
+    and updating its mixer, only at ticks that many ms apart, and its lateness is held as natively;
   - its output is read through an `AnalyserNode` on the worklet's node (`js/sfx.js`), the newest 32,768 frames, both
     channels mixed as `(L + R) / 2`, every 0.1 s at most;
   - the windows with sound are stitched into one tape: the first begins it, and each later one is placed where every
     frame of it overlapping the tape equals the tape's, some of them sound, at the one place within 4,096 frames of
     where the browser's clock puts it, tried first at the tape's newest frame with sound. A window matching nowhere, or
     at two places, fails the run;
-  - once the playhead is 4,096 frames past the scene, the scene is rendered offline again from where each play started,
-    mixed as the analyser mixes, and the tape held to it bit for bit, placed by the first frame with sound in each: the
-    tape must begin in silence before the scene's first sound and reach its last frame, silent outside the scene;
+  - once the playhead is 4,096 frames past the scene's landed end, the scene is rendered offline again from where each
+    play started, over `framesFor`, mixed as the analyser mixes, and the tape held to it bit for bit, placed by the
+    first frame with sound in each: the tape must begin in silence before the scene's first sound and reach the
+    render's last frame, silent outside the scene;
   - the run first holds that comparison on crafted tapes against a crafted render, a ramp of 100 frames: one read from
     silence held; one begun at the first sound, one with a frame changed and one a frame short of the end each refused
-    for it. It says so in a line the gate holds;
+    for it; and against a render of the scripted scene and 256 frames more, a tape with a frame past the scripted scene
+    changed refused for it. It says so in a line the gate holds;
   - in the pinned Firefox and Chrome for Testing, debug and release, on each route (`kama run --headless --target WASM
-    -- live`, and `--target WEB_PAGE`), held as the native run is, and to its route.
+    -- live`, and `--target WEB_PAGE`), held as the native run is, and to its route; and hitched, `--hitch 200`, at
+    release on each route in each.
 - **`sfx play [--volume <0 to 100>]`,** every build's, as the loop's player (decisions 96 and 97):
   - the scene played on the platform's default output, natively miniaudio's and on the web the package's web device on
     either route, its cues made as `sfx live` makes them, until every cue was made and the playhead passed the scene's
@@ -5790,3 +5837,40 @@ restored byte for byte):
 - **shown equivalent:** the starts' guard never firing, unreachable while the scene is right, as `sfx offline` holds the
   same starts; and the context's memory read as the render starts rather than at its end, since nothing is drawn while
   the scene plays.
+
+### A voice freed, an ended source and a scene played late (AUD-30's step 7, 2026-12-19)
+
+The three `voice` cases on a voice freed and the buffer source's on an ended source were seen red first (§ Tested). The
+stall they answer was reproduced first natively on a copy of `examples/sfx` whose frames could be held apart: 150 ms
+apart refused its own rebuild, a cue landing past the scripted scene, and a single stall of 90 to 120 ms at the ninth
+cue failed the hold, the device's −0 against the rebuild's +0. **11 mutations of the package, all caught, one by a
+trap** (`.scratch/aud30-macos/mp.json`, the native tests built in debug, each file restored byte for byte):
+- **in the mixer:** no start kept at a free, nothing kept by `freeVoice`, and `startFrame` answering none once freed,
+  each caught by the stopped voice and the voice freed where its start was read; no copy of the source kept, no update
+  settling what was kept, and a kept start read as none, each caught by the voice stopped before its start was read;
+  the copy kept once its start was read, and one kept of a voice never started, each caught by the rows still held
+  after the fade; a kept start answered for any voice of its slot, caught by the slot freed again; and `startFrame`
+  with no bounds, caught by a trap, kama's bounds check on the voice of a mixer of four;
+- **in the engine:** an ended source rendered while it is held, caught by the −0.
+
+**20 mutations of the example, 15 caught, one of them once its case was sharpened, 3 shown equivalent and 2 of the
+checks themselves** (`mx.json` and `mx2.json`, the example built natively in debug, its offline and live runs and its
+refusals run as the gate runs them, each file restored byte for byte):
+- **caught:** the rebuild over the scripted scene's frames, over the least lateness, or over its scripted quanta, each
+  caught by the late scene offline; `endFrame` the scripted end, caught by a tape short of the rebuild; no rule for a
+  play never heard, caught by the second shot reported on no frame; the native hold with no check of a short tape, the
+  native wait to the scripted end and the tape's bound inverted, each caught live; the hitch ignored, caught by its
+  guard; and `--hitch` taking 0, 1,001, a second number or another flag, each caught by its refusal;
+- **caught once its case was sharpened:** the native hold over the scripted scene's frames, missed while the crafted
+  frame was at 144,100, inside the block of 256 frames the hold compares to 144,127, and caught with it at 144,200;
+- **shown equivalent:** the play never heard looking from its own cue, whose start is none, being why it looks;
+  looking past the plays made before its update, since the one that stole it was made before that update and starts
+  in it, so the first start found is always of its update, and that check was taken out; and taking the very next
+  play's start even when none, which the next update finds again, so it lands an update later and the same;
+- **of the checks themselves:** the crafted hold skipped, and the late scene's sound past the scripted scene left
+  unread. No run notices a check taken out, as none notices a case deleted.
+
+**4 mutations of the web run, all caught** (`mw.json`, `sfx live` by `kama run` on the isolated route at release in
+Chrome for Testing, with each mutation's own arguments, each file restored byte for byte): the hold over the scripted
+scene's frames, a crafted render the scripted scene's length, the read ended at the scripted scene's end, and the
+hitch ignored.

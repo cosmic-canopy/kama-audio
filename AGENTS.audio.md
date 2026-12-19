@@ -1759,11 +1759,70 @@ natively. What it built is SPEC.md; how, session by session, follows.
          as `voices:`, the map's name, and the 8 cases of a source's rate and detune as `playback-rate:`, so each row is
          held by its own name. Red first, the guard's 14th crafted repository passing under the guard before it; 2
          mutations, both caught. The package's tests natively in debug: 694 cases, none failed.
-       - **Next:** CI first: read `1b74075`'s macOS job, the first to run the sfx web legs, then this push's. Then
-         sfx's instructions from CI's Linux job's warning, recorded with `node tools/loop-cost.mjs instructions record
-         --example sfx` and the gate's `KAMA_AUDIO_INSTRUCTIONS=0` on sfx's leg dropped, as the loop's first count was
-         (`1c062a2`), which closes step 7 and with it AUD-30's first part: its ROADMAP row and kyoten's FIRST-SLICE told
-         what reaches KYR-15. And the loop's times re-recorded here, on a quiet machine, with the pool's reason.
+       - **CI on `1b74075`** (2026-12-19): macOS red on `sfx live`, the first run of the sfx web legs, Linux and
+         Windows green; `a6685e3`'s run cancelled by it. Three causes, each fixed test-first:
+         - **a start lost with its voice:** natively in debug "cue 9's play was never reported started", and on the
+           isolated route "the scene was not read in 20 s". The mixer's update freed a voice whose end it read in the
+           update that read its start, so `startFrame` answered none: a step is 5,760 frames, about 120 ms, and frames
+           that far apart lose it; a voice stopped or stolen before an update read its start lost it too. The mixer now
+           keeps, for each slot, the voice last freed from it and its start, or a copy of its source while its start is
+           unread, which an update reads and drops, so a voice freed answers until its slot is freed again (decision
+           111's build; SPEC.md § Voices);
+         - **an ended source, held, added +0:** natively at release "channel 1's frame 87808 played 0 where the rebuilt
+           render has -0". The engine rendered an ended buffer source every quantum the program still held it, zeros
+           marked heard, so the master's sum turned the hard-left step's −0 into +0; the live run drops a voice's nodes
+           later than its rebuild, whose updates come every quantum. Reproduced natively with a single stall of 90 to
+           120 ms at the ninth cue. An ended source is now silent from the next quantum, held or not, as Chromium's
+           finished source, as a constant source already was (CHANGELOG);
+         - **a scene played late, past its own end:** on the page route "frame 144000, outside it, was read as
+           7.89e-05", plays landing late sounding past the scripted 144,000 frames, which the rebuild did not render; at
+           frames 150 ms apart the native rebuild refused "cue 12 lands at frame 150656". The example now renders the
+           scripted scene and its latest lateness (`framesFor`), holds every frame of that, waits for the scene's landed
+           end (`Scene.endFrame()`), and puts a play stolen before the update that would start it, never heard nor
+           reported, where the first later play reported started began, which a stall of about 176 ms reaches.
+       - **`sfx live --hitch <ms>`** (SPEC.md § `examples/sfx`): frames that many ms apart, natively and on the web, a
+         guard failing a hitched run whose latest play landed less than half the hitch late; the gate runs it at 200 ms
+         natively in debug and release and on the web at release on both routes in each browser, and holds its 6
+         refusals. Details settled for the owner to object to:
+         - **a voice freed answers its start until its slot is freed again,** where decision 111's first build answered
+           none once freed; a slot freed waits longest before it serves again, so the start is kept as long as the
+           mixer's capacity allows, and `startsReported`'s expectations changed with the rule;
+         - **a voice stopped or stolen before its start was read keeps a copy of its source** until an update reads it,
+           its rows held that long;
+         - **the gate's hitched runs,** each at 200 ms, which by the scene's cue times lands its latest play at least
+           about 53 quanta late, past the web's 4,096-frame tail (natively 19,584 and 20,096 frames late here).
+       - **Its proof:** the three `voice` cases on a freed voice red first against the mixer answering none for one,
+         and the buffer source's against the engine rendering an ended source (frame 128 holding +0); the bus draw case
+         moved to five blocks. 11 mutations of the package, all caught, one by a trap; 20 of the example, 15 caught, one
+         once its crafted frame moved past the hold's 256-frame block, 3 shown equivalent, the same-update check taken
+         out with one, and 2 of the checks themselves; 4 of the web run, all caught (SPEC.md § Proved by mutation, A
+         voice freed, an ended source and a scene played late). The package's tests natively in debug, 697 cases, none
+         failed; `sfx offline` and `sfx live` and `live --hitch 200` natively in debug and release; on the web, the
+         ordinary runs, debug and release, and the hitched at release, on both routes in Firefox and Chrome for
+         Testing, all green, no browser left running. The stall was reproduced first, and held after, on a copy of
+         `examples/sfx` whose frames could be held apart (`.scratch/aud30-step7/stall/`).
+       - **Its records, each with its reason:** sfx's mixer memory 37,240 B natively and 23,604 on wasm32, where it was
+         31,608 and 19,508, 64 kept rows at the scene's options; its web code 159,773 B on the page route and 115,748
+         isolated, where the record said 157,677 and 114,190: 186 and 271 B of it step 7f's, the scene's update, never
+         recorded, which failed every job on `3eb3c3c`, and the rest this fix's; the loop's 144,193 B on the page route
+         (+164), 142,799 without WAV (+189) and 100,294 isolated (+58), the engine's change alone, its size wasm-opt's
+         inlining, since the same test as a short-circuit measured +50 and +107. FEATURES' sfx rows say `159.8 KB · 2.63
+         MB, the sfx's` and the loop's 144.2 KB; WAV's 1.4 KB stands.
+       - **CI on `3eb3c3c`, every job red:** sfx's web size on all three, and macOS's `sfx live`, both above; and on
+         Windows, new, the loop's and sfx's native players refused their context ("an option is outside what Web Audio
+         allows") on an output the real-output leg had opened and written to, the first Windows runner to list one: on
+         `1b74075` its leg found none and the players skipped with it. Neither player changed between the runs. The
+         job's log needs the repository's admin, and GitHub kept only ten of the step's annotations, dropping the
+         gate's own, so the cause is not read: the likeliest is a device at a rate other than 48 kHz whose period reads
+         0, which the rate converter refuses. A native player that fails now says first what the leg opened the output
+         at (`legOpened`, 2 crafted cases, red first), so the next such runner's summary names it.
+       - **Next:** CI on this push first. If Windows' players fail again, read the output's rate and period from the
+         summary, reproduce them on a fake device and fix the context's path test-first. Then sfx's instructions from
+         this push's Linux warning, since the mixer's update and the engine both moved sfx's render, recorded with
+         `node tools/loop-cost.mjs instructions record --example sfx`, and the gate's `KAMA_AUDIO_INSTRUCTIONS=0` on
+         sfx's leg dropped, as the loop's first count was (`1c062a2`), which closes step 7 and with it AUD-30's first
+         part: its ROADMAP row and kyoten's FIRST-SLICE told what reaches KYR-15. And the loop's times re-recorded here,
+         on a quiet machine, with the pool's reason.
 
        **At the session of 2026-12-16** (the owner, on KAUD-22: "If we are not blocked by not bumping to latest kama we
        can continue on latest and wait... I know the linux box is working on const and it would be good for it to read

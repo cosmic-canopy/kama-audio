@@ -616,8 +616,8 @@ unsafe fn string graphRefusals() {
 }
 
 // Every budget of the counted allocator at `cells` from 0 up to a mixer's of one bus, over a context of two rows: each make
-// short of it OutOfMemory, leaving no block drawn and handing the context back, and the make that fits drawing four
-// blocks and kept in `held`; some refused after the third draw. "" or why not.
+// short of it OutOfMemory, leaving no block drawn and handing the context back, and the make that fits drawing five
+// blocks and kept in `held`; some refused after the fourth draw. "" or why not.
 unsafe fn string mixerSwept(UnsafePtr<int64> cells, ref Optional<Mixer<OfflineAudioContext>> held) {
     OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 512, sampleRate: 48000);
     o.framesPerUpdate = 128;
@@ -639,8 +639,8 @@ unsafe fn string mixerSwept(UnsafePtr<int64> cells, ref Optional<Mixer<OfflineAu
         match (give rm) {
             case Ok(value: x): {
                 int64 d = cells[2] - draws;
-                if (d != 4) { return "the mixer's make drew ${d} blocks, where 4 were due: its state, ids, rows and master's"; }
-                if (most < 3) { return "no budget refused a mixer after its third draw: its master's state was not drawn with its own, ${most} draws before the last refusal"; }
+                if (d != 5) { return "the mixer's make drew ${d} blocks, where 5 were due: its state, ids, rows, freed voices' and master's"; }
+                if (most < 4) { return "no budget refused a mixer after its fourth draw: its master's state was not drawn with its own, ${most} draws before the last refusal"; }
                 Optional<Mixer<OfflineAudioContext>> got = Optional::Some(value: give x);
                 held = give got;
                 return "";
@@ -659,8 +659,8 @@ unsafe fn string mixerSwept(UnsafePtr<int64> cells, ref Optional<Mixer<OfflineAu
 
 // A bus's state is drawn from its mixer's memory, one block, before its node, and the master's at the mixer's make, with
 // the mixer's own, before the master's node: every budget short of a mixer's is OutOfMemory, no block left drawn, the
-// context handed back with its one row free, some refused after the mixer's third draw, and the make that fits draws
-// four blocks, its state, ids, rows and master's; every budget short of a bus's is OutOfMemory, no block left drawn, its
+// context handed back with its one row free, some refused after the mixer's fourth draw, and the make that fits draws
+// five blocks, its state, ids, rows, freed voices' and master's; every budget short of a bus's is OutOfMemory, no block left drawn, its
 // place given back and no node made, a bus then taken though the context holds one row past the master.
 unsafe fn string drawsFromMemory() {
     InlineArray<int64>#(4) cells = [0; (4)];

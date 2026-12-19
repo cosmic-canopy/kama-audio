@@ -5,6 +5,11 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- An ended `AudioBufferSourceNode` is silent from the quantum after the one it ends in, held or not, as Chromium's
+  finished source, so it adds nothing to what it fed. It rendered zeros on every quantum a program still held it, which
+  a mix it fed added, turning a −0 there into +0 until the program dropped it (AUD-30's step 7, 2026-12-19, CI's macOS
+  job on 1b74075). A constant source was already silent after its stop.
+
 - `AudioBufferSourceNode.startFrame()` and `ConstantSourceNode.startFrame()`: the frame a source started on, on the
   context's clock, its start's own frame, or, for a start at 0 or one already past, the first frame of the quantum its
   command landed in; read on the way back by the update after that quantum, `None` before (AUD-30's step 7, decision

@@ -3,13 +3,16 @@
 // no sound, on either route, as the build is (src/web.kama). The run names its route, which the gate holds.
 // - Its cues are made as `sfx live` natively makes them: at each of the app's ticks, at most 100 a second, those whose
 //   scripted frame the playhead has passed, then the mixer's update. Each play's start is read back and its lead said.
+//   `--hitch <ms>` makes them, and updates the mixer, only at a tick at least that many ms after the last that did, as
+//   a game whose frames hitch.
 // - Its output is read through an AnalyserNode on the worklet's node (js/sfx.js), as the loop's is: the newest 32,768
 //   frames, both channels mixed as (L + R) / 2, read every 0.1 s at most, each read less than a window after the one
 //   before. The windows with sound are stitched into one tape: the first begins it, and each later one goes where its
 //   frames that overlap the tape's newest equal them, at the one place near where the browser's clock puts it.
-// - Once the playhead is past the scene, the scene is rendered offline again from where each play started
-//   (src/scene.kama's `renderScene`) and mixed as the analyser mixes, and the tape is held to it frame for frame, bit for
-//   bit, from silence before the scene's first sound through the scene's last frame, and silence after.
+// - Once the playhead is past the scene, as long as its latest play's lateness makes it, the scene is rendered offline
+//   again from where each play started (src/scene.kama's `renderScene`) and mixed as the analyser mixes, and the tape is
+//   held to it frame for frame, bit for bit, from silence before the scene's first sound through the render's last
+//   frame, and silence after.
 
 file @compileFor(!SFX_PLAYER, ARCH_WASM32, !AUDIO_WORKLET_INSTANCE);
 
@@ -19,7 +22,7 @@ import {
     audio::AudioContext, audio::AudioContextOptions, audio::AudioError, audio::AudioBuffer, audio::AudioDevice,
     audio::AudioMemory, audio::AudioContextState, audio::boxDevice, audio::WebAudioDevice, audio::WebAudioDeviceOptions,
     audio::DeviceError, audio::AudioBufferOptions, audio::sound::Mixer, audio::sound::Refusal,
-    SCENE_FRAMES, Scene, mixerOptions, soundsDecoded, renderScene,
+    SCENE_FRAMES, Scene, mixerOptions, soundsDecoded, hitchHeld, renderScene,
     nowNs, onPage, instancePath, instanceModule,
 };
 
@@ -49,10 +52,13 @@ type resource LiveWeb implements App {
     int32 reads = 0;                // the windows read with sound
     int32 silences = 0;             // the windows read silent
     int64 reached = 0;              // the playhead at the newest tick
+    int64 hitch = 0;                // the least ns between two ticks that make cues and update, or 0
+    int64 actedAt = 0;              // the newest such tick's
     string fault = "";
 
-    public ctor make(DynamicArray<AudioBuffer> sounds) {
+    public ctor make(DynamicArray<AudioBuffer> sounds, int32 hitch) {
         this.sounds = give sounds;
+        this.hitch = cast<int64>(hitch) * 1000000;
         this.seen = FixedArray.make(size: cast<isize>(WINDOW));
         this.tape = FixedArray.make(size: cast<isize>(TAPE));
         this.began = nowNs();
@@ -164,10 +170,11 @@ type resource LiveWeb implements App {
     }
 
     // "" when the tape is, frame for frame and bit for bit, `render` mixed as the analyser mixes, (L + R) / 2, placed by
-    // the first frame with sound in each, silence before the scene's first frame and after its last; or the first frame
+    // the first frame with sound in each, silence before the render's first frame and after its last; or the first frame
     // that is not.
     unsafe fn string heldTo(ref AudioBuffer render) {
-        isize frames = cast<isize>(SCENE_FRAMES);
+        int64 length = render.length();
+        isize frames = cast<isize>(length);
         FixedArray<float32> left = FixedArray.make(size: frames);
         FixedArray<float32> right = FixedArray.make(size: frames);
         borrow left.viewMut() as v {
@@ -193,12 +200,12 @@ type resource LiveWeb implements App {
         if (tapeFirst == 0) { return "the tape's first frame has sound: the scene's first sound was not read from its start"; }
         int64 shift = tapeFirst - sceneFirst;
         int64 reach = this.filled - 1 - shift;
-        if (reach < SCENE_FRAMES - 1) { return "the tape reaches the scene's frame ${reach}, short of its last"; }
+        if (reach < length - 1) { return "the tape reaches the scene's frame ${reach}, short of its last"; }
         t = 0;
         while (t < this.filled) {
             int64 at = t - shift;
             float32 got = this.tape[cast<isize>(t)];
-            if (at < 0 || at >= SCENE_FRAMES) {
+            if (at < 0 || at >= length) {
                 if (got != 0) { return "the scene's frame ${at}, outside it, was read as ${got}, where silence was due"; }
             } else {
                 float32 want = (left[cast<isize>(at)] + right[cast<isize>(at)]) * 0.5;
@@ -213,33 +220,37 @@ type resource LiveWeb implements App {
 
     // The tape crafted from `sound`, a render's mix, its frame t the mix's t - `lead`, silence outside it, `filled` frames.
     fn void craft(const ref FixedArray<float32> sound, int64 lead, int64 filled) {
+        int64 length = cast<int64>(sound.length());
         int64 t = 0;
         while (t < filled) {
             int64 at = t - lead;
-            this.tape[cast<isize>(t)] = at < 0 || at >= SCENE_FRAMES ? 0.0 : sound[cast<isize>(at)];
+            this.tape[cast<isize>(t)] = at < 0 || at >= length ? 0.0 : sound[cast<isize>(at)];
             t = t + 1;
         }
         this.filled = filled;
     }
 
-    // The hold held first, on crafted tapes against a crafted render, both channels a ramp of 100 frames from frame
-    // 1,000: a tape of its mix read after 500 frames of silence and past its end is held; and one begun at its first
-    // sound, one with a frame changed and one ending a frame short of its last are each refused. "" or the first that is
-    // not so; the tape is left empty.
+    // The hold held first, on crafted tapes against a crafted render of 256 frames past the scripted scene's, both
+    // channels a ramp of 100 frames from frame 1,000 and 0.25 at the scene's frame 100 past its scripted end: a tape of
+    // its mix read after 500 frames of silence and past its end is held; and one begun at its first sound, one with a
+    // frame changed, one with that frame past the scripted scene changed and one ending a frame short of its last are
+    // each refused. "" or the first that is not so; the tape is left empty.
     unsafe fn string holdsCrafted() {
-        AudioBufferOptions o = AudioBufferOptions.make(length: SCENE_FRAMES, sampleRate: 48000);
+        int64 frames = SCENE_FRAMES + 256;
+        AudioBufferOptions o = AudioBufferOptions.make(length: frames, sampleRate: 48000);
         o.numberOfChannels = 2;
         Result<AudioBuffer, AudioError> made = AudioBuffer.make(options: o);
         AudioBuffer render = match (give made) {
             case Ok(value: b): give b;
             case Err(error: e): { return "the crafted render was refused: " + e.message(); }
         };
-        FixedArray<float32> sound = FixedArray.make(size: cast<isize>(SCENE_FRAMES));
+        FixedArray<float32> sound = FixedArray.make(size: cast<isize>(frames));
         isize f = 0;
-        while (f < cast<isize>(SCENE_FRAMES)) {
+        while (f < cast<isize>(frames)) {
             sound[f] = f >= 1000 && f < 1100 ? cast<float32>(f - 999) / 1024.0 : 0.0;
             f = f + 1;
         }
+        sound[cast<isize>(SCENE_FRAMES + 100)] = 0.25;
         int32 c = 0;
         while (c < 2) {
             Result<Unit, AudioError> copied = Result::Ok(value: Unit::Unit);
@@ -247,17 +258,21 @@ type resource LiveWeb implements App {
             match (copied) { case Ok(value: u): {} case Err(error: e): { return "the crafted render's channel was refused: " + e.message(); } };
             c = c + 1;
         }
-        this.craft(sound: sound, lead: 500, filled: SCENE_FRAMES + 600);
+        this.craft(sound: sound, lead: 500, filled: frames + 600);
         string held = this.heldTo(render: render);
         if (!held.isEmpty()) { return "a tape of the crafted render read from silence was refused: " + held; }
-        this.craft(sound: sound, lead: -1000, filled: SCENE_FRAMES - 900);
+        this.craft(sound: sound, lead: -1000, filled: frames - 900);
         string begun = this.heldTo(render: render);
         if (!begun.contains(substring: "not read from its start")) { return "a tape begun at the crafted render's first sound was not refused for it: '${begun}'"; }
-        this.craft(sound: sound, lead: 500, filled: SCENE_FRAMES + 600);
+        this.craft(sound: sound, lead: 500, filled: frames + 600);
         this.tape[1550] = 0.5;
         string changed = this.heldTo(render: render);
         if (!changed.contains(substring: "the scene's frame 1050 was read as 0.5")) { return "a tape with the crafted render's frame 1050 changed was not refused for it: '${changed}'"; }
-        this.craft(sound: sound, lead: 500, filled: SCENE_FRAMES + 498);
+        this.craft(sound: sound, lead: 500, filled: frames + 600);
+        this.tape[cast<isize>(SCENE_FRAMES + 600)] = 0;
+        string past = this.heldTo(render: render);
+        if (!past.contains(substring: "the scene's frame 144100 was read as 0 ")) { return "a tape with the crafted render's frame 144100, past the scripted scene, changed was not refused for it: '${past}'"; }
+        this.craft(sound: sound, lead: 500, filled: frames + 498);
         string shy = this.heldTo(render: render);
         if (!shy.contains(substring: "short of its last")) { return "a tape ending a frame short of the crafted render's last was not refused for it: '${shy}'"; }
         this.filled = 0;
@@ -281,6 +296,9 @@ type resource LiveWeb implements App {
             case None: { starts = "the scene was never made"; }
         };
         this.scene = Optional::None;
+        if (starts.isEmpty() && this.hitch > 0) {
+            starts = hitchHeld(hitch: cast<int32>(this.hitch / 1000000), landings: landings);
+        }
         if (!starts.isEmpty()) {
             this.fault = give starts;
             return 1;
@@ -323,7 +341,7 @@ type resource LiveWeb implements App {
                 this.end(code: 1);
                 return false;
             }
-            println(s: "ok   sfx, live, web: the hold refuses a tape begun at the first sound, one with a frame changed and one short of the end, and holds one read from silence");
+            println(s: "ok   sfx, live, web: the hold refuses a tape begun at the first sound, one with a frame changed, one with a frame past the scripted scene changed and one short of the end, and holds one read from silence");
             this.begin();
             this.stage = 1;
             if (!this.fault.isEmpty()) { this.end(code: 1); return false; }
@@ -335,14 +353,19 @@ type resource LiveWeb implements App {
         bool started = false;
         string why = "";
         int64 head = 0;
+        int64 sceneEnd = SCENE_FRAMES;
         bool tapped = this.stage >= 2;
+        int64 now = nowNs();
+        bool acts = this.hitch == 0 || now - this.actedAt >= this.hitch;
+        if (acts) { this.actedAt = now; }
         match (this.scene) {
             case Some(value: s): {
-                if (tapped) { why = s.performDue(); }
-                s.update();
+                if (acts && tapped) { why = s.performDue(); }
+                if (acts) { s.update(); }
                 closed = s.context().state() == AudioContextState::Closed;
                 started = s.allStarted();
                 head = s.playhead();
+                sceneEnd = s.endFrame();
             }
             case None: { why = "the scene was never made"; }
         };
@@ -359,7 +382,6 @@ type resource LiveWeb implements App {
             this.end(code: 1);
             return false;
         }
-        int64 now = nowNs();
         if (now - this.began > PATIENCE_NS) {
             string tap = tapped ? "tapped" : "never tapped, no worklet node to put the analyser on";
             int64 had = this.filled;
@@ -371,7 +393,7 @@ type resource LiveWeb implements App {
             if (sfx_tap() == 1) { this.stage = 2; }
             return true;
         }
-        bool past = started && head >= SCENE_FRAMES + TAIL;
+        bool past = started && head >= sceneEnd + TAIL;
         if (!past && now - this.readAt < EVERY_NS) { return true; }
         this.readAt = now;
         float64 time = 0;
@@ -411,10 +433,12 @@ type resource LiveWeb implements App {
 }
 
 // `sfx live` on the web: the scene played on the package's web device and read through an analyser, held to the scene
-// rebuilt offline from where each play started. The app ends the program with its status.
-unsafe fn uint8 live() {
+// rebuilt offline from where each play started, its cues made `hitch` ms apart at the least. The app ends the program
+// with its status.
+unsafe fn uint8 live(int32 hitch) {
     string route = onPage() ? "page" : "isolated";
     println(s: "sfx: live, web, on the ${route} route");
+    if (hitch > 0) { println(s: "sfx: live, hitched: its frames ${hitch} ms apart"); }
     string why = "";
     Optional<DynamicArray<AudioBuffer>> decodedSounds = soundsDecoded(why: why);
     DynamicArray<AudioBuffer> sounds = match (give decodedSounds) {
@@ -424,6 +448,6 @@ unsafe fn uint8 live() {
             return 1;
         }
     };
-    run(app: new LiveWeb.make(sounds: give sounds), pace: Pace::AtMost(hz: 100.0));
+    run(app: new LiveWeb.make(sounds: give sounds, hitch: hitch), pace: Pace::AtMost(hz: 100.0));
     return 0;
 }

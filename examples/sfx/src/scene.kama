@@ -29,8 +29,8 @@ import {
 };
 
 export {
-    QUANTUM, SCENE_QUANTA, SCENE_FRAMES, CUES, Scene, mixerOptions, fileName, soundsDecoded, scriptedLandings, renderScene,
-    framesAt,
+    QUANTUM, SCENE_QUANTA, SCENE_FRAMES, CUES, Scene, mixerOptions, fileName, soundsDecoded, scriptedLandings, framesFor,
+    hitchHeld, renderScene, framesAt,
 };
 
 comptime int64 QUANTUM = 128;
@@ -109,6 +109,31 @@ fn DynamicArray<int64> scriptedLandings() {
         i = i + 1;
     }
     return at;
+}
+
+// The frames the scene runs to with its plays where `landings` puts them: SCENE_FRAMES, and as many more as its latest
+// play landed after its scripted frame. Each sound ends inside the scene where it is scripted, so each ends inside this
+// however late a game's frame made its play; a whole number of quanta, as the landings are.
+fn int64 framesFor(const ref DynamicArray<int64> landings) {
+    DynamicArray<int64> at = scriptedLandings();
+    int64 late = 0;
+    isize i = 0;
+    while (i < landings.length() && i < at.length()) {
+        int64 by = landings[i] - at[i];
+        if (by > late) { late = by; }
+        i = i + 1;
+    }
+    return SCENE_FRAMES + late;
+}
+
+// A live run hitched by `hitch` ms, its plays where `landings` puts them: its latest play's lateness said, and "" when it
+// is at least half the hitch, as frames that far apart make it whatever their phase, or why the hitch did not take.
+fn string hitchHeld(int32 hitch, const ref DynamicArray<int64> landings) {
+    int64 late = framesFor(landings: landings) - SCENE_FRAMES;
+    println(s: "sfx: live, hitched: its latest play landed ${late} frames after its scripted frame");
+    int64 least = cast<int64>(hitch) * 24;
+    if (late < least) { return "hitched by ${hitch} ms, its latest play landed ${late} frames late, under the ${least} its frames that far apart make"; }
+    return "";
 }
 
 // The mixer's options: the defaults, 64 voices, its picks drawn from SEED.
@@ -237,6 +262,10 @@ type resource Scene<C: BaseAudioContext> {
         return framesAt(seconds: t);
     }
 
+    // The frame the scene ends on (`framesFor`): once every play's start is read, past its latest play's lateness;
+    // SCENE_FRAMES before.
+    public const fn int64 endFrame() { return this.allStarted() ? framesFor(landings: this.started) : SCENE_FRAMES; }
+
     // Whether every cue was made and the playhead has passed the scene's end, as a player plays it through.
     public fn bool playedThrough() { return this.voices.length() >= this.cues.length() && this.playhead() >= SCENE_FRAMES; }
 
@@ -328,6 +357,9 @@ type resource Scene<C: BaseAudioContext> {
     // The mixer's update, then the playhead it settled kept for each cue made before it, and where each play not yet
     // reported started, read. The cues whose both are read are passed over, so an update's own cost stays the mixer's
     // however many plays were made.
+    // A play stolen before the update that would have started it was never heard, so it reports no start: once a later
+    // play made before the same update reports one, which every play that update started does in the same read, the
+    // unheard play is put where they landed, so a rebuild makes it before that update too, where it is stolen again.
     public fn void update() {
         this.mixer.update();
         this.updates = this.updates + 1;
@@ -341,9 +373,26 @@ type resource Scene<C: BaseAudioContext> {
             }
             i = i + 1;
         }
+        i = this.settled;
+        while (i < this.voices.length()) {
+            if (this.started[i] < 0) { this.started[i] = this.landedWith(cue: i); }
+            i = i + 1;
+        }
         while (this.settled < this.voices.length() && this.started[this.settled] >= 0) {
             this.settled = this.settled + 1;
         }
+    }
+
+    // The frame the first play made after cue `cue` that reports a start started on; or -1. A play is stolen only by a
+    // later one made before the same update, the last a chain of steals leaves starts, and every play that update
+    // started reports its start in the same read, before any later update's: so that play is one of them.
+    private const fn int64 landedWith(isize cue) {
+        isize i = cue + 1;
+        while (i < this.voices.length()) {
+            if (this.started[i] >= 0) { return this.started[i]; }
+            i = i + 1;
+        }
+        return -1;
     }
 
     // "" when every cue was made and its play reported started, each on a quantum's first frame, at or after the cue
@@ -466,8 +515,8 @@ unsafe fn Optional<AudioBuffer> decoded(DynamicArray<uint8> bytes, const ref str
 }
 
 // The scene rendered offline at 128 frames an update, each cue made before the update whose quantum begins at its
-// landing in `landings`, cues landing together made in one update in the script's order; or None with why. Each play
-// must be reported started where it landed.
+// landing in `landings`, cues landing together made in one update in the script's order, over as many frames as those
+// landings need (`framesFor`); or None with why. Each play must be reported started where it landed.
 unsafe fn Optional<AudioBuffer> renderScene(const ref DynamicArray<int64> landings, ref DynamicArray<AudioBuffer> sounds,
                                             ref string why) {
     if (landings.length() != CUES) {
@@ -475,7 +524,8 @@ unsafe fn Optional<AudioBuffer> renderScene(const ref DynamicArray<int64> landin
         why = "${n} landings were given for the script's ${CUES} cues";
         return Optional::None;
     }
-    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: SCENE_FRAMES, sampleRate: 48000);
+    int64 frames = framesFor(landings: landings);
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: frames, sampleRate: 48000);
     o.numberOfChannels = 2;
     o.framesPerUpdate = QUANTUM;
     Result<OfflineAudioContext, AudioError> madeContext = OfflineAudioContext.make(options: o);
@@ -512,7 +562,7 @@ unsafe fn Optional<AudioBuffer> renderScene(const ref DynamicArray<int64> landin
         }
     };
     int64 q = 0;
-    while (q < SCENE_QUANTA) {
+    while (q * QUANTUM < frames) {
         while (scene.made() < CUES && landings[scene.made()] == q * QUANTUM) {
             string off = scene.performNext();
             if (!off.isEmpty()) {

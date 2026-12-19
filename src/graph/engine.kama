@@ -47,7 +47,9 @@
 //   "now", is a call with no time of its own and never late. A start applied is reported on the way back,
 //   `Event::Started` with the frame it takes effect on (decision 111), in the quantum it lands in, so one scheduled ahead
 //   is known before it plays. In the quantum that renders up to its stop, a source ends: it reports `Event::Ended` on
-//   the way back, Web Audio's `ended`, and, released, it can no longer sound, so the walk is due.
+//   the way back, Web Audio's `ended`, and, released, it can no longer sound, so the walk is due. From the next quantum
+//   on it is silent, held or not, as Chromium's finished source, so what it fed sums the same whenever the program
+//   drops it.
 // - **A node's parameters are computed at every frame** (decisions 32 and 40 to 42, `automation.kama`): a gain
 //   multiplies its input by its gain's value at each frame, and a constant's output is its offset's value. A parameter's
 //   command adds to or cuts its timeline in the quantum it lands in, its frame as the call sent it, so a command landing
@@ -516,13 +518,16 @@ type resource Engine {
                             if (!this.outputs[slot].silent) { this.applyGain(slot: slot); }
                         }
                         case BufferSource(playbackRate: r, detune: d): {
-                            bool done = this.renderBuffer(slot: slot, start: n.start, stop: n.stop);
-                            if (n.start >= 0 && !n.ended && (done || (n.stop >= 0 && n.stop <= this.clock + QUANTUM))) {
-                                EngineNode now = n;
-                                now.ended = true;
-                                bool set = this.nodes.set(id: id, value: now);
-                                bool reported = events.stage(item: Event::Ended(node: id));   // always room: see the file's head
-                                this.walkDue = true;   // ended, a released source can sound no more: the walk is due
+                            // Ended, it is silent from the next quantum on, held or not, as Chromium's finished source.
+                            if (!n.ended) {
+                                bool done = this.renderBuffer(slot: slot, start: n.start, stop: n.stop);
+                                if (n.start >= 0 && (done || (n.stop >= 0 && n.stop <= this.clock + QUANTUM))) {
+                                    EngineNode now = n;
+                                    now.ended = true;
+                                    bool set = this.nodes.set(id: id, value: now);
+                                    bool reported = events.stage(item: Event::Ended(node: id));   // always room: see the file's head
+                                    this.walkDue = true;   // ended, a released source can sound no more: the walk is due
+                                }
                             }
                         }
                         case Destination: { }

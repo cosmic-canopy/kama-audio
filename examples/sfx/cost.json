@@ -11,6 +11,14 @@
           "mixer": 31608,
           "buffers": 285360,
           "why": "The first measurement (decision 98; AUD-30's step 7): the offline context at the scene's options, its declared capacities the defaults, draws what the loop's does to the byte on each leg, so the scene played 8 times over, its 104 plays over 24 s, draws nothing from it and leaves nothing held at the render's end; its mixer, 64 voices, with the scene's two buses, its two sounds of six variations between them and its walker, draws 31,608 B natively and 19,508 on wasm32; and its six sounds' buffers, 71,040 frames of mono, 285,360 and 284,904."
+        },
+        {
+          "date": "2026-12-19",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2658372,
+          "mixer": 37240,
+          "buffers": 285360,
+          "why": "the mixer keeps, for each of its voices' slots, the voice last freed from it, its start, or its source while its start is unread (decision 111, CI's macOS job on 1b74075: a start read in the update that freed its voice was lost): 64 kept rows at the scene's options"
         }
       ]
     },
@@ -24,6 +32,14 @@
           "mixer": 19508,
           "buffers": 284904,
           "why": "The first measurement (decision 98; AUD-30's step 7): the offline context at the scene's options, its declared capacities the defaults, draws what the loop's does to the byte on each leg, so the scene played 8 times over, its 104 plays over 24 s, draws nothing from it and leaves nothing held at the render's end; its mixer, 64 voices, with the scene's two buses, its two sounds of six variations between them and its walker, draws 31,608 B natively and 19,508 on wasm32; and its six sounds' buffers, 71,040 frames of mono, 285,360 and 284,904."
+        },
+        {
+          "date": "2026-12-19",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2604360,
+          "mixer": 23604,
+          "buffers": 284904,
+          "why": "the mixer keeps, for each of its voices' slots, the voice last freed from it, its start, or its source while its start is unread (decision 111, CI's macOS job on 1b74075: a start read in the update that freed its voice was lost): 64 kept rows at the scene's options"
         }
       ]
     }

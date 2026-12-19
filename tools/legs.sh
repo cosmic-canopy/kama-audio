@@ -85,12 +85,13 @@ buildSfxLeg() {   # <native|wasm> <debug|release>
     fi
 }
 
-runSfxLeg() {
+runSfxLeg() {   # <native|wasm> <debug|release> <run> <log> [<argument>...]
     local host="$1" mode="$2" run="$3" log="$4"
+    shift 4
     if [ "$host" = wasm ]; then
-        (cd "$OUT/sfx-wasm-$mode" && node sfx.js "$run") 2>&1 | tr -d '\r' | tee "$log"
+        (cd "$OUT/sfx-wasm-$mode" && node sfx.js "$run" "$@") 2>&1 | tr -d '\r' | tee "$log"
     else
-        (cd "$OUT/sfx-native-$mode" && "./sfx$EXE" "$run") 2>&1 | tr -d '\r' | tee "$log"
+        (cd "$OUT/sfx-native-$mode" && "./sfx$EXE" "$run" "$@") 2>&1 | tr -d '\r' | tee "$log"
     fi
 }
 

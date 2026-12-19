@@ -1340,11 +1340,14 @@ fi
 
 # examples/sfx (AUD-30's step 7; decisions 103 to 111) on the tests' legs (tools/legs.sh): `sfx offline`, the scene
 # rendered offline, each cue at its scripted frame, held to where each play started, to its steals and to its golden,
-# examples/sfx/goldens/sfx.hash, on every leg; and natively `sfx live`, the scene played on miniaudio's null device
-# through a recording device as a game makes its plays, each play's lead printed, and every frame held to the scene
-# rendered offline again from where each play started (decision 111). A run is held to the build it names, to its
-# harness being in (out, for the player's build), and to every line its verdict needs, and fails on any FAIL or
-# golden-hash line.
+# examples/sfx/goldens/sfx.hash, on every leg, then a scene whose last play landed late and one whose cues 4 to 8 were
+# made before one update rendered and held; and natively `sfx live`, the scene played on miniaudio's null device through
+# a recording device as a game makes its plays, each play's lead printed, and every frame held to the scene rendered
+# offline again from where each play started (decision 111), as long as its latest play's lateness makes it, the hold
+# held first on crafted tapes; then `sfx live --hitch 200`, the same with its frames 200 ms apart, as a game whose frames
+# hitch, so plays land late, some past the scripted scene, steps start and end between two frames and a shot can be
+# stolen before the frame that would start it. A run is held to the build it names, to its harness being in (out, for
+# the player's build), and to every line its verdict needs, and fails on any FAIL or golden-hash line.
 sfxHeldAs() {   # <in or out> <log> <what> <mode> <pattern>...: each pattern a line the run must print
     local harness="$1" log="$2" what="$3" mode="$4" pattern absent=""
     shift 4
@@ -1373,11 +1376,18 @@ for host in native wasm; do
         fi
         runSfxLeg "$host" "$mode" offline "$OUT/run-sfx-offline-$host-$mode.log" || failed=1
         sfxHeld "$OUT/run-sfx-offline-$host-$mode.log" "offline, $host, $mode" "$mode" \
-            '^ok   sfx, offline: ' '^ok   golden sfx$' '^sfx: offline, 0 failed$'
+            '^ok   sfx, offline: ' '^ok   golden sfx$' '^ok   sfx, offline: a scene whose last play landed 40 quanta late ' \
+            '^ok   sfx, offline: cues 4 to 8 made before one update, ' '^sfx: offline, 0 failed$'
         if [ "$host" = native ]; then
             runSfxLeg native "$mode" live "$OUT/run-sfx-live-$mode.log" || failed=1
             sfxHeld "$OUT/run-sfx-live-$mode.log" "live on the null device, $mode" "$mode" \
-                '^sfx: live, leads from -?[0-9]+ to -?[0-9]+ frames$' '^ok   sfx, live: ' '^sfx: live, 0 failed$'
+                '^ok   sfx, live: the hold refuses a tape with a frame changed past the scripted scene ' \
+                '^sfx: live, leads from -?[0-9]+ to -?[0-9]+ frames$' '^ok   sfx, live: the first ' '^sfx: live, 0 failed$'
+            runSfxLeg native "$mode" live "$OUT/run-sfx-live-hitched-$mode.log" --hitch 200 || failed=1
+            sfxHeld "$OUT/run-sfx-live-hitched-$mode.log" "live on the null device, hitched, $mode" "$mode" \
+                '^sfx: live, hitched: its frames 200 ms apart$' \
+                '^ok   sfx, live: the hold refuses a tape with a frame changed past the scripted scene ' \
+                '^sfx: live, leads from -?[0-9]+ to -?[0-9]+ frames$' '^ok   sfx, live: the first ' '^sfx: live, 0 failed$'
         fi
     done
 done
@@ -1445,6 +1455,28 @@ else
     sfxCountRefused "$takes, not '0'" 0
     sfxCountRefused "$takes, not '201'" 201
     sfxCountRefused "$takes, not 'x'" x
+fi
+# `sfx live --hitch <ms>` takes a whole number from 1 to 1000 after `--hitch`, or nothing, and refuses anything else by
+# name, before anything is played.
+step "examples/sfx's live run's hitch, native, release (sfx live --hitch)"
+sfxLiveRefused() {   # <the line it must refuse with> <argument>...
+    local want="$1" said
+    shift
+    said="$(cd "$OUT/sfx-native-release" && "./sfx$EXE" live "$@" 2>&1 | tr -d '\r'; echo "exit ${PIPESTATUS[0]}")"
+    gateCase "sfx's live run refuses '$*' by name" "build: release"$'\n'"harness: in"$'\n'"$want"$'\n'"exit 1" "$said"
+}
+if [ ! -e "$OUT/sfx-native-release/sfx$EXE" ]; then
+    echo "FAIL examples/sfx's live run's hitch: no release build to run"
+    failed=1
+else
+    shape="FAIL sfx: live takes nothing, or --hitch and a whole number of ms from 1 to 1000"
+    range="FAIL sfx: --hitch takes a whole number of ms from 1 to 1000"
+    sfxLiveRefused "$shape" --hitch
+    sfxLiveRefused "$shape" --hatch 5
+    sfxLiveRefused "$shape" --hitch 5 6
+    sfxLiveRefused "$range, not '0'" --hitch 0
+    sfxLiveRefused "$range, not '1001'" --hitch 1001
+    sfxLiveRefused "$range, not 'x'" --hitch x
 fi
 # examples/sfx's instructions (AUD-45's way, AUD-30's step 7): `sfx count` at 2 and 4 times its scene under Valgrind's
 # cachegrind, three runs, each run's difference over the 6 s between them the scene's render's instructions a second of
@@ -1747,6 +1779,18 @@ skipCase "a run that failed where the leg skipped its mode is skipped" 1 debug "
 skipCase "a run that failed where the leg ran is not" 1 debug "" no
 skipCase "a run that failed where the leg skipped the other mode is not" 1 debug " release" no
 skipCase "a run that passed is held, whatever the leg did" 0 debug " debug" no
+# A native player that fails where the real-output leg ran says first what the leg opened the default output at in this
+# run, `<rate> Hz, a period of <frames>` (`legOpened <log>`), so CI's summary, which keeps a FAIL line's first 150
+# characters, says what the output gave: 3eb3c3c's Windows job refused both players' contexts on an output the leg had
+# opened, and GitHub dropped the annotations that followed. Held to crafted logs first.
+legOpened() { sed -n 's/^real-output: \([0-9]* Hz, a period of -*[0-9]*\);.*/\1/p' "$1" 2>/dev/null | head -n 1; }   # <log>
+step "a failed native player says what the real-output leg opened (legOpened, crafted)"
+openedCase() {   # <name> <the log's lines> <what it must say>
+    printf '%s\n' "$2" > "$OUT/leg-opened-case.log"
+    gateCase "legOpened: $1" "$3" "$(legOpened "$OUT/leg-opened-case.log")"
+}
+openedCase "a leg that ran says its rate and period" $'real-output: 1 outputs listed\nreal-output: 44100 Hz, a period of 441; a longest latency of 20000 us, 3 ns from the open\'s 960 frames\nreal-output: ran' "44100 Hz, a period of 441"
+openedCase "a leg that skipped says nothing" $'real-output: 0 outputs listed\nreal-output: skipped, no output' ""
 for kind in debug release release-wav-off; do
     mode="${kind%%-*}"
     step "examples/loop's player plays natively, $kind, at volume 0 (the default output, in silence)"
@@ -1766,7 +1810,8 @@ for kind in debug release release-wav-off; do
         continue
     fi
     if [ "$status" != 0 ]; then
-        echo "FAIL examples/loop's player, native, $kind: its status was $status"
+        opened="$(legOpened "$OUT/run-real-$mode.log")"
+        echo "FAIL examples/loop's player, native, $kind: its status was $status${opened:+, the output the leg opened at $opened}"
         failed=1
     fi
     made='^loop: play, native$'
@@ -1801,7 +1846,8 @@ for mode in debug release; do
         continue
     fi
     if [ "$status" != 0 ]; then
-        echo "FAIL examples/sfx's player, native, $mode: its status was $status"
+        opened="$(legOpened "$OUT/run-real-$mode.log")"
+        echo "FAIL examples/sfx's player, native, $mode: its status was $status${opened:+, the output the leg opened at $opened}"
         failed=1
     fi
     sfxHeldAs out "$log" "the player, native, $mode, at volume 0" "$mode" '^sfx: play, native$' \
@@ -2543,10 +2589,11 @@ post(1, [['out', 'crafted: first']]);"
 fi
 
 # examples/sfx's `sfx live` on the web (AUD-30's step 7; decisions 89, 92 and 111), on both routes: in each browser the
-# leg names, debug and release, always on the browser's fake output, as the loop's live runs are. The scene's cues are
-# made as a game makes its plays and each play's lead printed; its output is read through an analyser on the worklet's
-# node, the windows stitched into one tape, and the tape held, bit for bit, to the scene rendered offline again from where
-# each play started. The run is held as the native one is (sfxHeld), and to the route it names. The page route's worklet
+# leg names, debug and release, always on the browser's fake output, as the loop's live runs are, and at release hitched
+# too (`--hitch 200`), as natively. The scene's cues are made as a game makes its plays and each play's lead printed; its
+# output is read through an analyser on the worklet's node, the windows stitched into one tape, and the tape held, bit
+# for bit, to the scene rendered offline again from where each play started, as long as its latest play's lateness
+# makes it. The run is held as the native one is (sfxHeld), and to the route it names. The page route's worklet
 # instance is built first for the mode, from the player's part with none of the example's files (decision 95), and
 # packed from examples/sfx/instance/.
 for route in isolated page; do
@@ -2587,20 +2634,33 @@ for route in isolated page; do
                 failed=1
                 continue
             fi
-            log="$OUT/run-sfx-web-$route-$kind-$mode.log"
-            echo "-- kama run, $browser, $mode, the $route route${flags[*]:+ ${flags[*]}} ${fake[*]} -- live"
-            set +e
-            KAMA_BROWSER="$browser" bounded "$KAMA" run examples/sfx/kama.json $flag --target "$target" --headless \
-                ${flags[@]+"${flags[@]}"} "${fake[@]}" -- live 2>&1 | live | tee "$log"
-            status=${PIPESTATUS[0]}
-            set -e
-            if [ "$status" != 0 ]; then
-                echo "FAIL examples/sfx, live on the web, the $route route, in $kind, $mode: the run's status was $status"
-                failed=1
-            fi
-            sfxHeld "$log" "live on the web, the $route route, in $kind, $mode" "$mode" "^sfx: live, web, on the $route route\$" \
-                '^ok   sfx, live, web: the hold refuses a tape begun at the first sound, ' \
-                '^sfx: live, leads from -?[0-9]+ to -?[0-9]+ frames$' '^ok   sfx, live, web: the scene read in ' '^sfx: live, 0 failed$'
+            # At --release it plays hitched too, its frames 200 ms apart, so plays land late, past the scripted scene.
+            for hitch in 0 200; do
+                [ "$hitch" = 0 ] || [ "$mode" = release ] || continue
+                args=(live)
+                what="live on the web, the $route route, in $kind, $mode"
+                hitched='^sfx: live, web, on the '
+                log="$OUT/run-sfx-web-$route-$kind-$mode.log"
+                if [ "$hitch" != 0 ]; then
+                    args+=(--hitch "$hitch")
+                    what="live on the web, hitched, the $route route, in $kind, $mode"
+                    hitched="^sfx: live, hitched: its frames $hitch ms apart\$"
+                    log="$OUT/run-sfx-web-$route-$kind-$mode-hitched.log"
+                fi
+                echo "-- kama run, $browser, $mode, the $route route${flags[*]:+ ${flags[*]}} ${fake[*]} -- ${args[*]}"
+                set +e
+                KAMA_BROWSER="$browser" bounded "$KAMA" run examples/sfx/kama.json $flag --target "$target" --headless \
+                    ${flags[@]+"${flags[@]}"} "${fake[@]}" -- "${args[@]}" 2>&1 | live | tee "$log"
+                status=${PIPESTATUS[0]}
+                set -e
+                if [ "$status" != 0 ]; then
+                    echo "FAIL examples/sfx, $what: the run's status was $status"
+                    failed=1
+                fi
+                sfxHeld "$log" "$what" "$mode" "^sfx: live, web, on the $route route\$" "$hitched" \
+                    '^ok   sfx, live, web: the hold refuses a tape begun at the first sound, ' \
+                    '^sfx: live, leads from -?[0-9]+ to -?[0-9]+ frames$' '^ok   sfx, live, web: the scene read in ' '^sfx: live, 0 failed$'
+            done
         done <<< "$browsers"
         # The player (decisions 96 and 97), as a player gets it: at --release, on the same route and instance, in each
         # browser on its fake output, at volume 0, as the loop's is.

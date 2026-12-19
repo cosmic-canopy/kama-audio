@@ -12,23 +12,30 @@
 //   for no limit but the mixer's (the default), with the rule that chooses which goes at it, `StealRule`; and how a
 //   play picks among its variations, `PickRule`, at random by weight and never the last twice running by default;
 //   and a play's random pitch, in cents either way, and random volume, in dB either way, none by default (0).
+// - **Its plays go to its bus** (decision 104): the master until `setBus(bus:)` names another of its mixer's, which every
+//   copy shares and later plays take, the voices playing keeping theirs.
 // - **A play's pick** (decision 103) draws from its mixer's stream only where its rule has a choice, then its pitch and
 //   its volume, each only where it spreads. Where the sound is in its picks, its last variation and a shuffle's round,
 //   is kept only at a play taken, and every copy shares it.
 // - **A refusal changes nothing:** no variations, or weights all 0, is `NotSupported`; a weight, the gain or the fade
 //   below 0 or not finite, a priority outside 0 to 256, a voice limit below 0, a random pitch or volume below 0 or not
 //   finite, or a random volume whose loudest play, its gain at the top of the spread, passes a float32, `Range`; every
-//   sound the mixer declared held, `TooManySounds`; and no room in the mixer's memory, `OutOfMemory`.
+//   sound the mixer declared held, `TooManySounds`; and no room in the mixer's memory, `OutOfMemory`. A bus of another
+//   mixer set is `InvalidAccess`.
 
-import { audio::AudioBuffer, audio::AudioError, audio::AudioMemory, audio::mix::MixerState, audio::mix::MixerKey,
-         std::memory::Shared, std::collections::ConstView, std::collections::FixedArray, std::memory::AllocError,
-         std::random::Rng, std::math::pow };
+import { audio::AudioBuffer, audio::AudioError, audio::AudioMemory, audio::GainNode, audio::mix::MixerState,
+         audio::mix::MixerKey, audio::mix::inRange, audio::mix::MOST_FLOAT, Bus, std::memory::Shared,
+         std::collections::ConstView, std::collections::FixedArray, std::memory::AllocError, std::random::Rng,
+         std::math::pow };
 
 export { Sound, SoundOptions, StealRule, PickRule, Variation, SoundMixer };
 
-// What a sound is made from: a mixer's shared state, reached with a key only this package mints.
+// What a sound and a bus are made from, each reached with a key only this package mints: a mixer's shared state, its
+// master, and a gain in its context.
 type contract SoundMixer for resource {
     fn Shared<MixerState, AudioMemory> stateFor(MixerKey key);
+    fn Bus masterFor(MixerKey key);
+    fn Result<GainNode, AudioError> gainFor(MixerKey key);
 }
 
 // One of a sound's variations: a buffer, and how likely a play picks it against the others' weights.
@@ -81,26 +88,22 @@ type value SoundOptions {
     public ctor make() {}
 }
 
-// The largest finite float32: a weight, a gain or a fade past it, or NaN, is `Range`.
-comptime float32 MOST_FLOAT = 3.4028234663852886e38;
-
-// Whether `value` is from 0 to the largest finite float32: false for one below 0, infinite or NaN.
-fn bool inRange(float32 value) { return value >= 0 && value <= MOST_FLOAT; }
-
 // What every copy of a sound shares, drawn from its mixer's memory. It holds the mixer's place from its make to its
-// drop, so a sound refused after its state was built gives the place back as it goes.
+// drop, so a sound refused after its state was built gives the place back as it goes, and the bus its plays go to.
 type resource SoundState {
     Shared<MixerState, AudioMemory> mixer;
+    Bus out;                                // the bus its plays go to: the master until one is set
     FixedArray<Optional<Variation>, AudioMemory> held;
     FixedArray<bool, AudioMemory> spent;   // a shuffle's round: each variation it has played; none for another rule
     SoundOptions given;
     isize heard = 0;                        // its variations weighted above 0
     isize last = -1;                        // the variation its last play taken played, -1 before the first
 
-    public ctor make(Shared<MixerState, AudioMemory> mixer, FixedArray<Optional<Variation>, AudioMemory> held,
+    public ctor make(Shared<MixerState, AudioMemory> mixer, Bus bus, FixedArray<Optional<Variation>, AudioMemory> held,
                      FixedArray<bool, AudioMemory> spent, SoundOptions options) {
         mixer.takeSound();
         this.mixer = give mixer;
+        this.out = give bus;
         this.held = give held;
         this.spent = give spent;
         this.given = options;
@@ -138,6 +141,15 @@ type resource SoundState {
 
     // Where this state is: what tells one sound from another, every copy of one sharing it.
     public unsafe const fn UnsafeConstPtr<SoundState> where() { return addr(of: this); }
+
+    // Where its mixer's state is.
+    public unsafe const fn UnsafeConstPtr<MixerState> mixerAt() { return this.mixer.where(); }
+
+    // The bus its plays go to, a copy.
+    public fn Bus bus() { return copy this.out; }
+
+    // Its plays go to `bus` from the next on.
+    public fn void route(Bus bus) { this.out = give bus; }
 
     // The variation the next play takes by its rule (decision 103). Sequential takes the next weighted above 0 after the
     // last, wrapping. The random rules draw from `rng` only where more than one variation is open: one draw in [0, 1)
@@ -264,7 +276,9 @@ type resource Sound implements Copyable<This>(bare: give) {
             case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
         };
         // Built before its box is drawn, so a box with no room drops it, and its drop gives the place back.
-        SoundState built = SoundState.make(mixer: give shared, held: give held, spent: give spent, options: options);
+        Bus master = mixer.masterFor(key: MixerKey.mint());
+        SoundState built = SoundState.make(mixer: give shared, bus: give master, held: give held, spent: give spent,
+                                           options: options);
         Optional<Shared<SoundState, AudioMemory>> boxed = try new(allocator: memory) give built;
         return match (give boxed) {
             case Some(value: b): Result::Ok(value: Sound.adopt(state: give b));
@@ -287,6 +301,17 @@ type resource Sound implements Copyable<This>(bare: give) {
 
     // A play of its variation at `index` was taken: every copy of the sound picks on from it.
     public fn void played(MixerKey key, isize index) { this.state.played(index: index); }
+
+    // The bus its plays go to, reached with a key only the package mints.
+    public fn Bus busFor(MixerKey key) { return this.state.bus(); }
+
+    // Its plays go to `bus` from the next on (decision 104), the voices playing keeping theirs; every copy shares it. The
+    // master until one is set. `InvalidAccess` for a bus of another mixer, which changes nothing.
+    public unsafe fn Result<Unit, AudioError> setBus(ref Bus bus) {
+        if (!bus.madeBy(key: MixerKey.mint(), mixer: this.state.mixerAt())) { return Result::Err(error: AudioError::InvalidAccess); }
+        this.state.route(bus: copy bus);
+        return Result::Ok(value: Unit::Unit);
+    }
 
     // Whether `other` is a copy of this sound, sharing its state, reached with a key only the package mints: what a
     // sound's own limit counts its voices by (decision 103).

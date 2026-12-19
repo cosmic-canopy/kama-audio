@@ -5,16 +5,17 @@
 //   `AudioContext`, any type of the lower tier's `BaseAudioContext`, so `Mixer<C>` names it. Its `update()` runs the
 //   context's, then the upper tier's own, so a program's frame is one call; `context()` reaches the graph, as its own
 //   type, for a program that also wires nodes.
-// - **It is built on the lower tier's public API alone** (decision 2). Its master bus is a `GainNode` of its own into
-//   the destination: a node row and a connection of the context's.
+// - **It is built on the lower tier's public API alone** (decision 2). Its master is a `Bus` of its own, a `GainNode`
+//   into the destination, a node row and a connection of the context's, which `master()` reaches; every other bus is
+//   under it, at most `busCapacity` held at once (decision 109).
 // - **Its sounds share its state,** one block drawn from `MixerOptions.memory` at its make (decision 36), and every
 //   sound's is drawn from the same memory, at most `soundCapacity` held at once. It implements `SoundMixer`, through
 //   which `Sound.make` reaches that state with a key only the package mints.
 // - **Its plays' random picks, pitches and volumes draw from one stream** (decision 103): `MixerOptions.seed`'s, the
 //   same on every platform, or, with none given, one seeded from the OS at its make, so each run draws its own.
 // - **It plays a sound as a voice** (decision 103): `play(sound:)` answers a `Voice`, a value id of its slot and
-//   generation, the voice a source of the sound's variation into a gain at the sound's into the master. It holds the
-//   voice's nodes and a copy of the sound. The nodes are made at the play and the source started by the next
+//   generation, the voice a source of the sound's variation into a gain at the sound's into the sound's bus. It holds
+//   the voice's nodes and copies of the sound and of its bus. The nodes are made at the play and the source started by the next
 //   `update()`, before the context's (decision 104), so a voice stopped or stolen before it is never heard. `update()`
 //   frees a voice whose source ended, or whose start the graph refused, so a freed voice's id names nothing. A sound of
 //   another mixer is `InvalidAccess`, and a context with no room for the voice's nodes answers as the graph does, the
@@ -26,14 +27,14 @@
 //   dropped unheard.
 // - **A make it refuses hands the context back,** in a `Refusal` with the `AudioError` why, so a refused make never
 //   costs the program its context: an option outside its range is `NotSupported`, checked before anything is made; no
-//   room in its memory for its state is `OutOfMemory`; a context with no room for the master answers as the graph does,
-//   the master made for it dropped.
+//   room in its memory for its state or its master's is `OutOfMemory`, all drawn before the graph is asked for anything;
+//   a context with no room for the master answers as the graph does, the master made for it dropped.
 // - **Levels are linear gains** (decision 104), as the graph's `GainNode` is: `gainOf(decibels:)` and
 //   `decibelsOf(gain:)` convert, 20·log10 of the gain, so 0 dB is a gain of 1 and a gain of 0 minus infinity dB.
 
 import { audio::BaseAudioContext, audio::AudioError, audio::AudioMemory, audio::GainNode, audio::AudioParam,
          audio::AudioBuffer, audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, audio::mix::MixerState,
-         audio::mix::MixerKey, audio::rt::SlotTable, audio::rt::CapacityError, audio::rt::slotOf, SoundMixer, Sound, StealRule,
+         audio::mix::MixerKey, audio::rt::SlotTable, audio::rt::CapacityError, audio::rt::slotOf, SoundMixer, Sound, StealRule, Bus,
          std::memory::Shared, std::memory::AllocError, std::collections::FixedArray, std::math::pow, std::math::log10,
          std::random::Rng };
 
@@ -43,6 +44,7 @@ export { Mixer, MixerOptions, Refusal, Voice, gainOf, decibelsOf };
 type value MixerOptions {
     public isize voiceCapacity = 64;               // the voices it plays at once, at least 1 (decision 103)
     public isize soundCapacity = 1024;             // the sounds held at once, at least 1
+    public isize busCapacity = 64;                 // the buses under the master held at once, from 0
     public AudioMemory memory = AudioMemory.global();   // what its state and its sounds' are drawn from (decision 36)
     public Optional<uint64> seed = Optional::None;      // what its picks draw from: none for one from the OS at its make
 
@@ -96,29 +98,32 @@ fn bool lessImportant(int32 priority, float32 heard, int64 order, int32 otherPri
     return order < otherOrder;
 }
 
-// What the mixer holds of a voice: its source, its gain, and its sound, which a voice keeps while it plays; how loud it
-// is heard and when it was played, by which a play with no room chooses which voice goes; and whether it was started.
+// What the mixer holds of a voice: its source, its gain, and its sound and its bus, which a voice keeps while it plays;
+// how loud it is heard and when it was played, by which a play with no room chooses which voice goes; and whether it
+// was started.
 type resource VoiceRow {
     AudioBufferSourceNode source;
     GainNode level;
     Sound sound;
+    Bus out;
     int64 voice = 0;
     int64 order = 0;        // the mixer's count of plays at its play: a lower one is older
     float32 heard = 0;      // its level as heard: its sound's gain at its drawn volume, which a bus's and its distance's will join
     bool begun = false;     // whether the update that starts it has run
 
-    private ctor adopt(AudioBufferSourceNode source, GainNode level, Sound sound, int64 order, float32 heard) {
+    private ctor adopt(AudioBufferSourceNode source, GainNode level, Sound sound, Bus bus, int64 order, float32 heard) {
         this.source = give source;
         this.level = give level;
         this.heard = heard;
         this.sound = give sound;
+        this.out = give bus;
         this.order = order;
     }
 
     // A voice of `sound` in `context`, its `order`th play: a source of `buffer` detuned by `detune` cents into a gain at
-    // `level`, into `master`, not yet started. A refusal answers the graph's error, and the nodes made for it are dropped
+    // `level`, into `bus`, not yet started. A refusal answers the graph's error, and the nodes made for it are dropped
     // unheard.
-    public ctor Result<VoiceRow, AudioError> make(BaseAudioContext context, ref GainNode master, ref Sound sound,
+    public ctor Result<VoiceRow, AudioError> make(BaseAudioContext context, ref Bus bus, ref Sound sound,
                                                   AudioBuffer buffer, int64 order, float32 detune, float32 level) {
         AudioBufferSourceOptions so = AudioBufferSourceOptions.make();
         so.detune = detune;
@@ -136,12 +141,13 @@ type resource VoiceRow {
         Optional<AudioError> why = failed(r: s.setBuffer(buffer: give buffer));
         if (why.isNone()) { why = failed(r: param.setValue(value: level)); }
         if (why.isNone()) { why = failed(r: s.connect(destination: g)); }
-        if (why.isNone()) { why = failed(r: g.connect(destination: master)); }
+        if (why.isNone()) { why = failed(r: bus.feed(key: MixerKey.mint(), from: g)); }
         match (why) {
             case Some(value: e): { return Result::Err(error: e); }
             case None: {}
         };
-        return Result::Ok(value: VoiceRow.adopt(source: give s, level: give g, sound: copy sound, order: order, heard: level));
+        return Result::Ok(value: VoiceRow.adopt(source: give s, level: give g, sound: copy sound, bus: copy bus, order: order,
+                                                heard: level));
     }
 
     // Names it the voice `voice`, once its place is taken.
@@ -181,7 +187,7 @@ type resource VoiceRow {
 
 type resource Mixer<C: BaseAudioContext> implements SoundMixer {
     C held;
-    GainNode master;
+    Bus top;                                           // the master (decision 109)
     Shared<MixerState, AudioMemory> sounds;
     SlotTable<AudioMemory> slots;                      // the voices' ids (decision 103)
     FixedArray<Optional<VoiceRow>, AudioMemory> voices;   // each playing voice, by its id's slot
@@ -189,11 +195,12 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
     Rng picks;                                         // what every play's random picks draw from, in play order
 
     public ctor Result<Mixer<C>, Refusal<C>> make(C context, MixerOptions options) {
-        if (options.voiceCapacity < 1 || options.soundCapacity < 1) {
+        if (options.voiceCapacity < 1 || options.soundCapacity < 1 || options.busCapacity < 0) {
             return Result::Err(error: Refusal::Refused(error: AudioError::NotSupported, context: give context));
         }
         Optional<Shared<MixerState, AudioMemory>> drawn =
-            try new(allocator: options.memory) MixerState.make(memory: options.memory, soundCapacity: options.soundCapacity);
+            try new(allocator: options.memory) MixerState.make(memory: options.memory, soundCapacity: options.soundCapacity,
+                                                               busCapacity: options.busCapacity);
         Shared<MixerState, AudioMemory> state = match (give drawn) {
             case Some(value: s): give s;
             case None: { return Result::Err(error: Refusal::Refused(error: AudioError::OutOfMemory, context: give context)); }
@@ -210,18 +217,14 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
             case Ok(value: v): give v;
             case Err(error: e): { return Result::Err(error: Refusal::Refused(error: AudioError::OutOfMemory, context: give context)); }
         };
-        Result<GainNode, AudioError> made = GainNode.make(context: context);
-        GainNode m = match (give made) {
-            case Ok(value: g): give g;
+        // The master's state is drawn with the rest, before its node is made (decision 109).
+        Result<Bus, AudioError> topped = Bus.masterOf(key: MixerKey.mint(), mixer: copy state, context: context);
+        Bus top = match (give topped) {
+            case Ok(value: b): give b;
             case Err(error: e): { return Result::Err(error: Refusal::Refused(error: e, context: give context)); }
         };
-        Optional<AudioError> unlinked = failed(r: m.connect(destination: context.destination()));
-        match (unlinked) {
-            case Some(value: e): { return Result::Err(error: Refusal::Refused(error: e, context: give context)); }
-            case None: {}
-        };
         this.held = give context;
-        this.master = give m;
+        this.top = give top;
         this.sounds = give state;
         this.slots = give slots;
         this.voices = give voices;
@@ -392,8 +395,8 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
     public fn ref C context() { return this.held; }
 
     // Plays `sound` (decisions 103 and 104): a voice of one of its variations, a source into a gain at the sound's into
-    // the master, started by the next update at 0, Web Audio's "now", and the voice answered. The voice holds the sound
-    // while it plays. With no room, at the sound's own limit or with every voice held, it steals a voice less important
+    // the sound's bus, started by the next update at 0, Web Audio's "now", and the voice answered. The voice holds the
+    // sound and its bus while it plays. With no room, at the sound's own limit or with every voice held, it steals a voice less important
     // (`victimFor`), which ends as a stop ends it. `InvalidAccess` for a sound of another mixer, `TooManyVoices` with none
     // to steal, or the graph's error with no room for the voice's nodes, connections or commands or for the stolen
     // voice's fade, and then nothing changes, the voice given back.
@@ -416,7 +419,8 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
         int64 order = this.plays + 1;
         int64 victim = this.victimFor(sound: sound, priority: sound.priority(), heard: level, order: order);
         if (victim < 0) { return Result::Err(error: AudioError::TooManyVoices); }
-        Result<VoiceRow, AudioError> made = VoiceRow.make(context: this.held, master: this.master, sound: sound,
+        Bus bus = sound.busFor(key: MixerKey.mint());
+        Result<VoiceRow, AudioError> made = VoiceRow.make(context: this.held, bus: bus, sound: sound,
                                                           buffer: give buffer, order: order, detune: cast<float32>(cents),
                                                           level: level);
         VoiceRow row = match (give made) {
@@ -454,8 +458,17 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
     // Whether `voice` plays: false once it was freed, its id naming nothing.
     public const fn bool playing(Voice voice) { return this.slots.countOf(id: voice.id) > 0; }
 
-    // The state its sounds share (`SoundMixer`), reached with a key only the package mints.
+    // Its master, a copy (decision 109): the bus every other is under, into the destination.
+    public fn Bus master() { return copy this.top; }
+
+    // The state its sounds and buses share (`SoundMixer`), reached with a key only the package mints.
     public fn Shared<MixerState, AudioMemory> stateFor(MixerKey key) { return copy this.sounds; }
+
+    // Its master, for a sound's plays until it is given a bus (`SoundMixer`), reached with a key only the package mints.
+    public fn Bus masterFor(MixerKey key) { return copy this.top; }
+
+    // A gain in its context, for a bus (`SoundMixer`), reached with a key only the package mints: the graph's refusal.
+    public fn Result<GainNode, AudioError> gainFor(MixerKey key) { return GainNode.make(context: this.held); }
 }
 
 // The linear gain of a level in dB: 10^(dB/20), so 0 dB is 1 and minus infinity 0.

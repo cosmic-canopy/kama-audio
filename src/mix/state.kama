@@ -2,13 +2,21 @@
 // decisions 103 and 104).
 //
 // - **`MixerState`** is drawn from the mixer's memory at its make, by `try new`, and held by the mixer and by every
-//   sound made from it, so a sound outliving its mixer still gives its place back to a state that is there.
-// - **`MixerKey`** is what `SoundMixer.stateFor` asks for. This module is internal, so a program can name neither the
+//   sound and bus made from it, so a sound or a bus outliving its mixer still gives its place back to a state that is
+//   there. It counts the sounds held and the buses under the master, each against its declared capacity.
+// - **`inRange`** is the upper tier's one range check of a level, a weight or a time: from 0 to the largest float32.
+// - **`MixerKey`** is what `SoundMixer`'s members ask for. This module is internal, so a program can name neither the
 //   key nor the state, as `audio::graph`'s `ContextKey` keeps a context's.
 
 import { audio::AudioMemory };
 
-export { MixerState, MixerKey };
+export { MixerState, MixerKey, inRange, MOST_FLOAT };
+
+// The largest finite float32: a weight, a gain or a time past it, or NaN, is `Range`.
+comptime float32 MOST_FLOAT = 3.4028234663852886e38;
+
+// Whether `value` is from 0 to the largest finite float32: false for one below 0, infinite or NaN.
+fn bool inRange(float32 value) { return value >= 0 && value <= MOST_FLOAT; }
 
 type value MixerKey {
     public ctor mint() { }
@@ -18,10 +26,13 @@ type resource MixerState {
     AudioMemory heap;
     isize capacity = 0;   // the sounds held at once (`MixerOptions.soundCapacity`)
     isize held = 0;       // the sounds held now
+    isize busCapacity = 0;   // the buses under the master held at once (`MixerOptions.busCapacity`)
+    isize buses = 0;         // the buses under the master held now
 
-    public ctor make(AudioMemory memory, isize soundCapacity) {
+    public ctor make(AudioMemory memory, isize soundCapacity, isize busCapacity) {
         this.heap = memory;
         this.capacity = soundCapacity;
+        this.busCapacity = busCapacity;
     }
 
     // Where this state is: what tells one mixer from another.
@@ -37,4 +48,12 @@ type resource MixerState {
     public fn void takeSound() { this.held = this.held + 1; }
 
     public fn void giveSound() { this.held = this.held - 1; }
+
+    // Whether a bus can be taken now.
+    public const fn bool hasBusRoom() { return this.buses < this.busCapacity; }
+
+    // A bus's place taken, once its state is built, and given back at its state's drop.
+    public fn void takeBus() { this.buses = this.buses + 1; }
+
+    public fn void giveBus() { this.buses = this.buses - 1; }
 }

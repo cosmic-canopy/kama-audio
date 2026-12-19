@@ -56,7 +56,8 @@ test-first: the pool, the lower tier's `PannerNode`, its parameters and attribut
 render, `"equalpower"` and the three distance models, were built on 2026-12-16 (SPEC.md § Space: the panner and the
 listener), and a start at 0, Web Audio's "now", never counted late; `audio::sound` is under way: its `Mixer`, `Sound`,
 plays, stops with a fade, limits and stealing (steps 1 to 3, 2026-12-16), and the picks drawn from the mixer's seed,
-a play's random pitch and volume, and `Oldest` (step 4, 2026-12-18); and AUD-47's first three parts, a hold, a ramp and
+a play's random pitch and volume, and `Oldest` (step 4, 2026-12-18), and buses under the master, each level gliding
+over 10 ms (step 5's first part, decision 109, 2026-12-18); and AUD-47's first three parts, a hold, a ramp and
 a target from now, each begun where its command lands, the program side placing it there once the snapshot says, and each
 parameter's smoothing time, which makes its `setValue` a ramp from now (decision 108, 2026-12-18). AUD-43 to AUD-45 shipped on 2026-12-16. The move to kyoten's pin, 0.9.1165, waits for kama's fix of KAMA_GAPS.md
 KAUD-22, as the owner chose on 2026-12-16, its KR-531 port made (`7550801`).
@@ -1460,7 +1461,43 @@ natively. What it built is SPEC.md; how, session by session, follows.
          ms by default, each bus able to set its own, 0 included. Asked with the peers read at source (RESEARCH.md §
          23.6): Godot ramps a player's volume over its 11 ms mix step and steps a bus's, Wwise ramps every input across
          its 21 ms frame, FMOD Core over 64 samples, and miniaudio not at all. The owner took the recommendation.
-       - **Next:** step 5, the buses, built test-first on decision 109.
+       - **Step 5's first part, built** (SPEC.md § Buses): `Bus.make(mixer:, parent:, options:)`, a counted resource made
+         through `SoundMixer`, a `GainNode` into its parent's; the mixer's master a `Bus` too (`master()`), its node into
+         the destination; `BusOptions`' gain (1) and smoothing time (10 ms, decision 109); `gain()`, `setGain(gain:)`,
+         `smoothingTime()` and `setSmoothingTime(smoothingTime:)`, a change being the parameter's smoothed `setValue`
+         (AUD-47's third part); `Sound.setBus(bus:)`; `MixerOptions.busCapacity` (64) and `AudioError::TooManyBuses`.
+         `SoundMixer` gains `masterFor(key:)` and `gainFor(key:)`, and the upper tier's range check moves to `audio::mix`
+         (`inRange`), which the sound and the bus share. SPEC.md's modules table gains `Bus` and `BusOptions`, and
+         `StealRule` and `PickRule`, which steps 3 and 4 left out of it. Details settled for the owner to object to:
+         - **a bus is made under a parent named at its make,** the master reached by `master()`: one way to make one, as
+           FMOD's `createChannelGroup` puts a group under the master until it is added elsewhere and a Godot bus sends to
+           Master until it names another. No bus moves to another parent until a game asks;
+         - **a bus holds its node and its shared state side by side,** the state holding its parent, so a voice holding
+           its bus keeps every bus above it, and a bus the program drops plays its voices out;
+         - **a bus's state is drawn before its node is made, and the master's with the mixer's own,** so a refusal for
+           memory leaves the graph as it was. Built node-first at first, the memory case's sweep ran a context of two
+           rows out of rows, each refusal leaving a node for the audio side to free;
+         - **`busCapacity` counts the buses under the master, from 0,** the master holding no place: 64 by default, as
+           `voiceCapacity` is; one below 0 is `NotSupported`;
+         - **a sound's bus is the sound's,** set by `setBus`, as Godot's player's `bus` and Unity's source's output group
+           are: every copy shares it, its next plays take it, and the voices playing keep theirs. A `SoundOptions` is a
+           value and cannot hold a counted bus;
+         - **a bus made at a level is heard at it from its first frame:** its level set before its smoothing time.
+         Stealing does not yet weigh a bus's level: decision 103's "heard" gains it in the second part.
+       - **Its proof:** 11 `buses` cases (`tests/src/bus_tests.kama`), red first against a stub whose `Bus.make`
+         answered its parent and whose sets kept nothing; then the memory case moved to a context of two rows, with a
+         sweep of the mixer's make there, and the graph case gained the refusals' order and a set refused by a full ring
+         and backlog. 41 mutations, all caught on the first pass; step 2b's equivalent, a voice's gain into the
+         destination past the master, run again and caught (SPEC.md § Proved by mutation, Buses). 660 cases natively in
+         debug and release and 640 on wasm in debug and release, none failed.
+       - **Its cost:** `AudioError`'s new text alone reaches the loop's web code, which links no `audio::sound`: 256 B
+         more of the wasm's data raw, the only change past `__wasm_init_memory`'s 27 B less, counted function by
+         function on the isolated build; the JS's two numbers naming where the data ends move with it, and the worklet's
+         instance did not. After brotli 30 B more on the page route (143,423 B), 96 without WAV and 204 isolated, each
+         re-recorded with that reason; FEATURES' WAV 1.4 KB. The context's memory did not move.
+       - **Next:** step 5's second part, a voice heard through its buses when a mixer steals: decision 103's "heard",
+         its level times its bus's and each parent's up to the master's, as FMOD's audibility counts its channel
+         groups', read at each steal so a level changed since a play counts.
 
        **At the session of 2026-12-16** (the owner, on KAUD-22: "If we are not blocked by not bumping to latest kama we
        can continue on latest and wait... I know the linux box is working on const and it would be good for it to read

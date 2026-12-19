@@ -21,8 +21,8 @@ Decision 31 sets the first cut:
 | Module | What it holds |
 |---|---|
 | `audio` | the lower tier, Web Audio's graph under Web Audio's names, Web Audio the model and never the limit (decision 3): `AudioMemory`, with the callbacks a program's allocator is handed over as (`AllocateFn`, `ReallocateFn`, `DeallocateFn`), `BaseAudioContext`, `OfflineAudioContext`, `OfflineAudioContextOptions`, `AudioError`, `AudioNode`, `AudioDestinationNode`, `AudioParam`, `GainNode`, `ConstantSourceNode`, `ConstantSourceOptions`, `AudioBufferSourceNode`, `AudioBufferSourceOptions`, `PannerNode`, `PannerOptions`, `PanningModelType`, `DistanceModelType`, `AudioListener`, `AudioBuffer`, `AudioBufferOptions`, its write window (`SamplesWritable`, `ChannelsMut`), `RenderRequest`, `RenderStatus`; the decode, `decodeAudioData`, `DecodeRequest`, `DecodeStatus` and `DecodeOptions`; the real-time context, `AudioContext`, `AudioContextOptions`, `AudioContextState`, `AudioTimestamp` and `AudioPlaybackStats`; and the device it is handed (decisions 53 and 56), `AudioDevice`, `boxDevice`, `DeviceRender`, `DeviceRequest`, `LatencyHint`, `DeviceFormat`, `DeviceError`, `DeviceState`, `DeviceTimestamp`, `DeviceUnderruns`, `DeviceEvent`, `DeviceEventKind`, `ManualDevice`, `ManualDeviceOptions`, the page route's port (`PagePort`, `PageSegment`, `PagePostFn`, `PageReceiveFn`), natively `MiniaudioDevice` and `MiniaudioDeviceOptions`, and on the web `WebAudioDevice` and `WebAudioDeviceOptions` |
-| `audio::sound` | the upper tier (decisions 103 and 104), on the lower tier's public API alone (decision 2): `Mixer`, `MixerOptions`, `Refusal`, `Voice`, `SoundMixer`, `Sound`, `SoundOptions`, `Variation`, `gainOf` and `decibelsOf` so far; buses and emitters next |
-| `audio::mix` | **internal**: what a mixer and the sounds made from it share, `MixerState`, and `MixerKey`, which `SoundMixer.stateFor` asks for, so only the package reaches that state |
+| `audio::sound` | the upper tier (decisions 103 and 104), on the lower tier's public API alone (decision 2): `Mixer`, `MixerOptions`, `Refusal`, `Voice`, `SoundMixer`, `Sound`, `SoundOptions`, `StealRule`, `PickRule`, `Variation`, `Bus`, `BusOptions`, `gainOf` and `decibelsOf` so far; emitters next |
+| `audio::mix` | **internal**: what a mixer and the sounds and buses made from it share, `MixerState`; `MixerKey`, which `SoundMixer`'s members ask for, so only the package reaches that state; and the upper tier's one range check, `inRange` and `MOST_FLOAT` |
 | `audio::rt` | the real-time primitives that the engine and a program's own DSP share: `Ring`, `Backlog`, `SlotTable`, `SlotArray`, `TripleBuffer`, `OutputClock`, `CapacityError`, `slotOf`, `generationOf` |
 | `audio::dsp` | the DSP that the engine and a program's own share, public for `audio::rt`'s reasons (the tests program, and the DAW and speech packages, reach only public modules): `RateConverter` and `RateError` |
 | `audio::store` | **internal**: `Slots`, the storage under every declared capacity, taken once from the allocator a part is handed and never grown. std's collections cannot serve, since each traps when its allocator has no room (KAMA_GAPS.md KAUD-7). Its indexer masks a ring's counter at the array, and an index already in the array, as every part kept by slot uses, skips the division |
@@ -1847,20 +1847,23 @@ public API alone (decision 2), so a program could build it itself.
   context's update read as ended (§ Voices).
 - **`context()` reaches the graph** as its own type, for a program that also wires nodes, starts an offline render or
   resumes a real-time context.
-- **Its master bus is a `GainNode` of its own into the destination:** a node row and a connection of the context's.
+- **Its master is a `Bus` of its own** (§ Buses): a `GainNode` into the destination, a node row and a connection of
+  the context's, which `master()` reaches.
 - **`MixerOptions.make()`** declares what it holds (decision 6): `voiceCapacity`, the voices it plays at once, 64 by
   default (decision 103), at least 1; `soundCapacity`, the sounds held at once, 1,024 by default, at least 1;
-  `memory`, the `AudioMemory` its own state and every sound's is drawn from (decision 36), the global heap by default;
-  and `seed`, an `Optional<uint64>` its plays' random picks draw from, none by default (§ The picks).
-- **Its state is drawn from its memory at its make:** the block its sounds share, then its voices' ids and rows, each
-  sized by `voiceCapacity`.
-- **The block its sounds share** is held by every sound made from it too, so a sound outliving its mixer gives its
-  place back to a state still there. It implements `SoundMixer` (§ `audio::sound::Sound`).
+  `busCapacity`, the buses under the master held at once, 64 by default, from 0 (§ Buses); `memory`, the `AudioMemory`
+  its own state and every sound's and bus's is drawn from (decision 36), the global heap by default; and `seed`, an
+  `Optional<uint64>` its plays' random picks draw from, none by default (§ The picks).
+- **Its state is drawn from its memory at its make:** the block its sounds and buses share, then its voices' ids and
+  rows, each sized by `voiceCapacity`, then its master's state.
+- **The block its sounds and buses share** is held by every sound and bus made from it too, so one outliving its mixer
+  gives its place back to a state still there. It implements `SoundMixer` (§ `audio::sound::Sound`).
 - **A make it refuses hands the context back,** so a refused make never costs the program its context: a `Refusal<C>`
   is `Refused(error:, context:)`, the `AudioError` why and the context as it was, which a consuming `match` gives out.
   Its `error()` reads why, and its `message()` is the error's. Its refusals:
   - an option outside its range is `NotSupported`, checked before anything is made;
-  - no room in its memory for its state or its voices' tables is `OutOfMemory`, checked before the master is made;
+  - no room in its memory for its state, its voices' tables or its master's state is `OutOfMemory`, checked before the
+    master's node is made;
   - a context with no room for the master answers as the graph does (`TooManyNodes`, `TooManyCommands`,
     `TooManyConnections`). A master made before its connect was refused is released, as any dropped node is, its row
     free once the context's next update has freed it.
@@ -1871,8 +1874,9 @@ public API alone (decision 2), so a program could build it itself.
   `Result<Sound, AudioError>`. It is a counted resource the program owns: a copy shares it, and its last drop gives
   back its place and its state.
 - **It is made through `SoundMixer`,** a contract each `Mixer<C>` implements, as a node is made through
-  `BaseAudioContext`, so a sound's type names no context. Its one function, `stateFor(key:)`, asks for a `MixerKey`,
-  which only the package can make.
+  `BaseAudioContext`, so a sound's type names no context. Its three functions each ask for a `MixerKey`, which only the
+  package can make: `stateFor(key:)`, the mixer's shared state; `masterFor(key:)`, its master; and `gainFor(key:)`, a
+  `GainNode` in its context. A bus is made through it too (§ Buses).
 - **Its variations are a `ConstView<Variation>`,** each made by `Variation.make(buffer:, weight:)`: an `AudioBuffer`,
   and a weight from 0. They are copied into the sound, so the program's list may be any it can view, and stays the
   program's. Each buffer is a copy sharing its samples, held while any copy of the sound lives. A `Variation` is a
@@ -1893,6 +1897,9 @@ public API alone (decision 2), so a program could build it itself.
   - `pick`, a `PickRule`, how a play picks among its variations (§ The picks), `RandomNoRepeat` by default;
   - `randomPitch`, the most cents a play's pitch moves either way, and `randomVolume`, the most dB its level moves
     either way, each drawn at each play (§ The picks), 0 by default for none (decision 103).
+- **Its plays go to its bus** (§ Buses): the master until `setBus(bus:)` names another of its mixer's, which every
+  copy shares and later plays take, the voices playing keeping theirs. A bus of another mixer is `InvalidAccess`, which
+  changes nothing.
 - **Its refusals change nothing,** checked in this order:
   - weights summing to 0, no variations included, are `NotSupported`;
   - a weight, the gain, the fade, the random pitch or the random volume below 0, infinite or NaN, a priority outside 0
@@ -1938,7 +1945,7 @@ public API alone (decision 2), so a program could build it itself.
 
 - **`play(sound:)` plays a sound now** (decisions 103 and 104), and answers `Result<Voice, AudioError>`. The voice is an
   `AudioBufferSourceNode` of one of the sound's variations, at the pitch drawn, into a `GainNode` at the level drawn
-  (§ The picks), into the master, made at the call.
+  (§ The picks), into its sound's bus (§ Buses), made at the call.
 - **The mixer's next `update()` starts it,** before the context's: its source started at 0, Web Audio's "now", so it is
   heard from the quantum that flush lands in, as a start at the call would be. A voice stopped or stolen before that
   update is never heard, and takes no command to end.
@@ -1949,8 +1956,8 @@ public API alone (decision 2), so a program could build it itself.
 - **A `Voice` is a value id** (decision 103): a slot of the mixer's and its generation, as a node's id is (decision
   34), which the program may copy, keep or drop, dropping it never stopping the voice. `Voice.none()` names none, as a
   program holds one before its first play. Only the mixer makes one that names a voice.
-- **The mixer holds the voice's nodes and its sound,** so the program may drop its own copy of the sound while it
-  plays, the sound's place staying held.
+- **The mixer holds the voice's nodes, its sound and its bus,** so the program may drop its own copies of the sound and
+  the bus while it plays, their places staying held.
 - **`update()` frees a voice whose source ended:** its nodes and its copy of the sound dropped, and its slot free at
   its next generation, so its id names nothing from then on and never reaches the voice that takes the slot.
 - **`playing(voice:)`** answers whether the voice is held: from its play until the update that frees it or its stop,
@@ -1995,6 +2002,41 @@ for a lower, then the quietest (RESEARCH.md § 23.3). Each detail was settled in
 - **The frame's starts go most important first,** so with room in the graph for fewer, the least important are those
   refused (§ Voices).
 - **`Farthest` comes with its emitters** (step 6), which give a voice a distance to tell it apart by.
+
+### Buses
+
+**A sound's voices are mixed through buses** (decisions 104 and 109), as FMOD's channel groups, Wwise's busses and
+Godot's and Unity's mixer groups mix theirs (RESEARCH.md § 23.6):
+- **`Bus.make(mixer:, parent:, options:)`** makes a bus under `parent`, the mixer's master or another bus of the
+  mixer's, and returns `Result<Bus, AudioError>`: a `GainNode` of the mixer's context into its parent's. A voice is
+  heard at its own level times its bus's, times each parent's up to the master's.
+- **The master is the mixer's own bus,** a `GainNode` into the destination made at the mixer's make, which `master()`
+  answers a copy of: every copy is the one master.
+- **A bus is a counted resource** (decision 104): a copy shares it. A voice holds its bus while it plays, a bus its
+  parent and a sound its bus, so the last of them dropped gives the bus's place back and drops its node.
+- **`BusOptions.make()`:** `gain`, a linear gain from 0, 1 by default; and `smoothingTime`, the seconds a change of its
+  level glides over, 0.01 by default (decision 109). A bus made at a level is heard at it from its first frame, with no
+  glide: its level is set before its smoothing time.
+- **`gain()` and `setGain(gain:)`** read its level as last set and change it, the change gliding over its smoothing time
+  by the lower tier's smoothed `setValue` (decision 108): a straight line from where its level has reached when the
+  change lands, so a level set while its voices play, or set each frame, never steps (§ A change from now).
+  `smoothingTime()` and `setSmoothingTime(smoothingTime:)` read and set it, 0 a step, from the next change on; a glide
+  under way keeps its own. The master's is 10 ms too.
+- **A sound's plays go to its bus:** the master until `Sound.setBus(bus:)` names another of its mixer's. Every copy of
+  the sound shares it; later plays take it, and the voices playing keep theirs.
+- **Its state is drawn from the mixer's memory** (decision 36), one block, before its node is made, so a refusal for
+  memory leaves the graph as it was; the master's is drawn at the mixer's make, with the mixer's own. The mixer holds
+  at most `busCapacity` buses under the master at once; the master holds no place.
+- **Its refusals change nothing,** in this order:
+  - a gain or a smoothing time below 0, infinite or NaN is `Range`;
+  - a parent of another mixer, `InvalidAccess`;
+  - every bus the mixer declared held, `TooManyBuses`;
+  - no room in the mixer's memory, `OutOfMemory`;
+  - then the graph's: no room for its node, its set or its connection (`TooManyNodes`, `TooManyCommands`,
+    `TooManyConnections`), and a smoothing time of more frames than it counts, `Range`, the node made for it dropped.
+- **A set's refusals leave its level and its smoothing time as they were:** a gain below 0 or not finite is `Range`,
+  and the graph's `TooManyCommands` or `TooManyEvents` with no room for the change; a smoothing time below 0, not finite
+  or of more frames than the graph counts is the graph's `Range`.
 
 ### Levels
 
@@ -2149,6 +2191,43 @@ built, was proved by mutation with it, step 3's one equivalent among them (§ Pr
 - with a backlog of 32, the least room a play of 100 is taken with in a mixer of two voices, a voice of 200 playing,
   leaves the same play in a mixer of one `TooManyCommands`, the voice of 200 playing on; with one command more the
   steal is taken.
+
+`tests/src/bus_tests.kama`, the `buses` cases, 11 of them, each seen red against a stub whose `Bus.make` answered its
+parent and whose sets and `setBus` kept nothing. The memory case then moved to a context of two rows, which a bus
+refused for memory after its node was made ran out of, so a bus's state came to be drawn before its node, as the
+mixer's master's is; and the graph case gained the refusals' order and a set refused by a full backlog. Each was proved
+by mutation (§ Proved by mutation, Buses):
+- a sound of 0.5 on a bus at 0.5 under the master is heard at 0.25 from frame 0 to 256, the bus made at its level with
+  no glide, and a sound of 0.125 left on the master, played after it, at 0.125 to 512;
+- a sound of 0.5 on a bus at 0.25 under one at 0.5 is heard at 0.0625, and one on the bus at 0.5 at 0.25;
+- `BusOptions` are 1 and 0.01 s by default, and the master and a bus made at them read so; the master set through a
+  copy to a smoothing time of 0 and a gain of 0.5 reads them through another, and a sound of 0.5 on it is heard at 0.25
+  from frame 0, one on a bus at 0.5 under it at 0.125;
+- a sound of 0.5 on a bus at 1, the bus set to 0.5 after the first update, reads 0.5 at once and is heard at 0.5 to
+  frame 128, then within a millionth of 0.5 × (1 − 0.5·k/480) k frames on, and at 0.25 from frame 608; on the master,
+  the same;
+- a bus made with a smoothing time of 0 steps from 0.5 to 0.25 at frame 128; given 5 ms after the third update and set
+  back to 1, it reads 0.005 s and glides to 0.5 over 240 frames from frame 384, holding 0.5 from 624;
+- a voice on the master plays on there when its sound's bus is set through a copy to one at 0.5, and the next play goes
+  to it: 0.5 to frame 128, 0.75 after;
+- in a mixer of one bus, a bus the program dropped, its sound moved back to the master, plays on through its voice at
+  0.25 to frame 400, a make `TooManyBuses` until the update past its end frees it; a sound holds its bus until its own
+  drop; and in a mixer of two, a child holds its dropped parent, both places held until the child's drop, after which
+  two buses are made;
+- a gain or a smoothing time of −1, NaN, infinity or minus infinity is `Range` at the make and at a set, as is a
+  smoothing time of 3·10^38 s, the bus's 0.5 and 0.02 s kept; a parent of another mixer, either way round, is
+  `InvalidAccess`, and so is a sound's bus of another mixer, its play then heard on the master at 0.5; a third bus in a
+  mixer of two is `TooManyBuses`, and a bus is taken after the second's drop; a mixer of no buses holds the master
+  alone; `busCapacity` is 64 by default, and −1 is `NotSupported`;
+- in a context whose two rows the master and the program's gain hold, a gain of −1 or a smoothing time of NaN is `Range`
+  and a parent of another mixer `InvalidAccess`, then a bus is `TooManyNodes`; one is made once the gain's row is freed,
+  and then `TooManyBuses` comes before `TooManyNodes`; in a context of one connection a bus is `TooManyConnections`;
+  with a ring and a backlog of 8 each filled by the program's gains, a set is `TooManyCommands`, the gain kept at 0.5,
+  and taken after an update;
+- every budget short of a mixer's, in a context of two rows, is `OutOfMemory`, no block left drawn and the context
+  handed back, some after its third draw, and its make draws four blocks, its state, ids, rows and master's; every
+  budget short of a bus's is `OutOfMemory`, no block left drawn, and the bus that fits draws one block and takes the
+  context's one free row.
 
 ## Decoding
 
@@ -5222,3 +5301,21 @@ made with their smoothing times as its memory was left, which only the listener'
 sets theirs, and only in memory not handed out zeroed: the tests' poisoned memory shows it, a NaN where 0 was due. And
 the smoothing time set or read always on a node's first parameter, in the state or in the node's hold, which every case
 on a constant's offset, its first, missed: a panner's positionZ shows it.
+
+### Buses (AUD-30's step 5, its first part, 2026-12-18)
+
+The 11 `buses` cases were seen red against a stub whose `Bus.make` answered its parent and whose sets and `setBus`
+kept nothing. Two were sharpened before the mutations, after the first green run: the memory case, which a bus refused
+for memory after its node was made ran out of rows in, so the bus's state came to be drawn before its node, and moved
+to a context of two rows to hold it, with a sweep of the mixer's own make there; and the graph case, given the
+refusals' order in a context whose every row is held and a set refused by a full ring and backlog. `busCapacity`'s
+default was held too. **41 mutations in one pass, all caught, none by a trap or a hang** (`.scratch/aud30-step5/m1.json`,
+the native tests built in debug, three copies run side by side, each restored byte for byte): each of a bus's range,
+parent, capacity and graph refusals skipped or ignored; a child not holding its parent; a bus not counted, the master
+counted, or the count's take, give or bound changed; a bus's or the master's node made before its state's block; its
+level not set at its make, or set after its smoothing time; its smoothing time not set, at its make or the master's;
+a bus not connected to its parent, the master not to the destination, or a voice not to its bus; a level or a smoothing
+time kept though refused, or not kept though taken; a smoothing time not sent to the parameter; `madeBy` inverted; a
+mixer's `busCapacity` unchecked, at least 1, or 63 by default; `BusOptions`' gain or smoothing time changed; every play
+on the master; and a sound's bus not set or set from another mixer. **Step 2b's equivalent,** a voice's gain into the
+destination past its bus and the master, was run again on these cases and caught (`.scratch/aud30-step5/m2.json`).

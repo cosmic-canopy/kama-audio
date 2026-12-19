@@ -111,6 +111,7 @@ fn string named(AudioError e) {
         case TooManySounds: "TooManySounds";
         case TooManyVoices: "TooManyVoices";
         case VoiceGone: "VoiceGone";
+        case TooManyBuses: "TooManyBuses";
     };
 }
 

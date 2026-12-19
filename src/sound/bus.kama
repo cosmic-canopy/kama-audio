@@ -1,0 +1,197 @@
+// audio::sound::Bus, a level a game's sounds are mixed through (AUD-30's first part; AGENTS.audio.md decisions 103, 104
+// and 109).
+//
+// - **A `Bus` is made from a mixer, under a parent,** `make(mixer:, parent:, options:)`: a `GainNode` of the mixer's
+//   context into its parent's, so a bus's level multiplies every voice and every bus under it. The master is the
+//   mixer's own bus, into the destination, which `Mixer.master()` reaches, and every other bus is under it or under
+//   another bus. A sound's voices play into its bus, the master until `Sound.setBus(bus:)` says another.
+// - **It is a counted resource the program owns** (decision 104): copies share it, a voice holds its bus while it
+//   plays and a bus its parent, and the last drop gives its place back and drops its node. Its state is drawn from the
+//   mixer's memory (decision 36), and the mixer holds at most `busCapacity` buses under the master at once.
+// - **Its level is a linear gain** (decision 104), 1 by default, and a change of it glides over its smoothing time
+//   (decision 109): 10 ms by default, a straight line from where its level had reached when the change lands, so a
+//   level set while its voices play, or set each frame, never steps. A smoothing time of 0 steps, for a deliberate
+//   cut. The master's is 10 ms too. The level at its make is its level from its first frame, with no glide.
+// - **A refusal changes nothing:** a gain or a smoothing time below 0 or not finite, or a smoothing time the graph
+//   cannot count in frames, `Range`; a parent of another mixer, `InvalidAccess`; every bus the mixer declared held,
+//   `TooManyBuses`; no room in the mixer's memory, `OutOfMemory`, drawn before its node is made so the graph is left
+//   as it was; and no room in the context for its node, its connection or its set, as the graph answers, the node made
+//   for it dropped.
+
+import { audio::AudioError, audio::AudioMemory, audio::GainNode, audio::AudioParam, audio::BaseAudioContext,
+         audio::mix::MixerState, audio::mix::MixerKey, audio::mix::inRange, SoundMixer, std::memory::Shared };
+
+export { Bus, BusOptions };
+
+// How a bus is made (decisions 104 and 109).
+type value BusOptions {
+    public float32 gain = 1;                // its level, a linear gain from 0
+    public float32 smoothingTime = 0.01;    // the seconds a change of its level glides over, 0 a step (decision 109)
+
+    public ctor make() {}
+}
+
+// The error a call answered, or none.
+fn Optional<AudioError> refused(Result<Unit, AudioError> r) {
+    return match (r) { case Ok(value: u): Optional::None; case Err(error: e): Optional::Some(value: e); };
+}
+
+// What every copy of a bus shares, drawn from its mixer's memory: its parent, and its level and smoothing time as set. A
+// bus under the master holds the mixer's place from its make to its drop; the master holds none.
+type resource BusState {
+    Shared<MixerState, AudioMemory> mixer;
+    Optional<Bus> up;         // its parent, none for the master
+    float32 set = 1;          // its level as last set
+    float32 glide = 0;        // its smoothing time as last set
+    bool counted = false;     // whether it holds a place of the mixer's: every bus but the master
+
+    public ctor make(Shared<MixerState, AudioMemory> mixer, Optional<Bus> parent, float32 gain, float32 smoothingTime,
+                     bool counted) {
+        if (counted) { mixer.takeBus(); }
+        this.mixer = give mixer;
+        this.up = give parent;
+        this.set = gain;
+        this.glide = smoothingTime;
+        this.counted = counted;
+    }
+
+    // Whether the mixer whose state is at `mixer` made it.
+    public unsafe const fn bool madeBy(UnsafeConstPtr<MixerState> mixer) { return this.mixer.where() == mixer; }
+
+    public const fn float32 gain() { return this.set; }
+
+    public const fn float32 smoothingTime() { return this.glide; }
+
+    // Its level was set to `gain`.
+    public fn void gainSet(float32 gain) { this.set = gain; }
+
+    // Its smoothing time was set to `smoothingTime`.
+    public fn void smoothingSet(float32 smoothingTime) { this.glide = smoothingTime; }
+
+    ~BusState() {
+        if (this.counted) { this.mixer.giveBus(); }
+    }
+}
+
+type resource Bus implements Copyable<This>(bare: give) {
+    Shared<BusState, AudioMemory> state;
+    GainNode level;
+
+    private ctor adopt(Shared<BusState, AudioMemory> state, GainNode level) {
+        this.state = give state;
+        this.level = give level;
+    }
+
+    // A bus in `mixer` under `parent`, at `options`' gain from its first frame, its changes gliding over `options`'
+    // smoothing time. Its state is drawn before its node is made, so a refusal for memory leaves the graph as it was.
+    // `Range` for a gain or a smoothing time below 0 or not finite, or a smoothing time the graph cannot count in frames;
+    // `InvalidAccess` for a parent of another mixer; `TooManyBuses` with every bus the mixer declared held; `OutOfMemory`
+    // with no room in the mixer's memory; or the graph's error with no room for its node, its connection or its set, the
+    // node made for it dropped; and then nothing changes.
+    public unsafe ctor Result<Bus, AudioError> make(SoundMixer mixer, ref Bus parent, BusOptions options) {
+        if (!inRange(value: options.gain) || !inRange(value: options.smoothingTime)) { return Result::Err(error: AudioError::Range); }
+        Shared<MixerState, AudioMemory> shared = mixer.stateFor(key: MixerKey.mint());
+        if (!parent.state.madeBy(mixer: shared.where())) { return Result::Err(error: AudioError::InvalidAccess); }
+        if (!shared.hasBusRoom()) { return Result::Err(error: AudioError::TooManyBuses); }
+        AudioMemory memory = shared.memory();
+        Optional<Bus> up = Optional::Some(value: copy parent);
+        // Built before its box is drawn, so a box with no room drops it, and its drop gives the place back.
+        BusState built = BusState.make(mixer: give shared, parent: give up, gain: options.gain,
+                                       smoothingTime: options.smoothingTime, counted: true);
+        Optional<Shared<BusState, AudioMemory>> boxed = try new(allocator: memory) give built;
+        Shared<BusState, AudioMemory> state = match (give boxed) {
+            case Some(value: b): give b;
+            case None: { return Result::Err(error: AudioError::OutOfMemory); }
+        };
+        Result<GainNode, AudioError> made = mixer.gainFor(key: MixerKey.mint());
+        GainNode g = match (give made) {
+            case Ok(value: x): give x;
+            case Err(error: e): { return Result::Err(error: e); }
+        };
+        // Its level set before its smoothing time, so it is heard at it from its first frame, with no glide.
+        AudioParam p = g.gain();
+        Optional<AudioError> why = refused(r: p.setValue(value: options.gain));
+        if (why.isNone()) { why = refused(r: p.setSmoothingTime(smoothingTime: cast<float64>(options.smoothingTime))); }
+        if (why.isNone()) { why = refused(r: parent.feed(key: MixerKey.mint(), from: g)); }
+        match (why) {
+            case Some(value: e): { return Result::Err(error: e); }
+            case None: {}
+        };
+        return Result::Ok(value: Bus.adopt(state: give state, level: give g));
+    }
+
+    // A mixer's master in `context`, reached with a key only the package mints: a gain of 1 into the destination, its
+    // changes gliding over 10 ms (decision 109), holding no place of the mixer's. Its state is drawn before its node is
+    // made: `OutOfMemory` with no room in the mixer's memory, or the graph's error with no room for its node or its
+    // connection, the node made for it dropped.
+    public unsafe ctor Result<Bus, AudioError> masterOf(MixerKey key, Shared<MixerState, AudioMemory> mixer,
+                                                       BaseAudioContext context) {
+        BusOptions o = BusOptions.make();
+        AudioMemory memory = mixer.memory();
+        Optional<Bus> none = Optional::None;
+        BusState built = BusState.make(mixer: give mixer, parent: give none, gain: o.gain, smoothingTime: o.smoothingTime,
+                                       counted: false);
+        Optional<Shared<BusState, AudioMemory>> boxed = try new(allocator: memory) give built;
+        Shared<BusState, AudioMemory> state = match (give boxed) {
+            case Some(value: b): give b;
+            case None: { return Result::Err(error: AudioError::OutOfMemory); }
+        };
+        Result<GainNode, AudioError> made = GainNode.make(context: context);
+        GainNode g = match (give made) {
+            case Ok(value: x): give x;
+            case Err(error: e): { return Result::Err(error: e); }
+        };
+        AudioParam p = g.gain();
+        Optional<AudioError> why = refused(r: p.setSmoothingTime(smoothingTime: cast<float64>(o.smoothingTime)));
+        if (why.isNone()) { why = refused(r: g.connect(destination: context.destination())); }
+        match (why) {
+            case Some(value: e): { return Result::Err(error: e); }
+            case None: {}
+        };
+        return Result::Ok(value: Bus.adopt(state: give state, level: give g));
+    }
+
+    public ctor copy(ref Bus source) {
+        this.state = copy source.state;
+        this.level = copy source.level;
+    }
+
+    // Its level as last set, a linear gain: what a change gliding is on its way to.
+    public const fn float32 gain() { return this.state.gain(); }
+
+    // Sets its level, which glides there over its smoothing time from where it has reached when the change lands, or
+    // steps with a smoothing time of 0. `Range` for a gain below 0 or not finite; the graph's `TooManyCommands` or
+    // `TooManyEvents` with no room for the change; and then nothing changes.
+    public fn Result<Unit, AudioError> setGain(float32 gain) {
+        if (!inRange(value: gain)) { return Result::Err(error: AudioError::Range); }
+        AudioParam p = this.level.gain();
+        Result<Unit, AudioError> r = p.setValue(value: gain);
+        match (r) {
+            case Ok(value: u): { this.state.gainSet(gain: gain); }
+            case Err(error: e): {}
+        };
+        return r;
+    }
+
+    // The seconds a change of its level glides over: 10 ms unless it was made or set otherwise.
+    public const fn float32 smoothingTime() { return this.state.smoothingTime(); }
+
+    // Sets the seconds a change of its level glides over, from its next change on, 0 a step: a glide under way keeps its
+    // own. The graph's `Range` for one below 0, not finite, or past what it counts in frames; and then nothing changes.
+    public fn Result<Unit, AudioError> setSmoothingTime(float32 smoothingTime) {
+        AudioParam p = this.level.gain();
+        Result<Unit, AudioError> r = p.setSmoothingTime(smoothingTime: cast<float64>(smoothingTime));
+        match (r) {
+            case Ok(value: u): { this.state.smoothingSet(smoothingTime: smoothingTime); }
+            case Err(error: e): {}
+        };
+        return r;
+    }
+
+    // Whether the mixer whose state is at `mixer` made it, reached with a key only the package mints.
+    public unsafe const fn bool madeBy(MixerKey key, UnsafeConstPtr<MixerState> mixer) { return this.state.madeBy(mixer: mixer); }
+
+    // Connects `from`'s output into it, reached with a key only the package mints: how a voice, or a bus under it, plays
+    // into it.
+    public fn Result<Unit, AudioError> feed(MixerKey key, ref GainNode from) { return from.connect(destination: this.level); }
+}

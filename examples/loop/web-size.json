@@ -231,6 +231,18 @@
           },
           "code": 143393,
           "why": "AUD-47's third part (decision 108): each parameter's smoothing time, which makes its setValue a ramp from now. Counted function by function on the page route in builds keeping their names, its wasm's code is 2,056 B more raw: the player's tick 1,956, where the loop's gain is set with setValue, its smoothed branch, a ramp from now's checks, its two waiting points and its send, inlined into it; and a node's make setting each parameter's smoothing time to 0, NodeHold.take 319 more, the Looping slots' take inlined into it, 233 of it before. The worklet's instance is unchanged: the audio side holds nothing new. After brotli 413 B more, all of it its wasm."
+        },
+        {
+          "date": "2026-12-18",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 86166,
+            "loop.js": 13780,
+            "loop-worklet.js": 43477
+          },
+          "code": 143423,
+          "why": "AUD-30 step 5a, the buses: AudioError gains TooManyBuses, and NotSupported's, InvalidAccess' and Range's messages name a mixer's buses, so the wasm's data is 256 B more raw, the only change past __wasm_init_memory's 27 B less, measured function by function on the isolated build (--profiling-funcs); the JS's two numbers naming where the data ends and an EM_ASM address move with it. No function of audio::sound is linked, and the worklet's instance did not move."
         }
       ]
     },
@@ -445,6 +457,17 @@
           },
           "code": 99620,
           "why": "AUD-47's third part (decision 108): each parameter's smoothing time, which makes its setValue a ramp from now. Counted function by function on the page route in builds keeping their names, its wasm's code is 2,056 B more raw: the player's tick 1,956, where the loop's gain is set with setValue, its smoothed branch, a ramp from now's checks, its two waiting points and its send, inlined into it; and a node's make setting each parameter's smoothing time to 0, NodeHold.take 319 more, the Looping slots' take inlined into it, 233 of it before. The worklet's instance is unchanged: the audio side holds nothing new. After brotli on this route, one wasm holding both sides, 245 B more, all of it its wasm."
+        },
+        {
+          "date": "2026-12-18",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 86157,
+            "loop.js": 13667
+          },
+          "code": 99824,
+          "why": "AUD-30 step 5a, the buses: AudioError gains TooManyBuses, and NotSupported's, InvalidAccess' and Range's messages name a mixer's buses, so the wasm's data is 256 B more raw, the only change past __wasm_init_memory's 27 B less, measured function by function on the isolated build (--profiling-funcs); the JS's two numbers naming where the data ends and an EM_ASM address move with it. No function of audio::sound is linked, and the worklet's instance did not move."
         }
       ]
     },
@@ -666,6 +689,18 @@
           },
           "code": 141926,
           "why": "AUD-47's third part (decision 108): each parameter's smoothing time, which makes its setValue a ramp from now. Counted function by function on the page route in builds keeping their names, its wasm's code is 2,056 B more raw: the player's tick 1,956, where the loop's gain is set with setValue, its smoothed branch, a ramp from now's checks, its two waiting points and its send, inlined into it; and a node's make setting each parameter's smoothing time to 0, NodeHold.take 319 more, the Looping slots' take inlined into it, 233 of it before. The worklet's instance is unchanged: the audio side holds nothing new. After brotli on this route 392 B more, all of it its wasm."
+        },
+        {
+          "date": "2026-12-18",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 84794,
+            "loop.js": 13751,
+            "loop-worklet.js": 43477
+          },
+          "code": 142022,
+          "why": "AUD-30 step 5a, the buses: AudioError gains TooManyBuses, and NotSupported's, InvalidAccess' and Range's messages name a mixer's buses, so the wasm's data is 256 B more raw, the only change past __wasm_init_memory's 27 B less, measured function by function on the isolated build (--profiling-funcs); the JS's two numbers naming where the data ends and an EM_ASM address move with it. No function of audio::sound is linked, and the worklet's instance did not move."
         }
       ]
     }

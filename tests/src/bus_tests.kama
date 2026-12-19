@@ -1,0 +1,714 @@
+// buses: audio::sound's `Bus`, a level a game's sounds are mixed through (AUD-30's first part, its step 5;
+// AGENTS.audio.md decisions 103, 104 and 109).
+// - `Bus.make(mixer:, parent:, options:)` makes a bus under a parent, the mixer's master (`Mixer.master()`) or another
+//   bus: a gain into its parent's, so a voice is heard at its own level times its bus's, times each parent's up to the
+//   master's. A sound's plays go to its bus, the master until `Sound.setBus(bus:)` names another; every copy of the sound
+//   shares it, later plays take it, and the voices playing keep theirs.
+// - A bus's level, the master's included, glides over its smoothing time when it changes (decision 109): 10 ms by
+//   default, a straight line from where it had reached when the change lands; a bus made at a level is heard at it from
+//   its first frame; and a smoothing time of 0 steps.
+// - A bus is a counted resource: a voice holds its bus while it plays, a bus its parent and a sound its bus, so the last
+//   of them dropped gives the bus's place back. The mixer holds at most `busCapacity` buses under the master (64), and a
+//   make past it is `TooManyBuses`.
+// - A refusal changes nothing: a gain or a smoothing time below 0 or not finite, or a smoothing time the graph cannot
+//   count in frames, `Range`; a parent or a bus of another mixer, `InvalidAccess`; and the graph's own refusals.
+
+import { Tally, named, letGo, takes, refuses, holds, countedIn, filledOf, readyIn, playRefused,
+         audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer,
+         audio::RenderRequest, audio::AudioMemory, audio::GainNode,
+         audio::sound::Mixer, audio::sound::MixerOptions, audio::sound::Refusal, audio::sound::Sound,
+         audio::sound::SoundOptions, audio::sound::Variation, audio::sound::Voice, audio::sound::Bus,
+         audio::sound::BusOptions, std::collections::DynamicArray };
+
+export { busTests };
+
+// ---- helpers ----------------------------------------------------------------------------------------------------------
+
+// A mixer of 8 voices and 8 sounds, holding `buses` buses under its master, over an offline context of `nodes` rows,
+// `connections` connections and `length` frames at 48 kHz, 128 an update, its state drawn from `memory`; or none.
+fn Optional<Mixer<OfflineAudioContext>> busedIn(isize buses, isize nodes, isize connections, int64 length, AudioMemory memory) {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: length, sampleRate: 48000);
+    o.framesPerUpdate = 128;
+    o.nodeCapacity = nodes;
+    o.connectionCapacity = connections;
+    o.bufferCapacity = 8;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return Optional::None; } };
+    MixerOptions m = MixerOptions.make();
+    m.voiceCapacity = 8;
+    m.soundCapacity = 8;
+    m.busCapacity = buses;
+    m.memory = memory;
+    Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> rm = Mixer.make(context: give context, options: m);
+    return match (give rm) { case Ok(value: x): Optional::Some(value: give x); case Err(error: e): Optional::None; };
+}
+
+// A mixer as `busedIn` makes it, of 32 rows and 64 connections, its state drawn from the global heap.
+fn Optional<Mixer<OfflineAudioContext>> plainMixer(isize buses, int64 length) {
+    return busedIn(buses: buses, nodes: 32, connections: 64, length: length, memory: AudioMemory.global());
+}
+
+// A bus's options: at `gain`, gliding over `smoothing` seconds.
+fn BusOptions levelled(float32 gain, float32 smoothing) {
+    BusOptions o = BusOptions.make();
+    o.gain = gain;
+    o.smoothingTime = smoothing;
+    return o;
+}
+
+// A sound in `mixer` of one variation, `frames` frames of `value`, at a gain of 1.
+unsafe fn Result<Sound, AudioError> steadyIn(ref Mixer<OfflineAudioContext> mixer, int64 frames, float32 value) {
+    DynamicArray<Variation> list = DynamicArray::<Variation>.empty();
+    Optional<AudioBuffer> b = filledOf(frames: frames, value: value);
+    match (give b) {
+        case Some(value: x): list.add(item: Variation.make(buffer: give x, weight: 1));
+        case None: {}
+    };
+    return Sound.make(mixer: mixer, variations: list.view(), options: SoundOptions.make());
+}
+
+// "" when a bus's make was refused with the error named `want`, or why not.
+fn string busRefused(Result<Bus, AudioError> r, const ref string want, const ref string what) {
+    return match (give r) {
+        case Ok(value: b): "${what} was made where ${want} was due";
+        case Err(error: e): { string n = named(e: e); if (n == want) { return ""; } return "${what} was ${n}, not ${want}"; }
+    };
+}
+
+// "" when a bus's make was taken, or why not; the bus dropped.
+fn string busTaken(Result<Bus, AudioError> r, const ref string what) {
+    return match (give r) {
+        case Ok(value: b): "";
+        case Err(error: e): { string n = named(e: e); return "${what} was ${n}"; }
+    };
+}
+
+// The voice a play answered, or none, `why` saying why.
+fn Voice voiceOf(Result<Voice, AudioError> r, ref string why, const ref string what) {
+    return match (r) {
+        case Ok(value: v): v;
+        case Err(error: e): { string n = named(e: e); if (why.isEmpty()) { why = "${what} was ${n}"; } return Voice.none(); }
+    };
+}
+
+// The end of a bus's handle: it is moved in, and dropped when this returns.
+fn void letGoBus(Bus bus) { }
+
+// The end of a sound's handle: it is moved in, and dropped when this returns.
+fn void letGoSound(Sound sound) { }
+
+// "" when each frame of channel 0 in [from, from + over) is `scale` times a straight line from `start` to `end` over
+// `over` frames, k frames in `start + (end − start)·k/over`, within a millionth; or why not.
+unsafe fn string glides(ref AudioBuffer b, int64 from, int64 over, float64 start, float64 end, float64 scale) {
+    int64 at = from;
+    int64 to = from + over;
+    while (at < to) {
+        InlineArray<float32>#(256) sink = [7.0; (256)];
+        bool copied = false;
+        borrow sink.viewMut() as v {
+            Result<Unit, AudioError> r = b.copyFromChannel(destination: v, channelNumber: 0, bufferOffset: at);
+            copied = match (r) { case Ok(value: u): true; case Err(error: e): false; };
+        }
+        if (!copied) { return "the render refused a copy from frame ${at}"; }
+        int64 n = to - at < 256 ? to - at : 256;
+        isize i = 0;
+        while (cast<int64>(i) < n) {
+            int64 k = at + cast<int64>(i) - from;
+            float64 want = scale * (start + (end - start) * cast<float64>(k) / cast<float64>(over));
+            float64 got = cast<float64>(sink[i]);
+            float64 off = got - want;
+            if (off < 0) { off = -off; }
+            if (!(off <= 0.000001)) {
+                int64 frame = at + cast<int64>(i);
+                return "frame ${frame}, ${k} into the glide, held ${got} where ${want} was due";
+            }
+            i = i + 1;
+        }
+        at = at + 256;
+    }
+    return "";
+}
+
+// Runs `count` updates of `mixer`.
+fn void updates(ref Mixer<OfflineAudioContext> mixer, int32 count) {
+    int32 k = 0;
+    while (k < count) {
+        mixer.update();
+        k = k + 1;
+    }
+}
+
+// ---- the cases --------------------------------------------------------------------------------------------------------
+
+// A sound's voices play through its bus: a sound of 0.5 set to a bus at 0.5 under the master is heard at 0.25 from its
+// first frame, the bus made at its level with no glide; and a sound left on the master, played after it, at its own 0.125.
+unsafe fn string playsThroughItsBus() {
+    Optional<Mixer<OfflineAudioContext>> rm = plainMixer(buses: 4, length: 512);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Bus master = m.master();
+    Result<Bus, AudioError> rb = Bus.make(mixer: m, parent: master, options: levelled(gain: 0.5, smoothing: 0.01));
+    Bus bus = match (give rb) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the bus was ${n}"; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    Result<Sound, AudioError> ra = steadyIn(mixer: m, frames: 256, value: 0.5);
+    Sound a = match (give ra) { case Ok(value: x): give x; case Err(error: e): { return "the first sound was refused"; } };
+    Result<Sound, AudioError> rs = steadyIn(mixer: m, frames: 256, value: 0.125);
+    Sound b = match (give rs) { case Ok(value: x): give x; case Err(error: e): { return "the second sound was refused"; } };
+    string why = takes(r: a.setBus(bus: bus), what: "the first sound's bus");
+    if (!why.isEmpty()) { return why; }
+    Voice va = voiceOf(r: m.play(sound: a), why: why, what: "the play on the bus");
+    if (!why.isEmpty()) { return why; }
+    updates(mixer: m, count: 2);
+    Voice vb = voiceOf(r: m.play(sound: b), why: why, what: "the play on the master");
+    if (!why.isEmpty()) { return why; }
+    updates(mixer: m, count: 2);
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    AudioBuffer out = match (give ready) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = holds(b: out, channel: 0, from: 0, to: 256, want: 0.25);
+    if (!why.isEmpty()) { return "the sound on the bus at 0.5: ${why}"; }
+    why = holds(b: out, channel: 0, from: 256, to: 512, want: 0.125);
+    if (!why.isEmpty()) { return "the sound on the master: ${why}"; }
+    return "";
+}
+
+// Buses nest: a sound of 0.5 on a bus at 0.25 under a bus at 0.5 under the master is heard at 0.0625, and one on the bus
+// at 0.5, played after it, at 0.25.
+unsafe fn string nests() {
+    Optional<Mixer<OfflineAudioContext>> rm = plainMixer(buses: 4, length: 512);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Bus master = m.master();
+    Result<Bus, AudioError> ro = Bus.make(mixer: m, parent: master, options: levelled(gain: 0.5, smoothing: 0.01));
+    Bus outer = match (give ro) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the outer bus was ${n}"; } };
+    Result<Bus, AudioError> ri = Bus.make(mixer: m, parent: outer, options: levelled(gain: 0.25, smoothing: 0.01));
+    Bus inner = match (give ri) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the inner bus was ${n}"; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    Result<Sound, AudioError> ra = steadyIn(mixer: m, frames: 256, value: 0.5);
+    Sound a = match (give ra) { case Ok(value: x): give x; case Err(error: e): { return "the first sound was refused"; } };
+    Result<Sound, AudioError> rs = steadyIn(mixer: m, frames: 256, value: 0.5);
+    Sound b = match (give rs) { case Ok(value: x): give x; case Err(error: e): { return "the second sound was refused"; } };
+    string why = takes(r: a.setBus(bus: inner), what: "the first sound's bus");
+    if (why.isEmpty()) { why = takes(r: b.setBus(bus: outer), what: "the second sound's bus"); }
+    if (!why.isEmpty()) { return why; }
+    Voice va = voiceOf(r: m.play(sound: a), why: why, what: "the play on the inner bus");
+    if (!why.isEmpty()) { return why; }
+    updates(mixer: m, count: 2);
+    Voice vb = voiceOf(r: m.play(sound: b), why: why, what: "the play on the outer bus");
+    if (!why.isEmpty()) { return why; }
+    updates(mixer: m, count: 2);
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    AudioBuffer out = match (give ready) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = holds(b: out, channel: 0, from: 0, to: 256, want: 0.0625);
+    if (!why.isEmpty()) { return "the sound on the inner bus: ${why}"; }
+    why = holds(b: out, channel: 0, from: 256, to: 512, want: 0.25);
+    if (!why.isEmpty()) { return "the sound on the outer bus: ${why}"; }
+    return "";
+}
+
+// The master is a bus of the mixer's, every copy of it the one master: at 1 and 10 ms by default, as `BusOptions` is;
+// set through a copy to 0.5 with a smoothing time of 0, a sound of 0.5 on it is heard at 0.25 from frame 0 and one on a
+// bus at 0.5 under it at 0.125.
+unsafe fn string masterLevel() {
+    BusOptions d = BusOptions.make();
+    if (d.gain != 1) { return "BusOptions' gain was ${d.gain}, not 1"; }
+    if (d.smoothingTime != 0.01) { return "BusOptions' smoothing time was ${d.smoothingTime}, not 0.01"; }
+    Optional<Mixer<OfflineAudioContext>> rm = plainMixer(buses: 4, length: 512);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Bus master = m.master();
+    float32 g = master.gain();
+    if (g != 1) { return "the master's gain was ${g}, not 1"; }
+    float32 st = master.smoothingTime();
+    if (st != 0.01) { return "the master's smoothing time was ${st}, not 0.01"; }
+    Result<Bus, AudioError> rb = Bus.make(mixer: m, parent: master, options: BusOptions.make());
+    Bus bus = match (give rb) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the bus was ${n}"; } };
+    float32 bg = bus.gain();
+    float32 bs = bus.smoothingTime();
+    if (bg != 1 || bs != 0.01) { return "a bus made at the defaults read ${bg} and ${bs} s, not 1 and 0.01 s"; }
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    Bus again = m.master();
+    string why = takes(r: again.setSmoothingTime(smoothingTime: 0), what: "the master's smoothing time of 0");
+    if (why.isEmpty()) { why = takes(r: again.setGain(gain: 0.5), what: "the master's gain of 0.5"); }
+    if (why.isEmpty()) { why = takes(r: bus.setSmoothingTime(smoothingTime: 0), what: "the bus's smoothing time of 0"); }
+    if (why.isEmpty()) { why = takes(r: bus.setGain(gain: 0.5), what: "the bus's gain of 0.5"); }
+    if (!why.isEmpty()) { return why; }
+    g = master.gain();
+    st = master.smoothingTime();
+    if (g != 0.5 || st != 0) { return "the master set through a copy read ${g} and ${st} s, not 0.5 and 0 s"; }
+    Result<Sound, AudioError> ra = steadyIn(mixer: m, frames: 256, value: 0.5);
+    Sound a = match (give ra) { case Ok(value: x): give x; case Err(error: e): { return "the first sound was refused"; } };
+    Result<Sound, AudioError> rs = steadyIn(mixer: m, frames: 256, value: 0.5);
+    Sound b = match (give rs) { case Ok(value: x): give x; case Err(error: e): { return "the second sound was refused"; } };
+    why = takes(r: b.setBus(bus: bus), what: "the second sound's bus");
+    if (!why.isEmpty()) { return why; }
+    Voice va = voiceOf(r: m.play(sound: a), why: why, what: "the play on the master");
+    if (!why.isEmpty()) { return why; }
+    updates(mixer: m, count: 2);
+    Voice vb = voiceOf(r: m.play(sound: b), why: why, what: "the play on the bus");
+    if (!why.isEmpty()) { return why; }
+    updates(mixer: m, count: 2);
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    AudioBuffer out = match (give ready) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = holds(b: out, channel: 0, from: 0, to: 256, want: 0.25);
+    if (!why.isEmpty()) { return "the sound on the master at 0.5: ${why}"; }
+    why = holds(b: out, channel: 0, from: 256, to: 512, want: 0.125);
+    if (!why.isEmpty()) { return "the sound on a bus at 0.5 under the master at 0.5: ${why}"; }
+    return "";
+}
+
+// A level set while its voices play glides over 10 ms by default (decision 109): a sound of 0.5 on a bus at 1, or on the
+// master when `onMaster`, the level set to 0.5 after the first update, is heard at 0.5 to frame 128, then on a straight
+// line to 0.25 over 480 frames from the frame the change lands in, and at 0.25 from frame 608; the gain reads 0.5 at
+// once.
+unsafe fn string glidesOver10ms(bool onMaster) {
+    Optional<Mixer<OfflineAudioContext>> rm = plainMixer(buses: 4, length: 1024);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Bus master = m.master();
+    Result<Bus, AudioError> rb = Bus.make(mixer: m, parent: master, options: BusOptions.make());
+    Bus bus = match (give rb) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the bus was ${n}"; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    Result<Sound, AudioError> ra = steadyIn(mixer: m, frames: 1024, value: 0.5);
+    Sound a = match (give ra) { case Ok(value: x): give x; case Err(error: e): { return "the sound was refused"; } };
+    string why = "";
+    if (!onMaster) { why = takes(r: a.setBus(bus: bus), what: "the sound's bus"); }
+    if (!why.isEmpty()) { return why; }
+    Voice va = voiceOf(r: m.play(sound: a), why: why, what: "the play");
+    if (!why.isEmpty()) { return why; }
+    m.update();
+    if (onMaster) { why = takes(r: master.setGain(gain: 0.5), what: "the master's gain of 0.5"); }
+    if (!onMaster) { why = takes(r: bus.setGain(gain: 0.5), what: "the bus's gain of 0.5"); }
+    if (!why.isEmpty()) { return why; }
+    float32 g = onMaster ? master.gain() : bus.gain();
+    if (g != 0.5) { return "the gain read ${g} after its set, not 0.5"; }
+    updates(mixer: m, count: 7);
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    AudioBuffer out = match (give ready) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = holds(b: out, channel: 0, from: 0, to: 128, want: 0.5);
+    if (why.isEmpty()) { why = glides(b: out, from: 128, over: 480, start: 1, end: 0.5, scale: 0.5); }
+    if (why.isEmpty()) { why = holds(b: out, channel: 0, from: 608, to: 1024, want: 0.25); }
+    return why;
+}
+
+unsafe fn string busGlides() { return glidesOver10ms(onMaster: false); }
+
+unsafe fn string masterGlides() { return glidesOver10ms(onMaster: true); }
+
+// A smoothing time of 0 steps, and one set applies from the next change: a sound of 0.5 on a bus made with none, set to
+// 0.5 after the first update, steps to 0.25 at frame 128; given 5 ms and set back to 1 after the third, it glides from
+// 0.25 to 0.5 over 240 frames from frame 384, and holds 0.5 from frame 624.
+unsafe fn string stepsAtZero() {
+    Optional<Mixer<OfflineAudioContext>> rm = plainMixer(buses: 4, length: 1024);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Bus master = m.master();
+    Result<Bus, AudioError> rb = Bus.make(mixer: m, parent: master, options: levelled(gain: 1, smoothing: 0));
+    Bus bus = match (give rb) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the bus was ${n}"; } };
+    float32 st = bus.smoothingTime();
+    if (st != 0) { return "a bus made with no smoothing time read ${st} s"; }
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    Result<Sound, AudioError> ra = steadyIn(mixer: m, frames: 1024, value: 0.5);
+    Sound a = match (give ra) { case Ok(value: x): give x; case Err(error: e): { return "the sound was refused"; } };
+    string why = takes(r: a.setBus(bus: bus), what: "the sound's bus");
+    if (!why.isEmpty()) { return why; }
+    Voice va = voiceOf(r: m.play(sound: a), why: why, what: "the play");
+    if (!why.isEmpty()) { return why; }
+    m.update();
+    why = takes(r: bus.setGain(gain: 0.5), what: "the gain of 0.5");
+    if (!why.isEmpty()) { return why; }
+    updates(mixer: m, count: 2);
+    why = takes(r: bus.setSmoothingTime(smoothingTime: 0.005), what: "the smoothing time of 5 ms");
+    if (!why.isEmpty()) { return why; }
+    st = bus.smoothingTime();
+    if (st != 0.005) { return "the smoothing time read ${st} s after its set, not 0.005 s"; }
+    why = takes(r: bus.setGain(gain: 1), what: "the gain of 1");
+    if (!why.isEmpty()) { return why; }
+    updates(mixer: m, count: 5);
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    AudioBuffer out = match (give ready) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = holds(b: out, channel: 0, from: 0, to: 128, want: 0.5);
+    if (why.isEmpty()) { why = holds(b: out, channel: 0, from: 128, to: 384, want: 0.25); }
+    if (why.isEmpty()) { why = glides(b: out, from: 384, over: 240, start: 0.5, end: 1, scale: 0.5); }
+    if (why.isEmpty()) { why = holds(b: out, channel: 0, from: 624, to: 1024, want: 0.5); }
+    return why;
+}
+
+// A sound's bus set while it plays: the voice playing keeps the master, and the next play, of a copy of the sound,
+// goes to the bus at 0.5, so 0.5 is heard to frame 128 and 0.75 after.
+unsafe fn string laterPlays() {
+    Optional<Mixer<OfflineAudioContext>> rm = plainMixer(buses: 4, length: 1024);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Bus master = m.master();
+    Result<Bus, AudioError> rb = Bus.make(mixer: m, parent: master, options: levelled(gain: 0.5, smoothing: 0.01));
+    Bus bus = match (give rb) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the bus was ${n}"; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    Result<Sound, AudioError> ra = steadyIn(mixer: m, frames: 1024, value: 0.5);
+    Sound a = match (give ra) { case Ok(value: x): give x; case Err(error: e): { return "the sound was refused"; } };
+    string why = "";
+    Voice first = voiceOf(r: m.play(sound: a), why: why, what: "the play on the master");
+    if (!why.isEmpty()) { return why; }
+    m.update();
+    Sound c = copy a;
+    why = takes(r: c.setBus(bus: bus), what: "the bus set through a copy");
+    if (!why.isEmpty()) { return why; }
+    Voice second = voiceOf(r: m.play(sound: a), why: why, what: "the play after the bus was set");
+    if (!why.isEmpty()) { return why; }
+    updates(mixer: m, count: 7);
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    AudioBuffer out = match (give ready) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = holds(b: out, channel: 0, from: 0, to: 128, want: 0.5);
+    if (why.isEmpty()) { why = holds(b: out, channel: 0, from: 128, to: 1024, want: 0.75); }
+    return why;
+}
+
+// A bus is held while anything uses it: in a mixer of one bus, a bus the program dropped and its sound moved back to the
+// master plays on through its voice at 0.25, its place held, TooManyBuses, until the update that frees the voice, the
+// update past its end at frame 400; a sound
+// holds its bus until its own drop; and in a mixer of two, a bus holds its parent, both places held until the child's drop.
+unsafe fn string heldWhileUsed() {
+    Optional<Mixer<OfflineAudioContext>> rm = plainMixer(buses: 1, length: 1024);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Bus master = m.master();
+    Result<Bus, AudioError> rb = Bus.make(mixer: m, parent: master, options: levelled(gain: 0.5, smoothing: 0.01));
+    Bus bus = match (give rb) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the bus was ${n}"; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    Result<Sound, AudioError> ra = steadyIn(mixer: m, frames: 400, value: 0.5);
+    Sound a = match (give ra) { case Ok(value: x): give x; case Err(error: e): { return "the sound was refused"; } };
+    string why = takes(r: a.setBus(bus: bus), what: "the sound's bus");
+    if (!why.isEmpty()) { return why; }
+    Voice v = voiceOf(r: m.play(sound: a), why: why, what: "the play");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: a.setBus(bus: master), what: "the sound moved back to the master");
+    if (!why.isEmpty()) { return why; }
+    letGoBus(bus: give bus);
+    why = busRefused(r: Bus.make(mixer: m, parent: master, options: BusOptions.make()), want: "TooManyBuses",
+                     what: "a bus while the voice held the dropped one");
+    if (!why.isEmpty()) { return why; }
+    updates(mixer: m, count: 3);
+    why = busRefused(r: Bus.make(mixer: m, parent: master, options: BusOptions.make()), want: "TooManyBuses",
+                     what: "a bus at frame 384, before the update past the voice's end at 400");
+    if (!why.isEmpty()) { return why; }
+    m.update();
+    if (m.playing(voice: v)) { return "the voice still played at frame 512, past its 400"; }
+    why = busTaken(r: Bus.make(mixer: m, parent: master, options: BusOptions.make()), what: "a bus once the voice was freed");
+    if (!why.isEmpty()) { return why; }
+    updates(mixer: m, count: 4);
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    AudioBuffer out = match (give ready) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = holds(b: out, channel: 0, from: 0, to: 400, want: 0.25);
+    if (why.isEmpty()) { why = holds(b: out, channel: 0, from: 400, to: 1024, want: 0); }
+    if (!why.isEmpty()) { return "the voice on the dropped bus: ${why}"; }
+    // A sound holds its bus until its own drop.
+    Result<Bus, AudioError> rk = Bus.make(mixer: m, parent: master, options: BusOptions.make());
+    Bus kept = match (give rk) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the kept bus was ${n}"; } };
+    why = takes(r: a.setBus(bus: kept), what: "the sound's second bus");
+    if (!why.isEmpty()) { return why; }
+    letGoBus(bus: give kept);
+    why = busRefused(r: Bus.make(mixer: m, parent: master, options: BusOptions.make()), want: "TooManyBuses",
+                     what: "a bus while the sound held the dropped one");
+    if (!why.isEmpty()) { return why; }
+    letGoSound(sound: give a);
+    why = busTaken(r: Bus.make(mixer: m, parent: master, options: BusOptions.make()), what: "a bus once the sound was dropped");
+    if (!why.isEmpty()) { return why; }
+    // A bus holds its parent.
+    Optional<Mixer<OfflineAudioContext>> rm2 = plainMixer(buses: 2, length: 512);
+    Mixer<OfflineAudioContext> m2 = match (give rm2) { case Some(value: x): give x; case None: { return "the mixer of two was refused"; } };
+    Bus top2 = m2.master();
+    Result<Bus, AudioError> rp = Bus.make(mixer: m2, parent: top2, options: BusOptions.make());
+    Bus parent = match (give rp) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the parent was ${n}"; } };
+    Result<Bus, AudioError> rc = Bus.make(mixer: m2, parent: parent, options: BusOptions.make());
+    Bus child = match (give rc) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the child was ${n}"; } };
+    letGoBus(bus: give parent);
+    why = busRefused(r: Bus.make(mixer: m2, parent: top2, options: BusOptions.make()), want: "TooManyBuses",
+                     what: "a bus while the child held its dropped parent");
+    if (!why.isEmpty()) { return why; }
+    letGoBus(bus: give child);
+    Result<Bus, AudioError> r1 = Bus.make(mixer: m2, parent: top2, options: BusOptions.make());
+    Bus one = match (give r1) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "a bus once the child was dropped was ${n}"; } };
+    return busTaken(r: Bus.make(mixer: m2, parent: top2, options: BusOptions.make()), what: "a second bus once the child was dropped");
+}
+
+// Each refusal changes nothing: a gain or a smoothing time below 0 or not finite, or of more frames than the graph counts,
+// is Range, at the make and at a set, the level and the smoothing time kept; a parent or a bus of another mixer is
+// InvalidAccess, the sound's plays still on the master; past busCapacity, 64 by default, is TooManyBuses, a dropped bus's
+// place given back, and a capacity of 0 holds the master alone; one below 0 is NotSupported.
+unsafe fn string refusals() {
+    MixerOptions defaults = MixerOptions.make();
+    if (defaults.busCapacity != 64) { return "MixerOptions' busCapacity was ${defaults.busCapacity}, not 64"; }
+    Optional<Mixer<OfflineAudioContext>> rm = plainMixer(buses: 2, length: 512);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Bus master = m.master();
+    float32 zero = 0;
+    float32 nan = zero / zero;
+    float32 inf = 1.0 / zero;
+    InlineArray<float32>#(4) bad = [-1, nan, inf, -inf];
+    string why = "";
+    isize i = 0;
+    while (i < 4) {
+        float32 w = bad[i];
+        why = busRefused(r: Bus.make(mixer: m, parent: master, options: levelled(gain: w, smoothing: 0.01)), want: "Range",
+                         what: "a bus at a gain of ${w}");
+        if (why.isEmpty()) {
+            why = busRefused(r: Bus.make(mixer: m, parent: master, options: levelled(gain: 1, smoothing: w)), want: "Range",
+                             what: "a bus at a smoothing time of ${w}");
+        }
+        if (!why.isEmpty()) { return why; }
+        i = i + 1;
+    }
+    why = busRefused(r: Bus.make(mixer: m, parent: master, options: levelled(gain: 1, smoothing: 3.0e38)), want: "Range",
+                     what: "a bus at a smoothing time of 3e38 s");
+    if (!why.isEmpty()) { return why; }
+    Result<Bus, AudioError> ra = Bus.make(mixer: m, parent: master, options: levelled(gain: 0.5, smoothing: 0.02));
+    Bus a = match (give ra) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the first bus after the refusals was ${n}"; } };
+    Result<Bus, AudioError> rb = Bus.make(mixer: m, parent: a, options: BusOptions.make());
+    Bus b = match (give rb) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the second bus was ${n}"; } };
+    why = busRefused(r: Bus.make(mixer: m, parent: master, options: BusOptions.make()), want: "TooManyBuses",
+                     what: "a third bus in a mixer of two");
+    if (!why.isEmpty()) { return why; }
+    i = 0;
+    while (i < 4) {
+        float32 w = bad[i];
+        why = refuses(r: a.setGain(gain: w), want: "Range", what: "a gain of ${w}");
+        if (why.isEmpty()) { why = refuses(r: a.setSmoothingTime(smoothingTime: w), want: "Range", what: "a smoothing time of ${w}"); }
+        if (!why.isEmpty()) { return why; }
+        i = i + 1;
+    }
+    why = refuses(r: a.setSmoothingTime(smoothingTime: 3.0e38), want: "Range", what: "a smoothing time of 3e38 s");
+    if (!why.isEmpty()) { return why; }
+    float32 g = a.gain();
+    float32 st = a.smoothingTime();
+    if (g != 0.5 || st != 0.02) { return "after the refused sets the bus read ${g} and ${st} s, not 0.5 and 0.02 s"; }
+    // Another mixer's.
+    Optional<Mixer<OfflineAudioContext>> rm2 = plainMixer(buses: 2, length: 512);
+    Mixer<OfflineAudioContext> other = match (give rm2) { case Some(value: x): give x; case None: { return "the other mixer was refused"; } };
+    Bus otherMaster = other.master();
+    why = busRefused(r: Bus.make(mixer: m, parent: otherMaster, options: BusOptions.make()), want: "InvalidAccess",
+                     what: "a bus under another mixer's master");
+    if (why.isEmpty()) {
+        why = busRefused(r: Bus.make(mixer: other, parent: a, options: BusOptions.make()), want: "InvalidAccess",
+                         what: "a bus of the other mixer under this one's bus");
+    }
+    if (!why.isEmpty()) { return why; }
+    Result<Bus, AudioError> ro = Bus.make(mixer: other, parent: otherMaster, options: levelled(gain: 0.25, smoothing: 0));
+    Bus theirs = match (give ro) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the other mixer's bus was ${n}"; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    Result<Sound, AudioError> rs = steadyIn(mixer: m, frames: 128, value: 0.5);
+    Sound s = match (give rs) { case Ok(value: x): give x; case Err(error: e): { return "the sound was refused"; } };
+    why = refuses(r: s.setBus(bus: theirs), want: "InvalidAccess", what: "a sound's bus of another mixer");
+    if (!why.isEmpty()) { return why; }
+    Voice v = voiceOf(r: m.play(sound: s), why: why, what: "the play after the refused bus");
+    if (!why.isEmpty()) { return why; }
+    m.update();
+    // A dropped bus's place comes back: the child first, then its parent.
+    letGoBus(bus: give b);
+    Result<Bus, AudioError> rc = Bus.make(mixer: m, parent: master, options: BusOptions.make());
+    Bus c = match (give rc) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "a bus after the second's drop was ${n}"; } };
+    updates(mixer: m, count: 3);
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    AudioBuffer out = match (give ready) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = holds(b: out, channel: 0, from: 0, to: 128, want: 0.5);
+    if (!why.isEmpty()) { return "the sound whose bus was refused: ${why}"; }
+    // A capacity of 0 holds the master alone; one below 0 is NotSupported, the context handed back.
+    Optional<Mixer<OfflineAudioContext>> rz = plainMixer(buses: 0, length: 512);
+    Mixer<OfflineAudioContext> z = match (give rz) { case Some(value: x): give x; case None: { return "a mixer of no buses was refused"; } };
+    Bus zm = z.master();
+    why = busRefused(r: Bus.make(mixer: z, parent: zm, options: BusOptions.make()), want: "TooManyBuses",
+                     what: "a bus in a mixer of none");
+    if (!why.isEmpty()) { return why; }
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 512, sampleRate: 48000);
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) { case Ok(value: k): give k; case Err(error: e): { return "the context was refused"; } };
+    MixerOptions below = MixerOptions.make();
+    below.busCapacity = -1;
+    Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> rn = Mixer.make(context: give context, options: below);
+    return match (give rn) {
+        case Ok(value: x): "a busCapacity of -1 was taken";
+        case Err(error: e): { string n = named(e: e.error()); return n == "NotSupported" ? "" : "a busCapacity of -1 was ${n}, not NotSupported"; }
+    };
+}
+
+// The graph's refusals change nothing: in a context whose every row the master and the program's gain hold, a bus's own
+// refusals come first, a gain or a smoothing time out of range Range and a parent of another mixer InvalidAccess, and
+// then a bus is TooManyNodes and takes no place, a bus made once the gain's row is freed, and with that one held and
+// every row too, TooManyBuses; in one whose every connection is held, TooManyConnections; and a set with its ring and
+// backlog full, TooManyCommands, the level kept, and taken once an update has flushed them.
+unsafe fn string graphRefusals() {
+    Optional<Mixer<OfflineAudioContext>> rm = busedIn(buses: 1, nodes: 2, connections: 64, length: 4096, memory: AudioMemory.global());
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Bus master = m.master();
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    Result<GainNode, AudioError> rg = GainNode.make(context: m.context());
+    GainNode g = match (give rg) { case Ok(value: x): give x; case Err(error: e): { return "the program's gain was refused"; } };
+    float32 zero = 0;
+    float32 nan = zero / zero;
+    string why = busRefused(r: Bus.make(mixer: m, parent: master, options: levelled(gain: -1, smoothing: 0.01)), want: "Range",
+                            what: "a bus at a gain of -1 with every row held");
+    if (why.isEmpty()) {
+        why = busRefused(r: Bus.make(mixer: m, parent: master, options: levelled(gain: 1, smoothing: nan)), want: "Range",
+                         what: "a bus at a smoothing time of NaN with every row held");
+    }
+    if (!why.isEmpty()) { return why; }
+    Optional<Mixer<OfflineAudioContext>> rm2 = plainMixer(buses: 2, length: 512);
+    Mixer<OfflineAudioContext> other = match (give rm2) { case Some(value: x): give x; case None: { return "the other mixer was refused"; } };
+    Bus otherMaster = other.master();
+    why = busRefused(r: Bus.make(mixer: m, parent: otherMaster, options: BusOptions.make()), want: "InvalidAccess",
+                     what: "a bus under another mixer's master with every row held");
+    if (!why.isEmpty()) { return why; }
+    why = busRefused(r: Bus.make(mixer: m, parent: master, options: BusOptions.make()), want: "TooManyNodes",
+                     what: "a bus with every row held");
+    if (!why.isEmpty()) { return why; }
+    letGo(node: give g);
+    updates(mixer: m, count: 2);
+    Result<Bus, AudioError> rb = Bus.make(mixer: m, parent: master, options: BusOptions.make());
+    Bus bus = match (give rb) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "a bus once the gain's row was freed was ${n}"; } };
+    why = busRefused(r: Bus.make(mixer: m, parent: master, options: BusOptions.make()), want: "TooManyBuses",
+                     what: "a bus with every bus and every row held");
+    if (!why.isEmpty()) { return why; }
+    // The backlog filled by the program's gains: a set is TooManyCommands, the level kept, then taken after an update.
+    DynamicArray<GainNode> fill = DynamicArray::<GainNode>.empty();
+    OfflineAudioContextOptions fo = OfflineAudioContextOptions.make(length: 512, sampleRate: 48000);
+    fo.framesPerUpdate = 128;
+    fo.nodeCapacity = 64;
+    fo.ringCapacity = 8;
+    fo.backlogCapacity = 8;
+    Result<OfflineAudioContext, AudioError> fmade = OfflineAudioContext.make(options: fo);
+    OfflineAudioContext fc = match (give fmade) { case Ok(value: x): give x; case Err(error: e): { return "the context of a backlog of 8 was refused"; } };
+    Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> rf = Mixer.make(context: give fc, options: MixerOptions.make());
+    Mixer<OfflineAudioContext> mf = match (give rf) { case Ok(value: x): give x; case Err(error: e): { return "the mixer of a backlog of 8 was refused"; } };
+    Bus mfm = mf.master();
+    Result<Bus, AudioError> rk = Bus.make(mixer: mf, parent: mfm, options: levelled(gain: 0.5, smoothing: 0.01));
+    Bus kept = match (give rk) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the bus to set was ${n}"; } };
+    bool full = false;
+    while (!full) {
+        if (fill.length() >= 60) { return "60 gains never filled the ring and the backlog of 8 each"; }
+        Result<GainNode, AudioError> one = GainNode.make(context: mf.context());
+        match (give one) {
+            case Ok(value: x): fill.add(item: give x);
+            case Err(error: e): {
+                string n = named(e: e);
+                if (n != "TooManyCommands") { return "a gain filling the backlog was ${n}, not TooManyCommands"; }
+                full = true;
+            }
+        };
+    }
+    why = refuses(r: kept.setGain(gain: 0.25), want: "TooManyCommands", what: "a set with the backlog full");
+    if (!why.isEmpty()) { return why; }
+    float32 left = kept.gain();
+    if (left != 0.5) { return "a refused set left the gain at ${left}, not 0.5"; }
+    mf.update();
+    why = takes(r: kept.setGain(gain: 0.25), what: "the set after an update");
+    if (!why.isEmpty()) { return why; }
+    left = kept.gain();
+    if (left != 0.25) { return "a set taken left the gain at ${left}, not 0.25"; }
+    Optional<Mixer<OfflineAudioContext>> rc = busedIn(buses: 1, nodes: 8, connections: 1, length: 512, memory: AudioMemory.global());
+    Mixer<OfflineAudioContext> mc = match (give rc) { case Some(value: x): give x; case None: { return "the mixer of one connection was refused"; } };
+    Bus mm = mc.master();
+    why = busRefused(r: Bus.make(mixer: mc, parent: mm, options: BusOptions.make()), want: "TooManyConnections",
+                     what: "a bus with every connection held");
+    if (!why.isEmpty()) { return why; }
+    return "";
+}
+
+// Every budget of the counted allocator at `cells` from 0 up to a mixer's of one bus, over a context of two rows: each make
+// short of it OutOfMemory, leaving no block drawn and handing the context back, and the make that fits drawing four
+// blocks and kept in `held`; some refused after the third draw. "" or why not.
+unsafe fn string mixerSwept(UnsafePtr<int64> cells, ref Optional<Mixer<OfflineAudioContext>> held) {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 512, sampleRate: 48000);
+    o.framesPerUpdate = 128;
+    o.nodeCapacity = 2;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) { case Ok(value: x): give x; case Err(error: e): { return "the context was refused"; } };
+    int64 budget = 0;
+    int64 most = 0;
+    while (true) {
+        if (budget > 1048576) { return "no budget up to 1 MiB made a mixer"; }
+        cells[3] = budget;
+        int64 draws = cells[2];
+        MixerOptions mo = MixerOptions.make();
+        mo.voiceCapacity = 8;
+        mo.soundCapacity = 8;
+        mo.busCapacity = 1;
+        mo.memory = countedIn(cells: cells);
+        Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> rm = Mixer.make(context: give context, options: mo);
+        match (give rm) {
+            case Ok(value: x): {
+                int64 d = cells[2] - draws;
+                if (d != 4) { return "the mixer's make drew ${d} blocks, where 4 were due: its state, ids, rows and master's"; }
+                if (most < 3) { return "no budget refused a mixer after its third draw: its master's state was not drawn with its own, ${most} draws before the last refusal"; }
+                Optional<Mixer<OfflineAudioContext>> got = Optional::Some(value: give x);
+                held = give got;
+                return "";
+            }
+            case Err(error: e): {
+                string n = named(e: e.error());
+                if (n != "OutOfMemory") { return "a mixer with a budget of ${budget} B was ${n}, not OutOfMemory"; }
+                if (cells[0] != 0) { return "a mixer refused with a budget of ${budget} B left ${cells[0]} blocks drawn"; }
+                if (cells[2] - draws > most) { most = cells[2] - draws; }
+                context = match (give e) { case Refused(error: w, context: back): give back; };
+            }
+        };
+        budget = budget + 1;
+    }
+}
+
+// A bus's state is drawn from its mixer's memory, one block, before its node, and the master's at the mixer's make, with
+// the mixer's own, before the master's node: every budget short of a mixer's is OutOfMemory, no block left drawn, the
+// context handed back with its one row free, some refused after the mixer's third draw, and the make that fits draws
+// four blocks, its state, ids, rows and master's; every budget short of a bus's is OutOfMemory, no block left drawn, its
+// place given back and no node made, a bus then taken though the context holds one row past the master.
+unsafe fn string drawsFromMemory() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    UnsafePtr<int64> c = addr(of: cells[0]);
+    Optional<Mixer<OfflineAudioContext>> held = Optional::None;
+    string swept = mixerSwept(cells: c, held: held);
+    if (!swept.isEmpty()) { return swept; }
+    Mixer<OfflineAudioContext> m = match (give held) { case Some(value: x): give x; case None: { return "the mixer was not held"; } };
+    Bus master = m.master();
+    int64 drawn = cells[1];
+    int64 blocks = cells[0];
+    int64 room = drawn;
+    bool taken = false;
+    while (!taken) {
+        if (room > drawn + 4096) { return "no budget up to 4 KiB past the mixer's took a bus"; }
+        cells[3] = room;
+        int64 before = cells[2];
+        Result<Bus, AudioError> rb = Bus.make(mixer: m, parent: master, options: BusOptions.make());
+        string n = match (give rb) { case Ok(value: x): ""; case Err(error: e): named(e: e); };
+        int64 drew = cells[2] - before;
+        if (n.isEmpty()) {
+            taken = true;
+            if (drew != 1) { return "a bus drew ${drew} blocks, where 1 was due: its state"; }
+        } else {
+            if (n != "OutOfMemory") { return "a bus with a budget of ${room} B was ${n}, not OutOfMemory"; }
+            if (cells[0] != blocks) { return "a bus refused with a budget of ${room} B left ${cells[0]} blocks drawn, where ${blocks} were due"; }
+        }
+        room = room + 1;
+    }
+    cells[3] = -1;
+    if (room == drawn + 1) { return "a bus was taken with no room past what the mixer drew"; }
+    return "";
+}
+
+unsafe fn void busTests(ref Tally t) {
+    t.verdict(name: "buses: a sound's voices play through its bus at its level, from its first frame, the master's by default",
+              why: playsThroughItsBus());
+    t.verdict(name: "buses: buses nest, a voice heard at its bus's level times each parent's", why: nests());
+    t.verdict(name: "buses: the master is a bus, every copy of it the one master, its level heard by every voice",
+              why: masterLevel());
+    t.verdict(name: "buses: a bus's level set while its voices play glides over 10 ms from where it lands", why: busGlides());
+    t.verdict(name: "buses: the master's level glides over 10 ms too", why: masterGlides());
+    t.verdict(name: "buses: a smoothing time of 0 steps, and one set applies from the next change", why: stepsAtZero());
+    t.verdict(name: "buses: a sound's bus set while it plays takes its next play, the voice playing keeping its own",
+              why: laterPlays());
+    t.verdict(name: "buses: a bus is held while a voice, a sound or a bus under it uses it, its place given back after",
+              why: heldWhileUsed());
+    t.verdict(name: "buses: a refused make or set changes nothing, busCapacity bounding the buses under the master",
+              why: refusals());
+    t.verdict(name: "buses: the graph's refusals of a bus change nothing", why: graphRefusals());
+    t.verdict(name: "buses: a bus's state is drawn from its mixer's memory, one block, the master's at the mixer's make",
+              why: drawsFromMemory());
+}

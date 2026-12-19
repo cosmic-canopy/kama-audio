@@ -303,6 +303,18 @@
           },
           "code": 144329,
           "why": "AUD-49's step 1 measured again at its commit (a107f4a), as CI's Linux job measured it to the byte: the entry before was measured before that commit's last two changes to the code"
+        },
+        {
+          "date": "2026-12-19",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 87567,
+            "loop.js": 13782,
+            "loop-worklet.js": 44359
+          },
+          "code": 145708,
+          "why": "A buffer source's pause and resume (AUD-49's step 2, decision 113): the audio side's two commands, a player's ramp, its held frames and its level applied in the render"
         }
       ]
     },
@@ -583,6 +595,17 @@
           },
           "code": 100421,
           "why": "AUD-49's step 1 measured again at its commit (a107f4a), as CI's Linux job measured it to the byte: the entry before was measured before that commit's last two changes to the code"
+        },
+        {
+          "date": "2026-12-19",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 87353,
+            "loop.js": 13660
+          },
+          "code": 101013,
+          "why": "A buffer source's pause and resume (AUD-49's step 2, decision 113): the audio side's two commands, a player's ramp, its held frames and its level applied in the render"
         }
       ]
     },
@@ -876,6 +899,18 @@
           },
           "code": 142811,
           "why": "AUD-49's step 1 measured again at its commit (a107f4a), as CI's Linux job measured it to the byte: the entry before was measured before that commit's last two changes to the code"
+        },
+        {
+          "date": "2026-12-19",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 86130,
+            "loop.js": 13769,
+            "loop-worklet.js": 44359
+          },
+          "code": 144258,
+          "why": "A buffer source's pause and resume (AUD-49's step 2, decision 113): the audio side's two commands, a player's ramp, its held frames and its level applied in the render"
         }
       ]
     }

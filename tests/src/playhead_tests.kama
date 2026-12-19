@@ -12,7 +12,7 @@ import { Tally, takes, bufferSourceIn, bufferOf,
          audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer,
          audio::RenderRequest, audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions };
 
-export { playheadTests, placed, unplaced };
+export { playheadTests, placed, unplaced, quantaOf, updates };
 
 // ---- helpers ----------------------------------------------------------------------------------------------------------
 

@@ -63,6 +63,18 @@
           },
           "code": 160008,
           "why": "AUD-49's step 1 measured again at its commit (a107f4a), as CI's Linux job measured it to the byte: the entry before was measured before that commit's last two changes to the code"
+        },
+        {
+          "date": "2026-12-19",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 103134,
+            "sfx.js": 13850,
+            "sfx-worklet.js": 44359
+          },
+          "code": 161343,
+          "why": "A buffer source's pause and resume (AUD-49's step 2, decision 113): the audio side's two commands, a player's ramp, its held frames and its level applied in the render"
         }
       ]
     },
@@ -123,6 +135,17 @@
           },
           "code": 115970,
           "why": "AUD-49's step 1 measured again at its commit (a107f4a), as CI's Linux job measured it to the byte: the entry before was measured before that commit's last two changes to the code"
+        },
+        {
+          "date": "2026-12-19",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 103080,
+            "sfx.js": 13729
+          },
+          "code": 116809,
+          "why": "A buffer source's pause and resume (AUD-49's step 2, decision 113): the audio side's two commands, a player's ramp, its held frames and its level applied in the render"
         }
       ]
     }

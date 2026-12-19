@@ -97,6 +97,20 @@ type resource AudioBufferSourceNode implements AudioNode, Copyable<This>(bare: g
         return this.hold.stopWithFade(when: when, fade: fade);
     }
 
+    // Pauses the source with a fade, not Web Audio's (decision 113): every channel ramps linearly to 0 over `fade`
+    // seconds from `when`, or from the quantum the call lands in, its playhead moving through the fade; then it holds,
+    // silent, its playhead still and its `duration` too, its node kept, reporting no end. The latest pause or resume
+    // wins, as a later stop does: one landing before the last has begun replaces it, and one landing on a fade under
+    // way takes over from the level reached, to its own at its own end, so a pause of a source held changes nothing. A
+    // stop still ends it at its time, paused or not. Released while held for good, it ends and is freed. Its refusals
+    // are `stopWithFade`'s, and after its end it changes nothing.
+    public fn Result<Unit, AudioError> pause(float64 when, float64 fade) { return this.hold.pause(when: when, fade: fade); }
+
+    // Resumes the source as `pause` pauses it: from `when`, its output ramps from the level held back up to 1 over
+    // `fade` seconds, and it reads on from where it held, so nothing is heard twice. A frame at level 0 reads nothing.
+    // A resume of a source playing changes nothing.
+    public fn Result<Unit, AudioError> resume(float64 when, float64 fade) { return this.hold.resume(when: when, fade: fade); }
+
     // Whether the source has ended (Web Audio's `ended` event, polled): its buffer played, its duration spent or its stop
     // reached, read on the way back by an `update()`.
     public const fn bool ended() { return this.hold.ended(); }

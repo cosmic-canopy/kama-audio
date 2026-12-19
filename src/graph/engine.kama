@@ -50,6 +50,10 @@
 //   the way back, Web Audio's `ended`, and, released, it can no longer sound, so the walk is due. From the next quantum
 //   on it is silent, held or not, as Chromium's finished source, so what it fed sums the same whenever the program
 //   drops it.
+// - **A buffer source's pause and resume ramp its level** (decision 113): its player keeps one ramp, the latest call's,
+//   from the level held before it, or reached under way, to 0 or to 1. A frame at level 0 reads nothing, so its
+//   playhead and its duration stand still, and a quantum it is held through writes nothing. Its stop ends it all the
+//   same, and released and held for good it ends, as at its stop, so the walk frees it.
 // - **A node's parameters are computed at every frame** (decisions 32 and 40 to 42, `automation.kama`): a gain
 //   multiplies its input by its gain's value at each frame, and a constant's output is its offset's value. A parameter's
 //   command adds to or cuts its timeline in the quantum it lands in, its frame as the call sent it, so a command landing
@@ -144,7 +148,8 @@ type value BufferView {
 
 // A buffer source's playback, at its slot: the buffer it plays (0 for none yet), its start's offset and duration in
 // seconds (a duration below 0 for none), and, once its buffer is known, its playhead and the frames of its duration left,
-// in the buffer's frames; and its loop, Web Audio's attributes in seconds.
+// in the buffer's frames; its loop, Web Audio's attributes in seconds; and its pause's or its resume's ramp (decision
+// 113), its level at 1 until one lands.
 type value Player {
     public int64 buffer = 0;
     public float64 offset = 0;
@@ -152,9 +157,13 @@ type value Player {
     public float64 position = 0;
     public float64 remaining = -1;
     public bool loop = false;
+    public bool paused = false;  // its last ramp a pause's, to 0, or a resume's, to 1: beside `loop`, in its padding
     public float64 loopStart = 0;
     public float64 loopEnd = 0;
     public float64 lead = 0;     // its start's frame after its time, in the context's frames, until its first frame
+    public int64 pauseFrom = 0;  // its ramp's first frame
+    public int64 pauseFrames = 0;
+    public float64 pauseLevel = 1;   // its level up to that frame
 
     public ctor make() {
         this.buffer = 0;
@@ -163,9 +172,35 @@ type value Player {
         this.position = 0;
         this.remaining = -1;
         this.loop = false;
+        this.paused = false;
         this.loopStart = 0;
         this.loopEnd = 0;
         this.lead = 0;
+        this.pauseFrom = 0;
+        this.pauseFrames = 0;
+        this.pauseLevel = 1;
+    }
+
+    // Its level at `frame` by its pause or its resume (decision 113): the level held before its ramp up to the ramp's
+    // first frame, its target from the ramp's end, 0 paused and 1 resumed, and between them the line from one to the
+    // other, at k frames into n (level × (n − k) + target × k) / n.
+    @noheap public const fn float64 levelAt(int64 frame) {
+        if (frame < this.pauseFrom) { return this.pauseLevel; }
+        int64 k = frame - this.pauseFrom;
+        float64 target = this.paused ? 0 : 1;
+        if (k >= this.pauseFrames) { return target; }
+        return (this.pauseLevel * cast<float64>(this.pauseFrames - k) + target * cast<float64>(k)) / cast<float64>(this.pauseFrames);
+    }
+
+    // Whether its pause holds it from `frame` on, for good unless a resume comes: paused, its fade done.
+    @noheap public const fn bool heldFrom(int64 frame) { return this.paused && frame >= this.pauseFrom + this.pauseFrames; }
+
+    // Whether its level is `level` at every frame of the quantum from `frame`: the whole quantum before its ramp, or
+    // past its end.
+    @noheap public const fn bool steadyAt(int64 frame, float64 level) {
+        float64 target = this.paused ? 0 : 1;
+        return (frame + QUANTUM <= this.pauseFrom && this.pauseLevel == level)
+            || (frame >= this.pauseFrom + this.pauseFrames && target == level);
     }
 }
 
@@ -533,7 +568,9 @@ type resource Engine {
                             // Ended, it is silent from the next quantum on, held or not, as Chromium's finished source.
                             if (!n.ended) {
                                 bool done = this.renderBuffer(slot: slot, start: n.start, stop: n.stop);
-                                if (n.start >= 0 && (done || (n.stop >= 0 && n.stop <= this.clock + QUANTUM))) {
+                                // Released and held by its pause for good, it can sound no more (decision 113).
+                                bool shelved = n.released && this.players[slot].heldFrom(frame: this.clock + QUANTUM);
+                                if (n.start >= 0 && (done || shelved || (n.stop >= 0 && n.stop <= this.clock + QUANTUM))) {
                                     EngineNode now = n;
                                     now.ended = true;
                                     bool set = this.nodes.set(id: id, value: now);
@@ -618,6 +655,9 @@ type resource Engine {
         if (start < 0 || start >= this.clock + QUANTUM) { return false; }
         Player p = this.players[slot];
         if (p.buffer == 0) { return false; }
+        // Held by its pause through the quantum (decision 113): silent, its playhead where it is.
+        if (p.steadyAt(frame: this.clock, level: 0)) { return false; }
+        bool open = p.steadyAt(frame: this.clock, level: 1);
         Optional<BufferView> held = this.views.at(id: p.buffer);
         BufferView v = match (held) { case Some(value: x): x; case None: { return false; } };
         int64 from = start > this.clock ? start - this.clock : 0;
@@ -669,7 +709,11 @@ type resource Engine {
             if (p.loop && step >= 0 && p.position >= loopEnd) { p.position = loopStart; }
             if (p.loop && step < 0 && p.position < loopStart) { p.position = loopStart; }
             bool past = !p.loop && (step >= 0 ? p.position >= frames : p.position < 0);
-            if (past || (p.duration >= 0 && p.remaining <= 0)) {
+            if (!open && p.levelAt(frame: this.clock + i) == 0) {
+                // A frame its pause holds (decision 113): silent, reading nothing, so nothing counts toward its
+                // duration.
+                i = i + 1;
+            } else if (past || (p.duration >= 0 && p.remaining <= 0)) {
                 done = true;
             } else {
                 // Going backwards, a playhead at or past the buffer's end is past its last frame: a silent frame, as Web
@@ -730,7 +774,25 @@ type resource Engine {
         if (folded && played) { this.downMixedCount = this.downMixedCount + 1; }
         this.outputs[slot].channels = channels;
         this.outputs[slot].silent = false;
+        if (!open) { this.applyPause(slot: slot, p: p); }
         return done;
+    }
+
+    // A buffer source's level by its pause or its resume (decision 113): each frame of its block, every channel it
+    // rendered, times its level there (`Player.levelAt`), worked in float64 and rounded once to a float32, as a fade.
+    @noheap fn void applyPause(int64 slot, Player p) {
+        int64 channels = cast<int64>(this.outputs[slot].channels);
+        int64 i = 0;
+        while (i < QUANTUM) {
+            float32 g = cast<float32>(p.levelAt(frame: this.clock + i));
+            int64 ch = 0;
+            while (ch < channels) {
+                int64 at = this.sampleAt(slot: slot, channel: ch) + i;
+                this.blocks[at] = this.blocks[at] * g;
+                ch = ch + 1;
+            }
+            i = i + 1;
+        }
     }
 
     // The playhead's step a frame for the buffer source in `slot` this quantum: its two parameters at the quantum's
@@ -1176,6 +1238,8 @@ type resource Engine {
                     case None: { this.refusedCount = this.refusedCount + 1; }
                 };
             }
+            case Pause(node: id, frame: f, fade: over): { this.pauseAt(id: id, frame: f, over: over, paused: true); }
+            case Resume(node: id, frame: f, fade: over): { this.pauseAt(id: id, frame: f, over: over, paused: false); }
             case Install(buffer: b, samples: p, frames: f, channels: c, rate: r): {
                 if (!this.views.put(id: b, value: BufferView.make(data: p, frames: f, channels: c, rate: r))) {
                     this.refusedCount = this.refusedCount + 1;
@@ -1584,6 +1648,43 @@ type resource Engine {
             case Some(value: n): this.outputs[slotOf(id: id)].muted;
             case None: false;
         };
+    }
+
+    // A buffer source's pause, or its resume (decision 113): from its frame, or from the quantum it lands in when that
+    // has passed, counted late unless at 0, its level ramps over `over` frames to 0 paused or to 1 resumed. The latest
+    // wins, as a later stop does: one landing on a ramp under way takes over where it lands, from the level reached, to
+    // its own target at its own end; otherwise it replaces any ramp not yet begun, from the level held before it. So
+    // the output never steps. Refused and counted, as a stop, for a node not a source or not started; after its end it
+    // changes nothing, an ended source rendering nothing.
+    @noheap fn void pauseAt(int64 id, int64 frame, int64 over, bool paused) {
+        Optional<EngineNode> held = this.nodes.at(id: id);
+        bool playing = match (held) {
+            case Some(value: n): n.kind.isSource() && n.start >= 0;
+            case None: false;
+        };
+        if (!playing) {
+            this.refusedCount = this.refusedCount + 1;
+            return;
+        }
+        int64 from = frame;
+        if (frame < this.clock) {
+            from = this.clock;
+            // A call at 0 is Web Audio's "now", with no time of its own: never late.
+            if (frame > 0) { this.countLate(frame: frame); }
+        }
+        int64 slot = slotOf(id: id);
+        Player p = this.players[slot];
+        float64 level = p.levelAt(frame: this.clock);
+        if (p.pauseFrom < this.clock && this.clock < p.pauseFrom + p.pauseFrames) {
+            p.pauseFrom = this.clock;
+            p.pauseFrames = from + over - this.clock;
+        } else {
+            p.pauseFrom = from;
+            p.pauseFrames = over;
+        }
+        p.pauseLevel = level;
+        p.paused = paused;
+        this.players[slot] = p;
     }
 
     // A call due at `frame`, before this quantum's, applied in it: counted late, and by how many frames (AUD-48).

@@ -1333,17 +1333,42 @@ natively. What it built is SPEC.md; how, session by session, follows.
            records among them; `kama check` on the package and both examples; check-features and check-roadmap.
        - **CI on `febe8fd`** (`a107f4a`'s code): Linux red on the render's instructions, the loop's 17,271,624 a second
          of audio (13,125 more, 0.08 %) and sfx's 79,332,302 (32,491 more, 0.04 %), each held node's row staging its
-         playhead each quantum, recorded from that job's lines; and Linux and Windows red on the loop's page route, 144,329
-         B of web code, 57 over the record. **The web size was mine:** I measured the five routes before the commit's last
-         two changes to the code and wrote those records, and quoted their growth against Linux's records, which is
-         where "79 to 350 B" came from. Measured again here at the commit, each route matched CI's Linux job to the
-         byte, so the Mac and Linux build the same web code, and each route's record took a new entry from that measure
-         with that reason, four of the five lower and the loop's page route 57 B higher. FEATURES' WAV row now reads
-         1.5 KB, the page route less page-no-wav, 1,518 B where it was 1,394: the page route's wasm 120 B more with the
-         step, page-no-wav's 21 B less, a difference of two compressed builds (check-features). Measured at the same commit on the same host, the step's growth is 12 to 217 B.
-         Windows' players' "the context was refused" lines were there as always (step 0).
-       - **Next:** AUD-49's step 2, `pause(when:, fade:)` and `resume(when:, fade:)` on a buffer source, with the rules
-         decision 113 leaves to the build laid out first; then its step 3, the mixer's; then AUD-30's second part with
+         playhead each quantum, recorded from that job's lines; and Linux and Windows red on the loop's page route,
+         144,329 B of web code, 57 over the record. **The web size was mine:** I measured the five routes before the
+         commit's last two changes to the code and wrote those records, and quoted their growth against Linux's records,
+         which is where "79 to 350 B" came from. Measured again here at the commit, each route matched CI's Linux job to
+         the byte, so the Mac and Linux build the same web code, and each route's record took a new entry from that
+         measure with that reason, four of the five lower and the loop's page route 57 B higher (`a852fe3`). Measured at
+         the same commit on the same host, the step's growth is 12 to 217 B. FEATURES' WAV row then read 1.5 KB, the
+         page route less page-no-wav, 1,518 B where it was 1,394: the page route's wasm 120 B more with the step,
+         page-no-wav's 21 B less, a difference of two compressed builds (check-features). Windows' players' "the context
+         was refused" lines were there as always (step 0).
+       - **CI on `a852fe3`:** green on Linux, Windows and macOS, the two instruction records and the five routes held.
+       - **AUD-49's step 2 built, test-first** (decision 113, its rules settled in the build and recorded there): a
+         buffer source's `pause(when:, fade:)` and `resume(when:, fade:)`. Each source keeps one ramp, the latest
+         call's, which takes over one under way from the level reached or replaces one not begun, as a later stop does;
+         a frame at level 0 reads nothing, so the playhead and a `duration` hold and nothing is heard twice; a stop ends
+         it paused or not, the two levels multiplied; a pause before its start's frame holds it at its offset; and a
+         released source held for good ends and is freed. Two commands of a stop's size, so the page route carries them
+         as they are. The mixer's is step 3.
+         - **Its cases:** the `pause` cases, 10, each seen red against stubs that took every call and did nothing, and
+           the page route's one, read on both routes. 36 mutations: 34 caught, 28 as first written and six after five
+           sharpenings, and 2 shown equivalent (SPEC.md § Proved by mutation, A source's pause). Taking a ramp over and
+           replacing it coincide for a call made now, so a resume called ahead now lands on a fade under way; a ramp due
+           as a later call lands, and one ending as it lands, each have a case; the held start begins between frames, so
+           its fraction is seen dropped; and each command is said with its fade and without. 718 cases natively in
+           debug, 698 on wasm under node.
+         - **Its records, each with its reason:** a node row 1,701 B in stereo (1,673 on wasm32), the player's ramp 24
+           with its flag in the loop's padding; the rest 7,404 (6,640) and a context at the defaults 2,723,564
+           (2,669,552); the loop's and sfx's contexts 24,600 B more on each leg, 24 B in each of 1,025 slots. The web
+           code 592 to 1,447 B more a route: the loop's page route 145,708 B and sfx's 161,343, of which the worklet's
+           JS is 713 more, the audio side's engine being in it as well as in the page's wasm. Measured first before the
+           last edits to the code's comments and the order of its declarations, every route came out 11 to 156 B lower
+           at the code committed, the build carrying the code's lines and order, so each entry was written again from
+           that measure before the commit. FEATURES' budgets 145.7 KB · 2.67 MB and 161.3 KB · 2.69 MB, and WAV's 1.4 KB
+           still (1,450 B). The render's instructions are CI's Linux job's to count, after the push.
+       - **Next:** AUD-49's step 3, the mixer's `pause(voice:)` and `resume(voice:)` at its sound's fade, with whether a
+         paused voice counts against its sound's limit and can be stolen laid out first; then AUD-30's second part with
          AUD-50. And the loop's times re-recorded on a quiet machine, with the pool's reason: this Mac was busy with
          kama's own session again (a load of 3 to 8).
 
@@ -6184,6 +6209,24 @@ Those questions stay in kyoten's `audio.md`.
      - **Left to the build, for the owner to object to:** a resume of a source not paused, a second pause, a pause
        landing inside a stop's fade or a stop inside a pause's, and whether a paused voice counts against its sound's
        limit and can be stolen, which AUD-30's virtual voices settle.
+     - **Settled in step 2's build** (2026-12-19), each as a stop's rules already have it, for the owner to object to:
+       - **one ramp, the latest call's:** a pause or a resume landing on one under way takes over where it lands, from
+         the level reached, to its own target at its own end; one landing before the last has begun replaces it whole,
+         from the level held before it, as a later stop replaces an earlier one (decision 107). So a resume of a source
+         not paused and a second pause of one held change nothing, and a pause and a resume called together, the
+         resume later, leave it playing: the program meant the last thing it said. A pause queue was turned down, a
+         second timeline beside the parameters' with nothing asking for it;
+       - **a frame at level 0 reads nothing:** the playhead moves on every frame heard, so a pause's fade plays on
+         through it and a resume's first frame, at 0, is held, and the frame after reads where it stopped. One rule
+         gives "nothing heard twice" and a `duration` held by a pause;
+       - **a stop and a pause are two levels, multiplied:** a pause inside a stop's fade cannot delay its end, and a
+         stop inside a pause's fade ends it at its own frame;
+       - **a pause before its start's frame holds it from there:** its start is still reported, and it is found held at
+         its offset, the start's fraction of a frame dropped with the quantum it is held through;
+       - **a released source held for good ends:** paused, its fade done, it can sound no more, so it ends in that
+         quantum and is freed, where it would otherwise hold its row forever. Released with a resume still due, it
+         plays on;
+       - the mixer's voice and its sound's limit stay with step 3.
 
 ## Where the truth is
 

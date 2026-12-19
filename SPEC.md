@@ -450,24 +450,24 @@ made:
 
   | Capacity | Default | A row | wasm32 | At the default | wasm32 | Share |
   |---|---:|---:|---:|---:|---:|---:|
-  | `nodeCapacity` | 1,024 | 1,677 | 1,649 | 1,717,248 | 1,688,576 | 63.6 % |
-  | `eventCapacity` | 4,096 | 72 | 72 | 294,912 | 294,912 | 10.9 % |
-  | `bufferCapacity` | 1,024 | 200 | 176 | 204,800 | 180,224 | 7.6 % |
-  | `backlogCapacity` | 4,096 | 40 | 40 | 163,840 | 163,840 | 6.1 % |
+  | `nodeCapacity` | 1,024 | 1,701 | 1,673 | 1,741,824 | 1,713,152 | 64.0 % |
+  | `eventCapacity` | 4,096 | 72 | 72 | 294,912 | 294,912 | 10.8 % |
+  | `bufferCapacity` | 1,024 | 200 | 176 | 204,800 | 180,224 | 7.5 % |
+  | `backlogCapacity` | 4,096 | 40 | 40 | 163,840 | 163,840 | 6.0 % |
   | `parameterCapacity` | 1,280 | 108 | 108 | 138,240 | 138,240 | 5.1 % |
-  | `connectionCapacity` | 4,096 | 32 | 32 | 131,072 | 131,072 | 4.9 % |
+  | `connectionCapacity` | 4,096 | 32 | 32 | 131,072 | 131,072 | 4.8 % |
   | `ringCapacity` | 1,024 | 40 | 40 | 40,960 | 40,960 | 1.5 % |
   | `suspendCapacity` | 64 | 8 | 8 | 512 | 512 | 0.02 % |
-  | the rest | | | | 6,868 | 6,104 | 0.3 % |
-  | **the context** | | | | **2,698,452** | **2,644,440** | |
+  | the rest | | | | 6,892 | 6,128 | 0.3 % |
+  | **the context** | | | | **2,723,052** | **2,669,040** | |
 
   - **A node row** is its slot in every part sized for the nodes (§ Parameters, Tested): its blocks, a quantum of
-    float32s for each channel a node carries, 1,024 of its bytes in stereo and 38.9 % of the context, then its
+    float32s for each channel a node carries, 1,024 of its bytes in stereo and 38.5 % of the context, then its
     parameters, the way back's three reports, 24 bytes each since a start's carries its frame, and the frame its source
     started on (decision 111), its snapshot's three copies, 72 bytes with a buffer source's playhead (decision 113),
     its place in the held list, the head of its
-    chain of the pool's chunks on each side (decision 105), and its record on the audio side, 56 bytes with a source's
-    fade (decision 107).
+    chain of the pool's chunks on each side (decision 105), its record on the audio side, 56 bytes with a source's
+    fade (decision 107), and a buffer source's playback, 80 bytes with its pause's ramp (decision 113).
   - **`parameterCapacity`** is counted in parameters, two a chunk, so a chunk's 216 bytes are 108 a parameter: on each
     side its two parameters' list heads and their states or current values and its link in its chain, and its
     snapshot's row, whose playhead a chunk's row holds none of (§ Parameters, The pool of a node's parameters).
@@ -1462,7 +1462,8 @@ The pool adds two (decisions 105 and 106): `Chain(node, chunk)`, a chunk of the 
   - a freed node's events come back, one at frame 0 too;
   - a node the render does not run passes its events all the same;
   - each call sends its frame, a ramp with nothing before it its anchor first, naming the ramp's frame;
-  - an event takes 72 bytes (64 until the curve), and a node row 1,677 in stereo on a 64-bit target and 1,649 on wasm32,
+  - an event takes 72 bytes (64 until the curve), and a node row 1,701 in stereo on a 64-bit target and 1,673 on wasm32,
+    a buffer source's playback 80 of them (1,677 and 1,649 until its pause's ramp, decision 113),
     its three reports on the way back 72 of them and the frame its source started on 8 (1,605 and 1,577 until a start's
     report, decision 111, which made every report 24 bytes where it was 16),
     the snapshot's three copies of its row 72 of them (1,653 and 1,625 until its playhead, decision 113), its place in the audio side's list of the held 8, the heads
@@ -1686,6 +1687,55 @@ Web Audio's § AudioBufferSourceNode).
   - in a context of one row, a source made in the slot of one that played through, was held three quanta and was
     freed reads none before an update, the snapshot's row still naming the first and its playhead, and none after its
     make landed, its buffer set and never started.
+- **`pause(when:, fade:)` and `resume(when:, fade:)` pause it and resume it with a fade** (decision 113; not Web
+  Audio's, whose source has neither: a page stops it and makes another): from `when`'s frame, or the quantum the call
+  lands in when that has passed, counted late unless at 0, its output, every channel, ramps linearly over the fade's
+  frames to 0 paused or to 1 resumed, at k frames into n from level a to b (a × (n − k) + b × k) / n, worked in float64
+  and rounded once to a float32, as a stop's fade. **A frame at level 0 is held:** silent, reading nothing, so its
+  playhead and its duration stand still and the frame after reads where it stopped. So a pause's fade plays on through
+  its frames and holds at its end, a resume's first frame is held, and nothing is heard twice. Held, it keeps its node
+  and reports no end, and a quantum it is held through writes nothing, as a silent node. **The latest pause or resume
+  wins,** as a later stop does (decision 107): one landing on a ramp under way takes over where it lands, from the level
+  reached, to its own target at its own end; one landing before the last has begun replaces it whole, from the level
+  held before it. So a resume of a source playing and a pause of one held change nothing, and a pause and a resume
+  called together, the resume later, leave it playing. **One clock:** a stop ends it at its frame, paused or not, the
+  stop's fade times the pause's level; and a pause before its start's frame holds it from there, so its start, still
+  reported, finds it held at its offset. Released while held for good, paused and its fade done, it can sound no more,
+  so it ends in that quantum and is freed (decision 4). Its refusals are `stopWithFade`'s, and after its end it changes
+  nothing. Each crosses as its own command, carrying its frames, so the page route carries it as it is. It costs 24
+  bytes a node row, the player's ramp, its flag in the loop's padding.
+- **Its pause, tested** (`tests/src/pause_tests.kama`, the `pause` cases, 10 of them, each seen red against stubs that
+  took every call and did nothing, and proved by mutation (§ Proved by mutation, A source's pause)), at 48 kHz on a
+  counting buffer, frame k holding k + 1:
+  - paused at frame 300 with no fade it reads 300 frames at 384 and at 640, is silent from 300 to 700, and resumed at
+    700 counts on from 301, reading 624 at 1,024, with no end;
+  - paused from 256 over 128 it is (257 + k) (128 − k) / 128 and reads 384 at 384, where its fade ends; resumed then
+    from 600 over 256, it holds until 600, frame 600 is silent and reads nothing, then (384 + k) k / 256, then full from
+    856, and it reads 807 at 1,024;
+  - the latest wins: two resumes of a source playing change nothing; a pause at 300 replaced by a resume at 500 before
+    it began never pauses; a pause now over 256 and a pause at 300 over 64, landing together, play on to 300 and fade
+    from there, the first having rendered nothing; a pause of a source held changes nothing; a resume at 320 over 64,
+    landing at 256 on a pause from 128 over 256, takes it over there from 0.5, to 1 at 384, not holding 0.5 until 320;
+    and a pause landing at 384 on a resume from 256 over 256, at 0.5 having read 127 frames, turns it down to 0 at 512;
+  - held from 128 and stopped at 600, it has not ended at 512 and has at 640; a pause from 256 over 128 inside a stop's
+    fade from 128 over 512 multiplies with it, holds it silent from 384, and it still ends at 640; a stop at 256 inside
+    a pause's fade from 128 over 512 ends it there;
+  - started for 400 frames, paused at 200 and resumed at 600, it counts to 200, is silent to 600, counts from 201 to 400
+    by 800 and ends, reading 400;
+  - started at 512.5, so at frame 513 half a frame after its time, 100 frames in, paused at 256 and resumed at 768 once
+    384 frames are rendered, it reports its start at 513, reads 100 at 640, its start's fraction dropped with the
+    quantum it was held through, and counts on from 101;
+  - a pause over 64 frames and a resume at frame 100, landing at 256 and 512, are each counted late and take effect
+    there, the pause fading from 256 and the resume counting on from 321; at 0, neither is counted;
+  - before a start InvalidState, at −1 s too, and for a resume; Range at −1 s and over −1 s with the backlog full, then
+    TooManyCommands; Range at NaN and infinity, over NaN and infinity, for a fade ending at 2^51 frames and a time at
+    it; each changing nothing; after its end a pause and a resume are taken and the audio side refuses neither;
+  - released while its pause fades from 128 over 128, it is kept while it fades, then freed with its row; a held one
+    paused alike is kept, with no end;
+  - it sends `pause 0:1 at 1500, fading over 480`, `resume 0:1 at 2000`, `pause 0:1 at 2500` and `resume 0:1 at 3000,
+    fading over 240` after its make, its cue and its start;
+  - on both routes (`tests/src/bymessage_tests.kama`, the `by-message` cases), a source paused once playing reads 128
+    frames at the update after the pause landed and at the next, and 256 at the update after the resume landed.
 - **The context holds a buffer once for all the sources that play it** (decision 44): a table of `bufferCapacity`
   ids, each counted by its sources, with its samples held. The first source's start sends an `Install`, the samples'
   address, frames, channels and rate, which the audio side reads in place; another source of the same buffer counts
@@ -5975,3 +6025,30 @@ its playhead (the row read whatever node it names; the copy read before held a s
 - **the program side:** the row read whatever node it names; a NaN read as a playhead; no floor at the buffer's start,
   and no ceiling at its end; seconds at the context's rate; the row after the node's read; a source reading none;
 - **the mixer:** a voice freed reading its slot's; a voice reading none.
+
+### A source's pause (AUD-49's step 2, decision 113, 2026-12-19)
+
+**36 mutations: 34 caught, 28 as the cases were first written, and 2 shown equivalent** (the session's runner built the
+package's tests natively in debug for each, on a copy of the tree, named the cases that failed, and restored each file
+byte for byte, its hash checked; the 36 then ran again against the cases as they stand, each caught as before). Five
+sharpenings answered the six the first run missed. A call made now takes a ramp over and replaces it alike, so a resume
+called ahead now lands on a pause's fade under way (a call on a ramp under way replacing it). A pause now over 256 and a
+later one land together (a ramp due at the quantum taken over), and the resume is called as the pause's fade ends (one
+ending there taken over). The held start begins between frames, and its resume is called before it, so its dropped
+fraction is seen (no steady quantum before a ramp, and no quantum held whole). And each command is said with its fade
+and without (a pause said as a stop). The late pause was given a fade as well, so a late call placed at its own frame
+fails its own case too.
+- **the ramp:** the level before a ramp always 1; its target swapped; its end a frame late; a ramp from 1 whatever its
+  level; a ramp a frame ahead;
+- **the render:** no steady quantum before a ramp; a quantum steady when the ramp starts inside it, and from the ramp's
+  start; no quantum held whole; every quantum open; a held frame read; no level applied; the level a frame ahead;
+- **held for good:** held though resumed, and a frame late; a released source held for good never ending; a held source
+  ending, released or not;
+- **a call landing:** no take-over; a ramp due at the quantum, and one ending at it, taken over; the level held before
+  not kept; a pause resuming and a resume pausing; a late call not counted, and placed at its own frame; the take-over's
+  level read at its frame; a made source starting held;
+- **the program side and the page route:** a pause sent as a resume; a resume sent as a pause, by the state and by the
+  node's hold; the far side refusing a pause; a pause said as a stop, and its fade said as none; a source's pause
+  unrouted, and its resume a pause;
+- **shown equivalent:** no quantum open, every frame then multiplied by exactly 1, which leaves it bit for bit; and a
+  made source's level before its first ramp 0, which no frame reads, its ramp at frame 0 and of none.

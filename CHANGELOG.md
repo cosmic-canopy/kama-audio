@@ -5,6 +5,14 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- `AudioBufferSourceNode.pause(when:, fade:)` and `resume(when:, fade:)`: a source's output ramps linearly to 0 over
+  the fade from `when`, its playhead moving through it, then holds, silent, its playhead and its `duration` still, its
+  node kept and no end reported; a resume ramps it back up from where it held, so nothing is heard twice. The latest
+  call wins, as a later stop does; a stop still ends it at its time, paused or not; and released while held for good it
+  ends and is freed (AUD-49's step 2, decision 113, 2026-12-19). Not Web Audio's, whose sources have neither. Each
+  slot's player keeps the ramp, 24 bytes: a node row costs 1,701 bytes in stereo (1,673 on wasm32), and a context
+  2,723,052 bytes at the defaults (2,669,040), the render's output apart.
+
 - `AudioBufferSourceNode.playbackPosition()` and `Mixer.position(voice:)`: where a source reads in its buffer, in
   seconds of its buffer's time, from the snapshot the last `update()` took, so at the instant `currentTime()` names;
   its start's offset until its first frame, then where its rate, its loop and their changes have taken it, its end once

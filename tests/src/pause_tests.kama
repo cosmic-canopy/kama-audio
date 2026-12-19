@@ -1,0 +1,637 @@
+// pause: a buffer source's pause and resume (AUD-49's step 2; AGENTS.audio.md decisions 3, 32, 107 and 113).
+// - `pause(when:, fade:)` ramps the source's output linearly to 0 over the fade's frames from `when`'s, its playhead
+//   moving through the fade, then holds it: silent, its playhead still, its node kept, reporting no end.
+//   `resume(when:, fade:)` ramps it back up to 1 the same way from where it held, so nothing is heard twice. At k frames
+//   into a ramp of n from level a to b its level is (a × (n − k) + b × k) / n, and b from n on; a frame at level 0 is
+//   held, so it is silent and reads nothing, and the frame after reads where it stopped.
+// - The latest pause or resume wins, as a later stop does (decision 107): one landing before the last has begun replaces
+//   it whole, from the level held before it, and one landing on a ramp under way takes over where it lands, from the
+//   level reached, to its own target at its own end. So a resume of a source playing changes nothing, and a pause of one
+//   held nothing.
+// - One clock (decision 113): a stop ends the source at its frame, paused or not, the stop's fade and the pause's level
+//   multiplying; a `duration` counts what it plays, so a pause holds it; and a pause before its start's frame holds it
+//   from there, so its start finds it held at its offset, and is still reported.
+// - A released source its pause holds for good can sound no more: it ends in the quantum it is held from, and is freed.
+// - Its refusals are a stop's: `InvalidState` before a start, `Range` for a time or a fade negative, not finite or past
+//   2^51 frames, `TooManyCommands` with the backlog full. After its end it changes nothing. A pause or a resume already
+//   past when it lands takes effect at the quantum it lands in, counted late unless at 0.
+// - Each crosses as its own command, carrying its frames.
+
+import { Tally, takes, refuses, holds, bufferSourceIn, rampOf, quantaOf, updates, placed, audioHeldIn, rowsHeldIn,
+         refusedIn, flushSends, expectSent, expectNothingSent,
+         audio::AudioEngineStats, audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError,
+         audio::AudioBuffer, audio::RenderRequest, audio::RenderStatus, audio::AudioDestinationNode,
+         audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions };
+
+export { pauseTests, countingIn, ramps };
+
+// ---- helpers ----------------------------------------------------------------------------------------------------------
+
+// A source in `context` playing a counting buffer of `frames` frames at 48 kHz, frame k holding k + 1, connected to the
+// destination and started at `when`, `offset` into it, for `duration`; or none, any step refused.
+unsafe fn Optional<AudioBufferSourceNode> countingIn(ref OfflineAudioContext context, int64 frames, float64 when, float64 offset,
+                                                     Optional<float64> duration) {
+    Optional<AudioBufferSourceNode> rs = bufferSourceIn(context: context, options: AudioBufferSourceOptions.make());
+    AudioBufferSourceNode s = match (give rs) { case Some(value: n): give n; case None: { return Optional::None; } };
+    Optional<AudioBuffer> made = rampOf(frames: frames, c: null);
+    AudioBuffer b = match (give made) { case Some(value: x): give x; case None: { return Optional::None; } };
+    AudioDestinationNode d = context.destination();
+    string why = takes(r: s.setBuffer(buffer: give b), what: "the buffer's set");
+    if (why.isEmpty()) { why = takes(r: s.connect(destination: d), what: "the connect"); }
+    if (why.isEmpty()) { why = takes(r: s.start(when: when, offset: offset, duration: duration), what: "the start"); }
+    if (!why.isEmpty()) { return Optional::None; }
+    return Optional::Some(value: give s);
+}
+
+// "" when `count` frames of channel 0 from `from` hold a counting buffer read from `value` at the level of a pause's or a
+// resume's ramp from `level` to `target` over `over` frames, `into` frames into it at `from`, as the render makes it:
+// `level` before it, at k frames in (level × (over − k) + target × k) / over, and `target` from `over` on, rounded to a
+// float32 and times
+// the frame's value; a frame at level 0 silent and the next reading the same value, as the source holds there. With
+// `stopOver` above 0, each is also times the float32 of a stop's fade from 1 over `stopOver` frames, `stopInto` into it
+// at `from`, and 0 past its end.
+unsafe fn string ramps(ref AudioBuffer b, int64 from, int64 count, int64 value, int64 over, int64 into, float64 level,
+                       float64 target, int64 stopOver, int64 stopInto) {
+    int64 at = from;
+    int64 end = from + count;
+    int64 next = value;
+    while (at < end) {
+        InlineArray<float32>#(256) sink = [7.0; (256)];
+        bool copied = false;
+        borrow sink.viewMut() as v {
+            Result<Unit, AudioError> r = b.copyFromChannel(destination: v, channelNumber: 0, bufferOffset: at);
+            copied = match (r) { case Ok(value: u): true; case Err(error: e): false; };
+        }
+        if (!copied) { return "channel 0 refused a copy from frame ${at}"; }
+        int64 n = end - at < 256 ? end - at : 256;
+        isize i = 0;
+        while (cast<int64>(i) < n) {
+            int64 k = at + cast<int64>(i) - from + into;
+            float64 g = k < 0 ? level
+                        : k >= over ? target
+                        : (level * cast<float64>(over - k) + target * cast<float64>(k)) / cast<float64>(over);
+            float32 want = 0;
+            if (g != 0) {
+                want = cast<float32>(next) * cast<float32>(g);
+                next = next + 1;
+            }
+            if (stopOver > 0) {
+                int64 m = at + cast<int64>(i) - from + stopInto;
+                float64 s = m >= stopOver ? 0 : cast<float64>(stopOver - m) / cast<float64>(stopOver);
+                want = want * cast<float32>(s);
+            }
+            float32 x = sink[i];
+            if (x != want) {
+                int64 frame = at + cast<int64>(i);
+                return "channel 0 held ${x} at frame ${frame}, ${k} into its ramp, where ${want} was due";
+            }
+            i = i + 1;
+        }
+        at = at + 256;
+    }
+    return "";
+}
+
+// "" when frames `from` to `to` of channel 0 count up from `value`, the counting buffer heard at full level.
+unsafe fn string counts(ref AudioBuffer b, int64 from, int64 to, int64 value) {
+    return ramps(b: b, from: from, count: to - from, value: value, over: 0, into: 0, level: 1, target: 1, stopOver: 0,
+                 stopInto: 0);
+}
+
+// The render `r` once ready, or none.
+fn Optional<AudioBuffer> finished(ref RenderRequest r) {
+    RenderStatus s = r.poll();
+    return match (give s) {
+        case Ready(buffer: x): Optional::Some(value: give x);
+        case Pending(framesRendered: n): Optional::None;
+        case Suspended(framesRendered: n): Optional::None;
+    };
+}
+
+// ---- the cases --------------------------------------------------------------------------------------------------------
+
+// A pause holds a source silent where it paused, and a resume plays on from there: a counting source paused at frame 300
+// with no fade reads 300 frames at 384 and at 640, then resumed at 700 reads 624 at the end; it counts up to 300, is
+// silent from 300 to 700, then counts on from 301, and has not ended.
+unsafe fn string holdsWhereItPaused() {
+    Optional<OfflineAudioContext> got = quantaOf(length: 1024);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<AudioBufferSourceNode> rs = countingIn(context: context, frames: 4096, when: 0, offset: 0, duration: Optional::None);
+    AudioBufferSourceNode s = match (give rs) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+    string why = takes(r: s.pause(when: 300.0 / 48000.0, fade: 0), what: "the pause at frame 300");
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    updates(context: context, count: 3);
+    why = placed(got: s.playbackPosition(), frames: 300, rate: 48000, what: "the source paused at 300, at frame 384");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: s.resume(when: 700.0 / 48000.0, fade: 0), what: "the resume at frame 700");
+    if (!why.isEmpty()) { return why; }
+    updates(context: context, count: 2);
+    why = placed(got: s.playbackPosition(), frames: 300, rate: 48000, what: "the source paused at 300, at frame 640");
+    if (!why.isEmpty()) { return why; }
+    updates(context: context, count: 3);
+    why = placed(got: s.playbackPosition(), frames: 624, rate: 48000, what: "the source resumed at 700, at the end");
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> rb = finished(r: r);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = counts(b: b, from: 0, to: 300, value: 1);
+    if (!why.isEmpty()) { return "before the pause: ${why}"; }
+    why = holds(b: b, channel: 0, from: 300, to: 700, want: 0);
+    if (!why.isEmpty()) { return "paused: ${why}"; }
+    why = counts(b: b, from: 700, to: 1024, value: 301);
+    if (!why.isEmpty()) { return "resumed: ${why}"; }
+    return s.ended() ? "the paused source reported an end" : "";
+}
+
+// A pause fades the output to 0 over its frames, the playhead moving through them, and a resume fades it up from
+// there: a counting source paused from frame 256 over 128 is (257 + k) (128 − k) / 128 from 256 and silent from 384,
+// reading 384 frames there, where its fade ends; resumed then from 600 over 256, it holds until 600, frame 600 is
+// silent and reads nothing, then (384 + k) k / 256, then full from 856, counting on from 640, and it reads 807 at the end.
+unsafe fn string fadesThroughItsPause() {
+    Optional<OfflineAudioContext> got = quantaOf(length: 1024);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<AudioBufferSourceNode> rs = countingIn(context: context, frames: 4096, when: 0, offset: 0, duration: Optional::None);
+    AudioBufferSourceNode s = match (give rs) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+    string why = takes(r: s.pause(when: 256.0 / 48000.0, fade: 128.0 / 48000.0), what: "the pause from frame 256 over 128");
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    updates(context: context, count: 3);
+    why = placed(got: s.playbackPosition(), frames: 384, rate: 48000, what: "the source paused from 256 over 128, at frame 384");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: s.resume(when: 600.0 / 48000.0, fade: 256.0 / 48000.0), what: "the resume from frame 600 over 256");
+    if (!why.isEmpty()) { return why; }
+    updates(context: context, count: 5);
+    why = placed(got: s.playbackPosition(), frames: 807, rate: 48000, what: "the source resumed from 600 over 256, at the end");
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> rb = finished(r: r);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = counts(b: b, from: 0, to: 256, value: 1);
+    if (!why.isEmpty()) { return "before the pause: ${why}"; }
+    why = ramps(b: b, from: 256, count: 128, value: 257, over: 128, into: 0, level: 1, target: 0, stopOver: 0, stopInto: 0);
+    if (!why.isEmpty()) { return "the pause's fade: ${why}"; }
+    why = holds(b: b, channel: 0, from: 384, to: 600, want: 0);
+    if (!why.isEmpty()) { return "paused: ${why}"; }
+    why = ramps(b: b, from: 600, count: 424, value: 385, over: 256, into: 0, level: 0, target: 1, stopOver: 0, stopInto: 0);
+    if (!why.isEmpty()) { return "the resume's fade: ${why}"; }
+    return s.ended() ? "the paused source reported an end" : "";
+}
+
+// A counting source started at 0, given `first` and then, once `landing` frames are rendered, `second`, each a pause
+// when its flag says so, at its frame over its frames; or why a step was refused. The render, 1,024 frames, 128 an
+// update, is `into`.
+unsafe fn string twoCalls(bool firstPauses, int64 first, int64 firstOver, int64 landing, bool secondPauses, int64 second,
+                          int64 secondOver, ref Optional<AudioBuffer> into, ref Optional<float64> head) {
+    Optional<OfflineAudioContext> got = quantaOf(length: 1024);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<AudioBufferSourceNode> rs = countingIn(context: context, frames: 4096, when: 0, offset: 0, duration: Optional::None);
+    AudioBufferSourceNode s = match (give rs) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+    float64 at = cast<float64>(first) / 48000.0;
+    float64 over = cast<float64>(firstOver) / 48000.0;
+    string why = takes(r: firstPauses ? s.pause(when: at, fade: over) : s.resume(when: at, fade: over), what: "the first call");
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    int64 done = 0;
+    while (done < landing) {
+        context.update();
+        done = done + 128;
+    }
+    at = cast<float64>(second) / 48000.0;
+    over = cast<float64>(secondOver) / 48000.0;
+    why = takes(r: secondPauses ? s.pause(when: at, fade: over) : s.resume(when: at, fade: over), what: "the second call");
+    if (!why.isEmpty()) { return why; }
+    while (done < 1024) {
+        context.update();
+        done = done + 128;
+    }
+    if (s.ended()) { return "the source reported an end"; }
+    head = s.playbackPosition();
+    into = finished(r: r);
+    return into.isSome() ? "" : "the render was not ready";
+}
+
+// The latest pause or resume wins: a resume of a source playing changes nothing; a pause and a resume called together,
+// the resume landing before the pause has begun, replace it whole, so it never pauses; so does a fade due at the
+// quantum a later call lands in, which has rendered nothing; a pause of a source held changes nothing; a resume landing
+// on a pause's fade under way turns it back from where it lands, from the level reached, to 1 at its own end; and a
+// pause landing on a resume's turns it down the same way.
+unsafe fn string latestWins() {
+    Optional<AudioBuffer> got = Optional::None;
+    Optional<float64> head = Optional::None;
+    string why = twoCalls(firstPauses: false, first: 100, firstOver: 64, landing: 0, secondPauses: false, second: 300,
+                          secondOver: 0, into: got, head: head);
+    if (!why.isEmpty()) { return "two resumes of a source playing: ${why}"; }
+    AudioBuffer b = match (give got) { case Some(value: x): give x; case None: { return "no render"; } };
+    why = counts(b: b, from: 0, to: 1024, value: 1);
+    if (!why.isEmpty()) { return "two resumes of a source playing: ${why}"; }
+    why = placed(got: head, frames: 1024, rate: 48000, what: "a source resumed while playing, at the end");
+    if (!why.isEmpty()) { return why; }
+
+    got = Optional::None;
+    why = twoCalls(firstPauses: true, first: 300, firstOver: 64, landing: 0, secondPauses: false, second: 500,
+                   secondOver: 64, into: got, head: head);
+    if (!why.isEmpty()) { return "a pause replaced by a resume before it began: ${why}"; }
+    AudioBuffer replaced = match (give got) { case Some(value: x): give x; case None: { return "no render"; } };
+    why = counts(b: replaced, from: 0, to: 1024, value: 1);
+    if (!why.isEmpty()) { return "a pause replaced by a resume before it began: ${why}"; }
+
+    // A fade due at the quantum a later call lands in has rendered nothing, so it is replaced whole: a pause now over
+    // 256 and a pause at 300 over 64, landing together at frame 0, play on to 300 and fade from there.
+    got = Optional::None;
+    why = twoCalls(firstPauses: true, first: 0, firstOver: 256, landing: 0, secondPauses: true, second: 300,
+                   secondOver: 64, into: got, head: head);
+    if (!why.isEmpty()) { return "a fade due as a later pause lands: ${why}"; }
+    AudioBuffer due = match (give got) { case Some(value: x): give x; case None: { return "no render"; } };
+    why = counts(b: due, from: 0, to: 300, value: 1);
+    if (!why.isEmpty()) { return "a fade due as a later pause lands, before the later: ${why}"; }
+    why = ramps(b: due, from: 300, count: 724, value: 301, over: 64, into: 0, level: 1, target: 0, stopOver: 0, stopInto: 0);
+    if (!why.isEmpty()) { return "a fade due as a later pause lands, from the later: ${why}"; }
+
+    got = Optional::None;
+    why = twoCalls(firstPauses: true, first: 128, firstOver: 0, landing: 256, secondPauses: true, second: 0,
+                   secondOver: 128, into: got, head: head);
+    if (!why.isEmpty()) { return "a second pause of a source held: ${why}"; }
+    AudioBuffer twice = match (give got) { case Some(value: x): give x; case None: { return "no render"; } };
+    why = counts(b: twice, from: 0, to: 128, value: 1);
+    if (!why.isEmpty()) { return "a second pause of a source held, before the first: ${why}"; }
+    why = holds(b: twice, channel: 0, from: 128, to: 1024, want: 0);
+    if (!why.isEmpty()) { return "a second pause of a source held: ${why}"; }
+    why = placed(got: head, frames: 128, rate: 48000, what: "a source paused twice at 128, at the end");
+    if (!why.isEmpty()) { return why; }
+
+    // The pause from 128 over 256 is at 0.5 at frame 256, where a resume at 320 over 64 lands and takes it over from
+    // there, ramping it up to 1 at its own end, 384, not holding 0.5 until 320.
+    got = Optional::None;
+    why = twoCalls(firstPauses: true, first: 128, firstOver: 256, landing: 256, secondPauses: false, second: 320,
+                   secondOver: 64, into: got, head: head);
+    if (!why.isEmpty()) { return "a resume on a pause's fade: ${why}"; }
+    AudioBuffer back = match (give got) { case Some(value: x): give x; case None: { return "no render"; } };
+    why = ramps(b: back, from: 0, count: 256, value: 1, over: 256, into: -128, level: 1, target: 0, stopOver: 0, stopInto: 0);
+    if (!why.isEmpty()) { return "a resume on a pause's fade, up to it: ${why}"; }
+    why = ramps(b: back, from: 256, count: 768, value: 257, over: 128, into: 0, level: 0.5, target: 1, stopOver: 0, stopInto: 0);
+    if (!why.isEmpty()) { return "a resume on a pause's fade, from it: ${why}"; }
+    why = placed(got: head, frames: 1024, rate: 48000, what: "a source whose pause was turned back, at the end");
+    if (!why.isEmpty()) { return why; }
+
+    // Held from 128, resumed from 256 over 256: frame 256 is held, so 384 is at 0.5 having read 127 frames, and the
+    // pause landing there ramps it down to 0 at 512.
+    got = Optional::None;
+    Optional<OfflineAudioContext> made = quantaOf(length: 1024);
+    OfflineAudioContext context = match (give made) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<AudioBufferSourceNode> rs = countingIn(context: context, frames: 4096, when: 0, offset: 0, duration: Optional::None);
+    AudioBufferSourceNode s = match (give rs) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+    why = takes(r: s.pause(when: 128.0 / 48000.0, fade: 0), what: "the pause at 128");
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    updates(context: context, count: 2);
+    why = takes(r: s.resume(when: 256.0 / 48000.0, fade: 256.0 / 48000.0), what: "the resume from 256 over 256");
+    if (!why.isEmpty()) { return why; }
+    updates(context: context, count: 1);
+    why = takes(r: s.pause(when: 0, fade: 128.0 / 48000.0), what: "the pause landing at 384 over 128");
+    if (!why.isEmpty()) { return why; }
+    updates(context: context, count: 5);
+    why = placed(got: s.playbackPosition(), frames: 383, rate: 48000, what: "a source whose resume was turned down, at the end");
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> rb = finished(r: r);
+    AudioBuffer down = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = counts(b: down, from: 0, to: 128, value: 1);
+    if (!why.isEmpty()) { return "a pause on a resume's fade, before the first pause: ${why}"; }
+    why = holds(b: down, channel: 0, from: 128, to: 256, want: 0);
+    if (!why.isEmpty()) { return "a pause on a resume's fade, held: ${why}"; }
+    why = ramps(b: down, from: 256, count: 128, value: 129, over: 256, into: 0, level: 0, target: 1, stopOver: 0, stopInto: 0);
+    if (!why.isEmpty()) { return "a pause on a resume's fade, up to it: ${why}"; }
+    why = ramps(b: down, from: 384, count: 640, value: 256, over: 128, into: 0, level: 0.5, target: 0, stopOver: 0, stopInto: 0);
+    if (!why.isEmpty()) { return "a pause on a resume's fade, from it: ${why}"; }
+    return "";
+}
+
+// A stop ends a source at its frame, paused or not: held from 128 and stopped at 600, it has not ended at 512 and has
+// at 640; a pause from 256 over 128 inside a stop's fade from 128 over 512 multiplies with it, holds it silent from 384,
+// and it still ends at the stop's frame, 640; and a stop at 256 inside a pause's fade from 128 over 512 ends it there.
+unsafe fn string stopsPausedOrNot() {
+    Optional<OfflineAudioContext> got = quantaOf(length: 1024);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<AudioBufferSourceNode> rs = countingIn(context: context, frames: 4096, when: 0, offset: 0, duration: Optional::None);
+    AudioBufferSourceNode s = match (give rs) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+    string why = takes(r: s.pause(when: 128.0 / 48000.0, fade: 0), what: "the pause at 128");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: s.stop(when: 600.0 / 48000.0), what: "the stop at 600");
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    updates(context: context, count: 4);
+    if (s.ended()) { return "the source held and stopped at 600 had ended by 512"; }
+    updates(context: context, count: 1);
+    if (!s.ended()) { return "the source held and stopped at 600 had not ended by 640"; }
+
+    Optional<OfflineAudioContext> got2 = quantaOf(length: 1024);
+    OfflineAudioContext fading = match (give got2) { case Some(value: c): give c; case None: { return "the second context was refused"; } };
+    Optional<AudioBufferSourceNode> rf = countingIn(context: fading, frames: 4096, when: 0, offset: 0, duration: Optional::None);
+    AudioBufferSourceNode f = match (give rf) { case Some(value: n): give n; case None: { return "the fading source was refused"; } };
+    why = takes(r: f.stopWithFade(when: 128.0 / 48000.0, fade: 512.0 / 48000.0), what: "the stop's fade from 128 over 512");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: f.pause(when: 256.0 / 48000.0, fade: 128.0 / 48000.0), what: "the pause from 256 over 128");
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> fstarted = fading.startRendering();
+    RenderRequest fr = match (give fstarted) { case Ok(value: q): give q; case Err(error: e): { return "the second render was refused"; } };
+    updates(context: fading, count: 4);
+    if (f.ended()) { return "the source paused inside its stop's fade had ended by 512"; }
+    updates(context: fading, count: 4);
+    if (!f.ended()) { return "the source paused inside its stop's fade had not ended by its stop"; }
+    Optional<AudioBuffer> fb = finished(r: fr);
+    AudioBuffer b = match (give fb) { case Some(value: x): give x; case None: { return "the second render was not ready"; } };
+    why = counts(b: b, from: 0, to: 128, value: 1);
+    if (!why.isEmpty()) { return "before the stop's fade: ${why}"; }
+    why = ramps(b: b, from: 128, count: 128, value: 129, over: 0, into: 0, level: 1, target: 1, stopOver: 512, stopInto: 0);
+    if (!why.isEmpty()) { return "the stop's fade alone: ${why}"; }
+    why = ramps(b: b, from: 256, count: 768, value: 257, over: 128, into: 0, level: 1, target: 0, stopOver: 512, stopInto: 128);
+    if (!why.isEmpty()) { return "the pause inside the stop's fade: ${why}"; }
+
+    Optional<OfflineAudioContext> got3 = quantaOf(length: 1024);
+    OfflineAudioContext cut = match (give got3) { case Some(value: c): give c; case None: { return "the third context was refused"; } };
+    Optional<AudioBufferSourceNode> rc = countingIn(context: cut, frames: 4096, when: 0, offset: 0, duration: Optional::None);
+    AudioBufferSourceNode c = match (give rc) { case Some(value: n): give n; case None: { return "the cut source was refused"; } };
+    why = takes(r: c.pause(when: 128.0 / 48000.0, fade: 512.0 / 48000.0), what: "the pause from 128 over 512");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: c.stop(when: 256.0 / 48000.0), what: "the stop at 256");
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> cstarted = cut.startRendering();
+    RenderRequest cr = match (give cstarted) { case Ok(value: q): give q; case Err(error: e): { return "the third render was refused"; } };
+    updates(context: cut, count: 1);
+    if (c.ended()) { return "the source stopped inside its pause's fade had ended by 128"; }
+    updates(context: cut, count: 1);
+    if (!c.ended()) { return "the source stopped inside its pause's fade had not ended by 256"; }
+    updates(context: cut, count: 6);
+    Optional<AudioBuffer> cb = finished(r: cr);
+    AudioBuffer cutB = match (give cb) { case Some(value: x): give x; case None: { return "the third render was not ready"; } };
+    why = ramps(b: cutB, from: 0, count: 256, value: 1, over: 512, into: -128, level: 1, target: 0, stopOver: 0, stopInto: 0);
+    if (!why.isEmpty()) { return "the pause's fade up to the stop: ${why}"; }
+    return holds(b: cutB, channel: 0, from: 256, to: 1024, want: 0);
+}
+
+// A duration counts what the source plays, so a pause holds it: started for 400 frames, paused at 200 and resumed at
+// 600, it counts to 200, is silent to 600, counts on from 201 to 400 by 800, then ends, reading 400.
+unsafe fn string durationCountsWhatPlays() {
+    Optional<OfflineAudioContext> got = quantaOf(length: 1024);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<AudioBufferSourceNode> rs = countingIn(context: context, frames: 4096, when: 0, offset: 0,
+                                                    duration: Optional::Some(value: 400.0 / 48000.0));
+    AudioBufferSourceNode s = match (give rs) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+    string why = takes(r: s.pause(when: 200.0 / 48000.0, fade: 0), what: "the pause at 200");
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    updates(context: context, count: 3);
+    why = takes(r: s.resume(when: 600.0 / 48000.0, fade: 0), what: "the resume at 600");
+    if (!why.isEmpty()) { return why; }
+    updates(context: context, count: 3);
+    if (s.ended()) { return "the source had ended by 768, 168 frames into its resume"; }
+    updates(context: context, count: 2);
+    if (!s.ended()) { return "the source had not ended once it had played its 400 frames"; }
+    why = placed(got: s.playbackPosition(), frames: 400, rate: 48000, what: "the source played for 400 frames, at the end");
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> rb = finished(r: r);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = counts(b: b, from: 0, to: 200, value: 1);
+    if (!why.isEmpty()) { return "before the pause: ${why}"; }
+    why = holds(b: b, channel: 0, from: 200, to: 600, want: 0);
+    if (!why.isEmpty()) { return "paused: ${why}"; }
+    why = counts(b: b, from: 600, to: 800, value: 201);
+    if (!why.isEmpty()) { return "resumed: ${why}"; }
+    return holds(b: b, channel: 0, from: 800, to: 1024, want: 0);
+}
+
+// A pause before its start's frame holds it from there, so its start finds it held at its offset, the start's fraction
+// of a frame dropped with the quantum it is held through: started at 512.5, so at frame 513 half a frame after its time,
+// 100 frames in, paused at 256 and, once 384 frames are rendered, resumed at 768, it reports its start at 513, reads
+// 100, not 100.5, at 640, and counts on from 101 at 768.
+unsafe fn string heldAtItsStart() {
+    Optional<OfflineAudioContext> got = quantaOf(length: 1024);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<AudioBufferSourceNode> rs = countingIn(context: context, frames: 4096, when: 512.5 / 48000.0,
+                                                    offset: 100.0 / 48000.0, duration: Optional::None);
+    AudioBufferSourceNode s = match (give rs) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+    string why = takes(r: s.pause(when: 256.0 / 48000.0, fade: 0), what: "the pause at 256");
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    updates(context: context, count: 3);
+    why = takes(r: s.resume(when: 768.0 / 48000.0, fade: 0), what: "the resume at 768");
+    if (!why.isEmpty()) { return why; }
+    updates(context: context, count: 2);
+    int64 begun = match (s.startFrame()) { case Some(value: f): f; case None: -1; };
+    if (begun != 513) { return "the source held at its start reported its start at ${begun} where 513 was due"; }
+    why = placed(got: s.playbackPosition(), frames: 100, rate: 48000, what: "the source held at its start, at frame 640");
+    if (!why.isEmpty()) { return why; }
+    updates(context: context, count: 3);
+    Optional<AudioBuffer> rb = finished(r: r);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = holds(b: b, channel: 0, from: 0, to: 768, want: 0);
+    if (!why.isEmpty()) { return "before the resume: ${why}"; }
+    return counts(b: b, from: 768, to: 1024, value: 101);
+}
+
+// A pause or a resume already past when it lands takes effect at the quantum it lands in, counted late; one at 0 is
+// now, never late: a source paused at `when` over 64 frames once 256 frames are rendered, 256 an update, fades from 256
+// and is silent from 320, and resumed at `when` once 512 are, counts on from 321 there, the audio side counting `late`.
+unsafe fn string pauseLanding(float64 when, int64 late) {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 1024, sampleRate: 48000);
+    o.framesPerUpdate = 256;
+    o.nodeCapacity = 4;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return "the context was refused"; } };
+    Optional<AudioBufferSourceNode> rs = countingIn(context: context, frames: 4096, when: 0, offset: 0, duration: Optional::None);
+    AudioBufferSourceNode s = match (give rs) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    context.update();
+    string why = takes(r: s.pause(when: when, fade: 64.0 / 48000.0), what: "the pause");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    why = takes(r: s.resume(when: when, fade: 0), what: "the resume");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    context.update();
+    AudioEngineStats countedBy = context.engineStats();
+    int64 counted = countedBy.lateCalls;
+    if (counted != late) { return "the audio side counted ${counted} late calls where ${late} were due"; }
+    Optional<AudioBuffer> rb = finished(r: r);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = counts(b: b, from: 0, to: 256, value: 1);
+    if (!why.isEmpty()) { return "before the pause landed: ${why}"; }
+    why = ramps(b: b, from: 256, count: 256, value: 257, over: 64, into: 0, level: 1, target: 0, stopOver: 0, stopInto: 0);
+    if (!why.isEmpty()) { return "the pause's fade, from where it landed: ${why}"; }
+    return counts(b: b, from: 512, to: 1024, value: 321);
+}
+
+unsafe fn string latePause() {
+    string why = pauseLanding(when: 0, late: 0);
+    if (!why.isEmpty()) { return "at 0: ${why}"; }
+    why = pauseLanding(when: 100.0 / 48000.0, late: 2);
+    if (!why.isEmpty()) { return "at frame 100: ${why}"; }
+    return "";
+}
+
+// Its refusals change nothing, a stop's: InvalidState before the start, also at −1 s; then Range for a time or a fade
+// −1 s, NaN or infinite, or a fade ending at or past 2^51 frames; then TooManyCommands with the backlog full; and the
+// source plays on. After its end a pause and a resume are taken and change nothing.
+unsafe fn string pauseRefusals() {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 1024, sampleRate: 48000);
+    o.framesPerUpdate = 256;
+    o.nodeCapacity = 4;
+    o.backlogCapacity = 5;   // the make, the connect, and the start's install, cue and start
+    o.ringCapacity = 8;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return "the context was refused"; } };
+    Optional<AudioBufferSourceNode> rs = bufferSourceIn(context: context, options: AudioBufferSourceOptions.make());
+    AudioBufferSourceNode s = match (give rs) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+    string why = refuses(r: s.pause(when: 0, fade: 0), want: "InvalidState", what: "a pause before the start");
+    if (!why.isEmpty()) { return why; }
+    why = refuses(r: s.pause(when: -1, fade: -1), want: "InvalidState", what: "a pause at -1 s over -1 s before the start");
+    if (!why.isEmpty()) { return why; }
+    why = refuses(r: s.resume(when: 0, fade: 0), want: "InvalidState", what: "a resume before the start");
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> made2 = rampOf(frames: 300, c: null);
+    AudioBuffer buffer = match (give made2) { case Some(value: x): give x; case None: { return "the buffer was refused"; } };
+    AudioDestinationNode d = context.destination();
+    why = takes(r: s.setBuffer(buffer: give buffer), what: "the buffer's set");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: s.connect(destination: d), what: "the connect");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: s.start(when: 0, offset: 0, duration: Optional::None), what: "the start");
+    if (!why.isEmpty()) { return why; }
+    why = refuses(r: s.pause(when: -1, fade: 0), want: "Range", what: "a pause at -1 s with the backlog full");
+    if (!why.isEmpty()) { return why; }
+    why = refuses(r: s.resume(when: 0, fade: -1), want: "Range", what: "a resume over -1 s with the backlog full");
+    if (!why.isEmpty()) { return why; }
+    why = refuses(r: s.pause(when: 0, fade: 0), want: "TooManyCommands", what: "a pause with the backlog full");
+    if (!why.isEmpty()) { return why; }
+    why = refuses(r: s.resume(when: 0, fade: 0), want: "TooManyCommands", what: "a resume with the backlog full");
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    context.update();
+    float64 zero = 0;
+    why = refuses(r: s.pause(when: zero / zero, fade: 0), want: "Range", what: "a pause at NaN");
+    if (!why.isEmpty()) { return why; }
+    why = refuses(r: s.pause(when: 1.0 / zero, fade: 0), want: "Range", what: "a pause at infinity");
+    if (!why.isEmpty()) { return why; }
+    why = refuses(r: s.resume(when: 0, fade: zero / zero), want: "Range", what: "a resume over NaN");
+    if (!why.isEmpty()) { return why; }
+    why = refuses(r: s.resume(when: 0, fade: 1.0 / zero), want: "Range", what: "a resume over infinity");
+    if (!why.isEmpty()) { return why; }
+    why = refuses(r: s.pause(when: 2251799813684768.0 / 48000.0, fade: 480.0 / 48000.0), want: "Range",
+                  what: "a pause from 480 frames before 2^51 over 480, ending at 2^51");
+    if (!why.isEmpty()) { return why; }
+    why = refuses(r: s.resume(when: 2251799813685248.0 / 48000.0, fade: 0), want: "Range", what: "a resume at 2^51 frames");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    if (!s.ended()) { return "the source had not ended by 512, past its 300 frames"; }
+    int64 refused = refusedIn(context: context);
+    why = takes(r: s.pause(when: 0, fade: 0), what: "a pause after the end");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: s.resume(when: 0, fade: 0), what: "a resume after the end");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    int64 after = refusedIn(context: context);
+    if (after != refused) { return "the audio side refused ${after} commands where it had refused ${refused} before the pause after the end"; }
+    context.update();
+    Optional<AudioBuffer> rb = finished(r: r);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = counts(b: b, from: 0, to: 300, value: 1);
+    if (!why.isEmpty()) { return why; }
+    return holds(b: b, channel: 0, from: 300, to: 1024, want: 0);
+}
+
+// A released source its pause holds for good can sound no more, so it ends and is freed: released while its pause fades
+// from 128 over 128, it is kept while it fades, then freed with its row; a held one paused alike is kept.
+unsafe fn string releasedHeldIsFreed() {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 1024, sampleRate: 48000);
+    o.framesPerUpdate = 128;
+    o.nodeCapacity = 4;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return "the context was refused"; } };
+    Optional<AudioBufferSourceNode> rh = countingIn(context: context, frames: 4096, when: 0, offset: 0, duration: Optional::None);
+    AudioBufferSourceNode held = match (give rh) { case Some(value: n): give n; case None: { return "the held source was refused"; } };
+    string why = takes(r: held.pause(when: 128.0 / 48000.0, fade: 128.0 / 48000.0), what: "the held one's pause");
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    {
+        Optional<AudioBufferSourceNode> rs = countingIn(context: context, frames: 4096, when: 0, offset: 0, duration: Optional::None);
+        AudioBufferSourceNode s = match (give rs) { case Some(value: n): give n; case None: { return "the released source was refused"; } };
+        why = takes(r: s.pause(when: 128.0 / 48000.0, fade: 128.0 / 48000.0), what: "the released one's pause");
+        if (!why.isEmpty()) { return why; }
+    }
+    context.update();
+    isize audio = audioHeldIn(context: context);
+    if (audio != 2) { return "with the released source fading at frame 128, the audio side held ${audio} where 2 were due"; }
+    context.update();
+    context.update();
+    audio = audioHeldIn(context: context);
+    if (audio != 1) { return "once the released source was held for good, the audio side held ${audio} where the held one was due"; }
+    isize rows = rowsHeldIn(context: context);
+    if (rows != 1) { return "once the released source was freed, ${rows} rows were held where the held one's was due"; }
+    return held.ended() ? "the held source paused alike reported an end" : "";
+}
+
+// A pause and a resume cross as their own commands, with their frames, after the start's cue and start, each said with
+// its fade's frames or without: `pause 0:1 at 1500, fading over 480`, `resume 0:1 at 2000`, `pause 0:1 at 2500` and
+// `resume 0:1 at 3000, fading over 240`.
+unsafe fn string sendsPauseAndResume() {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 128, sampleRate: 48000);
+    o.nodeCapacity = 4;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return "the context was refused"; } };
+    Optional<AudioBufferSourceNode> rs = bufferSourceIn(context: context, options: AudioBufferSourceOptions.make());
+    AudioBufferSourceNode s = match (give rs) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+    string why = takes(r: s.start(when: 1000.0 / 48000.0, offset: 0, duration: Optional::None), what: "the start at frame 1,000");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: s.pause(when: 1500.0 / 48000.0, fade: 480.0 / 48000.0), what: "the pause at frame 1,500 over 480");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: s.resume(when: 2000.0 / 48000.0, fade: 0), what: "the resume at frame 2,000");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: s.pause(when: 2500.0 / 48000.0, fade: 0), what: "the pause at frame 2,500");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: s.resume(when: 3000.0 / 48000.0, fade: 240.0 / 48000.0), what: "the resume at frame 3,000 over 240");
+    if (!why.isEmpty()) { return why; }
+    why = flushSends(context: context, want: 7);
+    if (!why.isEmpty()) { return why; }
+    why = expectSent(context: context, want: "made buffer source 0:1 at rate 1 detune 0");
+    if (!why.isEmpty()) { return why; }
+    why = expectSent(context: context, want: "cue 0:1 on buffer 0:0 from 0 for -1");
+    if (!why.isEmpty()) { return why; }
+    why = expectSent(context: context, want: "start 0:1 at 1000");
+    if (!why.isEmpty()) { return why; }
+    why = expectSent(context: context, want: "pause 0:1 at 1500, fading over 480");
+    if (!why.isEmpty()) { return why; }
+    why = expectSent(context: context, want: "resume 0:1 at 2000");
+    if (!why.isEmpty()) { return why; }
+    why = expectSent(context: context, want: "pause 0:1 at 2500");
+    if (!why.isEmpty()) { return why; }
+    why = expectSent(context: context, want: "resume 0:1 at 3000, fading over 240");
+    if (!why.isEmpty()) { return why; }
+    return expectNothingSent(context: context);
+}
+
+unsafe fn void pauseTests(ref Tally t) {
+    t.verdict(name: "pause: a pause holds a source silent where it paused, and a resume plays on from there",
+              why: holdsWhereItPaused());
+    t.verdict(name: "pause: a pause fades the output to 0, its playhead moving through the fade, and a resume fades it up from there",
+              why: fadesThroughItsPause());
+    t.verdict(name: "pause: the latest pause or resume wins, replacing one not begun and taking over one under way from its level",
+              why: latestWins());
+    t.verdict(name: "pause: a stop ends a source at its frame, paused or not, its fade and the pause's multiplying",
+              why: stopsPausedOrNot());
+    t.verdict(name: "pause: a duration counts what the source plays, so a pause holds it", why: durationCountsWhatPlays());
+    t.verdict(name: "pause: a pause before its start's frame holds it at its offset, its start still reported",
+              why: heldAtItsStart());
+    t.verdict(name: "pause: one already past takes effect at the quantum it lands in, counted late, and one at 0 is now",
+              why: latePause());
+    t.verdict(name: "pause: its refusals change nothing, a stop's; after the end it changes nothing", why: pauseRefusals());
+    t.verdict(name: "pause: a released source its pause holds for good ends and is freed", why: releasedHeldIsFreed());
+    t.verdict(name: "pause: a pause and a resume cross as their own commands, carrying their frames", why: sendsPauseAndResume());
+}

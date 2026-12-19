@@ -68,6 +68,7 @@ type enum StealRule {
     Quietest,    // the quietest as heard, then the oldest: the mixer's own rule, within the sound's one priority
     Oldest,      // the oldest, however loud: never refuses a play
     RefuseNew,   // none: the play is TooManyVoices
+    Farthest,    // the farthest from the listener, then the oldest: a play farther than each is TooManyVoices
 }
 
 // How a play picks among a sound's variations (decision 103). A variation weighted 0 never plays by any rule.

@@ -20,7 +20,7 @@ Decision 31 sets the first cut:
 
 | Module | What it holds |
 |---|---|
-| `audio` | the lower tier, Web Audio's graph under Web Audio's names, Web Audio the model and never the limit (decision 3): `AudioMemory`, with the callbacks a program's allocator is handed over as (`AllocateFn`, `ReallocateFn`, `DeallocateFn`), `BaseAudioContext`, `OfflineAudioContext`, `OfflineAudioContextOptions`, `AudioError`, `AudioNode`, `AudioDestinationNode`, `AudioParam`, `GainNode`, `ConstantSourceNode`, `ConstantSourceOptions`, `AudioBufferSourceNode`, `AudioBufferSourceOptions`, `PannerNode`, `PannerOptions`, `PanningModelType`, `DistanceModelType`, `AudioListener`, `AudioBuffer`, `AudioBufferOptions`, its write window (`SamplesWritable`, `ChannelsMut`), `RenderRequest`, `RenderStatus`; the decode, `decodeAudioData`, `DecodeRequest`, `DecodeStatus` and `DecodeOptions`; the real-time context, `AudioContext`, `AudioContextOptions`, `AudioContextState`, `AudioTimestamp` and `AudioPlaybackStats`; and the device it is handed (decisions 53 and 56), `AudioDevice`, `boxDevice`, `DeviceRender`, `DeviceRequest`, `LatencyHint`, `DeviceFormat`, `DeviceError`, `DeviceState`, `DeviceTimestamp`, `DeviceUnderruns`, `DeviceEvent`, `DeviceEventKind`, `ManualDevice`, `ManualDeviceOptions`, the page route's port (`PagePort`, `PageSegment`, `PagePostFn`, `PageReceiveFn`), natively `MiniaudioDevice` and `MiniaudioDeviceOptions`, and on the web `WebAudioDevice` and `WebAudioDeviceOptions` |
+| `audio` | the lower tier, Web Audio's graph under Web Audio's names, Web Audio the model and never the limit (decision 3): `AudioMemory`, with the callbacks a program's allocator is handed over as (`AllocateFn`, `ReallocateFn`, `DeallocateFn`), `BaseAudioContext`, `OfflineAudioContext`, `OfflineAudioContextOptions`, `AudioError`, `AudioNode`, `AudioDestinationNode`, `AudioParam`, `GainNode`, `ConstantSourceNode`, `ConstantSourceOptions`, `AudioBufferSourceNode`, `AudioBufferSourceOptions`, `PannerNode`, `PannerOptions`, `PanningModelType`, `DistanceModelType`, `distanceGain`, `AudioListener`, `AudioBuffer`, `AudioBufferOptions`, its write window (`SamplesWritable`, `ChannelsMut`), `RenderRequest`, `RenderStatus`; the decode, `decodeAudioData`, `DecodeRequest`, `DecodeStatus` and `DecodeOptions`; the real-time context, `AudioContext`, `AudioContextOptions`, `AudioContextState`, `AudioTimestamp` and `AudioPlaybackStats`; and the device it is handed (decisions 53 and 56), `AudioDevice`, `boxDevice`, `DeviceRender`, `DeviceRequest`, `LatencyHint`, `DeviceFormat`, `DeviceError`, `DeviceState`, `DeviceTimestamp`, `DeviceUnderruns`, `DeviceEvent`, `DeviceEventKind`, `ManualDevice`, `ManualDeviceOptions`, the page route's port (`PagePort`, `PageSegment`, `PagePostFn`, `PageReceiveFn`), natively `MiniaudioDevice` and `MiniaudioDeviceOptions`, and on the web `WebAudioDevice` and `WebAudioDeviceOptions` |
 | `audio::sound` | the upper tier (decisions 103 and 104), on the lower tier's public API alone (decision 2): `Mixer`, `MixerOptions`, `Refusal`, `Voice`, `SoundMixer`, `Sound`, `SoundOptions`, `StealRule`, `PickRule`, `Variation`, `Bus`, `BusOptions`, `Emitter`, `EmitterOptions`, `gainOf` and `decibelsOf` |
 | `audio::mix` | **internal**: what a mixer and the sounds, buses and emitters made from it share, `MixerState`; where an emitter is, `EmitterPlace`, which its voices share past it; `MixerKey`, which `SoundMixer`'s members ask for, so only the package reaches that state; and the upper tier's range checks, `inRange` and `MOST_FLOAT`, `finite` and `countable` |
 | `audio::rt` | the real-time primitives that the engine and a program's own DSP share: `Ring`, `Backlog`, `SlotTable`, `SlotArray`, `TripleBuffer`, `OutputClock`, `CapacityError`, `slotOf`, `generationOf` |
@@ -1764,6 +1764,11 @@ Web Audio's § Spatialization/Panning, in `audio::graph`'s `spatial.kama` and th
   ref / (ref + f (max(d, ref) − ref)); "exponential" (max(d, ref) / ref)^−f; and 0 for the last two at a `refDistance` of
   0. `rolloffFactor` is clamped to its model's nominal range, [0, 1] for "linear", in every case, as the spec says and
   Gecko does (Chromium leaves it unclamped where the two distances are equal).
+- **`distanceGain(model:, distance:, refDistance:, maxDistance:, rolloffFactor:)` answers that gain,** a `float64` worked
+  from the values given, for a program that weighs a sound by how it will be heard before a panner renders it, as the
+  upper tier's steal does (§ Limits and stealing). It takes any value, as the formula's, a panner's setters refusing
+  a setting out of range; the render computes with the panner's settings rounded to float32. No browser has it: Web
+  Audio computes the gain inside the panner alone.
 - **Every parameter is a-rate:** the pan is computed once for a quantum in which none of the twelve that place the
   source and the listener moves, as Chromium computes once while none has sample-accurate values, and at every frame
   otherwise. The attributes, which only a setter changes, hold through a quantum. Each sample is computed in float64
@@ -1806,7 +1811,7 @@ the listener):
   not have, are refused and counted, and the chains stay whole;
 - the listener's nine parameters at their defaults, each its own, read back once rendered, none from the pool.
 
-`tests/src/spatial_tests.kama`, the `panning`, `distance` and `listener` cases of the render, 13 of them, the last
+`tests/src/spatial_tests.kama`, the `panning`, `distance` and `listener` cases of the render, 14 of them, the last
 the golden's reference, and the `panning` golden, each held to a reference written in the test from the spec's
 formulas in float64, apart from the engine's code. Eight were seen red against the input passed through; the silent
 panner, green with it, the four written with the render (the mono context's down-mix, the short chain, the slot's
@@ -1824,6 +1829,8 @@ panner's render):
 - each model's gain within, under and past its range, at a `refDistance` of 0, at the listener with it, at equal
   distances with `rolloffFactor` 0.25 and 3, and with `refDistance` above `maxDistance`;
 - a setter's attribute is the render's from the quantum it lands in;
+- `distanceGain`, at 13 of those places, within 10^−12 of the reference and what a panner there renders, written red
+  first against a stub answering 1 (§ Proved by mutation, The distance in a steal);
 - the listener moved, turned to face +x, upside down, facing (1, 0, −2) with the source exactly on its right, where
   the dot product rounds past 1, and facing −z with its up leaning forward, (0, 1, 1), made square to it;
 - the golden: a second of a mono wave going round the listener 3 m out by the "exponential" model and a stereo wave
@@ -1998,16 +2005,25 @@ for a lower, then the quietest (RESEARCH.md § 23.3). Each detail was settled in
 - **A voice's importance:** its sound's priority first, a lower priority (a higher number) less important; then how
   loud it is heard, the quieter less important; then its play's order, the older less important. How loud it is heard
   is its level, its sound's gain at the volume its play drew, times its bus's level and each parent's up to the
-  master's, as last set (§ Buses), as FMOD's audibility counts its channel groups'; it is read at each steal, so a
-  level changed since a play counts, and a master at 0 hears every voice at 0, so the oldest goes. A play is weighed
-  the same, through its sound's bus. The distance joins it in step 6's second part.
+  master's, as last set (§ Buses), as FMOD's audibility counts its channel groups'; and a placed voice's times the gain
+  its sound's distance settings give at its distance from the listener (`distanceGain`), from where its emitter or its
+  fixed place and the listener were last set (decision 110), as FMOD's Quietest takes "distance attenuation into
+  consideration"; an unplaced voice is heard at the listener, at its level. It is read at each steal, so a level, an
+  emitter or the listener changed since a play counts, and a master at 0 hears every voice at 0, so the oldest goes. A
+  play is weighed the same, through its sound's bus and, placed, where it is played.
 - **A sound at its own limit,** `voiceLimit` above 0 with that many of its own voices playing, takes one of its own by
   its `StealRule`, whatever room the mixer has:
   - `Quietest`, the default: its least important voice, by the mixer's own rule within its one priority, when that is
     less important than the play, so a play drawn quieter than each of its voices is `TooManyVoices`;
   - `Oldest`: its oldest voice, however loud, so a play at its limit is never refused, as FMOD's Oldest and Unreal's
     StopOldest take theirs (RESEARCH.md § 23.3);
-  - `RefuseNew`: none, so the play is `TooManyVoices`.
+  - `RefuseNew`: none, so the play is `TooManyVoices`;
+  - `Farthest`: its voice farthest from the listener, the oldest of those as far, as Unreal's StopFarthestThenOldest
+    stops the farthest and, all as far, the oldest, and FMOD's Furthest stops "the event instance that is the furthest
+    away from the listener"; each placed voice where its emitter or its place was last set, an unplaced one at the
+    listener, the listener where it was set (decision 110). The play counts as `Quietest` weighs it: one farther than
+    each of its voices is `TooManyVoices`, so a far play never takes a near voice's place, which neither peer's text
+    says either way.
 - **A full mixer,** every one of its `voiceCapacity` voices held, takes its least important voice, when that is less
   important than the play. A play less important than every voice, or as important as each, is `TooManyVoices`, so a
   lower priority never takes a higher one's voice.
@@ -2018,7 +2034,6 @@ for a lower, then the quietest (RESEARCH.md § 23.3). Each detail was settled in
   takes none. A steal refused for its fade changes nothing, the new voice's nodes made before it dropped unheard.
 - **The frame's starts go most important first,** so with room in the graph for fewer, the least important are those
   refused (§ Voices).
-- **`Farthest` comes with step 6's second part,** which weighs a placed voice by its distance from the listener.
 
 ### Buses
 
@@ -2097,6 +2112,10 @@ and the mixer moves the context's listener, as FMOD Studio's `setListenerAttribu
   context's listener before plays on. The context's `AudioListener` stays the lower tier's, for a program's own panners:
   a program with a mixer moves the listener through the mixer, as FMOD Core's page tells a Studio program, and one
   moved through the context's own parameters moves what is heard but not the mixer's record.
+- **A placed voice is weighed where it is** when a mixer steals (§ Limits and stealing): its distance's gain counts
+  in how loud it is heard, and `StealRule::Farthest` takes a sound's farthest, each from where its emitter or its place
+  and the listener were last set, so a move counts from the call that sets it, before an update sends it, and a voice
+  at an emitter dropped is weighed where the emitter was last set.
 - **Their refusals change nothing:**
   - an emitter's position, at its make or a move, a play's, or the listener's position or orientation, infinite or
     NaN, is `Range`;
@@ -2254,8 +2273,8 @@ built, was proved by mutation with it, step 3's one equivalent among them (§ Pr
 - a sound limited to two that refuses a new voice answers its third play `TooManyVoices`, its two playing on;
 - a sound limited to one that refuses a new voice, playing, leaves another sound of one its own play, and that sound's
   second play takes its own first, the first sound's voice playing on;
-- a sound's limit and rule are 0 and `Quietest` by default, 3 and `RefuseNew` as given, the rule `Oldest` as given, and
-  a limit of −1 is `Range`;
+- a sound's limit and rule are 0 and `Quietest` by default, 3 and `RefuseNew` as given, the rules `Oldest` and
+  `Farthest` as given, and a limit of −1 is `Range`;
 - with a backlog of 32, the least room a play of 100 is taken with in a mixer of two voices, a voice of 200 playing,
   leaves the same play in a mixer of one `TooManyCommands`, the voice of 200 playing on; with one command more the
   steal is taken.
@@ -2348,6 +2367,34 @@ Emitters and the listener):
   updates of its render have freed the rows;
 - every budget short of an emitter's is `OutOfMemory`, no block left drawn, some after its first draw, and the make
   that fits, in a mixer of one emitter, draws two blocks.
+
+Step 6's second part, the distance in a steal, 9 more `emitters` cases, 21 in all. Eight were seen red against a stub
+that weighed no distance and took a sound's oldest under `Farthest`, two once their plays were reordered so the stub's
+oldest was not the voice due; three were sharpened before the mutations and three after them, with a ninth, the
+frame's starts, written for them (§ Proved by mutation, The distance in a steal):
+- in a full mixer of two voices at 1, one at an emitter 1 m away played first and a newer 4 m away, heard at 0.25 by
+  the inverse model, an unplaced play at 1 steals the newer;
+- in one of two unplaced voices at 0.4, an exponential sound's play at a rolloff of 2, 2 m away at an emitter and at a
+  position, heard at 0.25, is `TooManyVoices` both ways, and 0.5 m away takes the older's place; then an unplaced
+  sound's play at 0.5, at a position 4 m away, is weighed at its 0.5, taking the voice at 0.4;
+- alone in a mixer of one voice, a voice is weighed to within 1 % by its own settings, an unplaced play at 0.99 of it
+  refused and one at 1.01 taking its place: inverse at 2, 3, 6, a seventh; linear from 2 to 5 m at a rolloff of 0.5,
+  3 m away; exponential from 2 m at 1.5, 4 m away; and an unplaced sound's, at a refDistance of 0, 3 m away, at its 1;
+- of two voices at emitters 1 m away, the newer's emitter moved 4 m away and dropped before an update, an unplaced play
+  steals the newer;
+- of a voice 4 m below played first and a newer 1 m below, the listener set 5 m below, beside the older, before an
+  update, an unplaced play steals the newer, now 4 m away;
+- under `Farthest`, its distance gain 1 within 100 m, of voices 1 m away and then 3 m away, a play 2 m away steals the
+  newer, where `Quietest` and `Oldest` take the older;
+- under `Farthest`, a play 5 m away with voices 1 and 3 m away is `TooManyVoices`; of two voices 2 m away, a play 2 m
+  away steals the older; with the listener at −1, 0, 1, of a voice played with `play` and a newer 1 m away, a play
+  with `play` steals the newer, and with two played so, a third the older; and in a mixer of two voices, of two 2 m
+  away, the newer in the slot a stopped voice left, before the older's, a play 2 m away steals the older;
+- under `Farthest`, of voices at an emitter 3 m away and then one 1 m away, that emitter set 5 m away, a play 4 m away
+  steals its voice; and with the listener set to 3, 0, 4, of voices at 3, 0, 7 and then 3, 0, −1, now 3 and 5 m from
+  it, a play at 7, 0, 4, 4 m from it and 8 from where it was, steals the newer;
+- in a context that holds one buffer, of a play 4 m below the origin and then one 1 m below, the listener set 5 m below
+  before the update, the first is the one started, nearer the listener though earlier in the walk.
 
 ## Decoding
 
@@ -5473,4 +5520,25 @@ unplaced sound's play and another mixer's sound's at NaN, the position checked f
 the sound's, which the linear sound's 1, the default, hid, now 1.5. **One shown equivalent here:** a voice's place as
 made not kept, its x 0 until moved, which the next update sends again, a glide from the panner's x to itself, heard the
 same; a voice at a fixed place is never moved. Step 6's second part reads that place as the voice's in a steal, where
-it is run again.
+it was run again and caught (The distance in a steal).
+
+### The distance in a steal (AUD-30's step 6, its second part, 2026-12-18)
+
+Eight of the second part's nine `emitters` cases and its `distance` case were seen red against a stub that weighed no
+distance, took a sound's oldest under `Farthest` and answered 1 from `distanceGain`; three were sharpened before the
+mutations: an unplaced sound at a `refDistance` of 0 weighed at its level, an unplaced play at a far position weighed
+at its gain, and `Farthest`'s unplaced voices with the listener off the origin. **35 mutations in a first pass, 30
+caught, none by a trap or a hang** (`.scratch/aud30-step6/m3.json`, the native tests built in debug, three copies run
+side by side, each restored byte for byte): `distanceGain`'s model, `refDistance` or rolloff not the ones given; the
+distance with no y, no square root, z from y, or the listener's x left out; the weight's model, `refDistance`,
+`maxDistance` or rolloff not the sound's, or its gain unused; an unplaced voice weighed away from the listener, by
+distance, or not at its level; an emitter weighed as sent, or a coordinate from another, and a fixed place's z from x;
+a voice weighed with no distance; a play's distance not weighed, weighed unplaced, not passed to `Farthest`, or the
+listener's x as sent; a voice weighed from the listener as sent; `Farthest` taking the nearest, the newest of equals,
+the oldest, `Quietest`'s voice, never refusing, or refusing a play as far; and step 6's first part's equivalent, a
+voice's place as made not kept, now caught by the voice at 2, 3, 6. **Five caught once their cases were sharpened**,
+all 35 then run again on them (`m3.json`, a second pass, 34 caught, and `m5.json`): the listener's z left out of a
+play's distance, now moved in x and z under `Farthest`; its y left out of the voices', now moved along y; the first of
+voices as far by slot rather than the oldest, now a tie whose newer voice holds the slot a stopped one left; and the
+frame's starts ordered with the listener at the origin, or each later voice in the walk taken at a level of 1, caught
+by a new case in a context of one buffer once its nearer play was the earlier in the walk.

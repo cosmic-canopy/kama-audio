@@ -5,7 +5,8 @@
 //   position, forward and up, pans a mono input by cos and sin of its place in [-90, 90], and a stereo input by the
 //   spec's stereo rule on either side. A source at the listener, straight above or below it, or a listener whose
 //   forward lies along its up, is at azimuth 0, as Chromium and Gecko answer where the spec's normalize is undefined.
-// - The distance gain is the model's, its rolloffFactor clamped to the model's nominal range ([0, 1] for "linear").
+// - The distance gain is the model's, its rolloffFactor clamped to the model's nominal range ([0, 1] for "linear"), and
+//   `distanceGain` answers it, as a panner renders it.
 // - Every parameter is a-rate: a position or a listener's vector automated inside a quantum pans each frame.
 // Each is held to a reference written here from the spec's formulas in float64, apart from the engine's code.
 
@@ -14,7 +15,7 @@ import { Tally, takes, timeOf, rendered, golden, idAt, refusedIn, downMixedIn, f
          audio::AudioError, audio::AudioBuffer, audio::AudioBufferOptions, audio::AudioDestinationNode,
          audio::RenderRequest, audio::RenderStatus,
          audio::ConstantSourceNode, audio::ConstantSourceOptions, audio::AudioBufferSourceNode,
-         audio::AudioBufferSourceOptions, audio::PannerNode, audio::PannerOptions, audio::DistanceModelType,
+         audio::AudioBufferSourceOptions, audio::PannerNode, audio::PannerOptions, audio::DistanceModelType, audio::distanceGain,
          audio::AudioListener, audio::AudioParam, std::collections::ConstView, std::math::cos, std::math::sin,
          std::math::acos, std::math::sqrt, std::math::pow };
 
@@ -386,6 +387,55 @@ unsafe fn string distanceModels() {
     if (why.isEmpty()) { why = gainAhead(model: DistanceModelType::Exponential, near: 2, most: 10000, rolloff: 1.5, d: 1); }
     if (why.isEmpty()) { why = gainAhead(model: DistanceModelType::Exponential, near: 0, most: 10000, rolloff: 1, d: 3); }
     if (why.isEmpty()) { why = gainAhead(model: DistanceModelType::Exponential, near: 0, most: 10000, rolloff: 1, d: 0); }
+    return why;
+}
+
+// `distanceGain` at one model and one distance: the reference's within 1e-12 of it, and what a panner there renders,
+// straight ahead, cos(pi/4) times it.
+unsafe fn string publicGain(DistanceModelType model, float64 near, float64 most, float64 rolloff, float64 d) {
+    int32 n = modelNumber(m: model);
+    float64 got = distanceGain(model: model, distance: d, refDistance: near, maxDistance: most, rolloffFactor: rolloff);
+    float64 want = distanceGainOf(model: n, d: d, near: near, most: most, rolloff: rolloff);
+    float64 off = got - want;
+    float64 scale = want < 0 ? -want : want;
+    if (scale < 1) { scale = 1; }
+    if (off > 1e-12 * scale || off < -1e-12 * scale) {
+        return "distanceGain of model ${n}, ref ${near}, max ${most}, rolloff ${rolloff}, at ${d} was ${got}, not ${want}";
+    }
+    Optional<OfflineAudioContext> rc = spaceOf(channels: 2, length: 128, perUpdate: 128);
+    OfflineAudioContext context = match (give rc) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    PannerOptions o = PannerOptions.make();
+    o.distanceModel = model;
+    o.refDistance = near;
+    o.maxDistance = most;
+    o.rolloffFactor = rolloff;
+    o.positionZ = cast<float32>(-d);
+    Optional<PannerNode> rp = pannerTo(context: context, options: o);
+    PannerNode p = match (give rp) { case Some(value: x): give x; case None: { return "the panner was refused"; } };
+    Optional<ConstantSourceNode> c = constantInto(context: context, p: p, offset: 1);
+    if (c.isNone()) { return "the constant was refused"; }
+    Optional<AudioBuffer> rb = rendered(context: context);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    return holdsNear(b: b, channel: 0, frame: 64, want: cos(x: 3.141592653589793 / 4) * got,
+                     what: "the panner at distanceGain's model ${n}, ref ${near}, max ${most}, rolloff ${rolloff}, at ${d}");
+}
+
+// `distanceGain` answers each model's gain at each place the render's cases hold: under, inside and past its range, a
+// refDistance of 0, linear's rolloffFactor above 1, its range of no width, and its two distances the wrong way round.
+unsafe fn string publicGains() {
+    string why = publicGain(model: DistanceModelType::Inverse, near: 1, most: 10000, rolloff: 1, d: 4);
+    if (why.isEmpty()) { why = publicGain(model: DistanceModelType::Inverse, near: 1, most: 10000, rolloff: 1, d: 0.5); }
+    if (why.isEmpty()) { why = publicGain(model: DistanceModelType::Inverse, near: 2, most: 10000, rolloff: 0.5, d: 6); }
+    if (why.isEmpty()) { why = publicGain(model: DistanceModelType::Inverse, near: 0, most: 10000, rolloff: 1, d: 3); }
+    if (why.isEmpty()) { why = publicGain(model: DistanceModelType::Linear, near: 1, most: 10, rolloff: 1, d: 4); }
+    if (why.isEmpty()) { why = publicGain(model: DistanceModelType::Linear, near: 1, most: 10, rolloff: 2, d: 4); }
+    if (why.isEmpty()) { why = publicGain(model: DistanceModelType::Linear, near: 1, most: 10, rolloff: 1, d: 20); }
+    if (why.isEmpty()) { why = publicGain(model: DistanceModelType::Linear, near: 2, most: 10, rolloff: 1, d: 1); }
+    if (why.isEmpty()) { why = publicGain(model: DistanceModelType::Linear, near: 5, most: 5, rolloff: 0.25, d: 3); }
+    if (why.isEmpty()) { why = publicGain(model: DistanceModelType::Linear, near: 10, most: 2, rolloff: 1, d: 4); }
+    if (why.isEmpty()) { why = publicGain(model: DistanceModelType::Exponential, near: 2, most: 10000, rolloff: 1.5, d: 8); }
+    if (why.isEmpty()) { why = publicGain(model: DistanceModelType::Exponential, near: 2, most: 10000, rolloff: 1.5, d: 1); }
+    if (why.isEmpty()) { why = publicGain(model: DistanceModelType::Exponential, near: 0, most: 10000, rolloff: 1, d: 3); }
     return why;
 }
 
@@ -843,6 +893,8 @@ unsafe fn void spatialTests(ref Tally t) {
               why: slotForgetsTheBound());
     t.verdict(name: "distance: each model's gain is the spec's, rolloffFactor clamped to linear's [0, 1]", why: distanceModels());
     t.verdict(name: "distance: an attribute set is the render's from the quantum it lands in", why: setterNextQuantum());
+    t.verdict(name: "distance: distanceGain answers each model's gain by the spec's formula, as a panner renders it",
+              why: publicGains());
     t.verdict(name: "listener: its position, forward and up turn the azimuth", why: listenerTurns());
     panningGolden(t: t);
 }

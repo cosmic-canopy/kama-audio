@@ -14,6 +14,12 @@
 // - An emitter is a counted resource drawn from its mixer's memory, two blocks, at most `emitterCapacity` held (1,024).
 // - A refusal changes nothing: a position or a smoothing time out of range, `Range`; an emitter of another mixer,
 //   `InvalidAccess`; every emitter held, `TooManyEmitters`; a placed play with no room for its panner, the graph's.
+// - A placed voice is weighed as heard where it is when a mixer steals, and when it orders the frame's starts (decision
+//   103's "heard", decision 110): its level times its distance's gain by its sound's settings, from the emitter or the
+//   position where it was last set to the listener where it was set; a placed play the same, where it is played. An
+//   unplaced voice is at the listener.
+// - `Farthest` takes the sound's own voice farthest from the listener, the oldest of those as far, and refuses a play
+//   farther than each of them.
 
 import { Tally, named, takes, refuses, countedIn, filledOf, readyIn, playRefused,
          audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer,
@@ -21,7 +27,7 @@ import { Tally, named, takes, refuses, countedIn, filledOf, readyIn, playRefused
          audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, audio::PannerNode, audio::PannerOptions,
          audio::DistanceModelType, audio::AudioDestinationNode,
          audio::sound::Mixer, audio::sound::MixerOptions, audio::sound::Refusal, audio::sound::Sound,
-         audio::sound::SoundOptions, audio::sound::Variation, audio::sound::Voice, audio::sound::Emitter,
+         audio::sound::SoundOptions, audio::sound::StealRule, audio::sound::Variation, audio::sound::Voice, audio::sound::Emitter,
          audio::sound::EmitterOptions, std::collections::DynamicArray };
 
 export { emitterTests };
@@ -917,6 +923,370 @@ unsafe fn string drawsFromMemory() {
     return "";
 }
 
+// ---- the distance in a steal (step 6's second part) -------------------------------------------------------------------
+
+// A mixer of `voices` voices, 8 sounds and 8 emitters, over a stereo context of 4,096 frames; or none.
+fn Optional<Mixer<OfflineAudioContext>> voicedMixer(isize voices) {
+    Optional<OfflineAudioContext> rc = contextOf(options: stereoOf(length: 4096));
+    OfflineAudioContext context = match (give rc) { case Some(value: c): give c; case None: { return Optional::None; } };
+    MixerOptions m = MixerOptions.make();
+    m.voiceCapacity = voices;
+    m.soundCapacity = 8;
+    m.emitterCapacity = 8;
+    Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> rm = Mixer.make(context: give context, options: m);
+    return match (give rm) { case Ok(value: x): Optional::Some(value: give x); case Err(error: e): Optional::None; };
+}
+
+// "" when `voice` plays as `want` says, or why not.
+fn string playsAs(ref Mixer<OfflineAudioContext> mixer, Voice voice, bool want, const ref string what) {
+    bool p = mixer.playing(voice: voice);
+    if (p == want) { return ""; }
+    return want ? "${what} was gone where it was due to play" : "${what} played on where it was due to be stolen";
+}
+
+// An unplaced sound's options at `gain`.
+fn SoundOptions flatAt(float32 gain) {
+    SoundOptions o = SoundOptions.make();
+    o.gain = gain;
+    return o;
+}
+
+// A placed sound's options at its limit of `limit` voices under `Farthest`, its distance gain 1 within 100 m, so only the
+// distance tells its voices apart.
+fn SoundOptions farthestOf(isize limit) {
+    SoundOptions o = placedOptions();
+    o.voiceLimit = limit;
+    o.steal = StealRule::Farthest;
+    o.refDistance = 100;
+    return o;
+}
+
+// "" when a voice of a sound made with `options`, played at `x`, `y`, `z` alone in a mixer of one voice, is weighed in a
+// steal at `want` within 1 %: an unplaced play at 0.99 of it is TooManyVoices, and one at 1.01 of it takes its place.
+unsafe fn string weighedAt(SoundOptions options, float32 x, float32 y, float32 z, float32 want, const ref string what) {
+    Optional<Mixer<OfflineAudioContext>> rm = voicedMixer(voices: 1);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x2): give x2; case None: { return "the mixer was refused"; } };
+    Result<Sound, AudioError> rp = soundIn(mixer: m, frames: 4096, value: 0.5, options: options);
+    Sound placed = match (give rp) { case Ok(value: s): give s; case Err(error: e): { return "${what}: the sound was refused"; } };
+    Result<Sound, AudioError> rl = soundIn(mixer: m, frames: 4096, value: 0.5, options: flatAt(gain: want * 0.99));
+    Sound lower = match (give rl) { case Ok(value: s): give s; case Err(error: e): { return "${what}: the sound below was refused"; } };
+    Result<Sound, AudioError> ru = soundIn(mixer: m, frames: 4096, value: 0.5, options: flatAt(gain: want * 1.01));
+    Sound upper = match (give ru) { case Ok(value: s): give s; case Err(error: e): { return "${what}: the sound above was refused"; } };
+    string why = "";
+    Voice a = voiceOf(r: m.playAtPosition(sound: placed, x: x, y: y, z: z), why: why, what: "${what}: the play");
+    if (!why.isEmpty()) { return why; }
+    m.update();
+    why = playRefused(r: m.play(sound: lower), want: "TooManyVoices", what: "${what}: an unplaced play 1 % below it");
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: a, want: true, what: "${what}: the voice, after a play below it"); }
+    if (!why.isEmpty()) { return why; }
+    Voice b = voiceOf(r: m.play(sound: upper), why: why, what: "${what}: an unplaced play 1 % above it");
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: a, want: false, what: "${what}: the voice, after a play above it"); }
+    return why;
+}
+
+// A placed voice is weighed as heard where it is (decision 103's "heard", decision 110): in a full mixer of two voices,
+// one at an emitter 1 m away played first and a newer one 4 m away, heard at 0.25 by Web Audio's inverse model, an
+// unplaced play at 1 steals the farther, newer though it is.
+unsafe fn string weighsTheDistance() {
+    Optional<Mixer<OfflineAudioContext>> rm = voicedMixer(voices: 2);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<Sound, AudioError> rp = soundIn(mixer: m, frames: 4096, value: 0.5, options: placedOptions());
+    Sound placed = match (give rp) { case Ok(value: x): give x; case Err(error: e): { return "the placed sound was refused"; } };
+    Result<Sound, AudioError> ru = soundIn(mixer: m, frames: 4096, value: 0.5, options: SoundOptions.make());
+    Sound flat = match (give ru) { case Ok(value: x): give x; case Err(error: e): { return "the unplaced sound was refused"; } };
+    Result<Emitter, AudioError> rn = Emitter.make(mixer: m, options: emitterAt(x: 0, y: 0, z: -1));
+    Emitter near = match (give rn) { case Ok(value: x): give x; case Err(error: e): { return "the near emitter was refused"; } };
+    Result<Emitter, AudioError> rf = Emitter.make(mixer: m, options: emitterAt(x: 0, y: 4, z: 0));
+    Emitter far = match (give rf) { case Ok(value: x): give x; case Err(error: e): { return "the far emitter was refused"; } };
+    string why = "";
+    Voice a = voiceOf(r: m.playAt(sound: placed, emitter: near), why: why, what: "the play 1 m away");
+    m.update();
+    Voice b = voiceOf(r: m.playAt(sound: placed, emitter: far), why: why, what: "the play 4 m away");
+    m.update();
+    Voice c = voiceOf(r: m.play(sound: flat), why: why, what: "an unplaced play in a full mixer");
+    if (!why.isEmpty()) { return why; }
+    why = playsAs(mixer: m, voice: b, want: false, what: "the voice 4 m away");
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: a, want: true, what: "the older voice 1 m away"); }
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: c, want: true, what: "the new voice"); }
+    return why;
+}
+
+// A placed play is weighed where it is played, by its sound's distance settings: in a full mixer of two unplaced voices
+// at 0.4, a play of an exponential sound at a rolloff of 2 at an emitter 2 m away, heard at 0.25, and one at a position
+// 2 m away, are each TooManyVoices, both voices playing on; at 0.5 m, heard at 1, one takes the older's place; and an
+// unplaced sound's play at 0.5, at a position 4 m away, is weighed at its 0.5, taking the other unplaced voice's.
+unsafe fn string weighsThePlay() {
+    Optional<Mixer<OfflineAudioContext>> rm = voicedMixer(voices: 2);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    SoundOptions so = placedOptions();
+    so.distanceModel = DistanceModelType::Exponential;
+    so.rolloffFactor = 2;
+    Result<Sound, AudioError> rp = soundIn(mixer: m, frames: 4096, value: 0.5, options: so);
+    Sound placed = match (give rp) { case Ok(value: x): give x; case Err(error: e): { return "the placed sound was refused"; } };
+    Result<Sound, AudioError> ru = soundIn(mixer: m, frames: 4096, value: 0.5, options: flatAt(gain: 0.4));
+    Sound flat = match (give ru) { case Ok(value: x): give x; case Err(error: e): { return "the unplaced sound was refused"; } };
+    Result<Emitter, AudioError> re = Emitter.make(mixer: m, options: emitterAt(x: 0, y: 0, z: 2));
+    Emitter behind = match (give re) { case Ok(value: x): give x; case Err(error: e): { return "the emitter was refused"; } };
+    string why = "";
+    Voice a = voiceOf(r: m.play(sound: flat), why: why, what: "the first unplaced play");
+    m.update();
+    Voice b = voiceOf(r: m.play(sound: flat), why: why, what: "the second unplaced play");
+    m.update();
+    if (!why.isEmpty()) { return why; }
+    why = playRefused(r: m.playAt(sound: placed, emitter: behind), want: "TooManyVoices", what: "a play at an emitter 2 m away");
+    if (why.isEmpty()) {
+        why = playRefused(r: m.playAtPosition(sound: placed, x: 2, y: 0, z: 0), want: "TooManyVoices",
+                          what: "a play at a position 2 m away");
+    }
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: a, want: true, what: "the first voice, after the far plays"); }
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: b, want: true, what: "the second voice, after the far plays"); }
+    if (!why.isEmpty()) { return why; }
+    Voice c = voiceOf(r: m.playAtPosition(sound: placed, x: 0, y: -0.5, z: 0), why: why, what: "a play 0.5 m away");
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: a, want: false, what: "the older voice, after a play 0.5 m away"); }
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: b, want: true, what: "the newer voice, after a play 0.5 m away"); }
+    if (!why.isEmpty()) { return why; }
+    Result<Sound, AudioError> rh = soundIn(mixer: m, frames: 4096, value: 0.5, options: flatAt(gain: 0.5));
+    Sound half = match (give rh) { case Ok(value: x): give x; case Err(error: e): { return "the unplaced sound at 0.5 was refused"; } };
+    m.update();
+    Voice d = voiceOf(r: m.playAtPosition(sound: half, x: 0, y: 0, z: -4), why: why, what: "an unplaced play at 0.5 4 m away");
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: b, want: false, what: "the voice at 0.4, after an unplaced play at 0.5"); }
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: c, want: true, what: "the voice 0.5 m away, after an unplaced play"); }
+    return why;
+}
+
+// A voice is weighed by its sound's distance settings, each its own: inverse by default at 2, 3, 6, 7 m away, a seventh;
+// linear from 2 to 5 m at a rolloff of 0.5, 3 m away, 1 - 0.5 / 3; exponential from 2 m at a rolloff of 1.5, 4 m
+// away, 2^-1.5; and an unplaced sound's, played at a position 3 m away, at its 1, though its refDistance of 0 would
+// silence it placed.
+unsafe fn string weighsItsSettings() {
+    string why = weighedAt(options: placedOptions(), x: 2, y: 3, z: 6, want: 1.0 / 7.0, what: "inverse at 7 m");
+    if (!why.isEmpty()) { return why; }
+    SoundOptions lin = placedOptions();
+    lin.distanceModel = DistanceModelType::Linear;
+    lin.refDistance = 2;
+    lin.maxDistance = 5;
+    lin.rolloffFactor = 0.5;
+    why = weighedAt(options: lin, x: 0, y: 0, z: -3, want: cast<float32>(1.0 - 0.5 / 3.0), what: "linear from 2 to 5 m at 3 m");
+    if (!why.isEmpty()) { return why; }
+    SoundOptions ex = placedOptions();
+    ex.distanceModel = DistanceModelType::Exponential;
+    ex.refDistance = 2;
+    ex.rolloffFactor = 1.5;
+    why = weighedAt(options: ex, x: 4, y: 0, z: 0, want: cast<float32>(0.35355339059327373), what: "exponential from 2 m at 4 m");
+    if (!why.isEmpty()) { return why; }
+    SoundOptions flat = SoundOptions.make();
+    flat.refDistance = 0;
+    return weighedAt(options: flat, x: 3, y: 0, z: 0, want: 1, what: "an unplaced sound with a refDistance of 0 at 3 m");
+}
+
+// An emitter's place is weighed as last set, before an update sends it, and after its drop: of two voices at emitters 1 m
+// away, the newer's emitter moved 4 m away and dropped, an unplaced play at 1 steals the newer.
+unsafe fn string weighsTheEmitterAsSet() {
+    Optional<Mixer<OfflineAudioContext>> rm = voicedMixer(voices: 2);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<Sound, AudioError> rp = soundIn(mixer: m, frames: 4096, value: 0.5, options: placedOptions());
+    Sound placed = match (give rp) { case Ok(value: x): give x; case Err(error: e): { return "the placed sound was refused"; } };
+    Result<Sound, AudioError> ru = soundIn(mixer: m, frames: 4096, value: 0.5, options: SoundOptions.make());
+    Sound flat = match (give ru) { case Ok(value: x): give x; case Err(error: e): { return "the unplaced sound was refused"; } };
+    Result<Emitter, AudioError> r1 = Emitter.make(mixer: m, options: emitterAt(x: 1, y: 0, z: 0));
+    Emitter first = match (give r1) { case Ok(value: x): give x; case Err(error: e): { return "the first emitter was refused"; } };
+    Result<Emitter, AudioError> r2 = Emitter.make(mixer: m, options: emitterAt(x: -1, y: 0, z: 0));
+    Emitter second = match (give r2) { case Ok(value: x): give x; case Err(error: e): { return "the second emitter was refused"; } };
+    string why = "";
+    Voice a = voiceOf(r: m.playAt(sound: placed, emitter: first), why: why, what: "the play at the first emitter");
+    m.update();
+    Voice b = voiceOf(r: m.playAt(sound: placed, emitter: second), why: why, what: "the play at the second emitter");
+    m.update();
+    if (why.isEmpty()) { why = takes(r: second.setPosition(x: -1, y: 4, z: 0), what: "the second emitter's move"); }
+    if (!why.isEmpty()) { return why; }
+    letGoEmitter(emitter: give second);
+    Voice c = voiceOf(r: m.play(sound: flat), why: why, what: "an unplaced play in a full mixer");
+    if (!why.isEmpty()) { return why; }
+    why = playsAs(mixer: m, voice: b, want: false, what: "the voice at the emitter moved away");
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: a, want: true, what: "the older voice 1 m away"); }
+    return why;
+}
+
+// The listener is weighed as last set, before an update sends it (decision 110): of a voice 4 m below played first and a
+// newer one 1 m below, at fixed positions, the listener set 5 m below, beside the older, an unplaced play at 1 steals
+// the newer, now 4 m away.
+unsafe fn string weighsTheListenerAsSet() {
+    Optional<Mixer<OfflineAudioContext>> rm = voicedMixer(voices: 2);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<Sound, AudioError> rp = soundIn(mixer: m, frames: 4096, value: 0.5, options: placedOptions());
+    Sound placed = match (give rp) { case Ok(value: x): give x; case Err(error: e): { return "the placed sound was refused"; } };
+    Result<Sound, AudioError> ru = soundIn(mixer: m, frames: 4096, value: 0.5, options: SoundOptions.make());
+    Sound flat = match (give ru) { case Ok(value: x): give x; case Err(error: e): { return "the unplaced sound was refused"; } };
+    string why = "";
+    Voice a = voiceOf(r: m.playAtPosition(sound: placed, x: 0, y: -4, z: 0), why: why, what: "the play 4 m below");
+    m.update();
+    Voice b = voiceOf(r: m.playAtPosition(sound: placed, x: 0, y: -1, z: 0), why: why, what: "the play 1 m below");
+    m.update();
+    if (why.isEmpty()) { why = takes(r: m.setListenerPosition(x: 0, y: -5, z: 0), what: "the listener's move"); }
+    if (!why.isEmpty()) { return why; }
+    Voice c = voiceOf(r: m.play(sound: flat), why: why, what: "an unplaced play in a full mixer");
+    if (!why.isEmpty()) { return why; }
+    why = playsAs(mixer: m, voice: b, want: false, what: "the newer voice, now 4 m from the listener");
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: a, want: true, what: "the older voice, now 1 m from it"); }
+    return why;
+}
+
+// `Farthest` takes the sound's own voice farthest from the listener (decision 103), however recent: of a sound at its
+// limit of two voices, one 1 m away played first and a newer 3 m away, each at its 1 within its 100 m, a play 2 m away
+// steals the newer, where `Quietest` and `Oldest` would take the older.
+unsafe fn string farthestTakesTheFarthest() {
+    Optional<Mixer<OfflineAudioContext>> rm = voicedMixer(voices: 8);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<Sound, AudioError> rp = soundIn(mixer: m, frames: 4096, value: 0.5, options: farthestOf(limit: 2));
+    Sound s = match (give rp) { case Ok(value: x): give x; case Err(error: e): { return "the sound was refused"; } };
+    string why = "";
+    Voice a = voiceOf(r: m.playAtPosition(sound: s, x: 0, y: 1, z: 0), why: why, what: "the play 1 m away");
+    m.update();
+    Voice b = voiceOf(r: m.playAtPosition(sound: s, x: -3, y: 0, z: 0), why: why, what: "the play 3 m away");
+    m.update();
+    Voice c = voiceOf(r: m.playAtPosition(sound: s, x: 0, y: 0, z: 2), why: why, what: "a play 2 m away at the limit");
+    if (!why.isEmpty()) { return why; }
+    why = playsAs(mixer: m, voice: b, want: false, what: "the voice 3 m away");
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: a, want: true, what: "the older voice 1 m away"); }
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: c, want: true, what: "the new voice"); }
+    return why;
+}
+
+// Under `Farthest` the play counts too: of a sound at its limit of two voices 1 and 3 m away, a play 5 m away is
+// TooManyVoices, both playing on; among voices as far, the oldest goes: of two 2 m away, a play 2 m away steals the
+// older; and an unplaced voice is at the listener, wherever it is: with the listener set to -1, 0, 1, of a sound's
+// voice played with `play` first and a newer at -1, 0, 0, 1 m away, a play with `play` steals the newer, and with both
+// played so, a third steals the oldest; and the oldest of those as far goes whatever their slots: in a mixer of two
+// voices, of two 2 m away, the newer in the slot a stopped voice left, before the older's, a play 2 m away steals the
+// older.
+unsafe fn string farthestCountsThePlay() {
+    Optional<Mixer<OfflineAudioContext>> rm = voicedMixer(voices: 8);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<Sound, AudioError> r1 = soundIn(mixer: m, frames: 4096, value: 0.5, options: farthestOf(limit: 2));
+    Sound one = match (give r1) { case Ok(value: x): give x; case Err(error: e): { return "the first sound was refused"; } };
+    Result<Sound, AudioError> r2 = soundIn(mixer: m, frames: 4096, value: 0.5, options: farthestOf(limit: 2));
+    Sound two = match (give r2) { case Ok(value: x): give x; case Err(error: e): { return "the second sound was refused"; } };
+    Result<Sound, AudioError> r3 = soundIn(mixer: m, frames: 4096, value: 0.5, options: farthestOf(limit: 2));
+    Sound three = match (give r3) { case Ok(value: x): give x; case Err(error: e): { return "the third sound was refused"; } };
+    string why = "";
+    Voice a = voiceOf(r: m.playAtPosition(sound: one, x: 1, y: 0, z: 0), why: why, what: "the play 1 m away");
+    m.update();
+    Voice b = voiceOf(r: m.playAtPosition(sound: one, x: 0, y: 0, z: 3), why: why, what: "the play 3 m away");
+    m.update();
+    if (!why.isEmpty()) { return why; }
+    why = playRefused(r: m.playAtPosition(sound: one, x: 0, y: -5, z: 0), want: "TooManyVoices", what: "a play 5 m away");
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: a, want: true, what: "the voice 1 m away, after a play 5 m away"); }
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: b, want: true, what: "the voice 3 m away, after a play 5 m away"); }
+    if (!why.isEmpty()) { return why; }
+    Voice d = voiceOf(r: m.playAtPosition(sound: two, x: 2, y: 0, z: 0), why: why, what: "the first play 2 m away");
+    m.update();
+    Voice e = voiceOf(r: m.playAtPosition(sound: two, x: 0, y: 2, z: 0), why: why, what: "the second play 2 m away");
+    m.update();
+    Voice f = voiceOf(r: m.playAtPosition(sound: two, x: 0, y: 0, z: -2), why: why, what: "a third play 2 m away");
+    if (!why.isEmpty()) { return why; }
+    why = playsAs(mixer: m, voice: d, want: false, what: "the older of two voices 2 m away");
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: e, want: true, what: "the newer of two voices 2 m away"); }
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: m.setListenerPosition(x: -1, y: 0, z: 1), what: "the listener's move");
+    if (!why.isEmpty()) { return why; }
+    Voice g = voiceOf(r: m.play(sound: three), why: why, what: "a play of the placed sound with play");
+    m.update();
+    Voice h = voiceOf(r: m.playAtPosition(sound: three, x: -1, y: 0, z: 0), why: why, what: "a play 1 m away after it");
+    m.update();
+    Voice i = voiceOf(r: m.play(sound: three), why: why, what: "a second play with play at the limit");
+    if (!why.isEmpty()) { return why; }
+    why = playsAs(mixer: m, voice: h, want: false, what: "the voice 1 m away, after an unplaced play");
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: g, want: true, what: "the older unplaced voice"); }
+    if (!why.isEmpty()) { return why; }
+    m.update();
+    Voice j = voiceOf(r: m.play(sound: three), why: why, what: "a third play with play at the limit");
+    if (!why.isEmpty()) { return why; }
+    why = playsAs(mixer: m, voice: g, want: false, what: "the oldest of two unplaced voices");
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: i, want: true, what: "the newer unplaced voice"); }
+    if (!why.isEmpty()) { return why; }
+    Optional<Mixer<OfflineAudioContext>> rn = voicedMixer(voices: 2);
+    Mixer<OfflineAudioContext> n = match (give rn) { case Some(value: x): give x; case None: { return "the mixer of two was refused"; } };
+    Result<Sound, AudioError> r4 = soundIn(mixer: n, frames: 4096, value: 0.5, options: farthestOf(limit: 2));
+    Sound four = match (give r4) { case Ok(value: x): give x; case Err(error: w): { return "the fourth sound was refused"; } };
+    Voice p = voiceOf(r: n.play(sound: four), why: why, what: "the play in the first slot");
+    n.update();
+    Voice q = voiceOf(r: n.playAtPosition(sound: four, x: 2, y: 0, z: 0), why: why, what: "the older play 2 m away");
+    n.update();
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: n.stop(voice: p), what: "the stop of the voice in the first slot");
+    if (!why.isEmpty()) { return why; }
+    Voice s = voiceOf(r: n.playAtPosition(sound: four, x: 0, y: 2, z: 0), why: why, what: "the newer play 2 m away");
+    n.update();
+    Voice u = voiceOf(r: n.playAtPosition(sound: four, x: 0, y: 0, z: 2), why: why, what: "a play 2 m away at the limit");
+    if (!why.isEmpty()) { return why; }
+    why = playsAs(mixer: n, voice: q, want: false, what: "the older voice 2 m away, in the later slot");
+    if (why.isEmpty()) { why = playsAs(mixer: n, voice: s, want: true, what: "the newer voice 2 m away, in the earlier slot"); }
+    return why;
+}
+
+// `Farthest` weighs an emitter and the listener as last set: of a sound at its limit of two voices, at an emitter 3 m
+// away played first and a newer at one 1 m away, the newer's emitter moved 5 m away, a play 4 m away steals the newer;
+// and with the listener set to 3, 0, 4, of voices at fixed positions 3, 0, 7 and then 3, 0, -1, now 3 and 5 m from it,
+// a play at 7, 0, 4, 4 m from it and 8 from where it was, steals the newer.
+unsafe fn string farthestAsSet() {
+    Optional<Mixer<OfflineAudioContext>> rm = voicedMixer(voices: 8);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<Sound, AudioError> r1 = soundIn(mixer: m, frames: 4096, value: 0.5, options: farthestOf(limit: 2));
+    Sound one = match (give r1) { case Ok(value: x): give x; case Err(error: e): { return "the first sound was refused"; } };
+    Result<Sound, AudioError> r2 = soundIn(mixer: m, frames: 4096, value: 0.5, options: farthestOf(limit: 2));
+    Sound two = match (give r2) { case Ok(value: x): give x; case Err(error: e): { return "the second sound was refused"; } };
+    Result<Emitter, AudioError> rn = Emitter.make(mixer: m, options: emitterAt(x: 0, y: 0, z: -1));
+    Emitter near = match (give rn) { case Ok(value: x): give x; case Err(error: e): { return "the near emitter was refused"; } };
+    Result<Emitter, AudioError> rf = Emitter.make(mixer: m, options: emitterAt(x: 0, y: 0, z: -3));
+    Emitter far = match (give rf) { case Ok(value: x): give x; case Err(error: e): { return "the far emitter was refused"; } };
+    string why = "";
+    Voice b = voiceOf(r: m.playAt(sound: one, emitter: far), why: why, what: "the play 3 m away");
+    m.update();
+    Voice a = voiceOf(r: m.playAt(sound: one, emitter: near), why: why, what: "the play 1 m away");
+    m.update();
+    if (why.isEmpty()) { why = takes(r: near.setPosition(x: 0, y: 0, z: -5), what: "the near emitter's move"); }
+    if (!why.isEmpty()) { return why; }
+    Voice c = voiceOf(r: m.playAtPosition(sound: one, x: 0, y: 0, z: -4), why: why, what: "a play 4 m away at the limit");
+    if (!why.isEmpty()) { return why; }
+    why = playsAs(mixer: m, voice: a, want: false, what: "the voice at the emitter moved 5 m away");
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: b, want: true, what: "the voice 3 m away"); }
+    if (!why.isEmpty()) { return why; }
+    Voice e = voiceOf(r: m.playAtPosition(sound: two, x: 3, y: 0, z: 7), why: why, what: "the play at 3, 0, 7");
+    m.update();
+    Voice d = voiceOf(r: m.playAtPosition(sound: two, x: 3, y: 0, z: -1), why: why, what: "the play at 3, 0, -1");
+    m.update();
+    if (why.isEmpty()) { why = takes(r: m.setListenerPosition(x: 3, y: 0, z: 4), what: "the listener's move"); }
+    if (!why.isEmpty()) { return why; }
+    Voice f = voiceOf(r: m.playAtPosition(sound: two, x: 7, y: 0, z: 4), why: why, what: "a play 4 m from the listener moved");
+    if (!why.isEmpty()) { return why; }
+    why = playsAs(mixer: m, voice: d, want: false, what: "the voice now 5 m from the listener");
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: e, want: true, what: "the voice now 3 m from it"); }
+    return why;
+}
+
+// The frame's starts go most important first as heard where they are, from the listener as last set: in a context that
+// holds one buffer, a play 4 m below the origin and then one 1 m below, the listener set 5 m below before the update,
+// the first is the one started, the second gone, though it is nearer the origin and later in the walk.
+unsafe fn string startsByDistance() {
+    OfflineAudioContextOptions o = stereoOf(length: 4096);
+    o.bufferCapacity = 1;
+    Optional<Mixer<OfflineAudioContext>> rm = placedMixer(options: o, emitters: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<Sound, AudioError> ra = soundIn(mixer: m, frames: 4096, value: 0.5, options: placedOptions());
+    Sound first = match (give ra) { case Ok(value: x): give x; case Err(error: e): { return "the first sound was refused"; } };
+    Result<Sound, AudioError> rb = soundIn(mixer: m, frames: 4096, value: 0.25, options: placedOptions());
+    Sound second = match (give rb) { case Ok(value: x): give x; case Err(error: e): { return "the second sound was refused"; } };
+    string why = "";
+    Voice a = voiceOf(r: m.playAtPosition(sound: first, x: 0, y: -4, z: 0), why: why, what: "the play 4 m below");
+    Voice b = voiceOf(r: m.playAtPosition(sound: second, x: 0, y: -1, z: 0), why: why, what: "the play 1 m below");
+    if (why.isEmpty()) { why = takes(r: m.setListenerPosition(x: 0, y: -5, z: 0), what: "the listener's move"); }
+    if (!why.isEmpty()) { return why; }
+    m.update();
+    why = playsAs(mixer: m, voice: a, want: true, what: "after the update, the voice now 1 m from the listener");
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: b, want: false, what: "after the update, the voice now 4 m from it"); }
+    return why;
+}
+
 unsafe fn void emitterTests(ref Tally t) {
     t.verdict(name: "emitters: a placed sound played at an emitter is heard there, as a panner made by hand", why: atItsEmitter());
     t.verdict(name: "emitters: a voice follows its emitter, gliding over 10 ms, a smoothing time of 0 a step", why: followsItsEmitter());
@@ -936,4 +1306,16 @@ unsafe fn void emitterTests(ref Tally t) {
     t.verdict(name: "emitters: a refused play, sound or listener call changes nothing", why: playRefusals());
     t.verdict(name: "emitters: the graph's refusals of a placed play change nothing", why: graphRefusals());
     t.verdict(name: "emitters: an emitter's place and state are drawn from its mixer's memory, two blocks", why: drawsFromMemory());
+    t.verdict(name: "emitters: a placed voice is weighed as heard where it is when a full mixer steals", why: weighsTheDistance());
+    t.verdict(name: "emitters: a placed play is weighed where it is played, by its sound's distance settings", why: weighsThePlay());
+    t.verdict(name: "emitters: a voice is weighed by its sound's distance settings, each its own", why: weighsItsSettings());
+    t.verdict(name: "emitters: an emitter's place is weighed as last set, before an update and after its drop",
+              why: weighsTheEmitterAsSet());
+    t.verdict(name: "emitters: the listener is weighed as last set, before an update sends it", why: weighsTheListenerAsSet());
+    t.verdict(name: "emitters: Farthest takes the sound's own voice farthest from the listener, however recent",
+              why: farthestTakesTheFarthest());
+    t.verdict(name: "emitters: under Farthest a play farther than every voice is refused, the oldest of equals goes, and an unplaced voice is at the listener",
+              why: farthestCountsThePlay());
+    t.verdict(name: "emitters: Farthest weighs an emitter and the listener as last set", why: farthestAsSet());
+    t.verdict(name: "emitters: with room for fewer starts than the frame's plays, the nearest start first", why: startsByDistance());
 }

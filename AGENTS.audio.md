@@ -1554,9 +1554,9 @@ natively. What it built is SPEC.md; how, session by session, follows.
          panner made by hand given the same calls at the same updates. Ten red first against a stub whose emitters and
          listener kept nothing, whose placed plays played unplaced and which refused nothing; the unplaced plays and the
          memory green on it. 68 mutations, 65 caught, 2 more once their cases were sharpened, a play's position checked
-         first and a panner's `refDistance` not the default, and 1 shown equivalent until step 6's second part reads it,
-         a voice's place as made not kept, which an update re-sends as a glide to where the panner is (SPEC.md § Proved
-         by mutation, Emitters and the listener). 677 cases natively in debug, none failed.
+         first and a panner's `refDistance` not the default, and 1 shown equivalent until step 6's second part read it,
+         a voice's place as made not kept, which an update re-sends as a glide to where the panner is, caught there
+         (SPEC.md § Proved by mutation, Emitters and the listener). 677 cases natively in debug, none failed.
        - **Its cost:** as step 5's first part's, `AudioError`'s new text alone reaches the loop's web code, which links no
          `audio::sound`: 416 B more of the wasm's data raw and 4 B of its code, two addresses of the data, counted
          function by function on the isolated build; the JS's numbers naming where the data ends move with it, and the
@@ -1565,9 +1565,36 @@ natively. What it built is SPEC.md; how, session by session, follows.
          unmoved, the same text compressing apart in the two builds. The context's memory did not move. A placed voice
          holds a panner, whose parameters a glide keeps computing each frame rather than once a quantum: step 7 measures
          it.
-       - **Next:** step 6's second part: the distance from the listener joining "heard" (decision 110: a voice's
-         emitter where it was last set, the listener where it was set), `StealRule::Farthest`, and the distance's gain
-         made public in the lower tier so the upper tier weighs it on the public API (decision 2); then step 7, sfx.
+       - **Step 6's second part, built** (SPEC.md § Limits and stealing, § Emitters and the listener, § The panner's
+         render): a placed voice is heard, for a steal, at its level through its buses times the gain its sound's
+         distance settings give at its distance from the listener, each where it was last set (decision 110), and a
+         placed play the same where it is played; `StealRule::Farthest` takes a sound's farthest voice; and the lower
+         tier's `distanceGain(model:, distance:, refDistance:, maxDistance:, rolloffFactor:)` answers the panner's
+         distance gain, so the upper tier weighs it on the public API alone (decision 2), its formula the graph's own.
+         Details settled for the owner to object to:
+         - **an unplaced voice is at the listener,** weighed at its level and, under `Farthest`, at a distance of 0, the
+           nearest, whatever place its play was given, as its setting makes it heard;
+         - **`Farthest` weighs the play,** as `Quietest` does: a play farther than each of its sound's voices is
+           `TooManyVoices`, so a far shot never takes a near one's place. Neither FMOD's Furthest nor Unreal's
+           StopFarthestThenOldest says in its text whether the new sound is weighed (RESEARCH.md § 23.3); among voices as
+           far the oldest goes, Unreal's tie rule;
+         - **the distance is worked in float64** from the float32 places, and the gain from the sound's settings as set,
+           where the render rounds them to float32: the steal's order, not a sample.
+       - **Its proof:** 9 more `emitters` cases, 21 in all, and a `distance` case for `distanceGain`, each held to the
+         reference and a panner's render; eight and the `distance` case red first against a stub that weighed no
+         distance, took the oldest under `Farthest` and answered 1, two once their plays were reordered so the stub's
+         oldest was not the voice due. 35 mutations, 30 caught on the first pass, and 5 once their cases were sharpened,
+         the listener moved along each axis, a tie whose newer voice holds the earlier slot, and a ninth case for the
+         frame's starts in a context of one buffer, all 35 run again on them; step 6's first part's equivalent caught
+         (SPEC.md § Proved by mutation, The distance in a steal). 687 cases natively in debug, none failed.
+       - **Its cost:** none to the loop, which links neither `audio::sound` nor `distanceGain`: its web code the same to
+         the byte on each route. A steal walks the mixer's voices as before, each placed voice's distance worked for its
+         weight, and a limited sound's own again for `Farthest`'s, a square root each.
+       - **Next:** step 7, `examples/sfx`'s first form (ROADMAP_DETAIL.md § AUD-30): a scripted scene, footsteps with
+         variations around a listener and shots past a limit stolen, on two buses under the master, rendered offline to
+         its golden on every leg and played live, muted, natively and on both web routes, its costs recorded as the
+         loop's are and the first part's FEATURES rows measured there; and how far ahead of the update's playhead a
+         frame's plays are stamped on each route, measured.
 
        **At the session of 2026-12-16** (the owner, on KAUD-22: "If we are not blocked by not bumping to latest kama we
        can continue on latest and wait... I know the linux box is working on const and it would be good for it to read

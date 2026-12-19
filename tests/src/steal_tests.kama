@@ -460,20 +460,25 @@ unsafe fn string limitKept() {
     isize unset = plain.voiceLimit();
     if (unset != 0) { return "a sound's default limit was ${unset}, not 0"; }
     StealRule given = plain.steal();
-    bool quietest = match (given) { case Quietest: true; case Oldest: false; case RefuseNew: false; };
+    bool quietest = match (given) { case Quietest: true; case Oldest: false; case RefuseNew: false; case Farthest: false; };
     if (!quietest) { return "a sound's default rule was not Quietest"; }
     Result<Sound, AudioError> rk = limitedIn(mixer: m, limit: 3, rule: StealRule::RefuseNew);
     Sound kept = match (give rk) { case Ok(value: x): give x; case Err(error: e): { return "the limited sound was refused"; } };
     isize three = kept.voiceLimit();
     if (three != 3) { return "a sound limited to 3 answered ${three}"; }
     StealRule kept3 = kept.steal();
-    bool refuses = match (kept3) { case Quietest: false; case Oldest: false; case RefuseNew: true; };
+    bool refuses = match (kept3) { case Quietest: false; case Oldest: false; case RefuseNew: true; case Farthest: false; };
     if (!refuses) { return "a sound that refuses a new voice answered another rule"; }
     Result<Sound, AudioError> rl = limitedIn(mixer: m, limit: 2, rule: StealRule::Oldest);
     Sound first = match (give rl) { case Ok(value: x): give x; case Err(error: e): { return "the sound taking its oldest was refused"; } };
     StealRule kept2 = first.steal();
-    bool takesOldest = match (kept2) { case Quietest: false; case Oldest: true; case RefuseNew: false; };
+    bool takesOldest = match (kept2) { case Quietest: false; case Oldest: true; case RefuseNew: false; case Farthest: false; };
     if (!takesOldest) { return "a sound that takes its oldest answered another rule"; }
+    Result<Sound, AudioError> rf = limitedIn(mixer: m, limit: 2, rule: StealRule::Farthest);
+    Sound far = match (give rf) { case Ok(value: x): give x; case Err(error: e): { return "the sound taking its farthest was refused"; } };
+    StealRule keptF = far.steal();
+    bool takesFarthest = match (keptF) { case Quietest: false; case Oldest: false; case RefuseNew: false; case Farthest: true; };
+    if (!takesFarthest) { return "a sound that takes its farthest answered another rule"; }
     Result<Sound, AudioError> rn = limitedIn(mixer: m, limit: -1, rule: StealRule::Quietest);
     return match (give rn) {
         case Ok(value: x): "a limit of -1 was taken";

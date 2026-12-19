@@ -16,7 +16,7 @@
 
 import { std::math::sqrt, std::math::acos, std::math::cos, std::math::sin, std::math::pow };
 
-export { Vec3, Pan, panOf };
+export { Vec3, Pan, panOf, distanceGain };
 
 comptime float64 PI = 3.141592653589793;
 

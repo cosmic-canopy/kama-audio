@@ -5,6 +5,11 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- `distanceGain(model:, distance:, refDistance:, maxDistance:, rolloffFactor:)`: the gain a panner's distance model
+  gives at a distance from the listener, the render's own formula worked in float64, "linear"'s rolloffFactor clamped,
+  for a program that weighs a sound by how it will be heard before a panner renders it (AUD-30's step 6, its second
+  part, 2026-12-18). It takes any value; the panner's setters keep their refusals. Not Web Audio's, whose panner
+  computes the gain inside alone.
 - `AudioParam.smoothingTime()` and `setSmoothingTime(smoothingTime:)`: a parameter's smoothing time in seconds, 0 until
   a program sets it. Above 0, `setValue` is `linearRampToValue(value, smoothingTime())`, a ramp from now, so a level or a
   position set each frame glides from where the last glide had reached, never stepping and never overshooting; 0 keeps

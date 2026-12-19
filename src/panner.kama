@@ -13,14 +13,15 @@
 //   `maxDistance` not above 0, or any not finite, and a position or orientation not finite, are `Range` (Web Audio's
 //   `RangeError`, and its IDL's `TypeError` for a float not finite); "HRTF" is `NotSupported` until its rung (AUD-15 to
 //   AUD-18); then the make's own, as every node's, and `TooManyParameters` when the pool has too few free.
-// - **Its render comes with the next commit:** until then its input passes through unchanged. The cones come with their
-//   row.
+// - **Its distance's gain is a function too,** `distanceGain`, so a program can weigh a sound by how it will be heard
+//   before a panner renders it. The cones come with their row.
 
 import { audio::graph::NodeHold, audio::graph::NodeKind, audio::graph::NodeLink, audio::graph::ContextKey,
          audio::graph::PANNING_MODEL, audio::graph::DISTANCE_MODEL, audio::graph::REF_DISTANCE, audio::graph::MAX_DISTANCE,
-         audio::graph::ROLLOFF_FACTOR, AudioNode, BaseAudioContext, AudioError, AudioParam };
+         audio::graph::ROLLOFF_FACTOR, audio::graph::distanceGain as modelGain, AudioNode, BaseAudioContext, AudioError,
+         AudioParam };
 
-export { PannerNode, PannerOptions, PanningModelType, DistanceModelType };
+export { PannerNode, PannerOptions, PanningModelType, DistanceModelType, distanceGain };
 
 // The largest finite float32: a position or orientation past it, or NaN, is not a float Web Audio's IDL takes.
 comptime float32 MOST_FLOAT = 3.4028234663852886e38;
@@ -30,6 +31,17 @@ type enum PanningModelType { EqualPower, HRTF; }
 
 // Web Audio's `DistanceModelType`: how the gain falls with the distance from the listener.
 type enum DistanceModelType { Linear, Inverse, Exponential; }
+
+// The gain a panner's distance model gives at `distance` from the listener (Web Audio's § Distance Effects), with its
+// `refDistance`, `maxDistance` and `rolloffFactor`, "linear"'s rolloffFactor clamped to [0, 1]: what the render
+// multiplies by, worked here in float64 from the values given, where the render rounds the panner's to float32. For a
+// program that weighs a sound by how it will be heard before a panner renders it, as the upper tier's steal does. Any
+// value is taken, as the formula's: the panner's setters refuse a setting out of range.
+fn float64 distanceGain(DistanceModelType model, float64 distance, float64 refDistance, float64 maxDistance,
+                        float64 rolloffFactor) {
+    return modelGain(model: modelValue(model: model), distance: distance, near: refDistance, most: maxDistance,
+                     rolloff: rolloffFactor);
+}
 
 // Web Audio's `PannerOptions`, its cones to come with their row.
 type value PannerOptions {

@@ -2840,6 +2840,13 @@ refused every fetch, and its public SDK headers stop at 2017.2 (`AK_DEFAULT_PRIO
 - **Godot:** a player's `max_polyphony` is 1, and a play past it stops its oldest
   (`scene/audio/audio_stream_player_internal.cpp`, `ensure_playback_limit`); a polyphonic stream holds 32 and refuses a
   play past it, stealing nothing. No global cap and no priority were found. miniaudio has none of these.
+- **The farthest, read for AUD-30's step 6, its second part (2026-12-18):** FMOD 2.03's Furthest is "Stop the event
+  instance that is the furthest away from the listener", and its Quietest "the least audible, taking distance
+  attenuation into consideration" (`event-macro-controls-reference.html` § 19.7, read from FMOD's CDN mirror,
+  d1s9dnlmdewoh1.cloudfront.net, its manual 2.03.16). Unreal 5.0's StopFarthestThenPreventNew is "stop the furthest
+  sound. If all sounds are the same distance then do not start a new sound", and StopFarthestThenOldest "If all sounds
+  are the same distance then stop the oldest" (`MaxConcurrentResolutionRule`, the Python API above; the 5.9 Sound
+  Concurrency Reference Guide says the same). Neither text says whether the new sound is weighed among them.
 
 ### 23.4 Buses, and where a sound is heard from
 

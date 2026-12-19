@@ -94,44 +94,47 @@ runSfxLeg() {
     fi
 }
 
-# examples/loop's player as a player gets it (decisions 90 and 96): built for the web at --release with its harness left
-# out, on a route, into $OUT/loop-player-web-<route>/, as the player's web runs build it. The page route's worklet
-# instance is built first, with none of the loop's files (decision 95), and packed by the page's build from
-# examples/loop/instance/. `page-no-wav` is the page route's build with AUDIO_WAV off, its instance too, its buffer made
-# from the file's samples by the example, so the two page builds say what the WAV decoder adds. Its parts are measured
-# at brotli quality 11 and held to examples/loop/web-size.json (tools/web-size.mjs), which tools/update-web-size.sh
-# writes.
-LOOP_RECORD="examples/loop/web-size.json"
+# An example's player as a player gets it (decisions 90 and 96), examples/loop's and examples/sfx's: built for the web at
+# --release with its harness left out (`--select PART=<EXAMPLE>_PLAYER`), on a route, into
+# $OUT/<example>-player-web-<route>/, as the player's web runs build it. The page route's worklet instance is built
+# first, with none of the example's files (`--select FILES=<EXAMPLE>_NO_FILES`, decision 95), and packed by the page's
+# build from examples/<example>/instance/. The loop's `page-no-wav` is its page route's build with AUDIO_WAV off, its
+# instance too, its buffer made from the file's samples by the example, so the two page builds say what the WAV decoder
+# adds. Its parts are measured at brotli quality 11 and held to examples/<example>/web-size.json (tools/web-size.mjs),
+# which tools/update-web-size.sh writes.
 emccVersion() { emcc -dumpversion 2>/dev/null | tr -d '\r'; }
-buildLoopPlayerWeb() {   # <page|page-no-wav|isolated>
-    local route="$1" to="$OUT/loop-player-web-$1" target=WASM wav=()
+webSizeRecord() { echo "examples/$1/web-size.json"; }   # <example>
+buildPlayerWeb() {   # <example> <page|page-no-wav|isolated>
+    local example="$1" route="$2" to="$OUT/$1-player-web-$2" target=WASM wav=() upper
+    upper="$(echo "$example" | tr a-z A-Z)"
     rm -rf "$to"
     [ "$route" = page-no-wav ] && wav=(--undefine AUDIO_WAV)
     if [ "$route" != isolated ]; then
         target=WEB_PAGE
-        if ! "$KAMA" build examples/loop/kama.json --release --select PART=LOOP_PLAYER --select FILES=LOOP_NO_FILES \
-                ${wav[@]+"${wav[@]}"} --target AUDIO_WORKLET_INSTANCE -o "$to/instance/loop-worklet.js" \
-                > "$OUT/build-loop-player-web-$route-instance.log" 2>&1; then
-            tail -n 20 "$OUT/build-loop-player-web-$route-instance.log"
+        if ! "$KAMA" build "examples/$example/kama.json" --release --select "PART=${upper}_PLAYER" \
+                --select "FILES=${upper}_NO_FILES" ${wav[@]+"${wav[@]}"} --target AUDIO_WORKLET_INSTANCE \
+                -o "$to/instance/$example-worklet.js" > "$OUT/build-$example-player-web-$route-instance.log" 2>&1; then
+            tail -n 20 "$OUT/build-$example-player-web-$route-instance.log"
             return 1
         fi
-        mkdir -p examples/loop/instance
-        cp "$to/instance/loop-worklet.js" examples/loop/instance/loop-worklet.js
+        mkdir -p "examples/$example/instance"
+        cp "$to/instance/$example-worklet.js" "examples/$example/instance/$example-worklet.js"
     fi
-    if ! "$KAMA" build examples/loop/kama.json --release --select PART=LOOP_PLAYER ${wav[@]+"${wav[@]}"} --target "$target" \
-            -o "$to/loop.js" > "$OUT/build-loop-player-web-$route.log" 2>&1; then
-        tail -n 20 "$OUT/build-loop-player-web-$route.log"
+    if ! "$KAMA" build "examples/$example/kama.json" --release --select "PART=${upper}_PLAYER" ${wav[@]+"${wav[@]}"} \
+            --target "$target" -o "$to/$example.js" > "$OUT/build-$example-player-web-$route.log" 2>&1; then
+        tail -n 20 "$OUT/build-$example-player-web-$route.log"
         return 1
     fi
 }
 # The build's parts, `<name>=<bytes of brotli>` each, for tools/web-size.mjs: its wasm and its JS, and on the page route
 # its worklet's instance.
-measureLoopPlayer() {   # <page|page-no-wav|isolated>
-    local to="$OUT/loop-player-web-$1" names=(loop.wasm loop.js) files said sizes i
-    files=("$to/loop.wasm" "$to/loop.js")
-    if [ "$1" != isolated ]; then
-        names+=(loop-worklet.js)
-        files+=("$to/instance/loop-worklet.js")
+measurePlayer() {   # <example> <page|page-no-wav|isolated>
+    local example="$1" to="$OUT/$1-player-web-$2" names files said sizes i
+    names=("$example.wasm" "$example.js")
+    files=("$to/$example.wasm" "$to/$example.js")
+    if [ "$2" != isolated ]; then
+        names+=("$example-worklet.js")
+        files+=("$to/instance/$example-worklet.js")
     fi
     said="$(node tools/web-size.mjs measure "${files[@]}" 2>&1)" || { echo "$said"; return 1; }
     read -ra sizes <<< "$said"

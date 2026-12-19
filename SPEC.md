@@ -3893,7 +3893,9 @@ gain, what cosmic-forge's page needs (its CF-24) without the page. It is a progr
     record; a build whose parts are not its record's fails, naming them;
   - `tools/update-web-size.sh <page|page-no-wav|isolated> "<why>"` alone writes an entry, with its date, its kama and emcc, each
     part's bytes, their sum and its reason. A raise is never refused and takes its reason; so does a drop;
-  - the tool is held to 21 crafted cases, and the Closure check to 2 crafted files.
+  - the tool is held to 26 crafted cases, and the Closure check to 2 crafted files. `--example <name>` names whose
+    record it is, the loop's by default: each example's builds are its own, and every way to write its record says its
+    name (§ `examples/sfx`).
 - **Its page, the loader, picks the route at start** (decisions 12 and 100): `examples/loop/site/index.html`, what a
   program copies, naming its own build, until kama builds both routes as one artifact (KAUD-5):
   - it reads `crossOriginIsolated`: an isolated page, its host sending COOP `same-origin` and COEP `require-corp`, loads
@@ -4056,6 +4058,12 @@ path, with `reproducible-float` and `AUDIO_WAV` on.
   - the gate plays the player's build at volume 0, natively in debug and release, skipped only where the loop's player
     is, and on the web at `--release` on each route in each pinned browser on its fake output, and holds the clock it
     reached to the scene's end, 3 s.
+- **Its player's web code as a player gets it is held to its record,** `examples/sfx/web-size.json`, as the loop's is
+  (decisions 90 and 96): the page route's build, its wasm, JS and worklet's instance, the headline of the sound tier's
+  rows in FEATURES.md, and the isolated route's, its wasm and JS, each part at brotli quality 11 without the page shell
+  or the six sounds, each built at `--release` with its harness left out and run through Closure.
+  `tools/update-web-size.sh --example sfx <page|isolated> "<why>"` alone writes an entry. Its worklet's instance is the
+  loop's to the byte, since the audio side renders every kind of node whichever a program makes.
 - **Its files are named by group,** as the loop's are: `FILES`'s `SFX_FILES`, the default, ships `assets/`, and
   `SFX_NO_FILES` none; `PART`'s `SFX_HARNESS`, the default, adds its golden, and `SFX_PLAYER` carries no harness,
   refusing `offline` and `live` by name. Each run's first two lines name the build and whether the harness is in. Its golden check, its recording device and its page JS are the loop's

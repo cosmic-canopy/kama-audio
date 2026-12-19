@@ -1708,10 +1708,18 @@ natively. What it built is SPEC.md; how, session by session, follows.
          natively, on wasm and in both browsers on both routes, no browser left running.
        - **Its cost:** none to the package or to the loop. The gate gains about 40 s on this Mac: two player builds and
          two native plays of 3 s, and four web plays, the sfx web block 168 s in all.
-       - **Next:** step 7's second part, its last piece: the player's costs recorded as the loop's are, its web code
-         after brotli on each route (`examples/sfx/web-size.json`), its memory and times and its render's instructions a
-         second of audio (`examples/sfx/cost.json`), and the first part's FEATURES rows measured there. CI first: read
-         `a6685e3`'s and this commit's runs.
+       - **Step 7's second part, its fourth piece, built:** the player's web code as a player gets it, held to
+         `examples/sfx/web-size.json` as the loop's is to its own. `tools/web-size.mjs` and `tools/update-web-size.sh`
+         take `--example <name>`, the loop's by default, each example's builds its own; `tools/legs.sh`'s player builds
+         and measures take the example. The first measurement, on kama 0.9.1136 and emcc 7.0.4: the page route 157,677 B
+         after brotli, 13,648 B more than the loop's measured in the same run (its wasm 13,577, the sound tier, and its JS
+         71), its worklet's instance the loop's to the byte; the isolated route 114,190 B, 13,954 more. Red first, 5 new
+         crafted cases and the gate's two sfx steps with no record; the loop's three builds held to their record as
+         before.
+       - **Next:** step 7's second part, its last pieces: the player's memory and times (`sfx cost`, held to
+         `examples/sfx/cost.json` as the loop's), its render's instructions a second of audio (`sfx count`, counted on
+         CI's Linux job), and the first part's FEATURES rows measured there. CI first: read `1b74075`'s run, its macOS
+         job the first to run the sfx web legs.
 
        **At the session of 2026-12-16** (the owner, on KAUD-22: "If we are not blocked by not bumping to latest kama we
        can continue on latest and wait... I know the linux box is working on const and it would be good for it to read

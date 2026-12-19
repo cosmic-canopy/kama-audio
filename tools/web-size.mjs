@@ -1,11 +1,15 @@
-// tools/web-size.mjs: examples/loop's player's web code as a player downloads it, on each web route, and the ratchet that
-// holds each to its record (AUD-29's Done, step 6; AGENTS.audio.md decisions 90 and 96). From @kama/graphics'
-// tools/web-size.mjs (kama-graphics e511387), which holds its cube the same way; here a record holds a build per route,
-// each of named parts, since the page route's code is three files. node 22 or later; no npm packages.
+// tools/web-size.mjs: an example's player's web code as a player downloads it, on each web route, and the ratchet that
+// holds each to its record (AUD-29's Done, step 6; AGENTS.audio.md decisions 90 and 96): examples/loop's, and
+// examples/sfx's (AUD-30's step 7). From @kama/graphics' tools/web-size.mjs (kama-graphics e511387), which holds its cube
+// the same way; here a record holds a build per route, each of named parts, since the page route's code is three files.
+// node 22 or later; no npm packages.
 //
 //   node tools/web-size.mjs measure <file>...                                       # each file's bytes after brotli
-//   node tools/web-size.mjs check <record.json> <build> <emcc> <part>=<bytes>...    # held to the build's entry for emcc
-//   node tools/web-size.mjs record <record.json> <build> <kama> <emcc> <why> <part>=<bytes>...   # appended as one
+//   node tools/web-size.mjs check [--example <name>] <record.json> <build> <emcc> <part>=<bytes>...   # held to its entry
+//   node tools/web-size.mjs record [--example <name>] <record.json> <build> <kama> <emcc> <why> <part>=<bytes>...
+//
+// `--example` names the example whose record it is, the loop's by default: its builds are its own, and every way to
+// write its record says its name.
 //
 // What is measured is a build's code, each part compressed by brotli at quality 11, the best a server can store ahead of
 // time, without the page shell or the program's files (kyoten's research/web-baseline.md § Method); node's brotli gives
@@ -24,18 +28,40 @@
 import fs from 'node:fs';
 import zlib from 'node:zlib';
 
-const RECORD_HOW = 'tools/update-web-size.sh <route> "<why>"';
-const BUILDS = {
-    page: "the page route, `--target WEB_PAGE`, at --release with --select PART=LOOP_PLAYER: its wasm, its JS and its " +
-        "worklet's instance (`--target AUDIO_WORKLET_INSTANCE --select FILES=LOOP_NO_FILES`, which the page build packs " +
-        "among its files). The loop's headline (decision 96).",
-    'page-no-wav': "the page route's build as `page` with AUDIO_WAV off (`--undefine AUDIO_WAV`), its buffer made " +
-        "from the file's samples by the example: the page build less the WAV decoder, so the two say what it adds " +
-        "(FEATURES.md's WAV row).",
-    isolated: "the isolated route, `--target WASM`, at --release with --select PART=LOOP_PLAYER: its wasm and its JS, " +
-        "what a threaded program ships instead.",
+// Each example's record: what it measures and each of its builds, as a new record and a new build are written.
+const EXAMPLES = {
+    loop: {
+        measures: "examples/loop's player as a player gets it, each web route a build of its own (AGENTS.audio.md " +
+            'decisions 90 and 96): each part at brotli quality 11, without the page shell or the WAV ' +
+            '(tools/web-size.mjs). Each entry is a size the build had on the emcc it names, and why.',
+        builds: {
+            page: "the page route, `--target WEB_PAGE`, at --release with --select PART=LOOP_PLAYER: its wasm, its JS and " +
+                "its worklet's instance (`--target AUDIO_WORKLET_INSTANCE --select FILES=LOOP_NO_FILES`, which the page " +
+                "build packs among its files). The loop's headline (decision 96).",
+            'page-no-wav': "the page route's build as `page` with AUDIO_WAV off (`--undefine AUDIO_WAV`), its buffer made " +
+                "from the file's samples by the example: the page build less the WAV decoder, so the two say what it adds " +
+                "(FEATURES.md's WAV row).",
+            isolated: "the isolated route, `--target WASM`, at --release with --select PART=LOOP_PLAYER: its wasm and its " +
+                "JS, what a threaded program ships instead.",
+        },
+    },
+    sfx: {
+        measures: "examples/sfx's player as a player gets it, each web route a build of its own (AUD-30's step 7; " +
+            'AGENTS.audio.md decisions 90 and 96): each part at brotli quality 11, without the page shell or its six ' +
+            'sounds (tools/web-size.mjs). Each entry is a size the build had on the emcc it names, and why.',
+        builds: {
+            page: "the page route, `--target WEB_PAGE`, at --release with --select PART=SFX_PLAYER: its wasm, its JS and " +
+                "its worklet's instance (`--target AUDIO_WORKLET_INSTANCE --select FILES=SFX_NO_FILES`, which the page " +
+                "build packs among its files). The headline of the sound tier's rows (FEATURES.md).",
+            isolated: "the isolated route, `--target WASM`, at --release with --select PART=SFX_PLAYER: its wasm and its " +
+                "JS, what a threaded program ships instead.",
+        },
+    },
 };
 const listed = xs => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+let example = 'loop';
+let BUILDS = EXAMPLES.loop.builds;
+let RECORD_HOW = 'tools/update-web-size.sh <route> "<why>"';
 
 function brotli(file) {
     return zlib.brotliCompressSync(fs.readFileSync(file), {
@@ -64,7 +90,10 @@ const sum = parts => parts.reduce((n, p) => n + p.bytes, 0);
 // The record at `file`, its build `build` and that build's last entry for `emcc`, or why they cannot be used. With
 // `starting`, `record` may begin a record, a build, or the first entry for an emcc.
 function readRecord(file, build, emcc, starting) {
-    if (!Object.hasOwn(BUILDS, build)) return { why: `FAIL '${build}' is not a build: they are ${listed(Object.keys(BUILDS))}` };
+    if (!Object.hasOwn(BUILDS, build)) {
+        const whose = example === 'loop' ? '' : ` of ${example}'s`;
+        return { why: `FAIL '${build}' is not a build${whose}: they are ${listed(Object.keys(BUILDS))}` };
+    }
     if (!fs.existsSync(file)) {
         return starting ? { record: null, last: null } : { why: `FAIL no record at ${file}: write one with ${RECORD_HOW}` };
     }
@@ -122,12 +151,7 @@ function record(file, build, kama, emcc, why, args) {
     const r = readRecord(file, build, emcc, true);
     if (r.why) return [r.why, 1];
     const code = sum(m.parts);
-    const rec = r.record || {
-        measures: "examples/loop's player as a player gets it, each web route a build of its own (AGENTS.audio.md " +
-            'decisions 90 and 96): each part at brotli quality 11, without the page shell or the WAV ' +
-            '(tools/web-size.mjs). Each entry is a size the build had on the emcc it names, and why.',
-        builds: {},
-    };
+    const rec = r.record || { measures: EXAMPLES[example].measures, builds: {} };
     if (!rec.builds[build]) rec.builds[build] = { measures: BUILDS[build], history: [] };
     const parts = Object.fromEntries(m.parts.map(p => [p.name, p.bytes]));
     const last = r.last;
@@ -142,17 +166,32 @@ function record(file, build, kama, emcc, why, args) {
     return [`recorded the ${build} build, ${code} B of web code (${said(m.parts)}) on emcc ${emcc}, in ${file}${before}`, 0];
 }
 
-const [cmd, ...args] = process.argv.slice(2);
+let [cmd, ...args] = process.argv.slice(2);
 let out;
-if (cmd === 'measure' && args.length > 0) {
+if ((cmd === 'check' || cmd === 'record') && args[0] === '--example') {
+    const name = args[1];
+    if (name === undefined) {
+        out = [`FAIL --example names no example: they are ${listed(Object.keys(EXAMPLES))}`, 1];
+    } else if (!Object.hasOwn(EXAMPLES, name)) {
+        out = [`FAIL '${name}' is not an example: they are ${listed(Object.keys(EXAMPLES))}`, 1];
+    } else {
+        example = name;
+        BUILDS = EXAMPLES[name].builds;
+        if (name !== 'loop') RECORD_HOW = `tools/update-web-size.sh --example ${name} <route> "<why>"`;
+        args = args.slice(2);
+    }
+}
+if (out) {
+    // said above
+} else if (cmd === 'measure' && args.length > 0) {
     try { out = [args.map(brotli).join(' '), 0]; } catch (e) { out = [`FAIL cannot measure: ${e.message}`, 1]; }
 } else if (cmd === 'check' && args.length >= 3) {
     out = check(args[0], args[1], args[2], args.slice(3));
 } else if (cmd === 'record' && args.length >= 5) {
     out = record(args[0], args[1], args[2], args[3], args[4], args.slice(5));
 } else {
-    out = ['usage: node tools/web-size.mjs measure <file>... | check <record> <build> <emcc> <part>=<bytes>... | ' +
-        'record <record> <build> <kama> <emcc> <why> <part>=<bytes>...', 2];
+    out = ['usage: node tools/web-size.mjs measure <file>... | check [--example <name>] <record> <build> <emcc> ' +
+        '<part>=<bytes>... | record [--example <name>] <record> <build> <kama> <emcc> <why> <part>=<bytes>...', 2];
 }
 console.log(out[0]);
 process.exit(out[1]);

@@ -1,0 +1,38 @@
+{
+  "measures": "examples/sfx's player as a player gets it, each web route a build of its own (AUD-30's step 7; AGENTS.audio.md decisions 90 and 96): each part at brotli quality 11, without the page shell or its six sounds (tools/web-size.mjs). Each entry is a size the build had on the emcc it names, and why.",
+  "builds": {
+    "page": {
+      "measures": "the page route, `--target WEB_PAGE`, at --release with --select PART=SFX_PLAYER: its wasm, its JS and its worklet's instance (`--target AUDIO_WORKLET_INSTANCE --select FILES=SFX_NO_FILES`, which the page build packs among its files). The headline of the sound tier's rows (FEATURES.md).",
+      "history": [
+        {
+          "date": "2026-12-19",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 100216,
+            "sfx.js": 13858,
+            "sfx-worklet.js": 43603
+          },
+          "code": 157677,
+          "why": "The sfx player enters with what it measures (AUD-30's step 7; decisions 90 and 96): the page route's player, --target WEB_PAGE at --release with its harness left out, which plays the scene at --volume on the package's web device. Its parts are the page's wasm and JS, and its worklet's instance, --target AUDIO_WORKLET_INSTANCE with none of the example's files (137,995 B before brotli), which ships among the page build's packed files beside the six sounds. Against the loop's page build measured in the same run, 144,029 B, it is 13,648 B more: its wasm 13,577, the sound tier, audio::sound, and the lower tier's calls it makes that the loop's player does not, and its JS 71; its worklet's instance is the loop's to the byte, since the audio side renders every kind of node whichever a program makes."
+        }
+      ]
+    },
+    "isolated": {
+      "measures": "the isolated route, `--target WASM`, at --release with --select PART=SFX_PLAYER: its wasm and its JS, what a threaded program ships instead.",
+      "history": [
+        {
+          "date": "2026-12-19",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 100478,
+            "sfx.js": 13712
+          },
+          "code": 114190,
+          "why": "The isolated route's player, --target WASM at --release with its harness left out: its wasm and JS, what a threaded program ships instead (AUD-30's step 7). Against the loop's isolated build measured in the same run, 100,236 B, it is 13,954 B more: its wasm 13,902, the sound tier, and its JS 52."
+        }
+      ]
+    }
+  }
+}

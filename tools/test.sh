@@ -760,6 +760,26 @@ else
     said="$(node tools/web-size.mjs record "$dir/record.json" page 0.9.1136 7.0.4 'again' loop.wasm=90 loop.js=50 loop-worklet.js=30 2>&1; echo "exit $?")"
     gateCase "web-size: a record that changes nothing is refused" \
         $'FAIL the record already says 170 B (loop.wasm 90 B, loop.js 50 B, loop-worklet.js 30 B) for the page build on emcc 7.0.4\nexit 1' "$said"
+    # `--example <name>` after the command names the example whose record it is, the loop's by default (AUD-30's step
+    # 7): its builds are its own, sfx's the page and isolated routes, and every way to write its record names it.
+    sfxRaise='raising the record takes a written reason (tools/update-web-size.sh --example sfx <route> "<why>")'
+    sfxOne="{\"builds\":{\"page\":{\"history\":[$(entry '{"sfx.wasm":100,"sfx.js":50,"sfx-worklet.js":30}' 180 'the first measurement')]}}}"
+    dir="$OUT/web-size/sfx"
+    rm -rf "$dir" && mkdir -p "$dir"
+    printf '%s' "$sfxOne" > "$dir/record.json"
+    said="$(cd "$dir" && node "$ROOT/tools/web-size.mjs" check --example sfx record.json page 7.0.4 sfx.wasm=100 sfx.js=51 sfx-worklet.js=30 2>&1; echo "exit $?")"
+    gateCase "web-size: sfx's build over its record names sfx's way to raise it" \
+        "FAIL the page build, 181 B of web code (sfx.wasm 100 B, sfx.js 51 B, sfx-worklet.js 30 B) on emcc 7.0.4, 1 B over its record's 180 B: $sfxRaise"$'\nexit 1' "$said"
+    said="$(cd "$dir" && node "$ROOT/tools/web-size.mjs" check --example sfx record.json page-no-wav 7.0.4 sfx.wasm=100 2>&1; echo "exit $?")"
+    gateCase "web-size: sfx's builds are its own" $'FAIL \'page-no-wav\' is not a build of sfx\'s: they are page and isolated\nexit 1' "$said"
+    said="$(cd "$dir" && node "$ROOT/tools/web-size.mjs" check --example other record.json page 7.0.4 sfx.wasm=100 2>&1; echo "exit $?")"
+    gateCase "web-size: an example that is none fails" $'FAIL \'other\' is not an example: they are loop and sfx\nexit 1' "$said"
+    said="$(cd "$dir" && node "$ROOT/tools/web-size.mjs" check --example 2>&1; echo "exit $?")"
+    gateCase "web-size: --example with no name fails" $'FAIL --example names no example: they are loop and sfx\nexit 1' "$said"
+    rm -f "$dir/new.json"
+    node tools/web-size.mjs record --example sfx "$dir/new.json" isolated 0.9.1136 7.0.4 'the first measurement' sfx.wasm=80 sfx.js=40 > /dev/null 2>&1 || true
+    said="$(node -e 'const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); console.log(r.measures.slice(0, 26) + "|" + r.builds.isolated.measures.match(/PART=[A-Z_]+/)[0])' "$dir/new.json" 2>&1 || true)"
+    gateCase "web-size: sfx's new record says it is sfx's player's" "examples/sfx's player as a|PART=SFX_PLAYER" "$said"
 fi
 # `costTimesSaid <leg> <log>`: a `loop cost` run's times compared with examples/loop/cost.json on this machine
 # (decision 98, amended 2026-12-14): information, never a failure, since a time is the machine's and its load's. A time
@@ -2234,7 +2254,7 @@ for route in page page-no-wav isolated; do
         echo "skip no emcc or node on PATH (run from an interactive UCRT64 shell on Windows, bash -lic)"
         continue
     fi
-    if ! buildLoopPlayerWeb "$route"; then
+    if ! buildPlayerWeb loop "$route"; then
         echo "FAIL examples/loop's player, the $route route, did not build for the web"
         failed=1
         continue
@@ -2246,8 +2266,8 @@ for route in page page-no-wav isolated; do
     if [ "$route" != isolated ]; then
         packsNone "$OUT/loop-player-web-$route/instance/loop-worklet.js" "examples/loop's player, the $route build's worklet instance," || continue
     fi
-    if parts="$(measureLoopPlayer "$route")"; then
-        said="$(node tools/web-size.mjs check "$LOOP_RECORD" "$route" "$(emccVersion)" $parts)" && code=0 || code=$?
+    if parts="$(measurePlayer loop "$route")"; then
+        said="$(node tools/web-size.mjs check "$(webSizeRecord loop)" "$route" "$(emccVersion)" $parts)" && code=0 || code=$?
         echo "${said:0:5}examples/loop's player as a player gets it: ${said:5}"
         if [ "$code" != 0 ]; then
             [ "${said:0:4}" = FAIL ] || echo "FAIL tools/web-size.mjs check: exit $code"
@@ -2255,6 +2275,44 @@ for route in page page-no-wav isolated; do
         fi
     else
         echo "FAIL examples/loop's player, the $route route, could not be measured: $parts"
+        failed=1
+    fi
+done
+
+# examples/sfx's player as a player gets it (AUD-30's step 7; decisions 90 and 96), each web route a build of its own, as
+# the loop's, held to its record in examples/sfx/web-size.json (tools/web-size.mjs --example sfx): the page route's wasm,
+# JS and worklet instance, the headline of the sound tier's rows in FEATURES.md, then the isolated route's wasm and JS,
+# each part at brotli quality 11, without its six sounds. Above its record a build fails, and raising the record takes a
+# written reason (tools/update-web-size.sh --example sfx <route> "<why>"); below it, it passes and says to lower it. Each
+# is built as the player's web runs build it, at --release with its harness left out, and must have been run through
+# Closure.
+for route in page isolated; do
+    step "examples/sfx's player as a player gets it, the $route build: its web code held to its record"
+    if ! haveWasm; then
+        echo "skip no emcc or node on PATH (run from an interactive UCRT64 shell on Windows, bash -lic)"
+        continue
+    fi
+    if ! buildPlayerWeb sfx "$route"; then
+        echo "FAIL examples/sfx's player, the $route route, did not build for the web"
+        failed=1
+        continue
+    fi
+    if ! playerClosured "$OUT/sfx-player-web-$route/sfx.js" "examples/sfx's player, the $route route"; then
+        failed=1
+        continue
+    fi
+    if [ "$route" = page ]; then
+        packsNone "$OUT/sfx-player-web-$route/instance/sfx-worklet.js" "examples/sfx's player, the $route build's worklet instance," || continue
+    fi
+    if parts="$(measurePlayer sfx "$route")"; then
+        said="$(node tools/web-size.mjs check --example sfx "$(webSizeRecord sfx)" "$route" "$(emccVersion)" $parts)" && code=0 || code=$?
+        echo "${said:0:5}examples/sfx's player as a player gets it: ${said:5}"
+        if [ "$code" != 0 ]; then
+            [ "${said:0:4}" = FAIL ] || echo "FAIL tools/web-size.mjs check: exit $code"
+            failed=1
+        fi
+    else
+        echo "FAIL examples/sfx's player, the $route route, could not be measured: $parts"
         failed=1
     fi
 done

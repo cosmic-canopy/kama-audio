@@ -1,0 +1,17 @@
+// The player's build (`--select PART=SFX_PLAYER`) carries no harness, so a harness's run is refused by name. It is the
+// build the page route's worklet instance is made from, with none of the example's files (decision 95).
+
+file @compileFor(SFX_PLAYER);
+
+import { core::println };
+
+export { offline, live };
+
+fn uint8 refused(const ref string run) {
+    println(s: "FAIL sfx: the player's build carries no harness: the run names '${run}'");
+    return 1;
+}
+
+unsafe fn uint8 offline() { return refused(run: "offline"); }
+
+unsafe fn uint8 live() { return refused(run: "live"); }

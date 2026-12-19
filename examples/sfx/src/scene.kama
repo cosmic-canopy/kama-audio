@@ -19,7 +19,7 @@
 // its scripted frames for the golden (src/harness.kama), and a live run's reported ones to rebuild it (src/live.kama).
 
 import {
-    std::asset::read, std::io::IoError, std::collections::DynamicArray, std::math::floor,
+    core::println, std::asset::read, std::io::IoError, std::collections::DynamicArray, std::math::floor,
     audio::decodeAudioData, audio::DecodeOptions, audio::DecodeRequest, audio::DecodeStatus, audio::AudioBuffer,
     audio::AudioError, audio::BaseAudioContext, audio::OfflineAudioContext, audio::OfflineAudioContextOptions,
     audio::RenderRequest, audio::RenderStatus,
@@ -130,6 +130,7 @@ type resource Scene<C: BaseAudioContext> {
     DynamicArray<Voice> voices;      // each cue's voice, made so far
     DynamicArray<int64> started;     // the frame each started on, as the mixer reported it, or -1
     DynamicArray<int64> madeIn;      // the update each was made before, counted from 0
+    DynamicArray<int64> heads;       // the playhead that update settled, or -1 before it
     int64 updates;
 
     private ctor of(Mixer<C> mixer, Bus steps, Bus shots, Sound footstep, Sound gunshot, Emitter walker) {
@@ -143,6 +144,7 @@ type resource Scene<C: BaseAudioContext> {
         this.voices = DynamicArray::<Voice>.empty();
         this.started = DynamicArray::<int64>.empty();
         this.madeIn = DynamicArray::<int64>.empty();
+        this.heads = DynamicArray::<int64>.empty();
         this.updates = 0;
     }
 
@@ -207,8 +209,11 @@ type resource Scene<C: BaseAudioContext> {
     // The frame cue `cue`'s play started on, as the mixer reported it, or -1 while it has not.
     public const fn int64 startedAt(isize cue) { return this.started[cue]; }
 
-    // The update cue `cue` was made before, counted from 0.
-    public const fn int64 madeBefore(isize cue) { return this.madeIn[cue]; }
+    // The playhead, in frames, as the context's last update settled it.
+    public fn int64 playhead() {
+        float64 t = this.mixer.context().currentTime();
+        return framesAt(seconds: t);
+    }
 
     // Whether every cue was made and each play's start reported.
     public const fn bool allStarted() {
@@ -251,7 +256,19 @@ type resource Scene<C: BaseAudioContext> {
         this.voices.add(item: v);
         this.started.add(item: -1);
         this.madeIn.add(item: this.updates);
+        this.heads.add(item: -1);
         return i == LAST_SHOT ? this.stealsHeld() : "";
+    }
+
+    // The cues whose scripted frame the playhead has passed made, before the next update, as a game makes its frame's
+    // plays: "", or why one was refused.
+    public unsafe fn string performDue() {
+        int64 now = this.playhead();
+        while (this.voices.length() < this.cues.length() && this.scripted(cue: this.voices.length()) <= now) {
+            string off = this.performNext();
+            if (!off.isEmpty()) { return off; }
+        }
+        return "";
     }
 
     // "" when the shots up to the fifth are as its limit of 3 and Oldest leave them, the first two stolen, the rest
@@ -272,18 +289,72 @@ type resource Scene<C: BaseAudioContext> {
         return "";
     }
 
-    // The mixer's update, then where each play not yet reported started, read.
+    // The mixer's update, then the playhead it settled kept for each cue made before it, and where each play not yet
+    // reported started, read.
     public fn void update() {
         this.mixer.update();
         this.updates = this.updates + 1;
+        int64 head = this.playhead();
         isize i = 0;
         while (i < this.voices.length()) {
+            if (this.heads[i] < 0) { this.heads[i] = head; }
             if (this.started[i] < 0) {
                 Optional<int64> f = this.mixer.startFrame(voice: this.voices[i]);
                 match (f) { case Some(value: x): { this.started[i] = x; } case None: {} };
             }
             i = i + 1;
         }
+    }
+
+    // "" when every cue was made and its play reported started, each on a quantum's first frame, at or after the cue
+    // before's, and cues made before one update on one frame, as a live run must leave them; or the first that is not.
+    public const fn string startsHeld() {
+        isize made = this.voices.length();
+        if (made < CUES) { return "${made} of the ${CUES} cues were made"; }
+        isize i = 0;
+        while (i < CUES) {
+            int64 f = this.started[i];
+            if (f < 0) { return "cue ${i}'s play was never reported started"; }
+            if (f % QUANTUM != 0) { return "cue ${i}'s play started on frame ${f}, not a quantum's first"; }
+            if (i > 0) {
+                int64 before = this.started[i - 1];
+                if (this.madeIn[i] == this.madeIn[i - 1] && f != before) {
+                    return "cue ${i} and the cue before were made before one update, and started on ${f} and ${before}";
+                }
+                if (f < before) { return "cue ${i}'s play started on ${f}, before the cue before's, on ${before}"; }
+            }
+            i = i + 1;
+        }
+        return "";
+    }
+
+    // The frame each cue's play started on, in the script's order, as the mixer reported them.
+    public const fn DynamicArray<int64> landings() {
+        DynamicArray<int64> at = DynamicArray::<int64>.empty();
+        isize i = 0;
+        while (i < this.started.length()) {
+            at.add(item: this.started[i]);
+            i = i + 1;
+        }
+        return at;
+    }
+
+    // Each play's lead said, its start frame less the playhead the update that carried it settled, then the least and
+    // the most: how far ahead of the update's playhead this route lands a play.
+    public const fn void sayLeads() {
+        int64 least = 0;
+        int64 most = 0;
+        isize i = 0;
+        while (i < this.started.length()) {
+            int64 f = this.started[i];
+            int64 head = this.heads[i];
+            int64 lead = f - head;
+            println(s: "sfx: live, cue ${i}: its update's playhead ${head}, started on ${f}, a lead of ${lead} frames");
+            if (i == 0 || lead < least) { least = lead; }
+            if (i == 0 || lead > most) { most = lead; }
+            i = i + 1;
+        }
+        println(s: "sfx: live, leads from ${least} to ${most} frames");
     }
 }
 

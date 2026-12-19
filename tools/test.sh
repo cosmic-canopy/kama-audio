@@ -22,7 +22,8 @@
 #     crafted cases;
 #   - the examples, each rendered offline on every leg and held to its golden, and played live natively on miniaudio's
 #     null device, recorded and held to its offline render: examples/loop (decisions 88 to 90), with its costs, its
-#     player and its web routes, and examples/sfx (AUD-30's step 7), its live render rebuilt from where each play started.
+#     player and its web routes, and examples/sfx (AUD-30's step 7), its live render rebuilt from where each play started,
+#     natively and on the web, on both routes in each browser.
 #
 # Every leg is held to every golden (tests/goldens/<test>.hash, decision 27): it must declare exactly the goldens on disk,
 # and match each. The goldens are never written here. A render that differs from its golden, or has none, fails its leg
@@ -2267,6 +2268,69 @@ post(1, [['out', 'crafted: first']]);"
         done
     done <<< "$browsers"
 fi
+
+# examples/sfx's `sfx live` on the web (AUD-30's step 7; decisions 89, 92 and 111), on both routes: in each browser the
+# leg names, debug and release, always on the browser's fake output, as the loop's live runs are. The scene's cues are
+# made as a game makes its plays and each play's lead printed; its output is read through an analyser on the worklet's
+# node, the windows stitched into one tape, and the tape held, bit for bit, to the scene rendered offline again from where
+# each play started. The run is held as the native one is (sfxHeld), and to the route it names. The page route's worklet
+# instance is built first for the mode, from the player's part with none of the example's files (decision 95), and
+# packed from examples/sfx/instance/.
+for route in isolated page; do
+    for mode in debug release; do
+        [ -n "$browsers" ] || break 2
+        target=WASM
+        [ "$route" = page ] && target=WEB_PAGE
+        step "examples/sfx, live on the web, the $route route, $mode, in each browser (kama run --headless --target $target -- live, on its fake output)"
+        flag=""
+        [ "$mode" = release ] && flag="--release"
+        if [ "$route" = page ]; then
+            instance="$OUT/sfx-instance-$mode/sfx-worklet.js"
+            rm -f "$instance" examples/sfx/instance/sfx-worklet.js
+            if ! "$KAMA" build examples/sfx/kama.json $flag --select PART=SFX_PLAYER --select FILES=SFX_NO_FILES \
+                    --target AUDIO_WORKLET_INSTANCE -o "$instance" > "$OUT/build-sfx-instance-$mode.log" 2>&1; then
+                tail -n 20 "$OUT/build-sfx-instance-$mode.log"
+                echo "FAIL examples/sfx, the page route's worklet instance, $mode: it did not build"
+                failed=1
+                continue
+            fi
+            if grep -aq '_kama_app_wake' "$instance"; then
+                echo "FAIL examples/sfx, the page route's worklet instance, $mode: it carries std::app, which names \`document\` as it loads"
+                failed=1
+                continue
+            fi
+            echo "ok   examples/sfx, the page route's worklet instance, $mode: none of std::app, $(wc -c < "$instance" | tr -d ' ') bytes"
+            packsNone "$instance" "examples/sfx, the page route's worklet instance, $mode," || continue
+            cp "$instance" examples/sfx/instance/sfx-worklet.js
+        fi
+        while IFS= read -r browser; do
+            kind="$(node tools/browsers.mjs kind "$browser" | tr -d '\r')"
+            flags=()
+            while IFS= read -r f; do [ -n "$f" ] && flags+=("$f"); done < <(node tools/browsers.mjs flags "$browser" | tr -d '\r')
+            fake=()
+            while IFS= read -r f; do [ -n "$f" ] && fake+=("$f"); done < <(KAMA_AUDIO_BROWSER_OUTPUT_FAKE=1 node tools/browsers.mjs fake "$browser" | tr -d '\r')
+            if [ "${#fake[@]}" = 0 ]; then
+                echo "FAIL examples/sfx, live on the web in $kind, $mode: tools/browsers.mjs names no fake output for it"
+                failed=1
+                continue
+            fi
+            log="$OUT/run-sfx-web-$route-$kind-$mode.log"
+            echo "-- kama run, $browser, $mode, the $route route${flags[*]:+ ${flags[*]}} ${fake[*]} -- live"
+            set +e
+            KAMA_BROWSER="$browser" bounded "$KAMA" run examples/sfx/kama.json $flag --target "$target" --headless \
+                ${flags[@]+"${flags[@]}"} "${fake[@]}" -- live 2>&1 | live | tee "$log"
+            status=${PIPESTATUS[0]}
+            set -e
+            if [ "$status" != 0 ]; then
+                echo "FAIL examples/sfx, live on the web, the $route route, in $kind, $mode: the run's status was $status"
+                failed=1
+            fi
+            sfxHeld "$log" "live on the web, the $route route, in $kind, $mode" "$mode" "^sfx: live, web, on the $route route\$" \
+                '^ok   sfx, live, web: the hold refuses a tape begun at the first sound, ' \
+                '^sfx: live, leads from -?[0-9]+ to -?[0-9]+ frames$' '^ok   sfx, live, web: the scene read in ' '^sfx: live, 0 failed$'
+        done <<< "$browsers"
+    done
+done
 
 echo
 if [ "$failed" = 0 ]; then echo "test: all passed"; else echo "test: FAILED"; fi

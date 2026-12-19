@@ -4023,10 +4023,33 @@ path, with `reproducible-float` and `AUDIO_WAV` on.
   - each play's lead is printed, its start frame less the playhead the update that carried it settled, and the least and
     the most of them;
   - the scene is then rendered offline again from those frames, and the first 144,000 frames the device was handed, both
-    channels, are held to it bit for bit;
-  - on `--target WASM` the run is refused by name (`src/weblive.kama`).
-- **Its files are named by group,** as the loop's are: `FILES`'s `SFX_FILES`, the default, ships `assets/`, and `PART`'s
-  `SFX_HARNESS` adds its golden. Its golden check is the loop's (`src/golden.kama`).
+    channels, are held to it bit for bit.
+- **`sfx live`, on the web,** on both routes (decisions 89, 92 and 111):
+  - the isolated route is one build whose memory is shared; the page route is the `WEB_PAGE` build, its worklet's
+    instance built first for the mode from the player's part with none of the example's files (`--select PART=SFX_PLAYER
+    --select FILES=SFX_NO_FILES`, decision 95), packed from `examples/sfx/instance/` (git-ignored) and opened from a Blob
+    URL (`js/sfx.js`'s `sfx_url`). Each run prints its route;
+  - a real-time context at 48 kHz plays the scene on the package's web device, on each browser's fake output, its cues
+    made as natively at each of the app's ticks, at most 100 a second, once its output is tapped; each play's start
+    frame is read and held as natively, and each play's lead printed;
+  - its output is read through an `AnalyserNode` on the worklet's node (`js/sfx.js`), the newest 32,768 frames, both
+    channels mixed as `(L + R) / 2`, every 0.1 s at most;
+  - the windows with sound are stitched into one tape: the first begins it, and each later one is placed where every
+    frame of it overlapping the tape equals the tape's, some of them sound, at the one place within 4,096 frames of
+    where the browser's clock puts it, tried first at the tape's newest frame with sound. A window matching nowhere, or
+    at two places, fails the run;
+  - once the playhead is 4,096 frames past the scene, the scene is rendered offline again from where each play started,
+    mixed as the analyser mixes, and the tape held to it bit for bit, placed by the first frame with sound in each: the
+    tape must begin in silence before the scene's first sound and reach its last frame, silent outside the scene;
+  - the run first holds that comparison on crafted tapes against a crafted render, a ramp of 100 frames: one read from
+    silence held; one begun at the first sound, one with a frame changed and one a frame short of the end each refused
+    for it. It says so in a line the gate holds;
+  - in the pinned Firefox and Chrome for Testing, debug and release, on each route (`kama run --headless --target WASM
+    -- live`, and `--target WEB_PAGE`), held as the native run is, and to its route.
+- **Its files are named by group,** as the loop's are: `FILES`'s `SFX_FILES`, the default, ships `assets/`, and
+  `SFX_NO_FILES` none; `PART`'s `SFX_HARNESS`, the default, adds its golden, and `SFX_PLAYER` carries no harness,
+  refusing `offline` and `live` by name. Its golden check, its recording device and its page JS are the loop's
+  (`src/golden.kama`, `src/recorder.kama`, `js/sfx.js`).
 - **Publishing:** the package carries the example without its golden, as it carries the loop. The WAVs ship, since the
   example cannot play without them.
 
@@ -5675,3 +5698,12 @@ natively in debug, each file restored byte for byte):
     reporting a start a quantum late, each caught offline by a play reported where it did not land, and live by the
     rebuild's;
   - no random pitch, no random volume, and a bus's level set but never sent, each caught by the golden.
+
+Its web run was seen red first against the stub that refused it by name. **8 mutations in its web run, 7 caught on the
+first pass and one once the run was sharpened** (`.scratch/aud30-step7/sfxmut/w1.json`, `sfx live` in Chrome for
+Testing on the isolated route in debug, each file restored byte for byte):
+- a landing a quantum late in the rebuild, the rebuild unmixed, the tape placed a frame off, a window's frames added a
+  frame off, the last read before the scene's end, a silent window stitched and the browser's clock never read, each
+  failing the run;
+- the tape's first frame with sound held, which no real run reaches, caught once the run first held its comparison on
+  crafted tapes; all 8 and a ninth, a tape short of the scene's end held, then caught on a second pass (`w2.json`).

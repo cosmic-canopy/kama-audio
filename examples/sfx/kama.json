@@ -7,18 +7,28 @@
   "description": "A scripted scene on @kama/audio's sound tier: footsteps around a listener and shots past their limit, on two buses, played offline and live and held bit-exact",
   "entry": "src/main.kama",
   "reproducible-float": true,
+  "cincludes": ["csrc"],
+  "jsLibraries": ["js/sfx.js"],
   "emSettings": { "WASM_WORKERS": 1, "AUDIO_WORKLET": 1 },
   "flags": { "AUDIO_WAV": { "default": true } },
   "select": {
     "PART": {
-      "SFX_HARNESS": { "assets": "goldens", "default": true }
+      "SFX_HARNESS": { "assets": "goldens", "default": true },
+      "SFX_PLAYER": {}
     },
     "FILES": {
-      "SFX_FILES": { "assets": "assets", "default": true }
+      "SFX_FILES": { "assets": "assets", "default": true },
+      "SFX_NO_FILES": {}
     },
     "TARGET": {
       "HOST": {},
-      "WASM": {}
+      "WASM": {},
+      "WEB_PAGE": {
+        "triple": "wasm32-emscripten-none",
+        "assets": "instance",
+        "emSettings": { "WASM_WORKERS": 0, "AUDIO_WORKLET": 0, "ALLOW_MEMORY_GROWTH": 1 }
+      },
+      "AUDIO_WORKLET_INSTANCE": { "from": "@kama/audio" }
     }
   },
   "modules": {

@@ -5,9 +5,14 @@
 // - `sfx offline`: the scene rendered offline, each cue made at its scripted frame, held to where each play started and
 //   to its golden, goldens/sfx.hash, the same on every leg (src/harness.kama). A render that is not its golden prints
 //   `golden-hash sfx <hash>` for tools/update-goldens.sh.
-// - `sfx live`, natively: the scene played by a real-time context on miniaudio's null device, recorded, its cues made as
-//   a game makes its plays, each play's lead printed, and every frame held to the scene rendered offline again from where
-//   each play started (src/live.kama).
+// - `sfx live`: the scene played by a real-time context, its cues made as a game makes its plays, each play's lead
+//   printed, and what it played held to the scene rendered offline again from where each play started. Natively on
+//   miniaudio's null device, recorded, every frame (src/live.kama); on the web on the package's web device on either
+//   route, as the build is (`--target WASM` or `WEB_PAGE`), on the browser's fake output, read through an analyser and
+//   stitched (src/weblive.kama).
+// - Its files are named by group, none at the root: `FILES`'s default ships assets/, and the page route's worklet
+//   instance is built with none (`--select FILES=SFX_NO_FILES`), and with the player's part, which carries no golden
+//   (`--select PART=SFX_PLAYER`): a worklet cannot fetch a file (decision 95, KAUD-21).
 //
 // Its first line names the build, which the gate holds each run to.
 
@@ -25,6 +30,12 @@ fn string buildKind() { return "release"; }
 @compileFor(DEBUG)
 fn string buildKind() { return "debug"; }
 
+// The worklet's instance (`--target AUDIO_WORKLET_INSTANCE`, the package's target adopted, decision 74): its `main` is
+// never run, and runs nothing, so none of the program's runs is linked into it (the package's SPEC.md, *The template*).
+@compileFor(AUDIO_WORKLET_INSTANCE)
+fn uint8 main() { return 0; }
+
+@compileFor(!AUDIO_WORKLET_INSTANCE)
 fn uint8 main() {
     string built = buildKind();
     println(s: "build: ${built}");

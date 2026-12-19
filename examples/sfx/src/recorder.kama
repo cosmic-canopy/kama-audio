@@ -9,7 +9,7 @@
 // A stopgap: this file is examples/loop's src/recorder.kama, copied, as src/golden.kama is its golden check. What
 // replaces both is one library of the examples' harness that each example imports, made when a third example needs them.
 
-file @compileFor(!ARCH_WASM32);
+file @compileFor(!SFX_PLAYER, !ARCH_WASM32);
 import {
     std::collections::FixedArray, std::concurrent::Atomic, std::concurrent::MemoryOrder,
     audio::AudioDevice, audio::DeviceRender, audio::DeviceRequest, audio::DeviceFormat, audio::DeviceError,

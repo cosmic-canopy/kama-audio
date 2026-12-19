@@ -1662,10 +1662,39 @@ natively. What it built is SPEC.md; how, session by session, follows.
          release and on wasm under node, debug and release, and the gate's 3 crafted cases on its sounds.
        - **Its cost:** none to the package or to the loop, since no package code changed. The gate gains about 30 s on
          this Mac: four builds, four offline runs and two live runs of 3 s.
-       - **Next:** step 7's second part, its next piece: `sfx live` on the web, on both routes, in the pinned browsers,
-         its render read back as the loop's is and held to the scene rebuilt from where each play started, and how far
-         ahead of the update's playhead each route lands a play, measured there. Then the player's build, its costs
-         recorded as the loop's are, and the first part's FEATURES rows measured there.
+       - **Step 7's second part, its second piece, built** (SPEC.md § `examples/sfx`): `sfx live` on the web, on both
+         routes, in the pinned Firefox and Chrome for Testing, debug and release. A real-time context plays the scene on
+         each browser's fake output, its cues made at each tick of an app paced at most 100 a second; an `AnalyserNode`
+         on the worklet's node reads the newest 32,768 frames every 0.1 s, the windows with sound are stitched into one
+         tape, and once the playhead is past the scene the tape is held bit for bit to the scene rebuilt from each play's
+         start frame. The page route's worklet instance is built from a player's part with none of the example's files,
+         as the loop's is. Details settled for the owner to object to:
+         - **the windows are stitched by their frames, not placed by the browser's clock:** each later window goes at the
+           one place within 4,096 frames of where the clock puts it where every overlapping frame equals the tape's, some
+           of them sound, tried first at the tape's newest frame with sound. A window matching nowhere or at two places
+           fails the run. The clock alone lands a window a quantum or two off, which a bit-exact hold cannot take;
+         - **the tape is held from silence before the first sound through the scene's last frame,** placed by the first
+           frame with sound in each, so a tape begun late, cut short or a frame off fails, and the run first holds that
+           comparison on crafted tapes, one held and three refused, since no real run reaches a tape begun at its first
+           sound;
+         - **a lead, measured as natively, from the playhead the carrying update settled:** on this Mac 0 to 128 frames
+           on the isolated route in debug, and up to 512 in Firefox and 256 in Chrome on the page route in debug, where
+           an update's commands cross by `postMessage`; 0 in release on both routes in both browsers. It varies from run
+           to run, so the gate prints it and holds none;
+         - **a stopgap: its page JS and its web half are the loop's, copied** (`js/sfx.js`, `src/web.kama`), each file
+           saying so, to be replaced by the same library of the examples' harness as its golden check and recording
+           device.
+       - **Its proof:** the web run red first against the stub that refused it. 8 mutations in its web run, 7 caught on
+         the first pass and the eighth once the run was sharpened: the tape's first frame with sound held, which no real
+         run reaches, caught once the run held its comparison on crafted tapes first; all 8 and a ninth, a tape short of
+         the scene's end held, then caught on a second pass (SPEC.md § Proved by mutation,
+         `examples/sfx`'s first form). Its eight legs green twice through the gate's block, no browser left running.
+       - **Its cost:** none to the package or to the loop, since no package code changed. The gate gains about 2 min on
+         this Mac: eight browser runs of about 4 s of audio and their builds, and two worklet instances, 1,641,643 B in
+         debug and 137,995 B in release.
+       - **Next:** step 7's second part, its last piece: the player's build, `sfx play`, its costs recorded as the
+         loop's are (its memory, its render's instructions a second of audio, its web code after brotli), and the first
+         part's FEATURES rows measured there. CI first: read `dc985f0`'s and `2643929`'s runs.
 
        **At the session of 2026-12-16** (the owner, on KAUD-22: "If we are not blocked by not bumping to latest kama we
        can continue on latest and wait... I know the linux box is working on const and it would be good for it to read

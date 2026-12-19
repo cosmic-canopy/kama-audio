@@ -9,25 +9,19 @@
 //   frame the device was handed, from the context's first, is held to it bit for bit: so the device's callback, the
 //   context's feed, its audio side and the mixer keep a game's plays exact in real time, wherever they land.
 
-file @compileFor(!ARCH_WASM32);
+file @compileFor(!SFX_PLAYER, !ARCH_WASM32);
 
 import {
     core::println, std::collections::DynamicArray, std::memory::Owned, std::time::sleep, std::time::Duration,
     audio::AudioContext, audio::AudioContextOptions, audio::AudioError, audio::AudioBuffer, audio::AudioDevice,
     audio::AudioMemory, audio::boxDevice, audio::MiniaudioDevice, audio::MiniaudioDeviceOptions, audio::DeviceError,
     audio::sound::Mixer, audio::sound::Refusal,
-    QUANTUM, SCENE_FRAMES, CUES, Scene, mixerOptions, soundsDecoded, renderScene, framesAt, Tape, RecordingDevice,
+    SCENE_FRAMES, Scene, mixerOptions, soundsDecoded, renderScene, Tape, RecordingDevice,
 };
 
 export { live };
 
 comptime int64 PATIENCE_MS = 10000;   // the most the run waits for the scene, 3 s of audio
-
-// The playhead as the scene's last update settled it, in frames.
-fn int64 playheadOf(ref Scene<AudioContext> scene) {
-    float64 t = scene.context().currentTime();
-    return framesAt(seconds: t);
-}
 
 // "" when the tape's first SCENE_FRAMES frames are, bit for bit, `render`'s, or the first that is not.
 unsafe fn string heldTo(ref Tape tape, ref AudioBuffer render) {
@@ -62,10 +56,8 @@ unsafe fn string heldTo(ref Tape tape, ref AudioBuffer render) {
 }
 
 // The scene played on the null device into `tape`: each cue made once the playhead passed its scripted frame, then the
-// update; its plays' start frames in `landings` and the playhead after each one's update in `heads`, read back. "" or
-// why it failed.
-unsafe fn string played(ref DynamicArray<AudioBuffer> sounds, ref Tape tape, ref DynamicArray<int64> landings,
-                        ref DynamicArray<int64> heads) {
+// update; its plays' start frames in `landings`, read back, its leads said. "" or why it failed.
+unsafe fn string played(ref DynamicArray<AudioBuffer> sounds, ref Tape tape, ref DynamicArray<int64> landings) {
     MiniaudioDeviceOptions nullOutput = MiniaudioDeviceOptions.make();
     nullOutput.nullOutput = true;
     Result<MiniaudioDevice, DeviceError> madeDevice = MiniaudioDevice.make(options: nullOutput);
@@ -104,37 +96,17 @@ unsafe fn string played(ref DynamicArray<AudioBuffer> sounds, ref Tape tape, ref
     while (why.isEmpty() && waited < PATIENCE_MS && (tape.count() < SCENE_FRAMES || !scene.allStarted())) {
         sleep(d: Duration.fromMillis(ms: 10));
         waited = waited + 10;
-        int64 now = playheadOf(scene: scene);
-        isize from = scene.made();
-        while (why.isEmpty() && scene.made() < CUES && scene.scripted(cue: scene.made()) <= now) { why = scene.performNext(); }
+        why = scene.performDue();
         scene.update();
-        int64 head = playheadOf(scene: scene);
-        isize i = from;
-        while (i < scene.made()) {
-            heads.add(item: head);
-            i = i + 1;
-        }
     }
     Result<Unit, AudioError> closed = scene.context().close();
     if (!why.isEmpty()) { return why; }
     int64 heard = tape.count();
     if (heard < SCENE_FRAMES) { return "the device was handed ${heard} frames in ${PATIENCE_MS} ms, where ${SCENE_FRAMES} were awaited"; }
-    isize i = 0;
-    while (i < CUES) {
-        int64 f = scene.startedAt(cue: i);
-        if (f < 0) { return "cue ${i}'s play was never reported started, in ${PATIENCE_MS} ms"; }
-        if (f % QUANTUM != 0) { return "cue ${i}'s play started on frame ${f}, not a quantum's first"; }
-        if (i > 0) {
-            int64 before = scene.startedAt(cue: i - 1);
-            bool together = scene.madeBefore(cue: i) == scene.madeBefore(cue: i - 1);
-            if (together && f != before) {
-                return "cue ${i} and the cue before were made before one update, and started on ${f} and ${before}";
-            }
-            if (f < before) { return "cue ${i}'s play started on ${f}, before the cue before's, on ${before}"; }
-        }
-        landings.add(item: f);
-        i = i + 1;
-    }
+    string starts = scene.startsHeld();
+    if (!starts.isEmpty()) { return starts + ", in ${PATIENCE_MS} ms"; }
+    scene.sayLeads();
+    landings = scene.landings();
     return "";
 }
 
@@ -151,25 +123,11 @@ unsafe fn uint8 live() {
     };
     Owned<Tape> tape = new Tape.make(capacity: SCENE_FRAMES);
     DynamicArray<int64> landings = DynamicArray::<int64>.empty();
-    DynamicArray<int64> heads = DynamicArray::<int64>.empty();
-    why = played(sounds: sounds, tape: tape.derefMut(), landings: landings, heads: heads);
+    why = played(sounds: sounds, tape: tape.derefMut(), landings: landings);
     if (!why.isEmpty()) {
         println(s: "FAIL sfx, live: " + why);
         return 1;
     }
-    int64 least = 0;
-    int64 most = 0;
-    isize i = 0;
-    while (i < CUES) {
-        int64 f = landings[i];
-        int64 head = heads[i];
-        int64 lead = f - head;
-        println(s: "sfx: live, cue ${i}: its update's playhead ${head}, started on ${f}, a lead of ${lead} frames");
-        if (i == 0 || lead < least) { least = lead; }
-        if (i == 0 || lead > most) { most = lead; }
-        i = i + 1;
-    }
-    println(s: "sfx: live, leads from ${least} to ${most} frames");
     Optional<AudioBuffer> rebuilt = renderScene(landings: landings, sounds: sounds, why: why);
     AudioBuffer render = match (give rebuilt) {
         case Some(value: b): give b;

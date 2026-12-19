@@ -8,6 +8,8 @@
 // src/recorder.kama. What replaces both is one library of the examples' harness, the golden check and the recording
 // device, that each example imports, made when a third example needs them.
 
+file @compileFor(!SFX_PLAYER);
+
 import {
     core::println, std::asset::readText, std::io::IoError, std::digest::sha256::Sha256,
     std::encoding::hex::encode as hexEncode, audio::AudioBuffer, audio::AudioError,

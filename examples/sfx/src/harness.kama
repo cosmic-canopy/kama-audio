@@ -5,6 +5,8 @@
 // - heard, its loudest sample above 0.05 and at most 1, so a silent or a clipped render cannot be written as its golden;
 // - to its golden, goldens/sfx.hash, the same on every leg (decision 27, src/golden.kama).
 
+file @compileFor(!SFX_PLAYER);
+
 import {
     core::println, std::collections::DynamicArray, std::collections::FixedArray, audio::AudioBuffer, audio::AudioError,
     SCENE_FRAMES, CUES, soundsDecoded, scriptedLandings, renderScene, goldenHeld,

@@ -2956,3 +2956,22 @@ stands for it.
 - **None leaves the listener to its lower tier:** where a peer has two, the upper moves it and the lower's call tells
   the upper's users not to.
 
+### 23.8 Where a playing sound is read back from (decision 111)
+
+Read for AUD-30's step 7, 2026-12-18, once the package was found to report no start: a play at 0 starts in the first
+frame of the quantum its command lands in, and the program learns only that it ended.
+- **Unity:** `AudioSource.timeSamples`, `public int timeSamples { get; set; }`: "Use this to read current playback time
+  or to seek to a new playback time in samples, if you want more precise timing than what AudioSource.time variable
+  allows" (docs.unity3d.com, ScriptReference, 6000.7).
+- **FMOD Core 2.03:** `Channel::getPosition`, "Retrieves the current playback position", in a time unit the caller
+  names (`core-api-channel.html`); and `ChannelControl::setDelay`, "a sample accurate start (and/or stop) time relative
+  to the parent ChannelGroup DSP clock", with `getDSPClock`, "the DSP clock values at this point in time"
+  (`core-api-channelcontrol.html`), each read from FMOD's CDN mirror, d1s9dnlmdewoh1.cloudfront.net.
+- **Wwise 2017.2.1:** `AK::SoundEngine::GetSourcePlayPosition`, the position in ms of a playing ID's source, which
+  needs `AK_EnableGetSourcePlayPosition` at `PostEvent`: "The source's position is updated at every audio frame, and
+  the time at which this occurs is stored", and extrapolated by default from the time since (`AkSoundEngine.h`).
+- **miniaudio:** `ma_sound_get_cursor_in_pcm_frames`, a data source's cursor, and `ma_sound_get_time_in_pcm_frames`,
+  the sound's node's time (`miniaudio.h`, lines 79770 and 79637), beside `ma_sound_set_start_time_in_pcm_frames`.
+- **Web Audio** has none: a source's `ended` event is all it says of where it is.
+- **Each peer reads a playing sound back,** by its place in its data or its time, and each offers a scheduled start
+  apart from it; none leaves a game to guess where a sound it played began.

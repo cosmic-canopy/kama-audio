@@ -73,7 +73,8 @@ kyoten's fps example (KYR-65).
   - **asked on the way:** over how long a level changed while a voice plays ramps, decided for the buses when their
     row came up: 10 ms by default, each bus able to set its own (decision 109); how a program moves the listener,
     decided for the emitters: through the mixer, its moves gliding as an emitter's (decision 110); and how far
-    ahead of the update's playhead a frame's plays are stamped on each route, measured.
+    ahead of the update's playhead a frame's plays are stamped on each route, measured by the frame each start is
+    reported on, which `examples/sfx`'s live runs are held by (decision 111).
 - **What it builds:**
   - the upper tier: sounds and their variations, sound definitions as data, voices, limits and stealing, virtual voices,
     priority, cooldown, buses, sends, ducking, game parameters and built-in parameters;

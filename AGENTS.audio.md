@@ -36,7 +36,7 @@ carrying none of the program's files (95), the loop's player measured on both we
 memory held and its times compared (98), its costs recorded with their causes (99), the loader that picks a web route
 (100), a device's errors with their cause (101), a second thread's start held to its own bound (102), the upper tier's
 voices, stealing, limit and variations (103), its mixer, emitters, fade and levels (104), a node's parameters past
-two (105) and its attributes (106), a stop's fade (107), a parameter's change from now (108), a bus's glide (109) and the listener's mover (110),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
+two (105) and its attributes (106), a stop's fade (107), a parameter's change from now (108), a bus's glide (109), the listener's mover (110) and a start reported (111),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
 This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
@@ -1590,7 +1590,17 @@ natively. What it built is SPEC.md; how, session by session, follows.
        - **Its cost:** none to the loop, which links neither `audio::sound` nor `distanceGain`: its web code the same to
          the byte on each route. A steal walks the mixer's voices as before, each placed voice's distance worked for its
          weight, and a limited sound's own again for `Farthest`'s, a square root each.
-       - **Next:** step 7, `examples/sfx`'s first form (ROADMAP_DETAIL.md § AUD-30): a scripted scene, footsteps with
+       - **Step 7's question, asked and decided** (decision 111): the audio side reports the frame each source started
+         on, an event on the way back beside `Ended`, and the mixer answers it for each voice, so `examples/sfx`'s live
+         runs rebuild their render offline from where each play started and hold it bit-exact, and the same frames
+         measure how far ahead of the update's playhead each route lands a play. Laid out from the code first: the
+         package reported no start, a start at 0 taking the first frame of the quantum its command lands in, and the
+         loop's live runs hold their render only because its one start is scheduled at a fixed frame. The peers read at
+         source (RESEARCH.md § 23.8) each let a game read where a playing sound is: Unity's `timeSamples`, FMOD Core's
+         `Channel::getPosition`, Wwise's `GetSourcePlayPosition` and miniaudio's `ma_sound_get_cursor_in_pcm_frames`.
+         The owner took the recommendation over plays scheduled at a time and a search of the live render.
+       - **Next:** step 7, `examples/sfx`'s first form (ROADMAP_DETAIL.md § AUD-30), built on decision 111, its report of
+         a start first: a scripted scene, footsteps with
          variations around a listener and shots past a limit stolen, on two buses under the master, rendered offline to
          its golden on every leg and played live, muted, natively and on both web routes, its costs recorded as the
          loop's are and the first part's FEATURES rows measured there; and how far ahead of the update's playhead a
@@ -5741,6 +5751,36 @@ Those questions stay in kyoten's `audio.md`.
        places the listener, as every peer's upper tier does; it also leaves room for what grows past Web Audio's
        listener, such as FMOD's separate position for attenuation, a third-person camera panning from the camera and
        weighing distance from the character.
+
+111. **Decided on 2026-12-18: the audio side reports the frame each source started on, and the mixer answers it for
+     each voice** (AUD-30's step 7; decisions 10, 27, 32, 42, 89 and 104; RESEARCH.md § 23.8). The owner took the
+     recommendation.
+     - **The problem.** A play starts "now", at 0 (decision 32's call with no time of its own), in the first frame of
+       the quantum its command lands in, which a device's run decides: nothing tells the program which frame that was.
+       `examples/sfx`'s live runs, natively and on the web, must be held to its offline render as the loop's are
+       (decision 89), and the loop's are held only because its one start is scheduled at a fixed frame; a scene of
+       plays made "now" lands each a little differently each run, so nothing exact is there to hold.
+     - **The peers,** read at source, each let a game read where a playing sound is: Unity's `AudioSource.timeSamples`,
+       "to read current playback time … in samples"; FMOD Core's `Channel::getPosition`, "the current playback
+       position", beside `ChannelControl::setDelay`'s sample-accurate start on the DSP clock; Wwise's
+       `GetSourcePlayPosition`, its position "updated at every audio frame"; and miniaudio's
+       `ma_sound_get_cursor_in_pcm_frames`. Web Audio has none: its sources say only that they ended.
+     - **The rule:**
+       - **the audio side sends a started event back,** beside `Ended`, carrying the frame the source began on, for a
+         start at any time, so a program reads where each source started once the event is read, its name and form
+         settled at the build;
+       - **the mixer answers it for each voice,** none until the event is read;
+       - **`examples/sfx`'s live runs rebuild their render offline from where each play started** and hold the live
+         render to it bit-exact, natively and on the web, and its offline render, its plays at fixed updates, is held
+         to its golden on every leg;
+       - **the same frames measure how far ahead of the update's playhead each route lands a play,** the question
+         AUD-30's layout left to be measured.
+     - **Turned down:** plays scheduled at a time, Web Audio's `start(when)`, Unity's `PlayScheduled`, FMOD's `setDelay`
+       and miniaudio's start time, which music's quantized starts (AUD-31) will need, but which would leave the plays a
+       game makes "now" unexercised live and unmeasured; and a search of the live render for each update's quantum, a
+       stopgap in the tests alone, ambiguous where plays overlap, which measures nothing a game can use.
+     - **Why:** a game can read where its sounds are, which syncing a subtitle, a line or a beat to one needs, as every
+       peer's can; and the example then holds, frame for frame, the plays a game makes.
 
 ## Where the truth is
 

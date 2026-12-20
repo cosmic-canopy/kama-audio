@@ -36,7 +36,7 @@ carrying none of the program's files (95), the loop's player measured on both we
 memory held and its times compared (98), its costs recorded with their causes (99), the loader that picks a web route
 (100), a device's errors with their cause (101), a second thread's start held to its own bound (102), the upper tier's
 voices, stealing, limit and variations (103), its mixer, emitters, fade and levels (104), a node's parameters past
-two (105) and its attributes (106), a stop's fade (107), a parameter's change from now (108), a bus's glide (109), the listener's mover (110), a start reported (111), a hitch held on the context's clock (112) and a source's playhead and pause (113),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
+two (105) and its attributes (106), a stop's fade (107), a parameter's change from now (108), a bus's glide (109), the listener's mover (110), a start reported (111), a hitch held on the context's clock (112), a source's playhead and pause (113), AUD-30's second part voices first (114), a source that starts again (115) and virtual voices (116),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
 This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
@@ -6268,6 +6268,99 @@ Those questions stay in kyoten's `audio.md`.
          one resumed before that update starts as if never paused. A source paused before its start's frame holds at
          its offset instead (step 2), as a source has no update to wait for;
        - **a refused call changes nothing,** the voice weighed as before, as a refused stop leaves it playing.
+114. **Decided on 2026-12-19: AUD-30's second part is built voices first** (AUD-30; decisions 62, 103 and 104;
+     ROADMAP_DETAIL.md § AUD-30). The owner took the recommendation.
+     - **What was asked:** the order of the second part, the rest of AUD-30's list, which decision 62 left to its
+       layout, about thirty FEATURES rows.
+     - **The order:**
+       1. a source that starts again (AUD-50, decision 115);
+       2. the mixer's voice pool, each real voice's chain wired once;
+       3. virtual voices (decision 116), which close AUD-49;
+       4. cooldown, and sound definitions as data;
+       5. the lower tier's biquad filter, stereo panner and compressor in Web Audio's names, and meters;
+       6. sends and returns, ducking, and game and built-in parameters;
+       7. the rest of spatial sound: cones, air absorption, Doppler, head-relative sounds and the 2D-to-3D blend,
+          occlusion, the distance models held at `maxDistance` and a curve, and several listeners;
+       8. Vorbis and Opus (AUD-21), the voices' resampling ladder (AUD-23), and a whole buffer's conversion (AUD-24);
+       9. streams (AUD-25, AUD-27), the bed;
+       10. the reverbs (AUD-28 and the algorithmic one), with reverb sends and zones;
+       11. HRTF (AUD-15 to AUD-18);
+       12. the channel rules, and choosing the device and following it;
+       13. `examples/sfx`'s second form, AUD-30's Done.
+     - **Turned down:** codecs and streams first, for a web game's download, which comes at step 8 with nothing before
+       it needing it; and spatial sound and the reverbs first.
+     - **Why:** AUD-49 and AUD-50 lead straight into the voices, and virtual voices change what the mixer's voices
+       mean, which every later row plays on. kyoten's audio module has not begun binding the first part (KYR-15), so no
+       row waits on it.
+     - **Asked when its step comes up,** each with what it measures: how a voice's chain, wired once, reaches its
+       sound's bus, placed or not (step 2, measured on `examples/sfx`'s scene); and the four ROADMAP_DETAIL already
+       held, a `Sound`'s record (step 4), each sound's default resampling rung and 16-bit samples (step 8), and the
+       algorithmic reverb's design (step 10).
+115. **Decided on 2026-12-19: a buffer source starts again in place, each start named on the way back** (AUD-50;
+     decisions 3, 4, 32, 111 and 113; RESEARCH.md § 24.2). The owner took the recommendation.
+     - **The problem.** A source starts once and takes its buffer once, as Web Audio's: a second `start` or a second
+       `buffer` is `InvalidState`. So each play makes a source and a gain, connects, sets, cues and starts them, and
+       releases both at their end, and each make, connection or free has the order searched in the next quantum over
+       every declared slot: on a full graph 27 to 50 µs at 1,024 nodes and 172 to 244 µs at 4,096, 1 to 9 % of a
+       2.67 ms quantum, in every quantum a play lands in or a voice ends. And `nodeCapacity` must hold every voice
+       fading or ended and not yet freed.
+     - **The peers:** miniaudio's `ma_sound_start` plays a sound at its end again from its start; FMOD Core plays on a
+       pool of channels made at its `init`; Godot's polyphonic stream reuses its slots. Web Audio's one start is a
+       browser's: a node is a cheap object its collector frees.
+     - **The rule:**
+       - `AudioBufferSourceNode.start(when:, offset:, duration:)` may be called again once the source has ended, its
+         `Ended` read, whether it played out or was stopped; while it plays, a second start is `InvalidState`, as Web
+         Audio's;
+       - `setBuffer` may be called whenever the source is not playing: before its first start and after its end;
+       - each start is counted, and its `Started` and its `Ended` on the way back name the start they belong to, so an
+         end left over from an earlier start is never read as the new one's;
+       - a start begins afresh: its playhead, its pause's level and its stop are the new start's. The program's
+         settings stay as set: the loop, its points, the parameters.
+     - **A program written for Web Audio is unaffected:** it never starts a source twice, which would have thrown.
+     - **Turned down:** Web Audio's one start kept, the mixer remaking its nodes, whose cost and capacity stay; and a
+       restartable source beside `AudioBufferSourceNode`, two nodes for one job.
+     - **Why:** decision 3 takes Web Audio as the lower tier's model, never its limit, and its reason for one start is
+       a browser's, not this engine's, where a node is a declared row and a change to the graph a search. A source
+       that starts again lets the mixer wire its voices once (step 2), as every peer's pool does.
+     - **Left to the build, for the owner to object to:** a start called while a stop's fade plays, before its `Ended`
+       is read; and how the page route's posts carry the start's count.
+116. **Decided on 2026-12-19: past its real voices and below −60 dB a voice goes virtual, 512 voices in all, and comes
+     back from its elapsed time** (AUD-30's step 3; decisions 10, 103, 104, 111 and 113; RESEARCH.md § 24.1). The owner
+     took both recommendations.
+     - **The problem.** With every voice playing, a play steals the least important (decision 103), which fades out
+       and is gone for good, a looping ambience only far away among them. A voice distance has made silent still costs
+       its whole render, and a paused voice its place (decision 113). Virtual voices keep such a voice without rendering
+       it: the mixer keeps its row and counts where it would be, and gives it nodes again once it matters.
+     - **The peers:** FMOD Core virtualizes past its real channels, the lowest priority then the least audible, and
+       below a threshold its manual recommends at 0.001, a virtual channel's time ticked so it resumes "as if it had
+       been playing properly"; Unity keeps 32 real voices of 512, chosen each frame by priority and volume; Wwise sends
+       a sound below its threshold to a virtual voice that returns from its start or its elapsed time; Unreal
+       virtualizes a sound stopped by a limit or priority, its seek to the right place experimental. Godot and
+       miniaudio have none.
+     - **The rule:**
+       - **the real voices:** the mixer's `voiceCapacity`, 64 (decision 103), counts the voices rendered. A second
+         count, all its voices real and virtual, is 512 by default (Unity's; FMOD's manual calls 256 to 1,024
+         reasonable);
+       - **what goes virtual,** at each update (decision 10): past the real voices, the least important, weighed as
+         decision 103 weighs a steal, priority then the quietest as heard, the new play among them, goes virtual where
+         it was stolen; and a voice heard below −60 dB, 0.001, goes virtual at any count. A paused voice is heard
+         silent (decision 113), so it goes virtual too and keeps its place, closing AUD-49;
+       - **past all 512** the least important is stolen, as now (decisions 103 and 104). A sound's own limit steals as
+         decision 103 has it;
+       - **a virtual voice** renders nothing and holds no nodes, only its row. Its `Voice` stays valid: `playing`
+         answers true and `position` where it would be;
+       - **it comes back from its elapsed time** by default: where it would be had it played on, counted on the
+         context's clock through its rate, its detune and its loop, and a one-shot whose end passed while virtual ends.
+         A sound may choose instead from its start, resumed where it went virtual, or killed.
+     - **Turned down:** past the real voices only, a silent voice rendering until a play needs its place; virtual only
+       for a sound that asks, where every other is stolen as now; and, as the default, coming back from the start,
+       which restarts a bed each time the player returns, or from where it went virtual, which leaves an ambience out
+       of step with the world.
+     - **Why:** each is the peers' shipped default where they agree. A game's voice budget then bounds what it
+       renders, not what it hears, and a sound nobody hears costs a row, not a render.
+     - **Left to the build, for the owner to object to:** the second count's name; a voice going virtual and coming
+       back over its sound's fade, so neither clicks; a margin about −60 dB, so a voice there does not flip each
+       update; and how its elapsed time is counted under a rate changed while it is virtual.
 
 ## Where the truth is
 

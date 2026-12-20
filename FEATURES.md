@@ -265,7 +265,7 @@ that kind needs.
 | Sound definitions as data | — | records a program loads | planned | sfx | sound-data | — |
 | Voices | — | — | built | sfx | voices | 161.4 KB · 2.69 MB, the sfx's |
 | Voice limits and stealing | — | none · oldest · furthest · quietest · lowest priority | built | sfx | voice-stealing | 161.4 KB · 2.69 MB, the sfx's |
-| Virtual voices | — | killed · paused · played on silently, resumed from the elapsed time | planned | sfx | virtual-voices | — |
+| Virtual voices | — | killed · back from its start · resumed where it went virtual · back from its elapsed time (decision 116) | planned | sfx | virtual-voices | — |
 | Priority | — | — | built | sfx | priority | 161.4 KB · 2.69 MB, the sfx's |
 | Cooldown | — | — | planned | sfx | cooldown | — |
 | Buses | — | — | built | sfx | buses | 161.4 KB · 2.69 MB, the sfx's |

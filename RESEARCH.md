@@ -3018,3 +3018,71 @@ frame of the quantum its command lands in, and the program learns only that it e
 - **Web Audio** has none: a source's `ended` event is all it says of where it is.
 - **Each peer reads a playing sound back,** by its place in its data or its time, and each offers a scheduled start
   apart from it; none leaves a game to guess where a sound it played began.
+
+## 24. The upper tier's second part: virtual voices and a source started again, read at source (2026-12-19; AUD-30, AUD-50, decisions 114 to 116)
+
+What AUD-30's second part asked first, laid out on 2026-12-19: what makes a voice virtual, where it comes back, and
+whether a source starts again. Read the same day at FMOD 2.03's manual (build 2.03.16, from FMOD's CDN mirror,
+d1s9dnlmdewoh1.cloudfront.net), Unreal 5.9's and its Python 5.8 API pages, Unity 6.7's manual, and miniaudio 0.11.26
+(`third_party/miniaudio`). audiokinetic.com still refuses a fetch, so Wwise's is § 10.1's survey.
+
+### 24.1 Virtual voices
+
+- **FMOD Core** (`managing-resources-in-the-core-api.html` § 9.1, "Virtual Voice System"):
+  - "FMOD dynamically makes Channels 'virtual' or 'real' depending on real time audibility calculations". A channel
+    goes virtual three ways: its audibility below the Vol0 Virtual threshold; "the maximum number of software (i.e.:
+    non-virtual) channels" passed, when "the software channel with the lowest priority is automatically virtualized",
+    the least audible among equals; or a Studio event instance stolen with "virtualize";
+  - the program gives System::init "the number of virtual Channels specified in the maxchannels parameter", "256, 512
+    or even 1024" reasonable (§ 9.3.2), and "The number of real software Channels is often set lower, at anywhere from
+    32 to 128"; `setSoftwareChannels`' default is 64 (§ 23.3). The sorting is done in `System::update` (§ 9.1.6);
+  - a virtual channel is "emulated with a simple position and audibility update, and so are not heard and don't
+    consume CPU time". "When going virtual, the sound's time will still be ticked and any fade points will still
+    continue to interpolate", and "When the Channel becomes real again, it will resume as if it had been playing
+    properly" (§ 9.1.1); "they resume from their proper place, part-way through the sound" (§ 9.1.6);
+  - `FMOD_VIRTUAL_PLAYFROMSTART` (`core-api-common.html`, `FMOD_MODE`): "For Channels that start virtual (due to being
+    quiet or low importance), instead of swapping back to audible, and playing at the correct offset according to
+    time, this flag makes the Channel play from the start";
+  - `FMOD_INIT_VOL0_BECOMES_VIRTUAL`: "Any sounds that are 0 volume will go virtual and not be processed except for
+    having their positions updated virtually", with `FMOD_ADVANCEDSETTINGS::vol0virtualvol`, "Channels with
+    audibility below this will become virtual", linear, default 0 (`core-api-system.html`). The manual: "it is
+    strongly recommended that FMOD_INIT_VOL0_BECOMES_VIRTUAL is specified in System::init, and that … vol0virtualvol
+    … is set to a small non-zero amount, such as 0.001" (§ 9.1.3), and Studio sets the flag itself;
+  - "If the virtual Channel limit is hit then Channels will be stolen and start returning FMOD_ERR_INVALID_HANDLE",
+    "permanently stopped" (§ 9.1.5); "Channels with a high priority will never be stolen by those with a lower
+    priority, ever" (§ 9.1.4).
+- **FMOD Studio's** event stealing "Virtualize": "The quietest event instances will be virtualized, meaning they are
+  created (if needed) and played but produce no output until an existing event instance stops"
+  (`event-macro-controls-reference.html`), beside Oldest, Furthest, Quietest and None.
+- **Unreal 5's `EVirtualizationMode`,** the "Method of virtualization when a sound is stopped due to playback
+  constraints (i.e. by concurrency, priority, and/or MaxChannelCount)": `Disabled`; `PlayWhenSilent`, "Sound continues
+  to play when silent and not virtualize, continuing to use a voice", restarting a looping sound stopped by a limit;
+  `Restart`, "If sound is looping, sound restarts from beginning upon realization from being virtual"; and
+  `SeekRestart`, "EXPERIMENTAL - Sound fully virtualizes, but attempts to seek to the proper part of its looping
+  duration when realized", "similar to PlayWhenSilent, but does not take up a voice slot" (5.9's API page, and the 5.8
+  Python page). Neither page names the default mode or the channel count's.
+- **Unity 6's** Audio Manager: Max Real Voices, "The default is 32", and Max Virtual Voices, "the total number of
+  sounds, real and virtual, that the audio system manages. The default is 512"; "Unity tracks sounds over this limit
+  as virtual voices, which aren't mixed", and "Every frame, Unity chooses which sounds to mix based on their Priority
+  and volume". Past the virtual voices "Unity stops a lower-priority sound if one exists. Otherwise, Unity doesn't
+  play the new sound". `AudioSource.isVirtual` is true when every sound it plays is "culled by the audio system". Its
+  position kept while muted is § 23.3's reading; the 6.7 pages gave it only in the fetch's summary.
+- **Wwise** (§ 10.1): a sound's behaviour below the volume threshold is to continue to play, kill the voice, send it
+  to a virtual voice, or kill it if finite, and a virtual voice returns from its start or its elapsed time.
+- **Godot and miniaudio have none:** Godot's playback limit stops a player's oldest and a polyphonic stream refuses
+  past its 32 (§ 23.3); miniaudio's sounds are nodes started and stopped by the program.
+- **So:** every middleware keeps more voices than it renders, the least important by priority then audibility left
+  virtual, and FMOD, Unity and Wwise count a virtual voice's time so it comes back where it would be; FMOD's manual
+  recommends a silence threshold of 0.001, −60 dB.
+
+### 24.2 A source started again
+
+- **miniaudio's `ma_sound_start`:** "If the sound is at the end it means we want to start from the start again", a
+  seek to frame 0 and its end flag cleared, then started (`miniaudio.h`, lines 79019–79045); a sound already playing is
+  left alone.
+- **FMOD Core** plays on channels from a pool of `maxchannels` made at `System::init` (§ 24.1); a channel stolen
+  returns `FMOD_ERR_INVALID_HANDLE` from then on (§ 23.2).
+- **Godot's polyphonic stream** reuses its slots, each play's id carrying a count of plays below the slot's index
+  (§ 23.2).
+- **Web Audio's `AudioBufferSourceNode`** starts once: a second `start()` throws `InvalidStateError`, and a second
+  non-null `buffer` too, so a page makes a node a play, which its collector frees.

@@ -75,6 +75,43 @@ kyoten's fps example (KYR-65).
     decided for the emitters: through the mixer, its moves gliding as an emitter's (decision 110); and how far
     ahead of the update's playhead a frame's plays are stamped on each route, measured by the frame each start is
     reported on, which `examples/sfx`'s live runs are held by (decision 111).
+- **The second part, laid out** (decisions 114 to 116, 2026-12-19), voices first. Each step is test-first, proved by
+  mutation and held by goldens on every leg, and each row it builds turns `built` with its rungs, or `partial` with
+  those it reached:
+  1. **A source that starts again** (AUD-50, decision 115): the lower tier's buffer source started again once its
+     `Ended` is read, and given a new buffer while stopped, each `Started` and `Ended` naming its start. FEATURES: A
+     source that starts again.
+  2. **The voice pool:** each real voice's chain wired once, at the mixer's make, so a play is a cue, a start and a
+     set, and in a full graph searches no order (AUD-50's Done). **Asked first,** with what `examples/sfx`'s scene
+     measures: how a chain wired once reaches its sound's bus, placed or not.
+  3. **Virtual voices** (decision 116): past the real voices and below −60 dB a voice goes virtual, 512 in all, and
+     comes back from its elapsed time, or as its sound chooses from its start, resumed, or killed. It closes AUD-49.
+     FEATURES: Virtual voices.
+  4. **Cooldown, and sound definitions as data,** a `Sound`'s record past the first part's asked first. FEATURES:
+     Cooldown, Sound definitions as data.
+  5. **The lower tier's effects in Web Audio's names,** each held by goldens checked against the spec's formulas in
+     float64: `BiquadFilterNode`'s eight types, `StereoPannerNode` and `DynamicsCompressorNode`; and meters, peak and RMS
+     as snapshots. FEATURES: Biquad filters, Stereo panner, Compressor, Meters.
+  6. **The mix:** sends and returns, before the fader and after it; ducking, a snapshot on an event and a sidechain
+     compressor on a bus; game parameters and built-in parameters (distance, direction, elevation, speed). FEATURES:
+     Sends and returns, Ducking, Game parameters, Built-in parameters.
+  7. **The rest of spatial sound:** cones; air absorption, a low-pass by distance on step 5's biquad; Doppler, with
+     `playbackRate` and `detune` a-rate; head-relative sounds and the 2D-to-3D blend; occlusion and transmission as
+     filters the program sets; the inverse and exponential models held at `maxDistance`, and a curve; several
+     listeners, each sound heard by the nearest. FEATURES: Cones, Air absorption, Doppler, Head-relative sounds and a
+     2D-to-3D blend, Occlusion and transmission, Distance attenuation, Listener.
+  8. **Codecs and resampling:** Vorbis and Opus in Ogg (AUD-21); the voices' resampling ladder, cubic and band-limited
+     (AUD-23), each sound's default rung asked first; a whole buffer's conversion (AUD-24); and whether a buffer holds
+     16-bit samples, asked once the fps's samples' memory is measured. FEATURES: Vorbis, Opus in Ogg, Playback rate and
+     detune, Resampling a voice, Converting a whole buffer.
+  9. **Streams,** their bytes read in chunks (AUD-25, AUD-27): the bed. FEATURES: Streams.
+  10. **The reverbs:** the algorithmic reverb, its design asked first, and the convolution reverb (AUD-28); reverb sends
+      and zones. FEATURES: Algorithmic reverb, Convolution reverb, Reverb sends and zones.
+  11. **HRTF:** pffft (AUD-16), the converter (AUD-17), the default set (AUD-18), and the panner's `"HRTF"` (AUD-15).
+      FEATURES: Panning, HRTF data.
+  12. **The channel rules, and the device:** channel count, mode and interpretation; choosing the device and following
+      it. FEATURES: Channel count, mode and interpretation; Choosing the device, and following it.
+  13. **`examples/sfx`'s second form,** AUD-30's Done below.
 - **What it builds:**
   - the upper tier: sounds and their variations, sound definitions as data, voices, limits and stealing, virtual voices,
     priority, cooldown, buses, sends, ducking, game parameters and built-in parameters;
@@ -89,7 +126,8 @@ kyoten's fps example (KYR-65).
   - the convolution reverb (AUD-28), and an algorithmic reverb;
   - biquads, the compressor and the stereo panner;
   - meters, the channel rules, and choosing the device and following it.
-- **Questions for when it comes up:**
+- **Questions for when it comes up** (decision 114 places each at its step):
+  - how a voice's chain, wired once, reaches its sound's bus, placed or not (step 2);
   - a `Sound`'s record past the first part's (decisions 103 and 104 shaped the first);
   - each sound's default resampling rung;
   - the algorithmic reverb's design: a feedback delay network, and which reference.
@@ -183,7 +221,8 @@ From the audit of 2026-12-16 (AUD-47's section).
      build: a paused voice keeps its slot and its nodes, so it counts against its sound's limit and the mixer's voices,
      and a steal weighs it as heard, silent; one paused before its start waits for its resume to start. *Built
      2026-12-19* (SPEC.md § `audio::sound::Mixer`, § Proved by mutation).
-- **Done:** AUD-30's virtual voices built on it.
+- **Done:** AUD-30's virtual voices built on it (decision 116, AUD-30's second part, step 3): a paused voice a steal
+  takes goes virtual and keeps its place.
 
 <a id="restart"></a>
 ## AUD-50: a source that starts again
@@ -201,9 +240,15 @@ From the audit of 2026-12-16 (AUD-47's section).
 - **The peers:** miniaudio's `ma_sound_start` plays a sound again from its end (lines 79020 to 79040); FMOD Core plays
   on channels from a pool sized at its `init` (as generally known); Godot's polyphonic stream reuses its slots
   (RESEARCH.md § 23.2).
-- **What it builds:** a source that may start again once it has ended or stopped, and take a new buffer while stopped.
-  Its `Ended` names the start it ends, so a stale end is never read as the new play's. A mixer then wires its voices'
-  chains once, at its make, and a play is a cue, a start and a set.
+- **What it builds** (decision 115, 2026-12-19): a source that may start again once it has ended or stopped, and take a
+  new buffer while stopped. Its `Ended` names the start it ends, so a stale end is never read as the new play's. A
+  mixer then wires its voices' chains once, at its make, and a play is a cue, a start and a set.
+- **Its steps, each test-first and proved by mutation:**
+  1. the lower tier (AUD-30's second part, step 1): `start(when:, offset:, duration:)` again once the source's `Ended`
+     is read, `InvalidState` while it plays; `setBuffer` while it is not playing; each start counted, and its `Started`
+     and `Ended` naming it, natively, on the isolated route and in the page route's posts; a start's playhead, pause
+     level and stop its own, the loop and the parameters kept;
+  2. the mixer's pool (AUD-30's second part, step 2), its question asked first.
 - **Done:** AUD-30's voice pool plays on chains wired once, and a play in a full graph searches no order.
 
 <a id="music"></a>

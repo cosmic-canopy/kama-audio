@@ -25,11 +25,12 @@ that needs each ([§ The parts](#the-parts)).
 The first slice, `examples/loop`, has shipped: its record is [SPEC.md](SPEC.md) and the log. The two costs its profile
 found (decision 99) are fixed, and its render's work is held as the instructions it executes (2026-12-16). The second
 slice is in two parts (decision 62): the sounds an fps needs, which kyoten's audio module binds, are built, held by
-`examples/sfx`'s first form (2026-12-19); the rest follows AUD-49.
+`examples/sfx`'s first form (2026-12-19); the rest, laid out voices first on 2026-12-19 (decision 114), starts with
+AUD-50.
 
 | id | item | why |
 |---|---|---|
-| AUD-30 | *Its first part built by the Mac, 2026-12-19* **A game's sounds**: the upper tier's sounds, variations, voices, stealing, buses, sends and ducking; emitters and a listener with panning and HRTF; Vorbis and Opus; the voices' resampling; a streamed bed; the reverbs. In two parts, an fps's sounds first (decision 62) | [detail](ROADMAP_DETAIL.md#sfx) |
+| AUD-30 | *First part built, second claimed: the Mac, 2026-12-19* **A game's sounds**: the upper tier's sounds, variations, voices, stealing, buses, sends and ducking; emitters and a listener with panning and HRTF; Vorbis and Opus; the voices' resampling; a streamed bed; the reverbs. In two parts, an fps's sounds first (decision 62) | [detail](ROADMAP_DETAIL.md#sfx) |
 
 ## NEXT: a slice per example
 
@@ -60,7 +61,7 @@ slice is in two parts (decision 62): the sounds an fps needs, which kyoten's aud
 | AUD-42 | **A buffer the far side had no room for, reported per buffer**: on the page route, the refusal named on the way back and a read a program learns it from, its shape decided once FMOD's, Wwise's and Web Audio's error surfaces are read at their source. Until then it is refused and counted, its sources silent | [decision 76](AGENTS.audio.md#decided) |
 | AUD-47 | **A change heard from where it lands**: a ramp, a target or a hold from the quantum its command lands in, replacing later events, as decision 107's fade; a smoothing time each parameter keeps for its sets; each flush's landing frame reported back. Before AUD-30's buses | [decision 108](AGENTS.audio.md#decided) · [detail](ROADMAP_DETAIL.md#landing) |
 | AUD-49 | *Claimed: the Mac, 2026-12-19; its three steps built; done with AUD-30's virtual voices* **Where a source plays, and a pause**: the frame it began, its playhead in the snapshot, and pause and resume, which virtual voices, a pause menu and a clip's playhead need. Before AUD-30's second part | [decision 113](AGENTS.audio.md#decided) · [detail](ROADMAP_DETAIL.md#playhead) |
-| AUD-50 | **A source that starts again**, after its end or its stop and with a new buffer while stopped, its end naming its start, so a mixer wires its voices once and a play changes no graph. With AUD-30's second part | [detail](ROADMAP_DETAIL.md#restart) |
+| AUD-50 | *Claimed: the Mac, 2026-12-19* **A source that starts again**, after its end or its stop and with a new buffer while stopped, its end naming its start, so a mixer wires its voices once and a play changes no graph. With AUD-30's second part | [decision 115](AGENTS.audio.md#decided) · [detail](ROADMAP_DETAIL.md#restart) |
 | AUD-46 | **Two threads' times on the web**: the page's and the worker's `emscripten_get_now()`, each `timeOrigin + performance.now()`, agree only to float64's 256 ns at epoch scale and the browser's timer, so the errors case once saw an event a step before its window. Decide the bound such times are held to, or one clock for both | [the gate, 2026-12-16](AGENTS.audio.md#where-things-stand) |
 
 <a id="the-parts"></a>

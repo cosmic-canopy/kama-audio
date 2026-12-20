@@ -6470,9 +6470,28 @@ Those questions stay in kyoten's `audio.md`.
        (SPEC.md § The render's order; decision 68's worklet stack); and the pool's moves on today's order, a stopgap.
      - **Why:** a play, a voice moved to another bus and a DAW's edit while it plays each cost what they change, as in
        every peer, and the render keeps its flat order.
-     - **Left to the build, for the owner to object to:** how a free's gap is filled, reused by a make or closed at
-       the next whole search; and the cases holding the kept order to the whole search's rule, every node after every
-       node that feeds it and the same nodes muted, on random graphs changed at random.
+     - **Settled in the build on 2026-12-20, for the owner to object to** (`src/graph/engine.kama`'s `keep`, `append`
+       and `compact`; SPEC.md § The render's order):
+       - **Marchetti-Spaccamela, Nanni and Rohnert's order (1996), not Pearce and Kelly's.** Pearce and Kelly search
+         back from the feeder along its inputs as well as on from the node fed, and the engine's connections list
+         only each node's outputs: listing the inputs too would cost 8 bytes a slot and 8 a connection, about 41 KB
+         at the defaults, and their upkeep in every connect and cut. The forward search alone moves the node fed and
+         every node it reaches before the feeder after the rest of the span between the two, each kept in its turn,
+         so it pays a pass over that span as well as the search: at sfx's density a span of up to about 200 nodes,
+         a pass of loads with no search in it.
+       - **A free leaves no gap.** The walk that frees a node passes over every slot already, so the order closes up
+         in the same quantum, the rest kept in turn, and the render never meets a hole or a slot taken again.
+       - **While a node is muted, every connection, cut and cut from all runs the whole search,** and so does a muted
+         node's free: a muted node is out of the order, so its place cannot say where a connection to it goes, and
+         a muted cycle is a mistake a program makes and fixes, not a steady state. A make never searches.
+       - **The cases** (`tests/src/order_tests.kama`, 7): a make, a connection that fits and a cut search nothing; a
+         connection against the order moves what the rule says, a node at a time; a cycle closed searches and mutes,
+         and while muted a connection and a cut search; a cut from all searches only while a node is muted; a muted
+         cycle's free searches; a node freed and its slot taken again search nothing and are fed once; and 40 random
+         graphs, half their gains made after the first quantum, on the tests' poisoning allocator, changed at random
+         for 60 quanta each, held after each to the whole search's rule. The poison found the build's one defect:
+         a slot no search had reached kept the garbage its marks were drawn with, which the order read as found, so a
+         make now clears its slot's mark, as the whole search leaves every node's.
 118. **Decided on 2026-12-20: whether a voice is placed is a 2D-to-3D level inside it, never a route** (AUD-30's step
      2, bringing step 7's 2D-to-3D blend forward; decisions 104, 110 and 119; RESEARCH.md § 24.3). The owner took the
      recommendation once asked whether rewiring around the panner was the state of the art; it was not.

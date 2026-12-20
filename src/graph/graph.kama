@@ -643,6 +643,11 @@ type resource ContextState {
         return match (this.link) { case InPlace(side: s): Optional::Some(value: s.walked()); case ByMessage(posted: p): Optional::None; };
     }
 
+    // The whole searches of the render's order the audio side has run (decision 117): here, or none by message.
+    public const fn Optional<int64> searched() {
+        return match (this.link) { case InPlace(side: s): Optional::Some(value: s.searched()); case ByMessage(posted: p): Optional::None; };
+    }
+
     public const fn float32 sampleRate() { return this.rate; }
 
     // A row for a new node, counted once, its source state cleared, or `None` when every row is held.

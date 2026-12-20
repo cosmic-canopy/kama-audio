@@ -5,6 +5,14 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- The render's order is kept between quanta, and a change pays only where it lands (AUD-30's second part, step 2's
+  first part, decision 117, 2026-12-20). A make, a cut, a free and a connection whose feeder already runs first change
+  it in place and search nothing. A connection the other way moves only the span between its two ends. The whole
+  search runs only for a connection that closes a cycle, and while a node is muted. The render and the API are
+  unchanged, and a graph whose plays come and go no longer searches every declared slot at each one. Each slot keeps
+  its node's place in the order: a node row costs 1,749 bytes in stereo (1,721 on wasm32), and a context 2,787,740
+  bytes at the defaults (2,733,728), the render's output apart.
+
 - An `AudioBufferSourceNode` starts again once an update has read its end, played out or stopped: `start(when:,
   offset:, duration:)` is taken again and plays afresh, its own frame, offset, duration and stop, its buffer held for
   the audio side again, and no fade or pause of the last start kept, its loop and its parameters kept; until the update

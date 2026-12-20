@@ -87,6 +87,13 @@
           "context": 2779524,
           "buffer": 384200,
           "why": "A buffer source starts again (AUD-50, step 1; decision 115). The snapshot row holds the start its playhead belongs to: 8 bytes a row in each of its three copies, so 24 a row, over the context's 1,024 node rows, its 640 chunks' rows and the six past its slots, 40,080 B. The audio side's player counts its cues and the program side its starts, 8 bytes each a node row, 16,392 B with the destination's slot's player. So 56,472 B more on each leg."
+        },
+        {
+          "date": "2026-12-20",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2787740,
+          "buffer": 384200,
+          "why": "The render's order kept between quanta (AUD-30's second part, step 2's first part, decision 117): each slot's mark keeps its node's place in the order, 8 bytes over the context's 1,024 node rows and the destination's slot, and the audio side counts its whole searches and the nodes muted, 16; 8,216 bytes more on each leg, the mixer and the buffers drawing what they did"
         }
       ]
     },
@@ -176,6 +183,13 @@
           "context": 2725512,
           "buffer": 384124,
           "why": "A buffer source starts again (AUD-50, step 1; decision 115). The snapshot row holds the start its playhead belongs to: 8 bytes a row in each of its three copies, so 24 a row, over the context's 1,024 node rows, its 640 chunks' rows and the six past its slots, 40,080 B. The audio side's player counts its cues and the program side its starts, 8 bytes each a node row, 16,392 B with the destination's slot's player. So 56,472 B more on each leg."
+        },
+        {
+          "date": "2026-12-20",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2733728,
+          "buffer": 384124,
+          "why": "The render's order kept between quanta (AUD-30's second part, step 2's first part, decision 117): each slot's mark keeps its node's place in the order, 8 bytes over the context's 1,024 node rows and the destination's slot, and the audio side counts its whole searches and the nodes muted, 16; 8,216 bytes more on each leg, the mixer and the buffers drawing what they did"
         }
       ]
     }

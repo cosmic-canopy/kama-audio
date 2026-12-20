@@ -8,7 +8,7 @@
 // only the page route's cases (decision 75), in the build without shared memory (WEB_PAGE).
 
 import { core::println, Tally, ringTests, backlogTests, slotsTests, slotArrayTests, nodesTests, commandsTests,
-         audioSideTests, connectTests, disconnectTests, renderTests, suspendTests, destinationTests, constantTests, stopTests,
+         audioSideTests, connectTests, disconnectTests, renderTests, suspendTests, destinationTests, orderTests, constantTests, stopTests,
          paramTests, automationTests, bufferTests, bufferSourceTests, decodeTests, mixTests, goldenTests, loopTests, curveTests,
          rateTests, pannerTests, spatialTests, mixerTests, soundTests, voiceTests, variationTests, stealTests, voicePauseTests, busTests, emitterTests, startedTests, playheadTests, pauseTests, restartTests, landingTests, engineStatsTests, deviceTests, tripleTests, realtimeTests, byMessageTests, clockTests, miniaudioTests, realOutputTests, webDeviceRun,
          webGestureRun, webPageRun, core::env::envOr, core::env::args, core::env::Args };
@@ -118,6 +118,7 @@ fn uint8 main() {
     renderTests(t: t);
     suspendTests(t: t);
     destinationTests(t: t);
+    orderTests(t: t);
     constantTests(t: t);
     stopTests(t: t);
     startedTests(t: t);

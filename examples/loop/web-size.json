@@ -339,6 +339,18 @@
           },
           "code": 146304,
           "why": "A buffer source starts again (AUD-50's step 1, decision 115): the audio side's cue makes an ended source anew and counts its cues, each snapshot row stages the start its playhead belongs to and the far side posts a row whose start changed, and the program side counts its starts and takes a start and a set once its end is read"
+        },
+        {
+          "date": "2026-12-20",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 88880,
+            "loop.js": 13795,
+            "loop-worklet.js": 45423
+          },
+          "code": 148098,
+          "why": "The render's order kept between quanta (AUD-30's second part, step 2's first part, decision 117): the engine's keep, append and compact, a make, a connection and the walk's frees changing the order in place where each searched it whole"
         }
       ]
     },
@@ -652,6 +664,17 @@
           },
           "code": 101307,
           "why": "A buffer source starts again (AUD-50's step 1, decision 115): the audio side's cue makes an ended source anew and counts its cues, each snapshot row stages the start its playhead belongs to and the far side posts a row whose start changed, and the program side counts its starts and takes a start and a set once its end is read"
+        },
+        {
+          "date": "2026-12-20",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 88732,
+            "loop.js": 13672
+          },
+          "code": 102404,
+          "why": "The render's order kept between quanta (AUD-30's second part, step 2's first part, decision 117): the engine's keep, append and compact, a make, a connection and the walk's frees changing the order in place where each searched it whole"
         }
       ]
     },
@@ -981,6 +1004,18 @@
           },
           "code": 144700,
           "why": "A buffer source starts again (AUD-50's step 1, decision 115): the audio side's cue makes an ended source anew and counts its cues, each snapshot row stages the start its playhead belongs to and the far side posts a row whose start changed, and the program side counts its starts and takes a start and a set once its end is read"
+        },
+        {
+          "date": "2026-12-20",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 87386,
+            "loop.js": 13780,
+            "loop-worklet.js": 45423
+          },
+          "code": 146589,
+          "why": "The render's order kept between quanta (AUD-30's second part, step 2's first part, decision 117): the engine's keep, append and compact, a make, a connection and the walk's frees changing the order in place where each searched it whole"
         }
       ]
     }

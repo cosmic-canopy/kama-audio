@@ -450,23 +450,23 @@ made:
 
   | Capacity | Default | A row | wasm32 | At the default | wasm32 | Share |
   |---|---:|---:|---:|---:|---:|---:|
-  | `nodeCapacity` | 1,024 | 1,741 | 1,713 | 1,782,784 | 1,754,112 | 64.1 % |
+  | `nodeCapacity` | 1,024 | 1,749 | 1,721 | 1,790,976 | 1,762,304 | 64.2 % |
   | `eventCapacity` | 4,096 | 72 | 72 | 294,912 | 294,912 | 10.6 % |
-  | `bufferCapacity` | 1,024 | 200 | 176 | 204,800 | 180,224 | 7.4 % |
+  | `bufferCapacity` | 1,024 | 200 | 176 | 204,800 | 180,224 | 7.3 % |
   | `backlogCapacity` | 4,096 | 40 | 40 | 163,840 | 163,840 | 5.9 % |
   | `parameterCapacity` | 1,280 | 120 | 120 | 153,600 | 153,600 | 5.5 % |
   | `connectionCapacity` | 4,096 | 32 | 32 | 131,072 | 131,072 | 4.7 % |
   | `ringCapacity` | 1,024 | 40 | 40 | 40,960 | 40,960 | 1.5 % |
   | `suspendCapacity` | 64 | 8 | 8 | 512 | 512 | 0.02 % |
-  | the rest | | | | 7,044 | 6,280 | 0.3 % |
-  | **the context** | | | | **2,779,524** | **2,725,512** | |
+  | the rest | | | | 7,068 | 6,304 | 0.3 % |
+  | **the context** | | | | **2,787,740** | **2,733,728** | |
 
   - **A node row** is its slot in every part sized for the nodes (§ Parameters, Tested): its blocks, a quantum of
-    float32s for each channel a node carries, 1,024 of its bytes in stereo and 37.7 % of the context, then its
+    float32s for each channel a node carries, 1,024 of its bytes in stereo and 37.6 % of the context, then its
     parameters, the way back's three reports, 24 bytes each since a start's carries its frame, and the frame its source
     started on with the count of its starts sent, 16 (decisions 111 and 115), its snapshot's three copies, 96 bytes with
     a buffer source's playhead and the start it belongs to (decisions 113 and 115),
-    its place in the held list, the head of its
+    its place in the held list and in the render's order (decision 117), the head of its
     chain of the pool's chunks on each side (decision 105), its record on the audio side, 56 bytes with a source's
     fade (decision 107), and a buffer source's playback, 88 bytes with its pause's ramp and its count of starts placed
     (decisions 113 and 115).
@@ -483,7 +483,8 @@ made:
     **A suspend** is its frame.
   - **The rest** is the destination's slot in each part sized for it, the listener's parameters, its own row and its
     four chunks past the pool (decision 105), and the parts' and the state's own fields, the render's count of its
-    copies among them (AUD-44).
+    copies among them (AUD-44), and the audio side's counts of the order's whole searches and of the nodes muted
+    (decision 117).
   - The context column is the loop's memory record (`examples/loop/cost.json`), to the byte.
 - **What a make answers instead** (`audio::AudioError`), with nothing left allocated:
   - `NotSupported` for an option outside Web Audio's ranges, as Web Audio's `NotSupportedError`: 1 to 32 channels, a
@@ -515,8 +516,8 @@ made:
     `audiotests::forgeAssignIn` an attribute's value to any id and parameter (decisions 105 and 106);
   - `audiotests::markIn` writes a value into its render's output at a channel and frame in range, where silence could
     not show a render's overrun or a read of the wrong channel or frame;
-  - `audiotests::orderAtIn` reads the node at a position in its render's order, and `audiotests::mutedIn` whether a
-    node is muted;
+  - `audiotests::orderAtIn` reads the node at a position in its render's order, `audiotests::mutedIn` whether a
+    node is muted, and `audiotests::searchedIn` the whole searches of the order its audio side has run (decision 117);
   - `audiotests::downMixedIn` reads how many times its audio side down-mixed a node's channels (decision 38), between
     updates too, where `engineStats()` reads the count as the last update took it, as `audiotests::refusedIn` reads the
     commands refused between the quanta a case runs by hand. The late calls have no seam: every case reads them after
@@ -975,16 +976,41 @@ Audio's `AudioDestinationNode`, its `destination` attribute, and its rendering a
 - **One search finds both,** Tarjan's strongly connected components along the outputs, as Gecko's graph orders its
   tracks (Pearce's variant). A component closes only after every component it feeds, so the order is the closing order
   reversed, and a component of more than one node, or a node connected to itself, is a cycle. Its stacks are in the
-  marks' storage, one a slot, so it neither recurses nor allocates; the order is a declared part, one a slot.
-- **It runs in a quantum that changed the graph,** after its commands and the lifetime walk: a make, a connection, or a
-  node freed. A quantum that changes nothing does not search.
+  marks' storage, one a slot, so it neither recurses nor allocates; the order is a declared part, one a slot, and each
+  slot's mark keeps its node's place in it.
+- **The order is kept between quanta, and a change pays where it lands** (decision 117), each command applied to it in
+  turn:
+  - a make puts its node at the order's end, since it feeds nothing and nothing feeds it;
+  - a connection whose feeder already comes before the node it feeds moves nothing;
+  - a connection the other way searches along the outputs from the node fed for every node it reaches that lies before
+    the feeder, and moves those found after the rest of the span between the two, each kept in its turn
+    (Marchetti-Spaccamela, Nanni and Rohnert's order, kept along the outputs alone, as the connections list them);
+  - a cut, and a cut from all, break no order and move nothing;
+  - a free, in the lifetime walk, takes its node out, and the order closes up in that quantum, the rest kept in turn.
+- **The whole search runs only where a change may close or open a cycle,** after the quantum's commands and the walk: a
+  connection whose search reaches its feeder, a node connected to itself among them; while a node is muted, every
+  connection, cut and cut from all, and a muted node's free, since a muted node has no place in the order. It runs in a
+  context's first quantum too. A quantum that changes nothing searches nothing.
 - **What it costs** (`.scratch/aud29-order/`, the real engine through the public API: an update with one new
   connection less an update with none, release builds, 2026-11-19, load average about 4): at 1,024 nodes and 4,096
   connections, 27 µs natively on the M4 for a DAG and 39 µs for a random graph, and 40 µs and 50 µs on wasm under node,
   1 to 2% of a 128-frame quantum at 48 kHz; at 4,096 nodes and 16,384 connections, 172 µs and 203 µs natively, 199 µs
   and 244 µs on wasm. Half of the first measurement was the store's division on every access, which an index in range
-  now skips (§ The modules, `audio::store`). An incremental order, which leaves the order as it is for a connection
-  that already runs with it, can replace the search later with no change to the API.
+  now skips (§ The modules, `audio::store`). That is the whole search's; since decision 117 it runs only for a cycle,
+  and a make, a cut, a free and a connection cost what they change.
+- **What the kept order costs** (`.scratch/aud30-pool/`, release builds, 2026-12-20, a load average of 5 to 8):
+  - a connection timed as above, now mostly one that fits once its node has moved: below the probe's noise, under
+    0.5 µs natively and 1.4 µs on wasm at every size, where the whole search was 42 to 47 µs at 1,024 nodes and 297 to
+    398 µs at 4,096;
+  - its worst case, a connection whose span is the whole order (gains with no connections, each timed connection from
+    the last gain to the one then second): 0.26 to 0.39 µs natively at 1,024 nodes and 3.7 to 4.4 µs at 4,096, 0.47 to
+    1.0 µs and 5.7 to 6.7 µs on wasm;
+  - `examples/sfx`'s scene, counted at `--release`: the whole order searched in its first quantum alone, where it was
+    searched in 26 of its 1,125 quanta, at each play and end, and once played twice and four times over, where it was
+    51 and 102;
+  - a play through the mixer adds 7.1 to 7.3 µs to its quantum natively and 7.4 to 7.7 µs on wasm (8.0 to 8.1 and 8.3
+    to 8.8 when decision 117 was taken, at a load of 13 to 15), and an end 2.9 to 3.0 µs and 4.5 to 4.7 µs (3.1 and 4.8
+    to 5.6): what is left is the play's makes and wiring, which the voice pool removes (AUD-30's second part, step 2).
 - **Tested** (`tests/src/destination_tests.kama`, the `destination` cases, 11 of them, each seen red against a stub
   first, or, for the cycles the search reaches through their feeder, against the mutation it was written for):
   - its channel count, and the most it can be set to, is the context's, at 1, 6 and 32 channels;
@@ -1005,6 +1031,22 @@ Audio's `AudioDestinationNode`, its `destination` attribute, and its rendering a
   - a make, a connect and a free each re-order the graph, and a slot taken again holds a node that is not muted.
 
   The `nodes` cases cover the sixteenth part.
+- **The kept order is tested** (`tests/src/order_tests.kama`, the `order` cases, 7 of them, six seen red against the
+  whole search in every changed quantum, and the cut from all proved by mutation), each counting the whole searches
+  through `audiotests::searchedIn`:
+  - a make, a connection that fits and a cut search nothing;
+  - a connection against the order moves the node fed, and every node it reaches before the feeder, after the rest of
+    the span, read a node at a time over six connections, and searches nothing;
+  - a connection that closes a cycle searches and mutes it; while it is muted a make searches nothing, but a
+    connection and a cut each search, and once the cycle is open a connection against the order searches nothing;
+  - a cut from all searches while a node is muted, unmuting the cycle it opens, and not once nothing is;
+  - a muted cycle's free searches, and its muting goes with it;
+  - a node cut off, freed and its slot taken again, by a gain of a half fed by the same constant, searches nothing, and
+    the render is 1, then 0, then a half, the new gain fed once;
+  - 40 random graphs of up to ten gains and the destination, half the gains made after the first quantum, on the tests'
+    poisoning allocator so no part of a slot the order never wrote reads as zero, changed at random a few changes a
+    quantum for 60 quanta, each kept after every quantum to the whole search's rule: muted exactly the nodes that
+    reach themselves, the order holding every other node, each after every node not muted that feeds it.
 
 ## The render and the first source
 
@@ -1466,8 +1508,9 @@ The pool adds two (decisions 105 and 106): `Chain(node, chunk)`, a chunk of the 
   - a freed node's events come back, one at frame 0 too;
   - a node the render does not run passes its events all the same;
   - each call sends its frame, a ramp with nothing before it its anchor first, naming the ramp's frame;
-  - an event takes 72 bytes (64 until the curve), and a node row 1,741 in stereo on a 64-bit target and 1,713 on wasm32,
-    a buffer source's playback 88 of them, the snapshot's three copies of its row 96 and its start kept on the program
+  - an event takes 72 bytes (64 until the curve), and a node row 1,749 in stereo on a 64-bit target and 1,721 on wasm32,
+    its place in the render's order 8 of them (1,741 and 1,713 until the order was kept between quanta, decision 117),
+    a buffer source's playback 88, the snapshot's three copies of its row 96 and its start kept on the program
     side 16 (1,701 and 1,673 until a source's start again, decision 115, which counts its starts in each), the playback
     80 (1,677 and 1,649 until its pause's ramp, decision 113),
     its three reports on the way back 72 of them and the frame its source started on 8 (1,605 and 1,577 until a start's
@@ -6191,3 +6234,30 @@ named as the arm's binding of the kind (KAMA_GAPS.md KAUD-23), was written again
   - a cue taken while its source plays: no call sends one, the program side's gate sending a cue only with a start of
     a source unstarted or ended and read, and no seam forges one; as a stop's audio-side refusals no call can send
     (§ A source's stop and its end).
+
+### The order kept between quanta (AUD-30's second part, step 2's first part, decision 117, 2026-12-20)
+
+**29 mutations of the kept order (`src/graph/engine.kama`): 28 caught, 27 by a case and one by a hang, and one shown
+equivalent** (`.scratch/`'s runner, the tests natively in debug, the engine restored byte for byte after each; kama
+refused none). Six of the seven `order` cases were seen red against the whole search in every changed quantum, the
+random graphs' case green there as the rule it holds the kept order to, and the cut from all's case, written after the
+build, proved by the mutations of its rule. Before the run, the build's one defect came from the bus cases and was
+fixed test-first: a slot no search had reached kept the tests' poisoned marks, so the order read a node just made as
+already found and moved nothing; the random graphs' case was sharpened for it, its later gains made after the first
+quantum on the poisoning allocator, and turns red without the make's clearing of its slot's mark. Two steps of the
+first build were redundant and are gone: `keep` refusing a node connected to itself, which its own search reaches as a
+cycle, and its clearing of the nodes found when it finds a cycle, which the whole search it hands to does.
+- **a make:** its slot's mark left as drawn; the whole search made due; its slot's muting left;
+- **a connection:** the order left as it was; `keep` run while a whole search is due, which reads places no node has
+  (caught by a hang, in the 2 s loop rendered whole);
+- **a cut and a cut from all:** never searching while a node is muted; searching always;
+- **the walk's frees:** a muted node's free searching nothing; every free searching; the order never closed up;
+- **the whole search:** its muted count never reset; never counted; no node's place set;
+- **`keep`:** run while a node is muted; a connection that fits moved; its search unbounded by the feeder's place; no
+  cycle found; the nodes found and the rest swapped; the found nodes' marks left set; no found node placed; none of the
+  rest placed;
+- **`compact`:** no node placed; its length kept; every node kept, freed or not;
+- **`append`:** no place set; its length kept.
+- **One is equivalent:** a make appended while a whole search is due, which that search overwrites; it cannot overrun
+  the order, since the order holds at most the nodes not muted at the last search and a quantum makes nodes only in
+  slots then free.

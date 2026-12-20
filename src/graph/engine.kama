@@ -28,8 +28,12 @@
 //   Audio's rendering algorithm mutes a cycle with no `DelayNode` in it, and there is no `DelayNode` yet. One search
 //   along the outputs finds both, Tarjan's strongly connected components: a component closes only after every
 //   component it feeds, so the order is the closing order reversed, and a component of more than one node, or a node
-//   connected to itself, is a cycle. Its stacks are in the marks' storage, so it neither recurses nor allocates. It runs
-//   in a quantum whose commands or walk changed the graph (a make, a connection, a free), after the walk.
+//   connected to itself, is a cycle. Its stacks are in the marks' storage, so it neither recurses nor allocates.
+// - **The order is kept between quanta** (decision 117), so a change pays where it lands: a make goes at its end, a
+//   connection whose feeder already comes first moves nothing, one the other way moves only the span between its ends
+//   (`keep`), a cut moves nothing, and the walk's frees close it up (`compact`). The whole search runs, after the
+//   walk, only in a context's first quantum and where a change may close or open a cycle: a connection that reaches
+//   its own feeder, and while a node is muted, any connection, cut or muted node's free.
 // - **The destination is the context's own node,** placed at the make at the slot past the program side's rows, so no
 //   command makes it and no release names it; never released, it can always sound.
 // - **The render runs the order over a block per node** (decision 38): each slot has a block of `capacity` channels,
@@ -260,6 +264,7 @@ type value Output {
 // A slot's place in the lifetime walk and in the order's search, and, at a stack position, the slot waiting there.
 type value Mark {
     public bool reached = false;    // the walk: reached from a node that can sound
+    public int64 at = 0;            // the order: the slot's place in it, while its node is in it (decision 117)
     public int64 waiting = 0;       // at a stack position: the slot the walk, or the search, comes back to
     public int64 visited = -1;      // the search: when it first reached the slot, or -1
     public int64 lowest = 0;        //   the earliest-reached slot still open that the slot reaches
@@ -369,8 +374,10 @@ type resource Engine {
     int64 downMixedCount = 0;            // the quanta a node was down-mixed to the capacity (decision 38)
     int64 ordered = 0;
     bool walkDue = false;    // a release, a released source's end or a cut from all, so the walk is due
-    bool changed = true;     // the graph changed since the order was found, so the search is due
+    bool changed = true;     // a change may have closed or opened a cycle, so the whole search is due (decision 117)
     int64 walkedCount = 0;   // the slots the last quantum's walks over its nodes visited (AUD-43)
+    int64 searchedCount = 0; // the order's whole searches it has run (decision 117)
+    int64 mutedCount = 0;    // the nodes the last search muted, in a cycle (decision 117)
     int64 nowApplied = 0;    // the changes from now it has applied (decision 108)
     Landings landings = Landings.make();   // where the last four quanta that applied any landed them
 
@@ -402,6 +409,8 @@ type resource Engine {
         this.walkDue = false;
         this.changed = true;
         this.walkedCount = 0;
+        this.searchedCount = 0;
+        this.mutedCount = 0;
         this.nowApplied = 0;
         this.landings = Landings.make();
         int64 slots = this.outputs.count();
@@ -1170,7 +1179,11 @@ type resource Engine {
                                               value: k.initial(index: i));
                         i = i + 1;
                     }
-                    this.changed = true;
+                    // A new node feeds nothing and nothing feeds it, so it goes at the order's end (decision 117), its
+                    // slot's marks as the search leaves a node's, since no search may have reached the slot before.
+                    this.outputs[slotOf(id: id)].muted = false;
+                    this.marks[slotOf(id: id)].open = false;
+                    if (!this.changed) { this.append(id: id); }
                 } else {
                     this.refusedCount = this.refusedCount + 1;
                 }
@@ -1180,17 +1193,18 @@ type resource Engine {
                 Optional<EngineNode> sink = this.nodes.at(id: t);
                 if (!source.isSome() || !sink.isSome() || this.edges.has(from: f, to: t) || !this.edges.add(from: f, to: t)) {
                     this.refusedCount = this.refusedCount + 1;
-                } else {
-                    this.changed = true;
+                } else if (!this.changed) {
+                    this.keep(from: slotOf(id: f), to: slotOf(id: t));
                 }
             }
             case Disconnect(from: f, to: t): {
                 // The node cut from is one the program held at the call, and its release, if any, comes after this, so
                 // it can sound now and keeps what it feeds: only the order can change, so the walk is not due.
                 Optional<EngineNode> source = this.nodes.at(id: f);
+                // A cut breaks no order, but it may open a cycle, so while one is muted it searches (decision 117).
                 if (!source.isSome() || !this.edges.remove(from: f, to: t)) {
                     this.refusedCount = this.refusedCount + 1;
-                } else {
+                } else if (this.mutedCount > 0) {
                     this.changed = true;
                 }
             }
@@ -1199,7 +1213,7 @@ type resource Engine {
                 if (!source.isSome() || this.edges.removeFrom(from: f) == 0) {
                     this.refusedCount = this.refusedCount + 1;
                 } else {
-                    this.changed = true;
+                    if (this.mutedCount > 0) { this.changed = true; }   // as a cut (decision 117)
                     this.walkDue = true;   // a released node it fed may be fed by nothing that can sound now
                 }
             }
@@ -1549,6 +1563,9 @@ type resource Engine {
                 edge = this.edges.nextOut(edge: edge);
             }
         }
+        // A free breaks no order: what it took leaves the order, the rest kept in turn. But a muted node's free may end
+        // the only cycle, so it searches (decision 117).
+        bool freed = false;
         slot = 0;
         while (slot < slots) {
             int64 id = this.nodes.idAt(slot: slot);
@@ -1557,10 +1574,12 @@ type resource Engine {
                 this.clearParameters(owner: slot);
                 bool removed = this.nodes.remove(id: id);
                 bool reported = events.stage(item: Event::Freed(node: id));   // always room: see the file's head
-                this.changed = true;
+                if (this.outputs[slot].muted) { this.changed = true; }
+                freed = true;
             }
             slot = slot + 1;
         }
+        if (freed && !this.changed) { this.compact(); }
     }
 
     // A node freed from `owner`: its parameters' events back in the pool, its own row's and its chunks', and its chain
@@ -1587,6 +1606,8 @@ type resource Engine {
     // reaches back above it. So the components close sinks first; each closed one goes into the order, but a cycle,
     // which is muted; and the order is then reversed, every node after every node that feeds it.
     @noheap fn void sort() {
+        this.searchedCount = this.searchedCount + 1;
+        this.mutedCount = 0;
         int64 slots = this.marks.count();
         int64 slot = 0;
         while (slot < slots) {
@@ -1654,6 +1675,11 @@ type resource Engine {
             low = low + 1;
             high = high - 1;
         }
+        int64 at = 0;
+        while (at < this.ordered) {
+            this.marks[slotOf(id: this.order[at])].at = at;
+            at = at + 1;
+        }
     }
 
     // The search reaches `slot`, the `at`th it has reached, and opens it at the stack position `pending`.
@@ -1669,10 +1695,108 @@ type resource Engine {
     @noheap fn void close(int64 slot, bool muted) {
         this.marks[slot].open = false;
         this.outputs[slot].muted = muted;
-        if (!muted) {
+        if (muted) {
+            this.mutedCount = this.mutedCount + 1;
+        } else {
             this.order[this.ordered] = this.nodes.idAt(slot: slot);
             this.ordered = this.ordered + 1;
         }
+    }
+
+    // The order kept (decision 117): `id`, just made, goes at its end. There is always room, since the order holds only
+    // nodes held, and the slot `id` takes held none.
+    @noheap fn void append(int64 id) {
+        this.order[this.ordered] = id;
+        this.marks[slotOf(id: id)].at = this.ordered;
+        this.ordered = this.ordered + 1;
+    }
+
+    // The order kept (decision 117) once `from` feeds `to`, every node in it with nothing muted, so every node held and
+    // after every node that feeds it. Fitting, `from` already before `to`, it moves nothing. Otherwise a search along
+    // the outputs from `to` finds every node it reaches that lies before `from`: none of them feeds a node between that
+    // the search missed, so the span from `to` to `from` keeps its order with those found moved after the rest, each
+    // kept in its turn. Reaching `from`, a node connected to itself among them, closes a cycle, and the whole search
+    // follows, as it does for a connection while a node is muted, which may close or open a cycle beside it
+    // (Marchetti-Spaccamela, Nanni and Rohnert's order, kept along the outputs alone, as `Connections` lists them).
+    // The search's stack is in the marks' `waiting` at the stack positions, and a node found is marked `open`, which
+    // the whole search sets too but leaves false on every node held, so a cycle's search leaves its marks to it.
+    @noheap fn void keep(int64 from, int64 to) {
+        if (this.mutedCount > 0) {
+            this.changed = true;
+            return;
+        }
+        int64 first = this.marks[to].at;
+        int64 last = this.marks[from].at;
+        if (last < first) { return; }
+        this.marks[to].open = true;
+        this.marks[0].waiting = to;
+        int64 top = 1;
+        bool cycle = false;
+        while (top > 0 && !cycle) {
+            top = top - 1;
+            int64 at = this.marks[top].waiting;
+            int64 edge = this.edges.firstOut(slot: at);
+            while (edge != NO_CONNECTION) {
+                int64 next = slotOf(id: this.edges.toOf(edge: edge));
+                if (next == from) {
+                    cycle = true;
+                } else if (!this.marks[next].open && this.marks[next].at < last) {
+                    this.marks[next].open = true;
+                    this.marks[top].waiting = next;
+                    top = top + 1;
+                }
+                edge = this.edges.nextOut(edge: edge);
+            }
+        }
+        if (cycle) {
+            this.changed = true;
+            return;
+        }
+        // The span's nodes not found close up from its start, in turn, and those found, listed in turn at the stack
+        // positions' `waiting`, follow them.
+        int64 write = first;
+        int64 listed = 0;
+        int64 read = first;
+        while (read <= last) {
+            int64 id = this.order[read];
+            int64 slot = slotOf(id: id);
+            if (this.marks[slot].open) {
+                this.marks[listed].waiting = id;
+                listed = listed + 1;
+            } else {
+                this.order[write] = id;
+                this.marks[slot].at = write;
+                write = write + 1;
+            }
+            read = read + 1;
+        }
+        int64 k = 0;
+        while (k < listed) {
+            int64 id = this.marks[k].waiting;
+            int64 slot = slotOf(id: id);
+            this.order[write] = id;
+            this.marks[slot].at = write;
+            this.marks[slot].open = false;
+            write = write + 1;
+            k = k + 1;
+        }
+    }
+
+    // The order kept (decision 117) after the walk freed nodes: each node it holds still held stays, in turn.
+    @noheap fn void compact() {
+        int64 write = 0;
+        int64 read = 0;
+        while (read < this.ordered) {
+            int64 id = this.order[read];
+            int64 slot = slotOf(id: id);
+            if (this.nodes.idAt(slot: slot) == id) {
+                this.order[write] = id;
+                this.marks[slot].at = write;
+                write = write + 1;
+            }
+            read = read + 1;
+        }
+        this.ordered = write;
     }
 
     // The id of the node at `position` in the render's order, or `None` past its end.
@@ -1740,6 +1864,9 @@ type resource Engine {
     // The slots the last quantum's walks over its nodes visited: settling automation and staging the snapshot. What a
     // quantum costs beside its render, held by the tests to what the context holds, never what it declared (AUD-43).
     public const fn int64 walked() { return this.walkedCount; }
+
+    // How many whole searches of the order it has run (decision 117): the tests' seam.
+    public const fn int64 searched() { return this.searchedCount; }
 
     // How many automation events it holds (decision 42).
     public const fn isize events() { return this.automation.length(); }

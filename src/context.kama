@@ -147,6 +147,7 @@ type resource OfflineAudioContext implements BaseAudioContext {
     friend audiotests::mutedIn[muted];
     friend audiotests::downMixedIn[downMixed];
     friend audiotests::walkedIn[walked];
+    friend audiotests::searchedIn[searched];
     friend audiotests::copiesIn[copiesMade];
     friend audiotests::eventsHeldIn[eventsHeld];
     friend audiotests::audioEventsIn[audioEvents];
@@ -302,6 +303,9 @@ type resource OfflineAudioContext implements BaseAudioContext {
 
     // The nodes its audio side's walks visited in the last quantum, in place, or none by message (AUD-43): the tests' seam.
     private const fn Optional<int64> walked() { return this.state.walked(); }
+
+    // The whole searches of the render's order its audio side has run, in place (decision 117): the tests' seam.
+    private const fn Optional<int64> searched() { return this.state.searched(); }
 
     // The copies its render has made into its output so far (AUD-44): the tests' seam.
     private const fn int64 copiesMade() { return this.render.copies(); }

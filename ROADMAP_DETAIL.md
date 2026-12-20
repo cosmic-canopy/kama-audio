@@ -138,7 +138,8 @@ kyoten's fps example (KYR-65).
          1. **the kept order** (decision 117): the engine's order changed only where a command breaks it, the whole
             search for a cycle, held on random graphs changed at random to the whole search's rule; and a connection
             that fits, a make, a free and a disconnect searching nothing. FEATURES: Connections and fan-in, its
-            second rung;
+            second rung. *Built 2026-12-20* (SPEC.md § The render's order, § Proved by mutation; decision 117's
+            build: Marchetti-Spaccamela, Nanni and Rohnert's order along the outputs, a free closing the order up);
          2. **the voice node** (decisions 118 and 119): a buffer's playback, levelled and panned in one pass, with
             its 2D-to-3D level, held sample for sample to a buffer source into a gain into a panner at 1 and to the
             source into the gain at 0. FEATURES: A voice in one node, A 2D-to-3D blend;

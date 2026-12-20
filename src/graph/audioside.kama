@@ -128,6 +128,8 @@ type resource AudioSide {
 
     public const fn int64 walked() { return this.engine.walked(); }
 
+    public const fn int64 searched() { return this.engine.searched(); }
+
     public const fn isize held() { return this.engine.held(); }
 
     public const fn int64 heldIdAt(isize position) { return this.engine.heldIdAt(position: position); }

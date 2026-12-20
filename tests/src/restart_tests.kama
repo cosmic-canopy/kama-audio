@@ -1,0 +1,350 @@
+// source-restart: a buffer source that starts again (AUD-50, AUD-30's second part, step 1; AGENTS.audio.md decisions 3,
+// 32, 44, 107, 111, 113 and 115).
+// - `start(when:, offset:, duration:)` is taken again once the source has ended and its end is read, whether it played
+//   to an end or was stopped; while it plays, and after its stop is sent but before its end is read, a start is
+//   `InvalidState` and changes nothing, as Web Audio's second start.
+// - A start again begins afresh: its own start's frame, offset and duration, reported on the way back as the first's
+//   is; its own stop; its level, with no pause's or fade's from the start before. The program's settings stay: its
+//   loop and its points.
+// - After a start again `ended()` is false and `startFrame()` none until the new start's reports are read, and
+//   `playbackPosition()` none until the snapshot holds the new start's playhead, never the earlier start's.
+// - The audio side takes a start only of a source unstarted, which a cue of one ended makes anew: a start forged while
+//   it plays, or once it has ended with no cue since, is refused and counted, as no call sends one.
+// - Its buffer is set whenever it is not playing, each set replacing the last, and the context holds a buffer for the
+//   audio side again at each start, letting it go at each end.
+
+import { Tally, takes, refuses, framed, unframed, placed, unplaced, quantaOf, updates, refusedIn, contextFor, playerOf,
+         rampOf, readyOf, counts, silent, buffersHeldIn, bufferSourceIn, forgeStartIn, idAt,
+         audio::OfflineAudioContext, audio::AudioError, audio::AudioBuffer, audio::RenderRequest,
+         audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, audio::AudioDestinationNode };
+
+export { restartTests };
+
+// ---- helpers ----------------------------------------------------------------------------------------------------------
+
+// `count` updates of `context`, then its render, once ready; or none.
+fn Optional<AudioBuffer> renderedAfter(ref OfflineAudioContext context, ref RenderRequest request, int32 count) {
+    updates(context: context, count: count);
+    return readyOf(r: request);
+}
+
+// ---- the cases --------------------------------------------------------------------------------------------------------
+
+// A source that played to its end starts again once its end is read, from its new start's frame: a ramp of 64 frames
+// started at 0 plays frames 0 to 63 and ends in the first quantum; started again at frame 256, it reads not ended and
+// no start until the next update, then plays the ramp again from 256 and ends, reporting 256.
+unsafe fn string playsAgainAtItsEnd() {
+    Optional<OfflineAudioContext> got = contextFor(length: 1024, perUpdate: 128, buffers: 2, backlog: 32);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<AudioBuffer> ramp = rampOf(frames: 64, c: null);
+    AudioBuffer b = match (give ramp) { case Some(value: x): give x; case None: { return "the ramp was refused"; } };
+    Optional<AudioBufferSourceNode> made = playerOf(context: context, buffer: give b);
+    AudioBufferSourceNode s = match (give made) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+    string why = takes(r: s.start(when: 0, offset: 0, duration: Optional::None), what: "the first start");
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    context.update();
+    if (!s.ended()) { return "the ramp had not ended after the first quantum"; }
+    why = framed(got: s.startFrame(), want: 0, what: "the first start");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: s.start(when: 256.0 / 48000.0, offset: 0, duration: Optional::None), what: "the start again at frame 256");
+    if (!why.isEmpty()) { return why; }
+    if (s.ended()) { return "the source read ended after its start again, before an update"; }
+    why = unframed(got: s.startFrame(), what: "the start again, before an update");
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> out = renderedAfter(context: context, request: r, count: 7);
+    AudioBuffer o = match (give out) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    if (!s.ended()) { return "the source had not ended again"; }
+    why = framed(got: s.startFrame(), want: 256, what: "the start again");
+    if (why.isEmpty()) { why = counts(b: o, from: 0, to: 64, first: 1); }
+    if (why.isEmpty()) { why = silent(b: o, from: 64, to: 256); }
+    if (why.isEmpty()) { why = counts(b: o, from: 256, to: 320, first: 1); }
+    if (why.isEmpty()) { why = silent(b: o, from: 320, to: 1024); }
+    return why;
+}
+
+// A source stopped starts again once its end is read, its stop the new start's own: a ramp stopped at frame 100 ends in
+// the first quantum; started again at 0, 10 frames in, it lands at frame 128 and plays from 11, though its first stop
+// was behind it, up to its own stop at frame 200; started a third time, at frame 384, it plays to its end at 448.
+unsafe fn string playsAgainAfterItsStop() {
+    Optional<OfflineAudioContext> got = contextFor(length: 512, perUpdate: 128, buffers: 2, backlog: 32);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<AudioBuffer> ramp = rampOf(frames: 64, c: null);
+    AudioBuffer b = match (give ramp) { case Some(value: x): give x; case None: { return "the ramp was refused"; } };
+    Optional<AudioBuffer> longer = rampOf(frames: 4800, c: null);
+    AudioBuffer lb = match (give longer) { case Some(value: x): give x; case None: { return "the long ramp was refused"; } };
+    Optional<AudioBufferSourceNode> made = playerOf(context: context, buffer: give lb);
+    AudioBufferSourceNode s = match (give made) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+    string why = takes(r: s.start(when: 0, offset: 0, duration: Optional::None), what: "the first start");
+    if (why.isEmpty()) { why = takes(r: s.stop(when: 100.0 / 48000.0), what: "the stop at frame 100"); }
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    context.update();
+    if (!s.ended()) { return "the source stopped at frame 100 had not ended after the first quantum"; }
+    why = takes(r: s.start(when: 0, offset: 10.0 / 48000.0, duration: Optional::None), what: "the start again, 10 frames in");
+    if (why.isEmpty()) { why = takes(r: s.stop(when: 200.0 / 48000.0), what: "its stop at frame 200"); }
+    if (!why.isEmpty()) { return why; }
+    updates(context: context, count: 2);
+    if (!s.ended()) { return "the source started again had not ended at its own stop"; }
+    why = takes(r: s.setBuffer(buffer: give b), what: "a set of the short ramp once it ended");
+    if (why.isEmpty()) { why = takes(r: s.start(when: 384.0 / 48000.0, offset: 0, duration: Optional::None), what: "the third start"); }
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> out = renderedAfter(context: context, request: r, count: 1);
+    AudioBuffer o = match (give out) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    if (!s.ended()) { return "the third start had not ended"; }
+    why = counts(b: o, from: 0, to: 100, first: 1);
+    if (why.isEmpty()) { why = silent(b: o, from: 100, to: 128); }
+    if (why.isEmpty()) { why = counts(b: o, from: 128, to: 200, first: 11); }
+    if (why.isEmpty()) { why = silent(b: o, from: 200, to: 384); }
+    if (why.isEmpty()) { why = counts(b: o, from: 384, to: 448, first: 1); }
+    if (why.isEmpty()) { why = silent(b: o, from: 448, to: 512); }
+    return why;
+}
+
+// One ramp of 4,800 frames, made with `options`, into a context of 256 frames: `before` run on it once started at 0,
+// then an update, which must end it; then started again at 0 and rendered. Frames 128 to 160 of the render, or why not.
+unsafe fn string againAfter(AudioBufferSourceOptions options, int32 before, ref Optional<AudioBuffer> into) {
+    Optional<OfflineAudioContext> got = contextFor(length: 256, perUpdate: 128, buffers: 2, backlog: 32);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<AudioBuffer> ramp = rampOf(frames: 4800, c: null);
+    AudioBuffer b = match (give ramp) { case Some(value: x): give x; case None: { return "the ramp was refused"; } };
+    Optional<AudioBufferSourceNode> made = bufferSourceIn(context: context, options: options);
+    AudioBufferSourceNode s = match (give made) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+    AudioDestinationNode d = context.destination();
+    string why = takes(r: s.setBuffer(buffer: give b), what: "the set");
+    if (why.isEmpty()) { why = takes(r: s.connect(destination: d), what: "the connect"); }
+    if (why.isEmpty()) { why = takes(r: s.start(when: 0, offset: 0, duration: Optional::None), what: "the first start"); }
+    if (!why.isEmpty()) { return why; }
+    if (before == 0) {
+        why = takes(r: s.pause(when: 0, fade: 0), what: "the pause");
+        if (why.isEmpty()) { why = takes(r: s.stop(when: 64.0 / 48000.0), what: "the stop while paused"); }
+    } else if (before == 1) {
+        why = takes(r: s.stopWithFade(when: 0, fade: 64.0 / 48000.0), what: "the stop with a fade of 64 frames");
+    } else {
+        why = takes(r: s.stop(when: 100.0 / 48000.0), what: "the stop at frame 100");
+    }
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    context.update();
+    if (!s.ended()) { return "the source had not ended after the first quantum"; }
+    why = takes(r: s.start(when: 0, offset: 0, duration: Optional::None), what: "the start again");
+    if (!why.isEmpty()) { return why; }
+    into = renderedAfter(context: context, request: r, count: 1);
+    return into.isSome() ? "" : "the render was not ready";
+}
+
+// A start again begins afresh, the program's settings kept: a source paused and stopped, and one stopped with a fade,
+// each started again at 0 plays its ramp from frame 128 at full level, 1 to 32; and a source looping its first 32
+// frames, stopped, loops them again when started again, 1 to 32 twice from frame 128.
+unsafe fn string startsAfresh() {
+    Optional<AudioBuffer> paused = Optional::None;
+    string why = againAfter(options: AudioBufferSourceOptions.make(), before: 0, into: paused);
+    if (!why.isEmpty()) { return "paused: ${why}"; }
+    AudioBuffer p = match (give paused) { case Some(value: x): give x; case None: { return "paused: no render"; } };
+    why = counts(b: p, from: 128, to: 160, first: 1);
+    if (!why.isEmpty()) { return "the source paused then stopped, started again: ${why}"; }
+    Optional<AudioBuffer> faded = Optional::None;
+    why = againAfter(options: AudioBufferSourceOptions.make(), before: 1, into: faded);
+    if (!why.isEmpty()) { return "faded: ${why}"; }
+    AudioBuffer f = match (give faded) { case Some(value: x): give x; case None: { return "faded: no render"; } };
+    why = counts(b: f, from: 128, to: 160, first: 1);
+    if (!why.isEmpty()) { return "the source stopped with a fade, started again: ${why}"; }
+    AudioBufferSourceOptions looping = AudioBufferSourceOptions.make();
+    looping.loop = true;
+    looping.loopEnd = 32.0 / 48000.0;
+    Optional<AudioBuffer> looped = Optional::None;
+    why = againAfter(options: looping, before: 2, into: looped);
+    if (!why.isEmpty()) { return "looped: ${why}"; }
+    AudioBuffer l = match (give looped) { case Some(value: x): give x; case None: { return "looped: no render"; } };
+    why = counts(b: l, from: 128, to: 160, first: 1);
+    if (why.isEmpty()) { why = counts(b: l, from: 160, to: 192, first: 1); }
+    return why.isEmpty() ? "" : "the looping source, started again: ${why}";
+}
+
+// A start before its end is read is InvalidState and changes nothing, once its end is read it is taken: a ramp playing
+// refuses a start; stopped at 0, it refuses one before the update that reads its end, and takes one after it, playing
+// from frame 256; the audio side refused nothing.
+unsafe fn string refusedUntilItsEndIsRead() {
+    Optional<OfflineAudioContext> got = contextFor(length: 512, perUpdate: 128, buffers: 2, backlog: 32);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<AudioBuffer> ramp = rampOf(frames: 4800, c: null);
+    AudioBuffer b = match (give ramp) { case Some(value: x): give x; case None: { return "the ramp was refused"; } };
+    Optional<AudioBufferSourceNode> made = playerOf(context: context, buffer: give b);
+    AudioBufferSourceNode s = match (give made) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+    string why = takes(r: s.start(when: 0, offset: 0, duration: Optional::None), what: "the first start");
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    context.update();
+    why = refuses(r: s.start(when: 0, offset: 0, duration: Optional::None), want: "InvalidState", what: "a start while it plays");
+    if (why.isEmpty()) { why = takes(r: s.stop(when: 0), what: "the stop"); }
+    if (why.isEmpty()) {
+        why = refuses(r: s.start(when: 0, offset: 0, duration: Optional::None), want: "InvalidState",
+                      what: "a start after its stop, before its end is read");
+    }
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    if (!s.ended()) { return "the source stopped at 0 had not ended at the next update"; }
+    why = takes(r: s.start(when: 0, offset: 0, duration: Optional::None), what: "the start once its end was read");
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> out = renderedAfter(context: context, request: r, count: 2);
+    AudioBuffer o = match (give out) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = counts(b: o, from: 0, to: 128, first: 1);
+    if (why.isEmpty()) { why = silent(b: o, from: 128, to: 256); }
+    if (why.isEmpty()) { why = counts(b: o, from: 256, to: 512, first: 1); }
+    if (!why.isEmpty()) { return why; }
+    int64 refused = refusedIn(context: context);
+    return refused == 0 ? "" : "the audio side refused ${refused} commands";
+}
+
+// Its buffer is set whenever it is not playing, each set replacing the last: a ramp of 64 set, then one of 32, plays the
+// 32; a set while it plays is InvalidState; set once it ended, a ramp of 16 plays at the next start, from frame 128.
+unsafe fn string setWhileNotPlaying() {
+    Optional<OfflineAudioContext> got = contextFor(length: 256, perUpdate: 128, buffers: 2, backlog: 32);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<AudioBuffer> r64 = rampOf(frames: 64, c: null);
+    Optional<AudioBuffer> r32 = rampOf(frames: 32, c: null);
+    Optional<AudioBuffer> r16 = rampOf(frames: 16, c: null);
+    AudioBuffer a = match (give r64) { case Some(value: x): give x; case None: { return "the ramp of 64 was refused"; } };
+    AudioBuffer b = match (give r32) { case Some(value: x): give x; case None: { return "the ramp of 32 was refused"; } };
+    AudioBuffer c = match (give r16) { case Some(value: x): give x; case None: { return "the ramp of 16 was refused"; } };
+    Optional<AudioBufferSourceNode> made = playerOf(context: context, buffer: give a);
+    AudioBufferSourceNode s = match (give made) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+    string why = takes(r: s.setBuffer(buffer: give b), what: "the ramp of 32's set before the start");
+    if (why.isEmpty()) { why = takes(r: s.start(when: 0, offset: 0, duration: Optional::None), what: "the first start"); }
+    if (why.isEmpty()) { why = refuses(r: s.setBuffer(buffer: copy c), want: "InvalidState", what: "a set while it plays"); }
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    context.update();
+    if (!s.ended()) { return "the ramp of 32 had not ended after the first quantum"; }
+    why = takes(r: s.setBuffer(buffer: give c), what: "the ramp of 16's set once it ended");
+    if (why.isEmpty()) { why = takes(r: s.start(when: 0, offset: 0, duration: Optional::None), what: "the start again"); }
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> out = renderedAfter(context: context, request: r, count: 1);
+    AudioBuffer o = match (give out) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = counts(b: o, from: 0, to: 32, first: 1);
+    if (why.isEmpty()) { why = silent(b: o, from: 32, to: 128); }
+    if (why.isEmpty()) { why = counts(b: o, from: 128, to: 144, first: 1); }
+    if (why.isEmpty()) { why = silent(b: o, from: 144, to: 256); }
+    return why;
+}
+
+// The context holds a source's buffer for its audio side again at each start and lets it go after each end, its id
+// freed at the flush after the end is read: one held at the first start, none once the next update has flushed, one at
+// the start again, and none once the update after its end has flushed.
+unsafe fn string holdsItsBufferEachStart() {
+    Optional<OfflineAudioContext> got = contextFor(length: 512, perUpdate: 128, buffers: 2, backlog: 32);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<AudioBuffer> ramp = rampOf(frames: 64, c: null);
+    AudioBuffer b = match (give ramp) { case Some(value: x): give x; case None: { return "the ramp was refused"; } };
+    Optional<AudioBufferSourceNode> made = playerOf(context: context, buffer: give b);
+    AudioBufferSourceNode s = match (give made) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+    string why = takes(r: s.start(when: 0, offset: 0, duration: Optional::None), what: "the first start");
+    if (!why.isEmpty()) { return why; }
+    isize held = buffersHeldIn(context: context);
+    if (held != 1) { return "the first start held ${held} buffers, not 1"; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    updates(context: context, count: 2);
+    held = buffersHeldIn(context: context);
+    if (held != 0) { return "an update after the first end was read, ${held} buffers were held, not 0"; }
+    why = takes(r: s.start(when: 0, offset: 0, duration: Optional::None), what: "the start again");
+    if (!why.isEmpty()) { return why; }
+    held = buffersHeldIn(context: context);
+    if (held != 1) { return "the start again held ${held} buffers, not 1"; }
+    context.update();
+    if (!s.ended()) { return "the start again had not ended"; }
+    context.update();
+    held = buffersHeldIn(context: context);
+    return held == 0 ? "" : "an update after the second end was read, ${held} buffers were held, not 0";
+}
+
+// A source started again reads none until the snapshot holds its new start, never the earlier start's end: a ramp of 64
+// frames played through reads 64; started again at frame 512, 16 frames in, it reads none before an update, 16 after
+// the update its start lands in, with its start's frame, 512, and 64 once it has played to its end again.
+unsafe fn string readsItsOwnStart() {
+    Optional<OfflineAudioContext> got = quantaOf(length: 2048);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<AudioBuffer> ramp = rampOf(frames: 64, c: null);
+    AudioBuffer b = match (give ramp) { case Some(value: x): give x; case None: { return "the ramp was refused"; } };
+    Optional<AudioBufferSourceNode> made = bufferSourceIn(context: context, options: AudioBufferSourceOptions.make());
+    AudioBufferSourceNode s = match (give made) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+    string why = takes(r: s.setBuffer(buffer: give b), what: "the set");
+    if (why.isEmpty()) { why = takes(r: s.start(when: 0, offset: 0, duration: Optional::None), what: "the first start"); }
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    context.update();
+    why = placed(got: s.playbackPosition(), frames: 64, rate: 48000, what: "the ramp played through");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: s.start(when: 512.0 / 48000.0, offset: 16.0 / 48000.0, duration: Optional::None), what: "the start again");
+    if (!why.isEmpty()) { return why; }
+    why = unplaced(got: s.playbackPosition(), what: "the source started again, before an update");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    why = placed(got: s.playbackPosition(), frames: 16, rate: 48000, what: "the source started again, at the update its start landed in");
+    if (why.isEmpty()) { why = framed(got: s.startFrame(), want: 512, what: "the start again"); }
+    if (!why.isEmpty()) { return why; }
+    updates(context: context, count: 3);
+    if (!s.ended()) { return "the start again had not ended by frame 640"; }
+    return placed(got: s.playbackPosition(), frames: 64, rate: 48000, what: "the ramp played through again");
+}
+
+// The audio side takes a start only of a source unstarted, which its cue makes anew: a start forged while it plays, and
+// one forged at frame 256 once it has ended, with no cue since, are each refused and counted, changing nothing; a start
+// again the program sends after them, at frame 384, is taken and plays the ramp there.
+unsafe fn string audioSideRefuses() {
+    Optional<OfflineAudioContext> got = contextFor(length: 512, perUpdate: 128, buffers: 2, backlog: 32);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<AudioBuffer> ramp = rampOf(frames: 64, c: null);
+    AudioBuffer b = match (give ramp) { case Some(value: x): give x; case None: { return "the ramp was refused"; } };
+    Optional<AudioBufferSourceNode> made = playerOf(context: context, buffer: give b);
+    AudioBufferSourceNode s = match (give made) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+    string why = takes(r: s.start(when: 0, offset: 0, duration: Optional::None), what: "the first start");
+    if (!why.isEmpty()) { return why; }
+    if (!forgeStartIn(context: context, node: idAt(slot: 0, generation: 1), frame: 0)) { return "the forged start found no room"; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    context.update();
+    int64 refused = refusedIn(context: context);
+    if (refused != 1) { return "the audio side refused ${refused} commands where the start forged while it played was due"; }
+    if (!s.ended()) { return "the ramp had not ended after the first quantum"; }
+    if (!forgeStartIn(context: context, node: idAt(slot: 0, generation: 1), frame: 256)) { return "the forged start found no room"; }
+    context.update();
+    refused = refusedIn(context: context);
+    if (refused != 2) { return "the audio side refused ${refused} commands where the start forged with no cue was due too"; }
+    why = takes(r: s.start(when: 384.0 / 48000.0, offset: 0, duration: Optional::None), what: "the start again at frame 384");
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> out = renderedAfter(context: context, request: r, count: 2);
+    AudioBuffer o = match (give out) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    refused = refusedIn(context: context);
+    if (refused != 2) { return "the audio side refused ${refused} commands, the start again among them"; }
+    why = counts(b: o, from: 0, to: 64, first: 1);
+    if (why.isEmpty()) { why = silent(b: o, from: 64, to: 384); }
+    if (why.isEmpty()) { why = counts(b: o, from: 384, to: 448, first: 1); }
+    if (why.isEmpty()) { why = silent(b: o, from: 448, to: 512); }
+    if (!why.isEmpty()) { return why; }
+    return framed(got: s.startFrame(), want: 384, what: "the start again after the forged ones");
+}
+
+unsafe fn void restartTests(ref Tally t) {
+    t.verdict(name: "source-restart: a source played to its end starts again once its end is read, from its new start's frame",
+              why: playsAgainAtItsEnd());
+    t.verdict(name: "source-restart: a source stopped starts again once its end is read, its stop the new start's own",
+              why: playsAgainAfterItsStop());
+    t.verdict(name: "source-restart: a start again begins afresh, at full level, its loop kept", why: startsAfresh());
+    t.verdict(name: "source-restart: a start before its end is read is InvalidState and changes nothing, after it taken",
+              why: refusedUntilItsEndIsRead());
+    t.verdict(name: "source-restart: its buffer is set whenever it is not playing, each set replacing the last",
+              why: setWhileNotPlaying());
+    t.verdict(name: "source-restart: the context holds its buffer for the audio side again at each start, and lets it go at each end",
+              why: holdsItsBufferEachStart());
+    t.verdict(name: "source-restart: a source started again reads none until its new start is placed, never the last start's end",
+              why: readsItsOwnStart());
+    t.verdict(name: "source-restart: the audio side takes a start only of a source its cue made anew, refusing one forged while it plays or after its end",
+              why: audioSideRefuses());
+}

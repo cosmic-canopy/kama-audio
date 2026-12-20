@@ -6,17 +6,22 @@
 // - **A row for each owner of parameters and each chunk of the pool** (decision 105): each node's slot, the
 //   destination's, which has none, and the listener's, then each chunk's. A row holds the id of the node it holds, or
 //   of the node its chunk is chained to, or the listener's, beside two parameters' values at the quantum's first frame,
-//   Web Audio's `[[current value]]`, and a playhead (decision 113). A row whose id is not a
+//   Web Audio's `[[current value]]`, and a playhead with the start it belongs to (decisions 113 and 115). A row whose
+//   id is not a
 //   node's, because the audio side does not hold it yet or the row was taken again since, says nothing of that node, so
 //   the program side reads its own `[[current value]]` instead.
 // - **The playhead is a buffer source's own row's** (decision 113): where it reads in its buffer, in its buffer's frames,
 //   after the quantum, so at the next quantum's first frame, the instant `currentTime()` names; once the audio side has
 //   placed it in its buffer. Every other row, and a source not placed, holds none, a NaN, which no position is.
+// - **Beside it, the start it belongs to** (decision 115): the count of the source's starts the audio side has placed,
+//   as the program side counts the starts it sends. A source starts again once its end is read, so until its new start
+//   lands the row still holds the last start's playhead, which the program side reads as none, the counts differing.
+//   The way back's reports need no count: a start again waits for the end before it, and they come in order.
 // - **The row of each node held is written every quantum,** since a publish is of the whole copy and the copy the audio
 //   side gets back is stale, walking the nodes held and never the declared slots (AUD-43). A slot holding no node is
 //   not written: a slot never used keeps the empty row, 0, that each copy was made with; a freed one, its last node's
 //   row, whose id no node has again, since the slot comes back at the next generation (decision 34), so it says
-//   nothing of a later node, as above. 24 bytes a row, 24 KiB at the default 1,024 rows, three copies of it: 72 bytes a
+//   nothing of a later node, as above. 32 bytes a row, 32 KiB at the default 1,024 rows, three copies of it: 96 bytes a
 //   node row.
 // - **The landings** (decision 108): where the changes from now landed, the last four quanta that applied any, each the
 //   count of changes from now applied through it and its first frame, where each of them landed. The program side numbers
@@ -84,12 +89,14 @@ type value SnapshotRow {
     public float32 first = 0;     // its parameter 0's value at the quantum's first frame
     public float32 second = 0;    // its parameter 1's
     public float64 playhead = 0;  // a buffer source's position in its buffer's frames after the quantum, or a NaN
+    public int64 start = 0;       // the count of its starts placed, which its playhead belongs to (decision 115)
 
-    public ctor make(int64 id, float32 first, float32 second, float64 playhead) {
+    public ctor make(int64 id, float32 first, float32 second, float64 playhead, int64 start) {
         this.id = id;
         this.first = first;
         this.second = second;
         this.playhead = playhead;
+        this.start = start;
     }
 
     // Its parameter `index`'s value: 0 or 1, as a row holds two (decision 105).

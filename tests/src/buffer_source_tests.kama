@@ -4,8 +4,10 @@
 //   `detune` of 0. The options are a value, so they carry no buffer: a buffer is set with `setBuffer(buffer:)`.
 // - A make takes a row and sends its make with its two parameters' values (`playbackRate`, then `detune`), each an
 //   `AudioParam` whose `[[current value]]` starts there. A source has no input and one output.
-// - Its buffer is set once, as Web Audio's `[[buffer set]]`: a second set is `InvalidState`, changing nothing. Every copy
-//   of the node sees the one buffer, and the row lets it go when the audio side frees it.
+// - Its buffer is set whenever it is not playing, before its start and after its end, each set replacing the last
+//   (decision 115, past Web Audio's `[[buffer set]]`, which sets it once); while it plays with one set, a set is
+//   `InvalidState`, changing nothing. Every copy of the node sees the one buffer, and the row lets it go when the audio
+//   side frees it.
 // - `start(when:, offset:, duration:)` plays its buffer from its start's frame, `offset` into it, frame for frame at a
 //   rate of 1, `duration` of it or to its end, and then it ends (Web Audio's prose: a source that is not looping ends
 //   when its buffer has played). A time made from a frame lands on it, an offset and a duration too. With no buffer it
@@ -22,7 +24,8 @@ import { Tally, named, letGo, countedIn, drawnFor, flushSends, expectSent, sentI
          audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, audio::AudioParam, audio::RenderRequest,
          audio::RenderStatus, audio::AudioDestinationNode, std::collections::DynamicArray, std::collections::View };
 
-export { bufferSourceTests, bufferSourceIn, bufferOf, buffersHeldIn, audioBuffersIn, readyOf, stepsOn, rampOf };
+export { bufferSourceTests, bufferSourceIn, bufferOf, buffersHeldIn, audioBuffersIn, readyOf, stepsOn, rampOf, contextFor,
+         playerOf, counts, silent };
 
 // The package's seam: the buffers the context's program side holds for its audio side, and those the audio side holds.
 fn isize buffersHeldIn(ref OfflineAudioContext context) { return context.buffersHeld(); }
@@ -353,8 +356,9 @@ fn string parametersApart() {
     return br == 1 ? "" : "b's playbackRate held ${br} after a's was set";
 }
 
-// A buffer is set once: buffer() answers none before, the buffer after, on every copy of the node; a second set is
-// InvalidState and changes nothing.
+// A buffer is one on every copy of the node, set again while it is not playing (decision 115): buffer() answers none
+// before a set, then the buffer set; a second set before the start, through a copy, replaces it on every copy; and a
+// set while it plays with one set is InvalidState and changes nothing.
 fn string setOnce() {
     Optional<OfflineAudioContext> got = playerContext(length: 256);
     OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
@@ -369,13 +373,17 @@ fn string setOnce() {
     AudioBufferSourceNode other = copy s;
     string why = takes(r: s.setBuffer(buffer: copy first), what: "the first set");
     if (!why.isEmpty()) { return why; }
-    why = refuses(r: other.setBuffer(buffer: copy second), want: "InvalidState", what: "a second set, through a copy");
+    why = takes(r: other.setBuffer(buffer: copy second), what: "a second set before the start, through a copy");
     if (!why.isEmpty()) { return why; }
-    Optional<AudioBuffer> seen = other.buffer();
-    AudioBuffer held = match (give seen) { case Some(value: x): give x; case None: { return "a copy of the node answered no buffer"; } };
+    why = takes(r: s.start(when: 0, offset: 0, duration: Optional::None), what: "the start");
+    if (!why.isEmpty()) { return why; }
+    why = refuses(r: s.setBuffer(buffer: copy first), want: "InvalidState", what: "a set while it plays with one set");
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> seen = s.buffer();
+    AudioBuffer held = match (give seen) { case Some(value: x): give x; case None: { return "the node answered no buffer"; } };
     int64 frames = held.length();
     int32 channels = held.numberOfChannels();
-    return frames == 300 && channels == 1 ? "" : "the node held ${channels} channels of ${frames} frames where the first set's 1 of 300 was due";
+    return frames == 10 && channels == 2 ? "" : "the node held ${channels} channels of ${frames} frames where the second set's 2 of 10 was due";
 }
 
 // The row lets its buffer go once the audio side frees it: a buffer set on a node dropped before it started is held
@@ -1489,7 +1497,7 @@ unsafe fn void bufferSourceTests(ref Tally t) {
     t.verdict(name: "buffer-source: a make sends its parameters' values, and the source has no input and one output",
               why: makes());
     t.verdict(name: "buffer-source: its two parameters are its own and apart", why: parametersApart());
-    t.verdict(name: "buffer-source: its buffer is set once, on every copy, a second set InvalidState", why: setOnce());
+    t.verdict(name: "buffer-source: its buffer is one on every copy, set again while not playing, InvalidState while it plays with one", why: setOnce());
     t.verdict(name: "buffer-source: the row lets its buffer go once the audio side frees it", why: letsGo());
     Optional<float64> none = Optional::None;
     t.verdict(name: "buffer-source: it plays its buffer from its start's frame, frame for frame, and ends at its end",

@@ -498,7 +498,7 @@ unsafe fn string noRoom() {
     UnsafePtr<int64> c = addr(of: cells[0]);
     InlineArray<bool>#(42) refusedAfter = [false; (42)];   // [n]: a refusal seen with n parts taken before it
     int64 budget = 0;
-    while (budget <= 17664) {
+    while (budget <= 17920) {
         cells[0] = 0;
         cells[1] = 0;
         cells[2] = 0;
@@ -531,7 +531,7 @@ unsafe fn string noRoom() {
         }
         budget = budget + 4;   // the smallest part, the rows' source states, is a byte a row: 4 bytes
     }
-    return "no budget up to 17,664 bytes made a context of 4 nodes, a ring of 8, a backlog of 8 and 8 connections";
+    return "no budget up to 17,920 bytes made a context of 4 nodes, a ring of 8, a backlog of 8 and 8 connections";
 }
 
 // ---- a node's row -----------------------------------------------------------------------------------------------------
@@ -730,12 +730,13 @@ unsafe fn string connectionBytes() { return costs(row: "connection", due: 32); }
 // A suspend takes 8 bytes, the frame it is scheduled at.
 unsafe fn string suspendBytes() { return costs(row: "suspend", due: 8); }
 
-// A chunk of the pool, two parameters past a node's own two (decision 105), takes 216 bytes: on each side its two
+// A chunk of the pool, two parameters past a node's own two (decision 105), takes 240 bytes: on each side its two
 // parameters' list heads, 16, and its link in its chain, 8; its two states on the audio side, 32, and its two current
 // values on the program side, 64, each with the first of its calls waiting behind a change from now and its smoothing
-// time (decision 108), which took 32; and its snapshot's row, three copies of its owner's id, its two values and a
-// playhead, which a chunk's row holds none of, 72 (decisions 55 and 113: the playhead took 24).
-unsafe fn string chunkBytes() { return costs(row: "parameter", due: 216); }
+// time (decision 108), which took 32; and its snapshot's row, three copies of its owner's id, its two values, a
+// playhead and the start it belongs to, which a chunk's row holds none of, 96 (decisions 55, 113 and 115: the playhead
+// took 24, and its start 24 more).
+unsafe fn string chunkBytes() { return costs(row: "parameter", due: 240); }
 
 // A channel more each node carries takes a quantum's samples, 128 float32s, 512 bytes, in every node slot, the
 // destination's among them: 2,560 at the small context's 4 nodes, and 512 more with each node row (decision 38).
@@ -752,7 +753,7 @@ unsafe fn string channelBytes() {
     return each == 3072 ? "" : "at 5 nodes, a channel more took ${each} bytes where 3,072 were due";
 }
 
-// A context draws each row's cost times its capacity and 7,404 bytes besides on a 64-bit target, 6,640 on wasm32: the
+// A context draws each row's cost times its capacity and 7,556 bytes besides on a 64-bit target, 6,792 on wasm32: the
 // destination's slot in each part sized for it, the listener's parameters, its own two and its four chunks past the
 // pool (decision 105), the parts' and the state's own fields, and the output, 512 of them at 128 frames of one channel.
 // The changes from now took 416 of them (decision 108): the snapshot's landings, 64 bytes in each of its three copies,
@@ -761,8 +762,10 @@ unsafe fn string channelBytes() {
 // more (decision 108). The start frames' own field took 48 more, 32 on wasm32 (decision 111). The playhead took 144
 // more, 24 in the snapshot's three copies of each of the six rows past the program's slots, the destination's and the
 // listener's own and its chunks' (decision 113), and a source's pause 24 more, its ramp in the destination's slot's
-// player (decision 113). So at the defaults it draws 2,723,564 bytes (2,669,552 on wasm32), the table SPEC.md keeps,
-// and nothing grows with two capacities at once but the channels with the node rows.
+// player (decision 113). A source's start again took 152 more: the start a playhead belongs to, 24 in the snapshot's
+// three copies of each of those six rows, and the count of starts in the destination's slot's player, 8 (decision 115).
+// So at the defaults it draws 2,780,036 bytes (2,726,024 on wasm32), the table SPEC.md keeps, and nothing grows with
+// two capacities at once but the channels with the node rows.
 unsafe fn string defaultsAddUp() {
     OfflineAudioContextOptions d = OfflineAudioContextOptions.make(length: 128, sampleRate: 48000);
     int64 defaults = drawnFor(options: d);
@@ -783,13 +786,13 @@ unsafe fn string defaultsAddUp() {
     int64 smallRows = (node + ring + backlog + connection + event + buffer + suspend) * 4 + chunk * 2;
     int64 rest = small - smallRows;
     int64 pointer = cast<int64>(sizeof(UnsafePtr<uint8>));
-    int64 restDue = pointer == 8 ? 7404 : 6640;
+    int64 restDue = pointer == 8 ? 7556 : 6792;
     if (rest != restDue) { return "the small context drew ${rest} bytes besides its rows where ${restDue} were due"; }
     if (defaults != rows + rest) {
         int64 off = defaults - rows - rest;
         return "the defaults drew ${defaults} bytes, ${off} more than their rows and the rest";
     }
-    int64 due = pointer == 8 ? 2723564 : 2669552;
+    int64 due = pointer == 8 ? 2780036 : 2726024;
     return defaults == due ? "" : "the defaults drew ${defaults} bytes where ${due} were due";
 }
 
@@ -813,10 +816,10 @@ fn void nodesTests(ref Tally t) {
     t.verdict(name: "capacities: a command takes 40 bytes in the ring and 40 in the backlog", why: commandBytes());
     t.verdict(name: "capacities: a connection takes 32 bytes, its edge on each side", why: connectionBytes());
     t.verdict(name: "capacities: a suspend takes 8 bytes", why: suspendBytes());
-    t.verdict(name: "capacities: a chunk of the pool, two parameters, takes 216 bytes, on each side and in the snapshot",
+    t.verdict(name: "capacities: a chunk of the pool, two parameters, takes 240 bytes, on each side and in the snapshot",
               why: chunkBytes());
     t.verdict(name: "capacities: a channel more takes 512 bytes in every node slot, the destination's among them",
               why: channelBytes());
-    t.verdict(name: "capacities: a context draws each row's cost times its capacity and 7,404 bytes besides (6,640 on wasm32), 2,723,564 at the defaults (2,669,552)",
+    t.verdict(name: "capacities: a context draws each row's cost times its capacity and 7,556 bytes besides (6,792 on wasm32), 2,780,036 at the defaults (2,726,024)",
               why: defaultsAddUp());
 }

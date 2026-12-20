@@ -66,7 +66,7 @@ keeps its start until its slot is freed again, an ended source is silent, and a 
 the hitched run held to what a hitch makes, on the wall clock and the context's own (decision 112, 2026-12-19); and
 AUD-47's first three parts, a hold, a ramp and
 a target from now, each begun where its command lands, the program side placing it there once the snapshot says, and each
-parameter's smoothing time, which makes its `setValue` a ramp from now (decision 108, 2026-12-18). AUD-43 to AUD-45 shipped on 2026-12-16. The move to kyoten's pin, 0.9.1165, waits for kama's fix of KAMA_GAPS.md
+parameter's smoothing time, which makes its `setValue` a ramp from now (decision 108, 2026-12-18). **The second part** was laid out voices first on 2026-12-19 (decisions 114 to 116; ROADMAP_DETAIL.md § AUD-30), and its step 1 is built: a buffer source that starts again once its end is read, its buffer set whenever it is not playing (AUD-50's step 1, decision 115, 2026-12-19); the voice pool is next. AUD-43 to AUD-45 shipped on 2026-12-16. The move to kyoten's pin, 0.9.1165, waits for kama's fix of KAMA_GAPS.md
 KAUD-22, as the owner chose on 2026-12-16, its KR-531 port made (`7550801`).
 
 **AUD-29, a sample-exact loop, the first slice, shipped on 2026-12-15,** built test-first, depth-first, on the web and
@@ -1248,9 +1248,9 @@ natively. What it built is SPEC.md; how, session by session, follows.
          (decision 61), and its browser leg, which runs the web device's cases and its gesture's headless in the pinned
          Firefox and Chrome for Testing. A failed browser run keeps its evidence in `tests/out/evidence/`, and a Firefox
          run that lost its first stream is named so (RESEARCH.md § 18.3): run the gate again;
-       - read kama's log on origin's `dev` since `efff8766` (0.9.1222, read on 2026-12-19; the package's pin is
+       - read kama's log on origin's `dev` since `4a175260` (0.9.1228, read at 2026-12-19's second session; the package's pin is
          0.9.1136, `856223c0`, since `549ba00`, and kyoten's 0.9.1165, `ab82a732`): `git -C ../kama fetch origin dev`,
-         then `git log efff8766..origin/dev`. Never read `../kama`'s own `dev`, which holds kama's Mac session's commits
+         then `git log 4a175260..origin/dev`. Never read `../kama`'s own `dev`, which holds kama's Mac session's commits
          before it pushes them;
        - read this package's CI on `main`'s newest commit, and fix it first if red: GitHub's API is readable without
          signing in, and `gh` is not on the Mac (`curl -s https://api.github.com/repos/cosmic-canopy/kama-audio/actions/runs?per_page=3`,
@@ -1259,6 +1259,56 @@ natively. What it built is SPEC.md; how, session by session, follows.
          "the context was refused" lines are always there, green job or red;
        - kyoten records the sibling repositories' commits its gate builds in its `.siblings`
          (`tools/siblings.sh check`); fast-forward each clean checkout to its origin.
+
+       **At the session of 2026-12-19, its second** (the owner: "lets start the next session"):
+       - **Step 0:** kyoten was four docs commits behind and pulled (`01efe07`), and kama-graphics fast-forwarded to
+         `5577b6c`; every other checkout was clean and even with its origin, this one's untracked empty `kama.lock` of
+         2026-12-15 left as it was. kama-window, kama-gpu and kama-graphics are ahead of kyoten's `.siblings`, which the
+         Windows box records. Both pins as they were: kyoten's 0.9.1165, this package's 0.9.1136 (`.scratch/env.sh`).
+         CI green on this package's `fbb45e0` and on kyoten's `6c8876b`, all seven jobs, so no gate ran first; the
+         native tests in debug were the baseline, 724 cases, none failed, in 18 s.
+       - **kama's `dev` on origin, read from `efff8766` to `4a175260`** (0.9.1222 to 0.9.1228, 16 commits): KR-532 is
+         still open, KR-576 (a contract's `const fn` handing out a writable handle through a `const` place) and KR-578
+         (a handle copied out through a read-only raw pointer) filed and claimed with it, so KAUD-22 stands and the
+         package stays on 0.9.1136. None of the rest touches a KAUD entry: KR-567 (a composite built in place for a
+         `const ref` parameter dropped at the statement's end), KR-596 (a fallible base constructor in a fallible
+         derived one), the `?:` and lock-guard fixes, std's JSON reader.
+       - **AUD-30's second part laid out, voices first, and decided by the owner** (decisions 114 to 116, `b23c095`;
+         RESEARCH.md § 24, the peers read at source): thirteen steps in ROADMAP_DETAIL.md § AUD-30, every planned or
+         partial `sfx` row placed; AUD-50 first, a buffer source that starts again in place (decision 115); then the
+         voice pool, its question asked first; then virtual voices past the 64 real ones and below −60 dB, 512 in all,
+         back from their elapsed time (decision 116), which close AUD-49. The owner took every recommendation.
+       - **AUD-50's step 1 built, test-first** (decision 115, its rules settled in the build and recorded there): a
+         buffer source starts again once an update has read its end, played out or stopped, and begins afresh; its
+         buffer is set whenever it is not playing. The program side counts its starts, the audio side its cues, and the
+         snapshot's row names the start its playhead belongs to, so a source started again reads no position until its
+         new start lands; the events carry no count, since a start again waits for the last end to be read. On the
+         audio side the cue makes an ended source anew, so the start's rule is a first start's.
+         - **Its cases:** the `source-restart` cases, 8: seven seen red against the build before it, which refused every
+           start again, and the eighth against the step's first engine, which took a start of any ended source and so
+           a forged start with no cue; the buffer's set amended, red first, its second set before the start refused;
+           and the page route's one, read on both routes. 27 mutations: 22 caught, 21 as first written and one after the
+           slot taken again's case was sharpened, its second source started, and 5 shown equivalent (SPEC.md § Proved
+           by mutation, A source that starts again). 733 cases natively in debug, 713 on wasm under node.
+         - **What reading the gates found:** the step's first engine took a start of any ended source, clearing its
+           end, stop and fade in the start, so a start forged with no cue, which no call sends, replayed the last
+           playback. The cue now makes an ended source anew and the start's rule is Web Audio's one start; the eighth
+           case holds it, red first against that engine. A mutation naming a local as the `Made` arm's binding of the
+           kind passed `kama check` and failed in clang: KAUD-23, reproduced on 0.9.1136, 0.9.1165 and 0.9.1230.
+         - **Its records, each with its reason:** a node row 1,741 B in stereo (1,713 on wasm32) and a chunk 240, the
+           start's 24 in the snapshot's three copies and each side's count 8; the rest 7,556 (6,792) and a context at
+           the defaults 2,780,036 (2,726,024); the loop's and sfx's contexts 56,472 B more on each leg, 2,779,524 and
+           2,725,512, to the byte what 1,670 rows of 24 and 2,049 counts of 8 make, sfx's mixer and buffers unchanged.
+           The web code 159 to 627 B more a route, each measured at this code: the loop's page route 146,304 B,
+           page-no-wav 144,700 and isolated 101,307; sfx's page 161,751 and isolated 116,931. FEATURES' 146.3 KB ·
+           2.73 MB and 161.8 KB · 2.75 MB, the sound tier 15.4 KB more than the loop's, WAV's 1.6 KB (1,604 B, where
+           it was 1,429: WAV's code unchanged, the difference of two compressed builds), and the start again's row
+           built. CI's Linux job counts the render's
+           instructions after the push.
+       - **Next:** AUD-30's second part, step 2: the voice pool, AUD-50's Done, its question asked first with what
+         `examples/sfx`'s scene measures: how a chain wired once reaches its sound's bus, placed or not. And the loop's
+         times re-recorded on a quiet machine, with the pool's reason: this Mac was busy with kama's own session again
+         (a load of 6 to 20).
 
        **At the session of 2026-12-19** (the owner: "lets start the next session"):
        - **Step 0:** every repository was clean and even with its origin, kyoten, the four packages, this one, fps and
@@ -6324,6 +6374,25 @@ Those questions stay in kyoten's `audio.md`.
        that starts again lets the mixer wire its voices once (step 2), as every peer's pool does.
      - **Left to the build, for the owner to object to:** a start called while a stop's fade plays, before its `Ended`
        is read; and how the page route's posts carry the start's count.
+     - **Settled in step 1's build (2026-12-19), for the owner to object to:**
+       - **only the snapshot's row names its start, and the events carry no count.** The rule's own gate makes a count
+         in `Started` and `Ended` redundant: a start again is sent only once the last `Ended` is read, and the way back
+         is in order, so no end left over from an earlier start is ever read after the new one is sent. The snapshot is
+         another matter: an update takes the latest copy whatever it holds, so a row read after a start again was sent
+         and before its cue lands still holds the last start's playhead. The row carries the count of the cues the
+         audio side has placed, the program side counts the starts it sends, and a position is read only from a row
+         whose count is the program's. That costs 40 bytes a node row (24 in the snapshot's three copies, 8 on each
+         side), where counts in the events would have added them to the way back too, which every node row carries;
+       - **a start called while a stop's fade plays, before its `Ended` is read, is `InvalidState`,** as every start
+         before its end is read: the fade is part of what the source still plays;
+       - **the page route posts a row whose start changed,** though its playhead did not, so a source started again at
+         its end, whose playhead reads the same, reads its new start there as in place;
+       - **on the audio side the cue makes an ended source anew,** unstarted, with no end, no stop and no fade of its
+         last start, beside its new playback, so the start after it is a first start, and the start's rule is Web
+         Audio's one start, unchanged. The step's first engine took a start of any ended source and cleared those in
+         the start instead, so a start forged with no cue, which no call sends, would have replayed the last start's
+         playback from where it ended. Reading the audio side's gates for the mutation pass found it: the tests' seam
+         forges a start, and a case now holds that one refused and counted.
 116. **Decided on 2026-12-19: past its real voices and below −60 dB a voice goes virtual, 512 voices in all, and comes
      back from its elapsed time** (AUD-30's step 3; decisions 10, 103, 104, 111 and 113; RESEARCH.md § 24.1). The owner
      took both recommendations.

@@ -402,6 +402,46 @@ unsafe fn string playheadPosted() {
     return placed(got: s.playbackPosition(), frames: 200, rate: 48000, what: "the source, ended");
 }
 
+// A source started again reads as in place (decision 115): a source of 200 frames started at 0 once the device has
+// played two quanta ends in the fourth and reads its end, 200; started again at 0 at its end, 200 frames in, it reads
+// none at the update that sends its start, the snapshot still holding the first start's row, then its end again at
+// the update after the quantum its start lands in, with that quantum's frame, 512, though its playhead never moved: the
+// far side posts the row of a start it has not posted.
+unsafe fn string restartReported(bool byMessage) {
+    Optional<ManualDevice> md = routedOf(interleaved: true, byMessage: byMessage);
+    ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: optionsAt(rate: 0, memory: AudioMemory.global()));
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    string route = routeIs(context: context, byMessage: byMessage);
+    if (!route.isEmpty()) { return route; }
+    context.update();
+    if (!playOn(device: device, frames: 256)) { return "the device did not run"; }
+    context.update();
+    Optional<AudioBufferSourceNode> got = Optional::None;
+    string why = playedIn(context: context, frames: 200, loop: false, into: got);
+    if (!why.isEmpty()) { return why; }
+    AudioBufferSourceNode s = match (give got) { case Some(value: n): give n; case None: { return "no source was made"; } };
+    context.update();
+    if (!playOn(device: device, frames: 256)) { return "the device did not run"; }
+    context.update();
+    if (!s.ended()) { return "the source had not ended"; }
+    why = placed(got: s.playbackPosition(), frames: 200, rate: 48000, what: "the source, ended");
+    if (why.isEmpty()) { why = takes(r: s.start(when: 0, offset: 200.0 / 48000.0, duration: Optional::None), what: "the start again at its end"); }
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    why = unplaced(got: s.playbackPosition(), what: "the source started again, at the update that sent its start");
+    if (!why.isEmpty()) { return why; }
+    if (s.ended()) { return "the source started again read ended before its start landed"; }
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+    context.update();
+    why = placed(got: s.playbackPosition(), frames: 200, rate: 48000, what: "the source started again at its end, at the update after its start landed");
+    if (why.isEmpty()) { why = framed(got: s.startFrame(), want: 512, what: "the start again"); }
+    return why;
+}
+
 // A buffer's samples are copied at most the budget a quantum, and its flush lands whole once they have, the flush behind
 // it after it: with 512 bytes a quantum, a buffer of 384 floats lands at the third quantum, and so does a constant made
 // in the next flush, so the first two quanta are silent, and the third plays both.
@@ -974,6 +1014,8 @@ unsafe fn void byMessageTests(ref Tally t) {
               why: playheadPosted());
     t.verdict(name: "by-message: a source's pause and resume cross as in place, natively and by message",
               why: pauseReported(byMessage: false) + pauseReported(byMessage: true));
+    t.verdict(name: "web-routes: a source started again reads none until its start lands, then its own playhead, as in place, posted though it never moved",
+              why: restartReported(byMessage: false) + restartReported(byMessage: true));
     t.verdict(name: "web-routes: the far side's way back holds a node's start, its end and its freeing through quanta whose posts it holds",
               why: farHoldsThreeReports());
     t.verdict(name: "web-routes: a buffer's copy is paced at the budget a quantum, its flush landing whole once copied and the next flush behind it",

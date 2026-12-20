@@ -4,9 +4,13 @@
 // - **Made like every node** (decisions 4, 34 and 35): `AudioBufferSourceNode.make(context:, options:)` takes a row and
 //   sends its make with its two parameters' values from `AudioBufferSourceOptions`, Web Audio's defaults but its
 //   buffer: the options are a value, which cannot hold a buffer, a counted resource.
-// - **Its buffer is Web Audio's `buffer` attribute,** set once with `setBuffer(buffer:)` as its `[[buffer set]]` asks: a
-//   second set is `InvalidState`. The row holds it on the program side, so every copy of the node sees the one buffer,
-//   and lets it go when the audio side frees the node. The audio side takes its samples at the start (decision 44).
+// - **Its buffer is Web Audio's `buffer` attribute,** set with `setBuffer(buffer:)` whenever the source is not playing,
+//   each set replacing the last (decision 115); while it plays with one set, a set is `InvalidState`, as its `[[buffer
+//   set]]` asks. The row holds it on the program side, so every copy of the node sees the one buffer, and lets it go
+//   when the audio side frees the node. The audio side takes its samples at each start (decision 44).
+// - **It starts again once it has ended** (decision 115, past Web Audio's one start): `start` is taken again once the
+//   update that reads its end has run, whether it played out or was stopped, and begins afresh, its loop and its
+//   parameters kept. So a mixer wires a voice's nodes once, and a play changes no graph.
 // - **`playbackRate` and `detune` are its parameters,** Web Audio's, 1 and 0 by default, unbounded. Web Audio makes
 //   both k-rate and fixed: the render reads them once a quantum.
 // - **A source has no input and one output.**
@@ -75,14 +79,18 @@ type resource AudioBufferSourceNode implements AudioNode, Copyable<This>(bare: g
     // Web Audio's `buffer`: none until it is set, then the buffer set, shared.
     public fn Optional<AudioBuffer> buffer() { return this.hold.buffer(); }
 
-    // Web Audio's `buffer` setter: once. `InvalidState` when a buffer is set already, and then nothing changes.
+    // Web Audio's `buffer` setter, whenever it is not playing, each set replacing the last (decision 115): before its
+    // start, or once its end is read, for the next start; while it plays with none set, at once, from its start's offset.
+    // `InvalidState` while it plays with one set, and then nothing changes.
     public fn Result<Unit, AudioError> setBuffer(AudioBuffer buffer) { return this.hold.setBuffer(buffer: give buffer); }
 
     // Starts the source at `when`, in seconds on the context's clock, `offset` seconds into its buffer, for `duration`
-    // seconds of it or, with none, to its end (Web Audio's `start(when, offset, duration)`). `InvalidState` when it has
-    // started already; `Range` for a time negative, not finite or past 2^51 frames, or an offset or duration negative or
-    // not finite; `TooManyCommands` without room for its commands; `TooManyBuffers` when the context holds every buffer
-    // it declared for its audio side; and a refusal changes nothing.
+    // seconds of it or, with none, to its end (Web Audio's `start(when, offset, duration)`). Again once its end is read
+    // (decision 115): it begins afresh, reading not ended, with no start's frame and no playhead until the new start's
+    // reports and snapshot are read. `InvalidState` while it plays, its end not read; `Range` for a time negative, not
+    // finite or past 2^51 frames, or an offset or duration negative or not finite; `TooManyCommands` without room for its
+    // commands; `TooManyBuffers` when the context holds every buffer it declared for its audio side; and a refusal
+    // changes nothing.
     public fn Result<Unit, AudioError> start(float64 when, float64 offset, Optional<float64> duration) {
         return this.hold.startBuffer(when: when, offset: offset, duration: duration);
     }

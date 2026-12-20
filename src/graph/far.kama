@@ -158,7 +158,7 @@ type resource Far {
         this.lastRows = 0;
         int64 slot = 0;
         while (slot < this.nodes) {
-            this.posted[slot] = SnapshotRow.make(id: 0, first: 0, second: 0, playhead: noPlayhead());
+            this.posted[slot] = SnapshotRow.make(id: 0, first: 0, second: 0, playhead: noPlayhead(), start: 0);
             slot = slot + 1;
         }
         slot = 0;
@@ -214,7 +214,7 @@ type resource Far {
         Result<TripleBuffer<Snapshot, SnapshotRow, AudioMemory>, CapacityError> copied =
             TripleBuffer::<Snapshot, SnapshotRow, AudioMemory>.withCapacityAndAllocator(allocator: memory, rows: rows,
                                                                                         header: Snapshot.make(),
-                                                                                        row: SnapshotRow.make(id: 0, first: 0, second: 0, playhead: noPlayhead()));
+                                                                                        row: SnapshotRow.make(id: 0, first: 0, second: 0, playhead: noPlayhead(), start: 0));
         TripleBuffer<Snapshot, SnapshotRow, AudioMemory> snapshots = match (give copied) {
             case Ok(value: c): give c;
             case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
@@ -507,7 +507,7 @@ type resource Far {
                             SnapshotRow was = this.posted[row];
                             if (r.id != was.id || bitcast<uint32>(r.first) != bitcast<uint32>(was.first)
                                 || bitcast<uint32>(r.second) != bitcast<uint32>(was.second)
-                                || bitcast<uint64>(r.playhead) != bitcast<uint64>(was.playhead)) {
+                                || bitcast<uint64>(r.playhead) != bitcast<uint64>(was.playhead) || r.start != was.start) {
                                 putAt::<int64>(bytes: out, at: at, item: row);
                                 putAt::<SnapshotRow>(bytes: out, at: at + 8, item: r);
                                 at = at + 8 + cast<int64>(sizeof(SnapshotRow));

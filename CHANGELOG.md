@@ -5,6 +5,16 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- An `AudioBufferSourceNode` starts again once an update has read its end, played out or stopped: `start(when:,
+  offset:, duration:)` is taken again and plays afresh, its own frame, offset, duration and stop, its buffer held for
+  the audio side again, and no fade or pause of the last start kept, its loop and its parameters kept; until the update
+  after it lands, `ended()` is false and `startFrame()` and `playbackPosition()` none. `setBuffer(buffer:)` is taken
+  whenever it is not playing, each set replacing the last (AUD-50's step 1, decision 115, 2026-12-19). Not Web Audio's,
+  whose source starts once and takes one buffer: a start or a set while it plays is still `InvalidState`, so a program
+  written for Web Audio is unaffected. The snapshot's row names the start its playhead belongs to, and each side counts
+  the starts: a node row costs 1,741 bytes in stereo (1,713 on wasm32), a chunk of the parameter pool 240, and a context
+  2,779,524 bytes at the defaults (2,725,512), the render's output apart.
+
 - `Mixer.pause(voice:)` and `resume(voice:)`: a voice's source paused and resumed over its sound's fade from the
   quantum the call lands in, its playhead held while it is paused, so nothing is heard twice (AUD-49's step 3, decision
   113, 2026-12-19). A paused voice keeps its slot and its nodes, so it counts against its sound's limit and the mixer's

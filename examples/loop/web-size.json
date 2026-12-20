@@ -327,6 +327,18 @@
           },
           "code": 145677,
           "why": "A source's frames held by its pause left out of its render once a quantum, rather than tested each frame (decision 113; AUD-49's step 2's render, counted 1.17 % over by CI's Linux job on ae9a835)"
+        },
+        {
+          "date": "2026-12-19",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 87972,
+            "loop.js": 13777,
+            "loop-worklet.js": 44555
+          },
+          "code": 146304,
+          "why": "A buffer source starts again (AUD-50's step 1, decision 115): the audio side's cue makes an ended source anew and counts its cues, each snapshot row stages the start its playhead belongs to and the far side posts a row whose start changed, and the program side counts its starts and takes a start and a set once its end is read"
         }
       ]
     },
@@ -629,6 +641,17 @@
           },
           "code": 101148,
           "why": "A source's frames held by its pause left out of its render once a quantum, rather than tested each frame (decision 113; AUD-49's step 2's render, counted 1.17 % over by CI's Linux job on ae9a835)"
+        },
+        {
+          "date": "2026-12-19",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 87635,
+            "loop.js": 13672
+          },
+          "code": 101307,
+          "why": "A buffer source starts again (AUD-50's step 1, decision 115): the audio side's cue makes an ended source anew and counts its cues, each snapshot row stages the start its playhead belongs to and the far side posts a row whose start changed, and the program side counts its starts and takes a start and a set once its end is read"
         }
       ]
     },
@@ -946,6 +969,18 @@
           },
           "code": 144248,
           "why": "A source's frames held by its pause left out of its render once a quantum, rather than tested each frame (decision 113; AUD-49's step 2's render, counted 1.17 % over by CI's Linux job on ae9a835)"
+        },
+        {
+          "date": "2026-12-19",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 86380,
+            "loop.js": 13765,
+            "loop-worklet.js": 44555
+          },
+          "code": 144700,
+          "why": "A buffer source starts again (AUD-50's step 1, decision 115): the audio side's cue makes an ended source anew and counts its cues, each snapshot row stages the start its playhead belongs to and the far side posts a row whose start changed, and the program side counts its starts and takes a start and a set once its end is read"
         }
       ]
     }

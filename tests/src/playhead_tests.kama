@@ -257,7 +257,8 @@ unsafe fn string readsAtItsEnd() {
 // playback): in a context of one row, a source of 64 frames plays through and reads 64, is held three quanta, so every
 // copy of the snapshot holds its row, then dropped and freed; the source made in its slot after it reads none before an
 // update, with the snapshot's row still naming the first and its playhead, and none after the update its make lands
-// in, its buffer set but never started.
+// in, its buffer set but never started; started, it reads its own playhead, 64 frames played through, at the update
+// after, each side counting its starts from none again (decision 115).
 unsafe fn string readsNoneInATakenSlot() {
     OfflineAudioContextOptions options = OfflineAudioContextOptions.make(length: 2048, sampleRate: 48000);
     options.framesPerUpdate = 128;
@@ -292,7 +293,11 @@ unsafe fn string readsNoneInATakenSlot() {
     why = unplaced(got: s.playbackPosition(), what: "a source made in a freed source's slot, before an update");
     if (!why.isEmpty()) { return why; }
     context.update();
-    return unplaced(got: s.playbackPosition(), what: "a source made in a freed source's slot, never started, after its make landed");
+    why = unplaced(got: s.playbackPosition(), what: "a source made in a freed source's slot, never started, after its make landed");
+    if (why.isEmpty()) { why = takes(r: s.start(when: 0, offset: 0, duration: Optional::None), what: "its start"); }
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    return placed(got: s.playbackPosition(), frames: 64, rate: 48000, what: "a source made in a freed source's slot, at the update after its start");
 }
 
 unsafe fn void playheadTests(ref Tally t) {

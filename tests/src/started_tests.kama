@@ -12,7 +12,7 @@ import { Tally, named, takes, refuses, constantIn, bufferSourceIn, bufferOf, idA
          audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer,
          audio::RenderRequest, audio::ConstantSourceNode, audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions };
 
-export { startedTests, framed, unframed };
+export { startedTests, framed, unframed, forgeStartIn };
 
 // The package's seam: a start no call would send.
 fn bool forgeStartIn(ref OfflineAudioContext context, int64 node, int64 frame) {

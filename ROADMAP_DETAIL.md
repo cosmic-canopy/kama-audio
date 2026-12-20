@@ -80,7 +80,7 @@ kyoten's fps example (KYR-65).
   those it reached:
   1. **A source that starts again** (AUD-50, decision 115): the lower tier's buffer source started again once its
      `Ended` is read, and given a new buffer while stopped, each `Started` and `Ended` naming its start. FEATURES: A
-     source that starts again.
+     source that starts again. *Built 2026-12-19*, its start named in the snapshot's row (AUD-50's step 1).
   2. **The voice pool:** each real voice's chain wired once, at the mixer's make, so a play is a cue, a start and a
      set, and in a full graph searches no order (AUD-50's Done). **Asked first,** with what `examples/sfx`'s scene
      measures: how a chain wired once reaches its sound's bus, placed or not.
@@ -247,7 +247,9 @@ From the audit of 2026-12-16 (AUD-47's section).
   1. the lower tier (AUD-30's second part, step 1): `start(when:, offset:, duration:)` again once the source's `Ended`
      is read, `InvalidState` while it plays; `setBuffer` while it is not playing; each start counted, and its `Started`
      and `Ended` naming it, natively, on the isolated route and in the page route's posts; a start's playhead, pause
-     level and stop its own, the loop and the parameters kept;
+     level and stop its own, the loop and the parameters kept. *Built 2026-12-19*, the start named in the snapshot's
+     row alone, as decision 115's gate leaves the events no stale end to name (decision 115, Settled in step 1's build;
+     SPEC.md § `audio::AudioBufferSourceNode`, § Proved by mutation);
   2. the mixer's pool (AUD-30's second part, step 2), its question asked first.
 - **Done:** AUD-30's voice pool plays on chains wired once, and a play in a full graph searches no order.
 

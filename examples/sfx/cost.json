@@ -35,6 +35,14 @@
           "mixer": 37240,
           "buffers": 285360,
           "why": "A buffer source's pause and resume (AUD-49's step 2, decision 113): each slot's player keeps its ramp, 24 B a node row"
+        },
+        {
+          "date": "2026-12-19",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2779524,
+          "mixer": 37240,
+          "buffers": 285360,
+          "why": "A buffer source starts again (AUD-50, step 1; decision 115). The snapshot row holds the start its playhead belongs to: 8 bytes a row in each of its three copies, so 24 a row, over the context's 1,024 node rows, its 640 chunks' rows and the six past its slots, 40,080 B. The audio side's player counts its cues and the program side its starts, 8 bytes each a node row, 16,392 B with the destination's slot's player. So 56,472 B more on each leg.; the mixer and the buffers are unchanged."
         }
       ]
     },
@@ -72,6 +80,14 @@
           "mixer": 23604,
           "buffers": 284904,
           "why": "A buffer source's pause and resume (AUD-49's step 2, decision 113): each slot's player keeps its ramp, 24 B a node row"
+        },
+        {
+          "date": "2026-12-19",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2725512,
+          "mixer": 23604,
+          "buffers": 284904,
+          "why": "A buffer source starts again (AUD-50, step 1; decision 115). The snapshot row holds the start its playhead belongs to: 8 bytes a row in each of its three copies, so 24 a row, over the context's 1,024 node rows, its 640 chunks' rows and the six past its slots, 40,080 B. The audio side's player counts its cues and the program side its starts, 8 bytes each a node row, 16,392 B with the destination's slot's player. So 56,472 B more on each leg.; the mixer and the buffers are unchanged."
         }
       ]
     }

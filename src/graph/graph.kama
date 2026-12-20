@@ -28,7 +28,7 @@ import { audio::AudioMemory, audio::AudioError, audio::AudioEngineStats, audio::
          EXPONENTIAL_RAMP, SET_TARGET, CURVE, CURVE_END, isRamp, Chains, NO_CHUNK, CHUNK, chunksFor, rowsFor,
          std::collections::ConstView, std::math::ceil };
 
-export { ContextState, NodeHold, ContextKey, NodeLink, Command, NodeKind, Current, HeldBuffer, Looping, stateFrom,
+export { ContextState, NodeHold, ContextKey, NodeLink, Command, NodeKind, Current, HeldBuffer, Looping, SourceStart, stateFrom,
          FIRST_GENERATION_ID, PANNER_PARAMETERS, PANNING_MODEL, DISTANCE_MODEL, REF_DISTANCE, MAX_DISTANCE, ROLLOFF_FACTOR,
          LISTENER_PARAMETERS, listenerInitial };
 
@@ -404,6 +404,18 @@ type value Looping {
     }
 }
 
+// A source's start on the program side: the frame it started on, once its report is read (decision 111), or -1; and the
+// starts sent, the count the snapshot names a buffer source's playhead by (decision 115).
+type value SourceStart {
+    public int64 frame = -1;
+    public int64 count = 0;
+
+    public ctor make(int64 frame, int64 count) {
+        this.frame = frame;
+        this.count = count;
+    }
+}
+
 // A buffer a context holds for its audio side (decision 44): its id in the context's table, and its block of samples,
 // kept until the last source playing them is done, and counted as held while it is, so a write goes to a copy
 // (decision 45).
@@ -430,7 +442,7 @@ type resource ContextState {
     Connections links;
     Link link;                                // how it reaches its audio side: in place, or by message (decision 71)
     Slots<uint8, AudioMemory> sources;        // by row: STARTED once a source's start is sent, ENDED once its end is read
-    Slots<int64, AudioMemory> starts;         // by row: the frame a source started on, once its report is read, or -1
+    Slots<SourceStart, AudioMemory> starts;   // by row: a source's start, its frame once its report is read, and its count
     FixedArray<Optional<AudioBuffer>, AudioMemory> buffers;   // by row: a buffer source's buffer, once set
     Slots<int64, AudioMemory> playing;        // by row: the id of the buffer its source took to the audio side, or 0
     Slots<Looping, AudioMemory> loops;        // by row: a buffer source's loop attributes
@@ -453,7 +465,7 @@ type resource ContextState {
     InlineArray<int64>#(4) nowFlushed = [0; (4)];
 
     public ctor make(SlotTable<AudioMemory> nodes, Backlog<Command, AudioMemory> waiting, Connections links, Link link,
-                     Slots<uint8, AudioMemory> sources, Slots<int64, AudioMemory> starts,
+                     Slots<uint8, AudioMemory> sources, Slots<SourceStart, AudioMemory> starts,
                      FixedArray<Optional<AudioBuffer>, AudioMemory> buffers, Slots<int64, AudioMemory> playing, Slots<Looping, AudioMemory> loops,
                      SlotTable<AudioMemory> bufferIds,
                      FixedArray<Optional<HeldBuffer>, AudioMemory> held, Timelines timelines,
@@ -639,7 +651,7 @@ type resource ContextState {
         match (taken) {
             case Some(value: id): {
                 this.sources[slotOf(id: id)] = 0;
-                this.starts[slotOf(id: id)] = -1;
+                this.starts[slotOf(id: id)] = SourceStart.make(frame: -1, count: 0);
                 this.playing[slotOf(id: id)] = 0;
                 this.loops[slotOf(id: id)] = Looping.make(loop: false, start: 0, end: 0);
                 Optional<AudioBuffer> none = Optional::None;
@@ -713,7 +725,7 @@ type resource ContextState {
     // The frame the source in row `node` started on, on the context's clock: its start's report read on the way back
     // (decision 111), none before.
     public const fn Optional<int64> sourceStartFrame(int64 node) {
-        int64 frame = this.starts[slotOf(id: node)];
+        int64 frame = this.starts[slotOf(id: node)].frame;
         if (frame < 0) { return Optional::None; }
         return Optional::Some(value: frame);
     }
@@ -721,12 +733,13 @@ type resource ContextState {
     // Where the buffer source in row `node` reads in its buffer, in seconds of its buffer's time, from the snapshot the
     // last update took (decision 113): its frames there over its buffer's rate, held between its buffer's start and its
     // end, so a source played to an end reads that end. None while the snapshot does not hold it, or holds it not yet
-    // placed in its buffer, and with no buffer set.
+    // placed in its buffer, or holds an earlier start's playhead (decision 115), and with no buffer set.
     public const fn Optional<float64> sourcePosition(int64 node) {
         int64 slot = slotOf(id: node);
         Optional<SnapshotRow> row = this.link.rowAt(slot: slot);
+        int64 sent = this.starts[slot].count;
         float64 frames = match (row) {
-            case Some(value: r): r.id == node ? r.playhead : noPlayhead();
+            case Some(value: r): r.id == node && r.start == sent ? r.playhead : noPlayhead();
             case None: noPlayhead();
         };
         if (!(frames == frames)) { return Optional::None; }
@@ -743,15 +756,19 @@ type resource ContextState {
         return attribute;
     }
 
-    // Sets the buffer source in row `node`'s buffer (Web Audio's `buffer` setter): once, as its `[[buffer set]]`, so a
-    // second set is `InvalidState`, and a refusal changes nothing.
-    // A buffer set after the start goes to the audio side at once, and plays from the start's offset when it lands, as
-    // Chromium's does; set after the end is read, it stays the attribute. With no room for its commands
-    // `TooManyCommands`, and with every declared buffer held `TooManyBuffers`.
+    // Sets the buffer source in row `node`'s buffer (Web Audio's `buffer` setter), whenever it is not playing, each set
+    // replacing the last (decision 115): while it plays with one set a set is `InvalidState`, as its `[[buffer set]]`,
+    // and so is one being written, and a refusal changes nothing.
+    // A buffer set after the start, none set before, goes to the audio side at once, and plays from the start's offset
+    // when it lands, as Chromium's does; set after the end is read, it stays the attribute, which the next start plays.
+    // With no room for its commands `TooManyCommands`, and with every declared buffer held `TooManyBuffers`.
     public unsafe fn Result<Unit, AudioError> setBufferOf(int64 node, AudioBuffer buffer) {
         int64 slot = slotOf(id: node);
-        if ((this.sources[slot] & BUFFER_SET) != 0 || buffer.writing()) { return Result::Err(error: AudioError::InvalidState); }
-        if ((this.sources[slot] & STARTED) != 0 && (this.sources[slot] & ENDED) == 0) {
+        bool sounding = (this.sources[slot] & STARTED) != 0 && (this.sources[slot] & ENDED) == 0;
+        if (((this.sources[slot] & BUFFER_SET) != 0 && sounding) || buffer.writing()) {
+            return Result::Err(error: AudioError::InvalidState);
+        }
+        if (sounding) {
             Shared<SampleData, AudioMemory> samples = buffer.block();
             bool holding = this.holding(first: samples.first());
             if (!this.canSendAll(count: holding ? 1 : 2)) { return Result::Err(error: AudioError::TooManyCommands); }
@@ -770,13 +787,17 @@ type resource ContextState {
 
     // Starts the buffer source in row `node` at `when`, `offset` into its buffer, for `duration` of it or to its end
     // (Web Audio's `start(when, offset, duration)`): its buffer, if set, held for the audio side (decision 44), then its
-    // cue and its start sent. `InvalidState` when it has started already; `Range` for a `when`, `offset` or `duration`
-    // negative or not finite, or a `when` past 2^51 frames; `TooManyCommands` without room for its commands; and
-    // `TooManyBuffers` with every declared buffer held; in that order, and a refusal changes nothing.
+    // cue and its start sent, the starts sent counted. It starts again once its end is read (decision 115), its end and
+    // its start's frame cleared until the new start's reports are read. `InvalidState` when it has started and its end
+    // is not read; `Range` for a `when`, `offset` or `duration` negative or not finite, or a `when` past 2^51 frames;
+    // `TooManyCommands` without room for its commands; and `TooManyBuffers` with every declared buffer held; in that
+    // order, and a refusal changes nothing.
     public unsafe fn Result<Unit, AudioError> startBufferSource(int64 node, float64 when, float64 offset,
                                                         Optional<float64> duration) {
         int64 slot = slotOf(id: node);
-        if ((this.sources[slot] & STARTED) != 0) { return Result::Err(error: AudioError::InvalidState); }
+        if ((this.sources[slot] & STARTED) != 0 && (this.sources[slot] & ENDED) == 0) {
+            return Result::Err(error: AudioError::InvalidState);
+        }
         // A buffer being written in a window cannot be taken (decision 48).
         bool writing = match (this.buffers[slot]) {
             case Some(value: b): b.writing();
@@ -820,7 +841,9 @@ type resource ContextState {
         // from a frame has none.
         float64 lead = cast<float64>(frame) / cast<float64>(this.rate) == when ? 0 : cast<float64>(frame) - when * cast<float64>(this.rate);
         bool sent = this.send(command: Command::Start(node: node, frame: frame, lead: lead));
-        this.sources[slot] = this.sources[slot] | STARTED;
+        this.sources[slot] = (this.sources[slot] & ~ENDED) | STARTED;
+        SourceStart was = this.starts[slot];
+        this.starts[slot] = SourceStart.make(frame: -1, count: was.count + 1);
         return Result::Ok(value: Unit::Unit);
     }
 
@@ -1033,7 +1056,10 @@ type resource ContextState {
                             this.clearParameters(owner: slotOf(id: id));
                             if (this.nodes.free(id: id)) { freed = freed + 1; }
                         }
-                        case Started(node: id, frame: f): { this.starts[slotOf(id: id)] = f; }
+                        case Started(node: id, frame: f): {
+                            SourceStart began = this.starts[slotOf(id: id)];
+                            this.starts[slotOf(id: id)] = SourceStart.make(frame: f, count: began.count);
+                        }
                         case Ended(node: id): {
                             int64 slot = slotOf(id: id);
                             this.sources[slot] = this.sources[slot] | ENDED;
@@ -1656,9 +1682,11 @@ fn Result<Shared<ContextState, AudioMemory>, AudioError> stateFrom(AudioMemory m
         case Ok(value: p): give p;
         case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
     };
-    // The frame each row's source started on, as its report says (decision 111), none until it is read.
-    Result<Slots<int64, AudioMemory>, CapacityError> began = Slots::<int64, AudioMemory>.take(allocator: memory, capacity: nodeCapacity);
-    Slots<int64, AudioMemory> starts = match (give began) {
+    // Each row's source's start: the frame it started on, as its report says (decision 111), none until it is read, and
+    // the starts sent (decision 115).
+    Result<Slots<SourceStart, AudioMemory>, CapacityError> began =
+        Slots::<SourceStart, AudioMemory>.take(allocator: memory, capacity: nodeCapacity);
+    Slots<SourceStart, AudioMemory> starts = match (give began) {
         case Ok(value: s): give s;
         case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
     };
@@ -1734,7 +1762,7 @@ fn Result<Link, AudioError> inPlaceFrom(AudioMemory memory, Ring<Command, AudioM
     Result<TripleBuffer<Snapshot, SnapshotRow, AudioMemory>, CapacityError> copies =
         TripleBuffer::<Snapshot, SnapshotRow, AudioMemory>.withCapacityAndAllocator(allocator: memory, rows: rows,
                                                                                     header: Snapshot.make(),
-                                                                                    row: SnapshotRow.make(id: 0, first: 0, second: 0, playhead: noPlayhead()));
+                                                                                    row: SnapshotRow.make(id: 0, first: 0, second: 0, playhead: noPlayhead(), start: 0));
     TripleBuffer<Snapshot, SnapshotRow, AudioMemory> snapshots = match (give copies) {
         case Ok(value: c): give c;
         case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }

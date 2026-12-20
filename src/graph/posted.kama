@@ -50,7 +50,7 @@ type resource Posted {
         int64 slot = 0;
         int64 count = this.rows.count();
         while (slot < count) {
-            this.rows[slot] = SnapshotRow.make(id: 0, first: 0, second: 0, playhead: noPlayhead());
+            this.rows[slot] = SnapshotRow.make(id: 0, first: 0, second: 0, playhead: noPlayhead(), start: 0);
             slot = slot + 1;
         }
     }

@@ -123,6 +123,18 @@
           },
           "code": 168233,
           "why": "AUD-30's second part, step 2's second part (decisions 118 and 119), 4,741 B: the voice node's render, which every engine carries whichever nodes a program makes, though sfx makes no voice until the mixer's pool (step 2's third part): its kind's arm, its level and place, the blend between unpanned and placed, a wider block mixed down to stereo, the panner's law it shares and AudioParam's range of each parameter. The worklet's instance is 2,267 B of it, the loop's to the byte, and the page's wasm 2,463 B."
+        },
+        {
+          "date": "2026-12-20",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 106553,
+            "sfx.js": 13846,
+            "sfx-worklet.js": 47732
+          },
+          "code": 168131,
+          "why": "A parameter with nothing scheduled kept at the quantum's end with nothing walked (automation.kama's endQuantum), 102 B less: the worklet's instance 42 B more, the check's own, the loop's to the byte, and the page's wasm 136 B less, compressed anew around it."
         }
       ]
     },
@@ -238,6 +250,17 @@
           },
           "code": 119972,
           "why": "AUD-30's second part, step 2's second part (decisions 118 and 119), 2,148 B: the voice node's render, as the page build's entry says, in the one wasm that renders on this route, 2,140 B."
+        },
+        {
+          "date": "2026-12-20",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 106303,
+            "sfx.js": 13738
+          },
+          "code": 120041,
+          "why": "A parameter with nothing scheduled kept at the quantum's end with nothing walked (automation.kama's endQuantum), 69 B more, all of it the wasm's."
         }
       ]
     }

@@ -329,8 +329,15 @@ type resource Automation {
     }
 
     // The end of a quantum of `frames` frames from `clock`: the value at its first frame kept as `[[current value]]`,
-    // the value at its last held; then the rule by the next frame to render.
+    // the value at its last held; then the rule by the next frame to render. A parameter with nothing scheduled holds
+    // its value at every frame, `valueOf`'s answer with no event, so it is kept as it is and nothing is walked: most of
+    // a node's parameters, a panner's and a voice's place among them, are set by an `Assign` or not at all.
     @noheap public fn void endQuantum(int64 parameter, int64 clock, int64 frames) {
+        if (this.lists.first(parameter: parameter) == NO_EVENT) {
+            this.params[parameter].snapshot = this.params[parameter].held;
+            this.params[parameter].snapshotAt = clock;
+            return;
+        }
         float64 first = this.valueAt(parameter: parameter, frame: clock);
         float64 last = this.valueAt(parameter: parameter, frame: clock + frames - 1);
         this.params[parameter].snapshot = cast<float32>(first);

@@ -5,6 +5,10 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- A parameter with nothing scheduled costs nothing at a quantum's end: the render keeps its value as it is, where it
+  walked its empty timeline twice (2026-12-20). The loop's render takes 4.5 % fewer instructions, and sfx's 1.5 %
+  fewer.
+
 - `VoiceNode`, a voice in one node, past Web Audio's: a buffer's playback levelled and panned in one pass (AUD-30's
   second part, step 2's second part, decisions 118 and 119, 2026-12-20). It is made from `VoiceOptions`, which holds a
   buffer source's options, a `gain`, a `spatialBlend` and a panner's options. Its calls are a buffer source's and a

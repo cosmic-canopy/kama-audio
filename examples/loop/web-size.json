@@ -363,6 +363,18 @@
           },
           "code": 152344,
           "why": "AUD-30's second part, step 2's second part (decisions 118 and 119), 4,246 B: the voice node's render, which every engine carries whichever nodes a program makes, though the loop makes no voice: its kind's arm, its level and place (levelAndPlace), the blend between unpanned and placed (blendPan, mixedTo), a wider block mixed down to stereo (mixDown), the panner's law it shares (pan, placing) and AudioParam's range of each parameter. The worklet's instance is 2,267 B of it, and the page's wasm, whose offline context renders too, 2,001 B."
+        },
+        {
+          "date": "2026-12-20",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 91098,
+            "loop.js": 13769,
+            "loop-worklet.js": 47732
+          },
+          "code": 152599,
+          "why": "A parameter with nothing scheduled kept at the quantum's end with nothing walked (automation.kama's endQuantum), 255 B more: the worklet's instance 42 B, the check's own, and the page's wasm 217 B, its code compressed anew around the same few instructions."
         }
       ]
     },
@@ -698,6 +710,17 @@
           },
           "code": 104525,
           "why": "AUD-30's second part, step 2's second part (decisions 118 and 119), 2,121 B: the voice node's render, as the page build's entry says, in the one wasm that renders on this route, 2,126 B."
+        },
+        {
+          "date": "2026-12-20",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 90687,
+            "loop.js": 13667
+          },
+          "code": 104354,
+          "why": "A parameter with nothing scheduled kept at the quantum's end with nothing walked (automation.kama's endQuantum), 171 B less, all of it the wasm's, compressed anew around the check."
         }
       ]
     },
@@ -1051,6 +1074,18 @@
           },
           "code": 151027,
           "why": "AUD-30's second part, step 2's second part (decisions 118 and 119), 4,438 B: the voice node's render, as the page build's entry says; the worklet's instance 2,267 B of it, and the wasm 2,183 B."
+        },
+        {
+          "date": "2026-12-20",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 89575,
+            "loop.js": 13758,
+            "loop-worklet.js": 47732
+          },
+          "code": 151065,
+          "why": "A parameter with nothing scheduled kept at the quantum's end with nothing walked (automation.kama's endQuantum), 38 B more: the worklet's instance 42 B, the check's own, the wasm 6 B more and the JS 10 B less."
         }
       ]
     }

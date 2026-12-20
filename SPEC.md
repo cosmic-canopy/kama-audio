@@ -1350,7 +1350,8 @@ RESEARCH.md § 12).
 - **Each side applies it to a parameter whenever it changes it,** the program side at the call by its current frame,
   the audio side when the command lands by its clock, never behind; and to every parameter as time passes, the program
   side after each update by the frames rendered, and the audio side at the end of each quantum, a node muted or silent
-  included. So at every command the audio side holds no more events than the program side counted when it made the
+  included. There, a parameter with nothing scheduled holds its value, and is kept as it is with nothing walked: most
+  of a node's parameters, a panner's place among them, are set by an `Assign` or not at all. So at every command the audio side holds no more events than the program side counted when it made the
   call: calls that each pass the one before take one place, even landing in one quantum. A cancel the program side has
   applied is still on its way until it lands, and lands before any call that uses the room it made.
 - **A freed node's events leave on both sides,** the audio side's when it frees the node, the program side's when the
@@ -2137,13 +2138,12 @@ and `pan` render a voice's level and its place, `pan` shared with the panner's r
   bit. Its end, its playhead and its context's counts are the same too, the quanta down-mixed among them.
 - **What it saves:** two nodes' blocks and the hops between them, the gain's copy of its input, the panner's mix of
   its own, and two node rows. Counted under cachegrind, the release build on the pin, aarch64 Linux, for 64 voices each
-  looping a mono second into one bus:
-  - **placed,** 2,145,723 instructions a quantum, against 2,409,467 for a buffer source into a gain into a panner:
-    11 % fewer;
-  - **unplaced,** 1,569,533, against 1,550,461 for a buffer source into a gain: 1.2 % more. It saves the gain's mix,
-    but each of the 12 parameters the voice has past the chain's (its blend and its place) is brought to the end of
-    each quantum, held or not;
-  - **between,** 3,224,635: a third more than the chain placed, each frame mixed both ways.
+  looping a mono second into one bus, its parameters set at its make and none scheduled:
+  - **placed,** 2,016,713 instructions a quantum, against 2,297,801 for a buffer source into a gain into a panner:
+    12 % fewer;
+  - **unplaced,** 1,440,523, against 1,532,427 for a buffer source into a gain: 6 % fewer, the gain's mix saved, the
+    12 parameters it has past the chain's held at the quantum's end with nothing walked;
+  - **between,** 3,095,625: a third more than the chain placed, each frame mixed both ways.
 
 ### Tested
 
@@ -6414,3 +6414,14 @@ Their 19 mutations are counted here, and the 14 of the first runs on code they r
 - **`AudioParam`'s range:** a copy losing it; its floor unset;
 - **the placing shared with the panner:** the panning model read at a panner's place; the make's `refDistance` sent to
   a panner's.
+
+### A parameter with nothing scheduled, kept at the quantum's end (2026-12-20)
+
+**Three mutations of the quantum's end for a parameter with an empty timeline (`src/graph/automation.kama`'s
+`endQuantum`): two caught and one shown equivalent** (`.scratch/`'s runner, the tests natively in debug, the file
+restored byte for byte; kama refused none). It changes no value, so no case could be red before it: it is held by
+every case that reads a parameter, and its own case is its cost, counted under cachegrind.
+- **caught:** every parameter kept as it is, scheduled or not (45 cases); its value at the quantum's first frame not
+  kept as `[[current value]]` (9);
+- **equivalent:** its frame not kept, since nothing reads `snapshotAt`; the fast path never taken is equivalent too, by
+  construction, the walk answering the held value for an empty timeline, and was not run.

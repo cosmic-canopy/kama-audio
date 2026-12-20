@@ -123,7 +123,7 @@ that kind needs.
 | The way back: events and levels | `onended` | an event ring · latest-value snapshots | built | loop | way-back | 146.3 KB · 2.73 MB, the loop's |
 | Declared capacities and the program's memory | — | the global heap · an std `Arena` · the program's own allocator, as callbacks (`AudioMemory`) | built | loop | capacities | 146.3 KB · 2.73 MB, the loop's; at the default capacities its node rows are 63.6 % of the context, each row's cost in SPEC.md's table, and the page route holds a buffer's samples twice |
 | The engine's declared block | `renderSizeHint`, `renderQuantumSize` (1.1) | several blocks a callback ✓ · a FIFO between the block and the device ✓ · its size the program's | partial | loop | block | 146.3 KB · 2.73 MB, the loop's |
-| Connections and fan-in | `connect`, `disconnect` | — | built | loop | connect | 146.3 KB · 2.73 MB, the loop's |
+| Connections and fan-in | `connect`, `disconnect` | the whole order searched on a change ✓ · the order kept, a change paid where it lands | partial | loop | connect | 146.3 KB · 2.73 MB, the loop's |
 | Channel count, mode and interpretation | `channelCount`, `channelCountMode`, `channelInterpretation` | discrete · the speakers' up-mix and down-mix | planned | sfx | channel-rules | — |
 | Speaker layouts | Web Audio's mono to 5.1 | stereo · quad · 5.1 · 7.1 · 7.1.4 | planned | asked | speaker-layouts | — |
 | Starting and the context's states | `resume()`, `state`, `"interrupted"` (1.1) | unlocked on the first gesture · `resume()` from the program | built | loop | context-states | 146.3 KB · 2.73 MB, the loop's |
@@ -156,6 +156,7 @@ that kind needs.
 | A stop with a fade, from where it lands | — | — | built | sfx | stop-fade | 161.8 KB · 2.75 MB, the sfx's |
 | A source's playhead, and a pause | — | the frame it began · its playhead · a source's pause and resume · a voice's | built | sfx | playhead | 161.8 KB · 2.75 MB, the sfx's |
 | A source that starts again | — | after its end or its stop · a new buffer while stopped | built | sfx | source-restart | 161.8 KB · 2.75 MB, the sfx's |
+| A voice in one node | — | a buffer's playback levelled and panned in one pass | planned | sfx | voice-node | — |
 | Playback rate and detune | `playbackRate`, `detune` | the resampling ladder's rungs: linear ✓ · cubic · band-limited | partial | sfx | playback-rate | 161.8 KB · 2.75 MB, the sfx's |
 | Loop counts and bidirectional loops | — | — | planned | asked | loop-modes | — |
 | Oscillator | `OscillatorNode`, `PeriodicWave` | band-limited, as the spec asks · a `PeriodicWave`'s own harmonics | planned | synth | oscillator | — |
@@ -210,7 +211,8 @@ that kind needs.
 | Cones | `coneInnerAngle`, `coneOuterAngle`, `coneOuterGain` | — | planned | sfx | cone | — |
 | Air absorption | — | a low-pass by distance | planned | sfx | air-absorption | — |
 | Doppler | — | the voice's read ratio per frame, `playbackRate` and `detune` a-rate | planned | sfx | doppler | — |
-| Head-relative sounds and a 2D-to-3D blend | — | — | planned | sfx | head-relative | — |
+| A 2D-to-3D blend | — | — | planned | sfx | spatial-blend | — |
+| Head-relative sounds | — | — | planned | sfx | head-relative | — |
 | Spread and size | — | — | planned | asked | spread | — |
 | Occlusion and transmission | — | filters the program sets · ray casts from the geometric tier | planned | sfx | occlusion | — |
 | Reverb sends and zones | — | sends the program sets · rooms from the geometric tier | planned | sfx | reverb-sends | — |

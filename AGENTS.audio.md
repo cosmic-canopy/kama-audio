@@ -36,7 +36,7 @@ carrying none of the program's files (95), the loop's player measured on both we
 memory held and its times compared (98), its costs recorded with their causes (99), the loader that picks a web route
 (100), a device's errors with their cause (101), a second thread's start held to its own bound (102), the upper tier's
 voices, stealing, limit and variations (103), its mixer, emitters, fade and levels (104), a node's parameters past
-two (105) and its attributes (106), a stop's fade (107), a parameter's change from now (108), a bus's glide (109), the listener's mover (110), a start reported (111), a hitch held on the context's clock (112), a source's playhead and pause (113), AUD-30's second part voices first (114), a source that starts again (115) and virtual voices (116),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
+two (105) and its attributes (106), a stop's fade (107), a parameter's change from now (108), a bus's glide (109), the listener's mover (110), a start reported (111), a hitch held on the context's clock (112), a source's playhead and pause (113), AUD-30's second part voices first (114), a source that starts again (115), virtual voices (116), the order kept between quanta (117), placement as a 2D-to-3D level (118) and a voice in one node (119),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
 This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
@@ -66,7 +66,7 @@ keeps its start until its slot is freed again, an ended source is silent, and a 
 the hitched run held to what a hitch makes, on the wall clock and the context's own (decision 112, 2026-12-19); and
 AUD-47's first three parts, a hold, a ramp and
 a target from now, each begun where its command lands, the program side placing it there once the snapshot says, and each
-parameter's smoothing time, which makes its `setValue` a ramp from now (decision 108, 2026-12-18). **The second part** was laid out voices first on 2026-12-19 (decisions 114 to 116; ROADMAP_DETAIL.md § AUD-30), and its step 1 is built: a buffer source that starts again once its end is read, its buffer set whenever it is not playing (AUD-50's step 1, decision 115, 2026-12-19); the voice pool is next. AUD-43 to AUD-45 shipped on 2026-12-16. The move to kyoten's pin, 0.9.1165, waits for kama's fix of KAMA_GAPS.md
+parameter's smoothing time, which makes its `setValue` a ramp from now (decision 108, 2026-12-18). **The second part** was laid out voices first on 2026-12-19 (decisions 114 to 116; ROADMAP_DETAIL.md § AUD-30), and its step 1 is built: a buffer source that starts again once its end is read, its buffer set whenever it is not playing (AUD-50's step 1, decision 115, 2026-12-19); and step 2, the voice pool, was laid out, measured and decided on 2026-12-20 (decisions 117 to 119): the engine keeps its order between quanta, a voice's placement is a 2D-to-3D level inside it, and a real voice is one node past Web Audio's, the mixer making one for each at its make. AUD-43 to AUD-45 shipped on 2026-12-16. The move to kyoten's pin, 0.9.1165, waits for kama's fix of KAMA_GAPS.md
 KAUD-22, as the owner chose on 2026-12-16, its KR-531 port made (`7550801`).
 
 **AUD-29, a sample-exact loop, the first slice, shipped on 2026-12-15,** built test-first, depth-first, on the web and
@@ -6447,6 +6447,77 @@ Those questions stay in kyoten's `audio.md`.
      - **Left to the build, for the owner to object to:** the second count's name; a voice going virtual and coming
        back over its sound's fade, so neither clicks; a margin about −60 dB, so a voice there does not flip each
        update; and how its elapsed time is counted under a rate changed while it is virtual.
+117. **Decided on 2026-12-20: the engine keeps its render order between quanta, and a change costs only where it
+     lands** (AUD-30's step 2, AUD-50; decisions 4, 6 and 37; SPEC.md § The render's order; RESEARCH.md § 24.3). The
+     owner took the recommendation once asked whether it was the state of the art: its cost is, its mechanism is not.
+     - **The problem.** Every make, connection, disconnect and free searches the whole order, Tarjan's over every
+       declared slot, in the quantum it lands in: 26 of sfx's 1,125 quanta. A play adds 8.0 µs to its quantum natively
+       and 8.3 µs on wasm, and the search alone is 2 to 3 µs at sfx's density, 42 µs in a full graph of 1,024 nodes
+       and about 300 µs at 4,096, growing with the slots declared. A voice pool moves a voice to its play's bus, so
+       every such move would search.
+     - **The peers:** Chromium's Web Audio, FMOD and miniaudio pull from the output each quantum, each node processed
+       once by a timestamp (Chromium's `AudioHandler::ProcessIfNecessary`), so they keep no order and a change costs
+       itself. Godot and Unreal route a voice by a field and run their buses as a tree, children first. Gecko sorts
+       again on a change, as the engine does now.
+     - **The rule:** the order is kept, and changed only where a command breaks it (Pearce and Kelly's dynamic
+       topological order, 2006). A make goes at the order's end; a free leaves a gap the render skips; a disconnect
+       breaks nothing; a connection from a node earlier in the order to a later one breaks nothing; and one the other
+       way moves only the nodes between its two ends that it reaches or that reach it. A connection that closes a
+       cycle, or a disconnect inside a muted one, runs the whole search, which mutes cycles as now. The render's path
+       and the API are unchanged, as SPEC said of this replacement.
+     - **Turned down:** a pull render as Chromium's, the mainstream mechanism, which walks the graph every quantum,
+       recursing on the audio thread or keeping its own stack, where the flat order neither recurses nor allocates
+       (SPEC.md § The render's order; decision 68's worklet stack); and the pool's moves on today's order, a stopgap.
+     - **Why:** a play, a voice moved to another bus and a DAW's edit while it plays each cost what they change, as in
+       every peer, and the render keeps its flat order.
+     - **Left to the build, for the owner to object to:** how a free's gap is filled, reused by a make or closed at
+       the next whole search; and the cases holding the kept order to the whole search's rule, every node after every
+       node that feeds it and the same nodes muted, on random graphs changed at random.
+118. **Decided on 2026-12-20: whether a voice is placed is a 2D-to-3D level inside it, never a route** (AUD-30's step
+     2, bringing step 7's 2D-to-3D blend forward; decisions 104, 110 and 119; RESEARCH.md § 24.3). The owner took the
+     recommendation once asked whether rewiring around the panner was the state of the art; it was not.
+     - **The problem.** A pooled voice is wired once, but its sound is placed or not. Web Audio's panner cannot pass a
+       sound through unchanged: at the listener its equal-power law puts a mono sound at 0.707 a side, where an
+       unplaced one is heard at 1.
+     - **The peers:** Unity's `spatialBlend`, "0.0 makes the sound full 2D, 1.0 makes it full 3D", "useful to morph
+       between the two modes"; FMOD's `set3DLevel`, from "solely 2D" to "solely 3D"; miniaudio's spatialization flag;
+       Godot's panning, the per-channel volumes a playback mixes with, computed by its 3D player or set flat by its 2D
+       one.
+     - **The rule:** a voice's panning takes a level from 0 to 1. At 0 it is heard as an unpanned sound is, through
+       the speakers' up-mix, its distance settings unheard; at 1 as the panner's equal-power law and distance models
+       place it; and between, the two blended. A play of an unplaced sound sets 0 and of a placed one 1, and a sound
+       may set a level between. Placement changes no connection.
+     - **Turned down:** rewiring an unplaced voice around its panner, a connection change for what every peer keeps
+       inside the voice.
+     - **Left to the build, for the owner to object to:** the level's name; how the two are blended, in gain, channel
+       by channel, as the peers' do; and whether a level changed while the voice plays glides, as a parameter's set
+       does (decision 108).
+119. **Decided on 2026-12-20: a real voice is one node, past Web Audio's, its buffer's playback levelled and panned in
+     one pass** (AUD-30's step 2, AUD-50's Done; decisions 2, 3, 103 to 106, 113, 115, 117 and 118; RESEARCH.md
+     § 24.3). The owner took the recommendation.
+     - **The problem.** A voice is three Web Audio nodes, a buffer source into a gain into a panner, each with its own
+       block and its own hop. With 64 voices rendering, the gain nodes cost 0.24 to 0.45 µs a voice a quantum
+       natively, 15 to 24 % of the chain's render, and the panners 0.6 to 0.7 µs; and a pool of them holds 192 node
+       rows.
+     - **The peers:** every game engine read runs a voice as one unit that reads, levels and pans in one pass:
+       miniaudio's sound is one node with its own pitch, gain, panner and spatializer; FMOD's channel a wavetable unit
+       into its fader, which levels and pans; Godot mixes each playback into its buses in one pass, with per-channel
+       volumes.
+     - **The rule:**
+       - **the lower tier gains a voice node** past Web Audio's (decision 3, Web Audio the model and not the limit):
+         a buffer source's playback, all that AUD-29, AUD-49 and AUD-50 built (the loop, rate and detune, the stop's
+         fade, the playhead and pause, a start again), with its own level and its panning, the panner's equal-power
+         law, distance models and position, and the 2D-to-3D level (decision 118), in one pass into its one output.
+         Its render is held sample for sample to the three nodes it replaces. The three stay, for a program that
+         builds its own graph;
+       - **the mixer makes one for each real voice at its make**, into the master. A play takes a free one whose
+         output is already its sound's bus, else any free one, its output moved to that bus (decision 117); sets its
+         buffer, level, pitch, place and 2D-to-3D level; and starts it again (decision 115).
+     - **Turned down:** keeping three Web Audio nodes a voice; and measuring a fused voice first, the pool waiting.
+     - **Why:** each voice's render loses its gain node and the blocks between its parts, the pool holds 64 node rows
+       where it would hold 192, and a play is a few sets and a start on a node already there, as in every peer.
+     - **Left to the build, for the owner to object to:** the node's name and options; how it shares the buffer
+       source's and the panner's render code, so each law is written once; and what its snapshot row carries.
 
 ## Where the truth is
 

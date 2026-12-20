@@ -84,6 +84,67 @@ kyoten's fps example (KYR-65).
   2. **The voice pool:** each real voice's chain wired once, at the mixer's make, so a play is a cue, a start and a
      set, and in a full graph searches no order (AUD-50's Done). **Asked first,** with what `examples/sfx`'s scene
      measures: how a chain wired once reaches its sound's bus, placed or not.
+     - **Laid out on 2026-12-20** (RESEARCH.md § 24.3, the peers read and the costs measured):
+       - **The problem.** A chain wired once at the mixer's make, a source into a gain into a panner, feeds one bus,
+         but each play names its sound's bus, and its sound is placed or not. Today every play makes its three nodes
+         and connects them, and every end frees them, so the engine searches its whole order, Tarjan's over every
+         declared slot, in each quantum either lands in: 26 of sfx's 1,125 quanta. A play adds 8.0 µs to its quantum
+         natively and 8.3 µs on wasm, about 2 to 3 µs of it the search at sfx's density, and the search alone is 42 µs
+         in a full graph of 1,024 nodes and about 300 µs at 4,096. Pooled, emulated on the lower tier, a play adds 0.0
+         and 0.3 µs.
+       - **The peers:** FMOD connects each play's fader and wavetable unit, and `setChannelGroup` moves a channel's
+         output; miniaudio attaches a node to a group; each pays only for the connection changed, since its graph is
+         pulled and keeps no order. Both keep placed or not inside the voice: FMOD's `set3DLevel`, miniaudio's
+         spatialization flag.
+       - **How the chain reaches its bus:**
+         - **(a) Its tail rewired as a play needs, on an order the engine keeps between quanta.** A play takes a free
+           chain last wired as it needs, its bus and its placement, and connects nothing; with none, any free chain,
+           its tail cut from its last bus and connected to the play's, two commands. The engine then changes its
+           order only where a command breaks it (Pearce and Kelly's dynamic topological order, 2006): a make goes at
+           the order's end, a free leaves a gap the render skips, a disconnect breaks nothing, a connection from a
+           node earlier in the order to a later one breaks nothing, and one the other way moves only the nodes
+           between its two ends that it reaches or that reach it. A connection closing a cycle, or a disconnect inside
+           a muted one, runs today's search, which mutes cycles as Web Audio does. The render's path is unchanged.
+           Every program on the lower tier gains it: a DAW's graph changed as it plays, and a page that makes a node a
+           play, as Web Audio's model has it. SPEC names it as the search's replacement, with no change to the API.
+           Its cost: an order position a slot, and a second path, held by cases to the full search's result on random
+           graphs changed at random. Not a stopgap.
+         - **(b) The same rewiring on today's order:** every rewire searches the whole order, 2 to 3 µs at sfx's
+           density, 42 µs in a full graph of 1,024 and about 300 µs at 4,096. Taking the chain already wired first
+           makes a rewire rare once each chain settles on a bus, never absent. A stopgap: (a) later.
+         - **(c) A pool per bus and placement,** each declared: no chain is ever rewired, so nothing searches; but the
+           voices are split, a bus with every chain busy stealing while another's sit idle, and a program declares a
+           count for each bus. No peer read does this.
+         - (A send gain for each voice and bus, each 0 or 1, rewires nothing, but renders 64 gains a bus every
+           quantum: left out.)
+       - **Placed or not:**
+         - **(i) Rewired around the panner:** an unplaced play's gain feeds its bus, a placed one's gain the panner
+           and the panner the bus, by the same means as the bus, and not at all when the chain taken was last wired
+           so. Nothing more renders, and the lower tier stays Web Audio's.
+         - **(ii) A panner that passes its input through,** a mode past Web Audio, as miniaudio's flag and FMOD's 3D
+           level are: no connection changes, but a panner renders for every unplaced voice. Web Audio's own panner
+           cannot pass a sound through unchanged: at the listener its equal-power law puts a mono sound at 0.707 a
+           side, where an unplaced one is heard at 1, so it is a new mode.
+       - **Recommended at first:** (a) with (i).
+       - **The owner asked whether each was the state of the art,** and the engines read after it (RESEARCH.md § 24.3)
+         answered: (a)'s cost is, its mechanism is not, Chromium's, FMOD's and miniaudio's graphs pulling from the
+         output and keeping no order; (i) is not, every peer keeping placement inside the voice, a blend or a flag;
+         and every game engine read runs a voice as one unit, which the layout had not offered. Asked again: (a), a
+         pull render or (b); a 2D-to-3D level or (i); a voice in one node, three nodes, or one measured first.
+       - **Decided** (the owner, 2026-12-20, each recommendation): (a), the engine's order kept between quanta
+         (decision 117); a 2D-to-3D level inside the voice (decision 118); and a real voice in one node past Web
+         Audio's, the mixer making one for each at its make (decision 119).
+       - **Its parts,** each test-first, proved by mutation and held by goldens on every leg:
+         1. **the kept order** (decision 117): the engine's order changed only where a command breaks it, the whole
+            search for a cycle, held on random graphs changed at random to the whole search's rule; and a connection
+            that fits, a make, a free and a disconnect searching nothing. FEATURES: Connections and fan-in, its
+            second rung;
+         2. **the voice node** (decisions 118 and 119): a buffer's playback, levelled and panned in one pass, with
+            its 2D-to-3D level, held sample for sample to a buffer source into a gain into a panner at 1 and to the
+            source into the gain at 0. FEATURES: A voice in one node, A 2D-to-3D blend;
+         3. **the mixer's pool:** one voice node for each real voice at the mixer's make; a play moving one only when
+            its bus differs; `examples/sfx`'s golden held, or recorded again with its reason where only a sum's order
+            moved; and a play in a full graph searching no order, AUD-50's Done. FEATURES: Voices.
   3. **Virtual voices** (decision 116): past the real voices and below −60 dB a voice goes virtual, 512 in all, and
      comes back from its elapsed time, or as its sound chooses from its start, resumed, or killed. It closes AUD-49.
      FEATURES: Virtual voices.
@@ -96,10 +157,10 @@ kyoten's fps example (KYR-65).
      compressor on a bus; game parameters and built-in parameters (distance, direction, elevation, speed). FEATURES:
      Sends and returns, Ducking, Game parameters, Built-in parameters.
   7. **The rest of spatial sound:** cones; air absorption, a low-pass by distance on step 5's biquad; Doppler, with
-     `playbackRate` and `detune` a-rate; head-relative sounds and the 2D-to-3D blend; occlusion and transmission as
-     filters the program sets; the inverse and exponential models held at `maxDistance`, and a curve; several
-     listeners, each sound heard by the nearest. FEATURES: Cones, Air absorption, Doppler, Head-relative sounds and a
-     2D-to-3D blend, Occlusion and transmission, Distance attenuation, Listener.
+     `playbackRate` and `detune` a-rate; head-relative sounds (the 2D-to-3D blend is step 2's, decision 118);
+     occlusion and transmission as filters the program sets; the inverse and exponential models held at
+     `maxDistance`, and a curve; several listeners, each sound heard by the nearest. FEATURES: Cones, Air absorption,
+     Doppler, Head-relative sounds, Occlusion and transmission, Distance attenuation, Listener.
   8. **Codecs and resampling:** Vorbis and Opus in Ogg (AUD-21); the voices' resampling ladder, cubic and band-limited
      (AUD-23), each sound's default rung asked first; a whole buffer's conversion (AUD-24); and whether a buffer holds
      16-bit samples, asked once the fps's samples' memory is measured. FEATURES: Vorbis, Opus in Ogg, Playback rate and
@@ -250,8 +311,9 @@ From the audit of 2026-12-16 (AUD-47's section).
      level and stop its own, the loop and the parameters kept. *Built 2026-12-19*, the start named in the snapshot's
      row alone, as decision 115's gate leaves the events no stale end to name (decision 115, Settled in step 1's build;
      SPEC.md § `audio::AudioBufferSourceNode`, § Proved by mutation);
-  2. the mixer's pool (AUD-30's second part, step 2), its question asked first.
-- **Done:** AUD-30's voice pool plays on chains wired once, and a play in a full graph searches no order.
+  2. the mixer's pool (AUD-30's second part, step 2), its question asked first: asked and decided on 2026-12-20
+     (decisions 117 to 119), a real voice one node the mixer makes at its make, on an order the engine keeps.
+- **Done:** AUD-30's voice pool plays on voices made once, and a play in a full graph searches no order.
 
 <a id="music"></a>
 ## AUD-31: adaptive music

@@ -1254,7 +1254,8 @@ natively. What it built is SPEC.md; how, session by session, follows.
          before it pushes them;
        - read this package's CI on `main`'s newest commit, and fix it first if red: GitHub's API is readable without
          signing in, and `gh` is not on the Mac (`curl -s https://api.github.com/repos/cosmic-canopy/kama-audio/actions/runs?per_page=3`,
-         then each job's `check-runs/<id>/annotations`, which carry the FAIL lines). A run's own FAIL line is an
+         then each job's `check-runs/<id>/annotations`, which carry the FAIL lines and, since `37eb9a3`, each record's fall
+         as a notice). A run's own FAIL line is an
          annotation even where the gate then skips it: on Windows' runners, which have no output, the native players'
          "the context was refused" lines are always there, green job or red;
        - kyoten records the sibling repositories' commits its gate builds in its `.siblings`
@@ -1298,19 +1299,48 @@ natively. What it built is SPEC.md; how, session by session, follows.
            163,492 and isolated 117,824; FEATURES' 148.1 KB · 2.73 MB and 163.5 KB · 2.76 MB, WAV's 1.5 KB. sfx's golden
            re-recorded on every leg: only its sums' order moved, by at most 2^-27, 154 dB below the scene's peak,
            read sample for sample against the old engine's render.
-       - **The loop's times** were not re-recorded: the Mac's load was 3 to 8 all session, kama's own session on it.
+       - **CI on `4919e24`** (run 50654034254): green on all three jobs.
+       - **Step 2's second part built, the voice node** (`08e5f9f`; decisions 118 and 119, what the build settled
+         recorded under each; SPEC.md § A voice in one node): `VoiceNode`, made from `VoiceOptions`, a buffer's
+         playback levelled and placed in one pass, `spatialBlend` taking it from unpanned to placed, blended in the
+         destination's layout. Each law is written once: the render plays a buffer source's buffer and a voice's at one
+         place, `applyGain` takes its parameter, `pan` is the panner's body, and the panner's checks and attributes are
+         `audio::graph`'s placing. `AudioParam`'s range is each parameter's own.
+         - **Its cases:** `voice-node` and `spatial-blend`, 9, on random scenes, the six render cases red against a
+           bare buffer source; held to the chain to the bit at 1 and at 0 on 60 seeds, and to the two chains blended on
+           30, steady and ramped. 65 mutations, all caught, two after the cases were sharpened for them (SPEC.md § Proved
+           by mutation, A voice in one node). 749 cases natively in debug, 729 on wasm under node.
+         - **What it measured,** under cachegrind in the `kama-dev` container (aarch64 Linux, `.scratch/aud45/linux/`'s
+           `cmp30*.sh`, HEAD against the tree, and `.scratch/aud30-pool/voice`'s probe, now with `count <shape>
+           <quanta>`): placed, 11 % fewer instructions than a source into a gain into a panner; unplaced, 1.2 % more
+           than the source into the gain. Three rewrites took the engine's own rise to +750 a second of audio for the
+           loop and +24,451 for sfx: the node passed by `const ref` where it was copied, `parametersOf` answering
+           whether its chain held every parameter, and the playback put back at its one call site, since a call of its
+           own cost each source about 25 instructions a quantum (KAUD-24, filed with `.scratch/kaud24/`).
+         - **Its records:** the web code 2.1 to 4.7 KB more a route, the voice's render in every engine; FEATURES' A
+           voice in one node and A 2D-to-3D blend built.
+       - **A parameter with nothing scheduled costs nothing at a quantum's end** (`77706eb`): the probe's profile
+         showed the voice at 0 paying for its twelve parameters past the chain's, each walked twice a quantum, empty or
+         not. Kept as it is now, the loop's render takes 4.5 % fewer instructions, sfx's 1.5 % fewer, and a voice at 0
+         6 % fewer than a source into a gain, at 1 12 % fewer than the chain. Three mutations: two caught, one
+         equivalent, `snapshotAt`, which nothing reads.
+       - **CI's annotations:** an ok line saying to lower a record is a notice (`37eb9a3`), so a fall's count is read
+         without signing in, as a rise's is from its FAIL line.
+       - **The loop's times** were not re-recorded: the Mac's load was 3 to 21 all session, kama's own session and the
+         container on it.
        - **Next:**
-         1. **CI on `4919e24` first,** and fix a red leg before anything else. Linux's instruction counts should fall
-            with sfx's 25 searches gone; a fall prints "lower the record", in a log that needs signing in.
-         2. **Step 2's second part, the voice node** (decisions 118 and 119; ROADMAP_DETAIL.md § AUD-30, the second
-            part's step 2, its part 2): a node past Web Audio's with a buffer source's whole playback, its own level,
-            the panner's law and the 2D-to-3D level, held sample for sample to a source into a gain into a panner at 1
-            and to the source into the gain at 0. The build settles its name and options, how it shares the three
-            nodes' render code so each law is written once, its snapshot row, the blend's name and law, and whether
-            a change of the blend glides; each recorded under its decision for the owner to object to.
-         3. **Step 2's third part, the mixer's pool:** one voice node a real voice at the mixer's make, a play moving
-            one only where its bus differs; AUD-50's Done.
-         4. **The loop's times on a quiet machine,** with the parameter pool's and the kept order's reasons.
+         1. **CI on `37eb9a3` first,** and fix a red leg before anything else. Linux's job should carry each fall as a
+            notice: lower `examples/loop/cost.json`'s and `examples/sfx/cost.json`'s instruction records with it
+            (`node tools/loop-cost.mjs instructions record [--example sfx] <record> <arch> <cc> <libc> <valgrind>
+            <kama> "<why>" runs=<n>,<n>,<n>`, the toolchain and the count as the notice gives them), the reason the
+            kept order (`4919e24`), the voice node (`08e5f9f`) and the fast path (`77706eb`) together.
+         2. **Step 2's third part, the mixer's pool:** one voice node a real voice at the mixer's make, a play moving
+            one only where its bus differs; `examples/sfx`'s golden held, or recorded again with its reason; AUD-50's
+            Done.
+         3. **`snapshotAt`,** written at each quantum's end and read by nothing: remove it with the context's memory
+            records, or give it its reader.
+         4. **The loop's times on a quiet machine,** with the parameter pool's, the kept order's and the fast path's
+            reasons.
 
        **At the session of 2026-12-19, its second** (the owner: "lets start the next session"):
        - **Step 0:** kyoten was four docs commits behind and pulled (`01efe07`), and kama-graphics fast-forwarded to

@@ -148,6 +148,47 @@ kyoten's fps example (KYR-65).
          3. **the mixer's pool:** one voice node for each real voice at the mixer's make; a play moving one only when
             its bus differs; `examples/sfx`'s golden held, or recorded again with its reason where only a sum's order
             moved; and a play in a full graph searching no order, AUD-50's Done. FEATURES: Voices.
+            - **Laid out on 2026-12-20, two questions its build raised** (RESEARCH.md § 24.4, the peers read and the
+              costs measured):
+              - **A voice at rest is not free here.** A voice node never started, or played out, costs 1,330 to 1,375
+                instructions and about 52 ns natively a quantum: its fifteen parameters' quantum end (850), its
+                snapshot row staged (415) and the render's visit (121), every quantum, whatever it plays. The pool's 64
+                at rest would cost 3.3 µs a quantum, 1.2 ms a second of audio, where the makes and connections they
+                replace cost sfx's plays about 35 µs a second, and a game's 50 plays a second 0.4 ms. Beside it, each
+                update places and drops every parameter the context declares, 135,000 instructions an update whatever
+                plays, 71 % of sfx's count, which updates every quantum. In Chromium a source at rest takes a silence
+                path, a finished one leaves the render, and a parameter is read only when its node renders; in
+                miniaudio a stopped node returns at once; and neither walks every node or parameter.
+                - **(a) The work of a quantum and of an update follows what changed, first** (a part of its own before
+                  the pool): the audio side ends the quantum for the parameters with something to do alone, a ramp
+                  or a call not yet passed, kept in a list as commands land and as each finishes; a node's snapshot
+                  row is staged when it changed; the render passes a source at rest, not started or ended, in a few
+                  instructions, as Chromium's silence path does; and the program side's update places and drops the
+                  parameters with a timeline or a call waiting alone. Every program gains, a page holding nodes at
+                  rest and sfx's offline count alike, and the pool then costs about nothing at rest. Its cost: the
+                  lists kept on both sides, each held by cases to today's results on random graphs. Not a stopgap.
+                - **(b) The pool made as plays need it:** a voice node made only when a play finds none free, and
+                  kept, so the pool grows to the most voices playing at once, about 6 in sfx's scene (0.3 µs a
+                  quantum at rest); but a game that once played 64 pays for 64 from then on. A stopgap ahead of (a).
+                - **(c) No pool:** each play makes, wires and frees its voice node as today, parts 1 and 2 having
+                  taken the search and the gain node; a play keeps its 7.1 to 7.3 µs and its end the release's walk,
+                  and AUD-50's Done says a play searches no order, which is already so.
+              - **A voice fading after its slot is freed.** A stopped or stolen voice fades over its sound's fade, 10
+                ms by default, and its end is read by the next update or the one after (decision 115's start again
+                waits for it), so its node is busy for one or two updates after its slot serves the next play. With a
+                node a voice, a steal at a full pool has no node to play on. Godot keeps a fading playback outside its
+                player's limit and allocates one a play; miniaudio makes a sound when none has ended; FMOD declares at
+                its init more channels than real voices. None makes a play wait.
+                - **(i) Spare voice nodes for fades, declared:** `MixerOptions` gains the voices that may fade out at
+                  once past those playing, 16 by default, made at the make with the rest, as decisions 6 and 36 have
+                  every budget; a play that finds none free in a burst past them waits, unheard, for the next update
+                  with one free, as a voice paused before its start waits (decision 113), never cut. FMOD's shape.
+                - **(ii) A voice node made when none is free, and kept:** never late; the pool grows past the voices
+                  to the most ever busy at once, within the context's declared rows, and a play can be refused by the
+                  graph's room, as today. Godot's and miniaudio's shape.
+                - **(iii) No spare:** a steal at a full pool waits for its victim's node, one or two updates late, 17
+                  to 33 ms at 60 frames a second.
+              - **Recommended:** (a) as a part of its own before the pool, with (i).
   3. **Virtual voices** (decision 116): past the real voices and below −60 dB a voice goes virtual, 512 in all, and
      comes back from its elapsed time, or as its sound chooses from its start, resumed, or killed. It closes AUD-49.
      FEATURES: Virtual voices.

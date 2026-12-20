@@ -3171,3 +3171,63 @@ page are not there; fmod.com gave the fetch no text). audiokinetic.com still ref
   - **What a pool holds:** 64 placed chains hold 192 of the 1,024 node rows by default, which are drawn at the
     context's make whether held or not, 192 of its 4,096 connections, and 64 panners' 640 of the 1,280 parameters
     past a node's own two (decisions 105 and 106), all for the mixer's life.
+
+### 24.4 A pool at rest, and a voice fading after its slot is freed (read and measured on 2026-12-20; AUD-30's second part, step 2's third part)
+
+What the pool's build asked first: the mixer makes a voice node for each real voice at its make (decision 119), so most
+of them sit at rest most of the time; and a voice stopped or stolen fades out over its sound's fade (decision 107) while
+its slot already serves the next play. What does a node at rest cost, here and in the peers, and where does a voice
+fading out play from?
+- **What a node at rest costs here** (the voice probe's shapes 5 to 7, in `.scratch/aud45/linux/cmp30/probe`: 64 voice
+  nodes into one gain, never started or played out, against the gain alone; an update a quantum; counted by cachegrind
+  in the `kama-dev` container, aarch64 Linux, and timed natively on the M4 at a load of 2.2 to 2.5, three runs of 20,000
+  quanta each):
+  - the gain alone takes 138,106 instructions a quantum and 5.1 µs; with 64 voices never started, 226,106 and 8.4 µs;
+    with 64 played out, 223,098 and 8.3 to 8.6 µs. So a voice at rest costs 1,330 to 1,375 instructions and about 52 ns a
+    quantum, and 64 of them 3.3 µs a quantum, 1.2 ms of each second of audio, where 64 playing, each a source into a
+    gain, cost 63 µs a quantum;
+  - where, a voice a quantum: its fifteen parameters' quantum end, 850 instructions (`Automation.endQuantum` 529,
+    `Engine.endQuanta` 281, `Engine.automate` 39), with nothing scheduled since `77706eb`; its snapshot row staged, 415
+    (`stageRows` 385, `stageSnapshot` 30); and the render's visit, 121;
+  - against what the pool saves: since the order is kept, a play's makes and connections add 7.1 to 7.3 µs to its
+    quantum and its end 0.6 to 1.0 µs (§ 24.3), so sfx's 13 plays in 3 s save about 35 µs a second, and the 64 voices at
+    rest would cost 35 times that. A game playing 50 sounds a second would save 0.4 ms a second against the same
+    1.2 ms;
+  - **the update's own walk:** `ContextState.settle` places and drops each parameter the context declares, two a row,
+    every update, whatever plays: 54,000 instructions in `settle` and 81,000 in `Timelines.dropPassed` an update at the
+    probe's options. sfx's count updates every quantum, so the two are 300 M of its 423 M instructions twice over
+    (aarch64, `cg-after-sfx`), 71 %; the loop's renders its whole length in one update, so
+    neither is among its profile's fourteen largest.
+- **The peers do next to nothing for a node at rest:**
+  - **Chromium** (at `e90d7c0d8b`, `third_party/blink/renderer/modules/webaudio/`): a source not playing is still pulled
+    by the node it feeds, but `AudioHandler::ProcessIfNecessary` takes
+    `if (silent_inputs && PropagatesSilence()) { SilenceOutputs(); ProcessOnlyAudioParams(frames_to_process); }`, and
+    `AudioBufferSourceHandler::PropagatesSilence()` is `!IsPlayingOrScheduled()`, so its `Process` never runs
+    (`audio_handler.cc`, `audio_buffer_source_handler.cc`). A finished source leaves the render:
+    `DeferredTaskHandler::BreakConnections()` calls `finished->BreakConnectionWithLock()`, which at a count of none
+    calls `DisableOutputsIfNecessary()` (`deferred_task_handler.cc`, `audio_handler.cc`). A parameter's timeline is
+    read only when its node processes (`AudioBufferSourceHandler::ComputePlaybackRate`'s `FinalValue()`), and one with
+    no events answers at once: `if (n_events == 0) { return false; }` (`audio_param_handler.cc`,
+    `HasSampleAccurateValues`). The per-quantum deferred tasks walk dirty sets alone, and no walk over every node or
+    parameter was found on either thread.
+  - **miniaudio** (0.11.26): `ma_node_read_pcm_frames` begins "Don't do anything if we're in a stopped state" and
+    returns (`miniaudio.h`, lines 75363–75366); a sound's volume, pan and pitch are values read as it processes, with no
+    timeline walked each block.
+- **A voice fading out after its slot is freed:**
+  - **Godot** (master, `servers/audio/audio_server.cpp`, `scene/audio/audio_stream_player_internal.cpp`): a stop sets
+    the playback `FADE_OUT_TO_DELETION`, and it stays in the server's playback list, fading over one mix step, until the
+    mix deletes it. `ensure_playback_limit` stops the oldest past `max_polyphony` and takes it from the player's list at
+    once, so a voice fading counts against no limit. Each play allocates its playback node
+    (`new AudioStreamPlaybackListNode()`), and no bound on the list was found.
+  - **miniaudio:** `ma_engine_play_sound` reuses a sound only once it is at its end, and otherwise allocates one, never
+    freeing them: "we don't ever actually free the sound objects" (lines 78528–78537).
+  - **FMOD Core 2.03:** `System::init`'s maxchannels is the "Maximum number of Channel objects available for playback,
+    also known as virtual voices", and "The maximum number of real playing Channels will be the limit set by
+    System::setSoftwareChannels" (`core-api-system.html`, `managing-resources-in-the-core-api.html` § 9.1.5, from the
+    CDN mirror): a pool declared at its init, larger than its real voices. "If the virtual Channel limit is hit then
+    Channels will be stolen", and a stolen one is "permanently stopped and will never return". The pages read do not
+    say whether a channel fading to its stop holds its place until the fade ends, or which channel is stolen.
+  - Unreal's concurrency pages gave the fetch no text, as § 23.3's 5.0 pages did not say either.
+- **So:** a pool is cheap in every peer because a voice at rest costs a check, and the work of a quantum and of an
+  update follows what changed; here it follows what is declared. And no peer makes a play wait for a voice fading out:
+  Godot and miniaudio make another, FMOD declares more channels than voices.

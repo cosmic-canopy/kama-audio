@@ -6560,9 +6560,22 @@ Those questions stay in kyoten's `audio.md`.
        may set a level between. Placement changes no connection.
      - **Turned down:** rewiring an unplaced voice around its panner, a connection change for what every peer keeps
        inside the voice.
-     - **Left to the build, for the owner to object to:** the level's name; how the two are blended, in gain, channel
-       by channel, as the peers' do; and whether a level changed while the voice plays glides, as a parameter's set
-       does (decision 108).
+     - **Settled in the build on 2026-12-20, for the owner to object to:**
+       - **the level is `spatialBlend`,** Unity's name: an a-rate `AudioParam` of the voice node, 0 by default, with a
+         nominal range of [0, 1], to which the render clamps the value it uses. It is the first parameter with a
+         narrower range, so `minValue()` and `maxValue()` became each parameter's own;
+       - **the blend is linear in gain, channel by channel, in the destination's layout.** Each of the destination's
+         channels is the unpanned frame mixed to them by the speaker rules, times 1 − blend, plus the placed frame
+         mixed to them, times blend, worked in float64 and rounded once. FMOD's and Unity's pan matrices blend in the
+         output speakers' layout. In the voice's own layout, Web Audio's speaker rules would make the blend wrong
+         wherever a buffer is wider than the destination: a quad's fronts are halved when mixed into stereo, where
+         stereo's are kept, so the placed part's level would hang on the buffer's channels. And a mono voice into 5.1
+         would jump from the centre at 0 to the fronts just above it. The cases hold the blend to the two chains'
+         renders blended so, steady and ramped, on 30 random scenes;
+       - **a change glides as any parameter's does:** a program ramps it, or gives it a smoothing time (decision 108).
+         A play sets it before the voice sounds, so it takes effect at once. A quantum in which the blend holds at 0
+         or at 1 costs nothing past the unpanned or the placed render, and one held at 0 reads no place; only a
+         quantum between pays for the blend.
 119. **Decided on 2026-12-20: a real voice is one node, past Web Audio's, its buffer's playback levelled and panned in
      one pass** (AUD-30's step 2, AUD-50's Done; decisions 2, 3, 103 to 106, 113, 115, 117 and 118; RESEARCH.md
      § 24.3). The owner took the recommendation.
@@ -6587,8 +6600,24 @@ Those questions stay in kyoten's `audio.md`.
      - **Turned down:** keeping three Web Audio nodes a voice; and measuring a fused voice first, the pool waiting.
      - **Why:** each voice's render loses its gain node and the blocks between its parts, the pool holds 64 node rows
        where it would hold 192, and a play is a few sets and a start on a node already there, as in every peer.
-     - **Left to the build, for the owner to object to:** the node's name and options; how it shares the buffer
-       source's and the panner's render code, so each law is written once; and what its snapshot row carries.
+     - **Settled in the build on 2026-12-20, for the owner to object to:**
+       - **`VoiceNode`, made with `VoiceOptions`:** a buffer source's options (`source`), its `gain`, its
+         `spatialBlend` and a panner's options (`panner`). Each existing type is reused, so their defaults and checks
+         are written once. Its calls are the buffer source's and the panner's, under their names, and `gain()` is a
+         gain node's. It has 15 parameters: its rate and detune in its own row, as a buffer source's; then its gain
+         and its blend; then the panner's eleven, each at the panner's index plus 4. It takes seven chunks of the
+         pool, so the default 1,280 holds 91 voices;
+       - **each law is written once.** The render plays a buffer source's buffer and a voice's at one place, where it
+         played a buffer source's before, as a call of its own would cost each source about 25 instructions a quantum
+         (KAUD-24: kama gives every function external linkage, so clang does not inline one called once). `applyGain` takes the
+         parameter it reads, a gain node's or a voice's. `pan`, which was `renderPanner`'s body,
+         takes the parameters that place a node from where its own begin, and a voice's blend. The panner's checks,
+         its make's values and its attributes moved to `audio::graph`'s placing, which both nodes call. The kind's
+         `plays()` replaced three matches;
+       - **its snapshot row is a buffer source's:** its rate and detune, its playhead and the start it belongs to.
+         Its other parameters' values are in its chunks' rows, as a panner's are;
+       - **its cases hold it to the chain it stands for, to the bit,** on 60 random scenes each at a blend of 1 and
+         of 0: its calls' answers, its end, its playhead and its context's counts the chain's too.
 
 ## Where the truth is
 

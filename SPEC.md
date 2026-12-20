@@ -1257,7 +1257,9 @@ RESEARCH.md § 12).
 - **A node answers its parameters:** `GainNode.gain()` and `ConstantSourceNode.offset()`, each a fresh `AudioParam`
   holding a counted copy of its node's row (decision 34), so a parameter kept outlives a node dropped and its timeline
   is never another node's. It is `Copyable`, as a node is. Both parameters are a-rate (decision 41), their
-  `defaultValue()` 1, their `minValue()` and `maxValue()` the finite float32s, ±3.4028235e38.
+  `defaultValue()` 1, their `minValue()` and `maxValue()` the finite float32s, ±3.4028235e38. A voice's
+  `spatialBlend()` is the first parameter with a narrower range, [0, 1] (decision 118). A value outside it is taken,
+  and the render clamps the value it uses, as Web Audio's computed value is clamped to its nominal range.
 - **`value()` is Web Audio's `[[current value]]`:** a gain's 1 or a constant's options' `offset` at the make; what
   `setValue(value:)` set, at once; and, once an update has rendered a quantum since, the value the audio side computed
   at that quantum's first frame, read from the snapshot the update took (decision 55). A node the snapshot's row does
@@ -1377,7 +1379,8 @@ Decisions 105 and 106: a node's parameters past its own two come from one pool a
   (`LISTENER_CHUNKS`), so it takes nothing from `parameterCapacity`. Its row is the one past the destination's, and its
   id the one past the destination's, which no node holds.
 - **An attribute is a parameter no `AudioParam` answers** (decision 106): a panner's `panningModel`, `distanceModel`,
-  `refDistance`, `maxDistance` and `rolloffFactor` are its parameters 6 to 10, from the pool, set by an `Assign`
+  `refDistance`, `maxDistance` and `rolloffFactor` are its parameters 6 to 10, and a voice's its 10 to 14, from the
+  pool, set by an `Assign`
   command, never automated. The program side keeps the exact float64 set, which its getter answers; `Assign` carries it
   as a float32, the value the render uses: a cast that rounds to the nearest, and goes to infinity past the largest
   finite float32, which the setters' ranges leave nothing to reach.
@@ -1386,7 +1389,7 @@ Decisions 105 and 106: a node's parameters past its own two come from one pool a
   time (decision 108), and its link in its chain, and its snapshot's row, 96 bytes in three copies since a row holds a
   playhead and the start it belongs to (decisions 113 and 115), which a chunk's holds none of
   (§ `audio::OfflineAudioContext`, What each declared row costs). At the default 1,280, a panner's nine for each of
-  128 panners, 153,600 bytes.
+  128 panners, 153,600 bytes. A voice takes seven chunks, fourteen places, so the default holds 91 voices.
 
 ### The curve
 
@@ -2053,6 +2056,120 @@ panner's render):
   standing at (2, 1, −4) by the "linear" one, the listener rising 1.5 m and, over the second half, turning from −z to
   +x. Its error's power is 1.6e-15 of the reference's (−148.0 dB), the float32 samples' own rounding, held within
   2e-15, then to `tests/goldens/panning.hash`, the same on every leg under `reproducible-float`.
+
+## A voice in one node
+
+**`audio::VoiceNode`, a node past Web Audio's: a buffer's playback, levelled and panned in one pass** (AUD-30's second
+part, step 2's second part; decisions 3, 118 and 119; RESEARCH.md § 24.3). It is what Web Audio builds of a buffer
+source into a gain into a panner, as every game engine read runs a voice: one unit that reads, levels and pans. The
+three nodes stay, for a program that builds its own graph.
+
+### `audio::VoiceNode`
+
+- **Made like every node** (decisions 4, 34, 35 and 105), with `VoiceNode.make(context:, options:)`, a counted resource
+  with a bare hand-off that moves. `VoiceOptions.make()` holds:
+  - a buffer source's options, `source` (`AudioBufferSourceOptions`, without its buffer);
+  - its level, `gain`, 1;
+  - its `spatialBlend`, 0;
+  - a panner's options, `panner` (`PannerOptions`).
+
+  Each is at Web Audio's defaults, so a voice of the defaults is heard as a buffer source into a gain of 1.
+- **Its make sends its kind, with its playback's rate and detune, then its seven chunks, then each value that is not
+  its default:** as text, `made voice 0:1 at rate 1 detune 0`, seven `chain …`, then its level's, its blend's and its
+  panner's values as `assign`s, in that order. It has fifteen parameters: its own two, then twelve in six chunks, then
+  one of a seventh chunk's two.
+  - Parameters 0 and 1 are `playbackRate` and `detune`, in its own row, as a buffer source's are.
+  - 2 is `gain`, and 3 is `spatialBlend`.
+  - 4 to 14 are a panner's eleven, each at the panner's index plus 4 (`VOICE_PLACE`), so the panner's law reads them as
+    its own.
+- **Its playback is a buffer source's, whole** (§ The buffer player). Each of these answers as the buffer source's
+  does, through the hold both share:
+  - `setBuffer(buffer:)` and `buffer()`;
+  - `start(when:, offset:, duration:)`, `stop(when:)` and `stopWithFade(when:, fade:)`;
+  - `pause(when:, fade:)` and `resume(when:, fade:)`;
+  - `ended()`, `startFrame()` and `playbackPosition()`;
+  - `loop()`, `loopStart()`, `loopEnd()` and their setters;
+  - `playbackRate()` and `detune()`, k-rate.
+
+  It starts again once its end is read (decision 115). Its snapshot row is a buffer source's: its rate's and detune's
+  values, its playhead, and the start the playhead belongs to.
+- **Its level is `gain()`,** a gain node's `gain`: a-rate, 1 by default, unbounded.
+- **Its place is a panner's.** It has the panner's six a-rate parameters, `positionX()` to `orientationZ()`, unbounded.
+  It has the panner's five attributes, `panningModel()` to `rolloffFactor()`, with their setters and the panner's
+  refusals. The checks, the make's values and the attributes are in `audio::graph`'s placing, which the panner shares,
+  so each is written once.
+- **`spatialBlend()` blends it from unpanned to placed** (decision 118), as Unity's `spatialBlend` and FMOD's 3D level
+  do. It is a-rate, 0 by default, with a `minValue()` of 0 and a `maxValue()` of 1. A value outside them is taken, as
+  Web Audio takes any value, and the render clamps the value it uses.
+- **A make's refusals change nothing.** In order:
+  1. `Range` for a loop point that is not finite;
+  2. the panner's `Range` and `NotSupported`;
+  3. `TooManyCommands` with no room in the backlog for its make, its seven chunks and the values it sets;
+  4. `TooManyParameters` with the pool short of seven chunks;
+  5. `TooManyNodes`.
+
+  The first two come before anything is taken. Each later call answers as the buffer source's or the panner's does.
+- **A voice has no input and one output.**
+
+### The voice's render
+
+The engine's render plays a voice's buffer and a buffer source's at one place, then fades each. Then `levelAndPlace`
+and `pan` render a voice's level and its place, `pan` shared with the panner's render.
+- **Its playback is a buffer source's render** (§ The buffer player), into its own block, with its pause's level and
+  its stop's fade. The block holds the buffer's channels, up to the capacity, down-mixed when there are more.
+- **Then its level:** each channel is multiplied by its `gain`'s value at each frame, as in a gain node's render
+  (`applyGain`).
+- **Then its place, by its `spatialBlend`,** clamped to [0, 1]:
+  - **held at 0 through the quantum,** its block is left as it is, and it is heard as a buffer source into a gain. Its
+    channels are its buffer's, the destination's up-mix places it, and its place and distance are unheard and unread;
+  - **held at 1,** it is placed as a panner places its input (§ The panner's render). A wider block is first
+    down-mixed to stereo, by the same float32 steps that mix a panner's input. Its output is stereo, or in nodes of one
+    channel its down-mix;
+  - **otherwise, it is heard as the speakers hear it.** At each frame, each of the destination's channels is the
+    unpanned frame mixed to them by the speaker rules, times 1 − blend, plus the placed frame mixed to them, times
+    blend. This is worked in float64 and rounded once, and the block then carries the destination's channels.
+- **Why the blend is worked in the destination's layout:** the peers' blend is linear in gain, channel by channel
+  (decision 118), and FMOD's and Unity's pan matrices blend in the output speakers' layout. The voice's own layout
+  would be wrong under Web Audio's speaker rules wherever a buffer is wider than the destination: a quad's fronts are
+  halved when it is mixed into stereo, where stereo's are kept.
+- **Held sample for sample:** at a blend of 0 a voice renders what a buffer source into a gain renders, and at 1 what
+  that gain into a panner renders. Each takes the same float32 steps in the same order, so the two are the same to the
+  bit. Its end, its playhead and its context's counts are the same too, the quanta down-mixed among them.
+- **What it saves:** two nodes' blocks and the hops between them, the gain's copy of its input, the panner's mix of
+  its own, and two node rows. Counted under cachegrind, the release build on the pin, aarch64 Linux, for 64 voices each
+  looping a mono second into one bus:
+  - **placed,** 2,145,723 instructions a quantum, against 2,409,467 for a buffer source into a gain into a panner:
+    11 % fewer;
+  - **unplaced,** 1,569,533, against 1,550,461 for a buffer source into a gain: 1.2 % more. It saves the gain's mix,
+    but each of the 12 parameters the voice has past the chain's (its blend and its place) is brought to the end of
+    each quantum, held or not;
+  - **between,** 3,224,635: a third more than the chain placed, each frame mixed both ways.
+
+### Tested
+
+`tests/src/voice_node_tests.kama`, the `voice-node` and `spatial-blend` cases, nine of them, each scene drawn at
+random from a seed: the context's channels and capacity, the buffer's channels, length and rate, its loop points, its
+rate and detune set and changed, its level set and ramped, its place set and moved, the distance model and its
+settings, the listener moved, and its start, offset, duration, stop, fade, pause and resume, a third of them left at
+Web Audio's defaults. The six render cases were seen red against a voice rendered as a bare buffer source; the three
+of its make and calls, green on their first run, and the sharpenings the mutations asked for were proved by mutation
+(§ Proved by mutation, A voice in one node):
+- `voice-node`: at a blend of 1, on 60 seeds, a voice holds a buffer source into a gain into a panner to the bit,
+  every channel and every frame, its calls' answers, its end, its playhead, its start and its context's counts the
+  chain's; 56 of the 60 sound, and fewer than 45 fails the case;
+- `voice-node`: at a blend of 0, on the same seeds, a buffer source into a gain, the same way;
+- `spatial-blend`: on 30 seeds, at 0.25, 0.5 and 0.75 and ramped from 0 to 1 over the render, a voice holds the two
+  chains' renders blended in gain at its value at each frame, within 10^−6, and its calls, end and counts the placed
+  chain's;
+- `spatial-blend`: a blend of 3 and one of −2, on 12 seeds, render as 1 and 0 to the bit, and one ramped from −2 to 3
+  as the chains blended at the value clamped; `spatialBlend()` answers 0 in [0, 1], a copy of it the same, and
+  `gain()` 1, unbounded;
+- `voice-node`: its options arrive, a buffer source's, a gain's and a panner's, Web Audio's defaults when not set, and
+  its setters refuse as the panner's;
+- `voice-node`: a make refuses a loop point not finite, the panner's settings out of range, HRTF, and a pool short of
+  seven chunks, changing nothing, and a pool of seven chunks takes it;
+- `voice-node`: a make needs room in the backlog for its make, its seven chunks and each value it sets;
+- `voice-node`: started again at its end, placed and unplaced, as the chain started again, to the bit.
 
 ## The upper tier: `audio::sound`
 
@@ -6261,3 +6378,39 @@ cycle, and its clearing of the nodes found when it finds a cycle, which the whol
 - **One is equivalent:** a make appended while a whole search is due, which that search overwrites; it cannot overrun
   the order, since the order holds at most the nodes not muted at the last search and a quantum makes nodes only in
   slots then free.
+
+### A voice in one node (AUD-30's second part, step 2's second part, decisions 118 and 119, 2026-12-20)
+
+**65 mutations of the voice node, all caught, two after the cases were sharpened for them** (`.scratch/`'s runner, the
+tests natively in debug, each file restored byte for byte; kama refused none). The six render cases were seen red
+against a voice rendered as a bare buffer source; the three of its make and calls were green on their first run and
+are proved here. Two survived the first run, and the cases were sharpened for them:
+- a blend above 1 left unclamped, which no steady blend reaches, since a blend held at 1 or more is placed whole,
+  caught once a ramp from −2 to 3 crosses it;
+- a blended quantum's fold not counted, caught once a voice's calls, end and counts at a blend between are held to the
+  placed chain's.
+
+Three changes came after the first run, each to cost: the fade moved into the sources' arms; the playback rendered at
+one place for both kinds, where the render had it before; and a blend held at 0 checked before the place is read.
+Their 19 mutations are counted here, and the 14 of the first runs on code they rewrote were each caught there too.
+- **its render:** a voice never levelled nor placed, not played, or not levelled; a buffer source played nothing, or
+  levelled as a voice; a played source's fade dropped, a voice's after its place, and a constant's; an ended playback
+  rendered;
+- **its level and place:** no level; its level read from its blend; its place read a parameter on; a blend held at 0
+  placed; a blend's start read as 1; its steadiness unread;
+- **the panner's law, shared:** a blend held between placed whole; a block wider than stereo not mixed down, the mix
+  down overwriting or its first unweighted;
+- **the blend:** swapped; worked in the voice's own channels; the unpanned or the placed not mixed to the speakers; a
+  ramped blend or a moving place held at its first; a blended input not mixed down, `mixedTo` keeping its last, a
+  stereo input read as mono; a blended fold not halved, nor counted; a placed frame with no distance; the block's
+  channels kept; a blend above 1 or below 0 unclamped;
+- **the parameters' read:** past its count; walking to no row; always whole; whole by its first;
+- **its kind:** no buffer played; no source; its parameters one short; its level 0 and its blend 1 at its make; its
+  place's defaults unshifted; its rate its detune;
+- **its make and calls:** a make counting no level or no blend; sending no level or no blend; placing from 0; taking a
+  loop point not finite or a panner's refusal; setting no loop; its blend's range to 2; its positionY its Z, its
+  orientationZ its Y; its refDistance set at a panner's; its gain its blend; its setLoopEnd setting its start; its
+  options' blend 1 and gain 0 by default;
+- **`AudioParam`'s range:** a copy losing it; its floor unset;
+- **the placing shared with the panner:** the panning model read at a panner's place; the make's `refDistance` sent to
+  a panner's.

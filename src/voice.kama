@@ -1,0 +1,239 @@
+// audio::VoiceNode, a voice in one node, past Web Audio's (decisions 3, 118 and 119): a buffer's playback, levelled and
+// panned in one pass into its one output, where Web Audio takes a buffer source into a gain into a panner.
+//
+// - **Made like every node** (decisions 4, 34, 35 and 105): `VoiceNode.make(context:, options:)` takes a row, and from
+//   the context's pool seven chunks, its parameters past its own two, with `VoiceOptions`' values: a buffer source's,
+//   its level and its blend, and a panner's, Web Audio's defaults when not set.
+// - **Its playback is a buffer source's,** whole (decisions 46, 49, 50, 107, 111, 113 and 115): its buffer, set with
+//   `setBuffer(buffer:)` whenever it is not playing; its loop; `playbackRate` and `detune`, k-rate; a start, a stop, a
+//   stop with a fade, a pause and a resume; its end, its start's frame and its playhead; and a start again once its end
+//   is read. Each call answers as the buffer source's does, and is written once, behind the hold both share.
+// - **Its level is `gain()`,** a gain node's `gain`: a-rate, 1 by default, unbounded.
+// - **Its place is a panner's** (decisions 105 and 106): its position and orientation, six a-rate parameters, and its
+//   five attributes, each with the panner's refusals, written once in `audio::graph`'s placing.
+// - **`spatialBlend()` blends it from unpanned to placed** (decision 118): a-rate, 0 by default, its nominal range
+//   [0, 1], to which the render clamps it. At 0 the voice is heard as a buffer source into a gain, its channels as its
+//   buffer's, and its place and distance unheard; at 1 as that gain into a panner, stereo; and between, each output
+//   channel the two in gain, `(1 - blend)` times the unpanned, mixed up to the voice's channels by the speaker rules,
+//   plus `blend` times the placed, worked in float64 and rounded once.
+// - **Its render is held sample for sample** to the buffer source into the gain at 0, and into the gain into the panner
+//   at 1, every frame and every channel, the same float32 steps in the same order.
+// - **A voice has no input and one output.**
+
+import { audio::graph::NodeHold, audio::graph::NodeKind, audio::graph::NodeLink, audio::graph::ContextKey,
+         audio::graph::Looping, audio::graph::VOICE_GAIN, audio::graph::VOICE_BLEND, audio::graph::VOICE_PLACE,
+         audio::graph::placeRefusal, audio::graph::placeAssigns, audio::graph::assignPlace, audio::graph::panningModelOf,
+         audio::graph::setPanningModelOf, audio::graph::distanceModelOf, audio::graph::setDistanceModelOf,
+         audio::graph::refDistanceOf, audio::graph::setRefDistanceOf, audio::graph::maxDistanceOf,
+         audio::graph::setMaxDistanceOf, audio::graph::rolloffFactorOf, audio::graph::setRolloffFactorOf, AudioNode,
+         BaseAudioContext, AudioError, AudioParam, AudioBuffer, AudioBufferSourceOptions, PannerOptions, PanningModelType,
+         DistanceModelType };
+
+export { VoiceNode, VoiceOptions };
+
+// Where the voice's panner parameters begin, as a panner's attributes' calls take it.
+comptime int32 PLACE = cast<int32>(VOICE_PLACE);
+
+// A voice's options: a buffer source's, but its buffer, which a value cannot hold; its level; its blend; and a
+// panner's.
+type value VoiceOptions {
+    public AudioBufferSourceOptions source = AudioBufferSourceOptions.make();
+    public float32 gain = 1;
+    public float32 spatialBlend = 0;
+    public PannerOptions panner = PannerOptions.make();
+
+    public ctor make() {
+        this.source = AudioBufferSourceOptions.make();
+        this.gain = 1;
+        this.spatialBlend = 0;
+        this.panner = PannerOptions.make();
+    }
+}
+
+type resource VoiceNode implements AudioNode, Copyable<This>(bare: give) {
+    NodeHold hold;
+
+    private ctor adopt(NodeHold hold) { this.hold = give hold; }
+
+    // A voice in `context`, its make sent with its playback's values, then each of its level's, its blend's and its
+    // panner's that is not its default. `Range` for a loop point not finite or a panner's value out of its range, then
+    // `NotSupported` for "HRTF", before anything is taken; then the make's own (`NodeHold.take`), `TooManyParameters`
+    // among them when the pool has fewer than its seven chunks free; and a refusal changes nothing.
+    public ctor Result<VoiceNode, AudioError> make(BaseAudioContext context, VoiceOptions options) {
+        AudioBufferSourceOptions so = options.source;
+        if (!(so.loopStart - so.loopStart == 0) || !(so.loopEnd - so.loopEnd == 0)) {
+            return Result::Err(error: AudioError::Range);
+        }
+        Optional<AudioError> refused = placeRefusal(options: options.panner);
+        match (refused) {
+            case Some(value: e): { return Result::Err(error: e); }
+            case None: { }
+        };
+        isize more = placeAssigns(options: options.panner);
+        if (options.gain != 1) { more = more + 1; }
+        if (options.spatialBlend != 0) { more = more + 1; }
+        Result<NodeHold, AudioError> taken =
+            NodeHold.take(context: context, kind: NodeKind::Voice(playbackRate: so.playbackRate, detune: so.detune),
+                          more: more);
+        NodeHold h = match (give taken) {
+            case Ok(value: x): give x;
+            case Err(error: e): { return Result::Err(error: e); }
+        };
+        // The backlog's room for each was checked at the take, so none is refused.
+        Result<Unit, AudioError> looped = h.setLooping(loop: so.loop, start: so.loopStart, end: so.loopEnd);
+        if (options.gain != 1) {
+            Result<Unit, AudioError> a = h.assign(index: cast<int32>(VOICE_GAIN), value: cast<float64>(options.gain));
+        }
+        if (options.spatialBlend != 0) {
+            Result<Unit, AudioError> a = h.assign(index: cast<int32>(VOICE_BLEND), value: cast<float64>(options.spatialBlend));
+        }
+        assignPlace(h: h, options: options.panner, first: PLACE);
+        return Result::Ok(value: VoiceNode.adopt(hold: give h));
+    }
+
+    public ctor copy(ref VoiceNode source) { this.hold = copy source.hold; }
+
+    // ---- its playback, a buffer source's ----------------------------------------------------------------------------
+
+    // Web Audio's `playbackRate`: 1 by default, unbounded, k-rate.
+    public fn AudioParam playbackRate() { return this.param(index: 0, fallback: 1); }
+
+    // Web Audio's `detune`, in cents: 0 by default, unbounded, k-rate.
+    public fn AudioParam detune() { return this.param(index: 1, fallback: 0); }
+
+    // Its buffer: none until it is set, then the buffer set, shared (`AudioBufferSourceNode.buffer`).
+    public fn Optional<AudioBuffer> buffer() { return this.hold.buffer(); }
+
+    // Sets its buffer whenever it is not playing, each set replacing the last (`AudioBufferSourceNode.setBuffer`).
+    public fn Result<Unit, AudioError> setBuffer(AudioBuffer buffer) { return this.hold.setBuffer(buffer: give buffer); }
+
+    // Starts it at `when`, `offset` seconds into its buffer, for `duration` seconds of it or to its end, and again once
+    // its end is read (`AudioBufferSourceNode.start`).
+    public fn Result<Unit, AudioError> start(float64 when, float64 offset, Optional<float64> duration) {
+        return this.hold.startBuffer(when: when, offset: offset, duration: duration);
+    }
+
+    // Stops it at `when` (`AudioBufferSourceNode.stop`), or with a fade over `fade` seconds (`stopWithFade`).
+    public fn Result<Unit, AudioError> stop(float64 when) { return this.hold.stop(when: when); }
+
+    public fn Result<Unit, AudioError> stopWithFade(float64 when, float64 fade) {
+        return this.hold.stopWithFade(when: when, fade: fade);
+    }
+
+    // Pauses it, and resumes it, with a fade over `fade` seconds from `when` (`AudioBufferSourceNode.pause`, `resume`).
+    public fn Result<Unit, AudioError> pause(float64 when, float64 fade) { return this.hold.pause(when: when, fade: fade); }
+
+    public fn Result<Unit, AudioError> resume(float64 when, float64 fade) { return this.hold.resume(when: when, fade: fade); }
+
+    // Whether it has ended, the frame it started on, and where it reads in its buffer, in seconds, each as a buffer
+    // source's answers, read by an `update()` (`AudioBufferSourceNode.ended`, `startFrame`, `playbackPosition`).
+    public const fn bool ended() { return this.hold.ended(); }
+
+    public const fn Optional<int64> startFrame() { return this.hold.startFrame(); }
+
+    public const fn Optional<float64> playbackPosition() { return this.hold.playbackPosition(); }
+
+    // Web Audio's `loop`, `loopStart` and `loopEnd`, in seconds, and their setters (`AudioBufferSourceNode`'s).
+    public const fn bool loop() { return this.hold.looping().loop; }
+
+    public const fn float64 loopStart() { return this.hold.looping().start; }
+
+    public const fn float64 loopEnd() { return this.hold.looping().end; }
+
+    public fn Result<Unit, AudioError> setLoop(bool loop) {
+        Looping l = this.hold.looping();
+        return this.hold.setLooping(loop: loop, start: l.start, end: l.end);
+    }
+
+    public fn Result<Unit, AudioError> setLoopStart(float64 loopStart) {
+        Looping l = this.hold.looping();
+        return this.hold.setLooping(loop: l.loop, start: loopStart, end: l.end);
+    }
+
+    public fn Result<Unit, AudioError> setLoopEnd(float64 loopEnd) {
+        Looping l = this.hold.looping();
+        return this.hold.setLooping(loop: l.loop, start: l.start, end: loopEnd);
+    }
+
+    // ---- its level and its blend -------------------------------------------------------------------------------------
+
+    // Its level, a gain node's `gain`: a-rate, 1 by default, unbounded.
+    public fn AudioParam gain() { return this.param(index: cast<int32>(VOICE_GAIN), fallback: 1); }
+
+    // Its blend from unpanned, 0, to placed, 1 (decision 118): a-rate, 0 by default, clamped to [0, 1] where it is used.
+    public fn AudioParam spatialBlend() {
+        NodeHold h = copy this.hold;
+        return AudioParam.ranged(hold: give h, index: cast<int32>(VOICE_BLEND), defaultValue: 0, minValue: 0, maxValue: 1);
+    }
+
+    // ---- its place, a panner's ---------------------------------------------------------------------------------------
+
+    // A panner's `positionX`, `positionY` and `positionZ`: a-rate, 0 by default, unbounded.
+    public fn AudioParam positionX() { return this.param(index: PLACE, fallback: 0); }
+
+    public fn AudioParam positionY() { return this.param(index: PLACE + 1, fallback: 0); }
+
+    public fn AudioParam positionZ() { return this.param(index: PLACE + 2, fallback: 0); }
+
+    // A panner's `orientationX`, `orientationY` and `orientationZ`: a-rate, 1, 0, 0 by default, unbounded.
+    public fn AudioParam orientationX() { return this.param(index: PLACE + 3, fallback: 1); }
+
+    public fn AudioParam orientationY() { return this.param(index: PLACE + 4, fallback: 0); }
+
+    public fn AudioParam orientationZ() { return this.param(index: PLACE + 5, fallback: 0); }
+
+    // A panner's attributes, each with its refusals (`PannerNode`'s).
+    public const fn PanningModelType panningModel() { return panningModelOf(h: this.hold, first: PLACE); }
+
+    public fn Result<Unit, AudioError> setPanningModel(PanningModelType panningModel) {
+        return setPanningModelOf(h: this.hold, first: PLACE, panningModel: panningModel);
+    }
+
+    public const fn DistanceModelType distanceModel() { return distanceModelOf(h: this.hold, first: PLACE); }
+
+    public fn Result<Unit, AudioError> setDistanceModel(DistanceModelType distanceModel) {
+        return setDistanceModelOf(h: this.hold, first: PLACE, distanceModel: distanceModel);
+    }
+
+    public const fn float64 refDistance() { return refDistanceOf(h: this.hold, first: PLACE); }
+
+    public fn Result<Unit, AudioError> setRefDistance(float64 refDistance) {
+        return setRefDistanceOf(h: this.hold, first: PLACE, refDistance: refDistance);
+    }
+
+    public const fn float64 maxDistance() { return maxDistanceOf(h: this.hold, first: PLACE); }
+
+    public fn Result<Unit, AudioError> setMaxDistance(float64 maxDistance) {
+        return setMaxDistanceOf(h: this.hold, first: PLACE, maxDistance: maxDistance);
+    }
+
+    public const fn float64 rolloffFactor() { return rolloffFactorOf(h: this.hold, first: PLACE); }
+
+    public fn Result<Unit, AudioError> setRolloffFactor(float64 rolloffFactor) {
+        return setRolloffFactorOf(h: this.hold, first: PLACE, rolloffFactor: rolloffFactor);
+    }
+
+    // ---- its connections ---------------------------------------------------------------------------------------------
+
+    // Connects this node's output to `destination`'s input (`AudioNode`'s contract).
+    public fn Result<Unit, AudioError> connect(AudioNode destination) { return this.hold.connect(destination: destination); }
+
+    // Disconnects every connection out of this node, and the one to `destination` (`AudioNode`'s contract).
+    public fn Result<Unit, AudioError> disconnect() { return this.hold.disconnect(); }
+
+    public fn Result<Unit, AudioError> disconnectFrom(AudioNode destination) {
+        return this.hold.disconnectFrom(destination: destination);
+    }
+
+    // `numberOfInputs` and `numberOfOutputs`: a voice has no input, and one output.
+    public const fn int32 numberOfInputs() { return 0; }
+
+    public const fn int32 numberOfOutputs() { return 1; }
+
+    public unsafe const fn NodeLink linkFor(ContextKey key) { return this.hold.link(); }
+
+    fn AudioParam param(int32 index, float32 fallback) {
+        NodeHold h = copy this.hold;
+        return AudioParam.of(hold: give h, index: index, defaultValue: fallback);
+    }
+}

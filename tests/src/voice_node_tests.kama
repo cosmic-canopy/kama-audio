@@ -1,0 +1,915 @@
+// voice-node and spatial-blend: a voice in one node, past Web Audio's (AUD-30's second part, step 2's second part; AGENTS.audio.md
+// decisions 118 and 119, with decisions 46, 105 to 108, 113 and 115).
+// - At a `spatialBlend` of 1 a voice renders as a buffer source into a gain into a panner, and at 0 as the source into
+//   the gain: the same samples to the bit, every channel and every frame, whatever its buffer, its playback, its level
+//   and its place, drawn at random; its calls answer as the chain's, and its end and its playhead are the source's.
+// - Between, it is heard as the speakers hear it: the unpanned and the placed, each mixed to the destination's
+//   channels by the speaker rules, blended in gain, `(1 - blend)` and `blend`, channel by channel; held to the two
+//   chains' renders blended so, steady and ramped, whatever the buffer's channels and the destination's. A blend
+//   outside [0, 1] is clamped where it is used, and its parameter answers its range.
+// - Its options arrive, a buffer source's, a gain's and a panner's, Web Audio's defaults when not set, and a make
+//   refuses as theirs would, changing nothing; a voice takes seven chunks of the pool, and room in the backlog for its
+//   make, its chunks and each value it sets.
+// - It starts again once its end is read, as a buffer source does, sample for sample.
+
+import { Tally, takes, refuses, named, rowsHeldIn, flushSends, audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError,
+         audio::AudioEngineStats, audio::AudioBuffer, audio::AudioBufferOptions, audio::AudioDestinationNode, audio::GainNode,
+         audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, audio::PannerNode, audio::PannerOptions,
+         audio::PanningModelType, audio::DistanceModelType, audio::VoiceNode, audio::VoiceOptions, audio::AudioParam,
+         audio::AudioListener, audio::RenderRequest, audio::RenderStatus, std::random::Rng };
+
+export { voiceNodeTests };
+
+// ---- a scene, drawn from a seed ---------------------------------------------------------------------------------------
+
+comptime int64 LENGTH = 1024;
+comptime float64 RATE = 48000;
+
+// What a chain and a voice both render: a context, a buffer, a playback, a level and a place.
+type value Scene {
+    public uint64 seed = 0;
+    public int32 channels = 2;        // the context's
+    public int32 capacity = 2;        // its channelCapacity
+    public int32 bufferChannels = 1;
+    public int64 bufferFrames = 128;
+    public float32 bufferRate = 48000;
+    public bool loop = false;
+    public float64 loopStart = 0;
+    public float64 loopEnd = 0;
+    public float32 playbackRate = 1;
+    public float32 detune = 0;
+    public int64 rateFrame = -1;      // a set of `playbackRate` there, k-rate, or none
+    public float32 rateTo = 1;
+    public float32 gain = 1;
+    public int64 gainFrom = -1;       // a linear ramp of `gain` from there, or none
+    public int64 gainUntil = 0;
+    public float32 gainTo = 1;
+    public float32 blend = 0;
+    public float32 x = 0;
+    public float32 y = 0;
+    public float32 z = 0;
+    public int64 moveFrom = -1;       // a linear ramp of `positionX` from there, or none
+    public int64 moveUntil = 0;
+    public float32 xTo = 0;
+    public int32 model = 1;           // linear, inverse, exponential
+    public float64 near = 1;
+    public float64 most = 10000;
+    public float64 rolloff = 1;
+    public float32 listenerX = 0;
+    public float32 listenerZ = 0;
+    public float64 when = 0;          // the start, in seconds
+    public float64 offset = 0;
+    public float64 duration = -1;     // or none
+    public int64 stopFrame = -1;      // a stop there, or none
+    public float64 fade = 0;          // its fade, in seconds: 0 for a plain stop
+    public int64 pauseFrame = -1;     // a pause there, or none
+    public float64 pauseFade = 0;
+    public int64 resumeFrame = -1;    // a resume there, or none
+    public float64 resumeFade = 0;
+
+    public ctor make() { }
+}
+
+fn float64 between(ref Rng rng, float64 lo, float64 hi) { return lo + (hi - lo) * rng.nextFloat(); }
+
+fn float64 timeOf(int64 frame) { return cast<float64>(frame) / RATE; }
+
+fn int32 countAt(isize k) {
+    InlineArray<int32>#(4) counts = [1, 2, 4, 6];
+    return counts[k];
+}
+
+// A scene from `seed`: every setting at random, each in its range, a third of them left at Web Audio's default.
+fn Scene sceneOf(uint64 seed) {
+    Rng rng = Rng.fromSeed(seed: seed);
+    Scene s = Scene.make();
+    s.seed = seed;
+    s.channels = countAt(k: rng.below(n: 4));
+    s.capacity = countAt(k: rng.below(n: 4));
+    s.bufferChannels = countAt(k: rng.below(n: 4));
+    s.bufferFrames = 48 + cast<int64>(rng.below(n: 400));
+    InlineArray<float32>#(4) rates = [48000.0, 44100.0, 22050.0, 96000.0];
+    s.bufferRate = rates[rng.below(n: 4)];
+    float64 seconds = cast<float64>(s.bufferFrames) / cast<float64>(s.bufferRate);
+    s.loop = rng.chance(p: 0.5);
+    if (s.loop && rng.chance(p: 0.7)) {
+        s.loopStart = between(rng: rng, lo: -0.1, hi: 0.9) * seconds;
+        s.loopEnd = between(rng: rng, lo: 0, hi: 1.2) * seconds;
+    }
+    if (rng.chance(p: 0.7)) { s.playbackRate = cast<float32>(between(rng: rng, lo: -1.5, hi: 2.5)); }
+    if (rng.chance(p: 0.5)) { s.detune = cast<float32>(between(rng: rng, lo: -1200, hi: 1200)); }
+    if (rng.chance(p: 0.3)) {
+        s.rateFrame = cast<int64>(rng.below(n: 1024));
+        s.rateTo = cast<float32>(between(rng: rng, lo: -1, hi: 2));
+    }
+    if (rng.chance(p: 0.7)) { s.gain = cast<float32>(between(rng: rng, lo: 0, hi: 1.5)); }
+    if (rng.chance(p: 0.5)) {
+        s.gainFrom = cast<int64>(rng.below(n: 800));
+        s.gainUntil = s.gainFrom + 1 + cast<int64>(rng.below(n: 400));
+        s.gainTo = cast<float32>(between(rng: rng, lo: 0, hi: 1.5));
+    }
+    s.x = cast<float32>(between(rng: rng, lo: -4, hi: 4));
+    s.y = rng.chance(p: 0.5) ? cast<float32>(between(rng: rng, lo: -2, hi: 2)) : 0;
+    s.z = cast<float32>(between(rng: rng, lo: -4, hi: 4));
+    if (rng.chance(p: 0.5)) {
+        s.moveFrom = cast<int64>(rng.below(n: 800));
+        s.moveUntil = s.moveFrom + 1 + cast<int64>(rng.below(n: 400));
+        s.xTo = cast<float32>(between(rng: rng, lo: -4, hi: 4));
+    }
+    s.model = cast<int32>(rng.below(n: 3));
+    if (rng.chance(p: 0.7)) {
+        s.near = between(rng: rng, lo: 0.2, hi: 3);
+        s.most = s.near + between(rng: rng, lo: 0.5, hi: 40);
+        s.rolloff = between(rng: rng, lo: 0, hi: 2);
+    }
+    if (rng.chance(p: 0.3)) {
+        s.listenerX = cast<float32>(between(rng: rng, lo: -2, hi: 2));
+        s.listenerZ = cast<float32>(between(rng: rng, lo: -2, hi: 2));
+    }
+    if (rng.chance(p: 0.7)) { s.when = between(rng: rng, lo: 0, hi: 300) / RATE; }
+    if (rng.chance(p: 0.5)) { s.offset = between(rng: rng, lo: 0, hi: 1) * seconds; }
+    if (rng.chance(p: 0.3)) { s.duration = between(rng: rng, lo: 0, hi: 2) * seconds; }
+    if (rng.chance(p: 0.3)) {
+        s.stopFrame = cast<int64>(rng.below(n: 1024));
+        if (rng.chance(p: 0.5)) { s.fade = between(rng: rng, lo: 0, hi: 0.005); }
+    }
+    if (rng.chance(p: 0.25)) {
+        s.pauseFrame = cast<int64>(rng.below(n: 700));
+        s.pauseFade = between(rng: rng, lo: 0, hi: 0.003);
+        if (rng.chance(p: 0.6)) {
+            s.resumeFrame = s.pauseFrame + cast<int64>(rng.below(n: 300));
+            s.resumeFade = between(rng: rng, lo: 0, hi: 0.003);
+        }
+    }
+    return s;
+}
+
+// ---- building it ------------------------------------------------------------------------------------------------------
+
+// A context for `s`: its channels and capacity, 1,024 frames at 48 kHz rendered in one update, with room for a chain.
+fn Optional<OfflineAudioContext> contextOf(Scene s, int64 perUpdate) {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: LENGTH, sampleRate: 48000);
+    o.numberOfChannels = s.channels;
+    o.channelCapacity = s.capacity;
+    o.framesPerUpdate = perUpdate;
+    o.nodeCapacity = 8;
+    o.ringCapacity = 256;
+    o.backlogCapacity = 256;
+    o.connectionCapacity = 16;
+    o.eventCapacity = 64;
+    o.bufferCapacity = 8;
+    o.parameterCapacity = 40;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    return match (give made) {
+        case Ok(value: c): Optional::Some(value: give c);
+        case Err(error: e): Optional::None;
+    };
+}
+
+// `s`'s buffer: its samples drawn at random in [-1, 1) from its seed, the same each time.
+unsafe fn Optional<AudioBuffer> bufferOf(Scene s) {
+    AudioBufferOptions bo = AudioBufferOptions.make(length: s.bufferFrames, sampleRate: s.bufferRate);
+    bo.numberOfChannels = s.bufferChannels;
+    Result<AudioBuffer, AudioError> rb = AudioBuffer.make(options: bo);
+    AudioBuffer b = match (give rb) { case Ok(value: x): give x; case Err(error: e): { return Optional::None; } };
+    Rng rng = Rng.fromSeed(seed: s.seed + 7919);
+    int32 ch = 0;
+    while (ch < s.bufferChannels) {
+        int64 at = 0;
+        while (at < s.bufferFrames) {
+            InlineArray<float32>#(64) run = [0.0; (64)];
+            isize k = 0;
+            while (k < 64) {
+                run[k] = cast<float32>(between(rng: rng, lo: -1, hi: 1));
+                k = k + 1;
+            }
+            bool copied = false;
+            borrow run.view() as v {
+                Result<Unit, AudioError> w = b.copyToChannel(source: v, channelNumber: ch, bufferOffset: at);
+                copied = match (w) { case Ok(value: u): true; case Err(error: e): false; };
+            }
+            if (!copied) { return Optional::None; }
+            at = at + 64;
+        }
+        ch = ch + 1;
+    }
+    return Optional::Some(value: give b);
+}
+
+fn DistanceModelType modelOf(int32 model) {
+    if (model == 0) { return DistanceModelType::Linear; }
+    if (model == 2) { return DistanceModelType::Exponential; }
+    return DistanceModelType::Inverse;
+}
+
+fn AudioBufferSourceOptions sourceOptionsOf(Scene s) {
+    AudioBufferSourceOptions so = AudioBufferSourceOptions.make();
+    so.loop = s.loop;
+    so.loopStart = s.loopStart;
+    so.loopEnd = s.loopEnd;
+    so.playbackRate = s.playbackRate;
+    so.detune = s.detune;
+    return so;
+}
+
+fn PannerOptions pannerOptionsOf(Scene s) {
+    PannerOptions po = PannerOptions.make();
+    po.positionX = s.x;
+    po.positionY = s.y;
+    po.positionZ = s.z;
+    po.distanceModel = modelOf(model: s.model);
+    po.refDistance = s.near;
+    po.maxDistance = s.most;
+    po.rolloffFactor = s.rolloff;
+    return po;
+}
+
+// A call's outcome as a letter, so the chain's calls and the voice's are compared whole: `.` taken, else the error's
+// name's first letters.
+fn string outcome(Result<Unit, AudioError> r) {
+    return match (r) {
+        case Ok(value: u): ".";
+        case Err(error: e): {
+            string n = named(e: e);
+            return "[${n}]";
+        }
+    };
+}
+
+// The listener's place, the same in either context.
+fn string listen(ref OfflineAudioContext context, Scene s) {
+    AudioListener l = context.listener();
+    AudioParam lx = l.positionX();
+    AudioParam lz = l.positionZ();
+    string log = outcome(r: lx.setValueAtTime(value: s.listenerX, startTime: 0));
+    log = log + outcome(r: lz.setValueAtTime(value: s.listenerZ, startTime: 0));
+    return log;
+}
+
+// The automation of a scene's playback rate, level and place, on the parameters given.
+fn string automate(Scene s, AudioParam rate, AudioParam level, AudioParam x) {
+    string log = "";
+    if (s.rateFrame >= 0) { log = log + outcome(r: rate.setValueAtTime(value: s.rateTo, startTime: timeOf(frame: s.rateFrame))); }
+    if (s.gainFrom >= 0) {
+        log = log + outcome(r: level.setValueAtTime(value: s.gain, startTime: timeOf(frame: s.gainFrom)));
+        log = log + outcome(r: level.linearRampToValueAtTime(value: s.gainTo, endTime: timeOf(frame: s.gainUntil)));
+    }
+    if (s.moveFrom >= 0) {
+        log = log + outcome(r: x.setValueAtTime(value: s.x, startTime: timeOf(frame: s.moveFrom)));
+        log = log + outcome(r: x.linearRampToValueAtTime(value: s.xTo, endTime: timeOf(frame: s.moveUntil)));
+    }
+    return log;
+}
+
+fn Optional<float64> durationOf(Scene s) {
+    if (s.duration < 0) { return Optional::None; }
+    return Optional::Some(value: s.duration);
+}
+
+// The render whole, then an update to read its end: the buffer, or none.
+fn Optional<AudioBuffer> renderedWhole(ref OfflineAudioContext context) {
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return Optional::None; } };
+    context.update();
+    RenderStatus st = r.poll();
+    Optional<AudioBuffer> out = match (give st) {
+        case Ready(buffer: b): Optional::Some(value: give b);
+        case Pending(framesRendered: n): Optional::None;
+        case Suspended(framesRendered: n): Optional::None;
+    };
+    context.update();
+    return out;
+}
+
+// The end, the playhead and the start a render left, and the counts its context kept: the quanta down-mixed, the
+// commands refused and the calls applied late.
+fn string endOf(ref OfflineAudioContext context, bool ended, Optional<float64> position, Optional<int64> start) {
+    string p = match (position) { case Some(value: x): "${x}"; case None: "none"; };
+    string f = match (start) { case Some(value: x): "${x}"; case None: "none"; };
+    AudioEngineStats st = context.engineStats();
+    int64 down = st.downMixes;
+    int64 refused = st.refusedCommands;
+    int64 late = st.lateCalls;
+    return "ended ${ended}, at ${p}, started ${f}, down-mixed ${down}, refused ${refused}, late ${late}";
+}
+
+// `s` rendered through a buffer source into a gain, into a panner when `placed`, into the destination: its render, and
+// its calls' outcomes and end into `log`.
+unsafe fn Optional<AudioBuffer> chainOf(Scene s, bool placed, ref string log) {
+    Optional<OfflineAudioContext> got = contextOf(s: s, perUpdate: LENGTH);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return Optional::None; } };
+    Optional<AudioBuffer> rb = bufferOf(s: s);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return Optional::None; } };
+    Result<AudioBufferSourceNode, AudioError> ms = AudioBufferSourceNode.make(context: context, options: sourceOptionsOf(s: s));
+    AudioBufferSourceNode src = match (give ms) { case Ok(value: n): give n; case Err(error: e): { return Optional::None; } };
+    Result<GainNode, AudioError> mg = GainNode.make(context: context);
+    GainNode g = match (give mg) { case Ok(value: n): give n; case Err(error: e): { return Optional::None; } };
+    Result<PannerNode, AudioError> mp = PannerNode.make(context: context, options: pannerOptionsOf(s: s));
+    PannerNode p = match (give mp) { case Ok(value: n): give n; case Err(error: e): { return Optional::None; } };
+    AudioDestinationNode d = context.destination();
+    log = outcome(r: src.setBuffer(buffer: give b));
+    log = log + outcome(r: src.connect(destination: g));
+    if (placed) {
+        log = log + outcome(r: g.connect(destination: p));
+        log = log + outcome(r: p.connect(destination: d));
+    } else {
+        log = log + outcome(r: g.connect(destination: d));
+    }
+    AudioParam level = g.gain();
+    if (s.gain != 1) { log = log + outcome(r: level.setValue(value: s.gain)); } else { log = log + "."; }
+    log = log + listen(context: context, s: s);
+    log = log + automate(s: s, rate: src.playbackRate(), level: g.gain(), x: p.positionX());
+    log = log + outcome(r: src.start(when: s.when, offset: s.offset, duration: durationOf(s: s)));
+    if (s.stopFrame >= 0) {
+        if (s.fade > 0) {
+            log = log + outcome(r: src.stopWithFade(when: timeOf(frame: s.stopFrame), fade: s.fade));
+        } else {
+            log = log + outcome(r: src.stop(when: timeOf(frame: s.stopFrame)));
+        }
+    }
+    if (s.pauseFrame >= 0) { log = log + outcome(r: src.pause(when: timeOf(frame: s.pauseFrame), fade: s.pauseFade)); }
+    if (s.resumeFrame >= 0) { log = log + outcome(r: src.resume(when: timeOf(frame: s.resumeFrame), fade: s.resumeFade)); }
+    Optional<AudioBuffer> out = renderedWhole(context: context);
+    log = log + "; " + endOf(context: context, ended: src.ended(), position: src.playbackPosition(), start: src.startFrame());
+    return out;
+}
+
+// `s` rendered through one voice at `blend` into the destination: its render, and its calls' outcomes and end into
+// `log`, as `chainOf`'s.
+unsafe fn Optional<AudioBuffer> voiceOf(Scene s, float32 blend, ref string log) {
+    Optional<OfflineAudioContext> got = contextOf(s: s, perUpdate: LENGTH);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return Optional::None; } };
+    Optional<AudioBuffer> rb = bufferOf(s: s);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return Optional::None; } };
+    VoiceOptions vo = VoiceOptions.make();
+    vo.source = sourceOptionsOf(s: s);
+    vo.gain = s.gain;
+    vo.spatialBlend = blend;
+    vo.panner = pannerOptionsOf(s: s);
+    Result<VoiceNode, AudioError> mv = VoiceNode.make(context: context, options: vo);
+    VoiceNode v = match (give mv) { case Ok(value: n): give n; case Err(error: e): { return Optional::None; } };
+    AudioDestinationNode d = context.destination();
+    log = outcome(r: v.setBuffer(buffer: give b));
+    log = log + ".";   // the chain's source into its gain
+    if (blend > 0) { log = log + "."; }   // the chain's gain into its panner
+    log = log + outcome(r: v.connect(destination: d));
+    log = log + ".";   // the chain's level, set
+    log = log + listen(context: context, s: s);
+    log = log + automate(s: s, rate: v.playbackRate(), level: v.gain(), x: v.positionX());
+    log = log + outcome(r: v.start(when: s.when, offset: s.offset, duration: durationOf(s: s)));
+    if (s.stopFrame >= 0) {
+        if (s.fade > 0) {
+            log = log + outcome(r: v.stopWithFade(when: timeOf(frame: s.stopFrame), fade: s.fade));
+        } else {
+            log = log + outcome(r: v.stop(when: timeOf(frame: s.stopFrame)));
+        }
+    }
+    if (s.pauseFrame >= 0) { log = log + outcome(r: v.pause(when: timeOf(frame: s.pauseFrame), fade: s.pauseFade)); }
+    if (s.resumeFrame >= 0) { log = log + outcome(r: v.resume(when: timeOf(frame: s.resumeFrame), fade: s.resumeFade)); }
+    Optional<AudioBuffer> out = renderedWhole(context: context);
+    log = log + "; " + endOf(context: context, ended: v.ended(), position: v.playbackPosition(), start: v.startFrame());
+    return out;
+}
+
+// ---- comparing --------------------------------------------------------------------------------------------------------
+
+// `count` frames of `channel` from `at`, into `into`; frames the buffer does not hold read 7.
+unsafe fn void framesOf(ref AudioBuffer b, int32 channel, int64 at, ref InlineArray<float32>#(256) into) {
+    isize k = 0;
+    while (k < 256) {
+        into[k] = 7.0;
+        k = k + 1;
+    }
+    borrow into.viewMut() as v {
+        Result<Unit, AudioError> r = b.copyFromChannel(destination: v, channelNumber: channel, bufferOffset: at);
+    }
+}
+
+// "" when `got` holds `want`'s every sample to the bit, each of `channels` channels and every frame, or the first that
+// differs.
+unsafe fn string sameBits(ref AudioBuffer want, ref AudioBuffer got, int32 channels, const ref string what) {
+    int32 ch = 0;
+    while (ch < channels) {
+        int64 at = 0;
+        while (at < LENGTH) {
+            InlineArray<float32>#(256) a = [0.0; (256)];
+            InlineArray<float32>#(256) b = [0.0; (256)];
+            framesOf(b: want, channel: ch, at: at, into: a);
+            framesOf(b: got, channel: ch, at: at, into: b);
+            isize i = 0;
+            while (i < 256) {
+                if (bitcast<uint32>(a[i]) != bitcast<uint32>(b[i])) {
+                    int64 frame = at + cast<int64>(i);
+                    float32 x = a[i];
+                    float32 y = b[i];
+                    return "${what}: channel ${ch} at frame ${frame} held ${y} where the chain held ${x}";
+                }
+                i = i + 1;
+            }
+            at = at + 256;
+        }
+        ch = ch + 1;
+    }
+    return "";
+}
+
+// "" when `got` is within 1e-6 of `(1 - blend) * unplaced + blend * placed` at every sample, `blend` its value at each
+// frame (`blendAt`), or the first that is not.
+fnptr float32 BlendAt(int64 frame);
+
+unsafe fn string blendedOf(ref AudioBuffer unplaced, ref AudioBuffer placed, ref AudioBuffer got, int32 channels,
+                           BlendAt blendAt, const ref string what) {
+    int32 ch = 0;
+    while (ch < channels) {
+        int64 at = 0;
+        while (at < LENGTH) {
+            InlineArray<float32>#(256) a = [0.0; (256)];
+            InlineArray<float32>#(256) b = [0.0; (256)];
+            InlineArray<float32>#(256) c = [0.0; (256)];
+            framesOf(b: unplaced, channel: ch, at: at, into: a);
+            framesOf(b: placed, channel: ch, at: at, into: b);
+            framesOf(b: got, channel: ch, at: at, into: c);
+            isize i = 0;
+            while (i < 256) {
+                int64 frame = at + cast<int64>(i);
+                float64 l = cast<float64>(blendAt(frame: frame));
+                float64 want = (1 - l) * cast<float64>(a[i]) + l * cast<float64>(b[i]);
+                float64 off = cast<float64>(c[i]) - want;
+                if (off < 0) { off = -off; }
+                if (!(off <= 0.000001)) {
+                    float32 y = c[i];
+                    return "${what}: channel ${ch} at frame ${frame} held ${y} where ${want} was due at blend ${l}";
+                }
+                i = i + 1;
+            }
+            at = at + 256;
+        }
+        ch = ch + 1;
+    }
+    return "";
+}
+
+fn float32 quarter(int64 frame) { return 0.25; }
+
+fn float32 half(int64 frame) { return 0.5; }
+
+fn float32 threeQuarters(int64 frame) { return 0.75; }
+
+// A blend ramped linearly from 0 at frame 0 to 1 at frame 1,024, as the parameter computes it and gives it as a float32.
+fn float32 ramped(int64 frame) { return cast<float32>(cast<float64>(frame) / 1024.0); }
+
+// A blend ramped linearly from -2 at frame 0 to 3 at frame 1,024, clamped to [0, 1] as the render uses it: 0 until
+// frame 410, 1 from frame 615.
+fn float32 rampedWide(int64 frame) {
+    float32 v = cast<float32>(-2.0 + 5.0 * cast<float64>(frame) / 1024.0);
+    if (v < 0) { return 0; }
+    if (v > 1) { return 1; }
+    return v;
+}
+
+// Whether any of `channels` channels of `b` holds a sample that is not 0.
+unsafe fn bool sounds(ref AudioBuffer b, int32 channels) {
+    int32 ch = 0;
+    while (ch < channels) {
+        int64 at = 0;
+        while (at < LENGTH) {
+            InlineArray<float32>#(256) a = [0.0; (256)];
+            framesOf(b: b, channel: ch, at: at, into: a);
+            isize i = 0;
+            while (i < 256) {
+                if (a[i] != 0) { return true; }
+                i = i + 1;
+            }
+            at = at + 256;
+        }
+        ch = ch + 1;
+    }
+    return false;
+}
+
+// ---- the cases --------------------------------------------------------------------------------------------------------
+
+comptime uint64 SEEDS = 60;
+
+// Seeds 1 to 60: each scene rendered through the chain, placed or not, and through a voice at `blend`, then compared to
+// the bit. A scene whose chain renders silence holds nothing, so at least 45 must sound.
+unsafe fn string heldToChain(bool placed, float32 blend) {
+    uint64 seed = 1;
+    int32 sounded = 0;
+    while (seed <= SEEDS) {
+        Scene s = sceneOf(seed: seed);
+        string chainLog = "";
+        string voiceLog = "";
+        Optional<AudioBuffer> ca = chainOf(s: s, placed: placed, log: chainLog);
+        AudioBuffer a = match (give ca) { case Some(value: x): give x; case None: { return "seed ${seed}: the chain's render was refused"; } };
+        Optional<AudioBuffer> va = voiceOf(s: s, blend: blend, log: voiceLog);
+        AudioBuffer b = match (give va) { case Some(value: x): give x; case None: { return "seed ${seed}: the voice's render was refused"; } };
+        if (chainLog != voiceLog) { return "seed ${seed}: the voice's calls and end read ${voiceLog} where the chain's read ${chainLog}"; }
+        string why = sameBits(want: a, got: b, channels: s.channels, what: "seed ${seed}");
+        if (!why.isEmpty()) { return why; }
+        if (sounds(b: a, channels: s.channels)) { sounded = sounded + 1; }
+        seed = seed + 1;
+    }
+    return sounded >= 45 ? "" : "only ${sounded} of the 60 scenes sounded, where 45 were due";
+}
+
+// Seeds 101 to 130: each scene's two chains, and a voice at each of three blends, its calls, end and counts the placed
+// chain's, the quanta down-mixed among them, and a voice whose blend ramps from 0 to 1.
+unsafe fn string blendsBetween() {
+    uint64 seed = 101;
+    while (seed <= 130) {
+        Scene s = sceneOf(seed: seed);
+        string log = "";
+        string placedLog = "";
+        Optional<AudioBuffer> ua = chainOf(s: s, placed: false, log: log);
+        AudioBuffer unplaced = match (give ua) { case Some(value: x): give x; case None: { return "seed ${seed}: the unplaced chain was refused"; } };
+        Optional<AudioBuffer> pa = chainOf(s: s, placed: true, log: placedLog);
+        AudioBuffer placed = match (give pa) { case Some(value: x): give x; case None: { return "seed ${seed}: the placed chain was refused"; } };
+        InlineArray<float32>#(3) blends = [0.25, 0.5, 0.75];
+        isize k = 0;
+        while (k < 3) {
+            Optional<AudioBuffer> va = voiceOf(s: s, blend: blends[k], log: log);
+            AudioBuffer v = match (give va) { case Some(value: x): give x; case None: { return "seed ${seed}: the voice was refused"; } };
+            float32 l = blends[k];
+            if (log != placedLog) { return "seed ${seed} at ${l}: the voice's calls and end read ${log} where the placed chain's read ${placedLog}"; }
+            BlendAt at = quarter;
+            if (k == 1) { at = half; }
+            if (k == 2) { at = threeQuarters; }
+            string why = blendedOf(unplaced: unplaced, placed: placed, got: v, channels: s.channels, blendAt: at,
+                                   what: "seed ${seed} at ${l}");
+            if (!why.isEmpty()) { return why; }
+            k = k + 1;
+        }
+        string why = rampedBlend(s: s, unplaced: unplaced, placed: placed, from: 0, to: 1, blendAt: ramped);
+        if (!why.isEmpty()) { return why; }
+        seed = seed + 1;
+    }
+    return "";
+}
+
+// `s` through a voice whose blend is set to `from` at frame 0 and ramps linearly to `to` at frame 1,024, held to the two
+// chains blended by the value the render uses at each frame, `blendAt`'s.
+unsafe fn string rampedBlend(Scene s, ref AudioBuffer unplaced, ref AudioBuffer placed, float32 from, float32 to,
+                             BlendAt blendAt) {
+    Optional<OfflineAudioContext> got = contextOf(s: s, perUpdate: LENGTH);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<AudioBuffer> rb = bufferOf(s: s);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the buffer was refused"; } };
+    VoiceOptions vo = VoiceOptions.make();
+    vo.source = sourceOptionsOf(s: s);
+    vo.gain = s.gain;
+    vo.panner = pannerOptionsOf(s: s);
+    Result<VoiceNode, AudioError> mv = VoiceNode.make(context: context, options: vo);
+    VoiceNode v = match (give mv) { case Ok(value: n): give n; case Err(error: e): { return "the voice was refused"; } };
+    AudioDestinationNode d = context.destination();
+    string log = outcome(r: v.setBuffer(buffer: give b));
+    log = log + outcome(r: v.connect(destination: d));
+    log = log + listen(context: context, s: s);
+    log = log + automate(s: s, rate: v.playbackRate(), level: v.gain(), x: v.positionX());
+    AudioParam blend = v.spatialBlend();
+    log = log + outcome(r: blend.setValueAtTime(value: from, startTime: 0));
+    log = log + outcome(r: blend.linearRampToValueAtTime(value: to, endTime: timeOf(frame: 1024)));
+    log = log + outcome(r: v.start(when: s.when, offset: s.offset, duration: durationOf(s: s)));
+    if (s.stopFrame >= 0) {
+        if (s.fade > 0) {
+            log = log + outcome(r: v.stopWithFade(when: timeOf(frame: s.stopFrame), fade: s.fade));
+        } else {
+            log = log + outcome(r: v.stop(when: timeOf(frame: s.stopFrame)));
+        }
+    }
+    if (s.pauseFrame >= 0) { log = log + outcome(r: v.pause(when: timeOf(frame: s.pauseFrame), fade: s.pauseFade)); }
+    if (s.resumeFrame >= 0) { log = log + outcome(r: v.resume(when: timeOf(frame: s.resumeFrame), fade: s.resumeFade)); }
+    Optional<AudioBuffer> out = renderedWhole(context: context);
+    AudioBuffer o = match (give out) { case Some(value: x): give x; case None: { return "the ramped voice's render was not ready"; } };
+    uint64 seed = s.seed;
+    return blendedOf(unplaced: unplaced, placed: placed, got: o, channels: s.channels, blendAt: blendAt,
+                     what: "seed ${seed}, its blend ramped from ${from} to ${to}");
+}
+
+// A blend of 3 renders as 1 and one of -2 as 0, to the bit, and one ramped from -2 to 3 as the chains blended at its
+// value clamped: the render clamps the value it uses to the parameter's nominal range, which `spatialBlend()` answers,
+// [0, 1] from 0, where `gain()` is unbounded from 1.
+unsafe fn string blendClamped() {
+    uint64 seed = 201;
+    while (seed <= 212) {
+        Scene s = sceneOf(seed: seed);
+        string chainLog = "";
+        string voiceLog = "";
+        Optional<AudioBuffer> ca = chainOf(s: s, placed: true, log: chainLog);
+        AudioBuffer a = match (give ca) { case Some(value: x): give x; case None: { return "seed ${seed}: the chain was refused"; } };
+        Optional<AudioBuffer> va = voiceOf(s: s, blend: 3, log: voiceLog);
+        AudioBuffer b = match (give va) { case Some(value: x): give x; case None: { return "seed ${seed}: the voice was refused"; } };
+        string why = sameBits(want: a, got: b, channels: s.channels, what: "seed ${seed} at a blend of 3");
+        if (!why.isEmpty()) { return why; }
+        Optional<AudioBuffer> cu = chainOf(s: s, placed: false, log: chainLog);
+        AudioBuffer c = match (give cu) { case Some(value: x): give x; case None: { return "seed ${seed}: the chain was refused"; } };
+        Optional<AudioBuffer> vu = voiceOf(s: s, blend: -2, log: voiceLog);
+        AudioBuffer d = match (give vu) { case Some(value: x): give x; case None: { return "seed ${seed}: the voice was refused"; } };
+        why = sameBits(want: c, got: d, channels: s.channels, what: "seed ${seed} at a blend of -2");
+        if (!why.isEmpty()) { return why; }
+        why = rampedBlend(s: s, unplaced: c, placed: a, from: -2, to: 3, blendAt: rampedWide);
+        if (!why.isEmpty()) { return why; }
+        seed = seed + 1;
+    }
+    Optional<OfflineAudioContext> got = contextOf(s: Scene.make(), perUpdate: LENGTH);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Result<VoiceNode, AudioError> mv = VoiceNode.make(context: context, options: VoiceOptions.make());
+    VoiceNode v = match (give mv) { case Ok(value: n): give n; case Err(error: e): { return "the voice was refused"; } };
+    AudioParam blend = v.spatialBlend();
+    float32 dv = blend.defaultValue();
+    float32 lo = blend.minValue();
+    float32 hi = blend.maxValue();
+    if (dv != 0 || lo != 0 || hi != 1) { return "spatialBlend answered ${dv} in [${lo}, ${hi}] where 0 in [0, 1] was due"; }
+    AudioParam again = copy blend;
+    float32 alo = again.minValue();
+    float32 ahi = again.maxValue();
+    if (alo != 0 || ahi != 1) { return "a copy of spatialBlend answered [${alo}, ${ahi}] where [0, 1] was due"; }
+    AudioParam level = v.gain();
+    float32 gv = level.defaultValue();
+    float32 glo = level.minValue();
+    float32 ghi = level.maxValue();
+    if (gv != 1 || glo != -3.4028234663852886e38 || ghi != 3.4028234663852886e38) {
+        return "gain answered ${gv} in [${glo}, ${ghi}] where 1, unbounded, was due";
+    }
+    return "";
+}
+
+// "" when `p`'s `[[current value]]` is `want`, or what it read.
+fn string valued(AudioParam p, float32 want, const ref string what) {
+    float32 v = p.value();
+    return v == want ? "" : "${what} read ${v} where ${want} was due";
+}
+
+// A voice of the options' defaults reads Web Audio's: a buffer source's, a gain's and a panner's, and a blend of 0.
+unsafe fn string defaultsRead(ref OfflineAudioContext context) {
+    Result<VoiceNode, AudioError> mv = VoiceNode.make(context: context, options: VoiceOptions.make());
+    VoiceNode v = match (give mv) { case Ok(value: n): give n; case Err(error: e): { return "the voice of the defaults was refused"; } };
+    if (v.loop() || v.loopStart() != 0 || v.loopEnd() != 0) { return "the defaults' loop read set"; }
+    string why = valued(p: v.playbackRate(), want: 1, what: "the default playbackRate");
+    if (why.isEmpty()) { why = valued(p: v.detune(), want: 0, what: "the default detune"); }
+    if (why.isEmpty()) { why = valued(p: v.gain(), want: 1, what: "the default gain"); }
+    if (why.isEmpty()) { why = valued(p: v.spatialBlend(), want: 0, what: "the default spatialBlend"); }
+    if (why.isEmpty()) { why = valued(p: v.positionX(), want: 0, what: "the default positionX"); }
+    if (why.isEmpty()) { why = valued(p: v.positionY(), want: 0, what: "the default positionY"); }
+    if (why.isEmpty()) { why = valued(p: v.positionZ(), want: 0, what: "the default positionZ"); }
+    if (why.isEmpty()) { why = valued(p: v.orientationX(), want: 1, what: "the default orientationX"); }
+    if (why.isEmpty()) { why = valued(p: v.orientationY(), want: 0, what: "the default orientationY"); }
+    if (why.isEmpty()) { why = valued(p: v.orientationZ(), want: 0, what: "the default orientationZ"); }
+    if (!why.isEmpty()) { return why; }
+    bool inverse = match (v.distanceModel()) { case Inverse: true; case Linear: false; case Exponential: false; };
+    if (!inverse || v.refDistance() != 1 || v.maxDistance() != 10000 || v.rolloffFactor() != 1) {
+        return "the defaults' attributes were not Web Audio's";
+    }
+    return "";
+}
+
+// A voice's options arrive: a buffer source's loop and points, rate and detune, its level and blend, a panner's
+// position, orientation and attributes, each read back; then its setters, a panner's, refuse as a panner's do. A voice
+// of the defaults reads Web Audio's.
+unsafe fn string optionsArrive() {
+    Optional<OfflineAudioContext> got = contextOf(s: Scene.make(), perUpdate: LENGTH);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    string read = defaultsRead(context: context);
+    if (!read.isEmpty()) { return read; }
+    VoiceOptions o = VoiceOptions.make();
+    o.source.loop = true;
+    o.source.loopStart = 0.25;
+    o.source.loopEnd = 0.75;
+    o.source.playbackRate = 1.5;
+    o.source.detune = -100;
+    o.gain = 0.5;
+    o.spatialBlend = 0.25;
+    o.panner.positionX = 1;
+    o.panner.positionY = 2;
+    o.panner.positionZ = 1;
+    o.panner.orientationX = 0;
+    o.panner.orientationY = 1;
+    o.panner.orientationZ = 0.5;
+    o.panner.distanceModel = DistanceModelType::Exponential;
+    o.panner.refDistance = 2;
+    o.panner.maxDistance = 50;
+    o.panner.rolloffFactor = 0.5;
+    Result<VoiceNode, AudioError> mv = VoiceNode.make(context: context, options: o);
+    VoiceNode v = match (give mv) { case Ok(value: n): give n; case Err(error: e): { return "the voice was refused"; } };
+    if (!v.loop() || v.loopStart() != 0.25 || v.loopEnd() != 0.75) { return "the loop and its points did not arrive"; }
+    string why = valued(p: v.playbackRate(), want: 1.5, what: "playbackRate");
+    if (why.isEmpty()) { why = valued(p: v.detune(), want: -100, what: "detune"); }
+    if (why.isEmpty()) { why = valued(p: v.gain(), want: 0.5, what: "gain"); }
+    if (why.isEmpty()) { why = valued(p: v.spatialBlend(), want: 0.25, what: "spatialBlend"); }
+    if (why.isEmpty()) { why = valued(p: v.positionX(), want: 1, what: "positionX"); }
+    if (why.isEmpty()) { why = valued(p: v.positionY(), want: 2, what: "positionY"); }
+    if (why.isEmpty()) { why = valued(p: v.positionZ(), want: 1, what: "positionZ"); }
+    if (why.isEmpty()) { why = valued(p: v.orientationX(), want: 0, what: "orientationX"); }
+    if (why.isEmpty()) { why = valued(p: v.orientationY(), want: 1, what: "orientationY"); }
+    if (why.isEmpty()) { why = valued(p: v.orientationZ(), want: 0.5, what: "orientationZ"); }
+    if (!why.isEmpty()) { return why; }
+    bool exponential = match (v.distanceModel()) { case Exponential: true; case Linear: false; case Inverse: false; };
+    if (!exponential || v.refDistance() != 2 || v.maxDistance() != 50 || v.rolloffFactor() != 0.5) {
+        return "the panner's attributes did not arrive";
+    }
+    bool equalPower = match (v.panningModel()) { case EqualPower: true; case HRTF: false; };
+    if (!equalPower) { return "the panning model read HRTF"; }
+    if (v.numberOfInputs() != 0 || v.numberOfOutputs() != 1) { return "a voice did not have no input and one output"; }
+    why = refuses(r: v.setRefDistance(refDistance: -1), want: "Range", what: "a refDistance of -1");
+    if (why.isEmpty()) { why = refuses(r: v.setMaxDistance(maxDistance: 0), want: "Range", what: "a maxDistance of 0"); }
+    if (why.isEmpty()) { why = refuses(r: v.setRolloffFactor(rolloffFactor: -0.5), want: "Range", what: "a rolloffFactor of -0.5"); }
+    if (why.isEmpty()) {
+        why = refuses(r: v.setPanningModel(panningModel: PanningModelType::HRTF), want: "NotSupported", what: "HRTF");
+    }
+    if (why.isEmpty()) { why = takes(r: v.setRefDistance(refDistance: 4), what: "a refDistance of 4"); }
+    if (why.isEmpty()) { why = takes(r: v.setDistanceModel(distanceModel: DistanceModelType::Linear), what: "linear"); }
+    if (!why.isEmpty()) { return why; }
+    bool linear = match (v.distanceModel()) { case Linear: true; case Exponential: false; case Inverse: false; };
+    if (!linear || v.refDistance() != 4 || v.maxDistance() != 50) { return "a setter did not set its attribute alone"; }
+    why = takes(r: v.setLoopEnd(loopEnd: 0.5), what: "a loopEnd of 0.5");
+    if (!why.isEmpty()) { return why; }
+    if (!v.loop() || v.loopStart() != 0.25 || v.loopEnd() != 0.5) { return "setLoopEnd did not set the loop's end alone"; }
+    return "";
+}
+
+// "" when a voice made with `o` in a context whose pool holds `pool` parameters answers `want`, and, refused from a
+// pool with room, a voice of the defaults is then taken in the same context, the refusal having changed nothing.
+unsafe fn string madeRefused(VoiceOptions o, isize pool, const ref string want, const ref string what) {
+    OfflineAudioContextOptions co = OfflineAudioContextOptions.make(length: LENGTH, sampleRate: 48000);
+    co.nodeCapacity = 2;
+    co.parameterCapacity = pool;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: co);
+    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return "the context was refused"; } };
+    Result<VoiceNode, AudioError> mv = VoiceNode.make(context: context, options: o);
+    string got = match (mv) {
+        case Ok(value: n): "taken";
+        case Err(error: e): named(e: e);
+    };
+    if (got != want) { return "${what}: the make answered ${got} where ${want} was due"; }
+    if (want == "taken" || pool < 14) { return ""; }
+    Result<VoiceNode, AudioError> again = VoiceNode.make(context: context, options: VoiceOptions.make());
+    bool taken = match (again) { case Ok(value: n): true; case Err(error: e): false; };
+    return taken ? "" : "${what}: a voice was refused after the refusal, which changed something";
+}
+
+// A make refuses before it takes anything: a loop point not finite and a panner's value out of range are `Range`,
+// "HRTF" is `NotSupported`; then a pool with fewer than seven chunks free is `TooManyParameters`, and one with seven
+// takes it.
+unsafe fn string makeRefuses() {
+    float64 zero = 0;
+    VoiceOptions nan = VoiceOptions.make();
+    nan.source.loopStart = zero / zero;
+    string why = madeRefused(o: nan, pool: 14, want: "Range", what: "a loopStart not a number");
+    VoiceOptions near = VoiceOptions.make();
+    near.panner.refDistance = -1;
+    if (why.isEmpty()) { why = madeRefused(o: near, pool: 14, want: "Range", what: "a refDistance of -1"); }
+    VoiceOptions far = VoiceOptions.make();
+    far.panner.positionX = cast<float32>(1.0 / zero);
+    if (why.isEmpty()) { why = madeRefused(o: far, pool: 14, want: "Range", what: "a positionX not finite"); }
+    VoiceOptions hrtf = VoiceOptions.make();
+    hrtf.panner.panningModel = PanningModelType::HRTF;
+    if (why.isEmpty()) { why = madeRefused(o: hrtf, pool: 14, want: "NotSupported", what: "HRTF"); }
+    if (why.isEmpty()) { why = madeRefused(o: VoiceOptions.make(), pool: 12, want: "TooManyParameters", what: "a pool of 12"); }
+    if (why.isEmpty()) { why = madeRefused(o: VoiceOptions.make(), pool: 14, want: "taken", what: "a pool of 14"); }
+    return why;
+}
+
+// A make needs room in the backlog for its make, its seven chunks and each value it sets past its defaults: with a
+// backlog of 10, a level, a blend and a position are `TooManyCommands`, holding no row and sending nothing; a level and
+// a blend are made, sending ten.
+unsafe fn string backlogRoom() {
+    OfflineAudioContextOptions co = OfflineAudioContextOptions.make(length: LENGTH, sampleRate: 48000);
+    co.nodeCapacity = 4;
+    co.ringCapacity = 64;
+    co.backlogCapacity = 10;
+    co.parameterCapacity = 14;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: co);
+    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return "the context was refused"; } };
+    VoiceOptions three = VoiceOptions.make();
+    three.gain = 0.5;
+    three.spatialBlend = 1;
+    three.panner.positionX = 1;
+    Result<VoiceNode, AudioError> refused = VoiceNode.make(context: context, options: three);
+    string got = match (refused) {
+        case Ok(value: n): "taken";
+        case Err(error: e): named(e: e);
+    };
+    if (got != "TooManyCommands") { return "a make of eleven commands with room for 10 answered ${got}"; }
+    isize rows = rowsHeldIn(context: context);
+    if (rows != 0) { return "the refused make left ${rows} rows held"; }
+    string why = flushSends(context: context, want: 0);
+    if (!why.isEmpty()) { return why; }
+    VoiceOptions two = VoiceOptions.make();
+    two.gain = 0.5;
+    two.spatialBlend = 1;
+    Result<VoiceNode, AudioError> taken = VoiceNode.make(context: context, options: two);
+    VoiceNode v = match (give taken) { case Ok(value: n): give n; case Err(error: e): { return "a make of ten commands with room for 10 was refused"; } };
+    return flushSends(context: context, want: 10);
+}
+
+// A buffer of 100 frames at 48 kHz, placed at 1, 0, -1 or not, started at frame 0 in a chain and in a voice, each
+// started again, from 30 frames in, at the update that reads its end, three times in all, 128 frames an update: the
+// two renders the same to the bit.
+unsafe fn string startsAgainAsTheChain(bool placed) {
+    Scene s = Scene.make();
+    s.seed = 301;
+    s.bufferChannels = 2;
+    s.bufferFrames = 100;
+    s.x = 1;
+    s.z = -1;
+    s.gain = 0.75;
+    Optional<OfflineAudioContext> gc = contextOf(s: s, perUpdate: 128);
+    OfflineAudioContext chain = match (give gc) { case Some(value: c): give c; case None: { return "the chain's context was refused"; } };
+    Optional<OfflineAudioContext> gv = contextOf(s: s, perUpdate: 128);
+    OfflineAudioContext voiced = match (give gv) { case Some(value: c): give c; case None: { return "the voice's context was refused"; } };
+    Optional<AudioBuffer> rb = bufferOf(s: s);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the buffer was refused"; } };
+    Result<AudioBufferSourceNode, AudioError> ms = AudioBufferSourceNode.make(context: chain, options: sourceOptionsOf(s: s));
+    AudioBufferSourceNode src = match (give ms) { case Ok(value: n): give n; case Err(error: e): { return "the source was refused"; } };
+    Result<GainNode, AudioError> mg = GainNode.make(context: chain);
+    GainNode g = match (give mg) { case Ok(value: n): give n; case Err(error: e): { return "the gain was refused"; } };
+    Result<PannerNode, AudioError> mp = PannerNode.make(context: chain, options: pannerOptionsOf(s: s));
+    PannerNode p = match (give mp) { case Ok(value: n): give n; case Err(error: e): { return "the panner was refused"; } };
+    VoiceOptions vo = VoiceOptions.make();
+    vo.source = sourceOptionsOf(s: s);
+    vo.gain = s.gain;
+    vo.spatialBlend = placed ? 1 : 0;
+    vo.panner = pannerOptionsOf(s: s);
+    Result<VoiceNode, AudioError> mv = VoiceNode.make(context: voiced, options: vo);
+    VoiceNode v = match (give mv) { case Ok(value: n): give n; case Err(error: e): { return "the voice was refused"; } };
+    AudioDestinationNode cd = chain.destination();
+    AudioDestinationNode vd = voiced.destination();
+    AudioBuffer copied = copy b;
+    Result<Unit, AudioError> sourced = src.setBuffer(buffer: give b);
+    Result<Unit, AudioError> voiced2 = v.setBuffer(buffer: give copied);
+    string why = takes(r: sourced, what: "the source's buffer");
+    if (why.isEmpty()) { why = takes(r: voiced2, what: "the voice's buffer"); }
+    if (why.isEmpty()) { why = takes(r: src.connect(destination: g), what: "the source into the gain"); }
+    if (why.isEmpty()) {
+        if (placed) {
+            why = takes(r: g.connect(destination: p), what: "the gain into the panner");
+            if (why.isEmpty()) { why = takes(r: p.connect(destination: cd), what: "the panner into the destination"); }
+        } else {
+            why = takes(r: g.connect(destination: cd), what: "the gain into the destination");
+        }
+    }
+    AudioParam level = g.gain();
+    if (why.isEmpty()) { why = takes(r: level.setValue(value: s.gain), what: "the gain's level"); }
+    if (why.isEmpty()) { why = takes(r: v.connect(destination: vd), what: "the voice into the destination"); }
+    if (why.isEmpty()) { why = takes(r: src.start(when: 0, offset: 0, duration: Optional::None), what: "the source's start"); }
+    if (why.isEmpty()) { why = takes(r: v.start(when: 0, offset: 0, duration: Optional::None), what: "the voice's start"); }
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> cs = chain.startRendering();
+    RenderRequest cr = match (give cs) { case Ok(value: q): give q; case Err(error: e): { return "the chain's render was refused"; } };
+    Result<RenderRequest, AudioError> vs = voiced.startRendering();
+    RenderRequest vr = match (give vs) { case Ok(value: q): give q; case Err(error: e): { return "the voice's render was refused"; } };
+    int32 again = 0;
+    int32 update = 0;
+    while (update < 8) {
+        chain.update();
+        voiced.update();
+        bool chainEnded = src.ended();
+        bool voiceEnded = v.ended();
+        if (chainEnded != voiceEnded) { return "at update ${update} the voice read ended ${voiceEnded} where the chain read ${chainEnded}"; }
+        if (chainEnded && again < 2) {
+            float64 offset = 30.0 / 48000.0;
+            why = takes(r: src.start(when: 0, offset: offset, duration: Optional::None), what: "the source's start again");
+            if (why.isEmpty()) { why = takes(r: v.start(when: 0, offset: offset, duration: Optional::None), what: "the voice's start again"); }
+            if (!why.isEmpty()) { return why; }
+            again = again + 1;
+        }
+        update = update + 1;
+    }
+    if (again != 2) { return "the sources started again ${again} times where 2 were due"; }
+    RenderStatus cst = cr.poll();
+    Optional<AudioBuffer> co = match (give cst) {
+        case Ready(buffer: x): Optional::Some(value: give x);
+        case Pending(framesRendered: n): Optional::None;
+        case Suspended(framesRendered: n): Optional::None;
+    };
+    AudioBuffer a = match (give co) { case Some(value: x): give x; case None: { return "the chain's render was not ready"; } };
+    RenderStatus vst = vr.poll();
+    Optional<AudioBuffer> vo2 = match (give vst) {
+        case Ready(buffer: x): Optional::Some(value: give x);
+        case Pending(framesRendered: n): Optional::None;
+        case Suspended(framesRendered: n): Optional::None;
+    };
+    AudioBuffer o = match (give vo2) { case Some(value: x): give x; case None: { return "the voice's render was not ready"; } };
+    return sameBits(want: a, got: o, channels: s.channels, what: placed ? "placed" : "unplaced");
+}
+
+unsafe fn void voiceNodeTests(ref Tally t) {
+    t.verdict(name: "voice-node: at a blend of 1, a voice renders as a buffer source into a gain into a panner, to the bit, at random",
+              why: heldToChain(placed: true, blend: 1));
+    t.verdict(name: "voice-node: at a blend of 0, a voice renders as a buffer source into a gain, to the bit, at random",
+              why: heldToChain(placed: false, blend: 0));
+    t.verdict(name: "spatial-blend: between 0 and 1, the unpanned and the placed, each mixed to the speakers, blend in gain",
+              why: blendsBetween());
+    t.verdict(name: "spatial-blend: a blend outside [0, 1] is clamped where it is used, and spatialBlend answers its range",
+              why: blendClamped());
+    t.verdict(name: "voice-node: its options arrive, a buffer source's, a gain's and a panner's, and its setters refuse as theirs",
+              why: optionsArrive());
+    t.verdict(name: "voice-node: a make refuses as a buffer source's and a panner's would, and takes seven chunks, changing nothing",
+              why: makeRefuses());
+    t.verdict(name: "voice-node: a make needs room in the backlog for its make, its chunks and each value it sets",
+              why: backlogRoom());
+    t.verdict(name: "voice-node: started again at its end, placed, as the chain started again, to the bit",
+              why: startsAgainAsTheChain(placed: true));
+    t.verdict(name: "voice-node: started again at its end, unplaced, as the chain started again, to the bit",
+              why: startsAgainAsTheChain(placed: false));
+}

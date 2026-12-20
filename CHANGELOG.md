@@ -5,6 +5,16 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- `VoiceNode`, a voice in one node, past Web Audio's: a buffer's playback levelled and panned in one pass (AUD-30's
+  second part, step 2's second part, decisions 118 and 119, 2026-12-20). It is made from `VoiceOptions`, which holds a
+  buffer source's options, a `gain`, a `spatialBlend` and a panner's options. Its calls are a buffer source's and a
+  panner's, under their names, and `gain()` is a gain node's. `spatialBlend()` takes it from heard unpanned at 0 to
+  placed at 1, blended in gain between them in the destination's channels. At 0 and at 1 it renders, to the bit, what a
+  buffer source into a gain renders, and what that gain into a panner renders. It takes a node row and seven chunks of
+  the parameter pool, so the default pool holds 91 voices. `AudioParam`'s `minValue()` and `maxValue()` are now each
+  parameter's own: `spatialBlend()`'s are 0 and 1, which the render clamps it to, and every other parameter's are
+  still the finite float32s.
+
 - The render's order is kept between quanta, and a change pays only where it lands (AUD-30's second part, step 2's
   first part, decision 117, 2026-12-20). A make, a cut, a free and a connection whose feeder already runs first change
   it in place and search nothing. A connection the other way moves only the span between its two ends. The whole

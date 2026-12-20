@@ -13,7 +13,8 @@
 //   exponential ramp from 0, or across 0, holds its start); a `setTargetAtTime` approaches its target from its frame
 //   with its time constant; after the last event its value holds. Both of the first parameters are a-rate, computed at
 //   every frame (decision 41). The value a node uses is clamped to `[minValue(), maxValue()]`, and a NaN is
-//   `defaultValue()`; the timeline itself is never clamped.
+//   `defaultValue()`; the timeline itself is never clamped, and a value outside the range is taken, as Web Audio's.
+//   Every parameter's range is the finite float32s but a voice's `spatialBlend`'s, [0, 1] (decision 118).
 // - **`value()` is Web Audio's `[[current value]]`:** what `setValue(value:)` set, until an update has rendered a quantum
 //   since, and then the value at that quantum's first frame. A smoothed `setValue` sets none, so it reads the glide.
 // - **A smoothing time,** 0 until a program sets it, makes `setValue` a ramp from now over it (decision 108).
@@ -34,26 +35,39 @@ type resource AudioParam implements Copyable<This>(bare: give) {
     NodeHold hold;
     int32 index = 0;
     float32 fallback = 1;
+    float32 least = -MOST_POSITIVE;
+    float32 most = MOST_POSITIVE;
 
-    // The node's parameter `index`, holding its row; the package's nodes make theirs.
+    // The node's parameter `index`, holding its row, unbounded; the package's nodes make theirs.
     public ctor of(NodeHold hold, int32 index, float32 defaultValue) {
         this.hold = give hold;
         this.index = index;
         this.fallback = defaultValue;
     }
 
+    // The same, its nominal range `[minValue, maxValue]`, to which the render clamps the value it uses.
+    public ctor ranged(NodeHold hold, int32 index, float32 defaultValue, float32 minValue, float32 maxValue) {
+        this.hold = give hold;
+        this.index = index;
+        this.fallback = defaultValue;
+        this.least = minValue;
+        this.most = maxValue;
+    }
+
     public ctor copy(ref AudioParam source) {
         this.hold = copy source.hold;
         this.index = source.index;
         this.fallback = source.fallback;
+        this.least = source.least;
+        this.most = source.most;
     }
 
     // Web Audio's `defaultValue`, `minValue` and `maxValue`: an unbounded parameter's range is the finite float32s.
     public const fn float32 defaultValue() { return this.fallback; }
 
-    public const fn float32 minValue() { return -MOST_POSITIVE; }
+    public const fn float32 minValue() { return this.least; }
 
-    public const fn float32 maxValue() { return MOST_POSITIVE; }
+    public const fn float32 maxValue() { return this.most; }
 
     // Web Audio's `value` getter, `[[current value]]`.
     public const fn float32 value() { return this.hold.paramValue(index: this.index); }

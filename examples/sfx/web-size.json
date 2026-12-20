@@ -111,6 +111,18 @@
           },
           "code": 163492,
           "why": "The render's order kept between quanta (AUD-30's second part, step 2's first part, decision 117): the engine's keep, append and compact, a make, a connection and the walk's frees changing the order in place where each searched it whole"
+        },
+        {
+          "date": "2026-12-20",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 106689,
+            "sfx.js": 13854,
+            "sfx-worklet.js": 47690
+          },
+          "code": 168233,
+          "why": "AUD-30's second part, step 2's second part (decisions 118 and 119), 4,741 B: the voice node's render, which every engine carries whichever nodes a program makes, though sfx makes no voice until the mixer's pool (step 2's third part): its kind's arm, its level and place, the blend between unpanned and placed, a wider block mixed down to stereo, the panner's law it shares and AudioParam's range of each parameter. The worklet's instance is 2,267 B of it, the loop's to the byte, and the page's wasm 2,463 B."
         }
       ]
     },
@@ -215,6 +227,17 @@
           },
           "code": 117824,
           "why": "The render's order kept between quanta (AUD-30's second part, step 2's first part, decision 117): the engine's keep, append and compact, a make, a connection and the walk's frees changing the order in place where each searched it whole"
+        },
+        {
+          "date": "2026-12-20",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 106234,
+            "sfx.js": 13738
+          },
+          "code": 119972,
+          "why": "AUD-30's second part, step 2's second part (decisions 118 and 119), 2,148 B: the voice node's render, as the page build's entry says, in the one wasm that renders on this route, 2,140 B."
         }
       ]
     }

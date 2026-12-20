@@ -142,7 +142,9 @@ kyoten's fps example (KYR-65).
             build: Marchetti-Spaccamela, Nanni and Rohnert's order along the outputs, a free closing the order up);
          2. **the voice node** (decisions 118 and 119): a buffer's playback, levelled and panned in one pass, with
             its 2D-to-3D level, held sample for sample to a buffer source into a gain into a panner at 1 and to the
-            source into the gain at 0. FEATURES: A voice in one node, A 2D-to-3D blend;
+            source into the gain at 0. FEATURES: A voice in one node, A 2D-to-3D blend. *Built 2026-12-20*
+            (SPEC.md § A voice in one node, § Proved by mutation; decisions 118's and 119's build: `spatialBlend`,
+            blended in the destination's layout, and `VoiceNode`, each law written once);
          3. **the mixer's pool:** one voice node for each real voice at the mixer's make; a play moving one only when
             its bus differs; `examples/sfx`'s golden held, or recorded again with its reason where only a sum's order
             moved; and a play in a full graph searching no order, AUD-50's Done. FEATURES: Voices.

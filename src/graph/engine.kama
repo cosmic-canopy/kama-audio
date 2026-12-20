@@ -84,14 +84,22 @@ import { audio::AudioMemory, audio::AudioError, audio::rt::Ring, audio::rt::Slot
          audio::rt::TripleBuffer, Snapshot, SnapshotRow, Landings, noPlayhead,
          audio::rt::slotOf, audio::store::Slots, Command, NodeKind, Connections, NO_CONNECTION, Automation, Cursor,
          Chains, NO_CHUNK, CHUNK, chunksFor, rowsFor, FIRST_GENERATION_ID, LISTENER_PARAMETERS, listenerInitial,
-         SET_VALUE, LINEAR_RAMP, EXPONENTIAL_RAMP, SET_TARGET, CURVE_END, PANNER_PARAMETERS, Pan, panOf, std::math::floor,
-         std::math::fmod, std::math::pow };
+         SET_VALUE, LINEAR_RAMP, EXPONENTIAL_RAMP, SET_TARGET, CURVE_END, PANNER_PARAMETERS, VOICE_GAIN, VOICE_BLEND,
+         VOICE_PLACE, Pan, panOf, std::math::floor, std::math::fmod, std::math::pow };
 
 export { Engine, Event, EngineNode, Output, Mark, BufferView, Player, engineFrom, positionAt, reportsFor, QUANTUM };
 
 // The frames of one render quantum: Web Audio's 128, until the engine's declared block (decision 15, AUD-9) makes it the
 // program's setting.
 comptime int64 QUANTUM = 128;
+
+// A value clamped to [0, 1], as a voice's `spatialBlend` is where it is used (decision 118); a NaN, which no parameter
+// without an input computes, is 0.
+@noheap fn float64 unitOf(float32 value) {
+    if (!(value > 0)) { return 0; }
+    if (value > 1) { return 1; }
+    return cast<float64>(value);
+}
 
 // What the audio side reports on the way back (decision 9): a node freed, a source started, with the frame its start
 // takes effect on (decision 111), a source ended, and a curve whose event has left, whose values it reads no more
@@ -582,9 +590,12 @@ type resource Engine {
             Optional<EngineNode> held = this.nodes.at(id: id);
             match (held) {
                 case Some(value: n): {
+                    bool plays = false;    // a buffer's playback, a buffer source's or a voice's, rendered below
+                    bool levels = false;   // then a voice's level and place
                     match (n.kind) {
                         case Constant(offset: o): {
                             this.renderConstant(slot: slot, start: n.start, stop: n.stop);
+                            if (n.fadeFrom >= 0) { this.applyFade(slot: slot, n: n); }
                             if (n.start >= 0 && !n.ended && n.stop >= 0 && n.stop <= this.clock + QUANTUM) {
                                 EngineNode now = n;
                                 now.ended = true;
@@ -594,30 +605,39 @@ type resource Engine {
                             }
                         }
                         case Gain: {
-                            if (!this.outputs[slot].silent) { this.applyGain(slot: slot); }
-                        }
-                        case BufferSource(playbackRate: r, detune: d): {
-                            // Ended, it is silent from the next quantum on, held or not, as Chromium's finished source.
-                            if (!n.ended) {
-                                bool done = this.renderBuffer(slot: slot, start: n.start, stop: n.stop);
-                                // Released and held by its pause for good, it can sound no more (decision 113).
-                                bool shelved = n.released && this.players[slot].heldFrom(frame: this.clock + QUANTUM);
-                                if (n.start >= 0 && (done || shelved || (n.stop >= 0 && n.stop <= this.clock + QUANTUM))) {
-                                    EngineNode now = n;
-                                    now.ended = true;
-                                    bool set = this.nodes.set(id: id, value: now);
-                                    bool reported = events.stage(item: Event::Ended(node: id));   // always room: see the file's head
-                                    this.walkDue = true;   // ended, a released source can sound no more: the walk is due
-                                }
+                            if (!this.outputs[slot].silent) {
+                                this.applyGain(slot: slot, parameter: this.automation.parameterOf(slot: slot, index: 0));
                             }
                         }
+                        case BufferSource(playbackRate: r, detune: d): { plays = true; }
                         case Destination: { }
                         case Panner: {
                             if (!this.outputs[slot].silent) { this.renderPanner(slot: slot); }
                         }
+                        case Voice(playbackRate: r, detune: d): {
+                            plays = true;
+                            levels = true;
+                        }
                     };
-                    // A source's fade (decision 107), once for both kinds: only a source's stop sets one.
-                    if (n.fadeFrom >= 0 && !this.outputs[slot].silent) { this.applyFade(slot: slot, n: n); }
+                    // A buffer's playback (decision 119): its render, then its end, reported once it has played what it
+                    // will, been stopped, or, released, been held by its pause for good (decision 113). Ended, it is
+                    // silent from the next quantum on, held or not, as Chromium's finished source.
+                    if (plays) {
+                        if (!n.ended) {
+                            bool done = this.renderBuffer(slot: slot, start: n.start, stop: n.stop);
+                            bool shelved = n.released && this.players[slot].heldFrom(frame: this.clock + QUANTUM);
+                            if (n.start >= 0 && (done || shelved || (n.stop >= 0 && n.stop <= this.clock + QUANTUM))) {
+                                EngineNode now = n;
+                                now.ended = true;
+                                bool set = this.nodes.set(id: id, value: now);
+                                bool reported = events.stage(item: Event::Ended(node: id));   // always room: see the file's head
+                                this.walkDue = true;   // ended, a released source can sound no more: the walk is due
+                            }
+                        }
+                        if (n.fadeFrom >= 0) { this.applyFade(slot: slot, n: n); }
+                        // A voice's level and place, after its fade, as a gain and a panner after their source.
+                        if (levels && !this.outputs[slot].silent) { this.levelAndPlace(slot: slot); }
+                    }
                 }
                 case None: { }
             };
@@ -626,9 +646,11 @@ type resource Engine {
         }
     }
 
-    // A source's fade (decision 107): each frame of its block from the fade's first, every channel it rendered, times its
-    // level there (`EngineNode.levelAt`), worked in float64 and rounded once to a float32.
+    // A source's fade (decision 107), after its render, once its stop has set one: each frame of its block from the
+    // fade's first, every channel it rendered, times its level there (`EngineNode.levelAt`), worked in float64 and
+    // rounded once to a float32. Nothing when it is silent.
     @noheap fn void applyFade(int64 slot, EngineNode n) {
+        if (this.outputs[slot].silent) { return; }
         int64 from = n.fadeFrom > this.clock ? n.fadeFrom - this.clock : 0;
         int64 channels = cast<int64>(this.outputs[slot].channels);
         int64 i = from;
@@ -899,9 +921,10 @@ type resource Engine {
         };
     }
 
-    // A gain: every channel of its block, its input, multiplied by its gain's value at each frame.
-    @noheap fn void applyGain(int64 slot) {
-        int64 p = this.automation.parameterOf(slot: slot, index: 0);
+    // A gain: every channel of its block, its input, multiplied by its gain's value at each frame, parameter `p`'s: a gain
+    // node's `gain`, and a voice's.
+    @noheap fn void applyGain(int64 slot, int64 parameter) {
+        int64 p = parameter;
         int64 channels = cast<int64>(this.outputs[slot].channels);
         int64 first = this.sampleAt(slot: slot, channel: 0);
         Cursor c = this.automation.cursorAt(parameter: p, frame: this.clock);
@@ -926,30 +949,74 @@ type resource Engine {
 
     // A panner (AUD-30's first part; Web Audio's § Spatialization/Panning, `spatial.kama`): its input, at most two
     // channels (its `most`), panned to stereo by the equal-power model at the source's azimuth around the listener, then
-    // times the distance model's gain. Each frame's comes from the parameters' values at it, every one a-rate: the pan
-    // is computed once for the quantum when none of the twelve that place the source and the listener moves inside it,
-    // as Chromium computes once while none has sample-accurate values, and at every frame otherwise. Its attributes,
-    // parameters 7 to 10, change only by an `Assign` (decision 106), so their values at the quantum's first frame hold
-    // through it. Each sample is computed in float64 and rounded once. Its output is stereo, and in a node of one
-    // channel its down-mix, half of each, counted as any down-mix to the capacity (decision 38). A panner whose chain is
-    // shorter than its parameters, which no make leaves, sounds nothing.
+    // times the distance model's gain (`pan`). A panner whose chain is shorter than its parameters, which no make
+    // leaves, sounds nothing.
     @noheap fn void renderPanner(int64 slot) {
-        InlineArray<int64>#(20) ps = [-1; (20)];   // its eleven parameters, then the listener's nine
-        this.parametersOf(owner: slot, count: PANNER_PARAMETERS, into: ps, offset: 0);
-        this.parametersOf(owner: this.chains.listener(), count: LISTENER_PARAMETERS, into: ps, offset: 11);
-        isize k = 0;
-        while (k < 20) {
-            if (ps[k] < 0) {
-                this.outputs[slot].silent = true;
-                return;
-            }
-            k = k + 1;
+        InlineArray<int64>#(20) ps = [-1; (20)];
+        if (!this.placing(owner: slot, first: 0, ps: ps)) {
+            this.outputs[slot].silent = true;
+            return;
         }
+        this.pan(slot: slot, ps: ps, bc: Cursor.make(first: -1), blend: -1, blendSteady: true, level: 1);
+    }
+
+    // A voice's level and place (decisions 118 and 119), after its playback, its pause and its fade: its block times its
+    // `gain`, as a gain node's (`applyGain`), then placed by its panner's parameters, `VOICE_PLACE` on, as a panner's,
+    // its `spatialBlend` blending it from unpanned to placed (`pan`). Its blend is clamped to its nominal range [0, 1]
+    // where it is used (`unitOf`): held at 0 through the quantum, the block is left as it is, heard as a buffer source
+    // into a gain, and no place is read. A voice whose chain is shorter than its level's and blend's parameters, or,
+    // placed, its place's, which no make leaves, sounds nothing.
+    @noheap fn void levelAndPlace(int64 slot) {
+        int64 level = this.chains.parameterOf(owner: slot, index: VOICE_GAIN);
+        int64 blend = this.chains.parameterOf(owner: slot, index: VOICE_BLEND);
+        if (level < 0 || blend < 0) {
+            this.outputs[slot].silent = true;
+            return;
+        }
+        this.applyGain(slot: slot, parameter: level);
+        Cursor bc = this.automation.cursorAt(parameter: blend, frame: this.clock);
+        bool blendSteady = this.automation.steady(c: bc, frame: this.clock, frames: QUANTUM);
+        float64 at = unitOf(value: cast<float32>(this.automation.valueOf(c: bc, parameter: blend, frame: this.clock)));
+        if (blendSteady && at == 0) { return; }
+        InlineArray<int64>#(20) ps = [-1; (20)];
+        if (!this.placing(owner: slot, first: VOICE_PLACE, ps: ps)) {
+            this.outputs[slot].silent = true;
+            return;
+        }
+        this.pan(slot: slot, ps: ps, bc: bc, blend: blend, blendSteady: blendSteady, level: at);
+    }
+
+    // The parameters that place `owner`'s source, its panner's eleven from its parameter `first`, then the listener's
+    // nine, into `ps`: whether every one is there.
+    @noheap fn bool placing(int64 owner, int64 first, ref InlineArray<int64>#(20) ps) {
+        return this.parametersOf(owner: owner, first: first, count: PANNER_PARAMETERS, into: ps, offset: 0)
+            && this.parametersOf(owner: this.chains.listener(), first: 0, count: LISTENER_PARAMETERS, into: ps, offset: 11);
+    }
+
+    // The panning of `slot`'s block, a panner's input or a voice's playback levelled, by the place parameters `ps` give
+    // (`placing`): a panner's law, written once.
+    //
+    // - **Each frame's pan comes from the parameters' values at it,** every one a-rate: computed once for the quantum
+    //   when none of the twelve that place the source and the listener moves inside it, as Chromium computes once while
+    //   none has sample-accurate values, and at every frame otherwise. The attributes, `ps` 7 to 10, change only by an
+    //   `Assign` (decision 106), so their values at the quantum's first frame hold through it.
+    // - **Its input is at most two channels:** a block of more, a voice's, is down-mixed to stereo by the speaker rules
+    //   first, as a panner's input mixes it (`mixInto`), the same float32 steps. Each sample is then computed in float64
+    //   and rounded once. Its output is stereo, and in a node of one channel its down-mix, half of each, counted as any
+    //   down-mix to the capacity (decision 38).
+    // - **A voice's `spatialBlend`, parameter `blend`** (decision 118; -1 for a panner, placed whole), its cursor `bc`
+    //   at the quantum's first frame, whether it is held through the quantum, `blendSteady`, and its value there clamped,
+    //   `level`, which a voice held at 0 never brings here (`levelAndPlace`): held at 1, the block is placed as a panner
+    //   places it; and otherwise it is heard as the speakers hear it, each of the destination's channels the unpanned
+    //   and the placed, each mixed to the destination's channels by the speaker rules, blended in gain, `(1 - blend)`
+    //   and `blend`, its value clamped at each frame, worked in float64 and rounded once.
+    @noheap fn void pan(int64 slot, ref InlineArray<int64>#(20) ps, Cursor bc, int64 blend, bool blendSteady,
+                        float64 level) {
         // Positions 0 to 2, then the listener's nine, 11 to 19.
         InlineArray<Cursor>#(12) cursors = [Cursor.make(first: -1); (12)];
         InlineArray<float64>#(12) values = [0.0; (12)];
         bool steady = true;
-        k = 0;
+        isize k = 0;
         while (k < 12) {
             int64 p = ps[k < 3 ? k : k + 8];
             cursors[k] = this.automation.cursorAt(parameter: p, frame: this.clock);
@@ -961,11 +1028,19 @@ type resource Engine {
         float64 near = this.automation.valueAt(parameter: ps[8], frame: this.clock);
         float64 most = this.automation.valueAt(parameter: ps[9], frame: this.clock);
         float64 rolloff = this.automation.valueAt(parameter: ps[10], frame: this.clock);
-        bool stereo = this.outputs[slot].channels > 1;
+        int32 inputs = this.outputs[slot].channels;
+        bool stereo = inputs > 1;
         bool folded = this.capacity < 2;
         int64 left = this.sampleAt(slot: slot, channel: 0);
         int64 right = this.sampleAt(slot: slot, channel: 1);
         Pan pan = panOf(values: values, stereo: stereo, model: model, near: near, most: most, rolloff: rolloff);
+        if (!blendSteady || level < 1) {
+            this.blendPan(slot: slot, ps: ps, cursors: cursors, values: values, steady: steady, pan: pan, bc: bc,
+                          blend: blend, blendSteady: blendSteady, level: level, model: model, near: near, most: most,
+                          rolloff: rolloff);
+            return;
+        }
+        if (inputs > 2) { this.mixDown(slot: slot, from: inputs); }
         int64 i = 0;
         while (i < QUANTUM) {
             if (!steady) {
@@ -1005,20 +1080,163 @@ type resource Engine {
         if (folded) { this.downMixedCount = this.downMixedCount + 1; }
     }
 
-    // `owner`'s first `count` parameters, its own row's then its chunks' in order, into `into` from `offset`; -1 for each
-    // past a chain that is shorter.
-    @noheap fn void parametersOf(int64 owner, int64 count, ref InlineArray<int64>#(20) into, isize offset) {
+    // `pan`'s blended quantum (decision 118), each frame: the block's channels read whole, their stereo down-mix panned
+    // as `pan` pans it, and each of the destination's channels written the unpanned and the placed, each mixed to them
+    // by the speaker rules, blended in gain at the blend's value there. The block then carries the destination's
+    // channels.
+    @noheap fn void blendPan(int64 slot, ref InlineArray<int64>#(20) ps, ref InlineArray<Cursor>#(12) cursors,
+                             ref InlineArray<float64>#(12) values, bool steady, Pan pan, Cursor bc, int64 blend,
+                             bool blendSteady, float64 level, float64 model, float64 near, float64 most, float64 rolloff) {
+        int32 inputs = this.outputs[slot].channels;
+        bool stereo = inputs > 1;
+        bool folded = this.capacity < 2;
+        int32 placed = folded ? 1 : 2;
+        int32 speakers = this.channelCount;
+        Pan p = pan;
+        float64 l = level;
+        InlineArray<float32>#(32) x = [0.0; (32)];
+        InlineArray<float64>#(2) y = [0.0; (2)];
+        int64 i = 0;
+        while (i < QUANTUM) {
+            int64 frame = this.clock + i;
+            if (!steady) {
+                isize k = 0;
+                while (k < 12) {
+                    int64 q = ps[k < 3 ? k : k + 8];
+                    this.automation.advance(c: cursors[k], parameter: q, frame: frame);
+                    values[k] = cast<float64>(cast<float32>(this.automation.valueOf(c: cursors[k], parameter: q, frame: frame)));
+                    k = k + 1;
+                }
+                p = panOf(values: values, stereo: stereo, model: model, near: near, most: most, rolloff: rolloff);
+            }
+            if (!blendSteady) {
+                this.automation.advance(c: bc, parameter: blend, frame: frame);
+                l = unitOf(value: cast<float32>(this.automation.valueOf(c: bc, parameter: blend, frame: frame)));
+            }
+            int32 c = 0;
+            while (c < inputs) {
+                x[cast<isize>(c)] = this.blocks[this.sampleAt(slot: slot, channel: cast<int64>(c)) + i];
+                c = c + 1;
+            }
+            // The panner's input: the frame's channels down-mixed to stereo as `mixInto` mixes them, when more.
+            float64 inL = cast<float64>(x[0]);
+            float64 inR = stereo ? cast<float64>(x[1]) : 0;
+            if (inputs > 2) {
+                inL = cast<float64>(this.mixedTo(x: x, inputs: inputs, target: 0));
+                inR = cast<float64>(this.mixedTo(x: x, inputs: inputs, target: 1));
+            }
+            float64 outL = 0;
+            float64 outR = 0;
+            if (!stereo) {
+                outL = inL * p.left;
+                outR = inL * p.right;
+            } else if (p.leftSide) {
+                outL = inL + inR * p.left;
+                outR = inR * p.right;
+            } else {
+                outL = inL * p.left;
+                outR = inR + inL * p.right;
+            }
+            if (folded) {
+                y[0] = 0.5 * (outL + outR) * p.gain;
+            } else {
+                y[0] = outL * p.gain;
+                y[1] = outR * p.gain;
+            }
+            int32 d = 0;
+            while (d < speakers) {
+                float64 unpanned = 0;
+                c = 0;
+                while (c < inputs) {
+                    float32 w = this.weight(inputs: inputs, outputs: speakers, channel: c, target: d);
+                    if (w != 0) { unpanned = unpanned + cast<float64>(w) * cast<float64>(x[cast<isize>(c)]); }
+                    c = c + 1;
+                }
+                float64 there = 0;
+                c = 0;
+                while (c < placed) {
+                    float32 w = this.weight(inputs: placed, outputs: speakers, channel: c, target: d);
+                    if (w != 0) { there = there + cast<float64>(w) * y[cast<isize>(c)]; }
+                    c = c + 1;
+                }
+                this.blocks[this.sampleAt(slot: slot, channel: cast<int64>(d)) + i] =
+                    cast<float32>((1 - l) * unpanned + l * there);
+                d = d + 1;
+            }
+            i = i + 1;
+        }
+        this.outputs[slot].channels = speakers;
+        if (folded) { this.downMixedCount = this.downMixedCount + 1; }
+    }
+
+    // A frame's `inputs` channels, `x`, mixed to stereo channel `target` as `mixInto` mixes them: the first that goes to
+    // it times its weight, then each after it added, in float32.
+    @noheap const fn float32 mixedTo(const ref InlineArray<float32>#(32) x, int32 inputs, int32 target) {
+        float32 sum = 0;
+        bool wrote = false;
+        int32 c = 0;
+        while (c < inputs) {
+            float32 w = this.weight(inputs: inputs, outputs: 2, channel: c, target: target);
+            if (w != 0) {
+                sum = wrote ? sum + w * x[cast<isize>(c)] : w * x[cast<isize>(c)];
+                wrote = true;
+            }
+            c = c + 1;
+        }
+        return sum;
+    }
+
+    // Mixes `slot`'s `from` channels, more than two, down to stereo in place, as `mixInto` mixes them into a panner's
+    // input: each target's first channel that goes to it times its weight, then each after it added, in float32; the
+    // caller sets the block's channels. Every down-mix to stereo takes target 0 from channel 0 and others above 1, and
+    // target 1 from channel 1 and others above it, so target 0 is written first, each is read before it is written, and
+    // each has a channel.
+    @noheap fn void mixDown(int64 slot, int32 from) {
+        int32 target = 0;
+        while (target < 2) {
+            int64 into = this.sampleAt(slot: slot, channel: cast<int64>(target));
+            bool wrote = false;
+            int32 channel = 0;
+            while (channel < from) {
+                float32 w = this.weight(inputs: from, outputs: 2, channel: channel, target: target);
+                if (w != 0) {
+                    int64 read = this.sampleAt(slot: slot, channel: cast<int64>(channel));
+                    int64 i = 0;
+                    if (!wrote) {
+                        while (i < QUANTUM) { this.blocks[into + i] = w * this.blocks[read + i]; i = i + 1; }
+                    } else {
+                        while (i < QUANTUM) { this.blocks[into + i] = this.blocks[into + i] + w * this.blocks[read + i]; i = i + 1; }
+                    }
+                    wrote = true;
+                }
+                channel = channel + 1;
+            }
+            target = target + 1;
+        }
+    }
+
+    // `owner`'s parameters `first` to `first + count - 1`, its own row's then its chunks' in order, into `into` from
+    // `offset`, -1 for each past a chain that is shorter: whether every one is there. A chain holds its rows in order and
+    // ends with none, so the last being there says every one is.
+    @noheap fn bool parametersOf(int64 owner, int64 first, int64 count, ref InlineArray<int64>#(20) into, isize offset) {
         int64 row = owner;
         int64 c = this.chains.first(owner: owner);
         int64 index = 0;
-        while (index < count) {
-            into[offset + cast<isize>(index)] = row < 0 ? -1 : row * CHUNK + index % CHUNK;
+        while (index + CHUNK <= first) {   // to `first`'s row
+            row = c == NO_CHUNK ? -1 : this.chains.rowOfChunk(chunk: c);
+            if (c != NO_CHUNK) { c = this.chains.next(chunk: c); }
+            index = index + CHUNK;
+        }
+        index = first;
+        while (index < first + count) {
+            into[offset + cast<isize>(index - first)] = row < 0 ? -1 : row * CHUNK + index % CHUNK;
             index = index + 1;
             if (index % CHUNK == 0) {
                 row = c == NO_CHUNK ? -1 : this.chains.rowOfChunk(chunk: c);
                 if (c != NO_CHUNK) { c = this.chains.next(chunk: c); }
             }
         }
+        return count == 0 || into[offset + cast<isize>(count - 1)] >= 0;
     }
 
     // The end of the quantum for each parameter of every node held, rendered or not (decision 42): its value kept, and
@@ -1292,13 +1510,7 @@ type resource Engine {
             case Cue(node: id, buffer: b, offset: o, duration: d): {
                 Optional<EngineNode> held = this.nodes.at(id: id);
                 bool cued = match (held) {
-                    case Some(value: n): match (n.kind) {
-                        case BufferSource(playbackRate: r, detune: t): n.start < 0 || n.ended;
-                        case Gain: false;
-                        case Destination: false;
-                        case Constant(offset: c): false;
-                        case Panner: false;
-                    };
+                    case Some(value: n): n.kind.plays() && (n.start < 0 || n.ended);
                     case None: false;
                 };
                 if (!cued || (b != 0 && !this.views.at(id: b).isSome())) {
@@ -1328,13 +1540,7 @@ type resource Engine {
             case Loop(node: id, loop: l, start: s, end: e): {
                 Optional<EngineNode> held = this.nodes.at(id: id);
                 bool player = match (held) {
-                    case Some(value: n): match (n.kind) {
-                        case BufferSource(playbackRate: r, detune: t): true;
-                        case Gain: false;
-                        case Destination: false;
-                        case Constant(offset: c): false;
-                        case Panner: false;
-                    };
+                    case Some(value: n): n.kind.plays();
                     case None: false;
                 };
                 if (!player) {
@@ -1351,13 +1557,7 @@ type resource Engine {
             case Attach(node: id, buffer: b): {
                 Optional<EngineNode> held = this.nodes.at(id: id);
                 bool waiting = match (held) {
-                    case Some(value: n): match (n.kind) {
-                        case BufferSource(playbackRate: r, detune: t): this.players[slotOf(id: id)].buffer == 0;
-                        case Gain: false;
-                        case Destination: false;
-                        case Constant(offset: c): false;
-                        case Panner: false;
-                    };
+                    case Some(value: n): n.kind.plays() && this.players[slotOf(id: id)].buffer == 0;
                     case None: false;
                 };
                 if (!waiting || !this.views.at(id: b).isSome()) {

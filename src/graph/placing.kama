@@ -1,0 +1,146 @@
+// audio::graph's placing: a panner's options and attributes, written once for the two nodes that carry them, the
+// `PannerNode` and the `VoiceNode` (decisions 105, 106 and 119). Each takes `first`, where the node's panner parameters
+// begin: 0 in a panner, `VOICE_PLACE` in a voice, so every index here is a panner's own (`PANNER_PARAMETERS`).
+//
+// - **What a make refuses** (`placeRefusal`): `refDistance` or `rolloffFactor` below 0, `maxDistance` not above 0, or
+//   any not finite, and a position or orientation not finite, are `Range` (Web Audio's `RangeError`, and its IDL's
+//   `TypeError` for a float not finite); "HRTF" is `NotSupported` until its rung (AUD-15 to AUD-18).
+// - **A make sends only what is not Web Audio's default** (`placeAssigns`, `assignPlace`): each as an `Assign` behind
+//   the node's `Made`, which counted the room for them at its take.
+// - **An attribute's setter refuses as the make does,** then `TooManyCommands` with the backlog full, changing nothing;
+//   its getter answers the exact value set, which every copy of the node sees (decision 106).
+
+import { audio::PannerOptions, audio::PanningModelType, audio::DistanceModelType, audio::AudioError, NodeHold,
+         PANNING_MODEL, DISTANCE_MODEL, REF_DISTANCE, MAX_DISTANCE, ROLLOFF_FACTOR };
+
+export { placeRefusal, placeAssigns, assignPlace, modelValue, panningModelOf, setPanningModelOf, distanceModelOf,
+         setDistanceModelOf, refDistanceOf, setRefDistanceOf, maxDistanceOf, setMaxDistanceOf, rolloffFactorOf,
+         setRolloffFactorOf };
+
+// The largest finite float32: a position or orientation past it, or NaN, is not a float Web Audio's IDL takes.
+comptime float32 MOST_FLOAT = 3.4028234663852886e38;
+
+// A distance model's value as a parameter holds it (decision 106), and back.
+fn float64 modelValue(DistanceModelType model) {
+    return match (model) { case Linear: 0; case Inverse: 1; case Exponential: 2; };
+}
+
+fn DistanceModelType modelOf(float64 value) {
+    if (value == 0) { return DistanceModelType::Linear; }
+    if (value == 2) { return DistanceModelType::Exponential; }
+    return DistanceModelType::Inverse;
+}
+
+// Whether each attribute is in its range: finite, and at least 0, or above 0 for `maxDistance`.
+fn bool refInRange(float64 value) { return value >= 0 && value - value == 0; }
+
+fn bool maxInRange(float64 value) { return value > 0 && value - value == 0; }
+
+fn bool rolloffInRange(float64 value) { return value >= 0 && value - value == 0; }
+
+fn bool finite(float32 value) { return value >= -MOST_FLOAT && value <= MOST_FLOAT; }
+
+fn bool hrtf(PanningModelType model) { return match (model) { case EqualPower: false; case HRTF: true; }; }
+
+// What a make refuses of `options`, before anything is taken: `Range` first, then `NotSupported`; none when it takes
+// them.
+fn Optional<AudioError> placeRefusal(PannerOptions options) {
+    if (!refInRange(value: options.refDistance) || !maxInRange(value: options.maxDistance)
+        || !rolloffInRange(value: options.rolloffFactor) || !finite(value: options.positionX)
+        || !finite(value: options.positionY) || !finite(value: options.positionZ) || !finite(value: options.orientationX)
+        || !finite(value: options.orientationY) || !finite(value: options.orientationZ)) {
+        return Optional::Some(value: AudioError::Range);
+    }
+    if (hrtf(model: options.panningModel)) { return Optional::Some(value: AudioError::NotSupported); }
+    return Optional::None;
+}
+
+// How many of `options`' values are not Web Audio's defaults: the `Assign` commands a make sends after its `Made`.
+fn isize placeAssigns(PannerOptions options) {
+    isize more = 0;
+    if (options.positionX != 0) { more = more + 1; }
+    if (options.positionY != 0) { more = more + 1; }
+    if (options.positionZ != 0) { more = more + 1; }
+    if (options.orientationX != 1) { more = more + 1; }
+    if (options.orientationY != 0) { more = more + 1; }
+    if (options.orientationZ != 0) { more = more + 1; }
+    if (modelValue(model: options.distanceModel) != 1) { more = more + 1; }
+    if (options.refDistance != 1) { more = more + 1; }
+    if (options.maxDistance != 10000) { more = more + 1; }
+    if (options.rolloffFactor != 1) { more = more + 1; }
+    return more;
+}
+
+// Sends each of `options`' values that is not Web Audio's default to the node `h` holds, its panner's parameters from
+// `first`. The backlog's room for each was checked at the node's take, so none is refused.
+fn void assignPlace(ref NodeHold h, PannerOptions options, int32 first) {
+    float64 model = modelValue(model: options.distanceModel);
+    if (options.positionX != 0) { Result<Unit, AudioError> a = h.assign(index: first, value: cast<float64>(options.positionX)); }
+    if (options.positionY != 0) { Result<Unit, AudioError> a = h.assign(index: first + 1, value: cast<float64>(options.positionY)); }
+    if (options.positionZ != 0) { Result<Unit, AudioError> a = h.assign(index: first + 2, value: cast<float64>(options.positionZ)); }
+    if (options.orientationX != 1) {
+        Result<Unit, AudioError> a = h.assign(index: first + 3, value: cast<float64>(options.orientationX));
+    }
+    if (options.orientationY != 0) {
+        Result<Unit, AudioError> a = h.assign(index: first + 4, value: cast<float64>(options.orientationY));
+    }
+    if (options.orientationZ != 0) {
+        Result<Unit, AudioError> a = h.assign(index: first + 5, value: cast<float64>(options.orientationZ));
+    }
+    if (model != 1) { Result<Unit, AudioError> a = h.assign(index: first + cast<int32>(DISTANCE_MODEL), value: model); }
+    if (options.refDistance != 1) {
+        Result<Unit, AudioError> a = h.assign(index: first + cast<int32>(REF_DISTANCE), value: options.refDistance);
+    }
+    if (options.maxDistance != 10000) {
+        Result<Unit, AudioError> a = h.assign(index: first + cast<int32>(MAX_DISTANCE), value: options.maxDistance);
+    }
+    if (options.rolloffFactor != 1) {
+        Result<Unit, AudioError> a = h.assign(index: first + cast<int32>(ROLLOFF_FACTOR), value: options.rolloffFactor);
+    }
+}
+
+// Web Audio's `panningModel`: "equalpower" until HRTF's rung, which a setter refuses as `NotSupported`.
+fn PanningModelType panningModelOf(const ref NodeHold h, int32 first) {
+    float64 v = h.attribute(index: first + cast<int32>(PANNING_MODEL));
+    return v == 1 ? PanningModelType::HRTF : PanningModelType::EqualPower;
+}
+
+fn Result<Unit, AudioError> setPanningModelOf(ref NodeHold h, int32 first, PanningModelType panningModel) {
+    if (hrtf(model: panningModel)) { return Result::Err(error: AudioError::NotSupported); }
+    return h.assign(index: first + cast<int32>(PANNING_MODEL), value: 0);
+}
+
+// Web Audio's `distanceModel`, "inverse" by default.
+fn DistanceModelType distanceModelOf(const ref NodeHold h, int32 first) {
+    return modelOf(value: h.attribute(index: first + cast<int32>(DISTANCE_MODEL)));
+}
+
+fn Result<Unit, AudioError> setDistanceModelOf(ref NodeHold h, int32 first, DistanceModelType distanceModel) {
+    return h.assign(index: first + cast<int32>(DISTANCE_MODEL), value: modelValue(model: distanceModel));
+}
+
+// Web Audio's `refDistance`, 1 by default: `Range` below 0 or not finite.
+fn float64 refDistanceOf(const ref NodeHold h, int32 first) { return h.attribute(index: first + cast<int32>(REF_DISTANCE)); }
+
+fn Result<Unit, AudioError> setRefDistanceOf(ref NodeHold h, int32 first, float64 refDistance) {
+    if (!refInRange(value: refDistance)) { return Result::Err(error: AudioError::Range); }
+    return h.assign(index: first + cast<int32>(REF_DISTANCE), value: refDistance);
+}
+
+// Web Audio's `maxDistance`, 10,000 by default: `Range` not above 0 or not finite.
+fn float64 maxDistanceOf(const ref NodeHold h, int32 first) { return h.attribute(index: first + cast<int32>(MAX_DISTANCE)); }
+
+fn Result<Unit, AudioError> setMaxDistanceOf(ref NodeHold h, int32 first, float64 maxDistance) {
+    if (!maxInRange(value: maxDistance)) { return Result::Err(error: AudioError::Range); }
+    return h.assign(index: first + cast<int32>(MAX_DISTANCE), value: maxDistance);
+}
+
+// Web Audio's `rolloffFactor`, 1 by default: `Range` below 0 or not finite.
+fn float64 rolloffFactorOf(const ref NodeHold h, int32 first) {
+    return h.attribute(index: first + cast<int32>(ROLLOFF_FACTOR));
+}
+
+fn Result<Unit, AudioError> setRolloffFactorOf(ref NodeHold h, int32 first, float64 rolloffFactor) {
+    if (!rolloffInRange(value: rolloffFactor)) { return Result::Err(error: AudioError::Range); }
+    return h.assign(index: first + cast<int32>(ROLLOFF_FACTOR), value: rolloffFactor);
+}

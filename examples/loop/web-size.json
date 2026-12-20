@@ -351,6 +351,18 @@
           },
           "code": 148098,
           "why": "The render's order kept between quanta (AUD-30's second part, step 2's first part, decision 117): the engine's keep, append and compact, a make, a connection and the walk's frees changing the order in place where each searched it whole"
+        },
+        {
+          "date": "2026-12-20",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 90881,
+            "loop.js": 13773,
+            "loop-worklet.js": 47690
+          },
+          "code": 152344,
+          "why": "AUD-30's second part, step 2's second part (decisions 118 and 119), 4,246 B: the voice node's render, which every engine carries whichever nodes a program makes, though the loop makes no voice: its kind's arm, its level and place (levelAndPlace), the blend between unpanned and placed (blendPan, mixedTo), a wider block mixed down to stereo (mixDown), the panner's law it shares (pan, placing) and AudioParam's range of each parameter. The worklet's instance is 2,267 B of it, and the page's wasm, whose offline context renders too, 2,001 B."
         }
       ]
     },
@@ -675,6 +687,17 @@
           },
           "code": 102404,
           "why": "The render's order kept between quanta (AUD-30's second part, step 2's first part, decision 117): the engine's keep, append and compact, a make, a connection and the walk's frees changing the order in place where each searched it whole"
+        },
+        {
+          "date": "2026-12-20",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 90858,
+            "loop.js": 13667
+          },
+          "code": 104525,
+          "why": "AUD-30's second part, step 2's second part (decisions 118 and 119), 2,121 B: the voice node's render, as the page build's entry says, in the one wasm that renders on this route, 2,126 B."
         }
       ]
     },
@@ -1016,6 +1039,18 @@
           },
           "code": 146589,
           "why": "The render's order kept between quanta (AUD-30's second part, step 2's first part, decision 117): the engine's keep, append and compact, a make, a connection and the walk's frees changing the order in place where each searched it whole"
+        },
+        {
+          "date": "2026-12-20",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 89569,
+            "loop.js": 13768,
+            "loop-worklet.js": 47690
+          },
+          "code": 151027,
+          "why": "AUD-30's second part, step 2's second part (decisions 118 and 119), 4,438 B: the voice node's render, as the page build's entry says; the worklet's instance 2,267 B of it, and the wasm 2,183 B."
         }
       ]
     }

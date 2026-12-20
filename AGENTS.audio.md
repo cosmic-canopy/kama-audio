@@ -1305,10 +1305,27 @@ natively. What it built is SPEC.md; how, session by session, follows.
            it was 1,429: WAV's code unchanged, the difference of two compressed builds), and the start again's row
            built. CI's Linux job counts the render's
            instructions after the push.
-       - **Next:** AUD-30's second part, step 2: the voice pool, AUD-50's Done, its question asked first with what
-         `examples/sfx`'s scene measures: how a chain wired once reaches its sound's bus, placed or not. And the loop's
-         times re-recorded on a quiet machine, with the pool's reason: this Mac was busy with kama's own session again
-         (a load of 6 to 20).
+       - **CI on `183de39`** (run 50572452451): still running at the session's end, every job inside the gate at
+         03:06 UTC; the next session reads it first. The docs commit after it changes `AGENTS.audio.md` alone, which
+         starts no run, so this run is not cancelled.
+       - **Next:**
+         1. **CI first:** read the run on `183de39` if this entry does not give its end, and fix a red leg before
+            anything else. Linux's job counts the render's instructions a second of audio, the loop's and sfx's, which no
+            machine here can count: a raise is recorded from that job's line, with this step's reason (every node row's
+            snapshot copy 8 B wider, and a cue that makes an ended source anew).
+         2. **AUD-30's second part, step 2, the voice pool** (AUD-50's Done; ROADMAP_DETAIL.md § AUD-30, the second
+            part's step 2 and its first question), laid out and asked before any code. Today each play makes its
+            source, its gain and, placed, its panner, and feeds its sound's bus (`VoiceRow.make`, `src/sound/mixer.kama`
+            lines 190 to 220; `placedInto`, line 366; `Bus.feed`, `src/sound/bus.kama` line 213), and its end frees them,
+            so every play and every end marks the render's order due (SPEC.md § The render's order: 27 to 50 µs at 1,024
+            nodes, 172 to 244 µs at 4,096). A chain wired once at the mixer's make must still reach the bus its sound
+            names, panned or not as its play is placed. The question: how, with each option's mechanism and data path,
+            what FMOD's channel pool and channel groups, Wwise's voices and busses and miniaudio's node graph do, read at
+            source, whether it is a stopgap, and what `examples/sfx`'s scene measures for it: the plays and ends a
+            second that mark the order due today, and the search's cost they add. The source's half is built
+            (`183de39`): a play is then a set, a cue and a start on a chain that is already there.
+         3. **The loop's times re-recorded on a quiet machine,** with the pool's reason, owed since 2026-12-19: this
+            Mac was busy with kama's own session both times (a load of 6 to 23).
 
        **At the session of 2026-12-19** (the owner: "lets start the next session"):
        - **Step 0:** every repository was clean and even with its origin, kyoten, the four packages, this one, fps and

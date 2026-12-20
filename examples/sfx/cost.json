@@ -215,6 +215,20 @@
           79332302
         ],
         "why": "AUD-49's step 1 (a107f4a, decision 113), read from CI's Linux job on febe8fd: 32,491 more (0.04 %), each held node's row staging its playhead each quantum"
+      },
+      {
+        "date": "2026-12-20",
+        "kama": "0.9.1136+g856223c0",
+        "arch": "x86_64",
+        "cc": "clang 21.1.8",
+        "libc": "glibc 2.43",
+        "valgrind": "valgrind-3.26.0",
+        "runs": [
+          77130066,
+          77130066,
+          77130066
+        ],
+        "why": "AUD-30's second part, step 2's first two parts and the quantum end's fast path, read from the notice of CI's Linux job on 37eb9a3 (run 50664369589): the order kept between quanta (4919e24, decision 117), whose scene searches its order once where it searched 26 times a pass, a voice in one node (08e5f9f, decisions 118 and 119) and a parameter with nothing scheduled costing nothing at a quantum's end (77706eb): 2,202,236 fewer (2.78 %). The notice gives the count, its 3 runs' median, and every count on this toolchain has had its 3 runs the same to the instruction. Counted in a container on the Mac (aarch64, clang 18.1.3, glibc 2.39, Valgrind 3.22.0), ff2cdd4 against 77706eb, the voice node's engine changes added 24,451 and the fast path took 1,057,856 off."
       }
     ]
   }

@@ -1229,8 +1229,9 @@ FAKE
         "$(countSaid 0 "$fake" 'clang 20.1.8' FAKE_PER=1000)"
 fi
 # CI's annotations (.github/annotate.awk), on crafted output: a FAIL line an error carrying the lines after it up to the
-# next verdict, and a warn line a warning of its own, each readable without signing in; every line passed through.
-step "CI's annotations: a FAIL line an error with what follows it, a warn line a warning (.github/annotate.awk, on crafted output)"
+# next verdict, a warn line a warning of its own, and an ok line saying to lower a record a notice, each readable without
+# signing in; every line passed through.
+step "CI's annotations: a FAIL line an error with what follows it, a warn line a warning, a fall a notice (.github/annotate.awk, on crafted output)"
 said="$(printf 'ok   a\nFAIL b\nits line\nwarn c, 50%% over\nits own line\nok   d\nFAIL e\nits e line\nnote f\n' |
     awk -v title=t -f "$ROOT/.github/annotate.awk" 2>&1)"
 gateCase "annotate: a FAIL line an error carrying what follows it, a warn line a warning, every line passed through" \
@@ -1239,6 +1240,12 @@ gateCase "annotate: a FAIL line an error carrying what follows it, a warn line a
 long="warn $(printf '%01300d' 0)"
 said="$(printf '%s\n' "$long" | awk -v title=t -f "$ROOT/.github/annotate.awk" 2>&1 | sed -n 2p)"
 gateCase "annotate: a warning keeps its line's first 1,200 characters, as an error does" "::warning title=t::${long:0:1200}" "$said"
+# A fall: an ok line saying to lower the record carries the count, and is a notice too, so a fall is read as a rise is.
+said="$(printf 'ok   x: 5 under its record, 50%%: lower the record (how)\nok   y, as its record says\n' |
+    awk -v title=t -f "$ROOT/.github/annotate.awk" 2>&1)"
+gateCase "annotate: an ok line saying to lower the record a notice, so a fall's count is read without signing in" \
+    "ok   x: 5 under its record, 50%: lower the record (how)"$'\n'"::notice title=t::ok   x: 5 under its record, 50%25: lower the record (how)"$'\n'"ok   y, as its record says" \
+    "$said"
 # Whether Closure ran over a player's release JS, as `closured` asks of the tests': emscripten's runtime declares
 # `ENVIRONMENT_IS_NODE`, and only Closure renames it. Held to two crafted files.
 playerClosured() {   # <js> <what>

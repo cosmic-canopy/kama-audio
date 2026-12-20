@@ -1260,6 +1260,58 @@ natively. What it built is SPEC.md; how, session by session, follows.
        - kyoten records the sibling repositories' commits its gate builds in its `.siblings`
          (`tools/siblings.sh check`); fast-forward each clean checkout to its origin.
 
+       **At the session of 2026-12-20** (the owner: "lets start the next session"):
+       - **Step 0:** kyoten even, then fast-forwarded to `57436cf` as its other machines pushed; kama-graphics
+         fast-forwarded to `88cccee`, then `954fa6f`, and fps to `2a11392`; every other checkout clean and even, this
+         one's untracked `kama.lock` of 2026-12-15 left as it was. kama's `dev` on origin read from `4a175260` to
+         `0cef13f5` (0.9.1229's KR-597, 0.9.1230's KR-598, KR-599's brief, KR-600 to 603 filed): KR-532 still open, so
+         KAUD-22 stands and the package stays on 0.9.1136. The native tests in debug the baseline, 733 cases, none
+         failed, in 18.5 s.
+       - **CI on `183de39`** (run 50572452451): green on all three jobs, Windows' "context was refused" annotations the
+         usual ones; Linux's green, so its instruction counts held or fell.
+       - **AUD-30's second part, step 2, the voice pool, laid out, measured and decided** (`a0537dc`; decisions 117 to
+         119; RESEARCH.md § 24.3, Chromium's, FMOD's, miniaudio's, Godot's, Unreal's and Unity's read at source or in
+         their docs): sfx's scene searched its order in 26 of its 1,125 quanta, a play added 8.0 µs to its quantum and
+         its gain node 0.24 to 0.45 µs a voice. The owner asked whether the first recommendations, the order kept and a
+         placed voice rewired around its panner, were the state of the art; reading the peers again answered the
+         rewire no, and found a voice in one node missing from the layout. The owner took the revised recommendations:
+         the order kept between quanta (117), placement a 2D-to-3D level inside the voice (118), and a voice in one node
+         (119). CI green on `a0537dc`, all three jobs.
+       - **Step 2's first part built, the order kept between quanta** (`4919e24`; decision 117, what the build settled
+         recorded there; SPEC.md § The render's order): a make appends, a connection that fits moves nothing, one
+         against the order moves only the span between its ends (Marchetti-Spaccamela, Nanni and Rohnert's, along the
+         outputs alone), a cut moves nothing, the walk's frees close the order up, and the whole search runs only for a
+         cycle and while a node is muted.
+         - **Its cases:** the `order` cases, 7, through `audiotests::searchedIn`; six red against the search in every
+           changed quantum, the random graphs' held to the whole search's rule. The bus cases found the build's one
+           defect, a slot no search had reached keeping its poisoned marks; the random case was sharpened to catch it.
+           29 mutations: 28 caught, one by a hang, one shown equivalent (SPEC.md § Proved by mutation, The order kept
+           between quanta). 740 cases natively in debug, 719 on wasm under node.
+         - **What it measured:** sfx's scene searches once, in its first quantum, at one, two and four times over; a
+           connection costs below the probe's noise where the whole search was 42 µs at 1,024 nodes and about 300 µs at
+           4,096, and at worst, its span the whole order, 0.3 µs and 4 µs natively; a play still adds 7.1 to 7.3 µs,
+           its makes and wiring, which the pool removes.
+         - **Its records, each with its reason:** a node row 1,749 B in stereo (1,721 on wasm32); a context 8,216 B
+           more on each leg, 2,787,740 at the defaults (2,733,728); the web code 0.9 to 1.9 KB more a route, the
+           engine's new code in the wasm and in the page route's worklet instance alike, measured at HEAD first to
+           rule out the toolchain: the loop's page 148,098 B, page-no-wav 146,589 and isolated 102,404, sfx's page
+           163,492 and isolated 117,824; FEATURES' 148.1 KB · 2.73 MB and 163.5 KB · 2.76 MB, WAV's 1.5 KB. sfx's golden
+           re-recorded on every leg: only its sums' order moved, by at most 2^-27, 154 dB below the scene's peak,
+           read sample for sample against the old engine's render.
+       - **The loop's times** were not re-recorded: the Mac's load was 3 to 8 all session, kama's own session on it.
+       - **Next:**
+         1. **CI on `4919e24` first,** and fix a red leg before anything else. Linux's instruction counts should fall
+            with sfx's 25 searches gone; a fall prints "lower the record", in a log that needs signing in.
+         2. **Step 2's second part, the voice node** (decisions 118 and 119; ROADMAP_DETAIL.md § AUD-30, the second
+            part's step 2, its part 2): a node past Web Audio's with a buffer source's whole playback, its own level,
+            the panner's law and the 2D-to-3D level, held sample for sample to a source into a gain into a panner at 1
+            and to the source into the gain at 0. The build settles its name and options, how it shares the three
+            nodes' render code so each law is written once, its snapshot row, the blend's name and law, and whether
+            a change of the blend glides; each recorded under its decision for the owner to object to.
+         3. **Step 2's third part, the mixer's pool:** one voice node a real voice at the mixer's make, a play moving
+            one only where its bus differs; AUD-50's Done.
+         4. **The loop's times on a quiet machine,** with the parameter pool's and the kept order's reasons.
+
        **At the session of 2026-12-19, its second** (the owner: "lets start the next session"):
        - **Step 0:** kyoten was four docs commits behind and pulled (`01efe07`), and kama-graphics fast-forwarded to
          `5577b6c`; every other checkout was clean and even with its origin, this one's untracked empty `kama.lock` of

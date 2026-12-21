@@ -8,10 +8,10 @@
 // - `sfx live`: the scene played by a real-time context, its cues made as a game makes its plays, each play's lead
 //   printed, and what it played held to the scene rendered offline again from where each play started. Natively on
 //   miniaudio's null device, recorded, every frame (src/live.kama); on the web on the package's web device on either
-//   route, as the build is (`--target WASM` or `WEB_PAGE`), on the browser's fake output, read through an analyser and
-//   stitched (src/weblive.kama). `sfx live --hitch <ms>` plays it as a game whose frames hitch: its frames that many ms
-//   apart, from 1 to 1000, so its plays land late, some after the scripted scene's end, and a voice can start and end
-//   between two of its frames, or be stolen before the frame that would start it.
+//   route, as the build is (`--target WASM` or `WEB_PAGE`), on the browser's fake output, recorded by a worklet node of
+//   the page's own, every frame (src/weblive.kama). `sfx live --hitch <ms>` plays it as a game whose frames hitch: its
+//   frames that many ms apart, from 1 to 1000, so its plays land late, some after the scripted scene's end, and a voice
+//   can start and end between two of its frames, or be stolen before the frame that would start it.
 // - `sfx cost`: what the scene costs, as `loop cost` measures the loop (decisions 90 and 98): its render and its sounds'
 //   decodes in ms of one core a second of audio, and the memory its offline context, its mixer and its sounds' buffers
 //   draw, the gate holding the memory to cost.json and comparing the times with it. `sfx count <times>` plays the

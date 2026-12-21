@@ -2589,10 +2589,14 @@ fi
 # examples/sfx's `sfx live` on the web (AUD-30's step 7; decisions 89, 92 and 111), on both routes: in each browser the
 # leg names, debug and release, always on the browser's fake output, as the loop's live runs are, and at release hitched
 # too (`--hitch 200`), as natively, held to what the hitch makes (decision 112), which on Firefox's mock output is held on
-# the mock's own clock (decision 94). The scene's cues are made as a game makes its plays and each play's lead printed; its
-# output is read through an analyser on the worklet's node, the windows stitched into one tape, and the tape held, bit
-# for bit, to the scene rendered offline again from where each play started, as long as its latest play's lateness
-# makes it. The run is held as the native one is (sfxHeld), and to the route it names. The page route's worklet
+# the mock's own clock (decision 94), and hitched by a second (`--hitch 1000`), whose silences between two footsteps
+# outlast any window an analyser holds. The scene's cues are made as a game makes its plays and each play's lead
+# printed; its output is recorded by a worklet node of the page's own on the package's, each quantum at the frame the
+# browser rendered it, and the tape held, each channel bit for bit, to the scene rendered offline again from where each
+# play started, as long as its latest play's lateness makes it. The reader the run had first, an analyser's windows
+# placed by what they hold, could place none that held only silence where it overlapped the last: CI's macOS leg failed
+# on it once at 200 ms (run 50718554961), and at 1,000 ms every run tried did. The run is held as the native one is
+# (sfxHeld), and to the route it names. The page route's worklet
 # instance is built first for the mode, from the player's part with none of the example's files (decision 95), and
 # packed from examples/sfx/instance/.
 for route in isolated page; do
@@ -2633,8 +2637,9 @@ for route in isolated page; do
                 failed=1
                 continue
             fi
-            # At --release it plays hitched too, its frames 200 ms apart, so plays land late, past the scripted scene.
-            for hitch in 0 200; do
+            # At --release it plays hitched too, its frames 200 ms apart, so plays land late, past the scripted scene, and
+            # 1,000 ms apart, so more than 0.68 s of silence lies between two footsteps.
+            for hitch in 0 200 1000; do
                 [ "$hitch" = 0 ] || [ "$mode" = release ] || continue
                 args=(live)
                 what="live on the web, the $route route, in $kind, $mode"
@@ -2643,10 +2648,10 @@ for route in isolated page; do
                 log="$OUT/run-sfx-web-$route-$kind-$mode.log"
                 if [ "$hitch" != 0 ]; then
                     args+=(--hitch "$hitch")
-                    what="live on the web, hitched, the $route route, in $kind, $mode"
+                    what="live on the web, hitched by $hitch ms, the $route route, in $kind, $mode"
                     hitched="^sfx: live, hitched: its frames $hitch ms apart\$"
                     landed="^sfx: live, hitched: its latest play landed [0-9]+ frames after its scripted frame, each at least its update.s step late, "
-                    log="$OUT/run-sfx-web-$route-$kind-$mode-hitched.log"
+                    log="$OUT/run-sfx-web-$route-$kind-$mode-hitched-$hitch.log"
                 fi
                 echo "-- kama run, $browser, $mode, the $route route${flags[*]:+ ${flags[*]}} ${fake[*]} -- ${args[*]}"
                 set +e
@@ -2660,6 +2665,7 @@ for route in isolated page; do
                 fi
                 sfxHeld "$log" "$what" "$mode" "^sfx: live, web, on the $route route\$" "$hitched" "$landed" \
                     '^ok   sfx, live, web: the hold refuses a tape begun at the first sound, ' \
+                    '^ok   sfx, live, web: the reader keeps a silence of 40,960 frames between two sounds frame for frame, ' \
                     '^ok   sfx, live, web: the hitch.s guard takes a run at a quarter of real time, ' \
                     '^sfx: live, leads from -?[0-9]+ to -?[0-9]+ frames$' '^ok   sfx, live, web: the scene read in ' '^sfx: live, 0 failed$'
             done

@@ -1986,6 +1986,27 @@ natively. What it built is SPEC.md; how, session by session, follows.
        - **Its cost:** none to the package or to the loop, since no package code changed. The gate gains about 2 min on
          this Mac: eight browser runs of about 4 s of audio and their builds, and two worklet instances, 1,641,643 B in
          debug and 137,995 B in release.
+       - **Its reader replaced, 2026-12-20, for the owner to object to:** CI's macOS leg failed the hitched run once
+         in Chrome for Testing (run 50718554961 on 436ec09), "a window read matches the tape nowhere".
+         - **What went wrong:** a window is placed by the frames it shares with the tape, so one that shares only
+           silence cannot be placed, and the browser's clock is a quantum or two off. The scene's footsteps are 5,760
+           frames, 0.4 s apart, and a run hitched by 200 ms lands each one or two updates late, so two can be 23,040
+           frames of silence apart. A window is 32,768 frames and reads are 4,800 apart, which leaves about 100 ms:
+           a read that late on a busy runner loses the tape's last sound, and that run's came 9,856 frames after the
+           one before. `sfx live --hitch 800` gave the same line on every run on the Mac in Chrome for Testing.
+         - **The fix, the production answer:** the page records the package's node with a worklet node of its own
+           (`js/sfx.js`'s `sfx-recorder`), whose processor posts each quantum, both channels, with `currentFrame`.
+           The tape takes each run at the frame after its last, so every frame is read once at the frame the browser
+           rendered it, whatever the page's thread was doing and however long a silence lasts, and a run that skips
+           or repeats frames fails. The hold is each channel's, bit for bit, where the analyser gave their mix.
+         - **Turned down:** reading the analyser at every tick, which narrows the gap and keeps the limit; and a
+           window that shares only silence placed by the clock, which a bit-exact hold cannot take.
+         - **Its tests:** the gate runs the hitched leg at `--hitch 1000` too, red on the reader before in each
+           browser, and the run first holds its reader on crafted runs, a silence of 40,960 frames between two
+           sounds among them. `examples/loop`'s live run keeps the analyser, its sound never silent; the two share
+           one reader when the examples' harness is one library.
+         - **Its cost:** none to the package or to a player's build, sfx's web-size records as they were. The gate
+           gains four browser runs of about 6 s.
        - **Step 7's second part, its third piece, built** (SPEC.md § `examples/sfx`): `sfx play [--volume <0 to 100>]`,
          the player's own run, as the loop's: the scene on the default output, natively miniaudio's and on the web the
          package's web device on either route, its cues made as `sfx live` makes them, to the scene's end. The gate

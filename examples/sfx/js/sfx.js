@@ -1,12 +1,17 @@
-// examples/sfx's page side for `sfx live` on the web (AGENTS.audio.md decisions 89, 92 and 111): the scene's output read
-// through an AnalyserNode on the newest worklet node the package registered, as @kama/audio's page cases read theirs.
-// The package gains no hook: this reads its node table, `$kamaAudioTable`, from its own page JS. It is examples/loop's
-// js/loop.js, its names its own, a stopgap until the examples' harness is one library (src/golden.kama).
+// examples/sfx's page side for `sfx live` on the web (AGENTS.audio.md decisions 89, 92 and 111): the scene's output
+// recorded by an AudioWorkletNode of the page's own, fed by the newest worklet node the package registered. The package
+// gains no hook: this reads its node table, `$kamaAudioTable`, from its own page JS. A stopgap until the examples'
+// harness is one library (src/golden.kama).
 //
-// - `sfx_tap` puts the analyser on, its window the largest, 32,768 frames (0.68 s at 48 kHz), both channels mixed as
-//   the analyser mixes them, (L + R) / 2. 1 once tapped, 0 while there is no node to tap.
-// - `sfx_window` copies the analyser's newest window into `samples`, `capacity` floats, writes its context's
-//   currentTime at `time`, and answers the frames copied, 0 when not tapped.
+// - `sfx_tap` puts the recorder on: a processor of the page's own, `sfx-recorder`, its module a Blob URL, which posts
+//   each quantum it is fed, both channels, with the context's frame of its first, `currentFrame`. So every frame the
+//   package's node renders is read once, at the frame the browser rendered it, however long the page's own thread
+//   stalls and however long the silence; an AnalyserNode's window, 32,768 frames at the most, is placed by what it
+//   holds, and one that holds only silence where it overlaps the last cannot be. 1 once its first quantum has come, 0
+//   before, -1 when the browser refused it.
+// - `sfx_read` copies the quanta that came, oldest first while each follows the one before, into `left` and `right`,
+//   `capacity` floats each, writes the context's frame of the first at `frame` and its currentTime at `time`, and
+//   answers the frames copied, 0 when none came.
 // - `sfx_url` makes a Blob URL of a packed file, once, and answers its length, -1 when nothing is packed there: the page
 //   route's worklet instance is loaded from it, as the package's tests load theirs (decision 75).
 addToLibrary({
@@ -24,9 +29,12 @@ addToLibrary({
     if (capacity > 0) stringToUTF8(url, out, capacity);
     return lengthBytesUTF8(url);
   },
-  $sfxTap: [null],
+  $sfxTap: {'state': 0, 'queue': [], 'context': null},
   sfx_tap__deps: ['$kamaAudioTable', '$sfxTap'],
   sfx_tap: () => {
+    if (sfxTap['state'] === 3) return 1;
+    if (sfxTap['state'] < 0) return -1;
+    if (sfxTap['state'] !== 0) return 0;
     var table = kamaAudioTable();
     var newest = null;
     var at = -1;
@@ -34,20 +42,50 @@ addToLibrary({
       if (table[k] instanceof AudioWorkletNode && +k > at) { newest = table[k]; at = +k; }
     }
     if (!newest) return 0;
-    var a = new AnalyserNode(newest['context'], {'fftSize': 32768});
-    newest['connect'](a);
-    sfxTap[0] = a;
-    return 1;
+    var context = newest['context'];
+    // The processor runs in the worklet's scope, so it is text here, as it is written: Closure reads none of it.
+    var code = "registerProcessor('sfx-recorder', class extends AudioWorkletProcessor {" +
+      " process(inputs) {" +
+      " var i = inputs[0];" +
+      " var n = i.length > 0 ? i[0].length : 128;" +
+      " var l = new Float32Array(n);" +
+      " var r = new Float32Array(n);" +
+      " if (i.length > 0) { l.set(i[0]); r.set(i.length > 1 ? i[1] : i[0]); }" +
+      " this.port.postMessage({f: currentFrame, l: l, r: r}, [l.buffer, r.buffer]);" +
+      " return true;" +
+      " } });";
+    var url = URL['createObjectURL'](new Blob([code], {'type': 'text/javascript'}));
+    sfxTap['state'] = 1;
+    sfxTap['context'] = context;
+    context['audioWorklet']['addModule'](url)['then'](() => {
+      var node = new AudioWorkletNode(context, 'sfx-recorder', {
+        'numberOfInputs': 1, 'numberOfOutputs': 0,
+        'channelCount': 2, 'channelCountMode': 'explicit', 'channelInterpretation': 'speakers',
+      });
+      node['port']['onmessage'] = (e) => {
+        sfxTap['queue'].push(e['data']);
+        if (sfxTap['state'] === 2) sfxTap['state'] = 3;
+      };
+      newest['connect'](node);
+      sfxTap['node'] = node;
+      sfxTap['state'] = 2;
+    }, () => { sfxTap['state'] = -1; });
+    return 0;
   },
-  sfx_window__deps: ['$sfxTap', '$HEAPF32', '$HEAPF64'],
-  sfx_window: (samples, capacity, time) => {
-    var a = sfxTap[0];
-    if (!a) return 0;
-    var n = Math.min(a['fftSize'], capacity);
-    var d = new Float32Array(a['fftSize']);
-    a['getFloatTimeDomainData'](d);
-    HEAPF64[time >> 3] = a['context']['currentTime'];
-    HEAPF32.set(d.subarray(d.length - n), samples >> 2);
+  sfx_read__deps: ['$sfxTap', '$HEAPF32', '$HEAPF64'],
+  sfx_read: (left, right, capacity, frame, time) => {
+    var q = sfxTap['queue'];
+    HEAPF64[time >> 3] = sfxTap['context'] ? sfxTap['context']['currentTime'] : 0;
+    if (!q.length) return 0;
+    var first = q[0]['f'];
+    var n = 0;
+    while (q.length && q[0]['f'] === first + n && n + q[0]['l'].length <= capacity) {
+      var m = q.shift();
+      HEAPF32.set(m['l'], (left >> 2) + n);
+      HEAPF32.set(m['r'], (right >> 2) + n);
+      n += m['l'].length;
+    }
+    HEAPF64[frame >> 3] = first;
     return n;
   },
 });

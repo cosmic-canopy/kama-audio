@@ -4565,27 +4565,40 @@ path, with `reproducible-float` and `AUDIO_WAV` on.
     --select FILES=SFX_NO_FILES`, decision 95), packed from `examples/sfx/instance/` (git-ignored) and opened from a Blob
     URL (`js/sfx.js`'s `sfx_url`). Each run prints its route;
   - a real-time context at 48 kHz plays the scene on the package's web device, on each browser's fake output, its cues
-    made as natively at each of the app's ticks, at most 100 a second, once its output is tapped; each play's start
+    made as natively at each of the app's ticks, at most 100 a second, once its output is recorded; each play's start
     frame is read and held as natively, and each play's lead printed. With `--hitch <ms>` the app acts, making its cues
     and updating its mixer, only at ticks that many ms apart, and is held as natively, its frames those ticks from its
-    output's tap on;
-  - its output is read through an `AnalyserNode` on the worklet's node (`js/sfx.js`), the newest 32,768 frames, both
-    channels mixed as `(L + R) / 2`, every 0.1 s at most;
-  - the windows with sound are stitched into one tape: the first begins it, and each later one is placed where every
-    frame of it overlapping the tape equals the tape's, some of them sound, at the one place within 4,096 frames of
-    where the browser's clock puts it, tried first at the tape's newest frame with sound. A window matching nowhere, or
-    at two places, fails the run;
-  - once the playhead is 4,096 frames past the scene's landed end, the scene is rendered offline again from where each
-    play started, over `framesFor`, mixed as the analyser mixes, and the tape held to it bit for bit, placed by the
-    first frame with sound in each: the tape must begin in silence before the scene's first sound and reach the
-    render's last frame, silent outside the scene;
-  - the run first holds that comparison on crafted tapes against a crafted render, a ramp of 100 frames: one read from
-    silence held; one begun at the first sound, one with a frame changed and one a frame short of the end each refused
-    for it; and against a render of the scripted scene and 256 frames more, a tape with a frame past the scripted scene
+    recorder's first quantum on;
+  - its output is recorded by a worklet node of the page's own (`js/sfx.js`), fed by the package's node: its
+    processor posts each quantum it is fed, both channels, with the context's frame of its first, `currentFrame`. The
+    cues wait for its first quantum;
+  - each tick reads the quanta that came, in runs that each follow the one before, and puts each run on the tape, both
+    channels, at the frame after the tape's last. So the tape holds every frame the browser rendered from the
+    recorder's first, whatever the page's thread was doing and however long a silence lasts. A run that begins
+    anywhere else, having skipped frames or repeated them, fails the run, as does one past the tape's 480,000 frames;
+  - once the playhead is 4,096 frames past the scene's landed end, and the tape has reached the context's frame of
+    that tick, the scene is rendered offline again from where each play started, over `framesFor`, and the tape held
+    to it, each channel bit for bit, placed by the first frame with sound in each: the tape must begin in silence
+    before the scene's first sound and reach the render's last frame, silent outside the scene;
+  - the run first holds that comparison on crafted tapes against a crafted render, its left channel a ramp of 100
+    frames and its right half of it: one read from silence held; one begun at the first sound, one with a frame
+    changed on either channel, one with its channels each other's and one a frame short of the end each refused for
+    it; and against a render of the scripted scene and 256 frames more, a tape with a frame past the scripted scene
     changed refused for it. It says so in a line the gate holds;
+  - and it first holds its reader on crafted runs: a sound, then 40,960 frames of silence in two runs, then a sound,
+    each kept at its frame; a run that skips a quantum, one that repeats one and one past the tape's end each refused
+    for it, and one that ends at the tape's end taken. It says so in a line the gate holds;
   - in the pinned Firefox and Chrome for Testing, debug and release, on each route (`kama run --headless --target WASM
-    -- live`, and `--target WEB_PAGE`), held as the native run is, and to its route; and hitched, `--hitch 200`, at
-    release on each route in each.
+    -- live`, and `--target WEB_PAGE`), held as the native run is, and to its route; and hitched, at release on each
+    route in each, by `--hitch 200` and by `--hitch 1000`, a second, where the silence between two footsteps is longer
+    than 32,768 frames;
+  - the reader this run had first was an `AnalyserNode`'s newest 32,768 frames, both channels mixed, read every 0.1 s
+    and stitched into the tape where the frames it shared with the tape's newest equalled them. A window that shared
+    only silence with the tape could not be placed, the browser's clock being a quantum or two off, so a silence
+    longer than a window less the frames between two reads failed the run: a run hitched by 200 ms comes within about
+    100 ms of that, which CI's macOS leg crossed once (run 50718554961); one hitched by 800 ms failed in Chrome for
+    Testing on both routes and in Firefox on the page route, and one hitched by a second on every run tried.
+    `examples/loop`'s live run keeps that reader, its sound never silent.
 - **`sfx play [--volume <0 to 100>]`,** every build's, as the loop's player (decisions 96 and 97):
   - the scene played on the platform's default output, natively miniaudio's and on the web the package's web device on
     either route, its cues made as `sfx live` makes them, until every cue was made and the playhead passed the scene's

@@ -1286,10 +1286,11 @@ natively. What it built is SPEC.md; how, session by session, follows.
          to:** a free's order is now the list's, the order in which the nodes were released, where it was the rows'
          (no golden moved); and the program side's `Connections` counts inputs too, 8 bytes a slot it never reads,
          since one type serves both sides.
-       - **Part 2's mutations, and what they sharpened** (SPEC.md § Proved by mutation): 38 on `fa93dd8`, 34 caught.
-         Three let the walk follow into nodes the program holds, which frees nothing else and is the work the part took
-         away, so the walk's count takes each node it reaches along an output too, and the oracle holds the list of
-         released nodes to each row's mark. The oracle, called from every quantum, was linked into every program, 466 B
+       - **Part 2's mutations, and what they sharpened** (SPEC.md § Proved by mutation): 38 on `fa93dd8`, 33 caught
+         (`a9358fd`'s message says 34). Of the five not caught, one is equivalent and one blinds the oracle; three let
+         the walk follow into nodes the program holds, which frees nothing else and is the work the part took away, so
+         the walk's count takes each node it reaches along an output too, and the oracle holds the list of released
+         nodes to each row's mark. The oracle, called from every quantum, was linked into every program, 466 B
          of the loop's isolated wasm after brotli and 420 B of each page route's worklet instance, where `restBroken`,
          which only a test seam calls, costs nothing; it is built now only under the package's flag
          `AUDIO_TEST_ORACLES`, which the tests' manifest turns on, and its seam answers -1 without it, so the random

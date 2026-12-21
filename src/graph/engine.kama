@@ -2057,8 +2057,10 @@ type resource Engine {
 
     // Counts each slot whose node this quantum's walk freed where the whole walk keeps it, or kept where the whole walk
     // frees it, a quantum with no walk freeing none; and each slot marked listed that is not the one at its place in the
-    // list, or listed and not so marked.
+    // list, or listed and not so marked. The first comparison starts the count at 0 from the -1 the oracle's turning on
+    // set, so an oracle that never compares answers -1.
     @noheap fn void compareWalks() {
+        if (this.walkMismatchCount < 0) { this.walkMismatchCount = 0; }
         int64 slots = this.marks.count();
         int64 slot = 0;
         while (slot < slots) {
@@ -2488,8 +2490,11 @@ type resource Engine {
     public const fn int64 searched() { return this.searchedCount; }
 
     // The tests' oracle for the lifetime walk (AUD-53): turned on, the walk as it was runs beside it each quantum; and
-    // the slots where the two have disagreed, or -1 in a build without it (`oracle.kama`).
-    public fn void checkWalks() { this.checkingWalks = true; }
+    // the slots where the two have disagreed, or -1 in a build without it (`oracle.kama`) or before its first comparison.
+    public fn void checkWalks() {
+        this.checkingWalks = true;
+        this.walkMismatchCount = -1;
+    }
 
     public const fn int64 walkMismatches() { return walkOracleBuilt() ? this.walkMismatchCount : -1; }
 

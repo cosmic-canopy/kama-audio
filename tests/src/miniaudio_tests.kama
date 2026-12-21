@@ -1161,6 +1161,16 @@ unsafe fn string latencyReadsOnForACallbackOnTime() {
     // Where the longest is not held, an output whose OS stamps no callback, 21 readings whatever they are.
     LatencySeen unheld = latencyFed(opens: opens, late: 3000000, at: -1, other: 0, held: false);
     if (unheld.taken != 21) { return "readings not held were ${unheld.taken}, where 21"; }
+    // The leg's own reader, on a scripted device whose 22nd reading is the first on time: 10 ms apart, and on CoreAudio
+    // read on to it, elsewhere 21 alone.
+    LatencyScript leg = LatencyScript.make(opens: opens, late: late, at: 21, other: -22542);
+    int64 began = nowNanos();
+    LatencySeen legRead = legLatency(d: leg, opens: opens);
+    int64 took = nowNanos() - began;
+    isize due = countsHere() ? 22 : 21;
+    if (legRead.taken != due) { return "the leg's reader took ${legRead.taken} readings, where ${due} here"; }
+    int64 least = cast<int64>(due) * 10000000;
+    if (took < least) { return "the leg's reader took ${due} readings in ${took} ns, where 10 ms apart is ${least} at least"; }
     // The first 21 are sorted as they come: 21 readings in a scrambled order, 1 us apart.
     LatencySeen mixed = LatencySeen.make();
     isize k = 0;
@@ -1174,6 +1184,12 @@ unsafe fn string latencyReadsOnForACallbackOnTime() {
         return "21 readings 1 us apart, scrambled, had a longest of ${mixed.longest} ns, a median of ${mixedMedian} and a shortest of ${mixedShortest}";
     }
     return "";
+}
+
+// The leg's own reading of a device's latency (decisions 87 and 122): 10 ms apart, and read on where this platform's
+// device reads the OS's output clock, as `countsHere` says.
+unsafe fn LatencySeen legLatency<D: AudioDevice>(ref D d, int64 opens) {
+    return latencyReadings(d: d, opens: opens, held: countsHere(), apartMs: 10);
 }
 
 // A device's latency read `apartMs` apart as `LatencySeen` asks: 21 times, and where `held`, on until one is on time.
@@ -1228,7 +1244,7 @@ unsafe fn string realOutputRunsOn(ref MiniaudioDevice d, UnsafePtr<int64> cells,
     // median, which measures the scheduler, is printed (decision 87; RESEARCH.md § 20.1).
     int64 entryFrames = miniaudioEntryLatencyIn(device: d);
     int64 opens = entryFrames * 1000000000 / f.sampleRate;
-    LatencySeen readings = latencyReadings(d: d, opens: opens, held: counts, apartMs: 10);
+    LatencySeen readings = legLatency(d: d, opens: opens);
     int64 longest = readings.longest;
     int64 median = readings.median();
     int64 shortest = readings.shortest();

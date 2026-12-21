@@ -1453,9 +1453,9 @@ natively. What it built is SPEC.md; how, session by session, follows.
          Two more from the pool's sharpening and CI: a voice node free when it is at rest, with no record of the
          voice on it (`4afb0c3`), and CI's notice of the real-output leg's line (`c419144`).
        - **Next:**
-         1. **CI first:** read the run on this session's last push, all three jobs, and fix a red leg before
-            anything else. Its macOS job's two notices say how many readings the leg took on a hosted Mac (decision
-            122); a count over 21 is the rule at work, and goes in RESEARCH.md § 20.1's table.
+         1. **CI first:** read the run on `06def42`, the session's last push of code, all three jobs, and fix a red
+            leg before anything else. Its macOS job's two notices say how many readings the leg took on a hosted Mac
+            (decision 122); a count over 21 is the rule at work, and goes in RESEARCH.md § 20.1's table.
          2. **AUD-53, a start and an end that cost what they change** (ROADMAP_DETAIL.md § AUD-53): the buffers a
             context holds found without a pass, the lifetime walk due only for a node that can be freed, and the
             mixer's update over the voices and nodes with something to do; test-first, held to the walks they

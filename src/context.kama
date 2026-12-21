@@ -152,6 +152,8 @@ type resource OfflineAudioContext implements BaseAudioContext {
     friend audiotests::searchedIn[searched];
     friend audiotests::checkWalksIn[checkWalks];
     friend audiotests::walkMismatchesIn[walkMismatches];
+    friend audiotests::lookedIn[looked];
+    friend audiotests::indexBrokenIn[indexBroken];
     friend audiotests::copiesIn[copiesMade];
     friend audiotests::eventsHeldIn[eventsHeld];
     friend audiotests::audioEventsIn[audioEvents];
@@ -324,6 +326,12 @@ type resource OfflineAudioContext implements BaseAudioContext {
     private fn void checkWalks() { this.state.checkWalks(); }
 
     private const fn Optional<int64> walkMismatches() { return this.state.walkMismatches(); }
+
+    // The places its last lookup of a buffer read, and what its index of the buffers it holds and its table disagree
+    // on, 0 when nothing (AUD-53): the tests' seam and oracle.
+    private const fn int64 looked() { return this.state.looked(); }
+
+    private unsafe const fn int64 indexBroken() { return this.state.indexBroken(); }
 
     // The copies its render has made into its output so far (AUD-44): the tests' seam.
     private const fn int64 copiesMade() { return this.render.copies(); }

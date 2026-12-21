@@ -1301,6 +1301,19 @@ natively. What it built is SPEC.md; how, session by session, follows.
        - **The third part's shape, decided** (decision 123): both shapes prototyped in worktrees and measured with a
          probe of a source's `start`, the peers read at source (Chromium's and Gecko's buffer sources, miniaudio's
          resource manager); the owner took the hash index of the samples' address beside each context's table.
+       - **AUD-53's third part built** (decision 123; SPEC.md § `audio::AudioBufferSourceNode`, the buffers' index): a
+         start and a buffer's set read the index once, and the hold, the let-go and the curve's hold keep it, a let-go
+         shifting the ids after it back. Red first on the scan, a start at 4,096 buffers reading 8,190 places; the
+         `lookup` cases, 2, the second held to the package's oracle `indexBroken` after every one of 40 seeds' 300
+         random steps. 793 cases natively in debug and 772 on wasm, none failed. A start, timed alone, is 41 to 42 ns
+         natively and 83 to 84 on wasm at 8, 1,024 and 4,096 buffers alike, from 83 ns, 6.8 µs and 27 to 28 µs and
+         from 125 ns, 5.5 µs and 22 µs. **Its records, each with its reason:** a buffer 16 B more in its index at the
+         default, at a power of two of places so from 16 to under 32 at others, and the index's own fields 64 B, 48 on
+         wasm32: the context 16,448 B more natively and 16,432 on wasm, 2,864,484 and 2,810,392 at the defaults, and a
+         make's parts forty-seven offline and forty-four or forty-eight real-time (SPEC.md's real-time counts, stale
+         since the second part, corrected); the web code 0.8 to 1.1 KB more a route, the loop's page 159,277 B,
+         page-no-wav 157,696 and isolated 108,716, sfx's page 176,498 and isolated 126,323; FEATURES' 159.3 KB · 2.81 MB
+         and 176.5 KB · 2.85 MB, and WAV's 1.6 KB, from 1.5, 108 B more apart in brotli's two builds.
 
        **At the session of 2026-12-20** (the owner: "lets start the next session"):
        - **Step 0:** kyoten even, then fast-forwarded to `57436cf` as its other machines pushed; kama-graphics

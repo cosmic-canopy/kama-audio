@@ -108,6 +108,13 @@
           "context": 2848036,
           "buffer": 384200,
           "why": "AUD-53's first two parts (7589af0, which wrote no record, and the walk over the released nodes): a node row 40 bytes more, its place among the released nodes, the slot at that place in the list and its count of inputs from them, 24, and its count of inputs on each side, 16; and 168 besides natively (136 on wasm32): the destination's slot's 40, the count of the rows the last walk passed over, the count of the released nodes and the tests' oracle's flag and count, 32, and the counts of inputs' own fields on each side, 48 (32)."
+        },
+        {
+          "date": "2026-12-21",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2864484,
+          "buffer": 384200,
+          "why": "AUD-53's third part, decision 123: the buffers' index by their samples' address, 8 bytes a place at the least power of two of places twice the buffers or more, 16,384 at the default 1,024 buffers; and 64 bytes besides natively (48 on wasm32), the index's Slots, the shift that places a hash and the count of places the last lookup read."
         }
       ]
     },
@@ -218,6 +225,13 @@
           "context": 2793960,
           "buffer": 384124,
           "why": "AUD-53's first two parts (7589af0, which wrote no record, and the walk over the released nodes): a node row 40 bytes more, its place among the released nodes, the slot at that place in the list and its count of inputs from them, 24, and its count of inputs on each side, 16; and 168 besides natively (136 on wasm32): the destination's slot's 40, the count of the rows the last walk passed over, the count of the released nodes and the tests' oracle's flag and count, 32, and the counts of inputs' own fields on each side, 48 (32)."
+        },
+        {
+          "date": "2026-12-21",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2810392,
+          "buffer": 384124,
+          "why": "AUD-53's third part, decision 123: the buffers' index by their samples' address, 8 bytes a place at the least power of two of places twice the buffers or more, 16,384 at the default 1,024 buffers; and 64 bytes besides natively (48 on wasm32), the index's Slots, the shift that places a hash and the count of places the last lookup read."
         }
       ]
     }

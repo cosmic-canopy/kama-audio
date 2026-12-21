@@ -1,0 +1,234 @@
+// lookup: a context finds the buffers it holds for its audio side by their samples' address (AUD-53; AGENTS.audio.md
+// decision 123, with decision 44).
+// - A start's lookup reads a few places, at 4,096 buffers declared as at 8, where a pass over the table read every slot
+//   up to its buffer, twice; a buffer held already takes no new id, and one no context holds takes the free one.
+// - On random starts, stops, releases and curves the index holds every buffer the context holds at its id, and nothing
+//   else, which the package's oracle checks after each step; and once everything is let go, it holds nothing.
+// The tests count a lookup through the package's seam, the places the last one read.
+
+import { Tally, named, takes, buffersHeldIn, bufferOf, gainIn,
+         audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer,
+         audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, audio::GainNode, audio::AudioParam,
+         audio::RenderRequest, std::collections::DynamicArray, std::random::Rng };
+
+export { lookupTests, lookedIn, indexBrokenIn };
+
+// The places the context's last lookup of a buffer read; and what its index and its table disagree on, 0 when nothing
+// (the package's oracle).
+fn int64 lookedIn(ref OfflineAudioContext context) { return context.looked(); }
+
+fn int64 indexBrokenIn(ref OfflineAudioContext context) { return context.indexBroken(); }
+
+// The most places a lookup may read: a few at most half full, where the passes over the table read 8,190 slots for a
+// start at 4,096 buffers.
+comptime int64 FEW = 16;
+
+// ---- helpers ----------------------------------------------------------------------------------------------------------
+
+// A context of `buffers` buffers and `nodes` rows, rendering; or none, with why.
+fn Optional<OfflineAudioContext> renderingOf(isize buffers, isize nodes, int64 quanta, ref string why) {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 128 * quanta, sampleRate: 48000);
+    o.framesPerUpdate = 128;
+    o.nodeCapacity = nodes;
+    o.bufferCapacity = buffers;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); why = "the context was refused: ${n}"; return Optional::None; }
+    };
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    match (started) {
+        case Ok(value: r): {}
+        case Err(error: e): { why = "the render did not start"; return Optional::None; }
+    };
+    return Optional::Some(value: give context);
+}
+
+// A buffer source on `buffer`, looping or not, started now; or none, with why.
+unsafe fn Optional<AudioBufferSourceNode> startedOn(ref OfflineAudioContext context, AudioBuffer buffer, bool loop,
+                                                   ref string why) {
+    Result<AudioBufferSourceNode, AudioError> ms = AudioBufferSourceNode.make(context: context, options: AudioBufferSourceOptions.make());
+    AudioBufferSourceNode s = match (give ms) {
+        case Ok(value: n): give n;
+        case Err(error: e): { string n = named(e: e); why = "a source was refused: ${n}"; return Optional::None; }
+    };
+    why = takes(r: s.setBuffer(buffer: give buffer), what: "a buffer's set");
+    if (why.isEmpty() && loop) { why = takes(r: s.setLoop(loop: true), what: "a loop's set"); }
+    if (why.isEmpty()) { why = takes(r: s.start(when: 0, offset: 0, duration: Optional::None), what: "a start"); }
+    if (!why.isEmpty()) { return Optional::None; }
+    return Optional::Some(value: give s);
+}
+
+// ---- a few places -----------------------------------------------------------------------------------------------------
+
+// A context of `buffers` buffers holds all but one, each played by a looping source. A source started on the buffer
+// held last but one, and one on the first held, read a few places each and take no new hold; one started on a buffer
+// no context holds reads a few places and takes the last.
+unsafe fn string fewPlacesAt(isize buffers) {
+    string why = "";
+    Optional<OfflineAudioContext> made = renderingOf(buffers: buffers, nodes: buffers + 8, quanta: 1024, why: why);
+    OfflineAudioContext context = match (give made) { case Some(value: c): give c; case None: { return why; } };
+    DynamicArray<AudioBuffer> held = DynamicArray::<AudioBuffer>.empty();
+    DynamicArray<AudioBufferSourceNode> loops = DynamicArray::<AudioBufferSourceNode>.empty();
+    isize k = 0;
+    while (k < buffers - 1) {
+        Optional<AudioBuffer> mb = bufferOf(channels: 1, length: 128, rate: 48000);
+        AudioBuffer b = match (give mb) { case Some(value: x): give x; case None: { return "a buffer was refused"; } };
+        Optional<AudioBufferSourceNode> ms = startedOn(context: context, buffer: copy b, loop: true, why: why);
+        AudioBufferSourceNode s = match (give ms) { case Some(value: n): give n; case None: { return why; } };
+        held.add(item: give b);
+        loops.add(item: give s);
+        if (k % 32 == 31) { context.update(); }
+        k = k + 1;
+    }
+    context.update();
+    isize holding = buffersHeldIn(context: context);
+    if (holding != buffers - 1) { return "the context held ${holding} buffers where its ${buffers} less one were due"; }
+    InlineArray<isize>#(2) which = [0; (2)];
+    which[0] = buffers - 2;
+    which[1] = 0;
+    isize w = 0;
+    while (w < 2) {
+        isize at = which[w];
+        Optional<AudioBufferSourceNode> ms = startedOn(context: context, buffer: copy held[at], loop: false, why: why);
+        AudioBufferSourceNode s = match (give ms) { case Some(value: n): give n; case None: { return why; } };
+        int64 read = lookedIn(context: context);
+        if (read < 1 || read > FEW) {
+            return "a start on the buffer held ${at}th read ${read} places, where at most ${FEW} were due";
+        }
+        isize after = buffersHeldIn(context: context);
+        if (after != buffers - 1) { return "a start on the buffer held ${at}th took a hold: ${after} held"; }
+        w = w + 1;
+    }
+    Optional<AudioBuffer> mx = bufferOf(channels: 1, length: 128, rate: 48000);
+    AudioBuffer extra = match (give mx) { case Some(value: x): give x; case None: { return "a buffer was refused"; } };
+    Optional<AudioBufferSourceNode> mn = startedOn(context: context, buffer: give extra, loop: false, why: why);
+    AudioBufferSourceNode fresh = match (give mn) { case Some(value: n): give n; case None: { return why; } };
+    int64 read = lookedIn(context: context);
+    if (read < 1 || read > FEW) { return "a start on a buffer no context holds read ${read} places, where at most ${FEW} were due"; }
+    isize full = buffersHeldIn(context: context);
+    return full == buffers ? "" : "a start on a buffer no context holds left ${full} held, where all ${buffers} were due";
+}
+
+unsafe fn string fewPlaces() {
+    string why = fewPlacesAt(buffers: 8);
+    if (!why.isEmpty()) { return "at 8 buffers: ${why}"; }
+    why = fewPlacesAt(buffers: 4096);
+    return why.isEmpty() ? "" : "at 4,096 buffers: ${why}";
+}
+
+// ---- at random --------------------------------------------------------------------------------------------------------
+
+comptime isize POOL = 10;     // the buffers the case plays, more than the context holds at once
+comptime isize PLACES = 12;   // the sources it holds at once, at most
+comptime isize HOLDS = 6;     // the buffers the context holds at once, at most: its index's 16 places a third full or more
+
+// "" when `r` was taken, or refused for room or for a curve that overlaps another.
+fn string tookOrRefused(Result<Unit, AudioError> r, const ref string what) {
+    match (r) {
+        case Ok(value: u): { return ""; }
+        case Err(error: e): {
+            string n = named(e: e);
+            bool room = n == "TooManyBuffers" || n == "TooManyNodes" || n == "TooManyCommands" || n == "TooManyEvents";
+            return room || n == "NotSupported" ? "" : "${what} was refused: ${n}";
+        }
+    };
+}
+
+// One seed: sources started on buffers of the pool at random, stopped and released at random, curves set on a gain's
+// level, and updates, 300 steps; the index checked after each, then everything let go.
+unsafe fn string randomOnce(uint64 seed) {
+    string why = "";
+    Optional<OfflineAudioContext> made = renderingOf(buffers: HOLDS, nodes: PLACES + 4, quanta: 1024, why: why);
+    OfflineAudioContext context = match (give made) { case Some(value: c): give c; case None: { return why; } };
+    Rng rng = Rng.fromSeed(seed: seed);
+    DynamicArray<AudioBuffer> pool = DynamicArray::<AudioBuffer>.empty();
+    isize b = 0;
+    while (b < POOL) {
+        Optional<AudioBuffer> mb = bufferOf(channels: 1, length: 128 + cast<int64>(rng.below(n: 384)), rate: 48000);
+        match (give mb) { case Some(value: x): { pool.add(item: give x); } case None: { return "a buffer was refused"; } };
+        b = b + 1;
+    }
+    Optional<GainNode> mg = gainIn(context: context);
+    GainNode g = match (give mg) { case Some(value: x): give x; case None: { return "the gain was refused"; } };
+    DynamicArray<Optional<AudioBufferSourceNode>> places = DynamicArray::<Optional<AudioBufferSourceNode>>.empty();
+    isize p = 0;
+    while (p < PLACES) {
+        Optional<AudioBufferSourceNode> none = Optional::None;
+        places.add(item: give none);
+        p = p + 1;
+    }
+    DynamicArray<float32> values = DynamicArray::<float32>.empty();
+    values.add(item: 0.25);
+    values.add(item: 0.5);
+    values.add(item: 1);
+    int32 step = 0;
+    while (step < 300) {
+        isize op = rng.below(n: 10);
+        isize at = rng.below(n: PLACES);
+        bool filled = places[at].isSome();
+        if (op < 4 && !filled) {
+            Result<AudioBufferSourceNode, AudioError> ms = AudioBufferSourceNode.make(context: context, options: AudioBufferSourceOptions.make());
+            match (give ms) {
+                case Ok(value: s): {
+                    why = takes(r: s.setBuffer(buffer: copy pool[rng.below(n: POOL)]), what: "a buffer's set");
+                    if (why.isEmpty()) { why = tookOrRefused(r: s.start(when: 0, offset: 0, duration: Optional::None), what: "a start"); }
+                    Optional<AudioBufferSourceNode> kept = Optional::Some(value: give s);
+                    places[at] = give kept;
+                }
+                case Err(error: e): {
+                    string n = named(e: e);
+                    if (n != "TooManyNodes" && n != "TooManyCommands") { why = "a source's make was refused: ${n}"; }
+                }
+            };
+        } else if (op < 5 && filled) {
+            match (places[at]) {
+                case Some(value: s): { Result<Unit, AudioError> stopped = s.stop(when: 0); }
+                case None: {}
+            };
+        } else if (op < 6 && filled) {
+            Optional<AudioBufferSourceNode> none = Optional::None;
+            places[at] = give none;
+        } else if (op < 7) {
+            AudioParam level = g.gain();
+            float64 now = context.currentTime();
+            borrow values.view() as v { why = tookOrRefused(r: level.setValueCurveAtTime(values: v, startTime: now, duration: 0.004), what: "a curve"); }
+        } else {
+            context.update();
+        }
+        if (!why.isEmpty()) { return "seed ${seed}, step ${step}: ${why}"; }
+        int64 broken = indexBrokenIn(context: context);
+        if (broken != 0) { return "seed ${seed}, step ${step}: the index and the table disagreed in ${broken} ways"; }
+        step = step + 1;
+    }
+    p = 0;
+    while (p < PLACES) {
+        Optional<AudioBufferSourceNode> none = Optional::None;
+        places[p] = give none;
+        p = p + 1;
+    }
+    int32 q = 0;
+    while (q < 40) {
+        context.update();
+        q = q + 1;
+    }
+    isize left = buffersHeldIn(context: context);
+    if (left != 0) { return "seed ${seed}: with everything let go the context held ${left} buffers"; }
+    int64 broken = indexBrokenIn(context: context);
+    return broken == 0 ? "" : "seed ${seed}: with everything let go the index and the table disagreed in ${broken} ways";
+}
+
+unsafe fn string atRandom() {
+    uint64 seed = 1;
+    while (seed <= 40) {
+        string why = randomOnce(seed: seed);
+        if (!why.isEmpty()) { return why; }
+        seed = seed + 1;
+    }
+    return "";
+}
+
+unsafe fn void lookupTests(ref Tally t) {
+    t.verdict(name: "lookup: a start reads a few places at 4,096 buffers as at 8, a buffer held taking no new hold", why: fewPlaces());
+    t.verdict(name: "lookup: random starts, stops, releases and curves leave the index holding what the table holds", why: atRandom());
+}

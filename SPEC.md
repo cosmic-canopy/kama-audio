@@ -413,12 +413,14 @@ made:
   - `eventCapacity`, the automation events every parameter of the context holds at once, 4,096 by default, four for
     each node row (decision 40);
   - `bufferCapacity`, 1,024 by default, the buffers its sources play and the curves its parameters hold at once, held for
-    its audio side (decisions 44 and 51): 200 bytes each on a 64-bit target, 176 on wasm32;
+    its audio side (decisions 44 and 51): 200 bytes each on a 64-bit target, 176 on wasm32, and their index's places,
+    8 bytes each, a power of two at least twice the capacity (decision 123): 16 bytes a buffer at the default, and
+    under 32 at any;
   - `parameterCapacity`, 1,280 by default, the parameters past a node's own two that its nodes hold at once, an even
     count, taken two at a time (§ Parameters, The pool of a node's parameters; decisions 105 and 106): a panner's nine
     for each of 128 panners;
   - `memory`, `AudioMemory.global()` by default.
-- **What a make takes:** forty-six parts, drawn from `options.memory` once each and in this order: the slot table,
+- **What a make takes:** forty-seven parts, drawn from `options.memory` once each and in this order: the slot table,
   the command ring, the backlog, the way back, the program side's connections (the connections, and a list head and a
   count of inputs for each slot, three allocations, AUD-53), the audio side (the chains of the pool, a head for each
   owner and a link for each chunk, two allocations, decision 105, its array of nodes, its connections, three
@@ -431,7 +433,8 @@ made:
   rows' source states, a byte each, the frames the rows' sources started on, 8 bytes each (decision 111), the rows'
   buffers, a buffer source's
   each (an `Optional<AudioBuffer>`, seven pointers wide: 56 bytes on a 64-bit target, 28 on wasm32), the buffer each
-  row's source plays, the rows' loop attributes, the buffers' table and their samples' holds (decision 44), the
+  row's source plays, the rows' loop attributes, the buffers' table and their samples' holds (decision 44), their
+  index (decision 123), the
   program side's copy of the
   timelines (two allocations), the parameters' current values and its own chains of the pool (two), then the state;
   then the offline render's own
@@ -457,19 +460,19 @@ made:
 
   | Capacity | Default | A row | wasm32 | At the default | wasm32 | Share |
   |---|---:|---:|---:|---:|---:|---:|
-  | `nodeCapacity` | 1,024 | 1,805 | 1,777 | 1,848,320 | 1,819,648 | 64.9 % |
-  | `eventCapacity` | 4,096 | 72 | 72 | 294,912 | 294,912 | 10.4 % |
-  | `bufferCapacity` | 1,024 | 200 | 176 | 204,800 | 180,224 | 7.2 % |
-  | `backlogCapacity` | 4,096 | 40 | 40 | 163,840 | 163,840 | 5.8 % |
+  | `nodeCapacity` | 1,024 | 1,805 | 1,777 | 1,848,320 | 1,819,648 | 64.5 % |
+  | `eventCapacity` | 4,096 | 72 | 72 | 294,912 | 294,912 | 10.3 % |
+  | `bufferCapacity` | 1,024 | 216 | 192 | 221,184 | 196,608 | 7.7 % |
+  | `backlogCapacity` | 4,096 | 40 | 40 | 163,840 | 163,840 | 5.7 % |
   | `parameterCapacity` | 1,280 | 122 | 122 | 156,160 | 156,160 | 5.5 % |
   | `connectionCapacity` | 4,096 | 32 | 32 | 131,072 | 131,072 | 4.6 % |
   | `ringCapacity` | 1,024 | 40 | 40 | 40,960 | 40,960 | 1.4 % |
   | `suspendCapacity` | 64 | 8 | 8 | 512 | 512 | 0.02 % |
-  | the rest | | | | 7,460 | 6,632 | 0.3 % |
-  | **the context** | | | | **2,848,036** | **2,793,960** | |
+  | the rest | | | | 7,524 | 6,680 | 0.3 % |
+  | **the context** | | | | **2,864,484** | **2,810,392** | |
 
   - **A node row** is its slot in every part sized for the nodes (§ Parameters, Tested): its blocks, a quantum of
-    float32s for each channel a node carries, 1,024 of its bytes in stereo and 36.8 % of the context, then its
+    float32s for each channel a node carries, 1,024 of its bytes in stereo and 36.6 % of the context, then its
     parameters, the way back's three reports, 24 bytes each since a start's carries its frame, and the frame its source
     started on with the count of its starts sent, 16 (decisions 111 and 115), its snapshot's three copies, 96 bytes with
     a buffer source's playhead and the start it belongs to (decisions 113 and 115),
@@ -489,13 +492,16 @@ made:
   - **A command,** in the ring or the backlog, is 40 bytes: its widest kinds, a buffer's install, a source's cue and
     its loop, carry 32, and its tag is padded to 8. **A connection** is its edge on each side, the node it reaches and
     the next connection out of the same node, 16 each. **An event** is a point on each side and its values on the
-    audio side (§ Parameters, Tested), and **a buffer** its places on each side (§ `audio::AudioBufferSourceNode`).
+    audio side (§ Parameters, Tested), and **a buffer** its places on each side (§ `audio::AudioBufferSourceNode`)
+    and its index's, a power of two of 8-byte places at least twice `bufferCapacity`, 16 bytes a buffer at the default
+    1,024 and from 16 to under 32 at others (decision 123).
     **A suspend** is its frame.
   - **The rest** is the destination's slot in each part sized for it, the listener's parameters, its own row and its
     four chunks past the pool (decision 105), and the parts' and the state's own fields, the render's count of its
     copies among them (AUD-44), the audio side's counts of the order's whole searches and of the nodes muted
     (decision 117), and the heads and counts of the lists that follow change, each snapshot copy's quantum among
-    them, with the two parts that hold the owners' order and the chunks' owners (decision 120).
+    them, with the two parts that hold the owners' order and the chunks' owners (decision 120), and the buffers'
+    index's own, its shift and the places its last lookup read (decision 123): 64 bytes, 48 on wasm32.
   - The context column is the loop's memory record (`examples/loop/cost.json`), to the byte.
 - **What a make answers instead** (`audio::AudioError`), with nothing left allocated:
   - `NotSupported` for an option outside Web Audio's ranges, as Web Audio's `NotSupportedError`: 1 to 32 channels, a
@@ -1190,8 +1196,13 @@ Audio's `AudioDestinationNode`, its `destination` attribute, and its rendering a
 
   So the play itself is about half a microsecond, and what the defaults add is two walks over what is declared, not
   over what changed (decision 120). Both are older than the voice nodes, and neither is the order's:
-  - a start that plays a buffer walks every declared buffer slot twice on the program's side, `ContextState.holding`
-    and then `acquire`, about 6 ns a slot for the two;
+  - a start that plays a buffer walked every declared buffer slot twice on the program's side, `ContextState.holding`
+    and then `acquire`, about 6 ns a slot for the two. Since AUD-53's third part it reads the buffers' index once
+    (decision 123), and a start, timed alone on a buffer held already and on one not yet held, is 41 to 42 ns natively,
+    one tick of the M4's clock, and 83 to 84 ns on wasm, at 8, 1,024 and 4,096 buffers alike, from 83 ns, 6.8 µs and
+    27 to 28 µs natively and 125 ns, 5.5 µs and 22 µs on wasm (`.scratch/aud53/lookup-{base,tree}`, release builds,
+    1,500 starts a figure after 1,000 not counted, the medians of the quieter runs, 2026-12-21, a load of 4 to 9, which
+    spread a run's medians natively to 0.1 to 0.9 µs at 1,024 and 4,096 buffers, the prototype's and the scan's alike);
   - every source's end made the engine's lifetime walk due, three passes over every declared row
     (`Engine.collect`), whether or not its node was released. Since AUD-53's first part only a released source's end
     does, so a voice node's end walks nothing: an end at 4,096 rows is 1.62 µs natively and 2.10 to 2.13 µs on wasm,
@@ -2049,6 +2060,29 @@ Web Audio's § AudioBufferSourceNode).
   lands behind it. Nothing is added to the way back. So the samples live until the last source playing them is done,
   though the program has dropped every handle, and the audio thread never frees them (decision 5). On the page route
   the worklet's instance will hold its own copy of each, once (AUD-7).
+- **A start finds the id its samples are held at through an index of their address** (decision 123), so it costs the
+  same at any `bufferCapacity`: the places are a power of two at least twice the capacity, drawn at the make and never
+  grown, each holding an id or 0 for none. The samples' first frame's address, times 2^64 over the golden ratio, gives
+  its top bits as their place (Fibonacci hashing, so blocks a page apart land far apart), and a lookup reads from it
+  to their id or to an empty place, comparing each id's samples with the table's. A new hold writes its id at the empty
+  place its lookup stopped at. A let-go takes it out at once, its samples' hold going with it, and moves each id after
+  it, up to an empty place, back into the hole when the hole lies between its own place and it, so every id stays
+  reachable from its place and no marker is left. At most half the places are taken, so a lookup always stops, and
+  reads one place or a few: the table holds what the index finds and nothing else. A buffer the program holds keeps
+  its address, which is why its block is never moved while any context holds it (decision 44). Chromium's
+  `AudioBufferSourceHandler` holds its buffer's contents counted in the source itself, with no table, and miniaudio's
+  resource manager finds a data buffer in a tree by a hash of its name at its make (decision 123).
+- **Tested** (`tests/src/lookup_tests.kama`, the `lookup` cases, 2 of them, each read through the package's seams:
+  the places the last lookup read, and the oracle, what the index and the table disagree on. The first was seen red
+  on the scan, a start at 4,096 buffers reading 8,190 places; the second was written with the index, and both are
+  proved by mutation, § Proved by mutation):
+  - with all but one of 8 buffers held by looping sources, and again of 4,096, a start on the buffer held next to last
+    and one on the first each read at most 16 places and take no new hold, and a start on a buffer not yet held reads
+    at most 16 and then the context holds every one (on the index each read 1, at both sizes);
+  - 40 seeded runs of 300 random steps, a context of 6 buffers and 16 rows playing 10 buffers through at most 12
+    sources at once: sources made on a buffer and started, stopped and dropped, curves set on a gain and updates run,
+    each step leaving every id in the index at a slot that holds it, every buffer held found at its id, and as many
+    ids as buffers held; then, with everything let go and 40 updates run, nothing is held and the index agrees.
 - **The commands it adds,** each at most 40 bytes: `Install(buffer, samples, frames, channels, rate)`, as text
   `install buffer 0:1 of 1 by 300 frames at 48000 Hz`; `Forget(buffer)`; `Cue(node, buffer, offset, duration)`,
   `cue 0:1 on buffer 0:1 from 0.125 for 0.5`; and `Attach(node, buffer)`, `attach buffer 0:1 to 2:1`. The audio side
@@ -3904,9 +3938,9 @@ front of it, the converter when the rates differ, and the snapshot the program r
   then. The state is drawn at the rate asked, or the device's, and, when the device gave another, a converter
   (`RateConverter`, its rates whole, pulled at most the device's period at a time) boxed in a block of the memory; the
   feed is filled in, and the device started.
-- **What a make takes:** the feed's block, the block the device's events are read into, the state's thirty-nine parts
-  (the offline context's, less the offline render's), and with a converter its three parts and its block: forty-one
-  or forty-five allocations.
+- **What a make takes:** the feed's block, the block the device's events are read into, the state's forty-two parts
+  (the offline context's, less the offline render's), and with a converter its three parts and its block: forty-four
+  or forty-eight allocations.
 - **What a make answers instead:** `NotSupported` for channels outside 1 to 32, a node's channels outside 1 to 32, a
   capacity below one, a `parameterCapacity` below zero or odd, a rate outside 3,000 to 768,000 Hz or not whole, a `latencyHint` in seconds that is not finite (Web
   Audio's IDL `TypeError`, folded in as for a rate; a negative one is handed on, the user agent's to clamp), a request
@@ -4083,11 +4117,11 @@ front of it, the converter when the rates differ, and the snapshot the program r
     `InvalidState`, and the playhead stays where the device left it;
   - a suspend a scripted device refuses answers `OutOfMemory`, its refusal, and the context stays running; a resume it
     refuses answers `InvalidState`, and the context stays suspended;
-  - memory with no room is `OutOfMemory` at every budget short of the context, each of its forty-one parts in turn
-    the one refused, leaving nothing out; and so with a converter's, forty-five (thirty-nine and forty-three until
-    the work followed what changed, decision 120; thirty-four and thirty-eight until the pool, decision 105); the drop
-    closes the device and gives
-    back every block;
+  - memory with no room is `OutOfMemory` at every budget short of the context, each of its forty-four parts in turn
+    the one refused, leaving nothing out; and so with a converter's, forty-eight (forty-three and forty-seven until
+    decision 123's index, and forty-one and forty-five until AUD-53's counts of inputs on each side; thirty-nine and
+    forty-three until the work followed what changed, decision 120; thirty-four and thirty-eight until the pool,
+    decision 105); the drop closes the device and gives back every block;
   - while another thread renders the device, a call at a time of 441, 1, 128 or 300 frames, every update reads one
     whole quantum:
     - a constant's offset, set at each of a thousand quanta, matches the playhead, which never goes back;

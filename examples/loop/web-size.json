@@ -435,6 +435,18 @@
           },
           "code": 158218,
           "why": "AUD-53's second part sharpened for its mutations, and its oracle out of a program's build: the walk counts each node it reaches along an output, and the tests' oracle, which checks the list of released nodes too, is built only under AUDIO_TEST_ORACLES, which the tests turn on, so nothing in a program calls it and it is not linked."
+        },
+        {
+          "date": "2026-12-21",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 95129,
+            "loop.js": 13788,
+            "loop-worklet.js": 50360
+          },
+          "code": 159277,
+          "why": "AUD-53's third part, decision 123: a context finds the buffers it holds through a hash index of their samples' address beside its table, its lookup, a hold's place in it and a let-go's shift back, where a start passed over every declared buffer twice."
         }
       ]
     },
@@ -836,6 +848,17 @@
           },
           "code": 107748,
           "why": "AUD-53's second part sharpened for its mutations, and its oracle out of a program's build: the walk counts each node it reaches along an output, and the tests' oracle, which checks the list of released nodes too, is built only under AUDIO_TEST_ORACLES, which the tests turn on, so nothing in a program calls it and it is not linked."
+        },
+        {
+          "date": "2026-12-21",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 95066,
+            "loop.js": 13650
+          },
+          "code": 108716,
+          "why": "AUD-53's third part, decision 123: a context finds the buffers it holds through a hash index of their samples' address beside its table, its lookup, a hold's place in it and a let-go's shift back, where a start passed over every declared buffer twice."
         }
       ]
     },
@@ -1261,6 +1284,18 @@
           },
           "code": 156745,
           "why": "AUD-53's second part sharpened for its mutations, and its oracle out of a program's build: the walk counts each node it reaches along an output, and the tests' oracle, which checks the list of released nodes too, is built only under AUDIO_TEST_ORACLES, which the tests turn on, so nothing in a program calls it and it is not linked."
+        },
+        {
+          "date": "2026-12-21",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 93564,
+            "loop.js": 13772,
+            "loop-worklet.js": 50360
+          },
+          "code": 157696,
+          "why": "AUD-53's third part, decision 123: a context finds the buffers it holds through a hash index of their samples' address beside its table, its lookup, a hold's place in it and a let-go's shift back, where a start passed over every declared buffer twice."
         }
       ]
     }

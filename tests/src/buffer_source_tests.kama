@@ -24,7 +24,7 @@ import { Tally, named, letGo, countedIn, drawnFor, flushSends, expectSent, sentI
          audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, audio::AudioParam, audio::RenderRequest,
          audio::RenderStatus, audio::AudioDestinationNode, std::collections::DynamicArray, std::collections::View };
 
-export { bufferSourceTests, bufferSourceIn, bufferOf, buffersHeldIn, audioBuffersIn, readyOf, stepsOn, rampOf, contextFor,
+export { bufferSourceTests, bufferSourceIn, bufferOf, buffersHeldIn, audioBuffersIn, indexBytes, readyOf, stepsOn, rampOf, contextFor,
          playerOf, counts, silent };
 
 // The package's seam: the buffers the context's program side holds for its audio side, and those the audio side holds.
@@ -568,7 +568,8 @@ unsafe fn int64 bytesFor(isize buffers) {
 // held 8 of them, as every slot array lists its held since AUD-43), its curve there (40),
 // its report on the way back (24, decision 111), and the hold, its id and the
 // optional's tag (16) and the `Shared`'s six pointers (its own two, and its allocator's user pointer and three
-// functions).
+// functions). Their index by the samples' address is 8 bytes a place, at the least power of two of places that is
+// twice the buffers or more (decision 123): 16 bytes a buffer at a power of two, 216 in all (192 on wasm32).
 unsafe fn string bufferCapacity() {
     OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 128, sampleRate: 48000);
     isize declared = o.bufferCapacity;
@@ -580,11 +581,23 @@ unsafe fn string bufferCapacity() {
     if (answered != "NotSupported") { return "a context of no buffers answered ${answered} where NotSupported was due"; }
     int64 four = bytesFor(buffers: 4);
     int64 five = bytesFor(buffers: 5);
-    if (four < 0 || five < 0) { return "a context of 4 or 5 buffers was refused"; }
-    int64 each = five - four;
+    int64 eight = bytesFor(buffers: 8);
+    if (four < 0 || five < 0 || eight < 0) { return "a context of 4, 5 or 8 buffers was refused"; }
+    int64 each = five - four - (indexBytes(buffers: 5) - indexBytes(buffers: 4));
     int64 pointer = cast<int64>(sizeof(UnsafePtr<uint8>));
     int64 due = 152 + 6 * pointer;
-    return each == due ? "" : "a buffer took ${each} bytes where ${due} were due, with pointers of ${pointer}";
+    if (each != due) { return "a buffer took ${each} bytes besides its index where ${due} were due, with pointers of ${pointer}"; }
+    int64 atTwo = (eight - four) / 4;
+    int64 twoDue = due + 16;
+    return atTwo == twoDue ? "" : "from 4 buffers to 8 each took ${atTwo} bytes where ${twoDue} were due";
+}
+
+// The bytes of a context's index of `buffers` buffers (decision 123): 8 a place, at the least power of two of places
+// that is twice the buffers or more.
+fn int64 indexBytes(isize buffers) {
+    int64 places = 2;
+    while (places < cast<int64>(buffers) * 2) { places = places * 2; }
+    return 8 * places;
 }
 
 // A start sends its buffer's install when the context does not hold it yet, its cue and its start; a second source of
@@ -1665,6 +1678,6 @@ unsafe fn void bufferSourceTests(ref Tally t) {
     t.verdict(name: "same-samples: reading between frames makes the same bits on every leg",
               why: pitched(frames: 2000, rate: 24000, length: 1000, options: rated(playbackRate: 0.75, detune: 37), when: 0,
                            offset: 0, duration: -1, check: sameBits));
-    t.verdict(name: "buffer-source: a context declares 1,024 buffers by default, and each takes 200 bytes (176 on wasm32)",
+    t.verdict(name: "buffer-source: a context declares 1,024 buffers by default, and each takes 200 bytes (176 on wasm32) and 16 more in its index at a power of two",
               why: bufferCapacity());
 }

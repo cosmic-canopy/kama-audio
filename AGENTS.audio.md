@@ -1437,6 +1437,8 @@ natively. What it built is SPEC.md; how, session by session, follows.
          leg, red first on decision 87's rule ("one on time at the 22nd took 21 readings, where 22"); 786 cases
          natively in debug, and the leg on this Mac's own output, three runs, 21 readings each, the longest 9.9 to
          12.4 µs from the open's. RESEARCH.md § 20.1 has the hosted Mac's readings.
+         - **CI on `06def42`** (run 50760468112): green on all three jobs. macOS's leg took 21 readings in debug
+           and in release, the longest 65,458 and 23,458 ns under the open's, so it did not need to read on.
          - **Its mutations** (SPEC.md § Proved by mutation): 25 of the rule and the loop on `5efb0fa`, the case
            feeding the leg's own loop through a scripted device by then, 23 caught; the two not caught were the
            leg's arguments at its call, so the leg now reads through one function the case calls too (`06def42`):
@@ -1453,9 +1455,9 @@ natively. What it built is SPEC.md; how, session by session, follows.
          Two more from the pool's sharpening and CI: a voice node free when it is at rest, with no record of the
          voice on it (`4afb0c3`), and CI's notice of the real-output leg's line (`c419144`).
        - **Next:**
-         1. **CI first:** read the run on `06def42`, the session's last push of code, all three jobs, and fix a red
-            leg before anything else. Its macOS job's two notices say how many readings the leg took on a hosted Mac
-            (decision 122); a count over 21 is the rule at work, and goes in RESEARCH.md § 20.1's table.
+         1. **CI first:** read the run on this session's last push of code, all three jobs, and fix a red leg before
+            anything else. Each macOS job's two notices say how many readings the leg took on a hosted Mac (decision
+            122); a count over 21 is the rule at work, and goes in RESEARCH.md § 20.1's table with its readings.
          2. **AUD-53, a start and an end that cost what they change** (ROADMAP_DETAIL.md § AUD-53): the buffers a
             context holds found without a pass, the lifetime walk due only for a node that can be freed, and the
             mixer's update over the voices and nodes with something to do; test-first, held to the walks they

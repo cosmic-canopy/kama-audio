@@ -14,7 +14,8 @@ name: ci
 # runner's toolchain (AUD-45); KAMA_AUDIO_INSTRUCTIONS=1 makes a missing Valgrind or a toolchain the record lacks fail
 # there. A new toolchain's count is recorded from the job's own warning or failure, which its gate prints. Each FAIL
 # line is an annotation, readable without signing in, carrying the output printed after it, and each warn line a warning
-# (.github/annotate.awk, kyoten's, with warnings since AUD-45).
+# (.github/annotate.awk, kyoten's, with warnings since AUD-45); a fall of a record and the real-output leg's latency
+# are notices.
 
 # A newer push cancels the run before it, as kama's and kyoten's CI do: the latest run is what matters (the owner,
 # 2026-12-08). A change to docs alone runs nothing, but to the roadmap and FEATURES.md, which the gate holds

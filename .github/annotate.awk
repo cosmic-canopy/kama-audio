@@ -3,7 +3,9 @@
 # FAIL line, up to the next verdict: a failed run's own output, where the reason is. A warn line is a warning of its own
 # (`::warning`), so what the gate measured and only warned of is read the same way: CI's first count of the loop's
 # instructions on a toolchain the record lacks among them (AUD-45). An ok line saying to lower a record is a notice
-# (`::notice`), so a fall's count is read as a rise's is, and the record lowered with it. GitHub cuts an annotation near
+# (`::notice`), so a fall's count is read as a rise's is, and the record lowered with it. The real-output leg's line of
+# what it read, its longest latency beside the open's (decision 87), is a notice too, so a runner's readings on a run
+# that passed are read as a failed one's are. GitHub cuts an annotation near
 # 4,000 characters, so the FAIL line keeps 1,200, which a case's words fill when they name the state they found (the page
 # route's name the page's reads and the browser's own clock: RESEARCH.md § 20.2), and the last 16 lines after it 150 each. Called with `-v title=<the job's name>`; POSIX awk, as
 # each runner's awk differs (mawk on Linux, BSD awk on macOS, gawk in msys2).
@@ -29,5 +31,6 @@ function flush(   i, body) {
 /^FAIL/ { fail = $0; next }
 /^warn / { print "::warning title=" title "::" esc(substr($0, 1, 1200)); fflush(); next }
 /^ok   .*: lower the record/ { print "::notice title=" title "::" esc(substr($0, 1, 1200)); fflush(); next }
+/^real-output: .* a longest latency of / { print "::notice title=" title "::" esc(substr($0, 1, 1200)); fflush() }
 fail != "" { kept[n % 16] = $0; n++ }
 END { flush() }

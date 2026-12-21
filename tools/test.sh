@@ -1229,9 +1229,9 @@ FAKE
         "$(countSaid 0 "$fake" 'clang 20.1.8' FAKE_PER=1000)"
 fi
 # CI's annotations (.github/annotate.awk), on crafted output: a FAIL line an error carrying the lines after it up to the
-# next verdict, a warn line a warning of its own, and an ok line saying to lower a record a notice, each readable without
-# signing in; every line passed through.
-step "CI's annotations: a FAIL line an error with what follows it, a warn line a warning, a fall a notice (.github/annotate.awk, on crafted output)"
+# next verdict, a warn line a warning of its own, and an ok line saying to lower a record and the real-output leg's
+# latency line a notice each, all readable without signing in; every line passed through.
+step "CI's annotations: a FAIL line an error with what follows it, a warn line a warning, a fall and the real output's latency a notice (.github/annotate.awk, on crafted output)"
 said="$(printf 'ok   a\nFAIL b\nits line\nwarn c, 50%% over\nits own line\nok   d\nFAIL e\nits e line\nnote f\n' |
     awk -v title=t -f "$ROOT/.github/annotate.awk" 2>&1)"
 gateCase "annotate: a FAIL line an error carrying what follows it, a warn line a warning, every line passed through" \
@@ -1245,6 +1245,14 @@ said="$(printf 'ok   x: 5 under its record, 50%%: lower the record (how)\nok   y
     awk -v title=t -f "$ROOT/.github/annotate.awk" 2>&1)"
 gateCase "annotate: an ok line saying to lower the record a notice, so a fall's count is read without signing in" \
     "ok   x: 5 under its record, 50%: lower the record (how)"$'\n'"::notice title=t::ok   x: 5 under its record, 50%25: lower the record (how)"$'\n'"ok   y, as its record says" \
+    "$said"
+# The real-output leg's own line: what it read of the output's latency, the longest of its readings beside the open's
+# (decision 87), a notice too, so a runner's readings on a run that passed are read as a failed one's are. Its other
+# lines, what it ran and what a virtual output left out, are no notice.
+said="$(printf 'real-output: ran\nreal-output: 48000 Hz, a period of 512; a longest latency of 4739 us, -10584 ns from the open, 100%% heard\nreal-output: a virtual output (KAMA_AUDIO_OUTPUT_VIRTUAL=1): its 1 ms rate bound left out, its rate printed\n' |
+    awk -v title=t -f "$ROOT/.github/annotate.awk" 2>&1)"
+gateCase "annotate: the real-output leg's latency line a notice, so a runner's readings are read on a run that passed" \
+    "real-output: ran"$'\n'"real-output: 48000 Hz, a period of 512; a longest latency of 4739 us, -10584 ns from the open, 100% heard"$'\n'"::notice title=t::real-output: 48000 Hz, a period of 512; a longest latency of 4739 us, -10584 ns from the open, 100%25 heard"$'\n'"real-output: a virtual output (KAMA_AUDIO_OUTPUT_VIRTUAL=1): its 1 ms rate bound left out, its rate printed" \
     "$said"
 # Whether Closure ran over a player's release JS, as `closured` asks of the tests': emscripten's runtime declares
 # `ENVIRONMENT_IS_NODE`, and only Closure renames it. Held to two crafted files.

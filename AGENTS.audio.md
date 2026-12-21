@@ -1377,8 +1377,9 @@ natively. What it built is SPEC.md; how, session by session, follows.
            updates every quantum, so it read the first three shots' ends, 500 ms each, before the fourth was made, and
            stole none; the live run reads ends only at its updates, so it stole two shots already played out and silent.
            The audio is the same, and the check fails. Reproduced on every run natively with `--hitch 610`, whose second
-           update falls at quantum 457, on `26cf1d8` and on `06def42`, before AUD-53
-           (`/private/tmp/…/sfx-hitch.sh`'s loop; `bash … 2 610 release`).
+           update falls at quantum 457, on `26cf1d8` and on `06def42`, before AUD-53: under bash, with
+           `.scratch/env.sh` and `tools/legs.sh` sourced, `buildSfxLeg native release`, then
+           `runSfxLeg native release live <log> --hitch 610`.
          - **Live on the null device, in debug:** channel 0's frame 63,744 one float step from the rebuild's
            (-0.00042036813 against -0.00042036816), at quantum 498, just after the last shot. Not reproduced: 6 plain
            runs in debug and 19 hitches from 5 to 900 ms at release, all bit for bit. The likely mechanism is the same

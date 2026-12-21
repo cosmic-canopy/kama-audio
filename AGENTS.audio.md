@@ -1369,10 +1369,32 @@ natively. What it built is SPEC.md; how, session by session, follows.
            prototypes kept as `shape-a-hash-index.diff` and `shape-b-id-in-block.diff` beside them; the probes there
            of the code before each part reach it through `pkg` links to `head`, `before4`, `shape-a` and `shape-b`,
            which `git worktree add` at `ca8a3ad` or `fa93dd8`, and each diff applied, bring back.
+       - **CI on `a9799d5` red on macOS in `examples/sfx`'s live runs, which predate AUD-53** (run 50903449779; its
+         Linux job red on the loop's count alone, recorded in `26cf1d8`; Windows green):
+         - **Hitched by 1,000 ms on the web, both routes, in Chrome for Testing:** "the rebuild: the shot of cue 5 no
+           longer plays, where it was within the limit of 3". The run was slow, its latest play landing 142,848 frames
+           late, and an update fell between the third shot (cue 5, quantum 444) and the fifth (cue 8, 488). The rebuild
+           updates every quantum, so it read the first three shots' ends, 500 ms each, before the fourth was made, and
+           stole none; the live run reads ends only at its updates, so it stole two shots already played out and silent.
+           The audio is the same, and the check fails. Reproduced on every run natively with `--hitch 610`, whose second
+           update falls at quantum 457, on `26cf1d8` and on `06def42`, before AUD-53
+           (`/private/tmp/…/sfx-hitch.sh`'s loop; `bash … 2 610 release`).
+         - **Live on the null device, in debug:** channel 0's frame 63,744 one float step from the rebuild's
+           (-0.00042036813 against -0.00042036816), at quantum 498, just after the last shot. Not reproduced: 6 plain
+           runs in debug and 19 hitches from 5 to 900 ms at release, all bit for bit. The likely mechanism is the same
+           difference in when ends are read: a voice node read at rest later live than in the rebuild leaves a play to
+           take another node, whose rewiring makes the order the search's rather than the starts', so a bus sums in
+           another order. Not shown.
+         - **What it asks, for the owner to weigh:** the rebuild making each update where the live run made it, so the
+           mixer's bookkeeping, its steals and the nodes it chooses, is the live run's (what bit-exactness needs if
+           the second mechanism is right; the offline render must then land a play without an update reading ends
+           there); or the check holding the steal rule at each shot against what the mixer had read, not one outcome.
        - **Next:**
-         1. **CI** on `26cf1d8`, this session's last push of code: green on the three legs, with the loop's and sfx's instruction records
-            held to Linux's counts. On each macOS job, the real-output notices' count of readings; one over 21 goes
-            in RESEARCH.md § 20.1's table.
+         1. **CI, and sfx's rebuild first:** `bfecca1`'s run (50920512669) gates `26cf1d8`'s code; read its macOS job
+            for sfx's live runs and the real-output notices' count of readings, one over 21 going in RESEARCH.md
+            § 20.1's table, and its Linux job for the instruction records. Then the rebuild's update timing above, its
+            shape put to the owner, test-first on `--hitch 610`'s landings, cues 3 to 6 at frame 88,320 and 7 and 8 at
+            117,632, as an offline case; and a ROADMAP row for it.
          2. **AUD-52, the worklet's first frame** (ROADMAP_DETAIL.md § AUD-52): the device's place on the context's
             clock from more than one quantum, test-first on a faked read. The report for Chromium is drafted
             (`.scratch/chromium/report-worklet-current-frame-lags.md`), the owner's to file.

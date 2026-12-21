@@ -404,11 +404,18 @@ Found by `examples/sfx`'s live web run (2026-12-20; AGENTS.audio.md, step 7's se
 - **How often:** in the sfx run's recorder, 1 quantum of 11,680 over 10 runs on the page route in Chrome for
   Testing 157 on the Mac at a load of 7 to 9, its own count unbroken; the first callback's own odds are not
   measured, and a context's start is when the page's thread most often holds that lock.
+  - **On a page of plain JS that connects and disconnects two nodes** (`.scratch/chromium/repro/`, 2026-12-21,
+    headless Chrome for Testing 157): 1,581 and 1,595 of 3,720 quanta read a `currentFrame` behind the
+    processor's own count, and the lag stacks, four quanta in a row leaving it 512 frames behind; with the page
+    idle, none of 3,732. An `OfflineAudioContext` does it too, 788 of 750,000 quanta, none idle. Firefox 160 under
+    the same page: none of 2,872. So the read can lag by more than one quantum, and the greatest seen stays the
+    rule.
 - **What it builds,** test-first on a faked read: the offset between the context's frames and the device's is
   constant, and a read that lags only lowers it, so it is the greatest `currentFrame` less the frames rendered seen
   over the device's first quanta, how many decided by what the read costs in the callback on each route.
-- **Upstream:** a report to Chromium, drafted in `.scratch/chromium/` with the recorder as its repro, since Web
-  Audio has `currentFrame` the frame of the block being processed.
+- **Upstream:** a report to Chromium, drafted in `.scratch/chromium/` with that page as its repro and the three
+  source files read at the tag, since Web Audio has `currentFrame` the frame of the block being processed. It is
+  the owner's to file; its tracker is not yet searched for a duplicate.
 - **Done:** a faked first read a quantum behind leaves the output timestamp where a true one does, on both routes,
   and the recorder's count of lagging labels is said by a case.
 

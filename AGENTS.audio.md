@@ -1418,11 +1418,24 @@ natively. What it built is SPEC.md; how, session by session, follows.
          - **Linux's notice:** sfx's render 22,859,666 instructions a second of audio, 23,609 under its record (0.10
            %), the pool's. The record was not lowered from it, since `4afb0c3` moves the count again.
        - **CI on `c51f43a`** (run 50743005728): Linux and Windows green, Windows' annotations the usual ones. macOS's
-         job, 25 minutes into its 55, was cancelled by this session's last push, which carries the same code.
+         job, 21 minutes into its 55, was cancelled by this session's last push, which carries the same code.
          - **sfx's instruction record lowered from Linux's notice,** the pool's reason: 22,858,707 a second of
            audio, 24,568 fewer than its record (0.11 %). `4afb0c3` took 959 off on x86_64, where the aarch64
            container counted 175 more.
-       - **The loop's times** were not re-recorded: the Mac's load was 4 to 26 all session.
+       - **CI on `6188cb9`** (run 50745892353), this record's first push: green on all three jobs.
+         - **A hosted Mac's readings on a run that passed, from its two notices,** debug and release: the longest
+           60,958 and 22,542 ns under the open's 4,750,000, the median 871,875 and 846,917 ns under, the shortest
+           1,316,792 and 1,152,209 under.
+         - **What they say:** its callbacks start about 0.85 ms late at the median on a run that passes as on one
+           that fails (938,042 and 946,666 ns), so the lateness is the runner's ordinary state and no slow spell;
+           and a callback on time, within 61 µs, is among the 21 on most runs. The two failed runs had none within
+           0.5 ms in theirs. At 2 failed runs in 50, about one reading in seven is within the bound, if the
+           readings are independent.
+       - **The loop's times** were not re-recorded: the Mac's load was 4 to 26 all session. Tried once at its end,
+         the load at 3 to 5 beside a container of kama's own session: the five runs of a leg were 5 to 25 % apart,
+         where the record's are 0.5 to 3 %, so nothing was written (the loop's medians read 0.530 ms natively, 0.754
+         on wasm and 3.028 at -Oz; sfx's 0.999, 1.423 and 5.025, from 2.994, 3.197 and 6.306, whose record is as
+         owed). A run is quiet when its five are within 3 %.
        - **For the owner to object to,** each recorded where it was settled: a start's place in the render's order
          (under decision 121, settled in the engine by the pool's build); what the pool's build settled, a play
          given its node at the update and setting only what differs; and the default `parameterCapacity` of 1,280,
@@ -1438,11 +1451,13 @@ natively. What it built is SPEC.md; how, session by session, follows.
             mixer's update over the voices and nodes with something to do; test-first, held to the walks they
             replace, its Done a play that costs the same at 8 buffers and at 4,096.
          3. **AUD-52, the worklet's first frame** (ROADMAP_DETAIL.md § AUD-52): the device's place on the context's
-            clock from more than one quantum, test-first on a faked read; and the report for Chromium, drafted in
-            `.scratch/chromium/` with a page that shows a lagging `currentFrame`, for the owner to file.
+            clock from more than one quantum, test-first on a faked read. The report for Chromium is drafted
+            (`.scratch/chromium/report-worklet-current-frame-lags.md`, 2026-12-21), its page of plain JS showing
+            1,581 of 3,720 quanta lagging while the page connects and disconnects two nodes, none idle and none in
+            Firefox: the owner's to file, the tracker not yet searched for a duplicate.
          4. **AUD-30's second part, step 3, virtual voices** (decision 116), which closes AUD-49.
-         5. **The loop's times on a quiet machine,** with the parameter pool's, the kept order's, the fast path's
-            and decision 120's reasons.
+         5. **The loop's times and sfx's on a quiet machine,** with the parameter pool's, the kept order's, the
+            fast path's and decision 120's reasons, and for sfx the pool's.
 
        **At the session of 2026-12-19, its second** (the owner: "lets start the next session"):
        - **Step 0:** kyoten was four docs commits behind and pulled (`01efe07`), and kama-graphics fast-forwarded to

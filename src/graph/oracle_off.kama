@@ -1,0 +1,13 @@
+file @compileFor(!AUDIO_TEST_ORACLES);
+
+// The tests' oracle when the build did not turn it on (AUD-53): the same names as `oracle.kama`'s, doing nothing.
+
+import { Engine };
+
+export { walkBefore, walkAfter, walkOracleBuilt };
+
+@noheap fn void walkBefore(ref Engine engine) { }
+
+@noheap fn void walkAfter(ref Engine engine) { }
+
+fn bool walkOracleBuilt() { return false; }

@@ -24,7 +24,8 @@
     "codec": { "visibility": "internal" }
   },
   "flags": {
-    "AUDIO_WAV": { "default": false }
+    "AUDIO_WAV": { "default": false },
+    "AUDIO_TEST_ORACLES": { "default": false }
   },
   "cincludes": ["csrc"],
   "csources": [

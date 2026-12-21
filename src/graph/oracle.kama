@@ -1,0 +1,18 @@
+file @compileFor(AUDIO_TEST_ORACLES);
+
+// The tests' oracle for the lifetime walk (AUD-53), in a build that turns it on by name, as the tests' program does:
+// the walk as it was, over every row, run before each quantum's walk on the same graph, and the slots where the two
+// disagree counted after it. A program's build takes `oracle_off.kama`'s, which do nothing, so nothing calls the
+// engine's oracle and its code is not linked: 466 B of the loop's isolated route's wasm after brotli, and 420 B of
+// each page route's worklet instance.
+
+import { Engine };
+
+export { walkBefore, walkAfter, walkOracleBuilt };
+
+@noheap fn void walkBefore(ref Engine engine) { engine.walkWhole(); }
+
+@noheap fn void walkAfter(ref Engine engine) { engine.compareWalks(); }
+
+// Whether the oracle is built, so a run that asks for it and has none fails rather than agreeing with nothing.
+fn bool walkOracleBuilt() { return true; }

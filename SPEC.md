@@ -912,16 +912,22 @@ deleted once nothing references it and then disconnects its outputs).
     three are freed;
   - a freed node's slot, taken again, starts with no connections.
 - **Tested** (`tests/src/walk_tests.kama`, the `walk` cases, 5 of them; through the tests' seam, the rows the last
-  quantum's lifetime walk passed over, `worked(what: 3)`, and the tests' oracle, which runs the walk as it was, over
-  every row, before each quantum's walk on the same graph and counts the slots where the two free differently):
+  quantum's lifetime walk passed over, each released node once and each it reached along an output once more,
+  `worked(what: 3)`, and the tests' oracle, which runs the walk as it was, over every row, before each quantum's walk on
+  the same graph and counts the slots where the two free differently, and each row whose mark and the list of released
+  nodes disagree. The oracle is built only under the package's flag `AUDIO_TEST_ORACLES`, which the tests' manifest
+  turns on, so nothing in a program's build calls it and its code is not linked; without it the seam answers -1 and
+  the random case fails):
   - a source still held walks nothing at its end, a buffer source's or a constant's (red against an end that made the
     walk due whether or not its source was released);
   - a released source's end walks in the quantum after, over the two released nodes, and frees it and the released gain
-    it fed (red against the walk over every row);
+    it fed; the releases' walk passes over the two and reaches the gain from the playing source (red against the walk
+    over every row);
   - a released gain a held source feeds is kept past the source's end, and freed at the source's release (red against
     both);
-  - a walk passes over the released nodes alone, at 96 rows and at 4,096: two released, one fed by a held node, the
-    other freed; then the held one cut from all, the fed one freed (red against the walk over every row);
+  - a walk passes over the released nodes alone, at 96 rows and at 4,096: two released, one fed by a held node and
+    feeding the destination, which the walk does not follow into, the other freed; then the held one cut from all, the
+    fed one freed (red against the walk over every row);
   - random graphs of gains and constants made, connected, cut, cut from all, ended and released at random, the
     destination's own connections among them, free in each quantum what the walk over every row frees, from each of 40
     seeds, and, once the destination is cut and every node let go, everything (green on the walk as it was, which it
@@ -3129,6 +3135,8 @@ frame 385. Each is proved by mutation (§ Proved by mutation, The mixer's pool):
 
 - **Each codec is a flag of the package's manifest, off by default:** `AUDIO_WAV` so far. A program turns on the ones it
   plays, in its own manifest, `"flags": { "AUDIO_WAV": { "default": true } }`, or with `--define AUDIO_WAV`.
+- **One more flag is the tests' own, `AUDIO_TEST_ORACLES`, off by default** (AUD-53): the lifetime walk's oracle
+  (§ The lifetime rule, Tested), which the tests' manifest turns on and no program needs.
 - **A codec's kama files are gated on its flag** (`file @compileFor(AUDIO_WAV)`), and a file gated on its negation
   exports the same names reading nothing, so the decode, which every program compiles, compiles either way. A program
   that did not turn a codec on compiles and links none of it, and its decode answers that codec's files as `Encoding`.

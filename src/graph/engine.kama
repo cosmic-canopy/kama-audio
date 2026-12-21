@@ -94,7 +94,8 @@ import { audio::AudioMemory, audio::AudioError, audio::rt::Ring, audio::rt::Slot
          audio::rt::slotOf, audio::store::Slots, Command, NodeKind, Connections, NO_CONNECTION, Automation, Cursor,
          Chains, NO_CHUNK, CHUNK, chunksFor, rowsFor, FIRST_GENERATION_ID, LISTENER_PARAMETERS, listenerInitial,
          SET_VALUE, LINEAR_RAMP, EXPONENTIAL_RAMP, SET_TARGET, CURVE_END, PANNER_PARAMETERS, VOICE_GAIN, VOICE_BLEND,
-         VOICE_PLACE, Pan, panOf, std::math::floor, std::math::fmod, std::math::pow };
+         VOICE_PLACE, Pan, panOf, walkBefore, walkAfter, walkOracleBuilt, std::math::floor, std::math::fmod,
+         std::math::pow };
 
 export { Engine, Event, EngineNode, Output, Mark, Change, BufferView, Player, engineFrom, positionAt, reportsFor, QUANTUM };
 
@@ -416,6 +417,9 @@ fn Result<Engine, AudioError> engineFrom(AudioMemory memory, isize slots, isize 
 }
 
 type resource Engine {
+    friend walkBefore[walkWhole];
+    friend walkAfter[compareWalks];
+
     SlotArray<EngineNode, AudioMemory> nodes;
     Connections edges;
     Slots<Mark, AudioMemory> marks;
@@ -446,7 +450,8 @@ type resource Engine {
     int64 endedCount = 0;    // the parameters whose quantum the last quantum ended (decision 120)
     int64 stagedCount = 0;   // the owners whose rows the last stage wrote
     int64 renderedCount = 0; // the nodes the last quantum's render did not pass as at rest
-    int64 walkedCount = 0;   // the rows the last quantum's lifetime walk passed over (AUD-53)
+    int64 walkedCount = 0;   // the rows the last quantum's lifetime walk passed over: each released node once, and
+                             // each it reached along an output once more (AUD-53)
     int64 releasedCount = 0; // the released nodes held: the walk's list, in the marks' `listedSlot` (AUD-53)
     bool checkingWalks = false;   // the tests' oracle: the whole walk run each quantum beside the walk (AUD-53)
     int64 walkMismatchCount = 0;  //   the slots where the two disagreed
@@ -558,12 +563,12 @@ type resource Engine {
         }
         // Each change from now applied landed at this quantum's first frame, which the snapshot says (decision 108).
         if (this.nowApplied != this.landings.newest()) { this.landings.record(count: this.nowApplied, frame: this.clock); }
-        if (this.checkingWalks) { this.walkWhole(); }
+        if (this.checkingWalks) { walkBefore(engine: this); }
         if (this.walkDue) {
             this.collect(events: events);
             this.walkDue = false;
         }
-        if (this.checkingWalks) { this.compareWalks(); }
+        if (this.checkingWalks) { walkAfter(engine: this); }
         if (this.changed) {
             this.sort();
             this.changed = false;
@@ -1968,6 +1973,7 @@ type resource Engine {
                     this.marks[to].reached = true;
                     this.marks[top].waiting = to;
                     top = top + 1;
+                    this.walkedCount = this.walkedCount + 1;
                 }
                 edge = this.edges.nextOut(edge: edge);
             }
@@ -2050,13 +2056,23 @@ type resource Engine {
     }
 
     // Counts each slot whose node this quantum's walk freed where the whole walk keeps it, or kept where the whole walk
-    // frees it, a quantum with no walk freeing none.
+    // frees it, a quantum with no walk freeing none; and each slot marked listed that is not the one at its place in the
+    // list, or listed and not so marked.
     @noheap fn void compareWalks() {
         int64 slots = this.marks.count();
         int64 slot = 0;
         while (slot < slots) {
             if (this.marks[slot].whole == this.marks[slot].freedNow) { this.walkMismatchCount = this.walkMismatchCount + 1; }
+            int64 at = this.marks[slot].listed;
+            if (at >= this.releasedCount || (at >= 0 && this.marks[at].listedSlot != slot)) {
+                this.walkMismatchCount = this.walkMismatchCount + 1;
+            }
             slot = slot + 1;
+        }
+        int64 i = 0;
+        while (i < this.releasedCount) {
+            if (this.marks[this.marks[i].listedSlot].listed != i) { this.walkMismatchCount = this.walkMismatchCount + 1; }
+            i = i + 1;
         }
     }
 
@@ -2472,10 +2488,10 @@ type resource Engine {
     public const fn int64 searched() { return this.searchedCount; }
 
     // The tests' oracle for the lifetime walk (AUD-53): turned on, the walk as it was runs beside it each quantum; and
-    // the slots where the two have disagreed.
+    // the slots where the two have disagreed, or -1 in a build without it (`oracle.kama`).
     public fn void checkWalks() { this.checkingWalks = true; }
 
-    public const fn int64 walkMismatches() { return this.walkMismatchCount; }
+    public const fn int64 walkMismatches() { return walkOracleBuilt() ? this.walkMismatchCount : -1; }
 
     // How many automation events it holds (decision 42).
     public const fn isize events() { return this.automation.length(); }

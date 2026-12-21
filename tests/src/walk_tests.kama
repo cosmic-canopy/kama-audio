@@ -57,16 +57,17 @@ fn Optional<AudioBufferSourceNode> playerIn(ref OfflineAudioContext context, int
     return Optional::Some(value: give s);
 }
 
-// "" when the next `quanta` quanta each walk as `due` says, the first its lowest bit: over `released` rows, the
-// released nodes held, where its bit is set, and none where it is clear.
-fn string walkedAt(ref OfflineAudioContext context, int64 quanta, int64 due, int64 released, const ref string what) {
+// "" when the next `quanta` quanta each walk as `due` says, the first its lowest bit: passing over `rows` rows, each
+// released node held once and each it reaches along an output once more, where its bit is set, and none where it is
+// clear.
+fn string walkedAt(ref OfflineAudioContext context, int64 quanta, int64 due, int64 rows, const ref string what) {
     int64 q = 1;
     while (q <= quanta) {
         isize applied = quantumIn(context: context);
-        int64 rows = walkedIn(context: context);
-        if (rows < 0) { return "the context said nothing of its walk"; }
-        int64 want = ((due >> (q - 1)) & 1) != 0 ? released : 0;
-        if (rows != want) { return "${what}: quantum ${q} walked ${rows} rows, where ${want} were due"; }
+        int64 walked = walkedIn(context: context);
+        if (walked < 0) { return "the context said nothing of its walk"; }
+        int64 want = ((due >> (q - 1)) & 1) != 0 ? rows : 0;
+        if (walked != want) { return "${what}: quantum ${q} walked ${walked} rows, where ${want} were due"; }
         q = q + 1;
     }
     return "";
@@ -92,15 +93,16 @@ fn string heldEndWalksNothing() {
     if (why.isEmpty()) { why = takes(r: c.stop(when: 200.0 / 48000.0), what: "the constant's stop"); }
     if (!why.isEmpty()) { return why; }
     isize sent = flushIn(context: context);
-    why = walkedAt(context: context, quanta: 6, due: 0, released: 0, what: "two sources held, each ending");
+    why = walkedAt(context: context, quanta: 6, due: 0, rows: 0, what: "two sources held, each ending");
     if (!why.isEmpty()) { return why; }
     isize audio = audioHeldIn(context: context);
     return audio == 2 ? "" : "once both had ended the audio side held ${audio} nodes, where the two held were due";
 }
 
 // A buffer source playing 384 frames into a gain, both released before the first quantum: the releases make the walk
-// due in the quantum they land in, which keeps both, the source playing; the source's end in the third makes it due in
-// the fourth, which frees both; and no other quantum walks.
+// due in the quantum they land in, which keeps both, the source playing, passing over the two and reaching the gain
+// from the source; the source's end in the third makes it due in the fourth, which passes over the two and frees
+// both; and no other quantum walks.
 fn string releasedEndWalks() {
     string why = "";
     Optional<OfflineAudioContext> made = contextOf(nodes: 16, why: why);
@@ -117,11 +119,11 @@ fn string releasedEndWalks() {
         if (!why.isEmpty()) { return why; }
     }
     isize sent = flushIn(context: context);
-    why = walkedAt(context: context, quanta: 3, due: 1, released: 2, what: "a released source playing into a released gain");
+    why = walkedAt(context: context, quanta: 3, due: 1, rows: 3, what: "a released source playing into a released gain");
     if (!why.isEmpty()) { return why; }
     isize audio = audioHeldIn(context: context);
     if (audio != 2) { return "with the released source playing, the audio side held ${audio} nodes, where its 2 were due"; }
-    why = walkedAt(context: context, quanta: 3, due: 1, released: 2, what: "the released source ended");
+    why = walkedAt(context: context, quanta: 3, due: 1, rows: 2, what: "the released source ended");
     if (!why.isEmpty()) { return why; }
     audio = audioHeldIn(context: context);
     return audio == 0 ? "" : "once the released source had ended, the audio side held ${audio} nodes, where none were due";
@@ -147,13 +149,13 @@ fn string heldSourceKeepsItsGain() {
         }
         isize sent = flushIn(context: context);
         // The gain's release walks in the first quantum, and the source's end in the third walks nothing.
-        why = walkedAt(context: context, quanta: 6, due: 1, released: 1, what: "a held source playing into a released gain, then ended");
+        why = walkedAt(context: context, quanta: 6, due: 1, rows: 1, what: "a held source playing into a released gain, then ended");
         if (!why.isEmpty()) { return why; }
         isize audio = audioHeldIn(context: context);
         if (audio != 2) { return "once the held source had ended, the audio side held ${audio} nodes, where the source and its gain were due"; }
     }
     isize sent = flushIn(context: context);
-    why = walkedAt(context: context, quanta: 2, due: 1, released: 2, what: "the ended source released");
+    why = walkedAt(context: context, quanta: 2, due: 1, rows: 2, what: "the ended source released");
     if (!why.isEmpty()) { return why; }
     isize audio = audioHeldIn(context: context);
     return audio == 0 ? "" : "once the ended source was released, the audio side held ${audio} nodes, where none were due";
@@ -162,8 +164,9 @@ fn string heldSourceKeepsItsGain() {
 // ---- what a walk passes over ------------------------------------------------------------------------------------------
 
 // In a context of `nodes` rows: a held gain feeds a gain into the destination, and twelve more gains are held, fed by
-// nothing. The fed gain and a gain fed by nothing are released: the walk passes over those two, keeps the fed one and
-// frees the other. The feeder is then cut from all: the walk passes over the one released, and frees it.
+// nothing. The fed gain and a gain fed by nothing are released: the walk passes over those two, keeps the fed one,
+// follows it into nothing the program holds, the destination included, and frees the other. The feeder is then cut
+// from all: the walk passes over the one released, and frees it.
 fn string releasedAlone(isize nodes) {
     string why = "";
     Optional<OfflineAudioContext> made = contextOf(nodes: nodes, why: why);
@@ -188,14 +191,14 @@ fn string releasedAlone(isize nodes) {
         if (!why.isEmpty()) { return why; }
     }
     isize sent = flushIn(context: context);
-    why = walkedAt(context: context, quanta: 2, due: 1, released: 2, what: "two gains released, one fed");
+    why = walkedAt(context: context, quanta: 2, due: 1, rows: 2, what: "two gains released, one fed");
     if (!why.isEmpty()) { return why; }
     isize audio = audioHeldIn(context: context);
     if (audio != 14) { return "after the walk the audio side held ${audio} nodes, where the 13 held and the fed one were due"; }
     why = takes(r: feeder.disconnect(), what: "the feeder's cut from all");
     if (!why.isEmpty()) { return why; }
     sent = flushIn(context: context);
-    why = walkedAt(context: context, quanta: 2, due: 1, released: 1, what: "the feeder cut from all");
+    why = walkedAt(context: context, quanta: 2, due: 1, rows: 1, what: "the feeder cut from all");
     if (!why.isEmpty()) { return why; }
     audio = audioHeldIn(context: context);
     return audio == 13 ? "" : "after the cut's walk the audio side held ${audio} nodes, where the 13 held were due";

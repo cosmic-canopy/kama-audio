@@ -195,6 +195,18 @@
           },
           "code": 176113,
           "why": "AUD-53's first two parts (7589af0, which wrote no record, and the walk over the released nodes): an end walks only for a released source, and the walk passes over the released nodes alone, their list kept at a release and a free, each slot's count of inputs kept by the connections, and the tests' oracle beside it, in the engine of every route."
+        },
+        {
+          "date": "2026-12-21",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 111252,
+            "sfx.js": 13882,
+            "sfx-worklet.js": 50360
+          },
+          "code": 175494,
+          "why": "AUD-53's second part sharpened for its mutations, and its oracle out of a program's build: the walk counts each node it reaches along an output, and the tests' oracle, which checks the list of released nodes too, is built only under AUDIO_TEST_ORACLES, which the tests turn on, so nothing in a program calls it and it is not linked."
         }
       ]
     },
@@ -376,6 +388,17 @@
           },
           "code": 125799,
           "why": "AUD-53's first two parts (7589af0, which wrote no record, and the walk over the released nodes): an end walks only for a released source, and the walk passes over the released nodes alone, their list kept at a release and a free, each slot's count of inputs kept by the connections, and the tests' oracle beside it, in the engine of every route."
+        },
+        {
+          "date": "2026-12-21",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 111767,
+            "sfx.js": 13713
+          },
+          "code": 125480,
+          "why": "AUD-53's second part sharpened for its mutations, and its oracle out of a program's build: the walk counts each node it reaches along an output, and the tests' oracle, which checks the list of released nodes too, is built only under AUDIO_TEST_ORACLES, which the tests turn on, so nothing in a program calls it and it is not linked."
         }
       ]
     }

@@ -1271,6 +1271,32 @@ natively. What it built is SPEC.md; how, session by session, follows.
        - **AUD-53 taken in this order:** an end making the walk due only when it can free something, then the walk over
          the released nodes, which need no question; then the buffers' lookup, both shapes measured and the peers read
          before the owner is asked; then the mixer's update.
+       - **AUD-53's first part built** (`7589af0`; SPEC.md § The lifetime rule): a source's end makes the walk due only
+         when its source was released, since a source held can start again; a mixer's voice nodes are never released,
+         so none of their ends walks. An end at 4,096 rows 1.62 µs natively and 2.10 to 2.13 on wasm, from 7.24 to 7.31
+         and 8.34 to 8.41. Its 9 mutations, 9 caught. The commit wrote none of the examples' records, its 8 bytes a
+         context; its CI run was cancelled by the next push, whose records carry them.
+       - **AUD-53's second part built** (`fa93dd8`; SPEC.md § The lifetime rule): the engine lists each node as it is
+         released, each slot counts the connections into it, and the walk passes over the released nodes alone, seeded
+         at a source that can sound or a node fed from outside them. Held each quantum to the old walk, kept as the
+         tests' oracle, on 40 random graphs. A released source's end at 4,096 rows an update of 0.21 to 0.29 µs
+         natively and 0.29 on wasm, from 6.9 and 7.8, as at 96 rows. A slowdown on wasm at 96 rows in the first probe was
+         V8's: both builds' render runs in its baseline code for about the first 3,000 quanta, the new one's larger, and
+         on each of V8's tiers alone, and after a warm-up, the new walk costs the same or less. **For the owner to object
+         to:** a free's order is now the list's, the order in which the nodes were released, where it was the rows'
+         (no golden moved); and the program side's `Connections` counts inputs too, 8 bytes a slot it never reads,
+         since one type serves both sides.
+       - **Part 2's mutations, and what they sharpened** (SPEC.md § Proved by mutation): 38 on `fa93dd8`, 34 caught.
+         Three let the walk follow into nodes the program holds, which frees nothing else and is the work the part took
+         away, so the walk's count takes each node it reaches along an output too, and the oracle holds the list of
+         released nodes to each row's mark. The oracle, called from every quantum, was linked into every program, 466 B
+         of the loop's isolated wasm after brotli and 420 B of each page route's worklet instance, where `restBroken`,
+         which only a test seam calls, costs nothing; it is built now only under the package's flag
+         `AUDIO_TEST_ORACLES`, which the tests' manifest turns on, and its seam answers -1 without it, so the random
+         case fails rather than agreeing with nothing. **For the owner to object to:** a flag of the tests' own in the
+         package's manifest, beside the codecs'.
+       - **KAUD-26 filed:** `cast<usize>(addr(of: this))` passes `kama check` and its C does not compile, on 0.9.1136,
+         kyoten's 0.9.1232 and kama's 0.9.1255; found prototyping the third part.
 
        **At the session of 2026-12-20** (the owner: "lets start the next session"):
        - **Step 0:** kyoten even, then fast-forwarded to `57436cf` as its other machines pushed; kama-graphics

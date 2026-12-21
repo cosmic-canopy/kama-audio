@@ -1248,10 +1248,10 @@ natively. What it built is SPEC.md; how, session by session, follows.
          (decision 61), and its browser leg, which runs the web device's cases and its gesture's headless in the pinned
          Firefox and Chrome for Testing. A failed browser run keeps its evidence in `tests/out/evidence/`, and a Firefox
          run that lost its first stream is named so (RESEARCH.md § 18.3): run the gate again;
-       - read kama's log on origin's `dev` since `0cef13f5` (0.9.1230, read at 2026-12-20's session; the package's pin is
-         0.9.1136, `856223c0`, since `549ba00`, and kyoten's 0.9.1165, `ab82a732`): `git -C ../kama fetch origin dev`,
-         then `git log 0cef13f5..origin/dev`. Never read `../kama`'s own `dev`, which holds kama's Mac session's commits
-         before it pushes them;
+       - read kama's log on origin's `dev` since `4a140ca4` (0.9.1256, read at the readying of 2026-12-21; the package's
+         pin is 0.9.1136, `856223c0`, since `549ba00`, and kyoten's 0.9.1232, `94f35abb`):
+         `git -C ../kama fetch origin dev`, then `git log 4a140ca4..origin/dev`. Never read `../kama`'s own `dev`, which
+         holds kama's Mac session's commits before it pushes them;
        - read this package's CI on `main`'s newest commit, and fix it first if red: GitHub's API is readable without
          signing in, and `gh` is not on the Mac (`curl -s https://api.github.com/repos/cosmic-canopy/kama-audio/actions/runs?per_page=3`,
          then each job's `check-runs/<id>/annotations`, which carry the FAIL lines and, since `37eb9a3`, each record's fall
@@ -1454,10 +1454,24 @@ natively. What it built is SPEC.md; how, session by session, follows.
          of which a default mixer's 80 voice nodes take 1,120, leaving 160 for a program's own panners and voices.
          Two more from the pool's sharpening and CI: a voice node free when it is at rest, with no record of the
          voice on it (`4afb0c3`), and CI's notice of the real-output leg's line (`c419144`).
+       - **Readied for the next session** (2026-12-21, the owner: "get things ready for the next session"):
+         - **kama's `dev` on origin read from `0cef13f5` to `4a140ca4`** (0.9.1231 to 0.9.1256, 44 commits): KR-532 is
+           still open on the Linux box, its next the `const` audit's matrix as a guard, then point h, then step 1, so
+           KAUD-22 stands and the package stays on 0.9.1136. None of the 44 names an open entry's kama id. KR-590
+           (0.9.1249), five `?:` and `match` shapes kama passed and clang refused, is not KAUD-23's shadow; KR-586
+           (0.9.1243) puts a build's generated C in `.kama-cache/<binary>/`, and no script of the package's reads it.
+         - **The checkouts:** kyoten pulled to `6c2f4dc`; kama-graphics fast-forwarded to `6233d57`, kama-image to
+           `2b7063a`, and fps to `b39db8f`, which kyoten's `.siblings` records; kama-window, kama-gpu and kama-graphics
+           ahead of `.siblings`, the Windows box's to record. kyoten's pin on this Mac rebuilt at its new 0.9.1232
+           (`94f35abb`), from 0.9.1165, and the engine checked on it. The worktrees `.scratch/mut-w0` and
+           `.scratch/aud30-pool/pkg` removed, the second's one-line sample dump kept as
+           `.scratch/aud30-pool/golden-sample-dump.diff`; the probes in `.scratch/aud30-pool/` reach the package
+           through their own `pkg` links to the root.
        - **Next:**
-         1. **CI first:** read the run on this session's last push of code, all three jobs, and fix a red leg before
-            anything else. Each macOS job's two notices say how many readings the leg took on a hosted Mac (decision
-            122); a count over 21 is the rule at work, and goes in RESEARCH.md § 20.1's table with its readings.
+         1. **CI:** green on `06def42` (run 50760468112), this session's last push of code, all three jobs; the docs
+            commits after it start no run, so step 0's read of `main`'s newest run is all that is left. On a later
+            run, each macOS job's two notices say how many readings the leg took on a hosted Mac (decision 122); a
+            count over 21 is the rule at work, and goes in RESEARCH.md § 20.1's table with its readings.
          2. **AUD-53, a start and an end that cost what they change** (ROADMAP_DETAIL.md § AUD-53): the buffers a
             context holds found without a pass, the lifetime walk due only for a node that can be freed, and the
             mixer's update over the voices and nodes with something to do; test-first, held to the walks they

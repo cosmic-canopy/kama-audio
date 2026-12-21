@@ -1410,7 +1410,7 @@ natively. What it built is SPEC.md; how, session by session, follows.
            and every other check of the job passing. That is 2 of the 50 or so macOS jobs that ran to their end
            since 2026-12-12, an estimate from the 52 runs of 108 that completed. The record of the first said the
            owner chooses if it recurs, between keeping it, a bound on one side on a virtual output, and more
-           readings. **The question is put to the owner at this session's end.**
+           readings. **The owner took more readings** (decision 122, below).
          - **What decides it had never been read:** how near the bound a hosted Mac's best reading is on a run that
            passes. A failed run says its readings in its annotation, and a run that passes in a log that needs a
            sign-in. Since `c419144` the leg's line of what it read is a notice (`.github/annotate.awk`, its crafted
@@ -1431,6 +1431,12 @@ natively. What it built is SPEC.md; how, session by session, follows.
            and a callback on time, within 61 µs, is among the 21 on most runs. The two failed runs had none within
            0.5 ms in theirs. At 2 failed runs in 50, about one reading in seven is within the bound, if the
            readings are independent.
+       - **Decision 122 built, test-first** (the owner: "Read on until on time (Recommended)"): where the longest is
+         held, the leg reads on past its 21 readings until a callback is on time, 2 s more at most, the bound on both
+         sides on every runner. Its rule is a value, `LatencySeen`, held by a case on crafted readings on every native
+         leg, red first on decision 87's rule ("one on time at the 22nd took 21 readings, where 22"); 786 cases
+         natively in debug, and the leg on this Mac's own output, three runs, 21 readings each, the longest 9.9 to
+         12.4 µs from the open's. RESEARCH.md § 20.1 has the hosted Mac's readings.
        - **The loop's times** were not re-recorded: the Mac's load was 4 to 26 all session. Tried once at its end,
          the load at 3 to 5 beside a container of kama's own session: the five runs of a leg were 5 to 25 % apart,
          where the record's are 0.5 to 3 %, so nothing was written (the loop's medians read 0.530 ms natively, 0.754
@@ -1444,8 +1450,8 @@ natively. What it built is SPEC.md; how, session by session, follows.
          voice on it (`4afb0c3`), and CI's notice of the real-output leg's line (`c419144`).
        - **Next:**
          1. **CI first:** read the run on this session's last push, all three jobs, and fix a red leg before
-            anything else. Its macOS job's two notices are the real-output leg's readings on a hosted Mac, for
-            decision 87's question.
+            anything else. Its macOS job's two notices say how many readings the leg took on a hosted Mac (decision
+            122); a count over 21 is the rule at work, and goes in RESEARCH.md § 20.1's table.
          2. **AUD-53, a start and an end that cost what they change** (ROADMAP_DETAIL.md § AUD-53): the buffers a
             context holds found without a pass, the lifetime walk due only for a node that can be freed, and the
             mixer's update over the voices and nodes with something to do; test-first, held to the walks they
@@ -6891,6 +6897,34 @@ Those questions stay in kyoten's `audio.md`.
        - **What is left:** within one update the mixer starts its plays most important first, so two plays made at
          different updates of a live run that land in one quantum can sum in another order than a rebuild that
          makes them at one update. No run has shown it; the live run's hold would.
+
+122. **Decided on 2026-12-21: the real-output leg reads its latency on past 21 until a callback is on time, 2 s more
+     at most, and holds the longest to the open's on both sides** (AUD-29; decision 87 made precise; decisions 60, 61,
+     79 and 93). The owner took "Read on until on time (Rec.)".
+     - **The problem.** Decision 87 holds the longest of 21 readings within 0.5 ms of the open's, which needs one of
+       the 21 callbacks to have started on time. CI's hosted Mac starts them about 0.85 ms late at the median, on a
+       run that passes as on one that fails: 871,875 and 846,917 ns on `6188cb9`, which passed, its longest 60,958
+       and 22,542 ns under; 938,042 and 946,666 on the two that failed, on `2db960f` (2026-12-16) and `75d0ce8`
+       (2026-12-21), with none of the 21 within the bound, the longest 525,833 and 557,458 ns under. About 2 of the 50
+       macOS jobs that ran to their end since 2026-12-12, with no code of the device's changed.
+     - **The rule:** where the longest is held, on CoreAudio, the leg reads on past its 21 readings, 10 ms apart,
+       while the longest is more than 0.5 ms under the open's, 221 in all at most: 2 s more. A reading too long ends
+       it at once, since waiting cannot shorten the longest, and the bound holds on both sides on every runner. The
+       median and the shortest are of the first 21, as before, and the leg's line says how many it took.
+     - **Why:** a reading is a delay that a late start only shortens, so its best estimate is the least-delayed sample,
+       the one already held; reading on lengthens the window it is taken in, as NTP's clock filter keeps the sample of
+       least delay among those it has (RFC 5905). A green run takes no reading more. Every latency mutation on record
+       moves every reading 2.7 to 5.1 ms (RESEARCH.md § 20.1), which no number of readings brings within 0.5 ms, so CI's
+       macOS job still catches a lost latency term. One reading in seven on time, which 2 failed runs in 50 suggest,
+       leaves 200 more readings all late at under one run in 10^13, if the readings are independent; a runner late for
+       two seconds on end is still refused, and says so.
+     - **Turned down:** the bound on one side on an output marked virtual, which ends the failures for certain but
+       leaves CI's macOS job blind to a lost latency term, every one of which shortens the readings; and keeping it,
+       a false red on about 1 macOS run in 25, each a 55-minute re-run read to tell it from a real failure.
+     - **Held by:** the `miniaudio` case of the reading's rule, on every native leg on crafted readings (one on time
+       at the 6th, the 22nd and the 151st; the bound's edges on both sides; a reading too long among the first 21
+       and past them; none on time in 221 refused in words that read alone; 21 readings where none is held), red
+       first on decision 87's rule.
 
 ## Where the truth is
 

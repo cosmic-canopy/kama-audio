@@ -15,11 +15,11 @@ file @compileFor(!ARCH_WASM32);
 // - On macOS, the host clock CoreAudio stamps with is kama's monotonic clock.
 // - The real-output leg (decision 61), run when KAMA_AUDIO_TESTS is "real-output", on the machine's default output,
 //   writing silence: it opens, runs and stops; its frames are heard on kama's clock at its rate, ahead of now; a stop
-//   and a start miss no frames; and on CoreAudio (decision 60) its longest latency of 21 readings is the open's buffer,
-//   safety offset, device's and stream's latency (decision 87), three callbacks stalled for 6 ms are underruns the OS
-//   counts, events and frames (3,000 frames at most but on a virtual output: decision 93), and
-//   a period of 1 frame is answered as the one it gave. It says how many outputs the machine lists, and whether it ran,
-//   for tools/test.sh's guard.
+//   and a start miss no frames; and on CoreAudio (decision 60) its longest latency of 21 readings, read on until one is
+//   on time, is the open's buffer, safety offset, device's and stream's latency (decisions 87 and 122), three callbacks
+//   stalled for 6 ms are underruns the OS counts, events and frames (3,000 frames at most but on a virtual output:
+//   decision 93), and a period of 1 frame is answered as the one it gave. It says how many outputs the machine lists,
+//   and whether it ran, for tools/test.sh's guard.
 
 import { Tally, countedIn, core::println, core::env::envOr, std::time::monotonicNow, std::time::sleep, std::time::Duration,
          std::memory::Owned, audio::AudioMemory, audio::AudioDevice, audio::boxDevice, audio::AudioContext,
@@ -922,6 +922,8 @@ unsafe fn void miniaudioTests(ref Tally t) {
               why: droppedWhileRunning());
     t.verdict(name: "miniaudio: three stalls are counted, at least one underrun of one frame, and on real output 3,000 frames at most, a refusal naming the device's rate and period",
               why: stallsAreCountedAsAnOutputCan());
+    t.verdict(name: "miniaudio: a real output's latency is read 21 times, then on until a callback on time, 221 at most, its longest held to the open's on both sides",
+              why: latencyReadsOnForACallbackOnTime());
     hostClockCase(t: t);
     t.verdict(name: "device-error: on miniaudio, a stop told before the first start, the stops and starts the program asks for, and its close, tell of no event",
               why: askedStopsTellNone());
@@ -1006,23 +1008,148 @@ fn bool countsHere() { return true; }
 @compileFor(!OS_MACOS)
 fn bool countsHere() { return false; }
 
-// A device's latency read 21 times 10 ms apart, in nanoseconds, sorted from the shortest (decision 87). A reading is
-// from its callback's entry to its first frame heard, and a callback that starts late only shortens it, so the longest
-// is the one whose callback started on time, and the median says how late the rest were.
-unsafe fn InlineArray<int64>#(21) latencyReadings(ref MiniaudioDevice d) {
-    InlineArray<int64>#(21) seen = [0; (21)];
-    isize k = 0;
-    while (k < seen.length()) {
-        DeviceTimestamp t = d.timestamp();
-        int64 l = t.latency;
-        isize j = k;
-        while (j > 0 && seen[j - 1] > l) {
-            seen[j] = seen[j - 1];
-            j = j - 1;
+// A device's latency readings as the leg takes them, in nanoseconds (decisions 87 and 122). A reading is from its
+// callback's entry to its first frame heard, and a callback that starts late only shortens it, so the longest is the
+// one whose callback started on time, and the median says how late the rest were. The first 21 are kept sorted, for
+// the median and the shortest.
+//
+// Where the longest is held, it reads on past 21, 10 ms apart, until the longest is within 0.5 ms of the open's or
+// over it, 221 in all at most, 2 s more: CI's hosted Mac starts its callbacks about 0.85 ms late at the median, on a
+// run that passes as on one that fails, and had none on time in 21 on 2 runs of about 50 (decision 122). A reading too
+// long ends it at once, since waiting cannot shorten the longest. A runner late for 2 s on end is still refused.
+type value LatencySeen {
+    public InlineArray<int64>#(21) first = [0; (21)];
+    public isize taken = 0;
+    public int64 longest = 0;
+    public ctor make() { }
+    // Whether another reading is due: the first 21, then while `held` and the longest is more than 0.5 ms under the
+    // open's, to 221.
+    public const fn bool readsOn(int64 opens, bool held) {
+        if (this.taken < 21) { return true; }
+        return held && this.taken < 221 && this.longest - opens < -500000;
+    }
+    public fn void take(int64 reading) {
+        if (this.taken < 21) {
+            isize j = this.taken;
+            while (j > 0 && this.first[j - 1] > reading) {
+                this.first[j] = this.first[j - 1];
+                j = j - 1;
+            }
+            this.first[j] = reading;
         }
-        seen[j] = l;
-        sleep(d: Duration.fromMillis(ms: 10));
+        if (this.taken == 0 || reading > this.longest) { this.longest = reading; }
+        this.taken = this.taken + 1;
+    }
+    public const fn int64 median() { return this.first[10]; }
+    public const fn int64 shortest() { return this.first[0]; }
+}
+
+// The longest reading held to the open's, `opens` ns (decisions 87 and 122): "" within 0.5 ms on either side, else a
+// refusal that reads alone in CI's annotation.
+fn string latencyHeld(const ref LatencySeen seen, int64 opens, int64 entryFrames) {
+    int64 apart = seen.longest - opens;
+    if (apart >= -500000 && apart <= 500000) { return ""; }
+    int64 median = seen.median();
+    int64 shortest = seen.shortest();
+    return "its longest latency of ${seen.taken} readings was ${seen.longest} ns, ${apart} ns from the open's ${entryFrames} frames, ${opens} ns (the median of its first 21 ${median} ns, their shortest ${shortest} ns)";
+}
+
+// Crafted readings fed as the leg feeds a device's: each `late` ns under the open's, but the one at `at` (-1 for none),
+// which is `other` ns from the open's. 1,000 at most, so a rule that never stops fails its case.
+fn LatencySeen latencyFed(int64 opens, int64 late, isize at, int64 other, bool held) {
+    LatencySeen seen = LatencySeen.make();
+    isize k = 0;
+    while (k < 1000 && seen.readsOn(opens: opens, held: held)) {
+        int64 reading = k == at ? opens + other : opens - late;
+        seen.take(reading: reading);
         k = k + 1;
+    }
+    return seen;
+}
+
+// What `latencyFed` came to: "" when it took `taken` readings and was held or refused as `holds` says, else what it
+// did, after `what`.
+fn string latencyCame(const ref LatencySeen seen, int64 opens, isize taken, bool holds, const ref string what) {
+    if (seen.taken != taken) { return "${what} took ${seen.taken} readings, where ${taken}"; }
+    string said = latencyHeld(seen: seen, opens: opens, entryFrames: 228);
+    if (holds && said != "") { return "${what} was refused: ${said}"; }
+    if (!holds && said == "") { return "${what} was held"; }
+    return "";
+}
+
+// The readings' rule on crafted readings, so it is held on every native leg and not only where an OS stamps a callback
+// (decision 122). The open's is CI's hosted Mac's, 228 frames at 48 kHz, and the late readings its failed run's on
+// 75d0ce8, 557,458 ns under.
+fn string latencyReadsOnForACallbackOnTime() {
+    int64 opens = 4750000;
+    int64 late = 557458;
+    // Every callback on time, or one of the first 21: 21 readings and no more.
+    LatencySeen prompt = latencyFed(opens: opens, late: 10000, at: -1, other: 0, held: true);
+    string a = latencyCame(seen: prompt, opens: opens, taken: 21, holds: true, what: "21 readings 10 us under the open's");
+    if (a != "") { return a; }
+    LatencySeen sixth = latencyFed(opens: opens, late: late, at: 5, other: -22542, held: true);
+    string b = latencyCame(seen: sixth, opens: opens, taken: 21, holds: true, what: "one on time at the 6th");
+    if (b != "") { return b; }
+    // None on time among the first 21: it reads on, and ends at the first within the bound, the 22nd or the 151st.
+    LatencySeen next = latencyFed(opens: opens, late: late, at: 21, other: -22542, held: true);
+    string c = latencyCame(seen: next, opens: opens, taken: 22, holds: true, what: "one on time at the 22nd");
+    if (c != "") { return c; }
+    int64 nextMedian = next.median();
+    int64 nextShortest = next.shortest();
+    if (next.longest != opens - 22542 || nextMedian != opens - late || nextShortest != opens - late) {
+        return "one on time at the 22nd left a longest of ${next.longest} ns, a median of ${nextMedian} and a shortest of ${nextShortest}";
+    }
+    LatencySeen far = latencyFed(opens: opens, late: late, at: 150, other: -60958, held: true);
+    string d = latencyCame(seen: far, opens: opens, taken: 151, holds: true, what: "one on time at the 151st");
+    if (d != "") { return d; }
+    // The bound's edges: 500,000 ns under ends it and holds, 500,001 does neither; 500,000 over holds, 500,001 not.
+    LatencySeen edge = latencyFed(opens: opens, late: late, at: 30, other: -500000, held: true);
+    string e = latencyCame(seen: edge, opens: opens, taken: 31, holds: true, what: "one 500,000 ns under at the 31st");
+    if (e != "") { return e; }
+    LatencySeen past = latencyFed(opens: opens, late: late, at: 30, other: -500001, held: true);
+    string g = latencyCame(seen: past, opens: opens, taken: 221, holds: false, what: "one 500,001 ns under at the 31st");
+    if (g != "") { return g; }
+    LatencySeen over = latencyFed(opens: opens, late: 10000, at: 3, other: 500000, held: true);
+    string h = latencyCame(seen: over, opens: opens, taken: 21, holds: true, what: "one 500,000 ns over at the 4th");
+    if (h != "") { return h; }
+    // A reading too long is refused, among the first 21 or past them: a late callback never lengthens one.
+    LatencySeen long4 = latencyFed(opens: opens, late: 10000, at: 3, other: 500001, held: true);
+    string i = latencyCame(seen: long4, opens: opens, taken: 21, holds: false, what: "one 500,001 ns over at the 4th");
+    if (i != "") { return i; }
+    LatencySeen long41 = latencyFed(opens: opens, late: late, at: 40, other: 600000, held: true);
+    string j = latencyCame(seen: long41, opens: opens, taken: 41, holds: false, what: "one 600,000 ns over at the 41st");
+    if (j != "") { return j; }
+    // None on time in 221: refused, in words that read alone.
+    LatencySeen never = latencyFed(opens: opens, late: late, at: -1, other: 0, held: true);
+    if (never.taken != 221) { return "none on time took ${never.taken} readings, where 221"; }
+    string said = latencyHeld(seen: never, opens: opens, entryFrames: 228);
+    string want = "its longest latency of 221 readings was 4192542 ns, -557458 ns from the open's 228 frames, 4750000 ns (the median of its first 21 4192542 ns, their shortest 4192542 ns)";
+    if (said != want) { return "a refusal said '${said}', not '${want}'"; }
+    // Where the longest is not held, an output whose OS stamps no callback, 21 readings whatever they are.
+    LatencySeen unheld = latencyFed(opens: opens, late: 3000000, at: -1, other: 0, held: false);
+    if (unheld.taken != 21) { return "readings not held were ${unheld.taken}, where 21"; }
+    // The first 21 are sorted as they come: 21 readings in a scrambled order, 1 us apart.
+    LatencySeen mixed = LatencySeen.make();
+    isize k = 0;
+    while (k < 21) {
+        mixed.take(reading: opens - cast<int64>((k * 8) % 21) * 1000);
+        k = k + 1;
+    }
+    int64 mixedMedian = mixed.median();
+    int64 mixedShortest = mixed.shortest();
+    if (mixed.longest != opens || mixedMedian != opens - 10000 || mixedShortest != opens - 20000) {
+        return "21 readings 1 us apart, scrambled, had a longest of ${mixed.longest} ns, a median of ${mixedMedian} and a shortest of ${mixedShortest}";
+    }
+    return "";
+}
+
+// A device's latency read 10 ms apart as `LatencySeen` asks: 21 times, and where `held`, on until one is on time.
+unsafe fn LatencySeen latencyReadings(ref MiniaudioDevice d, int64 opens, bool held) {
+    LatencySeen seen = LatencySeen.make();
+    while (seen.readsOn(opens: opens, held: held)) {
+        DeviceTimestamp t = d.timestamp();
+        seen.take(reading: t.latency);
+        sleep(d: Duration.fromMillis(ms: 10));
     }
     return seen;
 }
@@ -1065,15 +1192,16 @@ unsafe fn string realOutputRunsOn(ref MiniaudioDevice d, UnsafePtr<int64> cells,
     // buffer, safety offset, and device's and stream's latency (RESEARCH.md § 17: within 9 us). A callback that starts
     // late, on a busy machine, shortens its reading and never lengthens it, so the longest reading is held, and the
     // median, which measures the scheduler, is printed (decision 87; RESEARCH.md § 20.1).
-    InlineArray<int64>#(21) readings = latencyReadings(d: d);
-    int64 longest = readings[20];
-    int64 median = readings[10];
-    int64 shortest = readings[0];
     int64 entryFrames = miniaudioEntryLatencyIn(device: d);
     int64 opens = entryFrames * 1000000000 / f.sampleRate;
+    LatencySeen readings = latencyReadings(d: d, opens: opens, held: counts);
+    int64 longest = readings.longest;
+    int64 median = readings.median();
+    int64 shortest = readings.shortest();
     int64 apart = longest - opens;
-    if (counts && (apart < -500000 || apart > 500000)) {
-        return "its longest latency of 21 readings was ${longest} ns, ${apart} ns from the open's ${entryFrames} frames, ${opens} ns (the median ${median} ns, the shortest ${shortest} ns)";
+    if (counts) {
+        string held = latencyHeld(seen: readings, opens: opens, entryFrames: entryFrames);
+        if (held != "") { return held; }
     }
     DeviceTimestamp later = heardPast(device: d, beyond: first.frame + f.sampleRate / 2, ms: 3000);
     if (!later.known) { return "the frames heard did not pass ${first.frame} by half a second within 3 s"; }
@@ -1130,7 +1258,8 @@ unsafe fn string realOutputRunsOn(ref MiniaudioDevice d, UnsafePtr<int64> cells,
     int64 latencyMicros = longest / 1000;
     int64 medianApart = median - opens;
     int64 shortestApart = shortest - opens;
-    println(s: "real-output: ${f.sampleRate} Hz, a period of ${f.period}; a longest latency of ${latencyMicros} us, ${apart} ns from the open's ${entryFrames} frames, the median ${medianApart} ns and the shortest ${shortestApart} ns from them; ${frames} frames heard ${nanos} ns apart, ${off} ns from their rate; across a stop ${u.frames} frames missed; three stalls ${events} underruns of ${skipped} frames; ${stampedCalls} callbacks stamped by the OS's clock");
+    isize taken = readings.taken;
+    println(s: "real-output: ${f.sampleRate} Hz, a period of ${f.period}; a longest latency of ${latencyMicros} us in ${taken} readings, ${apart} ns from the open's ${entryFrames} frames, the median of the first 21 ${medianApart} ns and their shortest ${shortestApart} ns from them; ${frames} frames heard ${nanos} ns apart, ${off} ns from their rate; across a stop ${u.frames} frames missed; three stalls ${events} underruns of ${skipped} frames; ${stampedCalls} callbacks stamped by the OS's clock");
     Result<Unit, DeviceError> stopped = d.stop();
     string sp = calledAs(r: stopped);
     string after = stateNamed(s: d.state());

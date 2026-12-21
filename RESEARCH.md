@@ -2532,6 +2532,22 @@ to the open's to 0.5 ms, printing the median and the shortest beside it (`new_lo
     against the old case. The native leg catches both: 6 `clock` cases, and 2 null-device cases.
   - **1 was missed on record already and shown equivalent:** the entry latency one period.
 
+**CI's hosted Mac on runs that pass and runs that fail** (2026-12-21; decision 122). The leg's line is a CI notice since
+`c419144`, so its readings are read on a passing run too:
+
+| run | longest from the open's | median from the open's | shortest from the open's |
+|---|---|---|---|
+| `2db960f`, failed | −525,833 ns | −938,042 ns | not printed then |
+| `75d0ce8`, failed | −557,458 ns | −946,666 ns | −4,106,542 ns |
+| `6188cb9` debug, passed | −60,958 ns | −871,875 ns | −1,316,792 ns |
+| `6188cb9` release, passed | −22,542 ns | −846,917 ns | −1,152,209 ns |
+
+- **The runner is late at the median on every run, by about 0.85 to 0.95 ms,** and a run fails only when none of its
+  21 callbacks started on time. Read as independent readings, 2 failed runs in about 50 put one reading in seven
+  within 0.5 ms of the open's.
+- **Not measured:** whether a runner's late readings come in spells, which would make two seconds more of them less
+  rare than independence says.
+
 ### 20.2 The page route's far side stopping at 0.069 s (measured on 2026-12-12)
 
 **The failure.** On `ef6372c`, in Chrome for Testing 157, debug, on the page route, the case "an AudioContext over it

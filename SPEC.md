@@ -3472,10 +3472,12 @@ hand. Built before the context, which is its first user, so the context's own lo
   - a stop of 200 ms and a start miss under 2,400 frames;
   - it stops and is `Stopped`, its callback having run over 1,000 times with 2 channels, no denormal flushed;
   - on CoreAudio:
-    - the longest of 21 latency readings 10 ms apart is the open's buffer, safety offset, device's and stream's
-      latency, to 0.5 ms (decision 87): a reading runs from a callback's entry to its first frame heard, and a callback
-      that starts late only shortens it, so the longest is the one that started on time. The median and the shortest
-      are printed beside it, and measure the scheduler;
+    - the longest of its latency readings 10 ms apart is the open's buffer, safety offset, device's and stream's
+      latency, to 0.5 ms on either side (decisions 87 and 122): a reading runs from a callback's entry to its first
+      frame heard, and a callback that starts late only shortens it, so the longest is the one that started on time.
+      It reads 21, then on while the longest is more than 0.5 ms under, 221 in all at most, a reading too long ending
+      it at once. The count of readings, and the median and the shortest of the first 21, are printed beside it, and
+      measure the scheduler;
     - three callbacks stalled for 6 ms each are underruns the OS counts, at least one event, and 1 to 3,000 frames,
       a refusal naming the device's rate and period and what the stop before missed. On an output marked virtual the
       3,000-frame ceiling is left out (decision 93), since a hosted runner's virtual output drops frames of its own

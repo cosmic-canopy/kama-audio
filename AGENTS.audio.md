@@ -1261,6 +1261,17 @@ natively. What it built is SPEC.md; how, session by session, follows.
        - kyoten records the sibling repositories' commits its gate builds in its `.siblings`
          (`tools/siblings.sh check`); fast-forward each clean checkout to its origin.
 
+       **At the session of 2026-12-21, its second** (the owner: "lets start the next session"):
+       - **Step 0:** every repository clean and even with its origin, kyoten at `15e0cc3`, but kama-image, fast-forwarded
+         to `0ae1e30` (0.1.1 run ahead of the registry); this one's untracked `kama.lock` of 2026-12-15 left as it was.
+         kama-window `1b1608a`, kama-gpu `3699981` and kama-graphics `6233d57` are ahead of kyoten's `.siblings`, the
+         Windows box's to record. kama's `dev` on origin still at `4a140ca4`: KR-532 open, so KAUD-22 stands and the
+         package stays on 0.9.1136. CI green on `06def42`, and nothing after it started a run, so Next's step 1 is
+         answered. The native tests in debug the baseline, 786 cases, none failed.
+       - **AUD-53 taken in this order:** an end making the walk due only when it can free something, then the walk over
+         the released nodes, which need no question; then the buffers' lookup, both shapes measured and the peers read
+         before the owner is asked; then the mixer's update.
+
        **At the session of 2026-12-20** (the owner: "lets start the next session"):
        - **Step 0:** kyoten even, then fast-forwarded to `57436cf` as its other machines pushed; kama-graphics
          fast-forwarded to `88cccee`, then `954fa6f`, and fps to `2a11392`; every other checkout clean and even, this

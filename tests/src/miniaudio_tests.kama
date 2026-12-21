@@ -25,8 +25,8 @@ import { Tally, countedIn, core::println, core::env::envOr, std::time::monotonic
          std::memory::Owned, audio::AudioMemory, audio::AudioDevice, audio::boxDevice, audio::AudioContext,
          audio::AudioContextOptions, audio::AudioContextState, audio::AudioError, audio::DeviceRequest, audio::DeviceFormat,
          audio::DeviceError, audio::DeviceState, audio::DeviceTimestamp, audio::DeviceUnderruns,
-         audio::MiniaudioDevice, audio::MiniaudioDeviceOptions, audio::DeviceEvent, audio::DeviceEventKind, thr_start,
-         thr_join };
+         audio::MiniaudioDevice, audio::MiniaudioDeviceOptions, audio::DeviceEvent, audio::DeviceEventKind,
+         audio::DeviceRender, audio::PagePort, thr_start, thr_join };
 
 export { miniaudioTests, realOutputTests, miniaudioOutputsIn, miniaudioEntryLatencyIn, miniaudioStampedIn, miniaudioClockedIn,
          miniaudioNotifyIn, miniaudioStopBehindIn };
@@ -1054,17 +1054,50 @@ fn string latencyHeld(const ref LatencySeen seen, int64 opens, int64 entryFrames
     return "its longest latency of ${seen.taken} readings was ${seen.longest} ns, ${apart} ns from the open's ${entryFrames} frames, ${opens} ns (the median of its first 21 ${median} ns, their shortest ${shortest} ns)";
 }
 
-// Crafted readings fed as the leg feeds a device's: each `late` ns under the open's, but the one at `at` (-1 for none),
-// which is `other` ns from the open's. 1,000 at most, so a rule that never stops fails its case.
-fn LatencySeen latencyFed(int64 opens, int64 late, isize at, int64 other, bool held) {
-    LatencySeen seen = LatencySeen.make();
-    isize k = 0;
-    while (k < 1000 && seen.readsOn(opens: opens, held: held)) {
-        int64 reading = k == at ? opens + other : opens - late;
-        seen.take(reading: reading);
-        k = k + 1;
+// A device that answers only its latency, as a case scripts it: each reading `late` ns under `opens`, but the one at
+// `at` (-1 for none), which is `other` ns from it. Fed to the leg's own loop, so the loop is held as the rule is. It
+// opens and starts nothing.
+type resource LatencyScript implements AudioDevice {
+    int64 opens;
+    int64 late;
+    isize at;
+    int64 other;
+    isize read = 0;
+
+    public ctor make(int64 opens, int64 late, isize at, int64 other) {
+        this.opens = opens;
+        this.late = late;
+        this.at = at;
+        this.other = other;
+        this.read = 0;
     }
-    return seen;
+
+    public unsafe fn Result<DeviceFormat, DeviceError> open(DeviceRequest request, DeviceRender render, UnsafePtr user) {
+        return Result::Err(error: DeviceError::NotSupported);
+    }
+    public fn Result<Unit, DeviceError> start() { return Result::Err(error: DeviceError::InvalidState); }
+    public fn Result<Unit, DeviceError> stop() { return Result::Err(error: DeviceError::InvalidState); }
+    public fn void close() { }
+    public const fn DeviceState state() { return DeviceState::Unopened; }
+    public fn DeviceTimestamp timestamp() {
+        DeviceTimestamp t = DeviceTimestamp.make();
+        t.known = true;
+        t.latency = this.read == this.at ? this.opens + this.other : this.opens - this.late;
+        if (this.read >= 1000) { t.latency = this.opens + 1000000000; }
+        this.read = this.read + 1;
+        return t;
+    }
+    public fn DeviceUnderruns underruns() { return DeviceUnderruns.make(); }
+    public fn Optional<PagePort> pagePort() { return Optional::None; }
+    public fn Optional<DeviceEvent> takeEvent() { return Optional::None; }
+    public fn int64 eventsDropped() { return 0; }
+}
+
+// Crafted readings through the leg's own loop, none apart: a `LatencyScript` of `opens`, `late`, `at` and `other`. From
+// its 1,001st read on, every reading is a second too long, so a loop that reads on past 221 ends there all the same.
+unsafe fn LatencySeen latencyFed(int64 opens, int64 late, isize at, int64 other, bool held) {
+    LatencyScript d = LatencyScript.make(opens: opens, late: late, at: at, other: other);
+    return latencyReadings(d: d, opens: opens, held: held, apartMs: 0);
 }
 
 // What `latencyFed` came to: "" when it took `taken` readings and was held or refused as `holds` says, else what it
@@ -1080,7 +1113,7 @@ fn string latencyCame(const ref LatencySeen seen, int64 opens, isize taken, bool
 // The readings' rule on crafted readings, so it is held on every native leg and not only where an OS stamps a callback
 // (decision 122). The open's is CI's hosted Mac's, 228 frames at 48 kHz, and the late readings its failed run's on
 // 75d0ce8, 557,458 ns under.
-fn string latencyReadsOnForACallbackOnTime() {
+unsafe fn string latencyReadsOnForACallbackOnTime() {
     int64 opens = 4750000;
     int64 late = 557458;
     // Every callback on time, or one of the first 21: 21 readings and no more.
@@ -1143,13 +1176,14 @@ fn string latencyReadsOnForACallbackOnTime() {
     return "";
 }
 
-// A device's latency read 10 ms apart as `LatencySeen` asks: 21 times, and where `held`, on until one is on time.
-unsafe fn LatencySeen latencyReadings(ref MiniaudioDevice d, int64 opens, bool held) {
+// A device's latency read `apartMs` apart as `LatencySeen` asks: 21 times, and where `held`, on until one is on time.
+// The leg reads 10 ms apart; a case's scripted device, none apart.
+unsafe fn LatencySeen latencyReadings<D: AudioDevice>(ref D d, int64 opens, bool held, int64 apartMs) {
     LatencySeen seen = LatencySeen.make();
     while (seen.readsOn(opens: opens, held: held)) {
         DeviceTimestamp t = d.timestamp();
         seen.take(reading: t.latency);
-        sleep(d: Duration.fromMillis(ms: 10));
+        if (apartMs > 0) { sleep(d: Duration.fromMillis(ms: apartMs)); }
     }
     return seen;
 }
@@ -1194,7 +1228,7 @@ unsafe fn string realOutputRunsOn(ref MiniaudioDevice d, UnsafePtr<int64> cells,
     // median, which measures the scheduler, is printed (decision 87; RESEARCH.md § 20.1).
     int64 entryFrames = miniaudioEntryLatencyIn(device: d);
     int64 opens = entryFrames * 1000000000 / f.sampleRate;
-    LatencySeen readings = latencyReadings(d: d, opens: opens, held: counts);
+    LatencySeen readings = latencyReadings(d: d, opens: opens, held: counts, apartMs: 10);
     int64 longest = readings.longest;
     int64 median = readings.median();
     int64 shortest = readings.shortest();

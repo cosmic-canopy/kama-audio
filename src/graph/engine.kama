@@ -441,6 +441,7 @@ type resource Engine {
     int64 endedCount = 0;    // the parameters whose quantum the last quantum ended (decision 120)
     int64 stagedCount = 0;   // the owners whose rows the last stage wrote
     int64 renderedCount = 0; // the nodes the last quantum's render did not pass as at rest
+    int64 walkedCount = 0;   // the rows the last quantum's lifetime walk passed over (AUD-53)
     int64 searchedCount = 0; // the order's whole searches it has run (decision 117)
     int64 mutedCount = 0;    // the nodes the last search muted, in a cycle (decision 117)
     int64 nowApplied = 0;    // the changes from now it has applied (decision 108)
@@ -482,6 +483,7 @@ type resource Engine {
         this.endedCount = 0;
         this.stagedCount = 0;
         this.renderedCount = 0;
+        this.walkedCount = 0;
         this.searchedCount = 0;
         this.mutedCount = 0;
         this.nowApplied = 0;
@@ -529,6 +531,7 @@ type resource Engine {
         this.quanta = this.quanta + 1;
         this.endedCount = 0;
         this.renderedCount = 0;
+        this.walkedCount = 0;
         isize applied = 0;
         bool more = true;
         while (more) {
@@ -769,7 +772,9 @@ type resource Engine {
                                 now.ended = true;
                                 this.keepNode(id: id, node: now);
                                 bool reported = events.stage(item: Event::Ended(node: id));   // always room: see the file's head
-                                this.walkDue = true;   // ended, a released source can sound no more: the walk is due
+                                // Ended, a released source can sound no more, so the walk is due; one still held can
+                                // start again, and its end changes nothing the walk decides (AUD-53).
+                                if (n.released) { this.walkDue = true; }
                             }
                         }
                         case Gain: {
@@ -799,7 +804,9 @@ type resource Engine {
                                 now.ended = true;
                                 this.keepNode(id: id, node: now);
                                 bool reported = events.stage(item: Event::Ended(node: id));   // always room: see the file's head
-                                this.walkDue = true;   // ended, a released source can sound no more: the walk is due
+                                // Ended, a released source can sound no more, so the walk is due; one still held can
+                                // start again, and its end changes nothing the walk decides (AUD-53).
+                                if (n.released) { this.walkDue = true; }
                             }
                         }
                         if (n.fadeFrom >= 0) { this.applyFade(slot: slot, n: n); }
@@ -1902,6 +1909,7 @@ type resource Engine {
     // not reach, which the program has released, taking its connections with it and reporting it.
     @noheap fn void collect(ref Ring<Event, AudioMemory> events) {
         int64 slots = this.marks.count();
+        this.walkedCount = slots;
         int64 top = 0;
         int64 slot = 0;
         while (slot < slots) {
@@ -2268,9 +2276,10 @@ type resource Engine {
     public const fn int64 downMixed() { return this.downMixedCount; }
 
     // What the last quantum's work came to (decision 120), the tests' seam: 0, the parameters whose quantum it ended;
-    // 1, the owners whose rows its stage wrote; 2, the nodes its render did not pass as at rest.
+    // 1, the owners whose rows its stage wrote; 2, the nodes its render did not pass as at rest; 3, the rows its
+    // lifetime walk passed over, 0 when none was due (AUD-53).
     public const fn int64 worked(int32 what) {
-        return what == 0 ? this.endedCount : (what == 1 ? this.stagedCount : this.renderedCount);
+        return what == 0 ? this.endedCount : (what == 1 ? this.stagedCount : (what == 2 ? this.renderedCount : this.walkedCount));
     }
 
     // Whether what the lists leave out is as a whole walk would have left it (decision 120): the tests' oracle, walking

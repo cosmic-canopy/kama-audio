@@ -304,7 +304,8 @@ type resource OfflineAudioContext implements BaseAudioContext {
     private const fn int64 downMixed() { return this.state.downMixed(); }
 
     // What its audio side's last quantum's work came to, in place (decision 120): 0, the parameters ended; 1, the owners
-    // whose rows were staged; 2, the nodes rendered. And the parameters its last update placed and dropped. The tests' seam.
+    // whose rows were staged; 2, the nodes rendered; 3, the rows its lifetime walk passed over (AUD-53). And the
+    // parameters its last update placed and dropped. The tests' seam.
     private const fn Optional<int64> worked(int32 what) { return this.state.worked(what: what); }
 
     private const fn int64 settled() { return this.state.settled(); }

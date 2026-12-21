@@ -1,0 +1,162 @@
+// walk: the lifetime walk runs for what it can free (AUD-53; AGENTS.audio.md decision 120, with decisions 6 and 34).
+// - A node the program still holds can always sound, a source that has ended too, since it can start again (decision
+//   115). So its end changes nothing the walk decides, and makes no walk due.
+// - A released source's end, a release and a cut from all each may leave a released node fed by nothing that can
+//   sound, and make the walk due at the next quantum's top.
+// The tests count the walk through the package's seam: the rows the last quantum's lifetime walk passed over.
+
+import { Tally, named, quantumIn, flushIn, gainIn, constantIn, takes, workedIn, audioHeldIn, bufferOf,
+         audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::GainNode,
+         audio::AudioBuffer, audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, audio::AudioDestinationNode,
+         audio::ConstantSourceNode };
+
+export { walkTests };
+
+comptime int32 WALKED = 3;   // the rows the last quantum's lifetime walk passed over
+
+// ---- helpers ----------------------------------------------------------------------------------------------------------
+
+// The rows the last quantum's lifetime walk passed over, or -1 when the context says nothing of it.
+fn int64 walkedIn(ref OfflineAudioContext context) {
+    Optional<int64> got = workedIn(context: context, what: WALKED);
+    return match (got) { case Some(value: n): n; case None: -1; };
+}
+
+// A context of `nodes` declared nodes, not yet rendering; or none, with why.
+fn Optional<OfflineAudioContext> contextOf(isize nodes, ref string why) {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 128 * 64, sampleRate: 48000);
+    o.nodeCapacity = nodes;
+    o.framesPerUpdate = 128;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    match (give made) {
+        case Ok(value: c): { return Optional::Some(value: give c); }
+        case Err(error: e): { string n = named(e: e); why = "the context was refused: ${n}"; return Optional::None; }
+    };
+}
+
+// A buffer source playing a buffer of `frames` frames, or none, with why.
+fn Optional<AudioBufferSourceNode> playerIn(ref OfflineAudioContext context, int64 frames, ref string why) {
+    Result<AudioBufferSourceNode, AudioError> ms = AudioBufferSourceNode.make(context: context, options: AudioBufferSourceOptions.make());
+    AudioBufferSourceNode s = match (give ms) {
+        case Ok(value: n): give n;
+        case Err(error: e): { why = "the source was refused"; return Optional::None; }
+    };
+    Optional<AudioBuffer> mb = bufferOf(channels: 1, length: frames, rate: 48000);
+    AudioBuffer buffer = match (give mb) { case Some(value: b): give b; case None: { why = "the buffer was refused"; return Optional::None; } };
+    why = takes(r: s.setBuffer(buffer: give buffer), what: "the buffer's set");
+    if (!why.isEmpty()) { return Optional::None; }
+    return Optional::Some(value: give s);
+}
+
+// "" when the next `quanta` quanta each walk as `due` says, the first its lowest bit: a walk where its bit is set, none
+// where it is clear.
+fn string walkedAt(ref OfflineAudioContext context, int64 quanta, int64 due, const ref string what) {
+    int64 q = 1;
+    while (q <= quanta) {
+        isize applied = quantumIn(context: context);
+        int64 rows = walkedIn(context: context);
+        if (rows < 0) { return "the context said nothing of its walk"; }
+        bool wanted = ((due >> (q - 1)) & 1) != 0;
+        if (wanted != (rows > 0)) {
+            string said = wanted ? "one was due" : "none was due";
+            return "${what}: quantum ${q} walked ${rows} rows, where ${said}";
+        }
+        q = q + 1;
+    }
+    return "";
+}
+
+// ---- an end ------------------------------------------------------------------------------------------------------------
+
+// A buffer source playing 384 frames and a constant stopped at frame 200, each still held, end in the third quantum and
+// the second: neither makes a walk due, so no quantum walks, before their ends, at them or after.
+fn string heldEndWalksNothing() {
+    string why = "";
+    Optional<OfflineAudioContext> made = contextOf(nodes: 16, why: why);
+    OfflineAudioContext context = match (give made) { case Some(value: c): give c; case None: { return why; } };
+    AudioDestinationNode d = context.destination();
+    Optional<AudioBufferSourceNode> got = playerIn(context: context, frames: 384, why: why);
+    AudioBufferSourceNode s = match (give got) { case Some(value: n): give n; case None: { return why; } };
+    why = takes(r: s.connect(destination: d), what: "the source's connect");
+    if (why.isEmpty()) { why = takes(r: s.start(when: 0, offset: 0, duration: Optional::None), what: "the source's start"); }
+    if (!why.isEmpty()) { return why; }
+    Optional<ConstantSourceNode> gc = constantIn(context: context, offset: 1);
+    ConstantSourceNode c = match (give gc) { case Some(value: n): give n; case None: { return "the constant was refused"; } };
+    why = takes(r: c.start(when: 0), what: "the constant's start");
+    if (why.isEmpty()) { why = takes(r: c.stop(when: 200.0 / 48000.0), what: "the constant's stop"); }
+    if (!why.isEmpty()) { return why; }
+    isize sent = flushIn(context: context);
+    why = walkedAt(context: context, quanta: 6, due: 0, what: "two sources held, each ending");
+    if (!why.isEmpty()) { return why; }
+    isize audio = audioHeldIn(context: context);
+    return audio == 2 ? "" : "once both had ended the audio side held ${audio} nodes, where the two held were due";
+}
+
+// A buffer source playing 384 frames into a gain, both released before the first quantum: the releases make the walk
+// due in the quantum they land in, which keeps both, the source playing; the source's end in the third makes it due in
+// the fourth, which frees both; and no other quantum walks.
+fn string releasedEndWalks() {
+    string why = "";
+    Optional<OfflineAudioContext> made = contextOf(nodes: 16, why: why);
+    OfflineAudioContext context = match (give made) { case Some(value: c): give c; case None: { return why; } };
+    AudioDestinationNode d = context.destination();
+    {
+        Optional<AudioBufferSourceNode> got = playerIn(context: context, frames: 384, why: why);
+        AudioBufferSourceNode s = match (give got) { case Some(value: n): give n; case None: { return why; } };
+        Optional<GainNode> gg = gainIn(context: context);
+        GainNode g = match (give gg) { case Some(value: n): give n; case None: { return "the gain was refused"; } };
+        why = takes(r: s.connect(destination: g), what: "the source's connect");
+        if (why.isEmpty()) { why = takes(r: g.connect(destination: d), what: "the gain's connect"); }
+        if (why.isEmpty()) { why = takes(r: s.start(when: 0, offset: 0, duration: Optional::None), what: "the start"); }
+        if (!why.isEmpty()) { return why; }
+    }
+    isize sent = flushIn(context: context);
+    why = walkedAt(context: context, quanta: 3, due: 1, what: "a released source playing into a released gain");
+    if (!why.isEmpty()) { return why; }
+    isize audio = audioHeldIn(context: context);
+    if (audio != 2) { return "with the released source playing, the audio side held ${audio} nodes, where its 2 were due"; }
+    why = walkedAt(context: context, quanta: 3, due: 1, what: "the released source ended");
+    if (!why.isEmpty()) { return why; }
+    audio = audioHeldIn(context: context);
+    return audio == 0 ? "" : "once the released source had ended, the audio side held ${audio} nodes, where none were due";
+}
+
+// A buffer source still held plays into a released gain: the source's end walks nothing and the gain is kept, since a
+// source held can start again; the source's release then makes the walk due, which frees both.
+fn string heldSourceKeepsItsGain() {
+    string why = "";
+    Optional<OfflineAudioContext> made = contextOf(nodes: 16, why: why);
+    OfflineAudioContext context = match (give made) { case Some(value: c): give c; case None: { return why; } };
+    AudioDestinationNode d = context.destination();
+    {
+        Optional<AudioBufferSourceNode> got = playerIn(context: context, frames: 384, why: why);
+        AudioBufferSourceNode s = match (give got) { case Some(value: n): give n; case None: { return why; } };
+        {
+            Optional<GainNode> gg = gainIn(context: context);
+            GainNode g = match (give gg) { case Some(value: n): give n; case None: { return "the gain was refused"; } };
+            why = takes(r: s.connect(destination: g), what: "the source's connect");
+            if (why.isEmpty()) { why = takes(r: g.connect(destination: d), what: "the gain's connect"); }
+            if (why.isEmpty()) { why = takes(r: s.start(when: 0, offset: 0, duration: Optional::None), what: "the start"); }
+            if (!why.isEmpty()) { return why; }
+        }
+        isize sent = flushIn(context: context);
+        // The gain's release walks in the first quantum, and the source's end in the third walks nothing.
+        why = walkedAt(context: context, quanta: 6, due: 1, what: "a held source playing into a released gain, then ended");
+        if (!why.isEmpty()) { return why; }
+        isize audio = audioHeldIn(context: context);
+        if (audio != 2) { return "once the held source had ended, the audio side held ${audio} nodes, where the source and its gain were due"; }
+    }
+    isize sent = flushIn(context: context);
+    why = walkedAt(context: context, quanta: 2, due: 1, what: "the ended source released");
+    if (!why.isEmpty()) { return why; }
+    isize audio = audioHeldIn(context: context);
+    return audio == 0 ? "" : "once the ended source was released, the audio side held ${audio} nodes, where none were due";
+}
+
+unsafe fn void walkTests(ref Tally t) {
+    t.verdict(name: "walk: a source still held walks nothing at its end, a buffer source's or a constant's", why: heldEndWalksNothing());
+    t.verdict(name: "walk: a released source's end walks in the quantum after, and frees it and the released gain it fed",
+              why: releasedEndWalks());
+    t.verdict(name: "walk: a released gain a held source feeds is kept past the source's end, and freed at its release",
+              why: heldSourceKeepsItsGain());
+}

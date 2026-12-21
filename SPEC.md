@@ -864,7 +864,10 @@ deleted once nothing references it and then disconnects its outputs).
 - **The walk:** in a quantum that applied a release or a cut from all, or after one in which a released source ended,
   the engine marks every node reached along the outputs from the nodes that can sound, with an explicit stack in its
   marks' storage, so it neither recurses nor allocates; then it frees every released node it did not reach, taking its
-  connections out and reporting it on the way back. Any other quantum does not walk.
+  connections out and reporting it on the way back. Any other quantum does not walk. The end of a source the program
+  still holds walks nothing: a source held can start again (decision 115), so it can still sound, and its end changes
+  nothing the walk decides (AUD-53). A mixer's voice nodes are never released while it lives, so none of their ends
+  walks.
 - **What it costs:** a pass over the slots and the connections. At 1,024 nodes and 4,096 connections a walk took 5.0 µs
   natively on the M4 and 6.6 µs on wasm under node, a quarter of a percent of a 128-frame quantum at 48 kHz; at 4,096
   nodes and 16,384 connections, 42 µs and 55 µs (`.scratch/aud1-mark/`, release builds, 2026-11-18, load average 4 to
@@ -893,6 +896,12 @@ deleted once nothing references it and then disconnects its outputs).
   - a held node feeding two released nodes keeps both, and every declared connection comes back on both sides once all
     three are freed;
   - a freed node's slot, taken again, starts with no connections.
+- **Tested** (`tests/src/walk_tests.kama`, the `walk` cases, 3 of them, the first and third seen red against an end that
+  made the walk due whether or not its source was released; through the tests' seam, the rows the last quantum's
+  lifetime walk passed over, `worked(what: 3)`):
+  - a source still held walks nothing at its end, a buffer source's or a constant's;
+  - a released source's end walks in the quantum after, and frees it and the released gain it fed;
+  - a released gain a held source feeds is kept past the source's end, and freed at the source's release.
 - **Tested** (`tests/src/disconnect_tests.kama`, the `disconnect` cases, 12 of them, each seen red against a stub
   first):
   - every node's two forms, a gain's, a constant's, a buffer source's and the destination's, send their commands in
@@ -1153,8 +1162,11 @@ Audio's `AudioDestinationNode`, its `destination` attribute, and its rendering a
   over what changed (decision 120). Both are older than the voice nodes, and neither is the order's:
   - a start that plays a buffer walks every declared buffer slot twice on the program's side, `ContextState.holding`
     and then `acquire`, about 6 ns a slot for the two;
-  - every source's end makes the engine's lifetime walk due, three passes over every declared row
-    (`Engine.collect`), whether or not its node was released.
+  - every source's end made the engine's lifetime walk due, three passes over every declared row
+    (`Engine.collect`), whether or not its node was released. Since AUD-53's first part only a released source's end
+    does, so a voice node's end walks nothing: an end at 4,096 rows is 1.62 µs natively and 2.10 to 2.13 µs on wasm,
+    from 7.24 to 7.31 and 8.34 to 8.41, what it is at 96 rows, 1.59 to 1.61 and 2.09 to 2.15 (the same probe built at
+    the commit before and after, alternated, three runs natively and two on wasm, 2026-12-21, a load of 2.4 to 2.6).
 - **Tested** (`tests/src/destination_tests.kama`, the `destination` cases, 11 of them, each seen red against a stub
   first, or, for the cycles the search reaches through their feeder, against the mutation it was written for):
   - its channel count, and the most it can be set to, is the context's, at 1, 6 and 32 channels;

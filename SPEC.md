@@ -4570,24 +4570,43 @@ path, with `reproducible-float` and `AUDIO_WAV` on.
     and updating its mixer, only at ticks that many ms apart, and is held as natively, its frames those ticks from its
     recorder's first quantum on;
   - its output is recorded by a worklet node of the page's own (`js/sfx.js`), fed by the package's node: its
-    processor posts each quantum it is fed, both channels, with the context's frame of its first, `currentFrame`. The
-    cues wait for its first quantum;
-  - each tick reads the quanta that came, in runs that each follow the one before, and puts each run on the tape, both
-    channels, at the frame after the tape's last. So the tape holds every frame the browser rendered from the
-    recorder's first, whatever the page's thread was doing and however long a silence lasts. A run that begins
-    anywhere else, having skipped frames or repeated them, fails the run, as does one past the tape's 480,000 frames;
-  - once the playhead is 4,096 frames past the scene's landed end, and the tape has reached the context's frame of
-    that tick, the scene is rendered offline again from where each play started, over `framesFor`, and the tape held
-    to it, each channel bit for bit, placed by the first frame with sound in each: the tape must begin in silence
-    before the scene's first sound and reach the render's last frame, silent outside the scene;
-  - the run first holds that comparison on crafted tapes against a crafted render, its left channel a ramp of 100
-    frames and its right half of it: one read from silence held; one begun at the first sound, one with a frame
-    changed on either channel, one with its channels each other's and one a frame short of the end each refused for
-    it; and against a render of the scripted scene and 256 frames more, a tape with a frame past the scripted scene
-    changed refused for it. It says so in a line the gate holds;
+    processor posts each quantum it is fed, both channels, with its own count of the frames it was fed before. The
+    cues wait for its first quantum. Two things about it are as Chromium's renderer needs them (its
+    `third_party/blink/renderer/modules/webaudio`, read at 157.0.8103.50):
+    - the count is the processor's own, not the worklet's `currentFrame`, which Chromium sets at each quantum's end
+      only when it takes the graph's lock at a try (`BaseAudioContext::UpdateWorkletGlobalScopeOnRenderingThread`),
+      so a quantum rendered while the page's thread holds that lock is labelled as the one before. Seen: one quantum
+      in 10 runs of 1,168 on the page route in Chrome for Testing, the count unbroken and the tape held;
+    - the recorder has one output, silent, connected to the destination, so it is pulled with the graph each
+      quantum. A node with no output connected is one of Chromium's automatic pull nodes, processed after the graph
+      only when their list's lock is taken at a try (`DeferredTaskHandler::ProcessAutomaticPullNodes`), so a quantum
+      can pass it by;
+  - each tick reads every quantum that came, oldest first, and puts each on the tape, both channels, after the
+    tape's last frame. So the tape holds every frame the browser rendered from the recorder's first, once and in
+    order, whatever the page's thread was doing and however long a silence lasts. A quantum whose count is not the
+    tape's frames, having skipped frames or repeated them, fails the run, as does one past the tape's 480,000
+    frames;
+  - once every play has started, the scene is rendered offline again from where each play started, over `framesFor`.
+    The run goes on until the tape holds that render's last frame, placed by the first frame with sound in each on
+    either channel, and 4,096 frames more: it reads no clock. Then the context is closed and the tape held to the
+    render, each channel bit for bit: the tape must begin in silence before the scene's first sound, and hold the
+    render's last frame and 4,096 after it, silent. A frame the browser passed by or rendered twice between the
+    scene's first sound and its last moves every sound after it, so the hold fails on it;
+  - the run first holds that comparison on crafted tapes against a crafted render of the scripted scene's frames and
+    256 more, its left channel a ramp of 100 frames from frame 1,000 and 0.25 at frame 144,100, its right half of its
+    left and 0.125 at frame 990, the render's first sound and on the right alone:
+    - a tape read from silence through 4,096 frames after the render's last is held, and those are the frames the
+      run waits for;
+    - one a frame short of them, one begun at the first sound, one with a frame changed on either channel, one with
+      its channels each other's, refused at frame 990, one with frame 144,100 changed and one with sound in the last
+      of the 4,096 frames after the render are each refused for it, the frame named;
+    - a tape still silent is refused, and the frames the run waits for cannot be said of it.
+
+    It says so in a line the gate holds;
   - and it first holds its reader on crafted runs: a sound, then 40,960 frames of silence in two runs, then a sound,
-    each kept at its frame; a run that skips a quantum, one that repeats one and one past the tape's end each refused
-    for it, and one that ends at the tape's end taken. It says so in a line the gate holds;
+    each kept at its frame; a run that skips a quantum, one that repeats one, a first that follows frames never read
+    and one past the tape's end each refused for it, and one that ends at the tape's end taken. It says so in a line
+    the gate holds;
   - in the pinned Firefox and Chrome for Testing, debug and release, on each route (`kama run --headless --target WASM
     -- live`, and `--target WEB_PAGE`), held as the native run is, and to its route; and hitched, at release on each
     route in each, by `--hitch 200` and by `--hitch 1000`, a second, where the silence between two footsteps is longer

@@ -2007,6 +2007,28 @@ natively. What it built is SPEC.md; how, session by session, follows.
            one reader when the examples' harness is one library.
          - **Its cost:** none to the package or to a player's build, sfx's web-size records as they were. The gate
            gains four browser runs of about 6 s.
+         - **Sharpened the same day, by its mutations and by a failed run,** for the owner to object to (SPEC.md
+           § `examples/sfx`):
+           - **The run ends on the tape, not on the browser's clock.** As pushed (ed7a6f6) the run was held once
+             the tape reached the context's frame of a tick past the scene. Ten of that reader's 26 mutations were
+             missed, six of them in that mark. Now the scene is rebuilt once every play has started, and the run
+             goes on until the tape holds the rebuild's last frame and 4,096 more, which the hold itself requires.
+           - **The recorder counts its own frames.** As pushed it labelled each quantum with the worklet's
+             `currentFrame` and refused a label that did not follow the last. Chromium sets `currentFrame` at a
+             quantum's end only when it takes the graph's lock at a try
+             (`BaseAudioContext::UpdateWorkletGlobalScopeOnRenderingThread`, read at 157.0.8103.50), so a quantum
+             rendered while the page's thread holds that lock carries the label of the one before. One run of 12
+             failed on it here, on the page route in Chrome for Testing ("begins at the context's frame 62976,
+             where 63104 follows"). With the label posted beside the count, 1 quantum of 11,680 lagged in 10 runs,
+             the count unbroken and the tape held bit for bit: the frames were all there, the label was wrong.
+           - **The recorder has an output, silent, connected to the destination.** A node with no output connected
+             is one of Chromium's automatic pull nodes, processed only when their list's lock is taken at a try
+             (`DeferredTaskHandler::ProcessAutomaticPullNodes`), so a quantum can pass it by. None was seen to.
+           - **What the count cannot see, the hold does:** a quantum the browser passed by or rendered twice
+             between the scene's first sound and its last moves every later sound, and the hold is bit for bit.
+           - **The package reads `currentFrame` too,** once, at its worklet's first callback on each route
+             (`csrc/kama_audio_web.c`'s `process`, `js/kama_audio_page.js`'s processor), to place its frames on
+             the context's clock for the output timestamp (decision 58): ROADMAP.md's AUD-52.
        - **Step 7's second part, its third piece, built** (SPEC.md § `examples/sfx`): `sfx play [--volume <0 to 100>]`,
          the player's own run, as the loop's: the scene on the default output, natively miniaudio's and on the web the
          package's web device on either route, its cues made as `sfx live` makes them, to the scene's end. The gate

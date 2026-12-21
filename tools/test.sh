@@ -2591,9 +2591,11 @@ fi
 # too (`--hitch 200`), as natively, held to what the hitch makes (decision 112), which on Firefox's mock output is held on
 # the mock's own clock (decision 94), and hitched by a second (`--hitch 1000`), whose silences between two footsteps
 # outlast any window an analyser holds. The scene's cues are made as a game makes its plays and each play's lead
-# printed; its output is recorded by a worklet node of the page's own on the package's, each quantum at the frame the
-# browser rendered it, and the tape held, each channel bit for bit, to the scene rendered offline again from where each
-# play started, as long as its latest play's lateness makes it. The reader the run had first, an analyser's windows
+# printed; its output is recorded by a worklet node of the page's own on the package's, each quantum once and in the
+# order the browser rendered them, until the tape holds the last frame of the scene rendered offline again from where
+# each play started, as long as its latest play's lateness makes it, and 4,096 more, and the tape held to that render,
+# each channel bit for bit.
+# The reader the run had first, an analyser's windows
 # placed by what they hold, could place none that held only silence where it overlapped the last: CI's macOS leg failed
 # on it once at 200 ms (run 50718554961), and at 1,000 ms every run tried did. The run is held as the native one is
 # (sfxHeld), and to the route it names. The page route's worklet

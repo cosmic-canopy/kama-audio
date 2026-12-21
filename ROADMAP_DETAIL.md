@@ -379,6 +379,28 @@ From the audit of 2026-12-16 (AUD-47's section).
      the work of a quantum follows what changed, its voices fading out on spare nodes, declared.
 - **Done:** AUD-30's voice pool plays on voices made once, and a play in a full graph searches no order.
 
+<a id="first-frame"></a>
+## AUD-52: the worklet's first frame, from more than one quantum
+
+Found by `examples/sfx`'s live web run (2026-12-20; AGENTS.audio.md, step 7's second part, its reader).
+- **What goes wrong.** The web device places its frames on the context's clock by the worklet's `currentFrame` at
+  its first callback, read once on each route (`csrc/kama_audio_web.c`'s `process`, `js/kama_audio_page.js`'s
+  processor), and the output timestamp (decision 58) is the context's frame less that. Chromium sets `currentFrame`
+  at each quantum's end only when it takes the graph's lock at a try
+  (`BaseAudioContext::UpdateWorkletGlobalScopeOnRenderingThread`, read at 157.0.8103.50), so a quantum rendered
+  while the page's thread holds that lock reads the frame of the one before. A first callback that reads so leaves
+  every output timestamp a quantum, 128 frames, ahead for the context's life.
+- **How often:** in the sfx run's recorder, 1 quantum of 11,680 over 10 runs on the page route in Chrome for
+  Testing 157 on the Mac at a load of 7 to 9, its own count unbroken; the first callback's own odds are not
+  measured, and a context's start is when the page's thread most often holds that lock.
+- **What it builds,** test-first on a faked read: the offset between the context's frames and the device's is
+  constant, and a read that lags only lowers it, so it is the greatest `currentFrame` less the frames rendered seen
+  over the device's first quanta, how many decided by what the read costs in the callback on each route.
+- **Upstream:** a report to Chromium, drafted in `.scratch/chromium/` with the recorder as its repro, since Web
+  Audio has `currentFrame` the frame of the block being processed.
+- **Done:** a faked first read a quantum behind leaves the output timestamp where a true one does, on both routes,
+  and the recorder's count of lagging labels is said by a case.
+
 <a id="music"></a>
 ## AUD-31: adaptive music
 

@@ -2862,9 +2862,10 @@ visiting 36 at 8 voices and 2,052 at 512; the second was written with the lists,
   same at both, and none before the plays or at the last two;
 - 40 seeded runs of 300 random steps, a mixer of 6 voices and 2 voice nodes more: plays of four sounds, one limited to
   two voices stealing its oldest, one placed and one cut at its stop, unplaced, at an emitter and at a place; stops,
-  pauses and resumes of the voices held; the emitter's moves; and updates, each step leaving every list holding what
-  its table has with work and its members and places agreeing; then, every voice stopped and 40 updates run, an update
-  visits nothing.
+  pauses and resumes of the voices held; the emitter's moves; the render suspended at its next quantum or resumed, so
+  that updates pass with a start unread and a slot is played and freed again before one is read; and updates, each
+  step leaving every list holding what its table has with work and its members and places agreeing; then, every voice
+  stopped and 40 updates run, each after a resume, an update visits nothing.
 
 `tests/src/sound_tests.kama`, the `sound` cases, 5 of them. Four were seen red against a stub first, a sound always
 refused and a mixer drawing nothing from its options' memory; two of them were then sharpened, a variation's copy and
@@ -2939,8 +2940,9 @@ them at the play. Each was proved by mutation (§ Proved by mutation, The voices
 - in a mixer of two voices, a sound of 64 frames played before the first update starts at 0 and ends in its quantum,
   so that update frees it, and it answers 0; the next play, in the other slot, answers 128 the same way, and the first
   still 0;
-- on a device run by hand, a play the first update starts, stopped before the device runs, answers none, then 0 once
-  the device has played its first quantum and an update read it; a second play, stopped before an update started it,
+- on a device run by hand, a play the first update starts, stopped before the device runs, answers none, and none at
+  an update before the device runs, which keeps its start to read; then 0 once the device has played its first
+  quantum and an update read it; a second play, stopped before an update started it,
   answers none throughout; and once the first's fade has played out, the context holds as many rows as before the
   plays, the copy of its source let go.
 
@@ -3139,7 +3141,7 @@ frame's starts, written for them (§ Proved by mutation, The distance in a steal
 - in a context that holds one buffer, of a play 4 m below the origin and then one 1 m below, the listener set 5 m below
   before the update, the first is the one started, nearer the listener though earlier in the walk.
 
-`tests/src/pool_tests.kama`, the `pool` cases, 13 of them (decisions 119 and 121). Twelve were seen red against a stub,
+`tests/src/pool_tests.kama`, the `pool` cases, 16 of them (decisions 119 and 121). Twelve were seen red against a stub,
 the mixer that made a play's nodes at the play with `fadeCapacity` alone added, and with them the eight cases of the
 lists above whose contract the pool changed: the mixer's three, the voices' refused plays, the steal's room, the
 buses' graph refusals and their memory, and the emitters' placed play. The sum's case, and the random case held to the
@@ -3178,6 +3180,9 @@ frame 385. Each is proved by mutation (§ Proved by mutation, The mixer's pool):
 - in a mixer of two voices and no voice node more, two voices started at 0, the first stopped at 128 and the second at
   384, their fades ending at 608 and 864, a play of priority 200 after the first stop and one of 100 after the second
   both wait; the one of 100, though played later, starts at 640 on the node free first, and the one of 200 at 896;
+- in a mixer of two voices and no voice node more, two voices of 64 frames started at 0 end in the first quantum, so
+  the first update reads both ends; two plays after it each start at 128, neither waiting, and are heard together from
+  there (AUD-53, proved by mutation there);
 - a mixer of one voice node, in a context of four connections, the master's, two buses' and the node's, plays a sound
   of 1 into a bus at 0.5, one into a bus at 0.25, the first again, then one into the master twice, each heard at its
   bus's level alone, 64 frames from the frame its play's update starts;
@@ -7146,3 +7151,42 @@ with the index.
   the index whose slot holds nothing or another, by the let-go from the id's home, not its place, which leaves its id
   there; a held buffer not found at its id, by the shift moving none back; and as many ids as buffers held, by a new id
   written at its home over another.
+
+**28 mutations of its fourth part on `df6f36e`: 25 caught, six of them by a hang or a trap alone; the three not caught
+each caught once the cases were sharpened, and a fourth, caught first by chance, given a case of its own; the oracle's
+five checks each proved alone** (`.scratch/`'s runner, the tests natively in debug in a worktree, each file restored
+byte for byte; kama refused none). Of the `mixer rest` cases, the first was red against the walks over every slot and
+node; the random one, which holds the lists to their tables, was written with the lists.
+- **Caught on `df6f36e`** (25):
+  - **the list** (10): a join's place one past, by a hang, or its count not raised; a leave of an index not listed, by
+    a trap; the last listed not moved into the place left, by a hang, or its place not moved; the place left kept; the
+    count not lowered, by a hang; the first place read as none, by a hang; no place cleared at the make, or the last;
+  - **the update's walks** (5): a freed voice whose start it read kept listed; the voice moved into a freed one's place
+    passed; a voice node at rest kept listed; the voice node moved into a resting one's place passed, by chance (below);
+    a voice node listed never settled;
+  - **the joins and leaves** (4): a freed voice with its start to read not listed; the voice kept live at its free; a
+    play not listed live; a voice node started not listed busy;
+  - **the walks over the lists** (4): the last listed passed by the emitters' walk, by the update's read of the ends, by
+    the plays' rounds and by a steal's weighing;
+  - **the rest** (2): a voice never started taken as waiting for its start; the voice nodes' list a place short, by a
+    trap.
+- **Not caught on `df6f36e`, and what changed** (3). Each needs an update that passes while a stopped voice's start is
+  unread, and in the random case each update rendered before it read, so the update after a stop always read its
+  start. The random case now suspends the render at its next quantum or resumes it as one of its steps, and
+  `startsOfStopped` runs an update before its device plays:
+  - **a listed index joined again** (1): a slot whose freed voice waits, played again and its voice stopped before
+    either start is read, joins twice; caught by the random case;
+  - **a freed voice the update left unread** (1): its start never read, its source held; caught by both;
+  - **a freed voice with no start to read kept listed** (1): a slot listed, played again and its voice stopped before
+    it started; caught by the random case.
+- **The 28 again on the sharpened cases** (27 caught): the voice node moved into a resting one's place passed was not.
+  Its first catch was seed 39's last update visiting 3, a voice whose handle the case had dropped still playing after
+  the delay it made. What it does is leave that node busy for an update after its end is read, so that update's plays
+  cannot take it. A case of its own now holds it (`pool: voice nodes whose ends one update reads are each free for the
+  next update's plays`): two voices ending in one quantum in a mixer of two voice nodes, and the two plays after
+  starting at 128, neither waiting. Caught by it alone.
+- **The oracle's five checks proved,** each with the other four switched off and the `mixer rest` cases run first, by
+  a mutation its own line reports: each list's members at their places, by a listed index joined again; its places
+  naming their members, by a left index's place kept; the voices against the list of those held, by a voice kept live
+  at its free; the freed voices against those with a start to read, by a freed voice with no start to read kept
+  listed; and the voice nodes against those playing, by a voice node at rest kept listed.

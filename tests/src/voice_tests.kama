@@ -670,9 +670,10 @@ unsafe fn string startsAtTheirEnd() {
 
 // A voice stopped before an update read its start answers it once a later update reads it (decision 111), the mixer
 // holding its source until then, and no longer: on a device run by hand, a play the first update starts is stopped
-// before the device runs, so it answers none at its stop and 0 at the update after the device played its first
-// quantum; a second, stopped before an update started it, answers none throughout; and once the first's fade has played
-// out, the context holds no more rows than before the plays.
+// before the device runs, so it answers none at its stop and at an update before the device runs, which leaves its start
+// to a later one, and 0 at the update after the device played its first quantum; a second, stopped before an update
+// started it, answers none throughout; and once the first's fade has played out, the context holds no more rows than
+// before the plays.
 unsafe fn string startsOfStopped() {
     Optional<ManualDevice> md = routedOf(interleaved: true, byMessage: false);
     ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
@@ -710,6 +711,9 @@ unsafe fn string startsOfStopped() {
     Result<Voice, AudioError> second = m.play(sound: s);
     Voice u = match (second) { case Ok(value: x): x; case Err(error: e): { string n = named(e: e); return "the second play was ${n}"; } };
     why = stopTaken(r: m.stop(voice: u), what: "the stop before an update started the second voice");
+    if (!why.isEmpty()) { return why; }
+    m.update();
+    why = unframed(got: m.startFrame(voice: v), what: "the voice, at an update before the device ran");
     if (!why.isEmpty()) { return why; }
     if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
     m.update();

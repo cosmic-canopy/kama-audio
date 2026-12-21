@@ -2,9 +2,9 @@
 // - An update visits the voices that play or wait, the freed voices whose start is unread and the voice nodes that
 //   play, each listed as it becomes so, and nothing more: the same scene costs the same visits at 8 voices declared as
 //   at 512, and with every voice at rest an update visits nothing.
-// - On random scenes of plays, stops, pauses, resumes, steals, waits and moves, each list holds exactly what the table
-//   it stands for has with work, which the package's oracle checks after each step; and once everything is at rest
-//   they hold nothing.
+// - On random scenes of plays, stops, pauses, resumes, steals, waits and moves, the render suspended at times so that
+//   updates pass with starts unread, each list holds exactly what the table it stands for has with work, which the
+//   package's oracle checks after each step; and once everything is at rest they hold nothing.
 // The tests count an update's visits, and ask the oracle, through the package's seams.
 
 import { Tally, named, takes, filledOf,
@@ -156,8 +156,10 @@ fn void forget(ref DynamicArray<Voice> handles, isize at) { handles[at] = Voice.
 
 // One seed: a mixer of 6 voices and 2 voice nodes more, four sounds, short, long and limited to 2 of its own voices
 // stealing the oldest, placed, and quieter and cut at its stop, and an emitter; 300 random steps of plays unplaced, at
-// the emitter and at a place, stops, pauses, resumes, the emitter's moves and updates, the lists held to their tables
-// after each; then every voice stopped and 40 updates, the lists still held, and an update visiting nothing.
+// the emitter and at a place, stops, pauses, resumes, the emitter's moves, the render suspended at its next quantum or
+// resumed, so that a voice can be stopped, and its slot played and freed again, while updates pass with its start
+// unread, and updates, the lists held to their tables after each; then every voice stopped and 40 updates, each after a
+// resume, the lists still held, and an update visiting nothing.
 unsafe fn string randomOnce(uint64 seed) {
     Optional<Mixer<OfflineAudioContext>> made = mixerOf(voices: 6, spares: 2, quanta: 1024);
     Mixer<OfflineAudioContext> m = match (give made) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
@@ -216,6 +218,13 @@ unsafe fn string randomOnce(uint64 seed) {
         } else if (op == 8) {
             float32 x = cast<float32>(rng.below(n: 21)) - 10;
             Result<Unit, AudioError> moved = e.setPosition(x: x, y: 0, z: -2);
+        } else if (op == 9) {
+            if (rng.below(n: 2) == 0) {
+                float64 now = m.context().currentTime();
+                Result<Unit, AudioError> suspended = m.context().suspend(suspendTime: now + 64.0 / 48000.0);
+            } else {
+                Result<Unit, AudioError> resumed = m.context().resume();
+            }
         } else {
             m.update();
         }
@@ -230,6 +239,7 @@ unsafe fn string randomOnce(uint64 seed) {
     }
     int32 q = 0;
     while (q < 40) {
+        Result<Unit, AudioError> resumed = m.context().resume();
         m.update();
         int64 broken = mixerListsBrokenIn(mixer: m);
         if (broken != 0) { return "seed ${seed}, update ${q} after the stops: the lists and the tables disagreed in ${broken} ways"; }
@@ -253,6 +263,6 @@ unsafe fn string atRandom() {
 unsafe fn void mixerRestTests(ref Tally t) {
     t.verdict(name: "mixer rest: an update visits the same at 8 voices as at 512, and nothing with every voice at rest",
               why: sameAtAnyCapacity());
-    t.verdict(name: "mixer rest: random plays, stops, pauses, resumes, steals and moves leave each list holding what its table has with work",
+    t.verdict(name: "mixer rest: random plays, stops, pauses, resumes, steals and moves, the render suspended at times, leave each list holding what its table has with work",
               why: atRandom());
 }

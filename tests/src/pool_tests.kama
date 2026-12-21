@@ -11,7 +11,8 @@
 // - A stolen or stopped voice fades out on its node while the play that took its place starts on another, on time. With
 //   no node at rest, a burst past `fadeCapacity`, the play waits, unheard, for the first update with one, and the fade
 //   is heard whole. A waiting voice is a voice: a stop drops it unheard, a pause holds it past the node's coming free,
-//   and the most important of those waiting takes the first node free.
+//   and the most important of those waiting takes the first node free. Nodes whose ends one update reads are each free
+//   for the next update's plays.
 // - A bus dropped while a voice node is wired into it gives its row back once that node is at rest, a fade through it
 //   heard out first.
 // - A voice node keeps its wiring while another will do: a play takes the node wired into its bus first, then one
@@ -793,6 +794,47 @@ unsafe fn string mostImportantFirst() {
     return "";
 }
 
+// Voice nodes whose ends one update reads are each free for the next update's plays (decision 121; AUD-53's lists): in
+// a mixer of two voices and no voice node more, two voices of 64 frames started at 0 both end in the first quantum, so
+// the first update reads both ends, the second node's after the first's left the list of nodes playing; two plays
+// after it each start at 128, neither waiting, and are heard together from there.
+unsafe fn string restTogether() {
+    MixerOptions mo = pooled(voices: 2, spares: 0);
+    OfflineAudioContextOptions o = sizedFor(mixer: mo, channels: 1, length: 1280, nodes: 1, connections: 1);
+    Optional<Mixer<OfflineAudioContext>> rm = mixerOn(options: o, mixer: mo);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    Result<Sound, AudioError> rs = toneIn(mixer: m, frames: 64, value: 0.5, options: ranked(gain: 0.5, priority: 128));
+    Sound brief = match (give rs) { case Ok(value: x): give x; case Err(error: e): { return "the short sound was refused"; } };
+    Result<Sound, AudioError> rl = toneIn(mixer: m, frames: 2048, value: 0.5, options: ranked(gain: 0.5, priority: 128));
+    Sound lasting = match (give rl) { case Ok(value: x): give x; case Err(error: e): { return "the lasting sound was refused"; } };
+    string why = "";
+    Voice a = voiceOf(r: m.play(sound: brief), why: why, what: "the first short play");
+    Voice b = voiceOf(r: m.play(sound: brief), why: why, what: "the second short play");
+    if (!why.isEmpty()) { return why; }
+    updates(mixer: m, count: 1);
+    if (m.playing(voice: a) || m.playing(voice: b)) { return "a short voice still played after the update that read both ends"; }
+    why = framed(got: m.startFrame(voice: a), want: 0, what: "the first short voice");
+    if (why.isEmpty()) { why = framed(got: m.startFrame(voice: b), want: 0, what: "the second short voice"); }
+    if (!why.isEmpty()) { return why; }
+    Voice c = voiceOf(r: m.play(sound: lasting), why: why, what: "the first play after both ends");
+    Voice d = voiceOf(r: m.play(sound: lasting), why: why, what: "the second play after both ends");
+    if (!why.isEmpty()) { return why; }
+    updates(mixer: m, count: 1);
+    why = framed(got: m.startFrame(voice: c), want: 128, what: "the first play after both ends were read");
+    if (why.isEmpty()) { why = framed(got: m.startFrame(voice: d), want: 128, what: "the second play after both ends were read"); }
+    if (!why.isEmpty()) { return why; }
+    updates(mixer: m, count: 8);
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    AudioBuffer out = match (give ready) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = holds(b: out, channel: 0, from: 0, to: 64, want: 0.5);
+    if (!why.isEmpty()) { return "the two short voices: ${why}"; }
+    why = holds(b: out, channel: 0, from: 128, to: 1280, want: 0.5);
+    if (!why.isEmpty()) { return "the two plays after both ends: ${why}"; }
+    return "";
+}
+
 // ---- buses -----------------------------------------------------------------------------------------------------------
 
 // A voice node plays into the bus its voice's sound names (decision 119), cut from the one it fed and wired into this
@@ -1354,6 +1396,7 @@ unsafe fn void poolTests(ref Tally t) {
     t.verdict(name: "pool: a waiting voice stopped is dropped unheard, and the next play starts on time", why: waitingStopped());
     t.verdict(name: "pool: a waiting voice paused is kept past its node's coming free, and starts at its resume", why: waitingPaused());
     t.verdict(name: "pool: the most important of the voices waiting takes the first voice node free", why: mostImportantFirst());
+    t.verdict(name: "pool: voice nodes whose ends one update reads are each free for the next update's plays", why: restTogether());
     t.verdict(name: "pool: a voice node is cut from the bus it fed and wired into its voice's, each play heard at its bus's level alone",
               why: rewiresToItsBus());
     t.verdict(name: "pool: a bus dropped while a voice node fades through it is heard out, and its row comes back once the node is at rest",

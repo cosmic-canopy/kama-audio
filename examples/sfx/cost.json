@@ -353,6 +353,20 @@
           22858707
         ],
         "why": "AUD-30's second part, step 2's part 3b and its sharpening (75d0ce8 and 4afb0c3, decisions 119 and 121), read from the notice of CI's Linux job on c51f43a (run 50743005728): the mixer's voices played on voice nodes made once at its make, where each play made a node, connected it and freed it at its end, so a play changes no graph: 24,568 fewer (0.11 %). The notice on 75d0ce8 (run 50735593483) read 22,859,666, so 4afb0c3, a voice node's record of its voice removed and the dropped buses' count a flag its walk clears, took 959 more off; in a container on the Mac (aarch64, clang 18.1.3, glibc 2.39, Valgrind 3.22.0) the same change was 175 more, 17,930,978 from 17,930,803. The notice gives the count, its 3 runs' median, and every count on this toolchain has had its 3 runs the same to the instruction."
+      },
+      {
+        "date": "2026-12-21",
+        "kama": "0.9.1136+g856223c0",
+        "arch": "x86_64",
+        "cc": "clang 21.1.8",
+        "libc": "glibc 2.43",
+        "valgrind": "valgrind-3.26.0",
+        "runs": [
+          21267826,
+          21267826,
+          21267826
+        ],
+        "why": "AUD-53's four parts, read from the notice of CI's Linux job on df6f36e (run 50896749487): 1,590,881 fewer (6.96 %). On 37e8eee (run 50868937320), after the first two, an end making the lifetime walk due only for a released source and the walk over the released nodes (7589af0, fa93dd8), it was 22,733,039, 125,668 fewer (0.55 %); so the last two took 1,465,213 more (6.45 %): a start finding its buffer through the index of the samples' address (ca8a3ad, decision 123), and the mixer's update over the voices and voice nodes with work, not every slot and node (df6f36e). The runs between were cancelled. The notice gives the count, its 3 runs' median, and every count on this toolchain has had its 3 runs the same to the instruction."
       }
     ]
   }

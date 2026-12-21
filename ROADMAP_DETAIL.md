@@ -407,15 +407,24 @@ what is declared.
   the walk is three passes over every declared row (`Engine.collect`). An end is 2.2 to 2.3 µs natively at 1,024
   rows, 1.7 µs at 96 and 7.9 to 8.0 µs at 4,096. A mixer's voice nodes are never released while it lives, so none of
   their ends can free anything.
+- **The mixer's update walks what is declared too,** on the program's side: every voice slot to follow its emitter,
+  every voice slot once for each of the frame's starts and once more, every voice slot for the starts read and the
+  ends, and every voice node to see whether it came to rest. Counted while the pool's mutations were sharpened
+  (2026-12-21, cachegrind, aarch64): one more check a voice node an update, for a node wired into a dropped bus,
+  cost 325,478 instructions a second of sfx's audio, 1.8 % of its render, about 11 a node at sfx's 80 nodes and 375
+  updates a second, so that walk stayed behind a flag. Each of the update's own walks is of that size.
 - **What it builds,** each test-first, held to the walk it replaces on random graphs and proved by mutation:
   - the buffers a context holds found by their samples without a pass over the table, its shape asked first (a
     hash of the samples' address beside the table, or the slot kept in the buffer's own shared state);
   - the lifetime walk due only when a node that could be freed was released, ended or cut, and then over the nodes
-    released, not every row.
+    released, not every row;
+  - the mixer's update over the voices that play, wait or follow an emitter that moved, and the voice nodes that
+    play, each listed as it becomes so, as the lower tier lists its parameters with something to do (decision 120).
 - **The peers,** to read at source when it comes up: miniaudio's resource manager keeps its data buffers in a binary
   tree keyed by a hash of the name, and its nodes are freed by the caller, with no walk (as generally known).
 - **Done:** a play and an end at 4,096 buffers and 4,096 rows cost what they cost at 8 and 96, within the probe's
-  noise, on both legs, and a record the gate holds says so in counts of work.
+  noise, on both legs; a mixer's update with every voice at rest costs the same at 8 voices and at 512; and a record
+  the gate holds says each in counts of work.
 
 <a id="first-frame"></a>
 ## AUD-52: the worklet's first frame, from more than one quantum

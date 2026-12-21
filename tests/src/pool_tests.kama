@@ -14,6 +14,10 @@
 //   and the most important of those waiting takes the first node free.
 // - A bus dropped while a voice node is wired into it gives its row back once that node is at rest, a fade through it
 //   heard out first.
+// - A voice node keeps its wiring while another will do: a play takes the node wired into its bus first, then one
+//   wired into none, then one wired into a dropped bus, each held by the room its start takes in the backlog. A play
+//   the graph refuses at its node's cut leaves the node wired where it was, and one refused at its connection leaves
+//   it wired into none, for the next play to wire.
 // - `roomFor`, `roomOn` and `makeCommands` are what the sound tier's other cases size their contexts by: what a mixer's
 //   voice nodes take of a context at its make, added to what the case itself needs.
 

@@ -194,6 +194,16 @@ kyoten's fps example (KYR-65).
                 - **(iii) No spare:** a steal at a full pool waits for its victim's node, one or two updates late, 17
                   to 33 ms at 60 frames a second.
               - **Recommended:** (a) as a part of its own before the pool, with (i).
+              - **Decided** (the owner, 2026-12-20): (a), once measured (decision 120), and (i) (decision 121). So
+                this part is two:
+                - **3a. the work follows what changed** (decision 120), each list test-first, held to the whole walk it
+                  replaces on random graphs changed at random, and proved by mutation: the parameters with something
+                  to do; the snapshot's rows staged where they changed; the render passing a source at rest; and the
+                  update's own list. The memory's records and the case counting the slots a quantum's walks visit are
+                  re-recorded with their reasons, and what a voice at rest costs becomes a record the gate holds. FEATURES: a row of
+                  its own;
+                - **3b. the mixer's pool** (decisions 119 and 121), as above, its voices and its spares made at the
+                  make.
   3. **Virtual voices** (decision 116): past the real voices and below −60 dB a voice goes virtual, 512 in all, and
      comes back from its elapsed time, or as its sound chooses from its start, resumed, or killed. It closes AUD-49.
      FEATURES: Virtual voices.
@@ -361,7 +371,8 @@ From the audit of 2026-12-16 (AUD-47's section).
      row alone, as decision 115's gate leaves the events no stale end to name (decision 115, Settled in step 1's build;
      SPEC.md § `audio::AudioBufferSourceNode`, § Proved by mutation);
   2. the mixer's pool (AUD-30's second part, step 2), its question asked first: asked and decided on 2026-12-20
-     (decisions 117 to 119), a real voice one node the mixer makes at its make, on an order the engine keeps.
+     (decisions 117 to 121), a real voice one node the mixer makes at its make, on an order the engine keeps, once
+     the work of a quantum follows what changed, its voices fading out on spare nodes, declared.
 - **Done:** AUD-30's voice pool plays on voices made once, and a play in a full graph searches no order.
 
 <a id="music"></a>

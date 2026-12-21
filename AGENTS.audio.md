@@ -66,7 +66,7 @@ keeps its start until its slot is freed again, an ended source is silent, and a 
 the hitched run held to what a hitch makes, on the wall clock and the context's own (decision 112, 2026-12-19); and
 AUD-47's first three parts, a hold, a ramp and
 a target from now, each begun where its command lands, the program side placing it there once the snapshot says, and each
-parameter's smoothing time, which makes its `setValue` a ramp from now (decision 108, 2026-12-18). **The second part** was laid out voices first on 2026-12-19 (decisions 114 to 116; ROADMAP_DETAIL.md § AUD-30), and its step 1 is built: a buffer source that starts again once its end is read, its buffer set whenever it is not playing (AUD-50's step 1, decision 115, 2026-12-19); and step 2, the voice pool, was laid out, measured and decided on 2026-12-20 (decisions 117 to 119): the engine keeps its order between quanta, a voice's placement is a 2D-to-3D level inside it, and a real voice is one node past Web Audio's, the mixer making one for each at its make. AUD-43 to AUD-45 shipped on 2026-12-16. The move to kyoten's pin, 0.9.1165, waits for kama's fix of KAMA_GAPS.md
+parameter's smoothing time, which makes its `setValue` a ramp from now (decision 108, 2026-12-18). **The second part** was laid out voices first on 2026-12-19 (decisions 114 to 116; ROADMAP_DETAIL.md § AUD-30), and its step 1 is built: a buffer source that starts again once its end is read, its buffer set whenever it is not playing (AUD-50's step 1, decision 115, 2026-12-19); and step 2, the voice pool, was laid out, measured and decided on 2026-12-20 (decisions 117 to 121): the engine keeps its order between quanta, a voice's placement is a 2D-to-3D level inside it, a real voice is one node past Web Audio's, the mixer making one for each at its make, the work of a quantum and of an update follows what changed, and voices fading out play on spare nodes, declared. AUD-43 to AUD-45 shipped on 2026-12-16. The move to kyoten's pin, 0.9.1165, waits for kama's fix of KAMA_GAPS.md
 KAUD-22, as the owner chose on 2026-12-16, its KR-531 port made (`7550801`).
 
 **AUD-29, a sample-exact loop, the first slice, shipped on 2026-12-15,** built test-first, depth-first, on the web and
@@ -6648,6 +6648,49 @@ Those questions stay in kyoten's `audio.md`.
          Its other parameters' values are in its chunks' rows, as a panner's are;
        - **its cases hold it to the chain it stands for, to the bit,** on 60 random scenes each at a blend of 1 and
          of 0: its calls' answers, its end, its playhead and its context's counts the chain's too.
+120. **Decided on 2026-12-20: the work of a quantum and of an update follows what changed** (AUD-30's step 2, a part
+     of its own before the pool; decisions 9, 42, 55, 105, 117 and 119; RESEARCH.md § 24.4). The owner asked "is option
+     1 the production answer or a guess? I need the best solution rec"; it was prototyped and measured, and the owner
+     then took it.
+     - **The problem.** The pool's build measured what a voice node at rest costs: 1,330 to 1,375 instructions and about
+       52 ns a quantum, since each quantum ends every held node's every parameter, stages every held node's snapshot
+       rows and visits it in the render, whatever it plays; and each update places and drops every parameter the
+       context declares, 135,000 instructions an update, 71 % of sfx's count. The pool's 64 voices at rest would cost
+       1.2 ms a second of audio, 35 times what sfx's plays cost to make.
+     - **The peers:** Chromium's source at rest takes a silence path, its finished source leaves the render, its
+       parameter is read only when its node renders, and its per-quantum tasks walk dirty sets; miniaudio's stopped
+       node returns at once. Neither walks every node or parameter.
+     - **The rule:** each walk over what is held or declared becomes a list of what has work, joined where a command
+       or a call lands and left when the work is done:
+       - the audio side ends the quantum for the parameters with something to do alone, and one leaves once it holds
+         its value: no event, or one alone that has passed and holds after it;
+       - a snapshot row is staged where it changed: each of the triple buffer's copies records the quantum it is whole
+         as of, each owner the quantum its rows last changed in, and a stage writes the owners changed since;
+       - the render passes a source at rest, not started or ended;
+       - the program side's update places and drops the parameters with a call waiting or events to drop alone.
+       Each is held to the whole walk it replaces, to the bit, by cases on random graphs changed at random.
+     - **Turned down:** the pool made as plays need it, which pays the rest cost for the most voices ever played at
+       once, a stopgap; and no pool, which leaves virtual voices (decision 116) no fixed set of real voices.
+     - **Why:** measured in a scratch tree before it was taken, a voice at rest costs 39 instructions a quantum, a bare
+       context 3,505 where it took 138,106, 64 playing voices 9 to 13 % fewer, the loop's render 4.3 % fewer and sfx's
+       74 % fewer, with every behaviour case and golden holding natively and on wasm, at about 3 % more memory. Every
+       program gains, a page holding nodes at rest and a game alike; and it is what each peer read does.
+121. **Decided on 2026-12-20: voices fading out play on spare voice nodes, declared** (AUD-30's step 2, the mixer's
+     pool; decisions 6, 36, 104, 107, 113, 115 and 119; RESEARCH.md § 24.4). The owner took the recommendation.
+     - **The problem.** A stopped or stolen voice fades over its sound's fade, 10 ms by default, on its node, and a
+       node starts again only once an update has read its end (decision 115): one or two updates after its slot serves
+       the next play. With a node a voice, a steal at a full pool has no node to play on.
+     - **The peers:** Godot keeps a fading playback outside its player's limit and allocates one a play; miniaudio
+       makes a sound when none has ended; FMOD declares at its init more channels than real voices. None makes a play
+       wait.
+     - **The rule:** `MixerOptions` declares the voices that may fade out at once past those playing, 16 by default,
+       and the mixer makes that many voice nodes more at its make. A play takes any node free. In a burst past them a
+       play waits, unheard, for the next update with a node free, as a voice paused before its start waits (decision
+       113), and nothing is cut.
+     - **Turned down:** a node made when none is free and kept, whose count nothing declares and whose play the
+       graph's room can refuse; and no spare, every steal at a full pool one or two updates late.
+     - **Why:** every budget here is declared and drawn at a make (decisions 6 and 36), so a play neither makes a node
+       nor fails for the graph's room, and a steal starts on time unless more fade at once than were declared.
 
 ## Where the truth is
 

@@ -1013,6 +1013,15 @@ type resource ContextState {
     // The places the last lookup of a buffer read (AUD-53): the tests' seam.
     public const fn int64 looked() { return this.lookedCount; }
 
+    // The place a lookup of `buffer`'s samples starts from, and the index's places (decision 123): the tests' seam, by
+    // which a case holds buffers whose ids must wrap.
+    public unsafe const fn int64 homeOf(ref AudioBuffer buffer) {
+        Shared<SampleData, AudioMemory> samples = buffer.block();
+        return this.placeOf(first: samples.first());
+    }
+
+    public const fn int64 indexPlaces() { return this.index.count(); }
+
     // The index's place for the samples whose first frame is at `first`: their address times 2^64 over the golden ratio,
     // its top bits (Fibonacci hashing), so addresses a block apart land far apart.
     unsafe const fn int64 placeOf(UnsafeConstPtr<float32> first) {

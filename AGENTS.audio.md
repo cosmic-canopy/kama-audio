@@ -1314,6 +1314,15 @@ natively. What it built is SPEC.md; how, session by session, follows.
          since the second part, corrected); the web code 0.8 to 1.1 KB more a route, the loop's page 159,277 B,
          page-no-wav 157,696 and isolated 108,716, sfx's page 176,498 and isolated 126,323; FEATURES' 159.3 KB · 2.81 MB
          and 176.5 KB · 2.85 MB, and WAV's 1.6 KB, from 1.5, 108 B more apart in brotli's two builds.
+       - **Part 3's mutations, and what they sharpened** (SPEC.md § Proved by mutation): 30 on `ca8a3ad`, 28 caught,
+         six by a hang or a trap. A lookup that does not wrap at the end is a defect the random case's 16 places never
+         reached: a let-go of an id stored past the end leaves the id after it unreachable. A case of its own now builds
+         that run from buffers chosen by where their lookups start (seams `homeOf` and `indexPlaces`), and the random
+         case runs at 2 buffers in 4 places and 3 in 8 too, each start's count of places held from 1 to every place;
+         both caught. The oracle's three checks each proved alone. The seams link nothing, the loop's isolated wasm the
+         same 284,035 B before brotli, but they shift `graph.kama`'s lines, so the line each trap site carries changes and
+         brotli's figures move both ways: the loop's page 159,475 B, page-no-wav 157,692 and isolated 108,852, sfx's page
+         177,176 and isolated 127,369, each recorded with that reason; FEATURES' 159.5 KB and 177.2 KB, and WAV's 1.8 KB.
        - **AUD-53's fourth part built** (SPEC.md § `audio::sound::Mixer`, an update visits what has work): the mixer
          keeps three lists, the voices held, the freed voices whose start is unread and the voice nodes playing, each
          joined where its state changes and left where its work is done, and its update's walks, its plays' rounds and

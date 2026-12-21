@@ -231,6 +231,18 @@
           },
           "code": 177343,
           "why": "AUD-53's fourth part: the mixer's update walks three lists of what has work, the voices held, the freed voices whose start is unread and the voice nodes playing, each joined where its state changes and left where its work is done, where it walked every voice slot three times and every voice node once."
+        },
+        {
+          "date": "2026-12-21",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 112929,
+            "sfx.js": 13887,
+            "sfx-worklet.js": 50360
+          },
+          "code": 177176,
+          "why": "AUD-53's third part sharpened for its mutations: the tests' seams homeOf and indexPlaces, which no program links (its C holds their prototypes alone, and the loop's isolated wasm is the same 284,035 B before brotli), shift the lines of graph.kama after them, so the line each trap site carries in the code is another number, which brotli takes otherwise."
         }
       ]
     },
@@ -445,6 +457,17 @@
           },
           "code": 127464,
           "why": "AUD-53's fourth part: the mixer's update walks three lists of what has work, the voices held, the freed voices whose start is unread and the voice nodes playing, each joined where its state changes and left where its work is done, where it walked every voice slot three times and every voice node once."
+        },
+        {
+          "date": "2026-12-21",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 113629,
+            "sfx.js": 13740
+          },
+          "code": 127369,
+          "why": "AUD-53's third part sharpened for its mutations: the tests' seams homeOf and indexPlaces, which no program links (its C holds their prototypes alone, and the loop's isolated wasm is the same 284,035 B before brotli), shift the lines of graph.kama after them, so the line each trap site carries in the code is another number, which brotli takes otherwise."
         }
       ]
     }

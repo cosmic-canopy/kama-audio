@@ -447,6 +447,18 @@
           },
           "code": 159277,
           "why": "AUD-53's third part, decision 123: a context finds the buffers it holds through a hash index of their samples' address beside its table, its lookup, a hold's place in it and a let-go's shift back, where a start passed over every declared buffer twice."
+        },
+        {
+          "date": "2026-12-21",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 95327,
+            "loop.js": 13788,
+            "loop-worklet.js": 50360
+          },
+          "code": 159475,
+          "why": "AUD-53's third part sharpened for its mutations: the tests' seams homeOf and indexPlaces, which no program links (its C holds their prototypes alone, and the loop's isolated wasm is the same 284,035 B before brotli), shift the lines of graph.kama after them, so the line each trap site carries in the code is another number, which brotli takes otherwise."
         }
       ]
     },
@@ -859,6 +871,17 @@
           },
           "code": 108716,
           "why": "AUD-53's third part, decision 123: a context finds the buffers it holds through a hash index of their samples' address beside its table, its lookup, a hold's place in it and a let-go's shift back, where a start passed over every declared buffer twice."
+        },
+        {
+          "date": "2026-12-21",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 95202,
+            "loop.js": 13650
+          },
+          "code": 108852,
+          "why": "AUD-53's third part sharpened for its mutations: the tests' seams homeOf and indexPlaces, which no program links (its C holds their prototypes alone, and the loop's isolated wasm is the same 284,035 B before brotli), shift the lines of graph.kama after them, so the line each trap site carries in the code is another number, which brotli takes otherwise."
         }
       ]
     },
@@ -1296,6 +1319,18 @@
           },
           "code": 157696,
           "why": "AUD-53's third part, decision 123: a context finds the buffers it holds through a hash index of their samples' address beside its table, its lookup, a hold's place in it and a let-go's shift back, where a start passed over every declared buffer twice."
+        },
+        {
+          "date": "2026-12-21",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 93560,
+            "loop.js": 13772,
+            "loop-worklet.js": 50360
+          },
+          "code": 157692,
+          "why": "AUD-53's third part sharpened for its mutations: the tests' seams homeOf and indexPlaces, which no program links (its C holds their prototypes alone, and the loop's isolated wasm is the same 284,035 B before brotli), shift the lines of graph.kama after them, so the line each trap site carries in the code is another number, which brotli takes otherwise."
         }
       ]
     }

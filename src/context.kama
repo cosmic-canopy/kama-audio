@@ -19,7 +19,7 @@
 
 import { audio::graph::ContextState, audio::graph::ContextKey, audio::graph::Command, audio::graph::NodeKind,
          audio::graph::stateFrom, audio::graph::OfflineRender, audio::graph::offlineFrom, audio::graph::shapeSupported, audio::graph::MOST_CHANNELS, AudioMemory, RenderRequest,
-         AudioDestinationNode, AudioListener, std::memory::Shared };
+         AudioDestinationNode, AudioListener, AudioBuffer, std::memory::Shared };
 
 export { BaseAudioContext, OfflineAudioContext, OfflineAudioContextOptions, AudioError, AudioEngineStats };
 
@@ -154,6 +154,8 @@ type resource OfflineAudioContext implements BaseAudioContext {
     friend audiotests::walkMismatchesIn[walkMismatches];
     friend audiotests::lookedIn[looked];
     friend audiotests::indexBrokenIn[indexBroken];
+    friend audiotests::homeIn[homeOf];
+    friend audiotests::indexPlacesIn[indexPlaces];
     friend audiotests::copiesIn[copiesMade];
     friend audiotests::eventsHeldIn[eventsHeld];
     friend audiotests::audioEventsIn[audioEvents];
@@ -332,6 +334,11 @@ type resource OfflineAudioContext implements BaseAudioContext {
     private const fn int64 looked() { return this.state.looked(); }
 
     private unsafe const fn int64 indexBroken() { return this.state.indexBroken(); }
+
+    // Where a lookup of `buffer`'s samples starts in that index, and its places (decision 123): the tests' seam.
+    private unsafe const fn int64 homeOf(ref AudioBuffer buffer) { return this.state.homeOf(buffer: buffer); }
+
+    private const fn int64 indexPlaces() { return this.state.indexPlaces(); }
 
     // The copies its render has made into its output so far (AUD-44): the tests' seam.
     private const fn int64 copiesMade() { return this.render.copies(); }

@@ -2072,17 +2072,21 @@ Web Audio's § AudioBufferSourceNode).
   its address, which is why its block is never moved while any context holds it (decision 44). Chromium's
   `AudioBufferSourceHandler` holds its buffer's contents counted in the source itself, with no table, and miniaudio's
   resource manager finds a data buffer in a tree by a hash of its name at its make (decision 123).
-- **Tested** (`tests/src/lookup_tests.kama`, the `lookup` cases, 2 of them, each read through the package's seams:
-  the places the last lookup read, and the oracle, what the index and the table disagree on. The first was seen red
-  on the scan, a start at 4,096 buffers reading 8,190 places; the second was written with the index, and both are
-  proved by mutation, § Proved by mutation):
+- **Tested** (`tests/src/lookup_tests.kama`, the `lookup` cases, 3 of them, each read through the package's seams:
+  the places the last lookup read, where a buffer's lookup starts and the index's places, and the oracle, what the
+  index and the table disagree on. The first was seen red on the scan, a start at 4,096 buffers reading 8,190 places;
+  the others were written with the index or for its mutations, and all are proved by mutation, § Proved by mutation):
   - with all but one of 8 buffers held by looping sources, and again of 4,096, a start on the buffer held next to last
     and one on the first each read at most 16 places and take no new hold, and a start on a buffer not yet held reads
     at most 16 and then the context holds every one (on the index each read 1, at both sizes);
-  - 40 seeded runs of 300 random steps, a context of 6 buffers and 16 rows playing 10 buffers through at most 12
-    sources at once: sources made on a buffer and started, stopped and dropped, curves set on a gain and updates run,
-    each step leaving every id in the index at a slot that holds it, every buffer held found at its id, and as many
-    ids as buffers held; then, with everything let go and 40 updates run, nothing is held and the index agrees.
+  - of a context of 3 buffers, whose index has 8 places, two buffers whose lookups start at the last place and one at
+    the first, held in that order, so the second's id is stored past the end and the third's after it: with the second
+    let go, the index agrees with the table, and a start on the third takes no new hold;
+  - 40 seeded runs of 300 random steps at each of three sizes, 2 buffers in 4 places, 3 in 8 and 6 in 16, of 16 rows
+    playing 10 buffers through at most 12 sources at once: sources made on a buffer and started, stopped and dropped,
+    curves set on a gain and updates run, each start's lookup reading from 1 to every place, and each step leaving
+    every id in the index at a slot that holds it, every buffer held found at its id, and as many ids as buffers held;
+    then, with everything let go and 40 updates run, nothing is held and the index agrees.
 - **The commands it adds,** each at most 40 bytes: `Install(buffer, samples, frames, channels, rate)`, as text
   `install buffer 0:1 of 1 by 300 frames at 48000 Hz`; `Forget(buffer)`; `Cue(node, buffer, offset, duration)`,
   `cue 0:1 on buffer 0:1 from 0.125 for 0.5`; and `Attach(node, buffer)`, `attach buffer 0:1 to 2:1`. The audio side
@@ -7110,3 +7114,35 @@ against the walk over every row, and the random case, which holds the walk to th
   the comparison of the frees by a reached node not pushed; the row check by a freed node still marked listed, which
   each of its two clauses catches alone, so neither is proved apart. A check that the list's entries name rows marked
   so was dropped: a release listed twice, the mutation it was for, is caught by 28 cases without it.
+
+**30 mutations of its third part on `ca8a3ad`: 28 caught, six of them by a hang or a trap; the two not caught each
+caught once the cases were sharpened, and the oracle's three checks each proved alone** (`.scratch/`'s runner, the
+tests natively in debug in a worktree, each file restored byte for byte; kama refused none). Of the `lookup` cases,
+the first was red against the scan over the table; the random one, which holds the index to the table, was written
+with the index.
+- **Caught on `ca8a3ad`** (28):
+  - **the hash** (4): the address unmultiplied, or times 2^40, each a lookup reading more than 16 places at 4,096
+    buffers; a place one bit short, a shift of 64 at one bit, by a trap; a place one bit past the places;
+  - **the lookup** (4): stopping at no id but an empty place, by a hang; at the first id; the places read one fewer;
+    always none;
+  - **the let-go's shift** (10): every id after moved back, or none; an id whose home is the hole kept, or one at its
+    own home moved; a wrapped run read as unwrapped, and an unwrapped one as wrapped; the hole never cleared, by a hang;
+    the hole not moved on; the let-go from the id's home, not its place; the run read from the place after next;
+  - **the hold** (5): a held id never counted up; a new id not indexed; one written at its home over another; the id
+    held not passed by a buffer's set, or by a start;
+  - **the let-go** (2): never out of the index, and out of it after its samples go, each by a hang;
+  - **the make** (3): places at least the buffers, by a hang, or four times them; the places not cleared, by a trap.
+- **Not caught on `ca8a3ad`, and what changed** (2):
+  - **a lookup that does not wrap at the end** (1): its place one table-length high, which the indexer reads wrapped,
+    so a lookup still finds; but a let-go of an id stored past the end then reads the run after it as wrapped and
+    leaves an id whose home is before it where it was, unreachable. The random case's 16 places never made that run.
+    A case of its own now does (`lookup: a buffer whose id is stored past the index's end let go…`, with the seams
+    `homeOf` and `indexPlaces`): two buffers whose lookups start at the last place and one at the first, held in that
+    order, the second let go, the third found where it moved back. Caught by it alone;
+  - **the places read unmasked** (1): a wrapped lookup's count below 1, which only the case at 8 and 4,096 buffers read,
+    where no lookup wraps. The random case now runs at 2 buffers in 4 places and 3 in 8 as well as 6 in 16, and checks
+    each start's count from 1 to the places: caught by it.
+- **The oracle's three checks proved,** each with the other two switched off, by a mutation it catches alone: an id in
+  the index whose slot holds nothing or another, by the let-go from the id's home, not its place, which leaves its id
+  there; a held buffer not found at its id, by the shift moving none back; and as many ids as buffers held, by a new id
+  written at its home over another.

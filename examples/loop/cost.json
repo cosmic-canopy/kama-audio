@@ -101,6 +101,13 @@
           "context": 2806908,
           "buffer": 384200,
           "why": "The work of a quantum and of an update follows what changed (decision 120): a node row 16 bytes more, its place among the owners by when their rows of the snapshot last changed, a chunk 4, its owner, and 224 besides (192 on wasm32), the two parts' own fields, the lists' heads and each snapshot copy's quantum; the parameters' links take none"
+        },
+        {
+          "date": "2026-12-21",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2848036,
+          "buffer": 384200,
+          "why": "AUD-53's first two parts (7589af0, which wrote no record, and the walk over the released nodes): a node row 40 bytes more, its place among the released nodes, the slot at that place in the list and its count of inputs from them, 24, and its count of inputs on each side, 16; and 168 besides natively (136 on wasm32): the destination's slot's 40, the count of the rows the last walk passed over, the count of the released nodes and the tests' oracle's flag and count, 32, and the counts of inputs' own fields on each side, 48 (32)."
         }
       ]
     },
@@ -204,6 +211,13 @@
           "context": 2752864,
           "buffer": 384124,
           "why": "The work of a quantum and of an update follows what changed (decision 120): a node row 16 bytes more, its place among the owners by when their rows of the snapshot last changed, a chunk 4, its owner, and 224 besides (192 on wasm32), the two parts' own fields, the lists' heads and each snapshot copy's quantum; the parameters' links take none"
+        },
+        {
+          "date": "2026-12-21",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2793960,
+          "buffer": 384124,
+          "why": "AUD-53's first two parts (7589af0, which wrote no record, and the walk over the released nodes): a node row 40 bytes more, its place among the released nodes, the slot at that place in the list and its count of inputs from them, 24, and its count of inputs on each side, 16; and 168 besides natively (136 on wasm32): the destination's slot's 40, the count of the rows the last walk passed over, the count of the released nodes and the tests' oracle's flag and count, 32, and the counts of inputs' own fields on each side, 48 (32)."
         }
       ]
     }

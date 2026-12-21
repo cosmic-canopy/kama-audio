@@ -142,6 +142,10 @@ type resource AudioSide {
 
     public const fn int64 searched() { return this.engine.searched(); }
 
+    public fn void checkWalks() { this.engine.checkWalks(); }
+
+    public const fn int64 walkMismatches() { return this.engine.walkMismatches(); }
+
     public const fn isize held() { return this.engine.held(); }
 
     public const fn int64 rowAfter(int64 owner, int64 row) { return this.engine.rowAfter(owner: owner, row: row); }

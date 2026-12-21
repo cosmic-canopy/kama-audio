@@ -150,6 +150,8 @@ type resource OfflineAudioContext implements BaseAudioContext {
     friend audiotests::settledIn[settled];
     friend audiotests::restBrokenIn[restBroken];
     friend audiotests::searchedIn[searched];
+    friend audiotests::checkWalksIn[checkWalks];
+    friend audiotests::walkMismatchesIn[walkMismatches];
     friend audiotests::copiesIn[copiesMade];
     friend audiotests::eventsHeldIn[eventsHeld];
     friend audiotests::audioEventsIn[audioEvents];
@@ -316,6 +318,12 @@ type resource OfflineAudioContext implements BaseAudioContext {
 
     // The whole searches of the render's order its audio side has run, in place (decision 117): the tests' seam.
     private const fn Optional<int64> searched() { return this.state.searched(); }
+
+    // The walk as it was, run beside the lifetime walk each quantum in place, and the slots where the two have
+    // disagreed (AUD-53): the tests' oracle.
+    private fn void checkWalks() { this.state.checkWalks(); }
+
+    private const fn Optional<int64> walkMismatches() { return this.state.walkMismatches(); }
 
     // The copies its render has made into its output so far (AUD-44): the tests' seam.
     private const fn int64 copiesMade() { return this.render.copies(); }

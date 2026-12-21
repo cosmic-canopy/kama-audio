@@ -183,6 +183,18 @@
           },
           "code": 174221,
           "why": "The pool's mutations sharpened (4afb0c3): a voice node's record of the voice on it, redundant with its being at rest, is gone, 8 B a node of the mixer's 80, and with it the code that kept it; the count of nodes wired into a dropped bus is a flag its walk clears: 127 B less."
+        },
+        {
+          "date": "2026-12-21",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 111486,
+            "sfx.js": 13889,
+            "sfx-worklet.js": 50738
+          },
+          "code": 176113,
+          "why": "AUD-53's first two parts (7589af0, which wrote no record, and the walk over the released nodes): an end walks only for a released source, and the walk passes over the released nodes alone, their list kept at a release and a free, each slot's count of inputs kept by the connections, and the tests' oracle beside it, in the engine of every route."
         }
       ]
     },
@@ -353,6 +365,17 @@
           },
           "code": 124714,
           "why": "The pool's mutations sharpened (4afb0c3): a voice node's record of the voice on it, redundant with its being at rest, is gone, 8 B a node of the mixer's 80, and with it the code that kept it; the count of nodes wired into a dropped bus is a flag its walk clears: 355 B less."
+        },
+        {
+          "date": "2026-12-21",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 112086,
+            "sfx.js": 13713
+          },
+          "code": 125799,
+          "why": "AUD-53's first two parts (7589af0, which wrote no record, and the walk over the released nodes): an end walks only for a released source, and the walk passes over the released nodes alone, their list kept at a release and a free, each slot's count of inputs kept by the connections, and the tests' oracle beside it, in the engine of every route."
         }
       ]
     }

@@ -753,6 +753,16 @@ type resource ContextState {
         return match (this.link) { case InPlace(side: s): s.restBroken(); case ByMessage(posted: m): 0; };
     }
 
+    // The tests' oracle for the lifetime walk (AUD-53): the walk as it was run beside it each quantum on the audio side
+    // here, and the slots where the two have disagreed, or none by message.
+    public fn void checkWalks() {
+        match (this.link) { case InPlace(side: s): s.checkWalks(); case ByMessage(posted: p): {} };
+    }
+
+    public const fn Optional<int64> walkMismatches() {
+        return match (this.link) { case InPlace(side: s): Optional::Some(value: s.walkMismatches()); case ByMessage(posted: p): Optional::None; };
+    }
+
     // The whole searches of the render's order the audio side has run (decision 117): here, or none by message.
     public const fn Optional<int64> searched() {
         return match (this.link) { case InPlace(side: s): Optional::Some(value: s.searched()); case ByMessage(posted: p): Optional::None; };

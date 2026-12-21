@@ -3,14 +3,23 @@
 //   115). So its end changes nothing the walk decides, and makes no walk due.
 // - A released source's end, a release and a cut from all each may leave a released node fed by nothing that can
 //   sound, and make the walk due at the next quantum's top.
-// The tests count the walk through the package's seam: the rows the last quantum's lifetime walk passed over.
+// - The walk passes over the released nodes alone, however many rows the context declares, and frees what the walk
+//   over every row freed, quantum after quantum, on random graphs too.
+// The tests count the walk through the package's seam, the rows the last quantum's lifetime walk passed over, and hold
+// it to the walk as it was through the package's oracle, which runs that walk beside it each quantum.
 
-import { Tally, named, quantumIn, flushIn, gainIn, constantIn, takes, workedIn, audioHeldIn, bufferOf,
+import { Tally, named, quantumIn, flushIn, pollIn, gainIn, constantIn, takes, workedIn, audioHeldIn, bufferOf,
          audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::GainNode,
          audio::AudioBuffer, audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, audio::AudioDestinationNode,
-         audio::ConstantSourceNode };
+         audio::ConstantSourceNode, std::collections::DynamicArray, std::random::Rng };
 
-export { walkTests };
+export { walkTests, checkWalksIn, walkMismatchesIn };
+
+// The package's oracle: the walk as it was, over every row, run beside the lifetime walk each quantum; and the slots
+// where the two have disagreed, or none by message.
+fn void checkWalksIn(ref OfflineAudioContext context) { context.checkWalks(); }
+
+fn Optional<int64> walkMismatchesIn(ref OfflineAudioContext context) { return context.walkMismatches(); }
 
 comptime int32 WALKED = 3;   // the rows the last quantum's lifetime walk passed over
 
@@ -48,19 +57,16 @@ fn Optional<AudioBufferSourceNode> playerIn(ref OfflineAudioContext context, int
     return Optional::Some(value: give s);
 }
 
-// "" when the next `quanta` quanta each walk as `due` says, the first its lowest bit: a walk where its bit is set, none
-// where it is clear.
-fn string walkedAt(ref OfflineAudioContext context, int64 quanta, int64 due, const ref string what) {
+// "" when the next `quanta` quanta each walk as `due` says, the first its lowest bit: over `released` rows, the
+// released nodes held, where its bit is set, and none where it is clear.
+fn string walkedAt(ref OfflineAudioContext context, int64 quanta, int64 due, int64 released, const ref string what) {
     int64 q = 1;
     while (q <= quanta) {
         isize applied = quantumIn(context: context);
         int64 rows = walkedIn(context: context);
         if (rows < 0) { return "the context said nothing of its walk"; }
-        bool wanted = ((due >> (q - 1)) & 1) != 0;
-        if (wanted != (rows > 0)) {
-            string said = wanted ? "one was due" : "none was due";
-            return "${what}: quantum ${q} walked ${rows} rows, where ${said}";
-        }
+        int64 want = ((due >> (q - 1)) & 1) != 0 ? released : 0;
+        if (rows != want) { return "${what}: quantum ${q} walked ${rows} rows, where ${want} were due"; }
         q = q + 1;
     }
     return "";
@@ -86,7 +92,7 @@ fn string heldEndWalksNothing() {
     if (why.isEmpty()) { why = takes(r: c.stop(when: 200.0 / 48000.0), what: "the constant's stop"); }
     if (!why.isEmpty()) { return why; }
     isize sent = flushIn(context: context);
-    why = walkedAt(context: context, quanta: 6, due: 0, what: "two sources held, each ending");
+    why = walkedAt(context: context, quanta: 6, due: 0, released: 0, what: "two sources held, each ending");
     if (!why.isEmpty()) { return why; }
     isize audio = audioHeldIn(context: context);
     return audio == 2 ? "" : "once both had ended the audio side held ${audio} nodes, where the two held were due";
@@ -111,11 +117,11 @@ fn string releasedEndWalks() {
         if (!why.isEmpty()) { return why; }
     }
     isize sent = flushIn(context: context);
-    why = walkedAt(context: context, quanta: 3, due: 1, what: "a released source playing into a released gain");
+    why = walkedAt(context: context, quanta: 3, due: 1, released: 2, what: "a released source playing into a released gain");
     if (!why.isEmpty()) { return why; }
     isize audio = audioHeldIn(context: context);
     if (audio != 2) { return "with the released source playing, the audio side held ${audio} nodes, where its 2 were due"; }
-    why = walkedAt(context: context, quanta: 3, due: 1, what: "the released source ended");
+    why = walkedAt(context: context, quanta: 3, due: 1, released: 2, what: "the released source ended");
     if (!why.isEmpty()) { return why; }
     audio = audioHeldIn(context: context);
     return audio == 0 ? "" : "once the released source had ended, the audio side held ${audio} nodes, where none were due";
@@ -141,16 +147,338 @@ fn string heldSourceKeepsItsGain() {
         }
         isize sent = flushIn(context: context);
         // The gain's release walks in the first quantum, and the source's end in the third walks nothing.
-        why = walkedAt(context: context, quanta: 6, due: 1, what: "a held source playing into a released gain, then ended");
+        why = walkedAt(context: context, quanta: 6, due: 1, released: 1, what: "a held source playing into a released gain, then ended");
         if (!why.isEmpty()) { return why; }
         isize audio = audioHeldIn(context: context);
         if (audio != 2) { return "once the held source had ended, the audio side held ${audio} nodes, where the source and its gain were due"; }
     }
     isize sent = flushIn(context: context);
-    why = walkedAt(context: context, quanta: 2, due: 1, what: "the ended source released");
+    why = walkedAt(context: context, quanta: 2, due: 1, released: 2, what: "the ended source released");
     if (!why.isEmpty()) { return why; }
     isize audio = audioHeldIn(context: context);
     return audio == 0 ? "" : "once the ended source was released, the audio side held ${audio} nodes, where none were due";
+}
+
+// ---- what a walk passes over ------------------------------------------------------------------------------------------
+
+// In a context of `nodes` rows: a held gain feeds a gain into the destination, and twelve more gains are held, fed by
+// nothing. The fed gain and a gain fed by nothing are released: the walk passes over those two, keeps the fed one and
+// frees the other. The feeder is then cut from all: the walk passes over the one released, and frees it.
+fn string releasedAlone(isize nodes) {
+    string why = "";
+    Optional<OfflineAudioContext> made = contextOf(nodes: nodes, why: why);
+    OfflineAudioContext context = match (give made) { case Some(value: c): give c; case None: { return why; } };
+    AudioDestinationNode d = context.destination();
+    Optional<GainNode> gh = gainIn(context: context);
+    GainNode feeder = match (give gh) { case Some(value: n): give n; case None: { return "the feeder was refused"; } };
+    DynamicArray<GainNode> idle = DynamicArray::<GainNode>.empty();
+    int32 k = 0;
+    while (k < 12) {
+        Optional<GainNode> gi = gainIn(context: context);
+        match (give gi) { case Some(value: n): { idle.add(item: give n); } case None: { return "an idle gain was refused"; } };
+        k = k + 1;
+    }
+    {
+        Optional<GainNode> gf = gainIn(context: context);
+        GainNode fed = match (give gf) { case Some(value: n): give n; case None: { return "the fed gain was refused"; } };
+        Optional<GainNode> gu = gainIn(context: context);
+        GainNode unfed = match (give gu) { case Some(value: n): give n; case None: { return "the unfed gain was refused"; } };
+        why = takes(r: feeder.connect(destination: fed), what: "the feeder's connect");
+        if (why.isEmpty()) { why = takes(r: fed.connect(destination: d), what: "the fed gain's connect"); }
+        if (!why.isEmpty()) { return why; }
+    }
+    isize sent = flushIn(context: context);
+    why = walkedAt(context: context, quanta: 2, due: 1, released: 2, what: "two gains released, one fed");
+    if (!why.isEmpty()) { return why; }
+    isize audio = audioHeldIn(context: context);
+    if (audio != 14) { return "after the walk the audio side held ${audio} nodes, where the 13 held and the fed one were due"; }
+    why = takes(r: feeder.disconnect(), what: "the feeder's cut from all");
+    if (!why.isEmpty()) { return why; }
+    sent = flushIn(context: context);
+    why = walkedAt(context: context, quanta: 2, due: 1, released: 1, what: "the feeder cut from all");
+    if (!why.isEmpty()) { return why; }
+    audio = audioHeldIn(context: context);
+    return audio == 13 ? "" : "after the cut's walk the audio side held ${audio} nodes, where the 13 held were due";
+}
+
+fn string passesOverReleasedAlone() {
+    string why = releasedAlone(nodes: 96);
+    if (!why.isEmpty()) { return "at 96 rows: ${why}"; }
+    why = releasedAlone(nodes: 4096);
+    return why.isEmpty() ? "" : "at 4,096 rows: ${why}";
+}
+
+// ---- at random -------------------------------------------------------------------------------------------------------
+
+comptime int64 PLACES = 10;          // the places a node is made in; the destination is the place past them
+comptime int64 DEST = 10;
+comptime int64 SIDE = 11;            // PLACES and the destination, a side of the mirror of the connections
+comptime int32 EMPTY = 0;
+comptime int32 GAIN = 1;
+comptime int32 CONSTANT = 2;
+comptime int32 LINK = 0;             // a change: a connect,
+comptime int32 CUT = 1;              //   a cut of one connection,
+comptime int32 CUT_ALL = 2;          //   a cut from all
+
+// The nodes the case holds, by place, and the connections between them it made and has not cut, as it sees them.
+type resource Held {
+    DynamicArray<int32> kinds;
+    DynamicArray<Optional<GainNode>> gains;
+    DynamicArray<Optional<ConstantSourceNode>> constants;
+    DynamicArray<bool> links;   // [u * SIDE + v]: u connected to v
+
+    public ctor make() {
+        this.kinds = DynamicArray::<int32>.empty();
+        this.gains = DynamicArray::<Optional<GainNode>>.empty();
+        this.constants = DynamicArray::<Optional<ConstantSourceNode>>.empty();
+        this.links = DynamicArray::<bool>.empty();
+        int64 p = 0;
+        while (p < PLACES) {
+            this.kinds.add(item: EMPTY);
+            this.gains.add(item: Optional::None);
+            this.constants.add(item: Optional::None);
+            p = p + 1;
+        }
+        int64 i = 0;
+        while (i < SIDE * SIDE) {
+            this.links.add(item: false);
+            i = i + 1;
+        }
+    }
+
+    // What place `p` holds, and a copy of its handle.
+    public const fn int32 kind(int64 p) { return this.kinds[cast<isize>(p)]; }
+
+    public fn Optional<GainNode> gain(int64 p) {
+        Optional<GainNode> g = copy this.gains[cast<isize>(p)];
+        return give g;
+    }
+
+    public fn Optional<ConstantSourceNode> constant(int64 p) {
+        Optional<ConstantSourceNode> c = copy this.constants[cast<isize>(p)];
+        return give c;
+    }
+
+    // A node made in place `p`.
+    public fn void putGain(int64 p, GainNode g) {
+        Optional<GainNode> held = Optional::Some(value: give g);
+        this.gains[cast<isize>(p)] = give held;
+        this.kinds[cast<isize>(p)] = GAIN;
+    }
+
+    public fn void putConstant(int64 p, ConstantSourceNode c) {
+        Optional<ConstantSourceNode> held = Optional::Some(value: give c);
+        this.constants[cast<isize>(p)] = give held;
+        this.kinds[cast<isize>(p)] = CONSTANT;
+    }
+
+    // Whether `u` is connected to `v`, as the case sees it; the connection made or cut; and every one from `u` cut.
+    public const fn bool linked(int64 u, int64 v) { return this.links[cast<isize>(u * SIDE + v)]; }
+
+    public fn void link(int64 u, int64 v, bool on) { this.links[cast<isize>(u * SIDE + v)] = on; }
+
+    public fn void cutAll(int64 u) {
+        int64 q = 0;
+        while (q < SIDE) { this.links[cast<isize>(u * SIDE + q)] = false; q = q + 1; }
+    }
+
+    // The node in place `p` released: the case lets its handle go, and can name it, and cut its connections, no more.
+    public fn void release(int64 p) {
+        Optional<GainNode> noGain = Optional::None;
+        Optional<ConstantSourceNode> noConstant = Optional::None;
+        this.gains[cast<isize>(p)] = give noGain;
+        this.constants[cast<isize>(p)] = give noConstant;
+        this.kinds[cast<isize>(p)] = EMPTY;
+        int64 q = 0;
+        while (q < SIDE) {
+            this.links[cast<isize>(p * SIDE + q)] = false;
+            this.links[cast<isize>(q * SIDE + p)] = false;
+            q = q + 1;
+        }
+    }
+}
+
+// The change `op` of the connection from the node in place `u`, the destination at DEST, to the gain or the
+// destination at `v`, through the handles: a connect, a cut of it, or a cut of `u` from all.
+fn Result<Unit, AudioError> changeOf(ref Held h, ref AudioDestinationNode d, int64 u, int64 v, int32 op) {
+    if (u == DEST) {
+        if (op == CUT_ALL) { return d.disconnect(); }
+        if (v == DEST) {
+            AudioDestinationNode itself = copy d;
+            return op == LINK ? d.connect(destination: itself) : d.disconnectFrom(destination: itself);
+        }
+        Optional<GainNode> gv = h.gain(p: v);
+        GainNode to = match (give gv) { case Some(value: x): give x; case None: { return Result::Err(error: AudioError::InvalidState); } };
+        return op == LINK ? d.connect(destination: to) : d.disconnectFrom(destination: to);
+    }
+    if (h.kind(p: u) == GAIN) {
+        Optional<GainNode> gu = h.gain(p: u);
+        GainNode from = match (give gu) { case Some(value: x): give x; case None: { return Result::Err(error: AudioError::InvalidState); } };
+        if (op == CUT_ALL) { return from.disconnect(); }
+        if (v == DEST) {
+            AudioDestinationNode to = copy d;
+            return op == LINK ? from.connect(destination: to) : from.disconnectFrom(destination: to);
+        }
+        Optional<GainNode> gv = h.gain(p: v);
+        GainNode to = match (give gv) { case Some(value: x): give x; case None: { return Result::Err(error: AudioError::InvalidState); } };
+        return op == LINK ? from.connect(destination: to) : from.disconnectFrom(destination: to);
+    }
+    Optional<ConstantSourceNode> cu = h.constant(p: u);
+    ConstantSourceNode from = match (give cu) { case Some(value: x): give x; case None: { return Result::Err(error: AudioError::InvalidState); } };
+    if (op == CUT_ALL) { return from.disconnect(); }
+    if (v == DEST) {
+        AudioDestinationNode to = copy d;
+        return op == LINK ? from.connect(destination: to) : from.disconnectFrom(destination: to);
+    }
+    Optional<GainNode> gv = h.gain(p: v);
+    GainNode to = match (give gv) { case Some(value: x): give x; case None: { return Result::Err(error: AudioError::InvalidState); } };
+    return op == LINK ? from.connect(destination: to) : from.disconnectFrom(destination: to);
+}
+
+// "" for a call taken, or one the context declared no room for, which changes nothing; else why.
+fn string tookOrFull(Result<Unit, AudioError> r, const ref string what) {
+    match (r) {
+        case Ok(value: u): { return ""; }
+        case Err(error: e): {
+            string n = named(e: e);
+            return n == "TooManyNodes" || n == "TooManyConnections" ? "" : "${what} was refused: ${n}";
+        }
+    };
+}
+
+// A place at random holding a node, or the destination; -1 when `sources` is false and it holds a constant.
+fn int64 placeAtRandom(ref Rng rng, ref Held h, bool sources) {
+    int64 p = cast<int64>(rng.below(n: cast<isize>(SIDE)));
+    if (p == DEST) { return DEST; }
+    int32 kind = h.kind(p: p);
+    if (kind == EMPTY || (!sources && kind == CONSTANT)) { return -1; }
+    return p;
+}
+
+// One change at random at frame `frame`: a gain or a constant made in an empty place, the constant started soon and
+// stopped later; a connect, a cut of one connection or a cut from all; or a node released. Answers "" or why not.
+fn string changeAtRandom(ref Rng rng, ref OfflineAudioContext context, ref Held h, ref AudioDestinationNode d, int64 frame) {
+    isize which = rng.below(n: 10);
+    if (which < 2) {
+        int64 p = cast<int64>(rng.below(n: cast<isize>(PLACES)));
+        if (h.kind(p: p) != EMPTY) { return ""; }
+        if (rng.chance(p: 0.6)) {
+            Optional<GainNode> g = gainIn(context: context);
+            match (give g) {
+                case Some(value: n): { h.putGain(p: p, g: give n); }
+                case None: {}
+            };
+            return "";
+        }
+        Optional<ConstantSourceNode> c = constantIn(context: context, offset: 1);
+        ConstantSourceNode n = match (give c) { case Some(value: x): give x; case None: { return ""; } };
+        float64 start = cast<float64>(frame + cast<int64>(rng.below(n: 512))) / 48000.0;
+        float64 stop = start + cast<float64>(1 + rng.below(n: 128 * 30)) / 48000.0;
+        string why = tookOrFull(r: n.start(when: start), what: "a constant's start");
+        if (why.isEmpty()) { why = tookOrFull(r: n.stop(when: stop), what: "a constant's stop"); }
+        if (!why.isEmpty()) { return why; }
+        h.putConstant(p: p, c: give n);
+        return "";
+    }
+    if (which < 4) {
+        int64 p = cast<int64>(rng.below(n: cast<isize>(PLACES)));
+        if (h.kind(p: p) != EMPTY) { h.release(p: p); }
+        return "";
+    }
+    int64 u = placeAtRandom(rng: rng, h: h, sources: true);
+    if (u < 0) { return ""; }
+    if (which == 4) {
+        string why = tookOrFull(r: changeOf(h: h, d: d, u: u, v: DEST, op: CUT_ALL), what: "the cut from all of ${u}");
+        if (!why.isEmpty()) { return why; }
+        h.cutAll(u: u);
+        return "";
+    }
+    int64 v = placeAtRandom(rng: rng, h: h, sources: false);
+    if (v < 0 || (u == v && !rng.chance(p: 0.2))) { return ""; }
+    bool held = h.linked(u: u, v: v);
+    if (held && !rng.chance(p: 0.5)) { return ""; }
+    Result<Unit, AudioError> r = changeOf(h: h, d: d, u: u, v: v, op: held ? CUT : LINK);
+    bool taken = r.isOk();
+    string why = tookOrFull(r: r, what: held ? "the cut of ${u} from ${v}" : "the connect of ${u} to ${v}");
+    if (!why.isEmpty()) { return why; }
+    if (taken) { h.link(u: u, v: v, on: !held); }
+    return "";
+}
+
+// "" when the oracle has seen no slot where the walk and the walk as it was disagree.
+fn string agrees(ref OfflineAudioContext context, const ref string moment) {
+    Optional<int64> got = walkMismatchesIn(context: context);
+    int64 n = match (got) { case Some(value: m): m; case None: -1; };
+    if (n < 0) { return "the context said nothing of its walks"; }
+    return n == 0 ? "" : "${moment}: the walk and the walk over every row disagreed at ${n} slots";
+}
+
+// Gains and constants made, connected, cut and released at random, a few changes a quantum for 120 quanta, the
+// destination's own connections among them, and each constant started and stopped at random; then the destination
+// cut from all and every node let go. The walk frees in each quantum exactly what the walk over every row frees, and,
+// once every constant has ended, everything.
+fn string atRandomFrom(uint64 seed) {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 128 * 256, sampleRate: 48000);
+    o.nodeCapacity = 48;
+    o.connectionCapacity = 48 * 48;
+    o.ringCapacity = 64;
+    o.backlogCapacity = 64;
+    o.framesPerUpdate = 128;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    checkWalksIn(context: context);
+    AudioDestinationNode d = context.destination();
+    Held h = Held.make();
+    Rng rng = Rng.fromSeed(seed: seed);
+    string why = "";
+    int64 quantum = 0;
+    int64 walked = 0;   // the quanta that walked over a released node
+    while (quantum < 120) {
+        isize changes = 1 + rng.below(n: 4);
+        isize n = 0;
+        while (n < changes) {
+            why = changeAtRandom(rng: rng, context: context, h: h, d: d, frame: quantum * 128);
+            if (!why.isEmpty()) { return "quantum ${quantum}: ${why}"; }
+            n = n + 1;
+        }
+        isize sent = flushIn(context: context);
+        isize applied = quantumIn(context: context);
+        if (walkedIn(context: context) > 0) { walked = walked + 1; }
+        isize back = pollIn(context: context);
+        why = agrees(context: context, moment: "quantum ${quantum}");
+        if (!why.isEmpty()) { return why; }
+        quantum = quantum + 1;
+    }
+    if (walked < 10) { return "only ${walked} quanta walked over a released node, too few to hold the walk to anything"; }
+    // The destination can sound and is never released, so what it feeds is kept: it is cut from all first.
+    why = tookOrFull(r: d.disconnect(), what: "the destination's cut from all");
+    if (!why.isEmpty()) { return why; }
+    int64 p = 0;
+    while (p < PLACES) { h.release(p: p); p = p + 1; }
+    isize sent = flushIn(context: context);
+    int64 q = 0;
+    while (q < 40) {
+        isize applied = quantumIn(context: context);
+        isize back = pollIn(context: context);
+        q = q + 1;
+    }
+    why = agrees(context: context, moment: "once every node was let go");
+    if (!why.isEmpty()) { return why; }
+    isize audio = audioHeldIn(context: context);
+    return audio == 0 ? "" : "once every node was let go and every constant had ended, the audio side held ${audio} nodes";
+}
+
+fn string atRandom() {
+    uint64 seed = 1;
+    while (seed <= 40) {
+        string why = atRandomFrom(seed: seed);
+        if (!why.isEmpty()) { return "seed ${seed}: ${why}"; }
+        seed = seed + 1;
+    }
+    return "";
 }
 
 unsafe fn void walkTests(ref Tally t) {
@@ -159,4 +487,7 @@ unsafe fn void walkTests(ref Tally t) {
               why: releasedEndWalks());
     t.verdict(name: "walk: a released gain a held source feeds is kept past the source's end, and freed at its release",
               why: heldSourceKeepsItsGain());
+    t.verdict(name: "walk: a walk passes over the released nodes alone, at 96 rows and at 4,096", why: passesOverReleasedAlone());
+    t.verdict(name: "walk: random graphs made, cut, ended and released at random free in each quantum what the walk over every row frees",
+              why: atRandom());
 }

@@ -75,6 +75,14 @@
           "mixer": 52560,
           "buffers": 285360,
           "why": "The pool's mutations sharpened (4afb0c3): a voice node's record of the voice on it, redundant with its being at rest, is gone, 8 B a node of the mixer's 80, and with it the code that kept it; the count of nodes wired into a dropped bus is a flag its walk clears: the mixer 640 B less on each leg."
+        },
+        {
+          "date": "2026-12-21",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2848036,
+          "mixer": 52560,
+          "buffers": 285360,
+          "why": "AUD-53's first two parts (7589af0, which wrote no record, and the walk over the released nodes): a node row 40 bytes more, its place among the released nodes, the slot at that place in the list and its count of inputs from them, 24, and its count of inputs on each side, 16; and 168 besides natively (136 on wasm32): the destination's slot's 40, the count of the rows the last walk passed over, the count of the released nodes and the tests' oracle's flag and count, 32, and the counts of inputs' own fields on each side, 48 (32)."
         }
       ]
     },
@@ -152,6 +160,14 @@
           "mixer": 36600,
           "buffers": 284904,
           "why": "The pool's mutations sharpened (4afb0c3): a voice node's record of the voice on it, redundant with its being at rest, is gone, 8 B a node of the mixer's 80, and with it the code that kept it; the count of nodes wired into a dropped bus is a flag its walk clears: the mixer 640 B less on each leg."
+        },
+        {
+          "date": "2026-12-21",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2793960,
+          "mixer": 36600,
+          "buffers": 284904,
+          "why": "AUD-53's first two parts (7589af0, which wrote no record, and the walk over the released nodes): a node row 40 bytes more, its place among the released nodes, the slot at that place in the list and its count of inputs from them, 24, and its count of inputs on each side, 16; and 168 besides natively (136 on wasm32): the destination's slot's 40, the count of the rows the last walk passed over, the count of the released nodes and the tests' oracle's flag and count, 32, and the counts of inputs' own fields on each side, 48 (32)."
         }
       ]
     }

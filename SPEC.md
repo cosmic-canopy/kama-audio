@@ -418,10 +418,11 @@ made:
     count, taken two at a time (§ Parameters, The pool of a node's parameters; decisions 105 and 106): a panner's nine
     for each of 128 panners;
   - `memory`, `AudioMemory.global()` by default.
-- **What a make takes:** forty-four parts, drawn from `options.memory` once each and in this order: the slot table,
-  the command ring, the backlog, the way back, the program side's connections (the connections and a list head for
-  each slot, two allocations), the audio side (the chains of the pool, a head for each owner and a link for each chunk,
-  two allocations, decision 105, its array of nodes, its connections, two allocations, the marks of the
+- **What a make takes:** forty-six parts, drawn from `options.memory` once each and in this order: the slot table,
+  the command ring, the backlog, the way back, the program side's connections (the connections, and a list head and a
+  count of inputs for each slot, three allocations, AUD-53), the audio side (the chains of the pool, a head for each
+  owner and a link for each chunk, two allocations, decision 105, its array of nodes, its connections, three
+  allocations, the marks of the
   lifetime walk and the order's search, the render's order, the slots' states, their blocks, a quantum for each of the
   channels a node carries, decision 38, and its parameters: their timelines, the events and a list head for each
   parameter, two allocations, the events' values, the parameters' states and the curves, then the buffers it holds and
@@ -456,27 +457,28 @@ made:
 
   | Capacity | Default | A row | wasm32 | At the default | wasm32 | Share |
   |---|---:|---:|---:|---:|---:|---:|
-  | `nodeCapacity` | 1,024 | 1,765 | 1,737 | 1,807,360 | 1,778,688 | 64.4 % |
-  | `eventCapacity` | 4,096 | 72 | 72 | 294,912 | 294,912 | 10.5 % |
-  | `bufferCapacity` | 1,024 | 200 | 176 | 204,800 | 180,224 | 7.3 % |
+  | `nodeCapacity` | 1,024 | 1,805 | 1,777 | 1,848,320 | 1,819,648 | 64.9 % |
+  | `eventCapacity` | 4,096 | 72 | 72 | 294,912 | 294,912 | 10.4 % |
+  | `bufferCapacity` | 1,024 | 200 | 176 | 204,800 | 180,224 | 7.2 % |
   | `backlogCapacity` | 4,096 | 40 | 40 | 163,840 | 163,840 | 5.8 % |
-  | `parameterCapacity` | 1,280 | 122 | 122 | 156,160 | 156,160 | 5.6 % |
-  | `connectionCapacity` | 4,096 | 32 | 32 | 131,072 | 131,072 | 4.7 % |
-  | `ringCapacity` | 1,024 | 40 | 40 | 40,960 | 40,960 | 1.5 % |
+  | `parameterCapacity` | 1,280 | 122 | 122 | 156,160 | 156,160 | 5.5 % |
+  | `connectionCapacity` | 4,096 | 32 | 32 | 131,072 | 131,072 | 4.6 % |
+  | `ringCapacity` | 1,024 | 40 | 40 | 40,960 | 40,960 | 1.4 % |
   | `suspendCapacity` | 64 | 8 | 8 | 512 | 512 | 0.02 % |
-  | the rest | | | | 7,292 | 6,496 | 0.3 % |
-  | **the context** | | | | **2,806,908** | **2,752,864** | |
+  | the rest | | | | 7,460 | 6,632 | 0.3 % |
+  | **the context** | | | | **2,848,036** | **2,793,960** | |
 
   - **A node row** is its slot in every part sized for the nodes (§ Parameters, Tested): its blocks, a quantum of
-    float32s for each channel a node carries, 1,024 of its bytes in stereo and 37.4 % of the context, then its
+    float32s for each channel a node carries, 1,024 of its bytes in stereo and 36.8 % of the context, then its
     parameters, the way back's three reports, 24 bytes each since a start's carries its frame, and the frame its source
     started on with the count of its starts sent, 16 (decisions 111 and 115), its snapshot's three copies, 96 bytes with
     a buffer source's playhead and the start it belongs to (decisions 113 and 115),
     its place in the held list and in the render's order (decision 117), its place among the owners by when their
     rows last changed, 16 bytes (decision 120), the head of its
     chain of the pool's chunks on each side (decision 105), its record on the audio side, 56 bytes with a source's
-    fade (decision 107), and a buffer source's playback, 88 bytes with its pause's ramp and its count of starts placed
-    (decisions 113 and 115).
+    fade (decision 107), a buffer source's playback, 88 bytes with its pause's ramp and its count of starts placed
+    (decisions 113 and 115), and the lifetime walk's, 40 bytes (AUD-53): its place among the released nodes, the slot
+    at that place in their list and its count of inputs from them, 24, and its count of inputs on each side, 16.
   - **`parameterCapacity`** is counted in parameters, two a chunk, so a chunk's 244 bytes are 122 a parameter: on each
     side its two parameters' list heads and their states or current values and its link in its chain, its owner on
     the audio side, 4 bytes (decision 120), and its snapshot's row, whose playhead and its start a chunk's row holds
@@ -847,7 +849,8 @@ outputs, drawn from the program's memory at the make. Each side holds one:
 - **the audio side's** is what the lifetime walk follows, and a node it frees takes its connections with it at once.
 
 **A slot's list is the connections of the node in it, and they leave with it.** Only outputs are listed, and a
-connection records only its destination's id. Freeing a node takes its slot's whole list out before the slot can be
+connection records only its destination's id. Each slot counts the connections into it, 8 bytes a slot on each side
+(AUD-53), so the lifetime walk tells a released node fed from outside the released ones without a list of inputs. Freeing a node takes its slot's whole list out before the slot can be
 taken again, and a node is freed only once nothing that can sound feeds it, so every node connected into it is freed in
 the same walk and takes its own list out. Every caller names a node it holds.
 
@@ -862,16 +865,28 @@ deleted once nothing references it and then disconnects its outputs).
 - **A released cycle that nothing feeds is freed whole,** though each of its nodes feeds another. A count of live
   inputs alone would keep it forever, which is why the rule is a walk.
 - **The walk:** in a quantum that applied a release or a cut from all, or after one in which a released source ended,
-  the engine marks every node reached along the outputs from the nodes that can sound, with an explicit stack in its
-  marks' storage, so it neither recurses nor allocates; then it frees every released node it did not reach, taking its
-  connections out and reporting it on the way back. Any other quantum does not walk. The end of a source the program
+  the engine walks the released nodes it holds, which it lists as each is released and takes off the list as each is
+  freed, so a walk passes over no node the program holds (AUD-53). Every node the program holds can sound, so a chain
+  from a node that can sound into a released one enters the released ones at one that can sound of itself, a source
+  started and not ended, or at one fed from outside them: its count of inputs is more than the connections into it
+  from released nodes, which the walk counts along their outputs. The walk marks those, then every released node they
+  reach along the outputs, with an explicit stack in its marks' storage, so it neither recurses nor allocates; then it
+  frees every released node it did not reach, taking its connections out and reporting it on the way back, in the
+  order of its list. Any other quantum does not walk. The end of a source the program
   still holds walks nothing: a source held can start again (decision 115), so it can still sound, and its end changes
   nothing the walk decides (AUD-53). A mixer's voice nodes are never released while it lives, so none of their ends
   walks.
-- **What it costs:** a pass over the slots and the connections. At 1,024 nodes and 4,096 connections a walk took 5.0 µs
-  natively on the M4 and 6.6 µs on wasm under node, a quarter of a percent of a 128-frame quantum at 48 kHz; at 4,096
-  nodes and 16,384 connections, 42 µs and 55 µs (`.scratch/aud1-mark/`, release builds, 2026-11-18, load average 4 to
-  7).
+- **What it costs:** three passes over the released nodes and their outputs (count, mark, free), and none over a row
+  the program holds or an empty one; its list, its marks and the input counts are the node row's 40 bytes for it, and the
+  destination's slot holds its input counts too. Measured as the whole update of the quantum that applies a released
+  source's release, then of the one after its end (`.scratch/aud53/released-*`, release builds, the commit before
+  AUD-53's second part and after it, alternated twice, each figure a median of 1,500 after 5,000 repetitions, since
+  for about the first 3,000 quanta of a program V8 runs both builds' render in its baseline code at about twice the
+  time; the M4, 2026-12-21):
+  - a release's update: natively 0.88 µs at 96 rows and 0.88 to 1.25 at 4,096, from 0.96 to 1.04 and 7.6; on wasm
+    under node 1.00 to 1.04 µs and 0.96, from 1.17 to 1.25 and 8.5;
+  - an end's update: natively 0.21 to 0.33 µs at 96 rows and 0.21 to 0.29 at 4,096, from 0.29 to 0.33 and 6.9; on
+    wasm 0.29 to 0.33 µs at both, from 0.46 to 0.50 and 7.8.
 - **Tested** (`tests/src/connect_tests.kama`, the `connect` cases, 16 of them, each seen red against a stub first, or,
   for the last two, against the mutations they were written for):
   - the options declare 4,096 connections by default;
@@ -896,12 +911,21 @@ deleted once nothing references it and then disconnects its outputs).
   - a held node feeding two released nodes keeps both, and every declared connection comes back on both sides once all
     three are freed;
   - a freed node's slot, taken again, starts with no connections.
-- **Tested** (`tests/src/walk_tests.kama`, the `walk` cases, 3 of them, the first and third seen red against an end that
-  made the walk due whether or not its source was released; through the tests' seam, the rows the last quantum's
-  lifetime walk passed over, `worked(what: 3)`):
-  - a source still held walks nothing at its end, a buffer source's or a constant's;
-  - a released source's end walks in the quantum after, and frees it and the released gain it fed;
-  - a released gain a held source feeds is kept past the source's end, and freed at the source's release.
+- **Tested** (`tests/src/walk_tests.kama`, the `walk` cases, 5 of them; through the tests' seam, the rows the last
+  quantum's lifetime walk passed over, `worked(what: 3)`, and the tests' oracle, which runs the walk as it was, over
+  every row, before each quantum's walk on the same graph and counts the slots where the two free differently):
+  - a source still held walks nothing at its end, a buffer source's or a constant's (red against an end that made the
+    walk due whether or not its source was released);
+  - a released source's end walks in the quantum after, over the two released nodes, and frees it and the released gain
+    it fed (red against the walk over every row);
+  - a released gain a held source feeds is kept past the source's end, and freed at the source's release (red against
+    both);
+  - a walk passes over the released nodes alone, at 96 rows and at 4,096: two released, one fed by a held node, the
+    other freed; then the held one cut from all, the fed one freed (red against the walk over every row);
+  - random graphs of gains and constants made, connected, cut, cut from all, ended and released at random, the
+    destination's own connections among them, free in each quantum what the walk over every row frees, from each of 40
+    seeds, and, once the destination is cut and every node let go, everything (green on the walk as it was, which it
+    holds to itself, so proved by mutation).
 - **Tested** (`tests/src/disconnect_tests.kama`, the `disconnect` cases, 12 of them, each seen red against a stub
   first):
   - every node's two forms, a gain's, a constant's, a buffer source's and the destination's, send their commands in
@@ -1681,9 +1705,10 @@ The pool adds two (decisions 105 and 106): `Chain(node, chunk)`, a chunk of the 
   - a freed node's events come back, one at frame 0 too;
   - a node the render does not run passes its events all the same;
   - each call sends its frame, a ramp with nothing before it its anchor first, naming the ramp's frame;
-  - an event takes 72 bytes (64 until the curve), and a node row 1,765 in stereo on a 64-bit target and 1,737 on wasm32,
-    its place among the owners by when their rows last changed 16 of them (1,749 and 1,721 until the work followed
-    what changed, decision 120),
+  - an event takes 72 bytes (64 until the curve), and a node row 1,805 in stereo on a 64-bit target and 1,777 on wasm32,
+    the lifetime walk's 40 of them (1,765 and 1,737 until the walk passed over the released nodes alone, AUD-53), its
+    place among the owners by when their rows last changed 16 (1,749 and 1,721 until the work followed what changed,
+    decision 120),
     its place in the render's order 8 (1,741 and 1,713 until the order was kept between quanta, decision 117),
     a buffer source's playback 88, the snapshot's three copies of its row 96 and its start kept on the program
     side 16 (1,701 and 1,673 until a source's start again, decision 115, which counts its starts in each), the playback
@@ -6958,3 +6983,14 @@ first on decision 87's rule, and was proved here with the loop and the reader it
 - **Not caught** (1): readings 9 ms apart, not 10. The case holds 22 readings to 220 ms at least by kama's clock, and
   sleep's overrun on this Mac covers 22 ms in 22. Readings 9 ms apart are still each a callback apart at CI's period of
   128 frames, 2.7 ms, and at the 384 frames, 8 ms, of Linux's output.
+
+### A start and an end that cost what they change (AUD-53, 2026-12-21)
+
+**9 mutations of its first part on `7589af0`: 9 caught** (`.scratch/`'s runner, the tests natively in debug in a
+worktree, each file restored byte for byte; kama refused none). Of the three `walk` cases, the first and the third
+were red against an end that walked whether or not its source was released; the second, a released source's end
+walking in the quantum after, was green on its first run and proved here.
+- **Caught** (9):
+  - **a constant source's end** (3): the walk due at every end, at none, or at a held source's alone;
+  - **a buffer source's end** (3): the same three;
+  - **the count of rows walked** (3): never set; not reset each quantum; the seam's fourth answer the render's count.

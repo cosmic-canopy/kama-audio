@@ -307,6 +307,11 @@ comptime int32 UNLISTED = -2;
 // A slot's place in the lifetime walk and in the order's search, and, at a stack position, the slot waiting there.
 type value Mark {
     public bool reached = false;    // the walk: reached from a node that can sound
+    public bool whole = false;      // the tests' oracle: reached by the whole walk, or no node in the slot (AUD-53)
+    public bool freedNow = false;   //   freed by this quantum's walk
+    public int64 listed = -1;       // the walk: the slot's place among the released nodes, or -1 (AUD-53)
+    public int64 listedSlot = 0;    // at a place among the released nodes: the slot there
+    public int64 inside = 0;        // the walk: the connections into the slot from released nodes
     public int64 at = 0;            // the order: the slot's place in it, while its node is in it (decision 117)
     public int64 waiting = 0;       // at a stack position: the slot the walk, or the search, comes back to
     public int64 visited = -1;      // the search: when it first reached the slot, or -1
@@ -442,6 +447,9 @@ type resource Engine {
     int64 stagedCount = 0;   // the owners whose rows the last stage wrote
     int64 renderedCount = 0; // the nodes the last quantum's render did not pass as at rest
     int64 walkedCount = 0;   // the rows the last quantum's lifetime walk passed over (AUD-53)
+    int64 releasedCount = 0; // the released nodes held: the walk's list, in the marks' `listedSlot` (AUD-53)
+    bool checkingWalks = false;   // the tests' oracle: the whole walk run each quantum beside the walk (AUD-53)
+    int64 walkMismatchCount = 0;  //   the slots where the two disagreed
     int64 searchedCount = 0; // the order's whole searches it has run (decision 117)
     int64 mutedCount = 0;    // the nodes the last search muted, in a cycle (decision 117)
     int64 nowApplied = 0;    // the changes from now it has applied (decision 108)
@@ -484,6 +492,9 @@ type resource Engine {
         this.stagedCount = 0;
         this.renderedCount = 0;
         this.walkedCount = 0;
+        this.releasedCount = 0;
+        this.checkingWalks = false;
+        this.walkMismatchCount = 0;
         this.searchedCount = 0;
         this.mutedCount = 0;
         this.nowApplied = 0;
@@ -492,6 +503,7 @@ type resource Engine {
         int64 slot = 0;
         while (slot < slots) {
             this.outputs[slot] = Output.make(fixed: 0);
+            this.marks[slot].listed = -1;
             slot = slot + 1;
         }
         this.outputs[this.destinationSlot].fixed = channels;
@@ -546,10 +558,12 @@ type resource Engine {
         }
         // Each change from now applied landed at this quantum's first frame, which the snapshot says (decision 108).
         if (this.nowApplied != this.landings.newest()) { this.landings.record(count: this.nowApplied, frame: this.clock); }
+        if (this.checkingWalks) { this.walkWhole(); }
         if (this.walkDue) {
             this.collect(events: events);
             this.walkDue = false;
         }
+        if (this.checkingWalks) { this.compareWalks(); }
         if (this.changed) {
             this.sort();
             this.changed = false;
@@ -1749,6 +1763,7 @@ type resource Engine {
                             EngineNode now = n;
                             now.released = true;
                             this.keepNode(id: id, node: now);
+                            this.listReleased(slot: slotOf(id: id));
                             this.walkDue = true;
                         }
                     }
@@ -1905,22 +1920,114 @@ type resource Engine {
         if (parameter >= 0) { this.automation.dropBegun(parameter: parameter, next: this.clock); }
     }
 
-    // The lifetime walk: marks every node a node that can sound reaches along its outputs, then frees every node it did
-    // not reach, which the program has released, taking its connections with it and reporting it.
+    // The lifetime walk (AUD-53), over the released nodes alone. A released node is kept while a node that can sound
+    // feeds it, through any chain of connections (decision 4), and every node the program holds can sound; so a chain
+    // from a node that can sound into a released one enters the released nodes at one that can sound of itself, a
+    // source started and not ended, or at one fed from outside them, which its count of inputs says. The walk marks
+    // those, then every released node they reach along the outputs, and frees every released node it did not reach,
+    // taking its connections with it and reporting it. It passes over each released node a few times and follows its
+    // outputs, and walks on from no node the program holds.
     @noheap fn void collect(ref Ring<Event, AudioMemory> events) {
+        int64 count = this.releasedCount;
+        this.walkedCount = count;
+        int64 i = 0;
+        while (i < count) {
+            int64 slot = this.marks[i].listedSlot;
+            this.marks[slot].reached = false;
+            this.marks[slot].inside = 0;
+            i = i + 1;
+        }
+        i = 0;
+        while (i < count) {
+            int64 edge = this.edges.firstOut(slot: this.marks[i].listedSlot);
+            while (edge != NO_CONNECTION) {
+                int64 to = slotOf(id: this.edges.toOf(edge: edge));
+                if (this.marks[to].listed >= 0) { this.marks[to].inside = this.marks[to].inside + 1; }
+                edge = this.edges.nextOut(edge: edge);
+            }
+            i = i + 1;
+        }
+        int64 top = 0;
+        i = 0;
+        while (i < count) {
+            int64 slot = this.marks[i].listedSlot;
+            if (this.canSound(id: this.nodes.idAt(slot: slot)) || this.edges.inputsOf(slot: slot) > this.marks[slot].inside) {
+                this.marks[slot].reached = true;
+                this.marks[top].waiting = slot;
+                top = top + 1;
+            }
+            i = i + 1;
+        }
+        while (top > 0) {
+            top = top - 1;
+            int64 from = this.marks[top].waiting;
+            int64 edge = this.edges.firstOut(slot: from);
+            while (edge != NO_CONNECTION) {
+                int64 to = slotOf(id: this.edges.toOf(edge: edge));
+                if (this.marks[to].listed >= 0 && !this.marks[to].reached) {
+                    this.marks[to].reached = true;
+                    this.marks[top].waiting = to;
+                    top = top + 1;
+                }
+                edge = this.edges.nextOut(edge: edge);
+            }
+        }
+        // A free breaks no order: what it took leaves the order, the rest kept in turn. But a muted node's free may end
+        // the only cycle, so it searches (decision 117). A free takes its node off the list, the last listed into its
+        // place, so the place is looked at again.
+        bool freed = false;
+        i = 0;
+        while (i < this.releasedCount) {
+            int64 slot = this.marks[i].listedSlot;
+            if (this.marks[slot].reached) {
+                i = i + 1;
+            } else {
+                int64 id = this.nodes.idAt(slot: slot);
+                isize gone = this.edges.removeFrom(from: id);
+                this.clearParameters(owner: slot);
+                this.unlist(owner: slot);
+                bool removed = this.nodes.remove(id: id);
+                bool reported = events.stage(item: Event::Freed(node: id));   // always room: see the file's head
+                if (this.outputs[slot].muted) { this.changed = true; }
+                this.marks[slot].freedNow = true;
+                this.unlistReleased(slot: slot);
+                freed = true;
+            }
+        }
+        if (freed && !this.changed) { this.compact(); }
+    }
+
+    // The node in `slot`, released, listed among the released nodes, last (AUD-53).
+    @noheap fn void listReleased(int64 slot) {
+        this.marks[this.releasedCount].listedSlot = slot;
+        this.marks[slot].listed = this.releasedCount;
+        this.releasedCount = this.releasedCount + 1;
+    }
+
+    // The node in `slot`, freed, taken off the list, the last listed moved into its place.
+    @noheap fn void unlistReleased(int64 slot) {
+        int64 at = this.marks[slot].listed;
+        int64 last = this.releasedCount - 1;
+        int64 moved = this.marks[last].listedSlot;
+        this.marks[at].listedSlot = moved;
+        this.marks[moved].listed = at;
+        this.marks[slot].listed = -1;
+        this.releasedCount = last;
+    }
+
+    // The tests' oracle (AUD-53): the walk as it was, over every row, run before this quantum's walk on the same graph.
+    // It marks `whole` each slot with no node or with a node that a node that can sound reaches along the outputs, so
+    // a slot left unmarked holds a node the walk is to free now; and it clears each slot's `freedNow`.
+    @noheap fn void walkWhole() {
         int64 slots = this.marks.count();
-        this.walkedCount = slots;
         int64 top = 0;
         int64 slot = 0;
         while (slot < slots) {
-            this.marks[slot].reached = false;
-            slot = slot + 1;
-        }
-        slot = 0;
-        while (slot < slots) {
             int64 id = this.nodes.idAt(slot: slot);
-            if (id != 0 && this.canSound(id: id)) {
-                this.marks[slot].reached = true;
+            bool sounds = id != 0 && this.canSound(id: id);
+            this.marks[slot].whole = id == 0 || sounds;
+            this.marks[slot].freedNow = false;
+            if (sounds) {
                 this.marks[top].waiting = slot;
                 top = top + 1;
             }
@@ -1932,32 +2039,25 @@ type resource Engine {
             int64 edge = this.edges.firstOut(slot: from);
             while (edge != NO_CONNECTION) {
                 int64 to = slotOf(id: this.edges.toOf(edge: edge));
-                if (!this.marks[to].reached) {
-                    this.marks[to].reached = true;
+                if (!this.marks[to].whole) {
+                    this.marks[to].whole = true;
                     this.marks[top].waiting = to;
                     top = top + 1;
                 }
                 edge = this.edges.nextOut(edge: edge);
             }
         }
-        // A free breaks no order: what it took leaves the order, the rest kept in turn. But a muted node's free may end
-        // the only cycle, so it searches (decision 117).
-        bool freed = false;
-        slot = 0;
+    }
+
+    // Counts each slot whose node this quantum's walk freed where the whole walk keeps it, or kept where the whole walk
+    // frees it, a quantum with no walk freeing none.
+    @noheap fn void compareWalks() {
+        int64 slots = this.marks.count();
+        int64 slot = 0;
         while (slot < slots) {
-            int64 id = this.nodes.idAt(slot: slot);
-            if (id != 0 && !this.marks[slot].reached) {
-                isize gone = this.edges.removeFrom(from: id);
-                this.clearParameters(owner: slot);
-                this.unlist(owner: slot);
-                bool removed = this.nodes.remove(id: id);
-                bool reported = events.stage(item: Event::Freed(node: id));   // always room: see the file's head
-                if (this.outputs[slot].muted) { this.changed = true; }
-                freed = true;
-            }
+            if (this.marks[slot].whole == this.marks[slot].freedNow) { this.walkMismatchCount = this.walkMismatchCount + 1; }
             slot = slot + 1;
         }
-        if (freed && !this.changed) { this.compact(); }
     }
 
     // A node freed from `owner`: its parameters' events back in the pool, its own row's and its chunks', and its chain
@@ -2370,6 +2470,12 @@ type resource Engine {
 
     // How many whole searches of the order it has run (decision 117): the tests' seam.
     public const fn int64 searched() { return this.searchedCount; }
+
+    // The tests' oracle for the lifetime walk (AUD-53): turned on, the walk as it was runs beside it each quantum; and
+    // the slots where the two have disagreed.
+    public fn void checkWalks() { this.checkingWalks = true; }
+
+    public const fn int64 walkMismatches() { return this.walkMismatchCount; }
 
     // How many automation events it holds (decision 42).
     public const fn isize events() { return this.automation.length(); }

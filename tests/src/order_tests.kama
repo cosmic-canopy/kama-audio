@@ -639,6 +639,43 @@ unsafe fn string startAgainTakesANewPlace() {
     return "";
 }
 
+// A buffer source that feeds several nodes takes at its start the place of one just made and then connected to each,
+// in the order its connections were made (decision 119). Gains in slots 0, 1 and 2, each into the destination; a
+// buffer source in slot 3 into each, the gain in slot 0 first; and a buffer source in slot 4 into the gain in slot 1.
+// Source 3's start puts it after every other node, source 4 among them, then keeps its three connections, the oldest
+// first: each gain goes after it, the gain in slot 2, its newest connection's, nearest it, as its connects left them.
+// So every node it feeds renders it in the same quantum, the gain in slot 1 sums it after source 4, and nothing is
+// searched. Kept newest first, the gains would follow it in the order 0, 1, 2; with its newest connection alone kept,
+// the gains in slots 0 and 1 would render before it, a quantum behind.
+fn string startKeepsEachConnection(ref OfflineAudioContext context) {
+    AudioDestinationNode d = context.destination();
+    int64 dest = destinationAt(nodes: 5);
+    string why = quantumApplies(context: context, want: 0);
+    if (!why.isEmpty()) { return why; }
+    DynamicArray<GainNode> g = DynamicArray::<GainNode>.empty();
+    DynamicArray<AudioBufferSourceNode> s = DynamicArray::<AudioBufferSourceNode>.empty();
+    isize k = 0;
+    while (k < 3 && why.isEmpty()) { why = gainInto(context: context, gains: g); k = k + 1; }
+    k = 0;
+    while (k < 2 && why.isEmpty()) { why = sourceInto(context: context, sources: s); k = k + 1; }
+    if (why.isEmpty()) { why = lands(context: context, sent: 5); }
+    if (why.isEmpty()) { why = orderIs(context: context, destination: dest, want: "d 0 1 2 3 4", moment: "five nodes made"); }
+    if (!why.isEmpty()) { return why; }
+    k = 0;
+    while (k < 3 && why.isEmpty()) { why = taken(r: g[k].connect(destination: d), what: "a gain to the destination"); k = k + 1; }
+    k = 0;
+    while (k < 3 && why.isEmpty()) { why = taken(r: s[0].connect(destination: g[k]), what: "source 3 to a gain"); k = k + 1; }
+    if (why.isEmpty()) { why = taken(r: s[1].connect(destination: g[1]), what: "source 4 to the gain in slot 1"); }
+    if (why.isEmpty()) { why = lands(context: context, sent: 7); }
+    if (why.isEmpty()) { why = orderIs(context: context, destination: dest, want: "3 2 0 4 1 d", moment: "the five connected"); }
+    if (!why.isEmpty()) { return why; }
+    why = taken(r: s[0].start(when: 0, offset: 0, duration: Optional::None), what: "source 3's start");
+    if (why.isEmpty()) { why = lands(context: context, sent: 2); }
+    if (why.isEmpty()) { why = orderIs(context: context, destination: dest, want: "4 3 2 1 0 d", moment: "source 3 started"); }
+    if (why.isEmpty()) { why = searches(context: context, want: 1, moment: "a start of a source into three nodes"); }
+    return why;
+}
+
 // ---- at random --------------------------------------------------------------------------------------------------------
 
 comptime int64 GAINS = 10;          // the gains a random case makes; the destination is node GAINS of its mirror
@@ -840,6 +877,8 @@ unsafe fn void orderTests(ref Tally t) {
               why: sumsInStartOrder());
     t.verdict(name: "order: a buffer source that starts again is summed last, as one just made",
               why: startAgainTakesANewPlace());
+    withLinks(t: t, name: "order: a buffer source into several nodes keeps each of its connections at its start, the oldest first",
+              nodes: 5, backlog: 16, connections: 8, body: startKeepsEachConnection);
     t.verdict(name: "order: random graphs changed at random keep the whole search's rule, quantum after quantum",
               why: atRandom());
 }

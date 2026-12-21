@@ -15,9 +15,9 @@
 //   same on every platform, or, with none given, one seeded from the OS at its make, so each run draws its own.
 // - **Its voices play on voice nodes it makes once** (decisions 119 and 121): at its make, `voiceCapacity` of them and
 //   `fadeCapacity` more, the lower tier's `VoiceNode`, each wired into the master and kept until its drop. A play makes
-//   no node. A voice node is free once no voice is on it and an update has read its last playback's end, so one fading
-//   out after its voice was stopped or stolen is not; the `fadeCapacity` more are what such fades play out on while
-//   every voice plays. A context with no room for the nodes, their connections or their parameters refuses the make.
+//   no node. A voice node is free once an update has read its last playback's end, so one fading out after its voice
+//   was stopped or stolen is not; the `fadeCapacity` more are what such fades play out on while every voice plays. A
+//   context with no room for the nodes, their connections or their parameters refuses the make.
 // - **It plays a sound as a voice** (decision 103): `play(sound:)` answers a `Voice`, a value id of its slot and
 //   generation, and holds copies of the sound, of its bus and of its variation's buffer. The next `update()`, before
 //   the context's (decision 104), gives each of the frame's plays a free voice node, the most important first, sets it
@@ -170,12 +170,13 @@ type value Setting {
 }
 
 // One of the mixer's voice nodes (decisions 119 and 121), made at the mixer's make and played by one voice after
-// another: the node; the level of the bus it is wired into; the voice on it; whether it plays, started and its end not
-// yet read; and what it was last set to, so a play sets only what differs.
+// another: the node; the level of the bus it is wired into; whether it plays, started and its end not yet read; and
+// what it was last set to, so a play sets only what differs. A voice holds its node from the update that starts it,
+// which gives it the node and starts it in one step, to the update that reads its end, which frees the voice: so a
+// node at rest has no voice on it, and one a stopped or stolen voice left plays on until its fade's end is read.
 type resource Seat {
     VoiceNode node;
     Optional<GainNode> into;       // the level of the bus it feeds: none when it feeds none
-    int64 owner = 0;               // the voice on it, 0 once that voice is freed
     bool busy = false;             // started, and no update has read its end
     float32 level = 1;             // its gain as last set
     float32 detune = 0;            // its detune as last set
@@ -191,14 +192,8 @@ type resource Seat {
         this.into = Optional::Some(value: give into);
     }
 
-    // Whether a play may take it: no voice is on it, and it is at rest, never started or its end read.
-    public const fn bool free() { return this.owner == 0 && !this.busy; }
-
-    // The voice `voice` takes it.
-    public fn void take(int64 voice) { this.owner = voice; }
-
-    // Its voice was freed: it is free once it is at rest.
-    public fn void leave() { this.owner = 0; }
+    // Whether a play may take it: it is at rest, never started or its end read.
+    public const fn bool free() { return !this.busy; }
 
     // Its voice's playback was started.
     public fn void began() { this.busy = true; }
@@ -364,9 +359,6 @@ type resource VoiceRow {
     public fn Bus bus() { return copy this.out; }
 
     public fn AudioBuffer samples() { return copy this.buffer; }
-
-    // Whether an update has given it a voice node.
-    public const fn bool seated() { return this.seat >= 0; }
 
     // Its voice node's place among the mixer's, or -1.
     public const fn isize seatIndex() { return this.seat; }
@@ -726,8 +718,8 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
     // A frame's work (decision 10): the listener and each voice at an emitter moved, the frame's plays given a voice
     // node and started, then the context's update, then the upper tier's: each voice freed before its start was read
     // takes it now (decision 111); each voice whose playback the update read as ended is freed, its slot free at its
-    // next generation; each voice node whose playback's end it read is at rest, free for a play once no voice is on
-    // it; and each at rest wired into a bus since dropped is cut from it.
+    // next generation; each voice node whose playback's end it read is at rest, free for a play; and each at rest
+    // wired into a bus since dropped is cut from it.
     public fn void update() {
         this.moveListener();
         this.followEmitters();
@@ -751,24 +743,39 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
             };
             k = k + 1;
         }
-        if (this.sounds.goneCount() > 0) { this.cutGone(); }
+        if (this.sounds.anyGone()) { this.cutGone(); }
     }
 
     // Each voice node at rest that is wired into a bus since dropped, cut from it (decision 119), so the bus's row
-    // comes back; one still fading through it is left until it is at rest, and a cut the graph refuses, with the
-    // backlog full, is tried again at the next update.
+    // comes back. One still fading through it is left until it is at rest, and a cut the graph refuses, with the
+    // backlog full, is tried again: the walk runs at each update from a bus's drop until it leaves no node wired
+    // into one, and at no other, so a mixer that drops no bus pays nothing for it.
     private fn void cutGone() {
+        bool left = false;
         isize k = 0;
         while (k < this.seats.length()) {
             if (this.sounds.wiredTo(node: k) == GONE) {
-                bool cut = match (this.seats[k]) {
-                    case Some(value: s): s.free() && failed(r: s.cut()).isNone();
-                    case None: false;
-                };
-                if (cut) { this.sounds.wire(node: k, serial: UNWIRED); }
+                bool rest = match (this.seats[k]) { case Some(value: s): s.free(); case None: false; };
+                if (rest) { Result<Unit, AudioError> cut = this.cutSeat(index: k); }
+                if (this.sounds.wiredTo(node: k) == GONE) { left = true; }
             }
             k = k + 1;
         }
+        this.sounds.goneLeft(left: left);
+    }
+
+    // Cuts the mixer's `index`th voice node from the bus it feeds, and names it wired into none: the graph's refusal,
+    // with the backlog full, which changes nothing.
+    private fn Result<Unit, AudioError> cutSeat(isize index) {
+        Result<Unit, AudioError> r = match (this.seats[index]) {
+            case Some(value: s): s.cut();
+            case None: Result::Err(error: AudioError::VoiceGone);
+        };
+        match (r) {
+            case Ok(value: u): this.sounds.wire(node: index, serial: UNWIRED);
+            case Err(error: e): {}
+        };
+        return r;
     }
 
     // Frees the voice `id` names, in `slot`: what its start needs kept (decision 111), its row dropped, its voice node
@@ -778,16 +785,9 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
             case Some(value: v): Optional::Some(value: FreedRow.of(voice: id, row: v));
             case None: Optional::None;
         };
-        isize seat = match (this.voices[slot]) { case Some(value: v): v.seatIndex(); case None: -1; };
         this.freed[slot] = give kept;
         Optional<VoiceRow> none = Optional::None;
         this.voices[slot] = give none;
-        if (seat >= 0) {
-            match (this.seats[seat]) {
-                case Some(value: s): s.leave();
-                case None: {}
-            };
-        }
         this.release(id: id);
     }
 
@@ -822,22 +822,18 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
     // unheard, for an update with one (decision 121). The node is cut from the bus it fed and wired into the voice's
     // where they differ, then set (`Seat.prepare`). The graph's refusal, with no room for a command, an event or the
     // connection, leaves the node at rest and free, for the caller to free the voice.
-    private fn Result<bool, AudioError> seatVoice(isize slot, int64 id) {
+    private fn Result<bool, AudioError> seatVoice(isize slot) {
         Setting ask = match (this.voices[slot]) { case Some(value: v): v.setting(); case None: Setting.make(); };
         isize index = this.freeSeat(bus: ask.bus);
         if (index < 0) { return Result::Ok(value: false); }
         int64 into = this.sounds.wiredTo(node: index);
         if (into != ask.bus) {
             if (into != UNWIRED) {
-                Result<Unit, AudioError> cut = match (this.seats[index]) {
-                    case Some(value: s): s.cut();
-                    case None: Result::Err(error: AudioError::VoiceGone);
-                };
+                Result<Unit, AudioError> cut = this.cutSeat(index: index);
                 match (cut) {
                     case Ok(value: u): {}
                     case Err(error: e): { return Result::Err(error: e); }
                 };
-                this.sounds.wire(node: index, serial: UNWIRED);
             }
             Optional<Bus> out = match (this.voices[slot]) {
                 case Some(value: v): Optional::Some(value: v.bus());
@@ -884,25 +880,19 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
             }
             case None: {}
         };
-        match (this.seats[index]) {
-            case Some(value: s): s.take(voice: id);
-            case None: {}
-        };
         return Result::Ok(value: true);
     }
 
-    // Starts the voice `id` names, one of the frame's plays: given a voice node and set, if it has none, then its
-    // playback started at 0, Web Audio's "now". With no node free it waits. One the graph refuses is freed, unheard.
+    // Starts the voice `id` names, one of the frame's plays, which has no node: given a voice node and set, then its
+    // playback started at 0, Web Audio's "now". With no node free it waits. One the graph refuses is freed, unheard,
+    // so no voice holds a node it was not started on.
     private fn void startVoice(int64 id) {
         isize slot = cast<isize>(slotOf(id: id));
-        bool seated = match (this.voices[slot]) { case Some(value: v): v.seated(); case None: false; };
-        if (!seated) {
-            Result<bool, AudioError> sat = this.seatVoice(slot: slot, id: id);
-            match (sat) {
-                case Ok(value: took): { if (!took) { return; } }
-                case Err(error: e): { this.freeVoice(slot: slot, id: id); return; }
-            };
-        }
+        Result<bool, AudioError> sat = this.seatVoice(slot: slot);
+        match (sat) {
+            case Ok(value: took): { if (!took) { return; } }
+            case Err(error: e): { this.freeVoice(slot: slot, id: id); return; }
+        };
         Result<Unit, AudioError> r = match (this.voices[slot]) {
             case Some(value: v): v.start();
             case None: Result::Err(error: AudioError::VoiceGone);

@@ -349,6 +349,55 @@ unsafe fn string followsItsEmitter() {
     return sameAs(got: got, want: want, frames: 2048);
 }
 
+// A voice is heard, from its first frame, where its emitter is at the update that starts it, and follows it from there
+// (decisions 110 and 119): played at an emitter at -2, 0, 0, which moves to 2, 0.5, -1 before that update, it starts
+// there with no glide; the emitter moved back to -2, 0, 0 after the update, the voice glides back over 10 ms from the
+// next. Every frame is what a panner made by hand at 2, 0.5, -1 renders, given the move back at the same update.
+unsafe fn string movedBeforeItsStart() {
+    OfflineAudioContextOptions o = stereoOf(length: 1024);
+    Optional<Mixer<OfflineAudioContext>> rm = placedMixer(options: o, emitters: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<Emitter, AudioError> re = Emitter.make(mixer: m, options: emitterAt(x: -2, y: 0, z: 0));
+    Emitter e = match (give re) { case Ok(value: x): give x; case Err(error: w): { string n = named(e: w); return "the emitter was ${n}"; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: w): { return "the render was refused"; } };
+    Result<Sound, AudioError> rs = soundIn(mixer: m, frames: 1024, value: 0.5, options: placedOptions());
+    Sound s = match (give rs) { case Ok(value: x): give x; case Err(error: w): { return "the sound was refused"; } };
+    string why = "";
+    Voice v = voiceOf(r: m.playAt(sound: s, emitter: e), why: why, what: "the play at the emitter");
+    if (why.isEmpty()) { why = takes(r: e.setPosition(x: 2, y: 0.5, z: -1), what: "the emitter's move before the update"); }
+    if (!why.isEmpty()) { return why; }
+    updates(mixer: m, count: 1);
+    why = takes(r: e.setPosition(x: -2, y: 0, z: 0), what: "the emitter's move back");
+    if (!why.isEmpty()) { return why; }
+    updates(mixer: m, count: 7);
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    AudioBuffer got = match (give ready) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    Optional<OfflineAudioContext> rc = contextOf(options: o);
+    OfflineAudioContext c = match (give rc) { case Some(value: x): give x; case None: { return "the hand-made context was refused"; } };
+    Result<RenderRequest, AudioError> hs = c.startRendering();
+    RenderRequest hr = match (give hs) { case Ok(value: q): give q; case Err(error: w): { return "the hand-made render was refused"; } };
+    Optional<Scene> rsc = sceneIn(context: c, frames: 1024, value: 0.5, options: pannerAt(x: 2, y: 0.5, z: -1));
+    Scene scene = match (give rsc) { case Some(value: x): give x; case None: { return "the hand-made graph was refused"; } };
+    contextUpdates(context: c, count: 1);
+    why = glideTo(param: scene.positionX(), to: -2, glide: 0.01, what: "the hand-made x");
+    if (why.isEmpty()) { why = glideTo(param: scene.positionY(), to: 0, glide: 0.01, what: "the hand-made y"); }
+    if (why.isEmpty()) { why = glideTo(param: scene.positionZ(), to: 0, glide: 0.01, what: "the hand-made z"); }
+    if (!why.isEmpty()) { return why; }
+    contextUpdates(context: c, count: 7);
+    Optional<AudioBuffer> hready = readyIn(r: hr);
+    AudioBuffer want = match (give hready) { case Some(value: x): give x; case None: { return "the hand-made render was not ready"; } };
+    // The voice starts on the right, and has glided to the left by the render's end.
+    float32 l0 = sampleIn(b: want, channel: 0, frame: 64);
+    float32 r0 = sampleIn(b: want, channel: 1, frame: 64);
+    float32 l1 = sampleIn(b: want, channel: 0, frame: 1000);
+    float32 r1 = sampleIn(b: want, channel: 1, frame: 1000);
+    if (!(r0 > l0) || !(l1 > r1)) {
+        return "the panner made by hand held ${l0} and ${r0} at frame 64 and ${l1} and ${r1} at frame 1,000, not right then left";
+    }
+    return sameAs(got: got, want: want, frames: 1024);
+}
+
 // A voice holds where its emitter was last set once the emitter is dropped: moved to -1, 0, 0 and dropped before the
 // update, the voice glides there, and a new emitter, made at once in the place the drop gave back (one declared), moves
 // it nowhere.
@@ -1314,6 +1363,8 @@ unsafe fn string startsByDistance() {
 unsafe fn void emitterTests(ref Tally t) {
     t.verdict(name: "emitters: a placed sound played at an emitter is heard there, as a panner made by hand", why: atItsEmitter());
     t.verdict(name: "emitters: a voice follows its emitter, gliding over 10 ms, a smoothing time of 0 a step", why: followsItsEmitter());
+    t.verdict(name: "emitters: a voice starts where its emitter is at the update that starts it, and follows it from there",
+              why: movedBeforeItsStart());
     t.verdict(name: "emitters: a voice holds where its dropped emitter was last set, the place free at once", why: holdsWhereItWas());
     t.verdict(name: "emitters: a placed sound played at a position is heard there with its own distance settings",
               why: atAPosition());

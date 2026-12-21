@@ -2482,10 +2482,12 @@ public API alone (decision 2), so a program could build it itself.
   voice and started at 0, Web Audio's "now", so it is heard from the quantum that flush lands in, as a start at the
   call would be. A voice stopped or stolen before that update is never heard, takes no voice node and takes no command
   to end.
-- **A voice node is free when no voice is on it and it is at rest,** never started, or its playback's end read by an
-  update (decision 115). A play takes, of those free, the first wired into its sound's bus; else the first wired into
-  none; else the first wired into a bus since dropped; else the first, which is cut from the bus it fed. A node not
-  wired into the voice's bus is wired into it, a cut and a connection, two commands (§ Buses).
+- **A voice node is free when it is at rest,** never started, or its playback's end read by an update (decision
+  115). A voice holds its node from the update that starts it to the one that reads its end, which frees the voice, so
+  a node at rest has no voice on it, and one a stopped or stolen voice left is not free until its fade's end is read.
+  A play takes, of those free, the first wired into its sound's bus; else the first wired into none; else the first
+  wired into a bus since dropped; else the first, which is cut from the bus it fed. A node not wired into the voice's
+  bus is wired into it, a cut and a connection, two commands (§ Buses).
 - **The node is set to the voice, and only what differs from what it last played with is sent** (decision 119):
   - its buffer, always, which sends nothing until its start;
   - its level, its pitch and its 2D-to-3D level, 1 placed and 0 unplaced (decision 118), a command each where it
@@ -2511,7 +2513,8 @@ public API alone (decision 2), so a program could build it itself.
   the new one starts at 640.
 - **The frame's starts go most important first** (§ Limits and stealing). A start the graph refuses, with no room for
   its buffer, its commands or an event of its place's, frees the voice unheard, its voice node left at rest and free,
-  what was set on it before the refusal kept for its next voice to set again where it differs. So with room for fewer
+  what was set on it before the refusal kept for its next voice to set again where it differs, and a node cut from
+  the bus it fed before the refusal left wired into none, for its next voice to wire. So with room for fewer
   starts than plays the least important are those refused, and with voice nodes for fewer, those that wait. A voice
   refused has an id that names nothing, as a voice's that ended does.
 - **A play takes the variation its sound's rule picks** (§ The picks), a variation weighted 0 never.

@@ -8,7 +8,8 @@
 // - **It names the bus each of the mixer's voice nodes feeds** (decisions 119 and 121): every bus has a serial, the
 //   master's the first, and the table holds, for each voice node, the serial of the bus it is wired into, or `UNWIRED`.
 //   A bus's state, at its drop, marks each node still wired into it `GONE`, so the mixer's next update cuts those at
-//   rest from a bus no one can play into again, and its row comes back.
+//   rest from a bus no one can play into again, and its row comes back. The mixer walks its nodes for that only from
+//   such a drop until a walk leaves none marked.
 // - **`EmitterPlace`** is where an emitter was last set and the seconds its moves glide over, drawn from the mixer's
 //   memory and shared by the emitter and each voice playing at it, so a voice holds where its emitter last was once the
 //   emitter is dropped (decision 104).
@@ -57,7 +58,7 @@ type resource MixerState {
     float32 rate = 0;            // the context's sample rate
     FixedArray<int64, AudioMemory> wired;   // the serial of the bus each voice node feeds, `UNWIRED` or `GONE`
     int64 serials = 0;           // the buses made, the master among them: the last serial given
-    isize gone = 0;              // the voice nodes wired into a bus since dropped
+    bool dropped = false;        // a bus dropped, and the mixer has not yet found every voice node cut from one
 
     // `wired` is the table of the mixer's voice nodes, drawn by the mixer before this, each `UNWIRED`.
     public ctor make(AudioMemory memory, isize soundCapacity, isize busCapacity, isize emitterCapacity, float32 sampleRate,
@@ -113,10 +114,7 @@ type resource MixerState {
     public const fn int64 wiredTo(isize node) { return this.wired[node]; }
 
     // Records that the voice node `node` feeds the bus of `serial`, or `UNWIRED` none.
-    public fn void wire(isize node, int64 serial) {
-        if (this.wired[node] == GONE) { this.gone = this.gone - 1; }
-        this.wired[node] = serial;
-    }
+    public fn void wire(isize node, int64 serial) { this.wired[node] = serial; }
 
     // The bus of `serial` dropped: each voice node still wired into it is marked `GONE`.
     public fn void busGone(int64 serial) {
@@ -124,14 +122,18 @@ type resource MixerState {
         while (i < this.wired.length()) {
             if (this.wired[i] == serial) {
                 this.wired[i] = GONE;
-                this.gone = this.gone + 1;
+                this.dropped = true;
             }
             i = i + 1;
         }
     }
 
-    // The voice nodes wired into a bus since dropped, which the mixer has yet to cut.
-    public const fn isize goneCount() { return this.gone; }
+    // Whether a voice node may still be wired into a bus since dropped: from such a bus's drop until the mixer's
+    // walk of its nodes leaves none.
+    public const fn bool anyGone() { return this.dropped; }
+
+    // The mixer walked its voice nodes: `left`, whether one is still wired into a bus since dropped.
+    public fn void goneLeft(bool left) { this.dropped = left; }
 }
 
 // Where an emitter was last set, and the seconds its moves glide over (decisions 104 and 110), shared by the emitter and

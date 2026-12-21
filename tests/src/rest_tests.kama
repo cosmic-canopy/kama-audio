@@ -11,7 +11,8 @@
 // The tests count the work through the package's seams: the parameters a quantum ended, the owners whose rows it
 // staged, the nodes it rendered, and the parameters an update placed and dropped.
 
-import { Tally, named, quantumIn, flushIn, gainIn, bufferOf, countedIn, audio::OfflineAudioContext,
+import { Tally, named, quantumIn, flushIn, gainIn, bufferOf, countedIn, idAt, refusedIn, forgeConnectIn, forgePannerIn,
+         forgeChainIn, rendered as renderAll, holds, audio::OfflineAudioContext,
          audio::OfflineAudioContextOptions, audio::AudioError, audio::GainNode, audio::AudioParam, audio::VoiceNode,
          audio::VoiceOptions, audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, audio::AudioBuffer,
          audio::AudioBufferOptions, audio::AudioDestinationNode, audio::ConstantSourceNode, audio::ConstantSourceOptions,
@@ -43,13 +44,15 @@ fn int64 workOf(ref OfflineAudioContext context, int32 what) {
     return match (got) { case Some(value: n): n; case None: -1; };
 }
 
-// "" when the last quantum ended `ended` parameters, staged `staged` owners' rows and rendered `rendered` nodes.
-fn string worked(ref OfflineAudioContext context, int64 ended, int64 staged, int64 rendered, const ref string moment) {
+// "" when the last quantum ended `ended` parameters, staged `staged` owners' rows and rendered `nodes` nodes. (Its
+// last count is not named `rendered`: the helper of that name is imported under another, and kama keeps the first
+// name taken all the same, KAMA_GAPS.md's KAUD-25.)
+fn string worked(ref OfflineAudioContext context, int64 ended, int64 staged, int64 nodes, const ref string moment) {
     int64 e = workOf(context: context, what: ENDED);
     int64 s = workOf(context: context, what: STAGED);
     int64 r = workOf(context: context, what: RENDERED);
-    if (e == ended && s == staged && r == rendered) { return ""; }
-    return "${moment}: the quantum ended ${e} parameters, staged ${s} owners' rows and rendered ${r} nodes, where ${ended}, ${staged} and ${rendered} were due";
+    if (e == ended && s == staged && r == nodes) { return ""; }
+    return "${moment}: the quantum ended ${e} parameters, staged ${s} owners' rows and rendered ${r} nodes, where ${ended}, ${staged} and ${nodes} were due";
 }
 
 // A context of `nodes` declared nodes, not yet rendering; or none, with why.
@@ -112,15 +115,15 @@ fn string restCostsNothing() {
     // Each parameter made is ended once, 72 of them, and a chunk's second where its node has an odd count.
     int64 first = workOf(context: context, what: ENDED);
     if (first < 72 || first > 76) { return "the quantum the makes land in ended ${first} parameters, where the 72 made, and no more than their chunks' 76, were due"; }
-    why = worked(context: context, ended: first, staged: 8, rendered: 4, moment: "the quantum the makes land in");
+    why = worked(context: context, ended: first, staged: 8, nodes: 4, moment: "the quantum the makes land in");
     if (!why.isEmpty()) { return why; }
     applied = quantumIn(context: context);
-    why = worked(context: context, ended: 0, staged: 8, rendered: 4, moment: "the quantum after, the snapshot's other copy");
+    why = worked(context: context, ended: 0, staged: 8, nodes: 4, moment: "the quantum after, the snapshot's other copy");
     if (!why.isEmpty()) { return why; }
     int64 q = 0;
     while (q < 3) {
         applied = quantumIn(context: context);
-        why = worked(context: context, ended: 0, staged: 0, rendered: 4, moment: "a quantum at rest");
+        why = worked(context: context, ended: 0, staged: 0, nodes: 4, moment: "a quantum at rest");
         if (!why.isEmpty()) { return why; }
         q = q + 1;
     }
@@ -128,13 +131,13 @@ fn string restCostsNothing() {
     // side a publish later, and is staged whole then, once.
     context.update();
     applied = quantumIn(context: context);
-    why = worked(context: context, ended: 0, staged: 0, rendered: 4, moment: "the quantum after an update, on a copy already whole");
+    why = worked(context: context, ended: 0, staged: 0, nodes: 4, moment: "the quantum after an update, on a copy already whole");
     if (!why.isEmpty()) { return why; }
     applied = quantumIn(context: context);
-    why = worked(context: context, ended: 0, staged: 8, rendered: 4, moment: "the quantum the copy the update let go comes back in");
+    why = worked(context: context, ended: 0, staged: 8, nodes: 4, moment: "the quantum the copy the update let go comes back in");
     if (!why.isEmpty()) { return why; }
     applied = quantumIn(context: context);
-    return worked(context: context, ended: 0, staged: 0, rendered: 4, moment: "a quantum at rest, every copy whole");
+    return worked(context: context, ended: 0, staged: 0, nodes: 4, moment: "a quantum at rest, every copy whole");
 }
 
 // ---- a parameter with something to do ---------------------------------------------------------------------------------
@@ -151,8 +154,9 @@ fn int64 quantaEndingOne(ref OfflineAudioContext context, int64 most) {
 }
 
 // A gain at rest, then: a value set ends its parameter in the quantum it lands in and no more; a set at a frame to
-// come ends it each quantum until one begins at or after the frame; a ramp, each quantum until one begins at or after
-// its end; and a target, which never holds its value, every quantum.
+// come ends it each quantum until one begins at or after the frame, its rows staged only once its value changes; a
+// ramp, each quantum until one begins at or after its end; a curve, the same; and a target, which never holds its
+// value, every quantum.
 fn string endsWhileItHasWork() {
     string why = "";
     Optional<OfflineAudioContext> made = contextOf(nodes: 8, perUpdate: 128, why: why);
@@ -174,15 +178,37 @@ fn string endsWhileItHasWork() {
     why = tookIt(r: p.setValueAtTime(value: 0.5, startTime: 1024.0 / 48000.0), what: "a set at frame 1024");
     if (!why.isEmpty()) { return why; }
     sent = flushIn(context: context);
-    n = quantaEndingOne(context: context, most: 16);
-    if (n != 5) { return "a set four quanta on ended its parameter in ${n} quanta where 5, to the quantum from its frame, were due"; }
+    // Its parameter is ended in each of the five, and its rows staged only where its value changed: in the quantum
+    // from its frame, and in the one after, the snapshot's other copy.
+    int64 q = 0;
+    while (q < 6) {
+        applied = quantumIn(context: context);
+        why = worked(context: context, ended: q < 5 ? 1 : 0, staged: q < 4 ? 0 : 1, nodes: 2, moment: "quantum ${q} of a set four quanta on");
+        if (!why.isEmpty()) { return why; }
+        q = q + 1;
+    }
     // Frame 1280 next: a ramp to frame 1920 runs through five quanta, and is passed in the quantum from 1920.
     why = tookIt(r: p.linearRampToValueAtTime(value: 1, endTime: 1920.0 / 48000.0), what: "a ramp to frame 1920");
     if (!why.isEmpty()) { return why; }
     sent = flushIn(context: context);
     n = quantaEndingOne(context: context, most: 16);
     if (n != 6) { return "a ramp five quanta long ended its parameter in ${n} quanta where 6, to the quantum from its end, were due"; }
-    why = tookIt(r: p.setTargetAtTime(target: 0, startTime: 2176.0 / 48000.0, timeConstant: 0.01), what: "a target");
+    // Frame 2176 next: a curve of three quanta from it ends at frame 2560, and is passed in the quantum from its end.
+    DynamicArray<float32> values = DynamicArray::<float32>.empty();
+    values.add(item: 1);
+    values.add(item: 0.25);
+    values.add(item: 0.75);
+    Result<Unit, AudioError> curved = Result::Ok(value: Unit::Unit);
+    borrow values.view() as view {
+        curved = p.setValueCurveAtTime(values: view, startTime: 2176.0 / 48000.0, duration: 384.0 / 48000.0);
+    }
+    why = tookIt(r: curved, what: "a curve from frame 2176");
+    if (!why.isEmpty()) { return why; }
+    sent = flushIn(context: context);
+    n = quantaEndingOne(context: context, most: 16);
+    if (n != 4) { return "a curve three quanta long ended its parameter in ${n} quanta where 4, to the quantum from its end, were due"; }
+    // Frame 2816 next.
+    why = tookIt(r: p.setTargetAtTime(target: 0, startTime: 2816.0 / 48000.0, timeConstant: 0.01), what: "a target");
     if (!why.isEmpty()) { return why; }
     sent = flushIn(context: context);
     n = quantaEndingOne(context: context, most: 40);
@@ -210,7 +236,7 @@ fn string playingStagesItsRows() {
     isize applied = quantumIn(context: context);
     applied = quantumIn(context: context);
     applied = quantumIn(context: context);
-    why = worked(context: context, ended: 0, staged: 0, rendered: 1, moment: "a source not started");
+    why = worked(context: context, ended: 0, staged: 0, nodes: 1, moment: "a source not started");
     if (!why.isEmpty()) { return why; }
     why = tookIt(r: s.start(when: 0, offset: 0, duration: Optional::None), what: "the start");
     if (!why.isEmpty()) { return why; }
@@ -218,15 +244,131 @@ fn string playingStagesItsRows() {
     int64 q = 0;
     while (q < 3) {
         applied = quantumIn(context: context);
-        why = worked(context: context, ended: 0, staged: 1, rendered: 2, moment: "a quantum the source plays in");
+        why = worked(context: context, ended: 0, staged: 1, nodes: 2, moment: "a quantum the source plays in");
         if (!why.isEmpty()) { return why; }
         q = q + 1;
     }
     applied = quantumIn(context: context);
-    why = worked(context: context, ended: 0, staged: 1, rendered: 1, moment: "the quantum after its end, the snapshot's other copy");
+    why = worked(context: context, ended: 0, staged: 1, nodes: 1, moment: "the quantum after its end, the snapshot's other copy");
     if (!why.isEmpty()) { return why; }
     applied = quantumIn(context: context);
-    return worked(context: context, ended: 0, staged: 0, rendered: 1, moment: "a quantum once it has ended");
+    return worked(context: context, ended: 0, staged: 0, nodes: 1, moment: "a quantum once it has ended");
+}
+
+// A buffer source playing a long buffer, then paused with no fade: once the pause has landed its playhead holds, so
+// its rows are staged no more, though it is still rendered; resumed, they are staged each quantum again.
+fn string pausedStagesNothing() {
+    string why = "";
+    Optional<OfflineAudioContext> made = contextOf(nodes: 8, perUpdate: 128, why: why);
+    OfflineAudioContext context = match (give made) { case Some(value: c): give c; case None: { return why; } };
+    Result<AudioBuffer, AudioError> mb = AudioBuffer.make(options: AudioBufferOptions.make(length: 128 * 64, sampleRate: 48000));
+    AudioBuffer buffer = match (give mb) { case Ok(value: b): give b; case Err(error: e): { return "the buffer was refused"; } };
+    Result<AudioBufferSourceNode, AudioError> ms = AudioBufferSourceNode.make(context: context, options: AudioBufferSourceOptions.make());
+    AudioBufferSourceNode s = match (give ms) { case Ok(value: n): give n; case Err(error: e): { return "the source was refused"; } };
+    AudioDestinationNode d = context.destination();
+    why = tookIt(r: s.setBuffer(buffer: give buffer), what: "the buffer's set");
+    if (why.isEmpty()) { why = tookIt(r: s.connect(destination: d), what: "the connect"); }
+    if (why.isEmpty()) { why = tookIt(r: s.start(when: 0, offset: 0, duration: Optional::None), what: "the start"); }
+    if (!why.isEmpty()) { return why; }
+    isize sent = flushIn(context: context);
+    isize applied = quantumIn(context: context);
+    applied = quantumIn(context: context);
+    applied = quantumIn(context: context);
+    why = worked(context: context, ended: 0, staged: 1, nodes: 2, moment: "a quantum the source plays in");
+    if (!why.isEmpty()) { return why; }
+    why = tookIt(r: s.pause(when: 0, fade: 0), what: "the pause");
+    if (!why.isEmpty()) { return why; }
+    sent = flushIn(context: context);
+    // The quantum the pause lands in, and the one after, the snapshot's other copy, may each stage its last move.
+    applied = quantumIn(context: context);
+    applied = quantumIn(context: context);
+    int64 q = 0;
+    while (q < 4) {
+        applied = quantumIn(context: context);
+        why = worked(context: context, ended: 0, staged: 0, nodes: 2, moment: "a quantum the source is paused in");
+        if (!why.isEmpty()) { return why; }
+        q = q + 1;
+    }
+    why = tookIt(r: s.resume(when: 0, fade: 0), what: "the resume");
+    if (!why.isEmpty()) { return why; }
+    sent = flushIn(context: context);
+    applied = quantumIn(context: context);
+    applied = quantumIn(context: context);
+    return worked(context: context, ended: 0, staged: 1, nodes: 2, moment: "a quantum the source plays in once resumed");
+}
+
+// ---- what no call sends -----------------------------------------------------------------------------------------------
+
+// A source at rest that a forged connection feeds is rendered all the same, so what it is fed goes where the engine
+// has always sent it: a constant of 0.75, started, forged into a constant never started that plays into the
+// destination, is heard there, as before the render passed a source at rest.
+unsafe fn string fedAtRestIsRendered() {
+    string why = "";
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 256, sampleRate: 48000);
+    o.nodeCapacity = 4;
+    o.framesPerUpdate = 256;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    ConstantSourceOptions co = ConstantSourceOptions.make();
+    co.offset = 0.75;
+    Result<ConstantSourceNode, AudioError> ma = ConstantSourceNode.make(context: context, options: co);
+    ConstantSourceNode a = match (give ma) { case Ok(value: n): give n; case Err(error: e): { return "the first constant was refused"; } };
+    Result<ConstantSourceNode, AudioError> mb = ConstantSourceNode.make(context: context, options: ConstantSourceOptions.make());
+    ConstantSourceNode b = match (give mb) { case Ok(value: n): give n; case Err(error: e): { return "the second constant was refused"; } };
+    AudioDestinationNode d = context.destination();
+    why = tookIt(r: a.start(when: 0), what: "the start");
+    if (why.isEmpty()) { why = tookIt(r: b.connect(destination: d), what: "the connect"); }
+    if (!why.isEmpty()) { return why; }
+    if (!forgeConnectIn(context: context, from: idAt(slot: 0, generation: 1), to: idAt(slot: 1, generation: 1))) {
+        return "the backlog refused the forged connect";
+    }
+    Optional<AudioBuffer> rb = renderAll(context: context);
+    AudioBuffer out = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    int64 refused = refusedIn(context: context);
+    if (refused != 0) { return "the audio side refused ${refused} of the forged commands, so the case proves nothing"; }
+    return holds(b: out, channel: 0, from: 0, to: 256, want: 0.75);
+}
+
+// A chunk chained in a later quantum than its node's make changes its owner's rows, whatever its parameters read: a
+// panner made, staged and freed leaves its chunks' values in the snapshot; a panner forged with no chunk, then, two
+// quanta on, the same chunks chained to it, has every row its own, though no value in them changed.
+unsafe fn string chainedLaterIsStaged() {
+    string why = "";
+    Optional<OfflineAudioContext> made = contextOf(nodes: 8, perUpdate: 128, why: why);
+    OfflineAudioContext context = match (give made) { case Some(value: c): give c; case None: { return why; } };
+    {
+        Result<PannerNode, AudioError> mp = PannerNode.make(context: context, options: PannerOptions.make());
+        PannerNode first = match (give mp) { case Ok(value: n): give n; case Err(error: e): { return "the panner was refused"; } };
+        isize sent = flushIn(context: context);
+        isize applied = quantumIn(context: context);
+        applied = quantumIn(context: context);
+    }
+    isize sent = flushIn(context: context);
+    isize applied = quantumIn(context: context);
+    context.update();
+    int64 forged = idAt(slot: 5, generation: 1);
+    if (!forgePannerIn(context: context, node: forged)) { return "the backlog refused the forged panner"; }
+    sent = flushIn(context: context);
+    applied = quantumIn(context: context);
+    applied = quantumIn(context: context);
+    applied = quantumIn(context: context);
+    int64 chunk = 0;
+    while (chunk < 5) {
+        if (!forgeChainIn(context: context, node: forged, chunk: chunk)) { return "the backlog refused a forged chunk"; }
+        chunk = chunk + 1;
+    }
+    sent = flushIn(context: context);
+    applied = quantumIn(context: context);
+    int64 refused = refusedIn(context: context);
+    if (refused != 0) { return "the audio side refused ${refused} of the forged commands, so the case proves nothing"; }
+    why = worked(context: context, ended: 10, staged: 1, nodes: 2, moment: "the quantum the chunks land in");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    int32 broken = restBrokenIn(context: context);
+    return broken == 0 ? "" : brokenName(broken: broken);
 }
 
 // ---- the update's own -------------------------------------------------------------------------------------------------
@@ -366,7 +508,8 @@ unsafe fn void scheduleAtRandom(ref Rng rng, ref AudioParam p, int64 frame) {
 
 // One change at random to what a case holds, the context at `frame`:
 // - most often a call on a parameter at random: a gain's, a voice's level, blend, rate or place, a buffer source's rate,
-//   a constant's offset, a panner's place, the listener's;
+//   a constant's offset, a panner's place, the listener's; or an attribute of a voice's or a panner's set, its
+//   reference distance, its rolloff or its farthest distance;
 // - a node made and connected to the destination, while its kind has fewer than it may hold, a voice and a buffer
 //   source with a buffer of a few quanta;
 // - a source started, stopped, with a fade or none, paused, resumed or looped, a refusal passed;
@@ -389,6 +532,13 @@ unsafe fn void changeAtRandom(ref Rng rng, ref OfflineAudioContext context, int6
         }
         if (kind == 1 && voices.length() > 0) {
             isize i = rng.below(n: voices.length());
+            if (rng.chance(p: 0.25)) {
+                // An attribute, set outside any timeline (decision 106).
+                float64 a = 0.5 + cast<float64>(rng.below(n: 64)) / 8.0;
+                r = which < 2 ? voices[i].setRefDistance(refDistance: a)
+                    : (which < 4 ? voices[i].setRolloffFactor(rolloffFactor: a) : voices[i].setMaxDistance(maxDistance: a));
+                return;
+            }
             AudioParam p = which == 0 ? voices[i].gain() : (which == 1 ? voices[i].spatialBlend()
                            : (which == 2 ? voices[i].playbackRate() : (which == 3 ? voices[i].positionX()
                            : (which == 4 ? voices[i].orientationZ() : voices[i].detune()))));
@@ -405,6 +555,12 @@ unsafe fn void changeAtRandom(ref Rng rng, ref OfflineAudioContext context, int6
         }
         if (kind == 4 && panners.length() > 0) {
             isize i = rng.below(n: panners.length());
+            if (rng.chance(p: 0.25)) {
+                float64 a = 0.5 + cast<float64>(rng.below(n: 64)) / 8.0;
+                r = which < 2 ? panners[i].setRefDistance(refDistance: a)
+                    : (which < 4 ? panners[i].setRolloffFactor(rolloffFactor: a) : panners[i].setMaxDistance(maxDistance: a));
+                return;
+            }
             AudioParam p = which < 2 ? panners[i].positionX() : (which < 4 ? panners[i].positionZ() : panners[i].orientationY());
             scheduleAtRandom(rng: rng, p: p, frame: frame);
         }
@@ -587,6 +743,9 @@ unsafe fn void restTests(ref Tally t) {
               why: endsWhileItHasWork());
     t.verdict(name: "rest: a playing source's rows are staged each quantum, and none once its end is in every copy",
               why: playingStagesItsRows());
+    t.verdict(name: "rest: a paused source's rows are staged no more, though it is rendered", why: pausedStagesNothing());
+    t.verdict(name: "rest: a source at rest that a forged connection feeds is rendered all the same", why: fedAtRestIsRendered());
+    t.verdict(name: "rest: a chunk chained in a later quantum than its node's make changes its owner's rows", why: chainedLaterIsStaged());
     t.verdict(name: "rest: an update places and drops the parameters with work alone",
               why: updateSettlesWhatHasWork());
     t.verdict(name: "rest: a copy of the snapshot however old is whole once staged, so a late update reads every value as last set",

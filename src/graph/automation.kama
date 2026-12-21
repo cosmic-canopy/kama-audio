@@ -32,7 +32,9 @@
 // - **A quantum the timeline does not change computes one value** (decision 41), as Chromium's `HasSampleAccurateValues`.
 // - **A quantum ends for the parameters with something to do alone** (decision 120), which are on a list threaded
 //   through the parameters' own states. A command that changes a parameter puts it there: its make, an `Assign`, an
-//   event added, a cancel, a hold. It leaves at the end of a quantum that finds it at rest: holding one value from that
+//   event added. A cancel or a hold changes nothing in a parameter at rest, and puts none there: such a parameter has at
+//   most one event, whose value it holds, and either call keeps it, cuts it, or, a ramp, ends it sooner at that value;
+//   what a hold adds it adds as an event. It leaves at the end of a quantum that finds it at rest: holding one value from that
 //   quantum's first frame on, with no event, or with one alone that has passed and holds its value after it, a set, a
 //   ramp or a curve's end. A target never rests, approaching its value for good. At rest its state is the one the end
 //   of every later quantum would leave, so none is run for it, and it costs a quantum nothing: as Chromium's
@@ -308,7 +310,6 @@ type resource Automation {
 
     // Web Audio's cancelScheduledValues: every event at or after `frame` cut, and a curve it is inside.
     @noheap public fn void cancelFrom(int64 parameter, int64 frame) {
-        this.wake(parameter: parameter);
         this.leaveFrom(at: this.lists.firstCancelled(parameter: parameter, frame: frame));
         isize gone = this.lists.removeFrom(parameter: parameter, frame: frame);
     }
@@ -318,7 +319,6 @@ type resource Automation {
     // otherwise a ramp E2 ends at `frame` at the value it has there; otherwise a target E1 stops there, a set added at its
     // value; then every event after `frame` is cut. False when the set had no room.
     @noheap public fn bool hold(int64 parameter, int64 frame) {
-        this.wake(parameter: parameter);
         int64 e1 = this.lists.lastAtOrBefore(parameter: parameter, frame: frame);
         int64 e2 = e1 == NO_EVENT ? this.lists.first(parameter: parameter) : this.lists.nextOf(at: e1);
         float64 v = this.valueAt(parameter: parameter, frame: frame);

@@ -681,8 +681,10 @@ so a quantum is a call.
 (decision 120). Four lists, each threaded through state its side keeps already, stand for four walks, and none changes
 a sample, a report or a value read: what a list leaves out is what its walk would have left as it is.
 - **The parameters with something to do** (the audio side, `audio::graph::Automation`). A parameter joins their list
-  when a command gives it work: its node's make, which resets it, a value set or assigned, an event added, a cancel
-  or a hold. A quantum's end keeps the value of each parameter listed and drops the events the rule has passed
+  when a command gives it work: its node's make, which resets it, a value assigned, or an event added, a set, a ramp,
+  a target, a curve or what a hold adds. A cancel or a hold changes nothing in a parameter at rest, and lists none:
+  such a parameter has at most one event, whose value it holds, and either call keeps it, cuts it, or, a ramp, ends
+  it sooner at that value. A quantum's end keeps the value of each parameter listed and drops the events the rule has passed
   (§ Parameters, The pool and the one rule), and a parameter it then finds **at rest** leaves the list: one with no
   event, or with one alone, at or before the quantum's first frame, that is a set, a ramp's end or a curve's end, so
   nothing more changes its value. A target never rests, its value still moving. A parameter off the list keeps the
@@ -728,21 +730,29 @@ a sample, a report or a value read: what a list leaves out is what its walk woul
 - **What stays:** a parameter a `setTargetAtTime` drives is ended every quantum for as long as the target is its last
   event, as Web Audio's target never arrives; a source paused is rendered each quantum, though its rows are staged
   only when its playhead moves; and a node that is not a source is rendered whether or not anything feeds it.
-- **Tested** (`tests/src/rest_tests.kama`, the `rest` cases, 7 of them, the first four seen red by their counts
-  against the walks over every node held, the last three, of what the lists leave out, written for the mutations;
-  the counts are read through `workedIn` and `settledIn`, and the oracle through `restBrokenIn`):
+- **Tested** (`tests/src/rest_tests.kama`, the `rest` cases, 10 of them: four seen red by their counts against the
+  walks over every node held, and six written for the mutations, the paused source's, the two of what no call sends
+  and the three of what the lists leave out; the counts are read through `workedIn` and `settledIn`, and the oracle
+  through `restBrokenIn`):
   - holding three gains and four voices never started, the quantum their makes land in ends each parameter made once
     and stages the eight owners' rows, the listener's among them; the next stages them in the snapshot's other copy;
     and from then on a quantum ends no parameter, stages no row and renders the gains and the destination alone. The
     copy an update lets go is staged, once, in the quantum it comes back in;
-  - a parameter is ended while it has something to do: a set for one quantum, a set four quanta on for five, a ramp
-    five quanta long for six, and a target at each of forty;
+  - a parameter is ended while it has something to do: a set for one quantum; a set four quanta on for five, its
+    rows staged only in the quantum from its frame and the one after, the other copy; a ramp five quanta long for
+    six; a curve three quanta long for four; and a target at each of forty;
   - a playing buffer source's rows are staged each quantum, then once more for its end in the other copy, then never;
+  - a source paused with no fade is still rendered each quantum, and its rows staged in none once its playhead
+    holds, then each quantum again once it is resumed;
+  - a source at rest that a forged connection feeds is rendered all the same: a started constant of 0.75 forged into
+    a constant never started is heard at the destination, as before the render passed a source at rest;
+  - a chunk chained in a later quantum than its node's make changes its owner's rows though no value in them did: a
+    panner forged with no chunk, then given the chunks a freed panner left, has every row its own;
   - an update places and drops for the parameters with work alone, and for none with nothing scheduled;
   - a copy of the snapshot however old is whole once staged, so an update made late reads every value as last set;
   - over 40 seeds of 160 rounds each, gains, constants, buffer sources, panners and voices made into the destination
     and let go, their parameters and the listener's set, scheduled with an event of each kind, cancelled, held and
-    changed from now, and their sources started, stopped with a fade or none, paused, resumed and looped, all at
+    changed from now, a voice's and a panner's attributes set, and their sources started, stopped with a fade or none, paused, resumed and looped, all at
     random, one to three quanta between updates, in the tests' poisoned memory: after every update the oracle finds
     each list whole and nothing left out that its walk would have changed: every parameter off the audio side's list
     at rest, its value and its snapshot's the one its timeline gives, every node the render passes a source at rest

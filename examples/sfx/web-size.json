@@ -159,6 +159,18 @@
           },
           "code": 171632,
           "why": "AUD-30's second part, step 2's part 3a as its first mutations sharpened it (d96c3be, decision 120): a cancel and a hold list no parameter, since neither changes one at rest, the only package code changed since 43e7e46's entry (src/graph/automation.kama, three lines). Read from CI's run on 436ec09 (50718554961), each leg the same to the byte, and measured again on the Mac at 436ec09: 139 B fewer after brotli."
+        },
+        {
+          "date": "2026-12-20",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 110742,
+            "sfx.js": 13853,
+            "sfx-worklet.js": 49753
+          },
+          "code": 174348,
+          "why": "The mixer's voices play on voice nodes made at its make (AUD-30's second part, step 2's part 3b; decisions 119 and 121): the make's 80 voice nodes, a play's seat, the update's starts, a voice node chosen by the bus it is wired into and set where it differs from what it holds, and the engine's place for a start in the render's order, which the loop's builds measure alone: 2,716 B more after brotli, its wasm 2,283 and its worklet's instance 427."
         }
       ]
     },
@@ -307,6 +319,17 @@
           },
           "code": 122074,
           "why": "AUD-30's second part, step 2's part 3a as its first mutations sharpened it (d96c3be, decision 120): a cancel and a hold list no parameter, since neither changes one at rest, the only package code changed since 43e7e46's entry (src/graph/automation.kama, three lines). Read from CI's run on 436ec09 (50718554961), each leg the same to the byte, and measured again on the Mac at 436ec09: 57 B fewer after brotli."
+        },
+        {
+          "date": "2026-12-20",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 111356,
+            "sfx.js": 13713
+          },
+          "code": 125069,
+          "why": "The mixer's voices play on voice nodes made at its make (AUD-30's second part, step 2's part 3b; decisions 119 and 121): the make's 80 voice nodes, a play's seat, the update's starts, a voice node chosen by the bus it is wired into and set where it differs from what it holds, and the engine's place for a start in the render's order, which the loop's builds measure alone: 2,995 B more after brotli."
         }
       ]
     }

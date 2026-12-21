@@ -8,14 +8,18 @@
 //   reaches before the feeder, go after the feeder, each kept in its turn, and the rest of that span before them.
 // - A connection that closes a cycle searches the whole graph, which mutes it; while a node is muted, a connection and
 //   a disconnect each search it, as one may close or open a cycle, and so does the free of a muted node.
+// - A node that plays a buffer takes, at each start, the place of a node just made and connected (decisions 115 and
+//   119): the order's end, then each node it feeds, and each that one reaches, after it. So a node sums what it is fed
+//   in the order their starts landed, whichever nodes they play on, and a start searches nothing.
 // The tests count the whole searches through the package's seam, and read the order a position at a time.
 
 import { Tally, named, letGo, idAt, quantumApplies, pollFrees, withLinks, taken, lands, orderAtIn, mutedIn, sounds,
-         mutedOut, feedsBefore, gainAt, constantIn, holds, countedIn, audio::OfflineAudioContext, audio::OfflineAudioContextOptions,
-         audio::AudioError, audio::GainNode, audio::AudioDestinationNode, audio::ConstantSourceNode, audio::AudioParam,
+         mutedOut, feedsBefore, gainAt, constantIn, holds, countedIn, filledOf, readyIn, audio::OfflineAudioContext,
+         audio::OfflineAudioContextOptions, audio::AudioError, audio::GainNode, audio::AudioDestinationNode,
+         audio::ConstantSourceNode, audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, audio::AudioParam,
          audio::AudioBuffer, audio::RenderRequest, audio::RenderStatus, std::collections::DynamicArray, std::random::Rng };
 
-export { orderTests };
+export { orderTests, searchedIn };
 
 // The package's seam: the whole searches of the order the audio side has run, or none by message.
 fn Optional<int64> searchedIn(ref OfflineAudioContext context) { return context.searched(); }
@@ -414,6 +418,227 @@ unsafe fn string freeThenReuse() {
     return "";
 }
 
+// ---- a start's place ----------------------------------------------------------------------------------------------------
+
+// A buffer source in `context`, added to `sources`, or "" when it was made.
+fn string sourceInto(ref OfflineAudioContext context, ref DynamicArray<AudioBufferSourceNode> sources) {
+    Result<AudioBufferSourceNode, AudioError> made = AudioBufferSourceNode.make(context: context, options: AudioBufferSourceOptions.make());
+    match (give made) {
+        case Ok(value: x): { sources.add(item: give x); return ""; }
+        case Err(error: e): { string n = named(e: e); return "a buffer source was refused: ${n}"; }
+    };
+}
+
+// A buffer source takes at its start the place of a node just made and connected (decisions 115 and 119), and
+// searches nothing. A master in slot 0, two buses into it in slots 1 and 2, buffer sources in slots 3 and 5 into the
+// first bus and in slot 4 into the second, and a constant in slot 6 into the second. Each buffer source's start puts
+// it after every other node, then its bus, the master and the destination after it, each kept in its turn: so its bus
+// sums it last, and the master sums its bus last. A constant, which starts once, keeps its make's place. While a node
+// is muted the order is the whole search's, and a start moves nothing and asks for no search.
+fn string startTakesItsPlace(ref OfflineAudioContext context) {
+    AudioDestinationNode d = context.destination();
+    int64 dest = destinationAt(nodes: 9);
+    string why = quantumApplies(context: context, want: 0);
+    if (!why.isEmpty()) { return why; }
+    DynamicArray<GainNode> g = DynamicArray::<GainNode>.empty();
+    DynamicArray<AudioBufferSourceNode> s = DynamicArray::<AudioBufferSourceNode>.empty();
+    isize k = 0;
+    while (k < 3 && why.isEmpty()) { why = gainInto(context: context, gains: g); k = k + 1; }
+    k = 0;
+    while (k < 3 && why.isEmpty()) { why = sourceInto(context: context, sources: s); k = k + 1; }
+    if (!why.isEmpty()) { return why; }
+    Optional<ConstantSourceNode> rk = constantIn(context: context, offset: 1);
+    ConstantSourceNode constant = match (give rk) { case Some(value: x): give x; case None: { return "the constant was refused"; } };
+    why = lands(context: context, sent: 7);
+    if (!why.isEmpty()) { return why; }
+    why = orderIs(context: context, destination: dest, want: "d 0 1 2 3 4 5 6", moment: "seven nodes made");
+    if (!why.isEmpty()) { return why; }
+    why = taken(r: g[1].connect(destination: g[0]), what: "the first bus to the master");
+    if (why.isEmpty()) { why = taken(r: g[2].connect(destination: g[0]), what: "the second bus to the master"); }
+    if (why.isEmpty()) { why = taken(r: g[0].connect(destination: d), what: "the master to the destination"); }
+    if (why.isEmpty()) { why = taken(r: s[0].connect(destination: g[1]), what: "source 3 to the first bus"); }
+    if (why.isEmpty()) { why = taken(r: s[1].connect(destination: g[2]), what: "source 4 to the second bus"); }
+    if (why.isEmpty()) { why = taken(r: s[2].connect(destination: g[1]), what: "source 5 to the first bus"); }
+    if (why.isEmpty()) { why = taken(r: constant.connect(destination: g[2]), what: "the constant to the second bus"); }
+    if (why.isEmpty()) { why = lands(context: context, sent: 7); }
+    if (why.isEmpty()) { why = orderIs(context: context, destination: dest, want: "3 4 5 1 6 2 0 d", moment: "the seven connected"); }
+    if (!why.isEmpty()) { return why; }
+    // Source 3 starts: after every node, and its bus, the master and the destination after it.
+    why = taken(r: s[0].start(when: 0, offset: 0, duration: Optional::None), what: "source 3's start");
+    if (why.isEmpty()) { why = lands(context: context, sent: 2); }
+    if (why.isEmpty()) { why = orderIs(context: context, destination: dest, want: "4 5 6 2 3 1 0 d", moment: "source 3 started"); }
+    if (!why.isEmpty()) { return why; }
+    // The constant starts: it keeps its place.
+    why = taken(r: constant.start(when: 0), what: "the constant's start");
+    if (why.isEmpty()) { why = lands(context: context, sent: 1); }
+    if (why.isEmpty()) { why = orderIs(context: context, destination: dest, want: "4 5 6 2 3 1 0 d", moment: "the constant started"); }
+    if (!why.isEmpty()) { return why; }
+    // Source 5 starts: the first bus sums it after source 3.
+    why = taken(r: s[2].start(when: 0, offset: 0, duration: Optional::None), what: "source 5's start");
+    if (why.isEmpty()) { why = lands(context: context, sent: 2); }
+    if (why.isEmpty()) { why = orderIs(context: context, destination: dest, want: "4 6 2 3 5 1 0 d", moment: "source 5 started"); }
+    if (!why.isEmpty()) { return why; }
+    // Source 4 starts: the second bus sums it after the constant, and the master the second bus after the first.
+    why = taken(r: s[1].start(when: 0, offset: 0, duration: Optional::None), what: "source 4's start");
+    if (why.isEmpty()) { why = lands(context: context, sent: 2); }
+    if (why.isEmpty()) { why = orderIs(context: context, destination: dest, want: "6 3 5 1 4 2 0 d", moment: "source 4 started"); }
+    if (why.isEmpty()) { why = searches(context: context, want: 1, moment: "three starts"); }
+    if (!why.isEmpty()) { return why; }
+    // A gain in slot 7 and a buffer source in slot 8, into the first bus; then the gain into itself, a cycle, muted.
+    why = gainInto(context: context, gains: g);
+    if (why.isEmpty()) { why = sourceInto(context: context, sources: s); }
+    if (why.isEmpty()) { why = taken(r: s[3].connect(destination: g[1]), what: "source 8 to the first bus"); }
+    if (why.isEmpty()) { why = lands(context: context, sent: 3); }
+    if (why.isEmpty()) { why = orderIs(context: context, destination: dest, want: "6 3 5 4 2 7 8 1 0 d", moment: "source 8 connected"); }
+    if (!why.isEmpty()) { return why; }
+    GainNode itself = copy g[3];
+    why = taken(r: g[3].connect(destination: itself), what: "the gain's connect to itself");
+    if (why.isEmpty()) { why = lands(context: context, sent: 1); }
+    if (why.isEmpty()) { why = searches(context: context, want: 2, moment: "a cycle closed"); }
+    if (why.isEmpty()) { why = mutedOut(context: context, node: gainAt(n: 7), what: "the gain into itself"); }
+    if (!why.isEmpty()) { return why; }
+    string was = orderText(context: context, destination: dest);
+    why = taken(r: s[3].start(when: 0, offset: 0, duration: Optional::None), what: "source 8's start");
+    if (why.isEmpty()) { why = lands(context: context, sent: 2); }
+    if (why.isEmpty()) { why = orderIs(context: context, destination: dest, want: was, moment: "source 8 started while a node is muted"); }
+    if (why.isEmpty()) { why = searches(context: context, want: 2, moment: "a start while a node is muted"); }
+    return why;
+}
+
+// The sample at frame 256 of a render of three buffer sources into a gain, the `bigMade`th made playing 1 and the
+// other two 2^-24, half the step between 1 and the float32 above it, each started after the first update, the
+// `bigStarted`th started the one playing 1; made before the context's first quantum, or with `late` after it. A sum
+// that takes the 1 last is the float32 above 1, the two halves a step together; any other is 1, each half lost to
+// rounding. -1 when anything is refused.
+unsafe fn float32 summedWith(isize bigMade, isize bigStarted, bool late) {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 128 * 4, sampleRate: 48000);
+    o.numberOfChannels = 1;
+    o.framesPerUpdate = 128;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) { case Ok(value: x): give x; case Err(error: e): { return -1; } };
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return -1; } };
+    if (late) { context.update(); }
+    Result<GainNode, AudioError> rg = GainNode.make(context: context);
+    GainNode sum = match (give rg) { case Ok(value: x): give x; case Err(error: e): { return -1; } };
+    AudioDestinationNode d = context.destination();
+    string why = taken(r: sum.connect(destination: d), what: "the gain");
+    DynamicArray<AudioBufferSourceNode> s = DynamicArray::<AudioBufferSourceNode>.empty();
+    isize k = 0;
+    while (k < 3 && why.isEmpty()) {
+        why = sourceInto(context: context, sources: s);
+        if (why.isEmpty()) {
+            Optional<AudioBuffer> rb = filledOf(frames: 1024, value: k == bigMade ? 1.0 : 5.9604645e-8);
+            AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return -1; } };
+            why = taken(r: s[k].setBuffer(buffer: give b), what: "a buffer");
+        }
+        if (why.isEmpty()) { why = taken(r: s[k].connect(destination: sum), what: "a source"); }
+        k = k + 1;
+    }
+    if (!why.isEmpty()) { return -1; }
+    if (!late) { context.update(); }
+    // The one playing 1 is started `bigStarted`th, the other two in the order they were made.
+    isize turn = 0;
+    isize small = 0;
+    while (turn < 3 && why.isEmpty()) {
+        isize which = bigMade;
+        if (turn != bigStarted) {
+            which = small == bigMade ? small + 1 : small;
+            small = which + 1;
+        }
+        why = taken(r: s[which].start(when: 0, offset: 0, duration: Optional::None), what: "a start");
+        turn = turn + 1;
+    }
+    if (!why.isEmpty()) { return -1; }
+    isize updates = 3;
+    while (updates > 0) { context.update(); updates = updates - 1; }
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    AudioBuffer out = match (give ready) { case Some(value: x): give x; case None: { return -1; } };
+    InlineArray<float32>#(1) sink = [7.0; (1)];
+    bool copied = false;
+    borrow sink.viewMut() as v {
+        Result<Unit, AudioError> c = out.copyFromChannel(destination: v, channelNumber: 0, bufferOffset: 256);
+        copied = match (c) { case Ok(value: u): true; case Err(error: e): false; };
+    }
+    return copied ? sink[0] : -1;
+}
+
+// "" when the render `summedWith` describes holds `want` at frame 256, or what it held.
+unsafe fn string sumIs(isize bigMade, isize bigStarted, bool late, float32 want) {
+    float32 got = summedWith(bigMade: bigMade, bigStarted: bigStarted, late: late);
+    if (got == want) { return ""; }
+    string when = late ? "after" : "before";
+    return "of three sources made ${when} the first quantum, the ${bigMade}th made playing 1 and started the ${bigStarted}th, the sum was ${got} where ${want} was due";
+}
+
+// A node sums the buffer sources it is fed in the order their starts landed, whatever order they were made in and
+// whichever quantum they were made in: three into one gain, one playing 1 and two playing half the float32 step
+// above 1, are the step above 1 when the 1 was started last, and 1 otherwise.
+unsafe fn string sumsInStartOrder() {
+    string why = sumIs(bigMade: 1, bigStarted: 2, late: false, want: 1.0000001);
+    if (why.isEmpty()) { why = sumIs(bigMade: 0, bigStarted: 0, late: false, want: 1); }
+    if (why.isEmpty()) { why = sumIs(bigMade: 2, bigStarted: 1, late: false, want: 1); }
+    if (why.isEmpty()) { why = sumIs(bigMade: 0, bigStarted: 2, late: true, want: 1.0000001); }
+    if (why.isEmpty()) { why = sumIs(bigMade: 2, bigStarted: 0, late: true, want: 1); }
+    if (why.isEmpty()) { why = sumIs(bigMade: 1, bigStarted: 1, late: true, want: 1); }
+    return why;
+}
+
+// A buffer source that starts again takes a new place (decision 115): of three into one gain, started in the order
+// they were made, the first playing 256 frames of half the float32 step above 1, the second 2,048 of it and the
+// third 2,048 of 1, the sum is the step above 1 while all three play, the halves summed first, and 1 once the first
+// has ended. Started again once its end is read, the first is summed last, so the sum is still 1, where its old place
+// would make it the step above 1; and it reports its new start.
+unsafe fn string startAgainTakesANewPlace() {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 128 * 6, sampleRate: 48000);
+    o.numberOfChannels = 1;
+    o.framesPerUpdate = 128;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) { case Ok(value: x): give x; case Err(error: e): { return "the context was refused"; } };
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    context.update();
+    Result<GainNode, AudioError> rg = GainNode.make(context: context);
+    GainNode sum = match (give rg) { case Ok(value: x): give x; case Err(error: e): { return "the gain was refused"; } };
+    AudioDestinationNode d = context.destination();
+    string why = taken(r: sum.connect(destination: d), what: "the gain's connect");
+    DynamicArray<AudioBufferSourceNode> s = DynamicArray::<AudioBufferSourceNode>.empty();
+    isize k = 0;
+    while (k < 3 && why.isEmpty()) {
+        why = sourceInto(context: context, sources: s);
+        if (why.isEmpty()) {
+            Optional<AudioBuffer> rb = filledOf(frames: k == 0 ? 256 : 2048, value: k == 2 ? 1.0 : 5.9604645e-8);
+            AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "a buffer was refused"; } };
+            why = taken(r: s[k].setBuffer(buffer: give b), what: "source ${k}'s buffer");
+        }
+        if (why.isEmpty()) { why = taken(r: s[k].connect(destination: sum), what: "source ${k}'s connect"); }
+        if (why.isEmpty()) { why = taken(r: s[k].start(when: 0, offset: 0, duration: Optional::None), what: "source ${k}'s start"); }
+        k = k + 1;
+    }
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    context.update();
+    context.update();
+    if (!s[0].ended()) { return "the first source had not ended three updates after its start"; }
+    why = taken(r: s[0].start(when: 0, offset: 0, duration: Optional::None), what: "the first source's second start");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    context.update();
+    Optional<int64> again = s[0].startFrame();
+    int64 at = match (again) { case Some(value: f): f; case None: -1; };
+    if (at != 512) { return "the first source's second start was reported at ${at}, where 512 was due"; }
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    AudioBuffer out = match (give ready) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = holds(b: out, channel: 0, from: 0, to: 128, want: 0);
+    if (why.isEmpty()) { why = holds(b: out, channel: 0, from: 128, to: 384, want: 1.0000001); }
+    if (!why.isEmpty()) { return "with all three playing: ${why}"; }
+    why = holds(b: out, channel: 0, from: 384, to: 512, want: 1);
+    if (!why.isEmpty()) { return "with the first ended: ${why}"; }
+    why = holds(b: out, channel: 0, from: 512, to: 768, want: 1);
+    if (!why.isEmpty()) { return "with the first started again: ${why}"; }
+    return "";
+}
+
 // ---- at random --------------------------------------------------------------------------------------------------------
 
 comptime int64 GAINS = 10;          // the gains a random case makes; the destination is node GAINS of its mirror
@@ -609,6 +834,12 @@ unsafe fn void orderTests(ref Tally t) {
               connections: 8, body: freedCycleSearches);
     t.verdict(name: "order: a node freed and its slot taken again search nothing, and the render feeds the new node once",
               why: freeThenReuse());
+    withLinks(t: t, name: "order: a buffer source takes at its start the place of a node just made and connected, a constant keeps its own, and neither searches",
+              nodes: 9, backlog: 16, connections: 16, body: startTakesItsPlace);
+    t.verdict(name: "order: a node sums the buffer sources it is fed in the order their starts landed, whatever order they were made in",
+              why: sumsInStartOrder());
+    t.verdict(name: "order: a buffer source that starts again is summed last, as one just made",
+              why: startAgainTakesANewPlace());
     t.verdict(name: "order: random graphs changed at random keep the whole search's rule, quantum after quantum",
               why: atRandom());
 }

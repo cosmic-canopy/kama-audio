@@ -7,7 +7,10 @@
 //   another bus. A sound's voices play into its bus, the master until `Sound.setBus(bus:)` says another.
 // - **It is a counted resource the program owns** (decision 104): copies share it, a voice holds its bus while it
 //   plays and a bus its parent, and the last drop gives its place back and drops its node. Its state is drawn from the
-//   mixer's memory (decision 36), and the mixer holds at most `busCapacity` buses under the master at once.
+//   mixer's memory (decision 36), and the mixer holds at most `busCapacity` buses under the master at once. A voice
+//   node of the mixer's that last played into it stays wired into it, at rest, for its next play (decision 119); once
+//   the bus is dropped the mixer's next update cuts each such node at rest from it, so its row comes back, and one
+//   still fading through it is heard out first.
 // - **Its level is a linear gain** (decision 104), 1 by default, and a change of it glides over its smoothing time
 //   (decision 109): 10 ms by default, a straight line from where its level had reached when the change lands, so a
 //   level set while its voices play, or set each frame, never steps. A smoothing time of 0 steps, for a deliberate
@@ -46,10 +49,12 @@ type resource BusState {
     float32 set = 1;          // its level as last set
     float32 glide = 0;        // its smoothing time as last set
     bool counted = false;     // whether it holds a place of the mixer's: every bus but the master
+    int64 serial = 0;         // what the mixer's voice nodes name it by (decision 119)
 
     public ctor make(Shared<MixerState, AudioMemory> mixer, Optional<Bus> parent, float32 gain, float32 smoothingTime,
                      bool counted) {
         if (counted) { mixer.takeBus(); }
+        this.serial = mixer.nextSerial();
         this.mixer = give mixer;
         this.up = give parent;
         this.set = gain;
@@ -81,8 +86,13 @@ type resource BusState {
     // Its smoothing time was set to `smoothingTime`.
     public fn void smoothingSet(float32 smoothingTime) { this.glide = smoothingTime; }
 
+    public const fn int64 named() { return this.serial; }
+
+    // Its place given back, and each of the mixer's voice nodes still wired into it marked so (decision 119): no one
+    // can play into it again, so the mixer cuts them from it once they are at rest.
     ~BusState() {
         if (this.counted) { this.mixer.giveBus(); }
+        this.mixer.busGone(serial: this.serial);
     }
 }
 
@@ -208,7 +218,15 @@ type resource Bus implements Copyable<This>(bare: give) {
     // reached with a key only the package mints: what a voice's loudness is weighed by when a mixer steals.
     public const fn float32 heard(MixerKey key) { return this.state.heard(); }
 
-    // Connects `from`'s output into it, reached with a key only the package mints: how a voice, its gain or a placed
-    // one's panner, or a bus under it, plays into it.
+    // Connects `from`'s output into it, reached with a key only the package mints: how a voice's node, or a bus under
+    // it, plays into it.
     public fn Result<Unit, AudioError> feed(MixerKey key, AudioNode from) { return from.connect(destination: this.level); }
+
+    // What the mixer's voice nodes name it by (decision 119), reached with a key only the package mints: its serial,
+    // no other bus's of its mixer, held or dropped.
+    public const fn int64 serialFor(MixerKey key) { return this.state.named(); }
+
+    // A copy of its level's node, reached with a key only the package mints: what a voice node wired into it holds, to
+    // be cut from it by name when it plays into another bus.
+    public fn GainNode levelFor(MixerKey key) { return copy this.level; }
 }

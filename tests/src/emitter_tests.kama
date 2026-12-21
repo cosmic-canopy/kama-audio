@@ -1,8 +1,8 @@
 // emitters: audio::sound's `Emitter`, placed plays and the listener (AUD-30's first part, its step 6; AGENTS.audio.md
 // decisions 103, 104 and 110).
-// - A placed sound played at an emitter (`playAt`) or at a fixed position (`playAtPosition`) is heard there through a
-//   panner of its voice's own, with the sound's distance settings, between its gain and its bus: what a lower-tier
-//   source into a panner made by hand renders, sample for sample, the spatial cases' panner proved apart.
+// - A placed sound played at an emitter (`playAt`) or at a fixed position (`playAtPosition`) is heard there on its
+//   voice node, its 2D-to-3D level at 1 (decisions 118 and 119), with the sound's distance settings, into its bus: what
+//   a lower-tier source into a panner made by hand renders, sample for sample, the spatial cases' panner proved apart.
 // - An emitter's voices follow it: a move is applied by the mixer's next update, each coordinate that moved gliding over
 //   the emitter's smoothing time, 10 ms by default, 0 a step; a voice playing at an emitter dropped holds where it was
 //   last set, and the emitter's place is free at once.
@@ -13,7 +13,8 @@
 // - `play(sound:)`, and an unplaced sound wherever it is played, plays unplaced.
 // - An emitter is a counted resource drawn from its mixer's memory, two blocks, at most `emitterCapacity` held (1,024).
 // - A refusal changes nothing: a position or a smoothing time out of range, `Range`; an emitter of another mixer,
-//   `InvalidAccess`; every emitter held, `TooManyEmitters`; a placed play with no room for its panner, the graph's.
+//   `InvalidAccess`; every emitter held, `TooManyEmitters`. A placed play takes no row and no parameter of the
+//   context's: its voice node was made at the mixer's make (decision 121).
 // - A placed voice is weighed as heard where it is when a mixer steals, and when it orders the frame's starts (decision
 //   103's "heard", decision 110): its level times its distance's gain by its sound's settings, from the emitter or the
 //   position where it was last set to the listener where it was set; a placed play the same, where it is played. An
@@ -21,7 +22,7 @@
 // - `Farthest` takes the sound's own voice farthest from the listener, the oldest of those as far, and refuses a play
 //   farther than each of them.
 
-import { Tally, named, takes, refuses, countedIn, filledOf, readyIn, playRefused,
+import { Tally, named, takes, refuses, countedIn, filledOf, readyIn, playRefused, roomFor, makeCommands,
          audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer,
          audio::RenderRequest, audio::AudioMemory, audio::GainNode, audio::AudioParam, audio::AudioListener,
          audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, audio::PannerNode, audio::PannerOptions,
@@ -52,14 +53,21 @@ fn Optional<OfflineAudioContext> contextOf(OfflineAudioContextOptions options) {
     return match (give made) { case Ok(value: c): Optional::Some(value: give c); case Err(error: e): Optional::None; };
 }
 
-// A mixer of 8 voices and 8 sounds holding `emitters` emitters, over a context made with `options`; or none.
+// A mixer of 8 voices, 4 voice nodes more for those fading out, and 8 sounds, holding `emitters` emitters, over a
+// context made with `options` and room besides for its voice nodes and, in its ring and its backlog, for its make's
+// commands; or none.
 fn Optional<Mixer<OfflineAudioContext>> placedMixer(OfflineAudioContextOptions options, isize emitters) {
-    Optional<OfflineAudioContext> rc = contextOf(options: options);
-    OfflineAudioContext context = match (give rc) { case Some(value: c): give c; case None: { return Optional::None; } };
     MixerOptions m = MixerOptions.make();
     m.voiceCapacity = 8;
+    m.fadeCapacity = 4;
     m.soundCapacity = 8;
     m.emitterCapacity = emitters;
+    OfflineAudioContextOptions roomed = options;
+    roomFor(o: roomed, mixer: m);
+    roomed.ringCapacity = roomed.ringCapacity + makeCommands(mixer: m);
+    roomed.backlogCapacity = roomed.backlogCapacity + makeCommands(mixer: m);
+    Optional<OfflineAudioContext> rc = contextOf(options: roomed);
+    OfflineAudioContext context = match (give rc) { case Some(value: c): give c; case None: { return Optional::None; } };
     Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> rm = Mixer.make(context: give context, options: m);
     return match (give rm) { case Ok(value: x): Optional::Some(value: give x); case Err(error: e): Optional::None; };
 }
@@ -558,13 +566,15 @@ unsafe fn string listenerMoves() {
 // panner made by hand under a listener given the same calls.
 unsafe fn string listenerFromTheContext() {
     OfflineAudioContextOptions o = stereoOf(length: 2048);
-    Optional<OfflineAudioContext> rc = contextOf(options: o);
-    OfflineAudioContext c = match (give rc) { case Some(value: x): give x; case None: { return "the context was refused"; } };
-    string why = placedListener(context: c);
-    if (!why.isEmpty()) { return why; }
     MixerOptions mo = MixerOptions.make();
     mo.voiceCapacity = 8;
     mo.soundCapacity = 8;
+    OfflineAudioContextOptions roomed = o;
+    roomFor(o: roomed, mixer: mo);
+    Optional<OfflineAudioContext> rc = contextOf(options: roomed);
+    OfflineAudioContext c = match (give rc) { case Some(value: x): give x; case None: { return "the context was refused"; } };
+    string why = placedListener(context: c);
+    if (!why.isEmpty()) { return why; }
     Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> rm = Mixer.make(context: give c, options: mo);
     Mixer<OfflineAudioContext> m = match (give rm) { case Ok(value: x): give x; case Err(error: w): { return "the mixer was refused"; } };
     float32 px = m.listenerPositionX();
@@ -618,8 +628,9 @@ fn string placedListener(ref OfflineAudioContext context) {
 }
 
 // A move the graph refuses, with the backlog full, is tried again at the next update: an emitter's and the listener's,
-// each set with a context's ring and backlog of 32 filled by sets of a gain nothing hears, are refused by the update
-// after and taken by the one after that, as a panner and a listener made by hand moved at that update render.
+// each set with a context's ring and backlog, 32 past its mixer's make's commands, filled by sets of a gain nothing
+// hears, are refused by the update after and taken by the one after that, as a panner and a listener made by hand moved
+// at that update render.
 unsafe fn string movesTriedAgain() {
     OfflineAudioContextOptions o = stereoOf(length: 1024);
     o.ringCapacity = 32;
@@ -849,35 +860,44 @@ unsafe fn string playRefusals() {
     return "";
 }
 
-// The graph's refusals of a placed play change nothing: with the pool of parameters short of a panner's, a placed play
-// is `TooManyParameters`, its voice given back, and an unplaced play of the same sound then taken; with rows for the
-// master and a voice's source and gain but not its panner, `TooManyNodes`, and once the audio side has freed the two rows
-// its dropped nodes took, read back by the second update of a render, an unplaced play taken.
-unsafe fn string graphRefusals() {
-    OfflineAudioContextOptions o = stereoOf(length: 512);
-    o.parameterCapacity = 8;
+// A placed play takes nothing of the graph's (decisions 119 and 121): in a context whose every row and every parameter
+// of its pool the mixer's make took, where a gain made beside it is `TooManyNodes` and a panner `TooManyParameters`, a
+// placed play at 1, 0, 0 is taken, started by the next update, and heard as a panner made by hand there, in a context
+// with room for one.
+unsafe fn string placedTakesNothing() {
+    OfflineAudioContextOptions o = stereoOf(length: 256);
+    o.nodeCapacity = 1;
+    o.parameterCapacity = 0;
     Optional<Mixer<OfflineAudioContext>> rm = placedMixer(options: o, emitters: 4);
-    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer of a short pool was refused"; } };
-    Result<Sound, AudioError> rs = soundIn(mixer: m, frames: 128, value: 0.5, options: placedOptions());
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer of no room past its own was refused"; } };
+    Result<GainNode, AudioError> rg = GainNode.make(context: m.context());
+    string beside = match (give rg) { case Ok(value: x): "made"; case Err(error: w): named(e: w); };
+    if (beside != "TooManyNodes") { return "a gain beside the mixer's nodes was ${beside}, not TooManyNodes"; }
+    Result<PannerNode, AudioError> rp = PannerNode.make(context: m.context(), options: PannerOptions.make());
+    beside = match (give rp) { case Ok(value: x): "made"; case Err(error: w): named(e: w); };
+    if (beside != "TooManyParameters") { return "a panner beside the mixer's nodes was ${beside}, not TooManyParameters"; }
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: w): { return "the render was refused"; } };
+    Result<Sound, AudioError> rs = soundIn(mixer: m, frames: 256, value: 0.5, options: placedOptions());
     Sound s = match (give rs) { case Ok(value: x): give x; case Err(error: w): { return "the sound was refused"; } };
-    string why = playRefused(r: m.playAtPosition(sound: s, x: 1, y: 0, z: 0), want: "TooManyParameters", what: "a placed play with the pool short");
+    string why = "";
+    Voice v = voiceOf(r: m.playAtPosition(sound: s, x: 1, y: 0, z: 0), why: why, what: "a placed play with every row and parameter held");
     if (!why.isEmpty()) { return why; }
-    Voice v = voiceOf(r: m.play(sound: s), why: why, what: "an unplaced play after it");
-    if (!why.isEmpty()) { return why; }
-    OfflineAudioContextOptions r = stereoOf(length: 512);
-    r.nodeCapacity = 3;
-    Optional<Mixer<OfflineAudioContext>> rr = placedMixer(options: r, emitters: 4);
-    Mixer<OfflineAudioContext> n = match (give rr) { case Some(value: x): give x; case None: { return "the mixer of three rows was refused"; } };
-    Result<Sound, AudioError> rn = soundIn(mixer: n, frames: 128, value: 0.5, options: placedOptions());
-    Sound t = match (give rn) { case Ok(value: x): give x; case Err(error: w): { return "the second sound was refused"; } };
-    Result<RenderRequest, AudioError> started = n.context().startRendering();
-    RenderRequest q = match (give started) { case Ok(value: x): give x; case Err(error: w): { return "the render was refused"; } };
-    why = playRefused(r: n.playAtPosition(sound: t, x: 1, y: 0, z: 0), want: "TooManyNodes", what: "a placed play with rows for its source and gain");
-    if (!why.isEmpty()) { return why; }
-    n.update();
-    n.update();
-    Voice w = voiceOf(r: n.play(sound: t), why: why, what: "an unplaced play after two updates");
-    return why;
+    updates(mixer: m, count: 1);
+    if (!m.playing(voice: v)) { return "the placed voice was gone after the update that starts it"; }
+    updates(mixer: m, count: 1);
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    AudioBuffer got = match (give ready) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    Optional<OfflineAudioContext> rc = contextOf(options: stereoOf(length: 256));
+    OfflineAudioContext c = match (give rc) { case Some(value: x): give x; case None: { return "the hand-made context was refused"; } };
+    Result<RenderRequest, AudioError> hs = c.startRendering();
+    RenderRequest hr = match (give hs) { case Ok(value: q): give q; case Err(error: w): { return "the hand-made render was refused"; } };
+    Optional<Scene> rsc = sceneIn(context: c, frames: 256, value: 0.5, options: pannerAt(x: 1, y: 0, z: 0));
+    Scene scene = match (give rsc) { case Some(value: x): give x; case None: { return "the hand-made graph was refused"; } };
+    contextUpdates(context: c, count: 2);
+    Optional<AudioBuffer> hready = readyIn(r: hr);
+    AudioBuffer want = match (give hready) { case Some(value: x): give x; case None: { return "the hand-made render was not ready"; } };
+    return sameAs(got: got, want: want, frames: 256);
 }
 
 // An emitter's place and state are drawn from its mixer's memory, two blocks: every budget short of them is
@@ -887,13 +907,15 @@ unsafe fn string drawsFromMemory() {
     InlineArray<int64>#(4) cells = [0; (4)];
     cells[3] = -1;
     UnsafePtr<int64> c = addr(of: cells[0]);
-    Optional<OfflineAudioContext> rc = contextOf(options: stereoOf(length: 512));
-    OfflineAudioContext context = match (give rc) { case Some(value: x): give x; case None: { return "the context was refused"; } };
     MixerOptions mo = MixerOptions.make();
     mo.voiceCapacity = 8;
     mo.soundCapacity = 8;
     mo.emitterCapacity = 1;
     mo.memory = countedIn(cells: c);
+    OfflineAudioContextOptions roomed = stereoOf(length: 512);
+    roomFor(o: roomed, mixer: mo);
+    Optional<OfflineAudioContext> rc = contextOf(options: roomed);
+    OfflineAudioContext context = match (give rc) { case Some(value: x): give x; case None: { return "the context was refused"; } };
     Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> rm = Mixer.make(context: give context, options: mo);
     Mixer<OfflineAudioContext> m = match (give rm) { case Ok(value: x): give x; case Err(error: w): { return "the mixer was refused"; } };
     int64 drawn = cells[1];
@@ -927,12 +949,14 @@ unsafe fn string drawsFromMemory() {
 
 // A mixer of `voices` voices, 8 sounds and 8 emitters, over a stereo context of 4,096 frames; or none.
 fn Optional<Mixer<OfflineAudioContext>> voicedMixer(isize voices) {
-    Optional<OfflineAudioContext> rc = contextOf(options: stereoOf(length: 4096));
-    OfflineAudioContext context = match (give rc) { case Some(value: c): give c; case None: { return Optional::None; } };
     MixerOptions m = MixerOptions.make();
     m.voiceCapacity = voices;
     m.soundCapacity = 8;
     m.emitterCapacity = 8;
+    OfflineAudioContextOptions roomed = stereoOf(length: 4096);
+    roomFor(o: roomed, mixer: m);
+    Optional<OfflineAudioContext> rc = contextOf(options: roomed);
+    OfflineAudioContext context = match (give rc) { case Some(value: c): give c; case None: { return Optional::None; } };
     Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> rm = Mixer.make(context: give context, options: m);
     return match (give rm) { case Ok(value: x): Optional::Some(value: give x); case Err(error: e): Optional::None; };
 }
@@ -1304,7 +1328,7 @@ unsafe fn void emitterTests(ref Tally t) {
     t.verdict(name: "emitters: an emitter is a counted resource, at most emitterCapacity held, a refusal changing nothing",
               why: emitterRefusals());
     t.verdict(name: "emitters: a refused play, sound or listener call changes nothing", why: playRefusals());
-    t.verdict(name: "emitters: the graph's refusals of a placed play change nothing", why: graphRefusals());
+    t.verdict(name: "emitters: a placed play takes nothing of the graph's, heard in a context whose every row and parameter the mixer holds", why: placedTakesNothing());
     t.verdict(name: "emitters: an emitter's place and state are drawn from its mixer's memory, two blocks", why: drawsFromMemory());
     t.verdict(name: "emitters: a placed voice is weighed as heard where it is when a full mixer steals", why: weighsTheDistance());
     t.verdict(name: "emitters: a placed play is weighed where it is played, by its sound's distance settings", why: weighsThePlay());

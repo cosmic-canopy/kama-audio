@@ -2,13 +2,15 @@
 // 2, 103 and 104).
 // - A `Mixer` owns the context it is made with, given in, an `OfflineAudioContext` or an `AudioContext`: its
 //   `update()` runs the context's, and `context()` reaches the graph for a program that also wires nodes.
-// - Its master bus is a gain of its own into the destination: a node row and a connection of the context's.
+// - Its master bus is a gain of its own into the destination, and each of its voice nodes, `voiceCapacity +
+//   fadeCapacity` of them made at its make, feeds the master (decisions 119 and 121): each a node row and a connection
+//   of the context's.
 // - A make it refuses hands the context back as it was: a `voiceCapacity` below 1 is `NotSupported`, checked before
-//   anything is made, and a context with no room for the master answers as the graph does.
+//   anything is made, and a context with no room for the master or for a voice node answers as the graph does.
 // - Levels are linear gains (decision 104): `gainOf(decibels:)` and `decibelsOf(gain:)` convert, 0 dB a gain of 1, a
 //   gain of 0 minus infinity dB.
 
-import { Tally, named, takes, holds, routedOf, contextOn, optionsAt, playOn,
+import { Tally, named, takes, holds, routedOf, contextOn, optionsAt, playOn, roomFor, roomOn,
          audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::RenderRequest,
          audio::RenderStatus, audio::AudioBuffer, audio::GainNode, audio::ConstantSourceNode, audio::ConstantSourceOptions,
          audio::AudioContext, audio::AudioContextOptions, audio::AudioMemory, audio::ManualDevice,
@@ -17,12 +19,14 @@ import { Tally, named, takes, holds, routedOf, contextOn, optionsAt, playOn,
 
 export { mixerTests };
 
-// An offline context of `nodes` rows and `connections` connections, 512 frames at 48 kHz, 128 an update.
-fn Optional<OfflineAudioContext> offlineOf(isize nodes, isize connections) {
+// An offline context of `nodes` rows and `connections` connections past what the voice nodes of a mixer made with
+// `mixer` take, 512 frames at 48 kHz, 128 an update.
+fn Optional<OfflineAudioContext> offlineOf(isize nodes, isize connections, MixerOptions mixer) {
     OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 512, sampleRate: 48000);
     o.framesPerUpdate = 128;
     o.nodeCapacity = nodes;
     o.connectionCapacity = connections;
+    roomFor(o: o, mixer: mixer);
     Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
     return match (give made) { case Ok(value: c): Optional::Some(value: give c); case Err(error: e): Optional::None; };
 }
@@ -76,10 +80,10 @@ fn string decibels() {
 // A mixer of one voice, the fewest, owns an offline context and runs it: a constant the program wires on its context
 // renders through the mixer's updates.
 unsafe fn string runsOffline() {
-    Optional<OfflineAudioContext> oc = offlineOf(nodes: 4, connections: 16);
-    OfflineAudioContext context = match (give oc) { case Some(value: c): give c; case None: { return "the context was refused"; } };
     MixerOptions one = MixerOptions.make();
     one.voiceCapacity = 1;
+    Optional<OfflineAudioContext> oc = offlineOf(nodes: 4, connections: 16, mixer: one);
+    OfflineAudioContext context = match (give oc) { case Some(value: c): give c; case None: { return "the context was refused"; } };
     Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> rm = Mixer.make(context: give context, options: one);
     Mixer<OfflineAudioContext> m = match (give rm) {
         case Ok(value: x): give x;
@@ -109,42 +113,44 @@ unsafe fn string runsOffline() {
     return holds(b: b, channel: 0, from: 0, to: 512, want: 1);
 }
 
-// The master bus is a node row and a connection of the context's.
+// The master bus, and each of the mixer's voice nodes, the default 64 and 16, is a node row and a connection of the
+// context's: a context of one row and one connection past the voice nodes' holds a default mixer and nothing beside it.
 unsafe fn string masterHeld() {
-    Optional<OfflineAudioContext> oc = offlineOf(nodes: 1, connections: 16);
+    Optional<OfflineAudioContext> oc = offlineOf(nodes: 1, connections: 16, mixer: MixerOptions.make());
     OfflineAudioContext context = match (give oc) { case Some(value: c): give c; case None: { return "the context was refused"; } };
     Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> rm = Mixer.make(context: give context, options: MixerOptions.make());
     Mixer<OfflineAudioContext> m = match (give rm) {
         case Ok(value: x): give x;
-        case Err(error: e): { string n = e.message(); return "the mixer in a context of one row was refused: ${n}"; }
+        case Err(error: e): { string n = e.message(); return "the mixer in a context of one row past its voice nodes' was refused: ${n}"; }
     };
     Result<GainNode, AudioError> rg = GainNode.make(context: m.context());
     string why = match (give rg) {
-        case Ok(value: g): "a node was made beside the master in a context of one row";
+        case Ok(value: g): "a node was made beside the master and the voice nodes in a context of one row past theirs";
         case Err(error: e): isError(got: e, want: "TooManyNodes", what: "a node beside the master");
     };
     if (!why.isEmpty()) { return why; }
-    Optional<OfflineAudioContext> oc2 = offlineOf(nodes: 2, connections: 1);
+    Optional<OfflineAudioContext> oc2 = offlineOf(nodes: 2, connections: 1, mixer: MixerOptions.make());
     OfflineAudioContext context2 = match (give oc2) { case Some(value: c): give c; case None: { return "the second context was refused"; } };
     Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> rm2 = Mixer.make(context: give context2, options: MixerOptions.make());
     Mixer<OfflineAudioContext> m2 = match (give rm2) {
         case Ok(value: x): give x;
-        case Err(error: e): { string n = e.message(); return "the mixer in a context of one connection was refused: ${n}"; }
+        case Err(error: e): { string n = e.message(); return "the mixer in a context of one connection past its voice nodes' was refused: ${n}"; }
     };
     Result<GainNode, AudioError> rg2 = GainNode.make(context: m2.context());
     GainNode g2 = match (give rg2) { case Ok(value: g): give g; case Err(error: e): { return "the gain beside the master was refused"; } };
     Result<Unit, AudioError> linked = g2.connect(destination: m2.context().destination());
     return match (linked) {
-        case Ok(value: u): "a connection was made beside the master's in a context of one";
+        case Ok(value: u): "a connection was made beside the master's and the voice nodes' in a context of one past theirs";
         case Err(error: e): isError(got: e, want: "TooManyConnections", what: "a connection beside the master's");
     };
 }
 
 // A refused make hands the context back as it was: a voiceCapacity below 1 is NotSupported before the master is made, so
-// the context's one row is still free; a context whose one row is held answers TooManyNodes; and one whose one
-// connection is held, TooManyConnections, the refusal saying its error's message.
+// the context's row past a default mixer's voice nodes' is still free; with that row held, the master made and all the
+// voice nodes but the last, the make answers TooManyNodes; and with a connection held of as many as a default mixer
+// takes, TooManyConnections, the refusal saying its error's message.
 unsafe fn string refusedGivesBack() {
-    Optional<OfflineAudioContext> oc = offlineOf(nodes: 1, connections: 16);
+    Optional<OfflineAudioContext> oc = offlineOf(nodes: 1, connections: 16, mixer: MixerOptions.make());
     OfflineAudioContext context = match (give oc) { case Some(value: c): give c; case None: { return "the context was refused"; } };
     MixerOptions none = MixerOptions.make();
     none.voiceCapacity = 0;
@@ -169,20 +175,21 @@ unsafe fn string refusedGivesBack() {
     Result<GainNode, AudioError> rg = GainNode.make(context: again);
     GainNode held = match (give rg) {
         case Ok(value: g): give g;
-        case Err(error: e): { return "the context given back had no row free: the refused makes had taken it"; }
+        case Err(error: e): { return "the context given back had no row free: the refused makes had taken them"; }
     };
     Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> rf = Mixer.make(context: give again, options: MixerOptions.make());
     Refusal<OfflineAudioContext> fullr = match (give rf) {
-        case Ok(value: x): { return "a mixer was made in a context whose one row was held"; }
+        case Ok(value: x): { return "a mixer was made in a context with a row fewer than it takes"; }
         case Err(error: e): give e;
     };
-    string fullno = isError(got: fullr.error(), want: "TooManyNodes", what: "a context with no row");
+    string fullno = isError(got: fullr.error(), want: "TooManyNodes", what: "a context with a row fewer than the mixer takes");
     if (!fullno.isEmpty()) { return fullno; }
     OfflineAudioContext full = match (give fullr) { case Refused(error: w, context: c): give c; };
     float64 t = full.currentTime();
     if (t != 0) { return "the context given back had moved to ${t} s"; }
-    // Its one connection held by the program's gain: the master is made, and dropped when its connect is refused.
-    Optional<OfflineAudioContext> oc2 = offlineOf(nodes: 2, connections: 1);
+    // A connection held by the program's gain, of as many as the mixer takes: the master and its voice nodes are made,
+    // and dropped when the last one's connect is refused.
+    Optional<OfflineAudioContext> oc2 = offlineOf(nodes: 2, connections: 1, mixer: MixerOptions.make());
     OfflineAudioContext linked = match (give oc2) { case Some(value: c): give c; case None: { return "the second context was refused"; } };
     Result<GainNode, AudioError> rg2 = GainNode.make(context: linked);
     GainNode g2 = match (give rg2) { case Ok(value: g): give g; case Err(error: e): { return "the program's gain was refused"; } };
@@ -190,11 +197,11 @@ unsafe fn string refusedGivesBack() {
     if (!why.isEmpty()) { return why; }
     Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> rc = Mixer.make(context: give linked, options: MixerOptions.make());
     Refusal<OfflineAudioContext> cr = match (give rc) {
-        case Ok(value: x): { return "a mixer was made in a context whose one connection was held"; }
+        case Ok(value: x): { return "a mixer was made in a context with a connection fewer than it takes"; }
         case Err(error: e): give e;
     };
     AudioError kind = cr.error();
-    string no = isError(got: kind, want: "TooManyConnections", what: "a context with no connection free");
+    string no = isError(got: kind, want: "TooManyConnections", what: "a context with a connection fewer than the mixer takes");
     if (!no.isEmpty()) { return no; }
     string said = cr.message();
     string due = kind.message();
@@ -206,18 +213,22 @@ unsafe fn string refusedGivesBack() {
 }
 
 // A mixer owns a real-time context too: its update() runs the context's, so the playhead moves to what the device has
-// had rendered, and its master holds the context's one row.
+// had rendered, and its master and its voice nodes, four and two more here, hold the context's rows.
 unsafe fn string runsRealtime() {
     Optional<ManualDevice> md = routedOf(interleaved: true, byMessage: false);
     ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
     AudioContextOptions o = optionsAt(rate: 0, memory: AudioMemory.global());
     o.nodeCapacity = 1;
+    MixerOptions few = MixerOptions.make();
+    few.voiceCapacity = 4;
+    few.fadeCapacity = 2;
+    roomOn(o: o, mixer: few);
     Result<AudioContext, AudioError> made = contextOn(device: device, options: o);
     AudioContext context = match (give made) {
         case Ok(value: c): give c;
         case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
     };
-    Result<Mixer<AudioContext>, Refusal<AudioContext>> rm = Mixer.make(context: give context, options: MixerOptions.make());
+    Result<Mixer<AudioContext>, Refusal<AudioContext>> rm = Mixer.make(context: give context, options: few);
     Mixer<AudioContext> m = match (give rm) {
         case Ok(value: x): give x;
         case Err(error: e): { string n = e.message(); return "the mixer was refused: ${n}"; }
@@ -232,7 +243,7 @@ unsafe fn string runsRealtime() {
     if (t != want) { return "after the mixer's update the playhead is ${t} s, not two quanta's ${want}"; }
     Result<GainNode, AudioError> rg = GainNode.make(context: m.context());
     return match (give rg) {
-        case Ok(value: g): "a node was made beside the master in a real-time context of one row";
+        case Ok(value: g): "a node was made beside the master and the voice nodes in a real-time context of one row past theirs";
         case Err(error: e): isError(got: e, want: "TooManyNodes", what: "a node beside the master");
     };
 }
@@ -241,7 +252,7 @@ unsafe fn void mixerTests(ref Tally t) {
     t.verdict(name: "mixer: levels are linear gains, converted from dB and back", why: decibels());
     t.verdict(name: "mixer: it owns an offline context and runs it, a program's node on it rendered by its updates",
               why: runsOffline());
-    t.verdict(name: "mixer: its master bus is a node row and a connection of the context's", why: masterHeld());
+    t.verdict(name: "mixer: its master bus and each of its voice nodes is a node row and a connection of the context's", why: masterHeld());
     t.verdict(name: "mixer: a refused make hands the context back as it was, NotSupported before anything is made, or as the graph answers",
               why: refusedGivesBack());
     t.verdict(name: "mixer: it owns a real-time context too, its update the context's", why: runsRealtime());

@@ -207,7 +207,12 @@ kyoten's fps example (KYR-65).
                   no parameter ended, no row staged and no voice rendered, held by the `rest` cases on every leg;
                   82 mutations, 78 caught and four shown equivalent, two of those removed with their code);
                 - **3b. the mixer's pool** (decisions 119 and 121), as above, its voices and its spares made at the
-                  make.
+                  make. *Built 2026-12-20* (SPEC.md § `audio::sound::Mixer`, § Voices, § The render's order; what
+                  the build settled is under decisions 119 and 121: a play given its node at the update, most
+                  important first; `fadeCapacity`, 16 by default; a play setting only what differs from what its
+                  node holds; and, in the engine, a node that plays a buffer taking at each start the place in the
+                  order of a node just made, so a mix sums as it did with a node a play and sfx's golden is
+                  unchanged. The 13 `pool` cases and three `order` cases hold it on every leg).
   3. **Virtual voices** (decision 116): past the real voices and below −60 dB a voice goes virtual, 512 in all, and
      comes back from its elapsed time, or as its sound chooses from its start, resumed, or killed. It closes AUD-49.
      FEATURES: Virtual voices.
@@ -376,8 +381,41 @@ From the audit of 2026-12-16 (AUD-47's section).
      SPEC.md § `audio::AudioBufferSourceNode`, § Proved by mutation);
   2. the mixer's pool (AUD-30's second part, step 2), its question asked first: asked and decided on 2026-12-20
      (decisions 117 to 121), a real voice one node the mixer makes at its make, on an order the engine keeps, once
-     the work of a quantum follows what changed, its voices fading out on spare nodes, declared.
-- **Done:** AUD-30's voice pool plays on voices made once, and a play in a full graph searches no order.
+     the work of a quantum follows what changed, its voices fading out on spare nodes, declared. *Built 2026-12-20*
+     (AUD-30's step 2, parts 1 to 3b).
+- **Done:** AUD-30's voice pool plays on voices made once, and a play in a full graph searches no order: the `pool`
+  cases' first holds forty plays on a mixer to no node made and no search of the order, and its last 96 plays
+  against the lower tier's own render.
+- **What it found** (SPEC.md § The render's order, What a play costs on the mixer's voice nodes): with the order
+  never searched and no node made, a play is about 0.55 µs natively, and the defaults' 6.7 to 6.8 µs is two walks
+  older than the pool, a start's of the declared buffers and an end's of the declared rows. They are
+  [AUD-53](#start-cost).
+
+<a id="start-cost"></a>
+## AUD-53: a start and an end that cost what they change
+
+Found by the probe of a play's cost on the mixer's voice nodes (`.scratch/aud30-pool/play`, 2026-12-20; SPEC.md § The
+render's order). Decision 120 has a quantum's and an update's work follow what changed; these two walks still follow
+what is declared.
+- **A start walks the declared buffers twice,** on the program's side: a start that plays a buffer asks whether the
+  context already holds its samples (`ContextState.holding`, `src/graph/graph.kama`), then takes a hold on them
+  (`acquire`), each a pass over every declared buffer slot, about 6 ns a slot for the two. At the default 1,024
+  buffers that is 6.2 µs of a play's 6.7 to 6.8 µs natively, and at 4,096 buffers a play is 26.3 to 26.9 µs; with 8
+  declared it is 0.53 to 0.58 µs.
+- **An end makes the lifetime walk due,** on the audio side: every buffer source's end sets the walk due whether or
+  not its node was released (`src/graph/engine.kama`, where a source ends), as a release and a cut from all do, and
+  the walk is three passes over every declared row (`Engine.collect`). An end is 2.2 to 2.3 µs natively at 1,024
+  rows, 1.7 µs at 96 and 7.9 to 8.0 µs at 4,096. A mixer's voice nodes are never released while it lives, so none of
+  their ends can free anything.
+- **What it builds,** each test-first, held to the walk it replaces on random graphs and proved by mutation:
+  - the buffers a context holds found by their samples without a pass over the table, its shape asked first (a
+    hash of the samples' address beside the table, or the slot kept in the buffer's own shared state);
+  - the lifetime walk due only when a node that could be freed was released, ended or cut, and then over the nodes
+    released, not every row.
+- **The peers,** to read at source when it comes up: miniaudio's resource manager keeps its data buffers in a binary
+  tree keyed by a hash of the name, and its nodes are freed by the caller, with no walk (as generally known).
+- **Done:** a play and an end at 4,096 buffers and 4,096 rows cost what they cost at 8 and 96, within the probe's
+  noise, on both legs, and a record the gate holds says so in counts of work.
 
 <a id="first-frame"></a>
 ## AUD-52: the worklet's first frame, from more than one quantum

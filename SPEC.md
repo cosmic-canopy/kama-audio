@@ -1103,7 +1103,17 @@ Audio's `AudioDestinationNode`, its `destination` attribute, and its rendering a
     the feeder, and moves those found after the rest of the span between the two, each kept in its turn
     (Marchetti-Spaccamela, Nanni and Rohnert's order, kept along the outputs alone, as the connections list them);
   - a cut, and a cut from all, break no order and move nothing;
-  - a free, in the lifetime walk, takes its node out, and the order closes up in that quantum, the rest kept in turn.
+  - a free, in the lifetime walk, takes its node out, and the order closes up in that quantum, the rest kept in turn;
+  - a start of a node that plays a buffer, a buffer source or a voice node, puts it where a node just made and
+    connected would be (decision 119): it leaves its place for the order's end, the nodes after it closing up in
+    turn, then each of its connections is kept as one just made is, the oldest first, so each node it feeds, and each
+    that one reaches, goes after it. A constant, which starts once, keeps its make's place. While the whole search is
+    due, or a node is muted, a start moves nothing, the order being the search's.
+- **A node sums what it is fed in the render's order,** each feeder's block added as the feeder renders, and a float32
+  sum of three or more can differ in its last bit by the order it is taken in. So the nodes that play into a node are
+  summed in the order their starts landed, whichever nodes they play on, and nodes played again and again
+  (decision 115) render, to the bit, as a graph that makes a node for each play: what is heard depends on what was
+  played and when, never on which of a pool's nodes played it (§ Voices).
 - **The whole search runs only where a change may close or open a cycle,** after the quantum's commands and the walk: a
   connection whose search reaches its feeder, a node connected to itself among them; while a node is muted, every
   connection, cut and cut from all, and a muted node's free, since a muted node has no place in the order. It runs in a
@@ -1125,9 +1135,26 @@ Audio's `AudioDestinationNode`, its `destination` attribute, and its rendering a
   - `examples/sfx`'s scene, counted at `--release`: the whole order searched in its first quantum alone, where it was
     searched in 26 of its 1,125 quanta, at each play and end, and once played twice and four times over, where it was
     51 and 102;
-  - a play through the mixer adds 7.1 to 7.3 µs to its quantum natively and 7.4 to 7.7 µs on wasm (8.0 to 8.1 and 8.3
-    to 8.8 when decision 117 was taken, at a load of 13 to 15), and an end 2.9 to 3.0 µs and 4.5 to 4.7 µs (3.1 and 4.8
-    to 5.6): what is left is the play's makes and wiring, which the voice pool removes (AUD-30's second part, step 2).
+  - a play through the mixer, each play then making its nodes, added 7.1 to 7.3 µs to its quantum natively and 7.4
+    to 7.7 µs on wasm (8.0 to 8.1 and 8.3 to 8.8 when decision 117 was taken, at a load of 13 to 15), and an end 2.9 to
+    3.0 µs and 4.5 to 4.7 µs (3.1 and 4.8 to 5.6).
+- **What a play costs on the mixer's voice nodes** (`.scratch/aud30-pool/play`, release builds, 1,500 plays a figure,
+  the play's update less the one after it, 2026-12-20, a load average of 4 to 7):
+  - at the context's defaults, 1,024 buffers and 1,024 node rows: a play 6.7 to 6.8 µs natively and 7.3 µs on wasm
+    under node, an end 2.2 to 2.3 µs and 4.0 to 4.3 µs;
+  - with 8 buffers declared: a play 0.53 to 0.58 µs natively and 1.09 to 1.11 µs on wasm; with 96 node rows as well,
+    an end 1.7 µs and 2.1 to 2.2 µs;
+  - at 4,096 buffers and 4,096 rows: a play 26.3 to 26.9 µs natively and 21.5 µs on wasm, an end 7.9 to 8.0 µs and
+    8.6 to 8.7 µs;
+  - the same whether the mixer has 4 voice nodes or 80, the play is placed or not, and its buffer is 2,048 frames or
+    48,000.
+
+  So the play itself is about half a microsecond, and what the defaults add is two walks over what is declared, not
+  over what changed (decision 120). Both are older than the voice nodes, and neither is the order's:
+  - a start that plays a buffer walks every declared buffer slot twice on the program's side, `ContextState.holding`
+    and then `acquire`, about 6 ns a slot for the two;
+  - every source's end makes the engine's lifetime walk due, three passes over every declared row
+    (`Engine.collect`), whether or not its node was released.
 - **Tested** (`tests/src/destination_tests.kama`, the `destination` cases, 11 of them, each seen red against a stub
   first, or, for the cycles the search reaches through their feeder, against the mutation it was written for):
   - its channel count, and the most it can be set to, is the context's, at 1, 6 and 32 channels;
@@ -1148,9 +1175,9 @@ Audio's `AudioDestinationNode`, its `destination` attribute, and its rendering a
   - a make, a connect and a free each re-order the graph, and a slot taken again holds a node that is not muted.
 
   The `nodes` cases cover the sixteenth part.
-- **The kept order is tested** (`tests/src/order_tests.kama`, the `order` cases, 7 of them, six seen red against the
-  whole search in every changed quantum, and the cut from all proved by mutation), each counting the whole searches
-  through `audiotests::searchedIn`:
+- **The kept order is tested** (`tests/src/order_tests.kama`, the `order` cases, 10 of them, six seen red against the
+  whole search in every changed quantum, the cut from all proved by mutation, and the three of a start's place seen
+  red against the engine before it had the rule), each counting the whole searches through `audiotests::searchedIn`:
   - a make, a connection that fits and a cut search nothing;
   - a connection against the order moves the node fed, and every node it reaches before the feeder, after the rest of
     the span, read a node at a time over six connections, and searches nothing;
@@ -1163,7 +1190,18 @@ Audio's `AudioDestinationNode`, its `destination` attribute, and its rendering a
   - 40 random graphs of up to ten gains and the destination, half the gains made after the first quantum, on the tests'
     poisoning allocator so no part of a slot the order never wrote reads as zero, changed at random a few changes a
     quantum for 60 quanta, each kept after every quantum to the whole search's rule: muted exactly the nodes that
-    reach themselves, the order holding every other node, each after every node not muted that feeds it.
+    reach themselves, the order holding every other node, each after every node not muted that feeds it;
+  - a master, two buses into it, three buffer sources and a constant into the buses: each buffer source's start puts
+    it after every other node, and its bus, the master and the destination after it, read a node at a time over three
+    starts, so its bus sums it last and the master sums its bus last; the constant's start moves nothing; none
+    searches; and with a gain connected to itself muted, a fourth buffer source's start leaves the search's order as
+    it was and asks for no search;
+  - three buffer sources into one gain, one playing 1 and two playing 2^-24, half the float32 step above 1: the
+    render is the float32 above 1 where the 1 was started last, the two halves summed first, and 1 otherwise, in six
+    orders of making and starting, the nodes made before the context's first quantum and after it;
+  - three into one gain, started as made, the first playing 256 frames of the half step: the float32 above 1 while
+    all three play and 1 once the first has ended; started again once its end is read, it is summed last, so the
+    render is still 1, and its start is reported at frame 512.
 
 ## The render and the first source
 
@@ -1931,6 +1969,8 @@ Web Audio's § AudioBufferSourceNode).
   or once it has ended, and a start only of a source unstarted, never refuses one. A start no call sends, without its
   cue, is refused there and counted: one of a source playing, and one of a source ended and not cued again. A constant source still starts once. It is what lets a mixer keep a voice's chain wired and start its
   source again for each play, as miniaudio's `ma_sound_start` does for a sound at its end (AUD-50, RESEARCH.md § 24.2).
+  **Each start, the first too, gives it the place in the render's order of a node just made and connected**
+  (decision 119; § The render's order), so what it feeds sums it as it would a node made for that play.
   It costs 40 bytes a node row: the start the snapshot's row belongs to in its three copies, 24, the audio side's count
   of its cues, 8, and the program side's of its starts, 8.
 - **Its start again, tested** (`tests/src/restart_tests.kama`, the `source-restart` cases, 8 of them, the first seven
@@ -2213,7 +2253,9 @@ three nodes stay, for a program that builds its own graph.
   - `loop()`, `loopStart()`, `loopEnd()` and their setters;
   - `playbackRate()` and `detune()`, k-rate.
 
-  It starts again once its end is read (decision 115). Its snapshot row is a buffer source's: its rate's and detune's
+  It starts again once its end is read (decision 115), and each start gives it the place in the render's order of a
+  node just made and connected, as a buffer source's does (§ The render's order), so a pool of voice nodes renders,
+  to the bit, as a graph that makes one for each play. Its snapshot row is a buffer source's: its rate's and detune's
   values, its playhead, and the start the playhead belongs to.
 - **Its level is `gain()`,** a gain node's `gain`: a-rate, 1 by default, unbounded.
 - **Its place is a panner's.** It has the panner's six a-rate parameters, `positionX()` to `orientationZ()`, unbounded.
@@ -2306,22 +2348,34 @@ public API alone (decision 2), so a program could build it itself.
   `give`, any type of `BaseAudioContext`, so the mixer's type names it, `Mixer<OfflineAudioContext>` or
   `Mixer<AudioContext>`. It returns `Result<Mixer<C>, Refusal<C>>`.
 - **`update()` is a frame's work:** the listener and each voice at an emitter moved to where they were last set (§
-  Emitters and the listener), the frame's plays started, then the context's `update()`, then the upper tier's own, so a
-  program's frame is one call, as FMOD Studio's `update()` runs its Core system and miniaudio's `ma_engine` its node
-  graph. The moves and the starts land in the context's flush that follows, and the upper tier's part frees each voice
-  whose source the context's update read as ended (§ Voices).
+  Emitters and the listener), the frame's plays each given a voice node and started, then the context's `update()`,
+  then the upper tier's own, so a program's frame is one call, as FMOD Studio's `update()` runs its Core system and
+  miniaudio's `ma_engine` its node graph. The moves and the starts land in the context's flush that follows. The upper
+  tier's part frees each voice whose playback the context's update read as ended, puts each voice node whose
+  playback's end it read at rest, and cuts each node at rest from a bus since dropped (§ Voices, § Buses).
 - **`context()` reaches the graph** as its own type, for a program that also wires nodes, starts an offline render or
   resumes a real-time context.
 - **Its master is a `Bus` of its own** (§ Buses): a `GainNode` into the destination, a node row and a connection of
   the context's, which `master()` reaches.
+- **Its voices play on voice nodes it makes once, at its make** (decisions 119 and 121; § A voice in one node):
+  `voiceCapacity + fadeCapacity` of them, each a `VoiceNode` into the master. So a play makes no node and its end
+  frees none, the graph's order is never searched for one, and no play is refused for a row, a connection or a
+  parameter of the context's. What they take of the context, which its options must declare beside the program's own:
+  - a node row and a connection each, and the master's: 81 rows and 81 connections at the defaults;
+  - seven chunks of the parameter pool each, fourteen parameters: 1,120 of the default 1,280 at the defaults;
+  - nine commands each at the make, its make's eight and its connection, and the master's two, all of which must fit
+    the backlog: 722 at the defaults, of the default 4,096. A ring smaller than that hands them over across more than
+    one update, and a play waits behind them.
 - **`MixerOptions.make()`** declares what it holds (decision 6): `voiceCapacity`, the voices it plays at once, 64 by
-  default (decision 103), at least 1; `soundCapacity`, the sounds held at once, 1,024 by default, at least 1;
+  default (decision 103), at least 1; `fadeCapacity`, the voices that may fade out at once past those playing, each a
+  voice node more, 16 by default (decision 121), from 0; `soundCapacity`, the sounds held at once, 1,024 by default, at least 1;
   `busCapacity`, the buses under the master held at once, 64 by default, from 0 (§ Buses); `emitterCapacity`, the
   emitters held at once, 1,024 by default, from 0 (§ Emitters and the listener); `memory`, the `AudioMemory` its own
   state and every sound's, bus's and emitter's is drawn from (decision 36), the global heap by default; and `seed`, an
   `Optional<uint64>` its plays' random picks draw from, none by default (§ The picks).
-- **Its state is drawn from its memory at its make:** the block its sounds and buses share, then its voices' ids, their
-  rows and what it keeps of each slot's voice last freed (§ Voices, `startFrame`), each sized by `voiceCapacity`, then
+- **Its state is drawn from its memory at its make,** seven blocks: the bus each voice node is wired into, one a
+  node; the block its sounds and buses share; then its voices' ids, their rows and what it keeps of each slot's voice
+  last freed (§ Voices, `startFrame`), each sized by `voiceCapacity`; then its voice nodes' records, one a node; then
   its master's state.
 - **The block its sounds, buses and emitters share** is held by every one made from it too, so one outliving its mixer
   gives its place back to a state still there. It keeps the context's sample rate, by which an emitter's smoothing time
@@ -2330,11 +2384,13 @@ public API alone (decision 2), so a program could build it itself.
   is `Refused(error:, context:)`, the `AudioError` why and the context as it was, which a consuming `match` gives out.
   Its `error()` reads why, and its `message()` is the error's. Its refusals:
   - an option outside its range is `NotSupported`, checked before anything is made;
-  - no room in its memory for its state, its voices' tables or its master's state is `OutOfMemory`, checked before the
+  - more voice nodes than a context can name, `voiceCapacity + fadeCapacity` past 2^31 − 1, or no room in its memory
+    for its state, its voices' tables, its voice nodes' or its master's state, is `OutOfMemory`, checked before the
     master's node is made;
-  - a context with no room for the master answers as the graph does (`TooManyNodes`, `TooManyCommands`,
-    `TooManyConnections`). A master made before its connect was refused is released, as any dropped node is, its row
-    free once the context's next update has freed it.
+  - a context with no room for the master or a voice node answers as the graph does (`TooManyNodes`,
+    `TooManyCommands`, `TooManyConnections`, and `TooManyParameters` with the pool short of a voice node's seven
+    chunks). The master and the voice nodes made before the refusal are released, as any dropped node is, their rows
+    free once the context's next update has freed them.
 
 ### `audio::sound::Sound`
 
@@ -2417,58 +2473,91 @@ public API alone (decision 2), so a program could build it itself.
 
 ### Voices
 
-- **`play(sound:)` plays a sound now, unplaced** (decisions 103 and 104), and answers `Result<Voice, AudioError>`. The
-  voice is an `AudioBufferSourceNode` of one of the sound's variations, at the pitch drawn, into a `GainNode` at the
-  level drawn (§ The picks), into its sound's bus (§ Buses), made at the call. `playAt(sound:, emitter:)` and
-  `playAtPosition(sound:, x:, y:, z:)` play it the same way, a placed sound's voice through a `PannerNode` of its own
-  between its gain and its bus (§ Emitters and the listener).
-- **The mixer's next `update()` starts it,** before the context's: its source started at 0, Web Audio's "now", so it is
-  heard from the quantum that flush lands in, as a start at the call would be. A voice stopped or stolen before that
-  update is never heard, and takes no command to end.
+- **`play(sound:)` plays a sound now, unplaced** (decisions 103, 104 and 121), and answers `Result<Voice, AudioError>`.
+  The voice is one of the sound's variations, at the pitch and the level drawn (§ The picks), into its sound's bus
+  (§ Buses). The call takes a voice's slot and keeps what the voice is: it makes no node, and sends nothing but a
+  stolen voice's fade. `playAt(sound:, emitter:)` and `playAtPosition(sound:, x:, y:, z:)` play it the same way, a
+  placed sound's voice heard from its place (§ Emitters and the listener).
+- **The mixer's next `update()` gives it a voice node and starts it,** before the context's: a node free, set to the
+  voice and started at 0, Web Audio's "now", so it is heard from the quantum that flush lands in, as a start at the
+  call would be. A voice stopped or stolen before that update is never heard, takes no voice node and takes no command
+  to end.
+- **A voice node is free when no voice is on it and it is at rest,** never started, or its playback's end read by an
+  update (decision 115). A play takes, of those free, the first wired into its sound's bus; else the first wired into
+  none; else the first wired into a bus since dropped; else the first, which is cut from the bus it fed. A node not
+  wired into the voice's bus is wired into it, a cut and a connection, two commands (§ Buses).
+- **The node is set to the voice, and only what differs from what it last played with is sent** (decision 119):
+  - its buffer, always, which sends nothing until its start;
+  - its level, its pitch and its 2D-to-3D level, 1 placed and 0 unplaced (decision 118), a command each where it
+    differs;
+  - placed, its sound's distance model, `refDistance`, `maxDistance` and `rolloffFactor`, a command each where it
+    differs, and its place, three commands, each coordinate a change from now with no glide (decision 108), which
+    ends whatever the emitter of the node's last voice left it doing.
+
+  So the same sound played again on a node costs its start alone: three commands once its buffer's last playback was
+  read, the buffer's install, its cue and its start, as a first start of the lower tier's.
+- **A voice node played again is heard as one made for the play.** Nothing of its last voice's level, pitch, place,
+  glide, distance settings or bus is heard, and its start gives it a new node's place in the render's order (§ The
+  render's order), so a bus sums its voices in the order they were played, whichever nodes they play on. A mixer's
+  render is, to the bit, that of a graph of the lower tier with a voice node made for each play, so what is heard
+  never depends on which node a play took, nor on how often the program updates.
+- **With no voice node free, a play waits** (decision 121), as a voice paused before its start waits (decision 113):
+  it holds its slot, unheard, with no start and no playhead, and each later update gives the most important of those
+  waiting the first node free. It is a voice all the while: stopped or stolen, it is dropped unheard; paused, it is
+  kept past a node's coming free and starts at its resume; and it counts against its sound's limit and the mixer's
+  voices. A node comes free at the update that reads its playback's end, so a play waits only in a burst that fades
+  out more voices at once than `fadeCapacity` declares. With no spare at all, a play that steals a voice waits out
+  the stolen voice's fade and one update: in a mixer of one voice node, a voice stolen at frame 128 fades to 608, and
+  the new one starts at 640.
 - **The frame's starts go most important first** (§ Limits and stealing). A start the graph refuses, with no room for
-  its buffer or its commands, frees the voice, its nodes dropped unheard, so with room for fewer starts than plays the
-  least important are those refused. Its id then names nothing, as a voice's that ended does.
+  its buffer, its commands or an event of its place's, frees the voice unheard, its voice node left at rest and free,
+  what was set on it before the refusal kept for its next voice to set again where it differs. So with room for fewer
+  starts than plays the least important are those refused, and with voice nodes for fewer, those that wait. A voice
+  refused has an id that names nothing, as a voice's that ended does.
 - **A play takes the variation its sound's rule picks** (§ The picks), a variation weighted 0 never.
 - **A `Voice` is a value id** (decision 103): a slot of the mixer's and its generation, as a node's id is (decision
   34), which the program may copy, keep or drop, dropping it never stopping the voice. `Voice.none()` names none, as a
   program holds one before its first play. Only the mixer makes one that names a voice.
-- **The mixer holds the voice's nodes, its sound and its bus,** so the program may drop its own copies of the sound and
-  the bus while it plays, their places staying held.
-- **`update()` frees a voice whose source ended:** its nodes and its copy of the sound dropped, and its slot free at
-  its next generation, so its id names nothing from then on and never reaches the voice that takes the slot.
+- **The mixer holds the voice's sound and its bus,** so the program may drop its own copies of the sound and the bus
+  while it plays, their places staying held.
+- **`update()` frees a voice whose playback ended:** its copy of the sound dropped, its voice node left, free for a
+  play from that update on, and its slot free at its next generation, so its id names nothing from then on and never
+  reaches the voice that takes the slot.
 - **`playing(voice:)`** answers whether the voice is held: from its play until the update that frees it or its stop,
   and false for a voice freed or `Voice.none()`.
-- **`startFrame(voice:)`** answers the frame the voice started on, on the context's clock (decision 111): its source's
-  `startFrame()`, the first frame of the quantum the update that started it landed in, read by a later update. **A voice
+- **`startFrame(voice:)`** answers the frame the voice started on, on the context's clock (decision 111): its voice
+  node's `startFrame()`, the first frame of the quantum the update that started it landed in, read by a later update. **A voice
   freed still answers it until its slot is freed again:** the mixer keeps, for each slot, the id of the voice last
   freed from it and its start, so a voice that ended, was stopped or was stolen in the update that read its start, or
   before any update read it, still answers. One stopped or stolen before its start was read answers from the update
-  that reads it, the mixer holding a copy of its source until then. A slot freed waits longest before it serves again,
-  so the start is kept as long as the mixer's capacity allows. `None` before an update reads the start, for a voice
-  never started, for one whose slot was freed again, and for `Voice.none()`. A game reads where a play began from it,
+  that reads it, the mixer holding a copy of its voice node until then, which no play starts again before its end is
+  read, after its start. A slot freed waits longest before it serves again, so the start is kept as long as the
+  mixer's capacity allows. `None` before an update reads the start, for a voice never started, one waiting for a voice
+  node among them, for one whose slot was freed again, and for `Voice.none()`. A game reads where a play began from it,
   and `examples/sfx` rebuilds its live render offline from it.
 - **`position(voice:)`** answers where the voice reads in its variation's buffer, in seconds of the buffer's time
-  (decision 113): its source's `playbackPosition()`, from the snapshot the last update took. `None` before an update
-  reads its start, and once it is freed, ended, stopped or stolen, its id naming nothing; for `Voice.none()`. Tested
+  (decision 113): its voice node's `playbackPosition()`, from the snapshot the last update took. `None` before an
+  update reads its start, while it waits for a voice node, and once it is freed, ended, stopped or stolen, its id
+  naming nothing; for `Voice.none()`. Tested
   with the voices' cases, in a mixer of one voice: a voice played before the first update reads none, then 128 frames
   after it and 384 after three; none once stopped, and still with its slot serving the next play, which reads its own
   128; none once played through and freed by the update that read its end, and for a voice naming none (seen red
   against a stub answering none, its slot's part through the mutation it was written for).
-- **`stop(voice:)` stops a voice with its sound's fade** (decisions 104 and 107): its source's
+- **`stop(voice:)` stops a voice with its sound's fade** (decisions 104, 107 and 121): its voice node's
   `stopWithFade(when: 0, fade:)`, so it fades from the quantum the stop lands in, then stops, a fade of 0 a cut. The
-  voice is freed at once, its slot serving a new voice at its next generation, and its nodes, dropped, play out the fade
-  (decision 4), so a context's node capacity covers the voices fading as well as the playing (decision 104). A voice
-  not yet started is freed with no fade and no command. Its refusals change nothing: a voice that ended, was stopped or
+  voice is freed at once, its slot serving a new voice at its next generation, and its voice node plays out the fade,
+  free for a play once an update has read its end, so `fadeCapacity` is the voices fading at once past those playing.
+  A voice not yet started, one waiting for a voice node among them, is freed with no fade and no command. Its refusals change nothing: a voice that ended, was stopped or
   stolen, or names none is `VoiceGone`, never reaching a voice that took its slot; a full backlog is the graph's
   `TooManyCommands`.
 - **`pause(voice:)` and `resume(voice:)` pause a voice at its sound's fade** (decision 113, AUD-49's step 3): its
-  source's `pause(when: 0, fade:)` and `resume(when: 0, fade:)` (§ The buffer player), so it fades from the quantum the
+  voice node's `pause(when: 0, fade:)` and `resume(when: 0, fade:)` (§ The buffer player), so it fades from the quantum the
   call lands in, a fade of 0 a cut, its playhead held while it is paused and read on from where it held, so nothing is
-  heard twice. A paused voice keeps its slot and its nodes: it still plays, and its variation's end never frees it while
+  heard twice. A paused voice keeps its slot and its voice node: it still plays, and its variation's end never frees it while
   it holds. So it counts against its sound's limit and the mixer's voices, and a steal weighs it as heard, silent
   (§ Limits and stealing), taking it before a voice heard of its priority; its resume is then `VoiceGone`, until AUD-30's
-  virtual voices keep it. A voice paused before the update that starts it is not started until it is resumed, and then
-  starts as a play does, from its variation's start at its full level, so nothing of it is heard faded; paused and
+  virtual voices keep it. A voice paused before the update that starts it takes no voice node and is not started until
+  it is resumed, and then starts as a play does, from its variation's start at its full level, so nothing of it is heard faded; paused and
   resumed before that update, it starts there as if never paused. A stop ends it, paused or not. Its refusals change
   nothing, the voice weighed as before: `VoiceGone` as `stop`'s, and the graph's `TooManyCommands` with the backlog
   full.
@@ -2494,11 +2583,11 @@ public API alone (decision 2), so a program could build it itself.
     not finite `Range`;
   - a sound another mixer made is `InvalidAccess`, as Web Audio refuses another context's node;
   - with no room and no voice less important than the play to take, `TooManyVoices` (§ Limits and stealing);
-  - a context with no room for the voice's nodes, connections or commands answers as the graph does (`TooManyNodes`,
-    `TooManyConnections`, `TooManyCommands`, and a placed voice's panner's `TooManyParameters`), the nodes made for it
-    dropped;
-  - a steal with no room in the backlog for the stolen voice's fade is `TooManyCommands`, the stolen voice playing on
-    and the new one's nodes dropped unheard.
+  - a steal with no room in the backlog for the stolen voice's fade is `TooManyCommands`, the stolen voice playing
+    on.
+
+  A play takes no row, connection or parameter of the context's, so it answers none of the graph's refusals for them
+  (decisions 119 and 121): what the graph can refuse is its start, at the update, above.
 
 ### Limits and stealing
 
@@ -2533,10 +2622,11 @@ for a lower, then the quietest (RESEARCH.md § 23.3). Each detail was settled in
 - **Each play evicts the least important of the voices held and itself,** so the voices left are the most important,
   whatever order the frame's plays came in.
 - **A stolen voice ends as a stop ends it:** one heard fades over its sound's fade from the quantum the steal lands in,
-  its nodes playing out the fade, which takes one command more than a play; one not yet started is dropped unheard and
-  takes none. A steal refused for its fade changes nothing, the new voice's nodes made before it dropped unheard.
+  its voice node playing out the fade, the one command a play can send; one not yet started is dropped unheard and
+  takes none. A steal refused for its fade changes nothing. The play that stole it starts on another voice node, on
+  time, while one of the mixer's is free, and waits for one otherwise (§ Voices).
 - **The frame's starts go most important first,** so with room in the graph for fewer, the least important are those
-  refused (§ Voices).
+  refused, and with voice nodes for fewer, those that wait (§ Voices).
 
 ### Buses
 
@@ -2549,6 +2639,10 @@ Godot's and Unity's mixer groups mix theirs (RESEARCH.md § 23.6):
   answers a copy of: every copy is the one master.
 - **A bus is a counted resource** (decision 104): a copy shares it. A voice holds its bus while it plays, a bus its
   parent and a sound its bus, so the last of them dropped gives the bus's place back and drops its node.
+- **A voice node wired into a bus does not hold it** (decision 119). A node stays wired into the bus its last voice
+  played into until a play into another bus takes it. Once that bus is dropped, the first update that finds the node
+  at rest cuts it from the bus, a fade through it heard out first, and the bus's node row comes back as any released
+  node's does; a cut the graph refuses, with the backlog full, is tried again at the next update.
 - **`BusOptions.make()`:** `gain`, a linear gain from 0, 1 by default; and `smoothingTime`, the seconds a change of its
   level glides over, 0.01 by default (decision 109). A bus made at a level is heard at it from its first frame, with no
   glide: its level is set before its smoothing time.
@@ -2578,8 +2672,9 @@ Godot's and Unity's mixer groups mix theirs (RESEARCH.md § 23.6):
 
 ### Emitters and the listener
 
-**A placed sound is heard where it is played** (decisions 104 and 110), each voice through a `PannerNode` of its own,
-the lower tier's (§ Space: the panner and the listener), as FMOD's and Wwise's voices are spatialized each their own;
+**A placed sound is heard where it is played** (decisions 104, 110 and 119), each voice placed by its own voice node,
+by the lower tier's panner's law (§ A voice in one node, § Space: the panner and the listener), as FMOD's and Wwise's
+voices are spatialized each their own;
 and the mixer moves the context's listener, as FMOD Studio's `setListenerAttributes` and miniaudio's engine move theirs
 (RESEARCH.md § 23.7):
 - **`Emitter.make(mixer:, options:)`** makes an emitter, a place sounds are played from, and returns
@@ -2594,12 +2689,13 @@ and the mixer moves the context's listener, as FMOD Studio's `setListenerAttribu
 - **`positionX()`, `positionY()` and `positionZ()`** read where it was last set, and `setPosition(x:, y:, z:)` sets it;
   `smoothingTime()` and `setSmoothingTime(smoothingTime:)` read and set its smoothing time, 0 a step, from its next move
   on, a glide under way keeping its own. Each is kept on the program's side and sends nothing.
-- **`playAt(sound:, emitter:)`** plays a placed sound where the emitter is: its voice's panner made there, with the
-  sound's distance settings, and following the emitter as it moves. **`playAtPosition(sound:, x:, y:, z:)`** plays it at
-  a fixed place, its panner never moved. Each plays an unplaced sound unplaced, and `play(sound:)` plays a placed one
-  unplaced, as Unreal's `PlaySound2D` does, so a sound's own setting says whether it is ever placed.
+- **`playAt(sound:, emitter:)`** plays a placed sound where the emitter is: its voice node set there, with the
+  sound's distance settings, by the update that starts it, where the emitter was last set then, and following the
+  emitter as it moves. **`playAtPosition(sound:, x:, y:, z:)`** plays it at a fixed place, its voice node never moved.
+  Each plays an unplaced sound unplaced, and `play(sound:)` plays a placed one unplaced, as Unreal's `PlaySound2D`
+  does, so a sound's own setting says whether it is ever placed.
 - **The mixer's `update()` moves each voice at an emitter** to where the emitter was last set, before the context's
-  update: each coordinate that moved, by its panner's parameter's smoothed `setValue` (decision 108) over the emitter's
+  update: each coordinate that moved, by its voice node's parameter's smoothed `setValue` (decision 108) over the emitter's
   smoothing time, so an emitter moved each frame glides there and never steps, and one set to 0 steps. A move the graph
   refuses, with the backlog full, is tried again at the next update.
 - **A voice at an emitter dropped holds where it was last set,** a move set before the drop included: the emitter's
@@ -2642,13 +2738,17 @@ none of its behavior), then proved by mutation (§ Proved by mutation, The mixer
   0.1 −20, 10 20, 0.5 −6.0206, and 0 minus infinity; −9 dB there and back;
 - a mixer of one voice, the fewest, owns an offline context: one update moves its time by one update's frames, and a
   constant the program wires on its context renders through four of the mixer's updates;
-- its master holds the context's one row, a node beside it `TooManyNodes`, and one of two rows and the context's one
-  connection, a connection beside it `TooManyConnections`;
-- a `voiceCapacity` of 0 or −1 is `NotSupported`, the context handed back with its one row still free; a context whose
-  one row is held is `TooManyNodes`, and one whose one connection is held `TooManyConnections`, its message the error's,
-  each context handed back where it was;
-- a mixer owns a real-time context too: its update moves the playhead to the quanta the device rendered, and its
-  master holds the context's one row.
+- a default mixer's master and its 80 voice nodes hold a context's 81 rows, a node beside them `TooManyNodes`, and
+  of a context of 82 rows its 81 connections, a connection beside them `TooManyConnections`;
+- a `voiceCapacity` of 0 or −1 is `NotSupported`, the context handed back with its rows still free; with one of a
+  context's 81 rows held by the program's gain the make is `TooManyNodes`, the master and 79 voice nodes made before
+  it; and with one of its 81 connections held, `TooManyConnections`, its message the error's, each context handed
+  back where it was;
+- a mixer owns a real-time context too, one of four voices and two voice nodes more: its update moves the playhead to
+  the quanta the device rendered, and its master and its six voice nodes hold the context's seven rows.
+
+The three of its rows were written again for the pool (decisions 119 and 121), each seen red against the mixer that
+made a play's nodes at the play.
 
 `tests/src/sound_tests.kama`, the `sound` cases, 5 of them. Four were seen red against a stub first, a sound always
 refused and a mixer drawing nothing from its options' memory; two of them were then sharpened, a variation's copy and
@@ -2682,8 +2782,9 @@ the buffer's refusal at the update, both seen red against a stub that started a 
 plays a quieter sound where the mixer is full. `startsReported` was seen red against a stub answering none, then
 sharpened with a new voice in a stopped one's slot (decision 111); then made to the rule that a voice freed answers
 until its slot is freed again, and `startsAtTheirEnd` and `startsOfStopped` written, the three seen red against the
-mixer that answered none for every voice freed. Each was proved by mutation (§ Proved by mutation, The voices, A stop's fade, The
-voices' limits):
+mixer that answered none for every voice freed. For the pool (decisions 119 and 121) `refusedPlays` was written
+again, its plays in a full context taken where a play's nodes were refused, and seen red against the mixer that made
+them at the play. Each was proved by mutation (§ Proved by mutation, The voices, A stop's fade, The voices' limits):
 - a sound of 300 frames of 0.5 at gain 0.5 is heard at 0.25 from frame 0 to 300 and silent after, its voice playing
   after its play and after the updates to frames 128 and 256, and freed four updates in;
 - a sound of a variation weighted 0 before one weighted 3 plays the second;
@@ -2694,9 +2795,9 @@ voices' limits):
   `TooManySounds` until the update that frees the voice, and the voice heard;
 - with the context's one buffer held by a voice of 2,048 frames, a second voice's play is taken and its start refused
   at the update, the voice gone after it and the first playing on; a play then takes its slot, and is gone after its
-  update the same way; in a context of three rows, a play with every row held is `TooManyNodes`, and so is the next; a sound of another mixer is
-  `InvalidAccess`; once the voice holding the rows is freed and its rows come back, a play is taken; and in a context
-  of two rows, its source's alone, a play is `TooManyNodes`, the gain's make refused;
+  update the same way; in a context of no row past the mixer's, a node beside them is `TooManyNodes`, a sound of
+  another mixer is `InvalidAccess`, and two plays of 256 frames of 0.5 at gain 0.5 are each taken, playing after
+  their update and heard together, 0.5 from frame 0 to 256: a play makes no node;
 - for a mixer of 1 voice and one of 64, every budget from 0 to what its make draws: each make short of it
   `OutOfMemory`, no block left drawn and the context handed back, some refused after its first two draws, its state's
   and its ids', so its rows are drawn there too; the mixer's drop gives every block back; and the mixer of 64 draws
@@ -2793,15 +2894,18 @@ built, was proved by mutation with it, step 3's one equivalent among them (§ Pr
   second play takes its own first, the first sound's voice playing on;
 - a sound's limit and rule are 0 and `Quietest` by default, 3 and `RefuseNew` as given, the rules `Oldest` and
   `Farthest` as given, and a limit of −1 is `Range`;
-- with a backlog of 32, the least room a play of 100 is taken with in a mixer of two voices, a voice of 200 playing,
-  leaves the same play in a mixer of one `TooManyCommands`, the voice of 200 playing on; with one command more the
-  steal is taken.
+- a voice of 200 playing, a play of 100 is taken with the backlog full in a mixer of two voices, where it steals none
+  and sends nothing; in a mixer of one, where it steals the voice of 200, it is `TooManyCommands` with the backlog
+  full, the voice of 200 playing on, and taken with room for one command, the stolen voice's fade. Written again for
+  the pool (decision 121) and seen red against the mixer that made a play's nodes at the play.
 
 `tests/src/bus_tests.kama`, the `buses` cases, 16 of them. Step 5's first 11 were each seen red against a stub whose
 `Bus.make` answered its parent and whose sets and `setBus` kept nothing. The memory case then moved to a context of two rows, which a bus
 refused for memory after its node was made ran out of, so a bus's state came to be drawn before its node, as the
-mixer's master's is; and the graph case gained the refusals' order and a set refused by a full backlog. Each was proved
-by mutation (§ Proved by mutation, Buses):
+mixer's master's is; and the graph case gained the refusals' order and a set refused by a full backlog. For the pool
+(decisions 119 and 121) the graph case's backlog became 16, which a mixer of one voice's make fits, and the memory
+case's blocks seven, both seen red against the mixer that made a play's nodes at the play. Each was proved by mutation
+(§ Proved by mutation, Buses):
 - a sound of 0.5 on a bus at 0.5 under the master is heard at 0.25 from frame 0 to 256, the bus made at its level with
   no glide, and a sound of 0.125 left on the master, played after it, at 0.125 to 512;
 - a sound of 0.5 on a bus at 0.25 under one at 0.5 is heard at 0.0625, and one on the bus at 0.5 at 0.25;
@@ -2824,16 +2928,17 @@ by mutation (§ Proved by mutation, Buses):
   `InvalidAccess`, and so is a sound's bus of another mixer, its play then heard on the master at 0.5; a third bus in a
   mixer of two is `TooManyBuses`, and a bus is taken after the second's drop; a mixer of no buses holds the master
   alone; `busCapacity` is 64 by default, and −1 is `NotSupported`;
-- in a context whose two rows the master and the program's gain hold, a gain of −1 or a smoothing time of NaN is `Range`
-  and a parent of another mixer `InvalidAccess`, then a bus is `TooManyNodes`; one is made once the gain's row is freed,
-  and then `TooManyBuses` comes before `TooManyNodes`; in a context of one connection a bus is `TooManyConnections`;
-  with a ring and a backlog of 8 each filled by the program's gains, a set is `TooManyCommands`, the gain kept at 0.5,
-  and taken after an update;
-- every budget short of a mixer's, in a context of two rows, is `OutOfMemory`, no block left drawn and the context
-  handed back, some after its fourth draw, and its make draws five blocks, its state, ids, rows, freed voices' and
-  master's; every
-  budget short of a bus's is `OutOfMemory`, no block left drawn, and the bus that fits draws one block and takes the
-  context's one free row.
+- in a context whose every row the mixer's nodes and the program's gain hold, a gain of −1 or a smoothing time of NaN
+  is `Range` and a parent of another mixer `InvalidAccess`, then a bus is `TooManyNodes`; one is made once the gain's
+  row is freed, and then `TooManyBuses` comes before `TooManyNodes`; in a context of one connection past the voice
+  nodes' a bus is `TooManyConnections`; in a mixer of one voice and no voice node more, with a ring and a backlog of
+  16, the backlog filled by the program's gains, a set is `TooManyCommands`, the gain kept at 0.5, and taken after an
+  update;
+- every budget short of a mixer's, in a context of two rows past its voice nodes', is `OutOfMemory`, no block left
+  drawn and the context handed back, some after its sixth draw, and its make draws seven blocks, its voice nodes'
+  buses, its state, ids, rows, freed voices', voice nodes' and master's (decisions 119 and 121); every budget short of
+  a bus's is `OutOfMemory`, no block left drawn, and the bus that fits draws one block and takes the context's one
+  free row.
 
 Its second part's five, on a mixer of two voices: four were seen red against the first part's code, which weighed a
 voice by its own level alone; the fifth, the master at 0, green on it, where every voice weighs alike, was proved by
@@ -2854,7 +2959,8 @@ cases' panner proved apart. Ten were seen red against a stub whose emitters and 
 played unplaced and whose refusals were none; the other two, the unplaced plays and the memory, green on it, and four
 sharpened before the mutations, a placed play given a height, an emitter's move one, the listener's every value moved,
 and the context's listener carrying a ramp of the program's; each was proved by mutation (§ Proved by mutation,
-Emitters and the listener):
+Emitters and the listener). For the pool the graph's refusals of a placed play, which it no longer has, became the
+case that it takes nothing, seen red against the mixer that made a play's nodes at the play:
 - a placed sound at an emitter at 3, 1.5, −4 is heard as the panner there, panned and under its 0.5;
 - an emitter moved from −2, 0, 0 to 2, 0.5, −1 after two updates glides its voice there over 10 ms from the third,
   and set to a smoothing time of 0 and moved to 0, 0, −3 six updates on, steps it there;
@@ -2869,8 +2975,9 @@ Emitters and the listener):
   1, 0.5, 3, a voice at 2, 0, −2 heard as under a listener given the same moves;
 - a context's listener moved to 3, −2, 5 facing +x with up +z, with a ramp of its x to −3 over 20 ms scheduled, reads
   so through the mixer made on it, and the ramp plays on under 16 of its updates;
-- with a ring and a backlog of 32 filled by sets of a gain nothing hears, an emitter's move and the listener's are
-  refused by the next update and taken by the one after it, as a panner and a listener moved at that update;
+- with a ring and a backlog of 32 past its mixer's make's commands, filled by sets of a gain nothing hears, an
+  emitter's move and the listener's are refused by the next update and taken by the one after it, as a panner and a
+  listener moved at that update;
 - `EmitterOptions` are 0, 0, 0 and 0.01 s by default and `emitterCapacity` 1,024; an emitter's position of NaN,
   infinity or minus infinity, or a smoothing time of −0.001, NaN or 10^30 s, is `Range` at the make and at a set, the
   emitter's 4, 5, 6 and 0.02 s kept; a move through a copy reads through the first; a third of two is
@@ -2881,9 +2988,9 @@ Emitters and the listener):
   `refDistance` of −1 or infinity, a `maxDistance` of 0 or NaN, and a `rolloffFactor` of −0.5, or minus infinity on an
   unplaced sound, are `Range`; the listener's position or orientation not finite, or its smoothing time of −0.001, NaN
   or 10^30 s, is `Range`, its values as set kept;
-- in a context whose pool holds 8 parameters, a placed play is `TooManyParameters` and an unplaced one then taken; in
-  one of three rows, the master's and a voice's source's and gain's, `TooManyNodes`, and an unplaced play taken once two
-  updates of its render have freed the rows;
+- in a context whose every row and every parameter of its pool the mixer's make took, a gain beside its nodes is
+  `TooManyNodes` and a panner `TooManyParameters`, and a placed play at 1, 0, 0 is taken, started by the next update
+  and heard as a panner made by hand there: a placed play takes nothing of the graph's (decisions 119 and 121);
 - every budget short of an emitter's is `OutOfMemory`, no block left drawn, some after its first draw, and the make
   that fits, in a mixer of one emitter, draws two blocks.
 
@@ -2914,6 +3021,64 @@ frame's starts, written for them (§ Proved by mutation, The distance in a steal
   it, a play at 7, 0, 4, 4 m from it and 8 from where it was, steals the newer;
 - in a context that holds one buffer, of a play 4 m below the origin and then one 1 m below, the listener set 5 m below
   before the update, the first is the one started, nearer the listener though earlier in the walk.
+
+`tests/src/pool_tests.kama`, the `pool` cases, 13 of them (decisions 119 and 121). Twelve were seen red against a stub,
+the mixer that made a play's nodes at the play with `fadeCapacity` alone added, and with them the eight cases of the
+lists above whose contract the pool changed: the mixer's three, the voices' refused plays, the steal's room, the
+buses' graph refusals and their memory, and the emitters' placed play. The sum's case, and the random case held to the
+bit where it had been held within a rounding, were then seen red against the pool whose voice nodes kept their places
+in the render's order (§ The render's order): "held 1.0000001 at frame 384 where 1 was due", and the random case's
+frame 385. Each is proved by mutation (§ Proved by mutation, The mixer's pool):
+- a default mixer, of 64 voices and 16 voice nodes more, holds 81 rows, and its first update reads 81 rows, 81
+  connections and 1,120 parameters of the pool held at most; forty plays later, twenty unplaced into the master and
+  twenty placed into a bus, each started on time and ended, it holds those and the bus's row and connection alone, the
+  audio side has run no whole search of its order since the bus was made, and a node beside them is `TooManyNodes`;
+- a `fadeCapacity` below 0 is `NotSupported`; a context a chunk of parameters short of its voice nodes' is
+  `TooManyParameters`, a row short `TooManyNodes`, a connection short `TooManyConnections`, and with a backlog one
+  command short of its make's, nine a voice node and the master's two, `TooManyCommands`, for a mixer of one voice
+  node and for one of five, each made in a context of exactly its own and each handing the context back with nothing
+  of the mixer's left in it; 2^31 − 1 voices and one voice node more is `OutOfMemory` with nothing drawn;
+- a mixer of one voice node, in a context of its master's, a bus's and that node's rows alone, plays a placed sound
+  at a moving emitter, by a linear distance model, at half its level and off its pitch, into a bus at 0.5, its place
+  still gliding at its end; then an unplaced one into the master, heard at its own level in both channels for its own
+  256 frames; then a placed one by Web Audio's default distance settings at 4, 0, 0, heard as a panner made by hand
+  there from its first frame; then a placed one by the linear model again, at −3, 0, −2, heard as a panner made by
+  hand with those settings;
+- on a node that played a plain sound out, the same sound again is started with room for three commands, its buffer's
+  install, its cue and its start, what a start of the lower tier's takes once its buffer's last playback was read; one
+  at half its level with one more; a placed one with four more, its 2D-to-3D level and its place's three; one by a
+  linear model of its own settings with four more than that, the model and its three distances; and one into a bus
+  with two more than the plain, its cut from the master and its connection; on a node that played a placed sound out,
+  the same sound at another place with three more than the plain, its place's alone;
+- a voice heard at 0.25, stolen at frame 128 by one heard at 0.125 in a mixer of one voice and one voice node more,
+  fades over its sound's 480 frames on its node while the new one starts at 128 on the other, on time, the two summed;
+- with no voice node more, the new voice waits, a voice with no start and no playhead: the fade is heard whole, and
+  the update after the one that read its end starts the new voice, at frame 640;
+- a waiting voice stopped is dropped unheard, a second stop `VoiceGone`, and a play after the fade's end starts on
+  time, at 768;
+- a waiting voice paused is kept past its node's coming free at 640, with no start, and resumed after frame 896 it
+  starts there at its full level;
+- in a mixer of two voices and no voice node more, two voices started at 0, the first stopped at 128 and the second at
+  384, their fades ending at 608 and 864, a play of priority 200 after the first stop and one of 100 after the second
+  both wait; the one of 100, though played later, starts at 640 on the node free first, and the one of 200 at 896;
+- a mixer of one voice node, in a context of four connections, the master's, two buses' and the node's, plays a sound
+  of 1 into a bus at 0.5, one into a bus at 0.25, the first again, then one into the master twice, each heard at its
+  bus's level alone, 64 frames from the frame its play's update starts;
+- in a context of rows for the master, one bus and one voice node, a voice of 0.5 plays into a bus at 0.5, the
+  program's bus and sound are dropped, and the voice is stopped at frame 128: its fade is heard through the bus,
+  whole; a bus made while it fades is `TooManyNodes`; and one is made within six updates of the fade's end, a sound
+  into it then heard at its level;
+- three voices played an update apart in a mixer of three voice nodes, one playing 1 and two 2^−24, half the step
+  between 1 and the float32 above it, sum from the third's start to the float32 above 1 where the 1 is played last,
+  and to 1 where it is played first: on a fresh mixer, each play on the next voice node, and after two voices of 200
+  frames played the update before, which put the first play on the third voice node and the others on the first and
+  the second, where the 1 played second sums to 1 too;
+- 320 updates of plays and stops at random on a mixer of three voices and three voice nodes more are held to a graph
+  of the lower tier made by hand in a second context, a voice node made for each play and never played again: six
+  sounds, unplaced and placed by each distance model, at levels and pitches drawn at each play, into the master and
+  two buses, each play at a place drawn for it, and a stop now and then. The two renders are one, every frame of both
+  channels to the bit; the mixer's context holds its nine rows throughout, and its audio side runs no whole search of
+  its order once the buses are made.
 
 ## Decoding
 
@@ -4497,8 +4662,8 @@ path, with `reproducible-float` and `AUDIO_WAV` on.
     a short file and a file missing, each refused by name.
 - **Its scene** (`src/scene.kama`) is 13 cues over 144,000 frames, 1,125 quanta (3 s). A cue is a quantum and a play,
   with the changes made before it:
-  - a mixer of 64 voices, its picks drawn from the seed 2026, and two buses under its master, the steps' at 0.8 and the
-    shots' at 0.5;
+  - a mixer of 64 voices, and 16 voice nodes more for voices fading out, as its defaults are, its picks drawn from the
+    seed 2026, and two buses under its master, the steps' at 0.8 and the shots' at 0.5;
   - **a step:** the four footsteps as variations, `RandomNoRepeat`, each play's pitch drawn within 50 cents and its
     level within 2 dB either way, placed, played at the walker. The walker is an emitter moved first to the step's place
     on a circle of 2 m around where the listener starts, an eighth of a turn a step. There are 8 steps, every 150 quanta

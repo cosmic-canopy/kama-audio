@@ -1616,6 +1616,9 @@ type resource Engine {
                                 this.players[slotOf(id: id)].lead = l;
                             }
                             this.keepNode(id: id, node: now);
+                            // A node that plays a buffer takes the place of one just made and connected (decision
+                            // 119). While the whole search is due, or a node is muted, the order is the search's.
+                            if (n.kind.plays() && !this.changed && this.mutedCount == 0) { this.renew(slot: slotOf(id: id)); }
                             // always room: see the file's head
                             bool reported = events.stage(item: Event::Started(node: id, frame: now.start));
                         }
@@ -2146,6 +2149,42 @@ type resource Engine {
             this.marks[slot].open = false;
             write = write + 1;
             k = k + 1;
+        }
+    }
+
+    // The order kept (decisions 117 and 119) once the node in `slot`, one that plays a buffer, starts, every node in
+    // it with nothing muted: it takes the place of a node just made and connected. It leaves its place for the order's
+    // end, where a make puts a node, the nodes after it closing up, each in its turn; then each of its connections is
+    // kept as one just made is (`keep`), the oldest first, so each node it feeds, and each that one reaches, goes after
+    // it. A node then sums what plays into it in the order their starts landed, whichever nodes they play on, so nodes
+    // played again and again render as a graph that makes a node for each play does. `Connections` lists a node's
+    // connections newest first, so the oldest is its list's last.
+    @noheap fn void renew(int64 slot) {
+        int64 at = this.marks[slot].at;
+        int64 id = this.order[at];
+        while (at + 1 < this.ordered) {
+            int64 moved = this.order[at + 1];
+            this.order[at] = moved;
+            this.marks[slotOf(id: moved)].at = at;
+            at = at + 1;
+        }
+        this.order[at] = id;
+        this.marks[slot].at = at;
+        int64 left = 0;
+        int64 edge = this.edges.firstOut(slot: slot);
+        while (edge != NO_CONNECTION) {
+            left = left + 1;
+            edge = this.edges.nextOut(edge: edge);
+        }
+        while (left > 0 && !this.changed) {
+            left = left - 1;
+            edge = this.edges.firstOut(slot: slot);
+            int64 skip = left;
+            while (skip > 0) {
+                edge = this.edges.nextOut(edge: edge);
+                skip = skip - 1;
+            }
+            this.keep(from: slot, to: slotOf(id: this.edges.toOf(edge: edge)));
         }
     }
 

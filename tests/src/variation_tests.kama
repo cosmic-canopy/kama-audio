@@ -14,7 +14,7 @@
 // level at the quantum's first frame names it. What is due comes from `expectedOf`, the rules above written again here,
 // apart from the package's code, on std's `Rng` at the mixer's seed.
 
-import { Tally, named, readyIn, playRefused, filledOf, bufferOf,
+import { roomFor, Tally, named, readyIn, playRefused, filledOf, bufferOf,
          audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer,
          audio::RenderRequest, audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, audio::GainNode,
          audio::AudioParam, std::math::pow,
@@ -39,11 +39,12 @@ fn Optional<Mixer<OfflineAudioContext>> voicesSeededIn(isize voices, int64 quant
     o.nodeCapacity = 64;
     o.connectionCapacity = 256;
     o.bufferCapacity = 64;
-    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
-    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return Optional::None; } };
     MixerOptions m = MixerOptions.make();
     m.voiceCapacity = voices;
     m.seed = seed;
+    roomFor(o: o, mixer: m);
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return Optional::None; } };
     Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> rm = Mixer.make(context: give context, options: m);
     return match (give rm) { case Ok(value: x): Optional::Some(value: give x); case Err(error: e): Optional::None; };
 }

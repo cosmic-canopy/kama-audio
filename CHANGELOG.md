@@ -5,6 +5,27 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- The mixer's voices play on voice nodes it makes once, at its make (AUD-30's second part, step 2's fourth part,
+  decisions 119 and 121, 2026-12-20). A mixer makes `voiceCapacity + fadeCapacity` voice nodes, each into its master,
+  and wires a play's node into its sound's bus only where that differs from the node's last play. So a play makes no
+  node and its end frees none, the render's order is never searched for one, and no play is refused for a node row, a
+  connection or a parameter of the context's.
+  - `MixerOptions.fadeCapacity`, new, 16 by default: the voices that may fade out at once past those playing, each a
+    voice node more. A voice with no node free, its sound's voices all fading, waits unheard and plays from the
+    update that frees one.
+  - A default mixer now takes 81 node rows, 81 connections and 1,120 of the default 1,280 pool parameters of its
+    context, and sends 722 commands at its make. Its own state is 53,200 bytes (37,240 on wasm32) where it was 37,240
+    (23,604).
+  - `play()` sends nothing but a stolen voice's fade. `update()` gives the frame's plays their nodes, most important
+    first, and sets on each only what differs from what it holds: the same sound again on its node is three commands.
+    A voice at an emitter starts where the emitter was last set at that update.
+  - In the engine, a node that plays a buffer takes at each start the place in the render's order of a node just
+    made and connected. So a mix of three or more voices sums in the order they started, to the bit what it was with
+    a node made for each play, and `examples/sfx`'s golden is unchanged.
+  - A play adds about 0.55 µs to its update natively with 8 buffers declared, and 6.7 to 6.8 µs at the defaults (7.1
+    to 7.3 before), the rest a start's two walks of the declared buffers, which are older than this change.
+  - The loop's page is 926 bytes larger and sfx's 2,716.
+
 - The work of a quantum and of an update follows what changed (AUD-30's second part, step 2's third part, decision
   120, 2026-12-20). A node at rest, a source not started or ended or a node nothing is scheduled on, costs a quantum
   and an update next to nothing. The audio side ends a quantum for the parameters with something to do alone, stages

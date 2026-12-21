@@ -9,8 +9,8 @@
 //   against it.
 // - A voice stolen after its start was heard fades over its sound's fade from the quantum the play lands in (decision
 //   104); one stolen before the update that starts it is never heard, its nodes dropped unstarted.
-// - A steal takes one command more than a play, the stolen voice's fade; with no room for it the play is
-//   `TooManyCommands` and changes nothing.
+// - A play sends nothing, its node set and started by the next update (decision 121), and a steal one command, the
+//   stolen voice's fade; with no room for it the play is `TooManyCommands` and changes nothing.
 
 import { Tally, named, holds, fades, voicedIn, voicedWith, filledOf, readyIn, playRefused, voicesSeededIn, spreadFrom,
          levelAt, std::random::Rng,
@@ -517,9 +517,9 @@ unsafe fn string playWithRoom(isize voices, isize room) {
     return on ? "${answer}, playing" : "${answer}, gone";
 }
 
-// A steal takes one command more than a play, the stolen voice's fade: the least room a play of 100 is taken with is one
-// more in a mixer of one voice, where it steals the voice of 200, than in a mixer of two; and with one less, the steal is
-// TooManyCommands and the voice of 200 plays on.
+// A play sends nothing (decision 121), and a steal one command, the stolen voice's fade: a play of 100 is taken with the
+// backlog full in a mixer of two voices, where it steals none; in a mixer of one, where it steals the voice of 200, it is
+// TooManyCommands with the backlog full, the voice of 200 playing on, and taken with room for one command.
 unsafe fn string stealRoom() {
     isize plain = -1;
     isize room = 0;
@@ -529,6 +529,7 @@ unsafe fn string stealRoom() {
         room = room + 1;
     }
     if (plain < 0) { return "no play was taken with up to 16 commands of room"; }
+    if (plain != 0) { return "a play that steals none needed ${plain} commands of room, where it sends none"; }
     string tight = playWithRoom(voices: 1, room: plain);
     if (tight != "TooManyCommands, playing") {
         return "a steal with the room a play takes (${plain}) answered ${tight}, where TooManyCommands, the voice playing on, was due";
@@ -561,6 +562,6 @@ unsafe fn void stealTests(ref Tally t) {
     t.verdict(name: "voice-stealing: a sound's limit counts its own voices alone", why: ownLimitOwnVoices());
     t.verdict(name: "voice-stealing: a sound's limit and rule are kept, none and Quietest by default, a limit below 0 Range",
               why: limitKept());
-    t.verdict(name: "voice-stealing: a steal takes one command more than a play, and with no room for it changes nothing",
+    t.verdict(name: "voice-stealing: a play sends nothing and a steal one command, and with no room for it changes nothing",
               why: stealRoom());
 }

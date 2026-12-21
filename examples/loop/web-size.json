@@ -399,6 +399,18 @@
           },
           "code": 156003,
           "why": "AUD-30's second part, step 2's part 3a as its first mutations sharpened it (d96c3be, decision 120): a cancel and a hold list no parameter, since neither changes one at rest, the only package code changed since 43e7e46's entry (src/graph/automation.kama, three lines). Read from CI's run on 436ec09 (50718554961), each leg the same to the byte, and measured again on the Mac at 436ec09: 336 B fewer after brotli."
+        },
+        {
+          "date": "2026-12-20",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 93404,
+            "loop.js": 13772,
+            "loop-worklet.js": 49753
+          },
+          "code": 156929,
+          "why": "A source's start takes its node the place in the render's order of one just made and connected (AUD-30's second part, step 2's part 3b; decision 119, settled in its build), so a node sums what plays into it in the order the starts landed: the engine's `renew`, and `keep` called from a second place. The loop makes no mixer, so this is all its build gains: 926 B more after brotli, its wasm 490 and its worklet's instance 427."
         }
       ]
     },
@@ -767,6 +779,17 @@
           },
           "code": 106625,
           "why": "AUD-30's second part, step 2's part 3a as its first mutations sharpened it (d96c3be, decision 120): a cancel and a hold list no parameter, since neither changes one at rest, the only package code changed since 43e7e46's entry (src/graph/automation.kama, three lines). Read from CI's run on 436ec09 (50718554961), each leg the same to the byte, and measured again on the Mac at 436ec09: 4 B more after brotli, which failed all three legs, its wasm 4 B more and its JS the same."
+        },
+        {
+          "date": "2026-12-20",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 93430,
+            "loop.js": 13661
+          },
+          "code": 107091,
+          "why": "A source's start takes its node the place in the render's order of one just made and connected (AUD-30's second part, step 2's part 3b; decision 119, settled in its build), so a node sums what plays into it in the order the starts landed: the engine's `renew`, and `keep` called from a second place. The loop makes no mixer, so this is all its build gains: 466 B more after brotli."
         }
       ]
     },
@@ -1156,6 +1179,18 @@
           },
           "code": 154570,
           "why": "AUD-30's second part, step 2's part 3a as its first mutations sharpened it (d96c3be, decision 120): a cancel and a hold list no parameter, since neither changes one at rest, the only package code changed since 43e7e46's entry (src/graph/automation.kama, three lines). Read from CI's run on 436ec09 (50718554961), each leg the same to the byte, and measured again on the Mac at 436ec09: 83 B fewer after brotli."
+        },
+        {
+          "date": "2026-12-20",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 91936,
+            "loop.js": 13769,
+            "loop-worklet.js": 49753
+          },
+          "code": 155458,
+          "why": "A source's start takes its node the place in the render's order of one just made and connected (AUD-30's second part, step 2's part 3b; decision 119, settled in its build), so a node sums what plays into it in the order the starts landed: the engine's `renew`, and `keep` called from a second place. The loop makes no mixer, so this is all its build gains: 888 B more after brotli."
         }
       ]
     }

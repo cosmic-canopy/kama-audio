@@ -5,6 +5,10 @@
 //   sound and bus made from it, so a sound or a bus outliving its mixer still gives its place back to a state that is
 //   there. It counts the sounds held, the buses under the master and the emitters, each against its declared capacity,
 //   and keeps the context's sample rate, by which a smoothing time is counted in frames.
+// - **It names the bus each of the mixer's voice nodes feeds** (decisions 119 and 121): every bus has a serial, the
+//   master's the first, and the table holds, for each voice node, the serial of the bus it is wired into, or `UNWIRED`.
+//   A bus's state, at its drop, marks each node still wired into it `GONE`, so the mixer's next update cuts those at
+//   rest from a bus no one can play into again, and its row comes back.
 // - **`EmitterPlace`** is where an emitter was last set and the seconds its moves glide over, drawn from the mixer's
 //   memory and shared by the emitter and each voice playing at it, so a voice holds where its emitter last was once the
 //   emitter is dropped (decision 104).
@@ -14,9 +18,13 @@
 // - **`MixerKey`** is what `SoundMixer`'s members ask for. This module is internal, so a program can name neither the
 //   key nor the state, as `audio::graph`'s `ContextKey` keeps a context's.
 
-import { audio::AudioMemory };
+import { audio::AudioMemory, std::collections::FixedArray };
 
-export { MixerState, MixerKey, EmitterPlace, inRange, finite, countable, MOST_FLOAT };
+export { MixerState, MixerKey, EmitterPlace, inRange, finite, countable, MOST_FLOAT, UNWIRED, GONE };
+
+// What the table holds for a voice node wired into no bus, and for one wired into a bus since dropped: no bus's serial.
+comptime int64 UNWIRED = 0;
+comptime int64 GONE = -1;
 
 // The largest finite float32: a weight, a gain or a time past it, or NaN, is `Range`.
 comptime float32 MOST_FLOAT = 3.4028234663852886e38;
@@ -47,13 +55,19 @@ type resource MixerState {
     isize emitterCapacity = 0;   // the emitters held at once (`MixerOptions.emitterCapacity`)
     isize emitters = 0;          // the emitters held now
     float32 rate = 0;            // the context's sample rate
+    FixedArray<int64, AudioMemory> wired;   // the serial of the bus each voice node feeds, `UNWIRED` or `GONE`
+    int64 serials = 0;           // the buses made, the master among them: the last serial given
+    isize gone = 0;              // the voice nodes wired into a bus since dropped
 
-    public ctor make(AudioMemory memory, isize soundCapacity, isize busCapacity, isize emitterCapacity, float32 sampleRate) {
+    // `wired` is the table of the mixer's voice nodes, drawn by the mixer before this, each `UNWIRED`.
+    public ctor make(AudioMemory memory, isize soundCapacity, isize busCapacity, isize emitterCapacity, float32 sampleRate,
+                     FixedArray<int64, AudioMemory> wired) {
         this.heap = memory;
         this.capacity = soundCapacity;
         this.busCapacity = busCapacity;
         this.emitterCapacity = emitterCapacity;
         this.rate = sampleRate;
+        this.wired = give wired;
     }
 
     // Where this state is: what tells one mixer from another.
@@ -88,6 +102,36 @@ type resource MixerState {
 
     // The context's sample rate, by which a smoothing time is counted in frames.
     public const fn float32 sampleRate() { return this.rate; }
+
+    // A serial for a bus being made: none is `UNWIRED` or `GONE`, and none is given twice.
+    public fn int64 nextSerial() {
+        this.serials = this.serials + 1;
+        return this.serials;
+    }
+
+    // The serial of the bus the voice node `node` feeds, `UNWIRED` or `GONE`.
+    public const fn int64 wiredTo(isize node) { return this.wired[node]; }
+
+    // Records that the voice node `node` feeds the bus of `serial`, or `UNWIRED` none.
+    public fn void wire(isize node, int64 serial) {
+        if (this.wired[node] == GONE) { this.gone = this.gone - 1; }
+        this.wired[node] = serial;
+    }
+
+    // The bus of `serial` dropped: each voice node still wired into it is marked `GONE`.
+    public fn void busGone(int64 serial) {
+        isize i = 0;
+        while (i < this.wired.length()) {
+            if (this.wired[i] == serial) {
+                this.wired[i] = GONE;
+                this.gone = this.gone + 1;
+            }
+            i = i + 1;
+        }
+    }
+
+    // The voice nodes wired into a bus since dropped, which the mixer has yet to cut.
+    public const fn isize goneCount() { return this.gone; }
 }
 
 // Where an emitter was last set, and the seconds its moves glide over (decisions 104 and 110), shared by the emitter and

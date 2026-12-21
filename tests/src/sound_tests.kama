@@ -9,7 +9,7 @@
 // - Its refusals change nothing: no variations, or weights all 0, `NotSupported`; a weight, the gain or the fade below
 //   0 or not finite, or a priority outside 0 to 256, `Range`; no room in the mixer's memory, `OutOfMemory`.
 
-import { Tally, named, countedIn, bufferOf,
+import { Tally, named, countedIn, bufferOf, roomFor,
          audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer,
          audio::AudioBufferOptions, audio::AudioMemory,
          audio::sound::Mixer, audio::sound::MixerOptions, audio::sound::Refusal, audio::sound::Sound,
@@ -17,17 +17,19 @@ import { Tally, named, countedIn, bufferOf,
 
 export { soundTests, mixerIn, variationsOf, soundOf };
 
-// A mixer of `sounds` sounds over an offline context of 16 rows, 512 frames at 48 kHz, its memory `memory`; or none.
+// A mixer of `sounds` sounds over an offline context of 16 rows past its voice nodes', 512 frames at 48 kHz, its memory
+// `memory`; or none.
 fn Optional<Mixer<OfflineAudioContext>> mixerIn(isize sounds, AudioMemory memory) {
     OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 512, sampleRate: 48000);
     o.framesPerUpdate = 128;
     o.nodeCapacity = 16;
     o.connectionCapacity = 32;
-    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
-    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return Optional::None; } };
     MixerOptions m = MixerOptions.make();
     m.soundCapacity = sounds;
     m.memory = memory;
+    roomFor(o: o, mixer: m);
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return Optional::None; } };
     Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> rm = Mixer.make(context: give context, options: m);
     return match (give rm) { case Ok(value: x): Optional::Some(value: give x); case Err(error: e): Optional::None; };
 }

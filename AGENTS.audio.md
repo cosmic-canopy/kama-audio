@@ -36,7 +36,7 @@ carrying none of the program's files (95), the loop's player measured on both we
 memory held and its times compared (98), its costs recorded with their causes (99), the loader that picks a web route
 (100), a device's errors with their cause (101), a second thread's start held to its own bound (102), the upper tier's
 voices, stealing, limit and variations (103), its mixer, emitters, fade and levels (104), a node's parameters past
-two (105) and its attributes (106), a stop's fade (107), a parameter's change from now (108), a bus's glide (109), the listener's mover (110), a start reported (111), a hitch held on the context's clock (112), a source's playhead and pause (113), AUD-30's second part voices first (114), a source that starts again (115), virtual voices (116), the order kept between quanta (117), placement as a 2D-to-3D level (118) and a voice in one node (119),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
+two (105) and its attributes (106), a stop's fade (107), a parameter's change from now (108), a bus's glide (109), the listener's mover (110), a start reported (111), a hitch held on the context's clock (112), a source's playhead and pause (113), AUD-30's second part voices first (114), a source that starts again (115), virtual voices (116), the order kept between quanta (117), placement as a 2D-to-3D level (118), a voice in one node (119), the work of a quantum following what changed (120) and spare voice nodes for voices fading out (121),** on the evidence in [RESEARCH.md](RESEARCH.md), measured where it could be.
 This repository's documents, each to one purpose:
 - [FEATURES.md](FEATURES.md) is every feature the library will have, with its rungs, status, example, test and budget
   (decision 27);
@@ -6734,6 +6734,46 @@ Those questions stay in kyoten's `audio.md`.
        graph's room can refuse; and no spare, every steal at a full pool one or two updates late.
      - **Why:** every budget here is declared and drawn at a make (decisions 6 and 36), so a play neither makes a node
        nor fails for the graph's room, and a steal starts on time unless more fade at once than were declared.
+     - **Settled in the pool's build on 2026-12-20, for the owner to object to** (decisions 119 and 121; SPEC.md
+       § `audio::sound::Mixer`, § Voices):
+       - **a play takes its slot at `play()` and its node at the update.** `play()` picks, weighs and steals as
+         before and sends nothing but a stolen voice's fade. `update()` gives the frame's plays their nodes, the most
+         important first (priority, then how loud it is heard, then the earlier played), sets each and starts it at
+         0, so its commands land in the flush that follows, as they did. The node a stolen voice leaves is at rest
+         only once an update has read its end, so the choice belongs where ends are read. With no node at rest a
+         voice waits, unheard, as one paused before its start waits, and takes the first an update finds at rest;
+         one stopped while it waits is dropped unheard;
+       - **which node:** of those at rest, the first already wired into the play's bus; else one wired into none;
+         else one wired into a bus since dropped; else the first, cut from the bus it fed and wired into the play's.
+         The nodes name a bus by a serial the mixer gives at the bus's make and never gives twice, so a bus made in
+         a dropped bus's row is another. A node wired into a dropped bus is cut once it is at rest, and the bus's
+         row comes back then;
+       - **`fadeCapacity`** is the option's name, 16 by default, from 0;
+       - **a play sets only what differs** from what its node was last set to, which the mixer keeps for each node:
+         the same sound again on its node is three commands, its buffer's install, its cue and its start;
+       - **a make sends nine commands a voice node,** its make's eight and its connection, and the master's two: 722
+         at the defaults, of a backlog of 4,096 by default, which holds a mixer of about 450 voice nodes. A smaller
+         ring hands them over across updates, a play waiting behind them;
+       - **a voice at an emitter starts where the emitter was last set at the update that starts it,** where it took
+         the emitter's place at its `play()`;
+       - **open:** the default `parameterCapacity`, 1,280, leaves 160 beside a default mixer's 1,120, eleven panners'
+         worth. A program that adds its own nodes with pooled parameters to a default mixer's context declares more.
+     - **Settled in the engine by the pool's build, for the owner to object to: a node that plays a buffer takes, at
+       each start, the place in the render's order of a node just made and connected** (SPEC.md § The render's
+       order).
+       - **What went wrong without it:** a node sums its inputs in the render's order, and a float32 sum of three or
+         more depends on that order. With a node made for each play, voices summed in the order they were played.
+         On nodes made once they summed in the order the mixer made them, whichever was played first: sfx's golden
+         hashed `3ae0159b…` where its record is `dd574d19…`, and its live run failed at frame 57,985.
+       - **The rule:** at a start, a buffer source or a voice node moves to the order's end, then each of its
+         connections is kept, oldest first, as a connection just made is (decision 117). It is passed over while the
+         order is to be searched whole. A start is then a move and its node's few connections, inside the 0.55 µs a
+         play measures.
+       - **Turned down:** recording sfx's golden again and loosening its live run to a tolerance, which gives up a
+         mix held to the bit for an accident of which node a play landed on.
+       - **What is left:** within one update the mixer starts its plays most important first, so two plays made at
+         different updates of a live run that land in one quantum can sum in another order than a rebuild that
+         makes them at one update. No run has shown it; the live run's hold would.
 
 ## Where the truth is
 

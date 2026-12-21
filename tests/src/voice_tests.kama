@@ -1,20 +1,21 @@
 // voice: audio::sound's plays, what a game hears (AUD-30's first part; AGENTS.audio.md decisions 3, 103 and 104).
-// - `Mixer.play(sound:)` answers a `Voice`, a value id: its slot and generation (decision 103). The voice is a source of
-//   one of the sound's variations into a gain of the sound's, into the master, started at 0, "now".
+// - `Mixer.play(sound:)` answers a `Voice`, a value id: its slot and generation (decision 103). The voice plays one of
+//   the sound's variations at the sound's level on one of the mixer's voice nodes, into the master, started at 0, "now".
 // - A variation weighted 0 never plays.
 // - The voice holds its sound, so the program may drop its own copy, and the sound's place stays held while it plays.
 // - `update()` frees a voice whose source ended: `playing(voice:)` then answers false, and its slot serves a new voice
 //   at its next generation, so the old id never reaches it.
-// - A play's refusals change nothing: every voice held, `TooManyVoices`; a sound of another mixer, `InvalidAccess`; and a
-//   context with no room for its nodes, connections, commands or buffers answers as the graph does, the voice given back.
+// - A play's refusals change nothing: every voice held, `TooManyVoices`; a sound of another mixer, `InvalidAccess`. A
+//   play makes no node (decisions 119 and 121), so it takes no row, connection or parameter of the context's; a start
+//   the graph refuses at the update, with no room for its buffer or its commands, leaves the voice gone.
 // - The mixer's voice tables are drawn from its memory at its make, sized by `voiceCapacity`.
 // - `stop(voice:)` fades the voice over its sound's fade from the quantum the stop lands in, then stops its source
 //   (decisions 104 and 107), a fade of 0 a cut; the voice is freed at once, its slot serving a new voice while its nodes
 //   play out the fade. A stop on a voice that ended, was stopped, or names none is `VoiceGone`; one refused with no
 //   room for its command changes nothing.
 
-import { Tally, named, countedIn, bufferOf, holds, fades, framed, unframed, placed, unplaced, routedOf, contextOn, optionsAt, playOn,
-         realtimeRowsHeldIn, audio::AudioContext, audio::ManualDevice, audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer,
+import { Tally, named, countedIn, bufferOf, roomFor, roomOn, holds, fades, framed, unframed, placed, unplaced, routedOf, contextOn, optionsAt, playOn,
+         realtimeRowsHeldIn, audio::AudioContext, audio::AudioContextOptions, audio::ManualDevice, audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer,
          audio::RenderRequest, audio::RenderStatus, audio::AudioMemory, audio::ConstantSourceNode,
          audio::ConstantSourceOptions,
          audio::sound::Mixer, audio::sound::MixerOptions, audio::sound::Refusal, audio::sound::Sound,
@@ -22,25 +23,27 @@ import { Tally, named, countedIn, bufferOf, holds, fades, framed, unframed, plac
 
 export { voiceTests, voicedIn, voicedWith, filledOf, readyIn, playRefused };
 
-// A mixer of `voices` voices and `sounds` sounds over an offline context of `nodes` rows, `buffers` buffers and `length`
-// frames at 48 kHz, 128 an update; or none.
+// A mixer of `voices` voices and `sounds` sounds over an offline context of `nodes` rows past its voice nodes', `buffers`
+// buffers and `length` frames at 48 kHz, 128 an update; or none.
 fn Optional<Mixer<OfflineAudioContext>> voicedIn(isize voices, isize sounds, isize nodes, isize buffers, int64 length) {
     OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: length, sampleRate: 48000);
     o.framesPerUpdate = 128;
     o.nodeCapacity = nodes;
     o.connectionCapacity = 64;
     o.bufferCapacity = buffers;
-    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
-    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return Optional::None; } };
     MixerOptions m = MixerOptions.make();
     m.voiceCapacity = voices;
     m.soundCapacity = sounds;
+    roomFor(o: o, mixer: m);
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return Optional::None; } };
     Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> rm = Mixer.make(context: give context, options: m);
     return match (give rm) { case Ok(value: x): Optional::Some(value: give x); case Err(error: e): Optional::None; };
 }
 
-// A mixer of `voices` voices over an offline context of 64 rows and `length` frames at 48 kHz, 128 an update, holding
-// `backlog` commands waiting; or none.
+// A mixer of `voices` voices, and one voice node more for one fading out, over an offline context of 64 rows past its
+// voice nodes' and `length` frames at 48 kHz, 128 an update, holding `backlog` commands waiting, which its make's, nine
+// a voice node and the master's two, must fit; or none.
 fn Optional<Mixer<OfflineAudioContext>> voicedWith(isize voices, isize backlog, int64 length) {
     OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: length, sampleRate: 48000);
     o.framesPerUpdate = 128;
@@ -48,10 +51,12 @@ fn Optional<Mixer<OfflineAudioContext>> voicedWith(isize voices, isize backlog, 
     o.connectionCapacity = 256;
     o.bufferCapacity = 8;
     o.backlogCapacity = backlog;
-    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
-    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return Optional::None; } };
     MixerOptions m = MixerOptions.make();
     m.voiceCapacity = voices;
+    m.fadeCapacity = 1;
+    roomFor(o: o, mixer: m);
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return Optional::None; } };
     Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> rm = Mixer.make(context: give context, options: m);
     return match (give rm) { case Ok(value: x): Optional::Some(value: give x); case Err(error: e): Optional::None; };
 }
@@ -262,10 +267,10 @@ unsafe fn string keepsSound() {
     return holds(b: b, channel: 0, from: 0, to: 64, want: 0.25);
 }
 
-// A play refused changes nothing, its voice given back: with no room for its nodes the next play answers the same,
-// never TooManyVoices; once the nodes' rows come back a play is taken. A sound of another mixer is InvalidAccess. With a
-// row for its source alone, the gain's make answers as the graph does. A voice whose start the graph refuses at the
-// update, with no room for its buffer, is gone after it, its slot free, and so is the next, while the buffer is held.
+// A play refused changes nothing, its voice given back: a sound of another mixer is InvalidAccess, and the play after it
+// is taken. A play takes no row of the context's (decisions 119 and 121): in a context whose every row the mixer's make
+// took, a play is taken and heard, and so is the next. A voice whose start the graph refuses at the update, with no room
+// for its buffer, is gone after it, its slot free, and so is the next, while the buffer is held.
 unsafe fn string refusedPlays() {
     Optional<Mixer<OfflineAudioContext>> rb = voicedIn(voices: 2, sounds: 4, nodes: 16, buffers: 1, length: 2048);
     Mixer<OfflineAudioContext> mb = match (give rb) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
@@ -289,37 +294,27 @@ unsafe fn string refusedPlays() {
     if (mb.playing(voice: retried)) { return "the second voice whose start found the buffer held played on after its update"; }
     string why = "";
 
-    Optional<Mixer<OfflineAudioContext>> rn = voicedIn(voices: 2, sounds: 4, nodes: 3, buffers: 8, length: 2048);
-    Mixer<OfflineAudioContext> mn = match (give rn) { case Some(value: x): give x; case None: { return "the mixer of 3 rows was refused"; } };
+    Optional<Mixer<OfflineAudioContext>> rn = voicedIn(voices: 2, sounds: 4, nodes: 1, buffers: 8, length: 256);
+    Mixer<OfflineAudioContext> mn = match (give rn) { case Some(value: x): give x; case None: { return "the mixer of no row past its own was refused"; } };
+    Result<ConstantSourceNode, AudioError> beside = ConstantSourceNode.make(context: mn.context(), options: ConstantSourceOptions.make());
+    string held = match (give beside) { case Ok(value: x): "taken"; case Err(error: e): named(e: e); };
+    if (held != "TooManyNodes") { return "a node beside the mixer's in a context of no row past them was ${held}, not TooManyNodes"; }
     Result<RenderRequest, AudioError> started = mn.context().startRendering();
     RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
-    Result<Sound, AudioError> r3 = loudIn(mixer: mn, value: 0.5, gain: 1);
+    Result<Sound, AudioError> r3 = longIn(mixer: mn, frames: 256, value: 0.5, gain: 0.5);
     Sound third = match (give r3) { case Ok(value: x): give x; case Err(error: e): { return "the third sound was refused"; } };
-    Result<Voice, AudioError> pb = mn.play(sound: third);
-    Voice b = match (pb) { case Ok(value: x): x; case Err(error: e): { string n = named(e: e); return "the play in 3 rows was ${n}"; } };
-    why = playRefused(r: mn.play(sound: third), want: "TooManyNodes", what: "a play with every row held");
-    if (!why.isEmpty()) { return why; }
-    why = playRefused(r: mn.play(sound: third), want: "TooManyNodes", what: "the play after one refused for its nodes");
-    if (!why.isEmpty()) { return why; }
     why = playRefused(r: mn.play(sound: first), want: "InvalidAccess", what: "a play of another mixer's sound");
     if (!why.isEmpty()) { return why; }
-    Optional<Mixer<OfflineAudioContext>> rg = voicedIn(voices: 2, sounds: 4, nodes: 2, buffers: 8, length: 2048);
-    Mixer<OfflineAudioContext> mg = match (give rg) { case Some(value: x): give x; case None: { return "the mixer of 2 rows was refused"; } };
-    Result<Sound, AudioError> r4 = loudIn(mixer: mg, value: 0.5, gain: 1);
-    Sound fourth = match (give r4) { case Ok(value: x): give x; case Err(error: e): { return "the fourth sound was refused"; } };
-    why = playRefused(r: mg.play(sound: fourth), want: "TooManyNodes", what: "a play with a row for its source alone");
-    if (!why.isEmpty()) { return why; }
-    int32 updates = 0;
-    bool taken = false;
-    while (!taken) {
-        if (updates == 12) { return "no play was taken in 12 updates after the voice's end"; }
-        mn.update();
-        updates = updates + 1;
-        Result<Voice, AudioError> again = mn.play(sound: third);
-        taken = match (again) { case Ok(value: x): true; case Err(error: e): false; };
-    }
-    if (mn.playing(voice: b)) { return "a play was taken while the voice holding the rows still played"; }
-    return "";
+    Result<Voice, AudioError> pb = mn.play(sound: third);
+    Voice b = match (pb) { case Ok(value: x): x; case Err(error: e): { string n = named(e: e); return "a play with every row of the context held was ${n}"; } };
+    Result<Voice, AudioError> pc = mn.play(sound: third);
+    Voice c = match (pc) { case Ok(value: x): x; case Err(error: e): { string n = named(e: e); return "the second play with every row held was ${n}"; } };
+    mn.update();
+    if (!mn.playing(voice: b) || !mn.playing(voice: c)) { return "a voice played with every row held was gone after its update"; }
+    mn.update();
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    AudioBuffer out = match (give ready) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    return holds(b: out, channel: 0, from: 0, to: 256, want: 0.5);
 }
 
 // The mixer's state and voice tables are drawn from its memory at its make: every budget short of them OutOfMemory, no
@@ -681,12 +676,17 @@ unsafe fn string startsAtTheirEnd() {
 unsafe fn string startsOfStopped() {
     Optional<ManualDevice> md = routedOf(interleaved: true, byMessage: false);
     ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
-    Result<AudioContext, AudioError> made = contextOn(device: device, options: optionsAt(rate: 0, memory: AudioMemory.global()));
+    MixerOptions few = MixerOptions.make();
+    few.voiceCapacity = 4;
+    few.fadeCapacity = 2;
+    AudioContextOptions o = optionsAt(rate: 0, memory: AudioMemory.global());
+    roomOn(o: o, mixer: few);
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: o);
     AudioContext context = match (give made) {
         case Ok(value: c): give c;
         case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
     };
-    Result<Mixer<AudioContext>, Refusal<AudioContext>> rm = Mixer.make(context: give context, options: MixerOptions.make());
+    Result<Mixer<AudioContext>, Refusal<AudioContext>> rm = Mixer.make(context: give context, options: few);
     Mixer<AudioContext> m = match (give rm) {
         case Ok(value: x): give x;
         case Err(error: e): { string n = e.message(); return "the mixer was refused: ${n}"; }
@@ -745,7 +745,7 @@ unsafe fn void voiceTests(ref Tally t) {
               why: frees());
     t.verdict(name: "voices: a voice holds its sound, the program's copy dropped, until it is freed",
               why: keepsSound());
-    t.verdict(name: "voices: a refused play gives its voice back, a play with no room for its source or its gain answering as the graph does and another mixer's sound InvalidAccess; a start refused at the update leaves the voice gone",
+    t.verdict(name: "voices: a refused play gives its voice back, another mixer's sound InvalidAccess; a play takes no row of the context's; a start refused at the update leaves the voice gone",
               why: refusedPlays());
     t.verdict(name: "voices: the mixer's voice tables are drawn from its memory at its make, sized by voiceCapacity",
               why: voiceMemory());

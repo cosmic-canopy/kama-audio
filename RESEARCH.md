@@ -3231,3 +3231,33 @@ fading out play from?
 - **So:** a pool is cheap in every peer because a voice at rest costs a check, and the work of a quantum and of an
   update follows what changed; here it follows what is declared. And no peer makes a play wait for a voice fading out:
   Godot and miniaudio make another, FMOD declares more channels than voices.
+- **Work following change, prototyped and measured** (the owner, asked: "is option 1 the production answer or a
+  guess?"; `.scratch/aud30-pool/rest/`, a copy of `37eb9a3`'s tree never committed, counted and timed as above, the
+  load 10 to 12). Four changes, each a list of what has work, kept where a command lands and left when the work is
+  done:
+  - **the parameters with something to do:** every call that changes a parameter on the audio side puts it on a list,
+    and the quantum's end runs for those alone; one leaves once it holds its value, with no event or one alone that has
+    passed (a set, a ramp's end or a curve's end; `dropBegun` always keeps a timeline's last event, so an empty
+    timeline alone would keep every parameter ever scheduled). A voice at rest fell from 1,375 instructions a quantum
+    to 532;
+  - **the snapshot's rows staged where they changed:** the triple buffer hands the writer back a copy any number of
+    publishes old ("the writer stages every row it means to publish, each time"), so each copy records the quantum it
+    is whole as of, each owner the quantum its rows last changed in, kept in that order, and a stage writes the owners
+    changed since its copy's: a parameter's end, a playback's step, a make. With it, 120 a voice never started and 74
+    one played out;
+  - **the render passes a source at rest,** not started or ended, on a flag kept where its state is written: 39;
+  - **the update's own:** the program side lists the parameters with a call waiting or more than one event, and
+    `settle` places and drops those alone. A bare context fell from 138,106 instructions a quantum, an update each, to
+    3,505, and natively from 5.5 µs to 0.22 µs.
+  - **All four together:** a voice at rest costs 39 instructions and about 2 ns a quantum, 64 of them 0.13 µs where
+    they cost 3.4 µs, 47 µs of each second of audio; 64 playing voices take 9 % fewer instructions placed and 13 %
+    fewer unplaced (1,835,005 and 1,258,815 a quantum), natively 84 µs where they took 92; the loop's render 4.3 %
+    fewer (11,035,564 a second of audio) and sfx's 74 % fewer (17,625,944, from 69,061,169).
+  - **What held:** every case but those that hold what was changed on purpose, 740 of 749 natively in debug and 720 of
+    729 on wasm under node, and the four goldens on both: eight of the nine hold the context's memory, which grew by 56
+    to 72 bytes a row, about 3 % of a context at the defaults, and one counts the slots a quantum's walks visit
+    (AUD-43). The one defect on the way, the listener's chunk rows left out of the rows' owners, an existing case
+    caught at its first run.
+  - **What it leaves for the build:** the 39 instructions a voice at rest still costs, the render's two passes over
+    the order; the links as 32-bit indices, for the memory; the order two curves leaving in one quantum report in; and
+    cases holding each list to the whole walk it replaces on random graphs changed at random, as the kept order's are.

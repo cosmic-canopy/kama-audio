@@ -167,6 +167,11 @@ kyoten's fps example (KYR-65).
                   parameters with a timeline or a call waiting alone. Every program gains, a page holding nodes at
                   rest and sfx's offline count alike, and the pool then costs about nothing at rest. Its cost: the
                   lists kept on both sides, each held by cases to today's results on random graphs. Not a stopgap.
+                  **Prototyped and measured** after the owner asked whether it was the production answer or a guess
+                  (RESEARCH.md § 24.4, `.scratch/aud30-pool/rest/`, never committed): a voice at rest 39 instructions
+                  a quantum where it was 1,375, 64 of them 0.13 µs natively where they were 3.4; a bare context 3,505
+                  where it was 138,106; 64 playing voices 9 to 13 % fewer; the loop's render 4.3 % fewer and sfx's
+                  74 % fewer; every behaviour case and golden held natively and on wasm, at about 3 % more memory.
                 - **(b) The pool made as plays need it:** a voice node made only when a play finds none free, and
                   kept, so the pool grows to the most voices playing at once, about 6 in sfx's scene (0.3 µs a
                   quantum at rest); but a game that once played 64 pays for 64 from then on. A stopgap ahead of (a).

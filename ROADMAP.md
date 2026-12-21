@@ -25,8 +25,8 @@ that needs each ([§ The parts](#the-parts)).
 The first slice, `examples/loop`, has shipped: its record is [SPEC.md](SPEC.md) and the log. The two costs its profile
 found (decision 99) are fixed, and its render's work is held as the instructions it executes (2026-12-16). The second
 slice is in two parts (decision 62): the sounds an fps needs, which kyoten's audio module binds, are built, held by
-`examples/sfx`'s first form (2026-12-19); the rest, laid out voices first on 2026-12-19 (decision 114), starts with
-AUD-50.
+`examples/sfx`'s first form (2026-12-19); the rest was laid out voices first on 2026-12-19 (decision 114), and its
+first two steps are built, a source that starts again and the mixer's voices on voice nodes made once (2026-12-21).
 
 | id | item | why |
 |---|---|---|
@@ -61,7 +61,6 @@ AUD-50.
 | AUD-42 | **A buffer the far side had no room for, reported per buffer**: on the page route, the refusal named on the way back and a read a program learns it from, its shape decided once FMOD's, Wwise's and Web Audio's error surfaces are read at their source. Until then it is refused and counted, its sources silent | [decision 76](AGENTS.audio.md#decided) |
 | AUD-47 | **A change heard from where it lands**: a ramp, a target or a hold from the quantum its command lands in, replacing later events, as decision 107's fade; a smoothing time each parameter keeps for its sets; each flush's landing frame reported back. Before AUD-30's buses | [decision 108](AGENTS.audio.md#decided) · [detail](ROADMAP_DETAIL.md#landing) |
 | AUD-49 | *Claimed: the Mac, 2026-12-19; its three steps built; done with AUD-30's virtual voices* **Where a source plays, and a pause**: the frame it began, its playhead in the snapshot, and pause and resume, which virtual voices, a pause menu and a clip's playhead need. Before AUD-30's second part | [decision 113](AGENTS.audio.md#decided) · [detail](ROADMAP_DETAIL.md#playhead) |
-| AUD-50 | *Built 2026-12-20, with AUD-30's step 2; its mutations run next* **A source that starts again**, after its end or its stop and with a new buffer while stopped, its start named in its snapshot row, so a mixer makes its voices once, each one node, and a play searches no order | [decisions 115, 117, 119](AGENTS.audio.md#decided) · [detail](ROADMAP_DETAIL.md#restart) |
 | AUD-53 | **A start and an end that cost what they change**: a start walks every declared buffer twice and every end makes the lifetime walk of every declared row due, 6.2 µs of a play's 6.7 at the defaults; the buffers found without a pass, the walk due only for a node that can be freed | [decision 120](AGENTS.audio.md#decided) · [detail](ROADMAP_DETAIL.md#start-cost) |
 | AUD-52 | **The worklet's first frame, from more than one quantum**: Chromium's `currentFrame` lags a quantum when its render thread misses the graph's lock, and the web device reads it once, so an output timestamp can be 128 frames ahead for a context's life | [detail](ROADMAP_DETAIL.md#first-frame) |
 | AUD-46 | **Two threads' times on the web**: the page's and the worker's `emscripten_get_now()`, each `timeOrigin + performance.now()`, agree only to float64's 256 ns at epoch scale and the browser's timer, so the errors case once saw an event a step before its window. Decide the bound such times are held to, or one clock for both | [the gate, 2026-12-16](AGENTS.audio.md#where-things-stand) |

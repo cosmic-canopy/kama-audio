@@ -1248,9 +1248,9 @@ natively. What it built is SPEC.md; how, session by session, follows.
          (decision 61), and its browser leg, which runs the web device's cases and its gesture's headless in the pinned
          Firefox and Chrome for Testing. A failed browser run keeps its evidence in `tests/out/evidence/`, and a Firefox
          run that lost its first stream is named so (RESEARCH.md § 18.3): run the gate again;
-       - read kama's log on origin's `dev` since `4a175260` (0.9.1228, read at 2026-12-19's second session; the package's pin is
+       - read kama's log on origin's `dev` since `0cef13f5` (0.9.1230, read at 2026-12-20's session; the package's pin is
          0.9.1136, `856223c0`, since `549ba00`, and kyoten's 0.9.1165, `ab82a732`): `git -C ../kama fetch origin dev`,
-         then `git log 4a175260..origin/dev`. Never read `../kama`'s own `dev`, which holds kama's Mac session's commits
+         then `git log 0cef13f5..origin/dev`. Never read `../kama`'s own `dev`, which holds kama's Mac session's commits
          before it pushes them;
        - read this package's CI on `main`'s newest commit, and fix it first if red: GitHub's API is readable without
          signing in, and `gh` is not on the Mac (`curl -s https://api.github.com/repos/cosmic-canopy/kama-audio/actions/runs?per_page=3`,
@@ -1328,19 +1328,121 @@ natively. What it built is SPEC.md; how, session by session, follows.
          without signing in, as a rise's is from its FAIL line.
        - **The loop's times** were not re-recorded: the Mac's load was 3 to 21 all session, kama's own session and the
          container on it.
+       - **The records lowered from CI's notices on `37eb9a3`** (`77871f6`): the loop's render 16,036,006 instructions
+         a second of audio (7.15 % fewer) and sfx's 77,130,066 (2.78 % fewer), by the kept order, the voice node and
+         the fast path together.
+       - **Step 2's third part laid out, measured and decided** (`a28b562`, `6f5ae11`, `2b58416`; decisions 120 and
+         121; RESEARCH.md § 24.4): a voice node at rest cost 1,330 to 1,375 instructions and about 52 ns a quantum,
+         its parameters' quantum end, its snapshot row and the render's visit, so 64 made at the mixer's make would
+         have cost more at rest than a play's makes did. The owner asked "is option 1 the production answer or a
+         guess? I need the best solution rec": the work following what changed was then prototyped in a scratch tree
+         and measured before it was recommended. The owner took it (120), and voices fading out on spare voice
+         nodes, declared, 16 by default (121).
+       - **Part 3a built, the work that follows what changed** (`43e7e46`, sharpened by `d96c3be`, proved in
+         `436ec09`; decision 120, what the build settled recorded there; SPEC.md § The work that follows what
+         changed): a quantum's end runs for the parameters with something to do, the snapshot stages the rows of the
+         owners that changed, a source at rest is passed, and an update drops events from the parameters listed.
+         - **Its cases:** the `rest` cases, 14, four red by their counts against the walks over every node held, the
+           rest held to those walks by an oracle on random graphs. 82 mutations: 78 caught, six by a hang, and four
+           shown equivalent, two removed with their code (SPEC.md § Proved by mutation).
+         - **What it measured:** a voice at rest 39 instructions a quantum, from 1,375; CI's count of the loop's
+           render 15,433,756 a second of audio (3.76 % fewer) and of sfx's 22,883,275 (70.33 % fewer).
+         - **KAUD-25 filed:** a name imported under another with `as` still takes its own name in the importing
+           file.
+       - **CI's red run on `436ec09`** (run 50718554961), fixed first:
+         - **every leg, one line:** the loop's isolated build 4 B over the record `43e7e46` wrote, `d96c3be`'s three
+           lines. The web-size records were written as they measure, the same to the byte on the Mac as on CI's legs,
+           and the instruction records lowered from Linux's notices (`d9ebc20`; FEATURES after them, `57d530e`);
+         - **macOS, sfx's hitched live run in Chrome for Testing:** "a window read matches the tape nowhere". The
+           example's reader stitched an analyser's windows by their overlap, and a window whose overlap held only
+           silence could not be placed. Its reader is now a worklet node of the page's own that posts every quantum
+           (`ed7a6f6`).
+       - **The reader sharpened by its mutations and by a failed run** (`c382839`; SPEC.md § `examples/sfx`): 26
+         mutations on `ed7a6f6` left 10 uncaught, and one real run of 12 failed on the page route in Chrome for
+         Testing, its run's label a quantum behind. Chromium's render thread sets the worklet's `currentFrame` at a
+         quantum's end only when it takes the graph's lock at a try, and processes a node with no output only when it
+         takes another (read at 157.0.8103.50; one quantum of 11,680 lagged in 10 runs here). The recorder now counts
+         its own frames and has a silent output, and the run ends on its tape, reading no clock. 42 mutations on
+         `c382839`: 38 caught on the pass, one on 5 of 8 further runs, and three guards against races no run here
+         loses, each of which could fail a run and none pass one (SPEC.md § Proved by mutation).
+         - **The package reads `currentFrame` once too,** at its worklet's first callback, to place its frames on
+           the context's clock, so an output timestamp can be 128 frames ahead for a context's life: ROADMAP.md's
+           AUD-52, with a report for Chromium to draft in `.scratch/chromium/`.
+       - **Part 3b built, the mixer's pool** (`75d0ce8`; decisions 119 and 121, what the build settled recorded under
+         121, for the owner to object to; SPEC.md § `audio::sound::Mixer`, § Voices): `voiceCapacity + fadeCapacity`
+         voice nodes made at the mixer's make, each into the master; a play takes a slot and sends nothing; the
+         update gives each of the frame's plays a node at rest, most important first, sets only what differs from
+         what the node last played with, and starts it; with none at rest a play waits, unheard.
+         - **Settled in the engine by the build:** a node that plays a buffer takes, at each start, the place in the
+           render's order of a node just made and connected (`renew`). Without it a bus summed its voices in the
+           order their nodes were made, and sfx's golden hashed `3ae0159b…` against its record's `dd574d19…`; with
+           it the golden is unchanged, and a mixer's render is, to the bit, that of a graph with a node made for each
+           play.
+         - **Its cases:** 13 `pool` cases and three `order` cases; 781 cases natively in debug.
+         - **What a play costs** (release, 1,500 plays): 0.53 to 0.58 µs natively with 8 buffers declared, and 6.7 to
+           6.8 µs at the defaults, from 7.1 to 7.3 before the pool. The 6.2 µs between are two walks older than the
+           pool: a start walks every declared buffer twice, and every end makes the lifetime walk of every declared
+           row due. ROADMAP.md's AUD-53.
+         - **Its records, each with its reason:** sfx's mixer 53,200 B natively (37,240) and 37,240 B on wasm
+           (23,604), its 80 voice nodes' seats and rows; the web code 0.9 to 3.0 KB more a route, the loop's page
+           156,929 B, page-no-wav 155,458 and isolated 107,091, sfx's page 174,348 and isolated 125,069; FEATURES'
+           156.9 KB and 174.3 KB, and Voice nodes made once and played again, built.
+       - **The pool's mutations, and what they sharpened** (`4afb0c3`; SPEC.md § Proved by mutation, The mixer's voice
+         nodes): 80 on `75d0ce8` left 16 uncaught. A voice node's record of the voice on it was redundant with its
+         being at rest, and is gone with the check for a voice already on a node; the count of nodes wired into a
+         dropped bus is a flag its walk clears; a cut names its node wired into none in one place; and five cases
+         were written, for a node keeping its wiring, a play refused at its node's cut or its connection, a maximum
+         distance kept, an emitter moved before its voice's start, and a source into several nodes. On `4afb0c3` 76
+         of 80 are caught, three shown equivalent and one a cost alone, the walk's flag left set after a bus's first
+         drop. 785 cases natively in debug.
+         - **Its records, lowered with their reason** (`c51f43a`): sfx's mixer 52,560 B natively and 36,600 on wasm,
+           640 B fewer each, the node's record of its voice and the count; sfx's page 174,221 B and isolated
+           124,714; FEATURES' 174.2 KB. AUD-50, built, left the roadmap, its record in § AUD-30's.
+         - **A simplification counted before it was kept:** the dropped buses' walk folded into the update's own
+           cost 325,478 more instructions a second of sfx's audio, 1.8 %, one check a voice node an update, so it
+           stayed behind a flag (17,930,803 a second before, 17,930,978 after, aarch64 under cachegrind). The
+           update's own walks are of that size each, now in AUD-53's detail.
+       - **CI on `75d0ce8`** (run 50735593483): Linux and Windows green, Windows' "context was refused" annotations
+         the usual ones.
+         - **macOS failed the real-output leg's latency, decision 87's, a second time** (the first on `2db960f`,
+           2026-12-16): the longest of its 21 readings was 4,192,542 ns, 557,458 ns under the open's 4,750,000, where
+           the bound is 0.5 ms (the median 3,803,334 ns, the shortest 643,458), with no code of the device's changed
+           and every other check of the job passing. That is 2 of the 50 or so macOS jobs that ran to their end
+           since 2026-12-12, an estimate from the 52 runs of 108 that completed. The record of the first said the
+           owner chooses if it recurs, between keeping it, a bound on one side on a virtual output, and more
+           readings. **The question is put to the owner at this session's end.**
+         - **What decides it had never been read:** how near the bound a hosted Mac's best reading is on a run that
+           passes. A failed run says its readings in its annotation, and a run that passes in a log that needs a
+           sign-in. Since `c419144` the leg's line of what it read is a notice (`.github/annotate.awk`, its crafted
+           case red first), so each macOS job says it twice, in debug and in release, and no check moved.
+         - **Linux's notice:** sfx's render 22,859,666 instructions a second of audio, 23,609 under its record (0.10
+           %), the pool's. The record was not lowered from it, since `4afb0c3` moves the count again.
+       - **CI on `c51f43a`** (run 50743005728): Linux and Windows green, Windows' annotations the usual ones. macOS's
+         job, 25 minutes into its 55, was cancelled by this session's last push, which carries the same code.
+         - **sfx's instruction record lowered from Linux's notice,** the pool's reason: 22,858,707 a second of
+           audio, 24,568 fewer than its record (0.11 %). `4afb0c3` took 959 off on x86_64, where the aarch64
+           container counted 175 more.
+       - **The loop's times** were not re-recorded: the Mac's load was 4 to 26 all session.
+       - **For the owner to object to,** each recorded where it was settled: a start's place in the render's order
+         (under decision 121, settled in the engine by the pool's build); what the pool's build settled, a play
+         given its node at the update and setting only what differs; and the default `parameterCapacity` of 1,280,
+         of which a default mixer's 80 voice nodes take 1,120, leaving 160 for a program's own panners and voices.
+         Two more from the pool's sharpening and CI: a voice node free when it is at rest, with no record of the
+         voice on it (`4afb0c3`), and CI's notice of the real-output leg's line (`c419144`).
        - **Next:**
-         1. **CI on `37eb9a3` first,** and fix a red leg before anything else. Linux's job should carry each fall as a
-            notice: lower `examples/loop/cost.json`'s and `examples/sfx/cost.json`'s instruction records with it
-            (`node tools/loop-cost.mjs instructions record [--example sfx] <record> <arch> <cc> <libc> <valgrind>
-            <kama> "<why>" runs=<n>,<n>,<n>`, the toolchain and the count as the notice gives them), the reason the
-            kept order (`4919e24`), the voice node (`08e5f9f`) and the fast path (`77706eb`) together.
-         2. **Step 2's third part, the mixer's pool:** one voice node a real voice at the mixer's make, a play moving
-            one only where its bus differs; `examples/sfx`'s golden held, or recorded again with its reason; AUD-50's
-            Done.
-         3. **`snapshotAt`,** written at each quantum's end and read by nothing: remove it with the context's memory
-            records, or give it its reader.
-         4. **The loop's times on a quiet machine,** with the parameter pool's, the kept order's and the fast path's
-            reasons.
+         1. **CI first:** read the run on this session's last push, all three jobs, and fix a red leg before
+            anything else. Its macOS job's two notices are the real-output leg's readings on a hosted Mac, for
+            decision 87's question.
+         2. **AUD-53, a start and an end that cost what they change** (ROADMAP_DETAIL.md § AUD-53): the buffers a
+            context holds found without a pass, the lifetime walk due only for a node that can be freed, and the
+            mixer's update over the voices and nodes with something to do; test-first, held to the walks they
+            replace, its Done a play that costs the same at 8 buffers and at 4,096.
+         3. **AUD-52, the worklet's first frame** (ROADMAP_DETAIL.md § AUD-52): the device's place on the context's
+            clock from more than one quantum, test-first on a faked read; and the report for Chromium, drafted in
+            `.scratch/chromium/` with a page that shows a lagging `currentFrame`, for the owner to file.
+         4. **AUD-30's second part, step 3, virtual voices** (decision 116), which closes AUD-49.
+         5. **The loop's times on a quiet machine,** with the parameter pool's, the kept order's, the fast path's
+            and decision 120's reasons.
 
        **At the session of 2026-12-19, its second** (the owner: "lets start the next session"):
        - **Step 0:** kyoten was four docs commits behind and pulled (`01efe07`), and kama-graphics fast-forwarded to

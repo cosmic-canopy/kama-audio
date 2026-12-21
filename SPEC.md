@@ -6815,3 +6815,111 @@ lists do is held to those walks by the oracle on random graphs, and proved here.
   walk from the first owner, or of every owner after the first, whatever changed.
 - **The links' bounds** (`src/graph/chains.kama`, 2): parameters past 31 bits asked for; refused a chunk early.
 - **The named copy** (`src/rt/triple.kama`, 2): the writer's copy always named 0; the reader's named.
+
+### `examples/sfx`'s live web run on one tape (AUD-30's second part, step 2, 2026-12-20)
+
+The run's reader was written twice while the mixer's pool was built. First it put every quantum the recorder posts on
+one tape (`ed7a6f6`), CI's macOS job on `436ec09` having failed on a silence that fell between two of the analyser's
+windows. Then its recorder counted its own frames and the run ended on its tape (`c382839`), which its first mutations
+and a failed run asked for. Each was proved in Chrome for Testing on the isolated route in debug, `sfx live` run plain,
+then with `--hitch 1000` where the plain run passed, both passing unmutated first (`.scratch/`'s runner, one worktree,
+each file restored byte for byte; kama refused none).
+
+**26 mutations on `ed7a6f6`: 16 caught, 10 not.** What the ten showed is what `c382839` changed:
+- **the run's end was a clock's.** A mark set a second early, or at 0, a tape held before its mark, and one run read a
+  tick all passed, the tape long past the scene by then. The run now ends on its tape, the frames it needs counted
+  from the rebuild, and reads no clock;
+- **the first sound was sought on the left alone,** in the render and on the tape, and sound after the render's last
+  frame was held: the scene's first sound is on both channels, and nothing sounds after its last. The crafted render
+  now begins on the right alone, and a crafted tape has sound in the last frame held;
+- **each run was placed by the worklet's `currentFrame`:** a run read past a gap and a frame a quantum off passed.
+  One real run of 12 then failed on a frame a quantum behind, which is Chromium's own (§ `examples/sfx`): the tape is
+  now placed by the recorder's count, and by nothing of the context's;
+- **the cues not waiting for the recorder's first quantum** passed, and still do (below).
+
+**42 mutations on `c382839`: 38 caught on the pass, one by a trap,** a quantum past the tape's end taken.
+- **The tape** (7): a quantum that repeats frames or skips them taken; one ending at the tape's end refused, one past
+  it taken; either channel the other's; the tape a frame short a quantum.
+- **The first sound and the frames needed** (6): sound sought on one channel alone, either; the frames needed said of
+  a silent tape, without the 4,096 after the scene, or not placed by the render's first sound or by the tape's.
+- **The hold** (10): a tape begun at the first sound, one a frame short, and one ending at the scene's last frame
+  held; one of exactly the frames needed refused; the first frame with sound not held; the left alone held, the
+  tape's left read for both, the right held to the render's left; sound after the render's last frame held; a frame
+  that differs held.
+- **The rebuild** (2): either channel the other's.
+- **The run** (5 of 7): the scene rebuilt before every play started; the tape held as soon as the scene is rebuilt, a
+  second early, or without the frames after the scene; one quantum read a tick.
+- **The recorder and the read** (8 of 10): a quantum dropped; a quantum passed by, or posted twice, its count
+  unbroken, each caught by the hold alone, on the frame where the tape leaves the render; its count never moving, or
+  never written; its right channel its left; the read copying the left to both; the newest quantum read first.
+- **Caught on 5 of 8 further runs:** the tape held a quantum early, by the hold's own count, whenever a tick's read
+  ends in the quantum before the frames needed. The hold refuses a tape a frame short by itself, as its crafted tape
+  shows, so an early hold can fail a run and never pass one.
+- **Not caught, three, each a guard against a race no run here loses:** the cues made before the recorder is on, the
+  cues not waiting for the recorder's first quantum, and the recorder made with no output. Without either of the
+  first two a tape can begin after the scene's first sound, and without the third Chromium can pass the recorder by
+  for a quantum, its count unbroken. The hold fails on each, as the crafted tape begun at the first sound and the
+  recorder that passes a quantum by show: a guard here keeps a run from failing, and none can make one pass.
+
+### The mixer's voice nodes (AUD-30's second part, step 2's part 3b, decisions 119 and 121, 2026-12-21)
+
+**80 mutations of the pool on `75d0ce8`: 64 caught, 16 not. Then 80 on `4afb0c3`, its code and its cases sharpened
+for them: 76 caught, three shown equivalent and one a cost alone** (`.scratch/`'s runner, the tests natively in debug
+in three worktrees at once, each file restored byte for byte; kama refused none). The 13 `pool` cases and the three
+`order` cases of a start's place were green on their first run, the pool held to the lower tier's by its random case,
+and proved here.
+- **What the 16 showed, and what changed** (`4afb0c3`):
+  - **state no start reaches, removed.** A voice node counted free with a voice on it, a voice that takes no node, and
+    a voice given a node again all passed: a voice is given its node and started on it in one step, and the update
+    that reads its node's end frees it first, so a node at rest has no voice on it. The node's record of its voice is
+    gone, with the check for a voice already on one;
+  - **a count kept in step, now a flag.** A node rewired still counted wired into a dropped bus cost a walk of the
+    nodes an update and nothing heard. The count is a flag, set at such a bus's drop and cleared by the walk that
+    leaves no node wired into one. Folding that walk into the update's own was counted before it was kept: 325,478
+    more instructions a second of sfx's audio, 1.8 %, a check a voice node an update, so the walk stays behind the
+    flag, at 175 more;
+  - **one place for a cut.** A node cut and not named wired into none passed twice: at the update's cut from a
+    dropped bus, where it is cut again to no effect, and at a play's, where the name matters only when the connection
+    that follows is refused. A cut names its node in one place now, and a case holds both refusals;
+  - **cases written,** each green on the code as it stood and red against its mutation:
+    - a play taking another bus's node before its own bus's, or before a dropped bus's, and a drop marking every
+      node, by the room each start takes in the backlog (`pool`: a play takes the voice node wired into its bus);
+    - a play refused at its node's cut, or between the cut and the connection (`pool`: a play refused at its node's
+      cut);
+    - the maximum distance sent not kept, by a fifth play on the one node, its maximum the default again;
+    - a voice set where its play was made, and one not keeping where its node was set, by an emitter moved before
+      the update that starts its voice, then back (`emitters`: a voice starts where its emitter is);
+    - a start keeping its node's newest connection alone, by a buffer source into three nodes (`order`: a buffer
+      source into several nodes).
+- **Caught on `4afb0c3`** (76):
+  - **a voice node's state** (6): a node playing counted free; a start not marking its node playing; a node never
+    at rest, or at rest before its end is read; a wire not keeping the level it feeds, a cut keeping it;
+  - **what a play sets** (25): its buffer never set; its level, its pitch and its blend each sent though the node
+    holds it, never sent, or sent and not kept; a placed play's blend 0, an unplaced one's 1; an unplaced play
+    setting a place; the distance model, the reference distance, the maximum distance and the rolloff each never
+    sent or sent and not kept, the model sent though the node holds it; a coordinate of its place not set, or
+    another's;
+  - **the voice's row** (4): set where its play was made; not keeping where its node was set, which node it is
+    on, or its bus's serial;
+  - **the make** (5): a `fadeCapacity` below 0 taken; no node for the fades, or one more than declared; a node made
+    not recorded as wired into the master, or not connected;
+  - **the update's nodes** (5 of 6): the nodes never settled; a dropped bus's never cut; one still fading cut; one at
+    rest cut from a bus still held; the walk's flag cleared with a node still wired into a dropped bus;
+  - **the node a play takes** (4 of 5): its own bus's not preferred; one wired into none not preferred to another
+    bus's; another bus's before a dropped bus's; one not free taken;
+  - **its wiring** (8): a node wired elsewhere not cut, or rewired though it feeds the play's bus; a cut not naming
+    its node wired into none, a refused cut naming it so, a cut that cuts nothing; a wire not named; a voice with no
+    node free freed; a started voice's node not marked playing;
+  - **the starts' order** (4) **and a stop** (1): a voice paused before its start started; the least important
+    first; the first found, whatever its importance; one start an update; a voice not yet started faded at its stop;
+  - **the buses' names** (5): every bus one serial; a dropped bus's nodes not marked, or its drop not flagged; every
+    node marked at a drop; a wire not recorded;
+  - **a start's place in the order** (9 of 11): a start taking no place, or one while a node is muted; the node
+    keeping its place; the nodes closing up keeping their marks, or the node its own; its connections not kept, the
+    newest alone kept, one left unkept, or kept newest first.
+- **Equivalent** (3): the last node at rest wired into none taken, not the first, every voice node alike and a
+  node's place in a sum its start's; a start taking its place while the whole search is due, and its keeps going on
+  once one is, since that search rebuilds the order from the graph alone, and since nothing connects into a node that
+  plays a buffer, so no keep from one closes a cycle.
+- **A cost alone** (1): the walk's flag left set, a walk of the voice nodes at every update after a bus's first drop,
+  nothing heard or sent.

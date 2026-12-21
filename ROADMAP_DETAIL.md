@@ -78,11 +78,11 @@ kyoten's fps example (KYR-65).
 - **The second part, laid out** (decisions 114 to 116, 2026-12-19), voices first. Each step is test-first, proved by
   mutation and held by goldens on every leg, and each row it builds turns `built` with its rungs, or `partial` with
   those it reached:
-  1. **A source that starts again** (AUD-50, decision 115): the lower tier's buffer source started again once its
+  1. **A source that starts again** (decision 115): the lower tier's buffer source started again once its
      `Ended` is read, and given a new buffer while stopped, each `Started` and `Ended` naming its start. FEATURES: A
-     source that starts again. *Built 2026-12-19*, its start named in the snapshot's row (AUD-50's step 1).
+     source that starts again. *Built 2026-12-19*, its start named in the snapshot's row.
   2. **The voice pool:** each real voice's chain wired once, at the mixer's make, so a play is a cue, a start and a
-     set, and in a full graph searches no order (AUD-50's Done). **Asked first,** with what `examples/sfx`'s scene
+     set, and in a full graph searches no order. **Asked first,** with what `examples/sfx`'s scene
      measures: how a chain wired once reaches its sound's bus, placed or not.
      - **Laid out on 2026-12-20** (RESEARCH.md § 24.3, the peers read and the costs measured):
        - **The problem.** A chain wired once at the mixer's make, a source into a gain into a panner, feeds one bus,
@@ -147,7 +147,7 @@ kyoten's fps example (KYR-65).
             blended in the destination's layout, and `VoiceNode`, each law written once);
          3. **the mixer's pool:** one voice node for each real voice at the mixer's make; a play moving one only when
             its bus differs; `examples/sfx`'s golden held, or recorded again with its reason where only a sum's order
-            moved; and a play in a full graph searching no order, AUD-50's Done. FEATURES: Voices.
+            moved; and a play in a full graph searching no order. FEATURES: Voices.
             - **Laid out on 2026-12-20, two questions its build raised** (RESEARCH.md § 24.4, the peers read and the
               costs measured):
               - **A voice at rest is not free here.** A voice node never started, or played out, costs 1,330 to 1,375
@@ -177,7 +177,7 @@ kyoten's fps example (KYR-65).
                   quantum at rest); but a game that once played 64 pays for 64 from then on. A stopgap ahead of (a).
                 - **(c) No pool:** each play makes, wires and frees its voice node as today, parts 1 and 2 having
                   taken the search and the gain node; a play keeps its 7.1 to 7.3 µs and its end the release's walk,
-                  and AUD-50's Done says a play searches no order, which is already so.
+                  and a play already searches no order.
               - **A voice fading after its slot is freed.** A stopped or stolen voice fades over its sound's fade, 10
                 ms by default, and its end is read by the next update or the one after (decision 115's start again
                 waits for it), so its node is busy for one or two updates after its slot serves the next play. With a
@@ -212,7 +212,9 @@ kyoten's fps example (KYR-65).
                   important first; `fadeCapacity`, 16 by default; a play setting only what differs from what its
                   node holds; and, in the engine, a node that plays a buffer taking at each start the place in the
                   order of a node just made, so a mix sums as it did with a node a play and sfx's golden is
-                  unchanged. The 13 `pool` cases and three `order` cases hold it on every leg).
+                  unchanged. The `pool` cases, 15, and four `order` cases hold it on every leg; 80 mutations on
+                  `75d0ce8` left 16 uncaught, and on `4afb0c3`, its code and cases sharpened for them, 76 of 80
+                  are caught, three shown equivalent and one a cost alone: SPEC.md § Proved by mutation).
   3. **Virtual voices** (decision 116): past the real voices and below −60 dB a voice goes virtual, 512 in all, and
      comes back from its elapsed time, or as its sound chooses from its start, resumed, or killed. It closes AUD-49.
      FEATURES: Virtual voices.
@@ -352,44 +354,6 @@ From the audit of 2026-12-16 (AUD-47's section).
      2026-12-19* (SPEC.md § `audio::sound::Mixer`, § Proved by mutation).
 - **Done:** AUD-30's virtual voices built on it (decision 116, AUD-30's second part, step 3): a paused voice a steal
   takes goes virtual and keeps its place.
-
-<a id="restart"></a>
-## AUD-50: a source that starts again
-
-From the audit of 2026-12-16 (AUD-47's section).
-- **What it costs now.** A source starts once and takes its buffer once, as Web Audio's: a second start or a second
-  `buffer` is `InvalidState`. So each play makes a source and a gain, connects, sets, cues and starts them, and releases
-  both at their end, and each make, connection or free has the order searched in the next quantum over every declared
-  slot: on a full graph 27 to 50 µs at 1,024 nodes and 172 to 244 µs at 4,096 (SPEC.md § The render's order), 1 to 2 %
-  and 6 to 9 % of a 2.67 ms quantum, in every quantum a play lands in or a voice ends. And `nodeCapacity` must hold
-  every voice playing, fading, or ended and not yet freed.
-- **Web Audio's reason** is a browser's (as generally known): a node is a cheap object its collector frees, and a new
-  one never races the render thread's view of an old one. Here a node is a declared row of 1,573 bytes and a change
-  to the graph is a search.
-- **The peers:** miniaudio's `ma_sound_start` plays a sound again from its end (lines 79020 to 79040); FMOD Core plays
-  on channels from a pool sized at its `init` (as generally known); Godot's polyphonic stream reuses its slots
-  (RESEARCH.md § 23.2).
-- **What it builds** (decision 115, 2026-12-19): a source that may start again once it has ended or stopped, and take a
-  new buffer while stopped. Its `Ended` names the start it ends, so a stale end is never read as the new play's. A
-  mixer then wires its voices' chains once, at its make, and a play is a cue, a start and a set.
-- **Its steps, each test-first and proved by mutation:**
-  1. the lower tier (AUD-30's second part, step 1): `start(when:, offset:, duration:)` again once the source's `Ended`
-     is read, `InvalidState` while it plays; `setBuffer` while it is not playing; each start counted, and its `Started`
-     and `Ended` naming it, natively, on the isolated route and in the page route's posts; a start's playhead, pause
-     level and stop its own, the loop and the parameters kept. *Built 2026-12-19*, the start named in the snapshot's
-     row alone, as decision 115's gate leaves the events no stale end to name (decision 115, Settled in step 1's build;
-     SPEC.md § `audio::AudioBufferSourceNode`, § Proved by mutation);
-  2. the mixer's pool (AUD-30's second part, step 2), its question asked first: asked and decided on 2026-12-20
-     (decisions 117 to 121), a real voice one node the mixer makes at its make, on an order the engine keeps, once
-     the work of a quantum follows what changed, its voices fading out on spare nodes, declared. *Built 2026-12-20*
-     (AUD-30's step 2, parts 1 to 3b).
-- **Done:** AUD-30's voice pool plays on voices made once, and a play in a full graph searches no order: the `pool`
-  cases' first holds forty plays on a mixer to no node made and no search of the order, and its last 96 plays
-  against the lower tier's own render.
-- **What it found** (SPEC.md § The render's order, What a play costs on the mixer's voice nodes): with the order
-  never searched and no node made, a play is about 0.55 µs natively, and the defaults' 6.7 to 6.8 µs is two walks
-  older than the pool, a start's of the declared buffers and an end's of the declared rows. They are
-  [AUD-53](#start-cost).
 
 <a id="start-cost"></a>
 ## AUD-53: a start and an end that cost what they change

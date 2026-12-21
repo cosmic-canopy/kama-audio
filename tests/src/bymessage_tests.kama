@@ -693,8 +693,9 @@ unsafe fn string changedRows() {
 }
 
 // The owners the far side's post walked to find the rows that changed, on the page route, in a quantum after the one
-// that made three gains, on a context of `nodes` declared rows; or why it was not read.
-unsafe fn string farWalkedAt(isize nodes, ref int64 walked) {
+// that made three gains, on a context of `nodes` declared rows, and, `afterOne`, in the quantum a set of one gain's
+// value then lands in; or why they were not read.
+unsafe fn string farWalkedAt(isize nodes, ref int64 walked, ref int64 afterOne) {
     InlineArray<int64>#(4) cells = [0; (4)];
     cells[3] = -1;
     Optional<ManualDevice> md = pagedIn(far: countedIn(cells: addr(of: cells[0])));
@@ -711,7 +712,8 @@ unsafe fn string farWalkedAt(isize nodes, ref int64 walked) {
     Result<GainNode, AudioError> ma = GainNode.make(context: context);
     Result<GainNode, AudioError> mb = GainNode.make(context: context);
     Result<GainNode, AudioError> mc = GainNode.make(context: context);
-    if (!ma.isOk() || !mb.isOk() || !mc.isOk()) { return "a gain was refused"; }
+    if (!mb.isOk() || !mc.isOk()) { return "a gain was refused"; }
+    GainNode a = match (give ma) { case Ok(value: g): give g; case Err(error: e): { return "a gain was refused"; } };
     context.update();
     if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
     int64 made3 = device.farRows();
@@ -719,21 +721,34 @@ unsafe fn string farWalkedAt(isize nodes, ref int64 walked) {
     if (made3 != first) { return "the quantum that made the gains, the context's first, posted ${made3} rows, not theirs and the listener's ${first}"; }
     if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
     walked = device.farWalked();
+    AudioParam level = a.gain();
+    Result<Unit, AudioError> set = level.setValue(value: 0.5);
+    if (!set.isOk()) { return "the set of one gain's value was refused"; }
+    context.update();
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+    afterOne = device.farWalked();
     return "";
 }
 
 // The far side walks the owners that changed since its last post to find the rows that did, never every declared row
 // (AUD-43; decision 72) nor every node held (decision 120): holding three gains at rest, its post walks none, at 1,024
-// declared nodes as at 8.
+// declared nodes as at 8; and in the quantum a set of one gain's value lands in, that gain alone, not the two at rest
+// beside it nor the listener.
 unsafe fn string farWalksWhatChanged() {
     int64 few = -1;
-    string why = farWalkedAt(nodes: 8, walked: few);
+    int64 fewAfter = -1;
+    string why = farWalkedAt(nodes: 8, walked: few, afterOne: fewAfter);
     if (!why.isEmpty()) { return why; }
     int64 many = -1;
-    why = farWalkedAt(nodes: 1024, walked: many);
+    int64 manyAfter = -1;
+    why = farWalkedAt(nodes: 1024, walked: many, afterOne: manyAfter);
     if (!why.isEmpty()) { return why; }
     if (many != few) { return "holding 3 gains, the far side's post walked ${many} owners at 1,024 declared nodes and ${few} at 8"; }
-    return many == 0 ? "" : "holding 3 gains at rest, the far side's post walked ${many} owners, where none had changed";
+    if (many != 0) { return "holding 3 gains at rest, the far side's post walked ${many} owners, where none had changed"; }
+    if (fewAfter != 1 || manyAfter != 1) {
+        return "one gain's value set, the far side's post walked ${fewAfter} owners at 8 declared nodes and ${manyAfter} at 1,024, where the one changed was due";
+    }
+    return "";
 }
 
 // A far side of one buffer (decision 81): it posts once, then holds its posts until the page's next read hands the

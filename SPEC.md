@@ -730,10 +730,10 @@ a sample, a report or a value read: what a list leaves out is what its walk woul
 - **What stays:** a parameter a `setTargetAtTime` drives is ended every quantum for as long as the target is its last
   event, as Web Audio's target never arrives; a source paused is rendered each quantum, though its rows are staged
   only when its playhead moves; and a node that is not a source is rendered whether or not anything feeds it.
-- **Tested** (`tests/src/rest_tests.kama`, the `rest` cases, 10 of them: four seen red by their counts against the
-  walks over every node held, and six written for the mutations, the paused source's, the two of what no call sends
-  and the three of what the lists leave out; the counts are read through `workedIn` and `settledIn`, and the oracle
-  through `restBrokenIn`):
+- **Tested** (`tests/src/rest_tests.kama`, the `rest` cases, 14 of them: four seen red by their counts against the
+  walks over every node held, and ten written for the mutations (§ Proved by mutation), the four of a playback's rows
+  past the first, the one of two owners, the two of what no call sends and the three of what the lists leave out;
+  the counts are read through `workedIn` and `settledIn`, and the oracle through `restBrokenIn`):
   - holding three gains and four voices never started, the quantum their makes land in ends each parameter made once
     and stages the eight owners' rows, the listener's among them; the next stages them in the snapshot's other copy;
     and from then on a quantum ends no parameter, stages no row and renders the gains and the destination alone. The
@@ -744,25 +744,35 @@ a sample, a report or a value read: what a list leaves out is what its walk woul
   - a playing buffer source's rows are staged each quantum, then once more for its end in the other copy, then never;
   - a source paused with no fade is still rendered each quantum, and its rows staged in none once its playhead
     holds, then each quantum again once it is resumed;
-  - a source at rest that a forged connection feeds is rendered all the same: a started constant of 0.75 forged into
-    a constant never started is heard at the destination, as before the render passed a source at rest;
+  - a source playing at a rate of 0 is rendered each quantum, its playhead still, and its rows staged in none;
+  - a start with no buffer, for a time yet to come, changes its source's rows, the start they publish counted, and so
+    does the buffer then set on it, its playhead published, though no playhead moved; each is staged once a copy;
+  - a source stopped before its start and started again once its end is read has its rows staged for the cue;
+  - an owner changed in the quantum a copy was last staged in is not staged into that copy again: of two gains set
+    two quanta apart, the second's stage writes the second's rows alone;
+  - a source at rest that a forged connection feeds is rendered all the same, and counted so: a started constant of
+    0.75 forged into a constant never started is heard at the destination as it is, and forged into a voice never
+    started whose level is 0.5, at 0.375, as before the render passed a source at rest;
   - a chunk chained in a later quantum than its node's make changes its owner's rows though no value in them did: a
     panner forged with no chunk, then given the chunks a freed panner left, has every row its own;
   - an update places and drops for the parameters with work alone, and for none with nothing scheduled;
   - a copy of the snapshot however old is whole once staged, so an update made late reads every value as last set;
   - over 40 seeds of 160 rounds each, gains, constants, buffer sources, panners and voices made into the destination
     and let go, their parameters and the listener's set, scheduled with an event of each kind, cancelled, held and
-    changed from now, a voice's and a panner's attributes set, and their sources started, stopped with a fade or none, paused, resumed and looped, all at
-    random, one to three quanta between updates, in the tests' poisoned memory: after every update the oracle finds
+    changed from now, a voice's and a panner's attributes set, and their sources started, stopped with a fade or
+    none, paused, resumed and looped, all at random, one to three quanta between updates, in the tests' poisoned
+    memory: after every update the oracle finds
     each list whole and nothing left out that its walk would have changed: every parameter off the audio side's list
     at rest, its value and its snapshot's the one its timeline gives, every node the render passes a source at rest
     and no other, every row of the copy the update took the row a whole stage would write, and every parameter off
     the update's list with no call waiting and nothing to drop;
   - so too in a render under way, a quantum an update.
 
-  The `capacities` cases hold the links' bounds, a pool of 2^31 parameters and 2^31 events each `OutOfMemory` with
-  only the four parts drawn before the rows are counted taken, and given back; the `triple` cases the named copy
-  (§ `audio::rt::TripleBuffer<H, R, A>`); and the `by message` cases the far side's walk (§ The page route by message).
+  The `capacities` cases hold the links' bounds: a pool of 2^31 parameters, one whose rows hold 2^31 with the 20 a
+  context of 4 nodes holds before it, and 2^31 events are each `OutOfMemory` with only the four parts drawn before
+  the rows are counted taken, and given back, while the largest the links name, rows of 2^31 − 2 parameters and
+  2^31 − 1 events, go on to ask for their memory. The `triple` cases hold the named copy
+  (§ `audio::rt::TripleBuffer<H, R, A>`), and the `by message` cases the far side's walk (§ The page route by message).
 
 ## Connections
 
@@ -4058,7 +4068,7 @@ report):
   none, each of two value sets one, and a buffer source's `detune`, its second parameter, set at a quantum of its own;
 - the far side walks the owners that changed for the rows that did (AUD-43, decision 120): holding three gains at
   rest, its post walks none, at 1,024 declared nodes as at 8 (it walked 4 until the work followed what changed, and
-  1,024 and 8 before AUD-43);
+  1,024 and 8 before AUD-43), and in the quantum a set of one gain's value lands in, that gain alone;
 - a far side of one buffer posts once in four quanta between two updates, the first quantum's, and none with no buffer
   in hand; its next post, once the read handed the buffer back, carries a constant's end and a gain's set from quanta it
   held, with its own quantum's `currentTime` (decision 81). Seen red against a far side that never asked;
@@ -6546,3 +6556,62 @@ every case that reads a parameter, and its own case is its cost, counted under c
   kept as `[[current value]]` (9);
 - **equivalent:** its frame not kept, since nothing reads `snapshotAt`; the fast path never taken is equivalent too, by
   construction, the walk answering the held value for an empty timeline, and was not run.
+
+### The work that follows what changed (AUD-30's second part, step 2's part 3a, decision 120, 2026-12-20)
+
+**82 mutations of the four lists, the far side's post, the links' bounds and the triple buffer's named copy: 78
+caught, six of them by a hang, and four shown equivalent, two of those removed with their code** (`.scratch/`'s
+runner, the tests natively in debug in four worktrees at once, each file restored byte for byte; kama refused none).
+Four of the `rest` cases were seen red by their counts against the walks over every node held; the rest of what the
+lists do is held to those walks by the oracle on random graphs, and proved here.
+- **The first five, run on `43e7e46`,** found a cancel's and a hold's wake redundant: neither changes a parameter at
+  rest, which has at most one event, whose value it holds, so the two wakes are gone (`d96c3be`) and their two
+  mutations are counted equivalent. They also left an assign that wakes nothing uncaught, so the random case now
+  sets a voice's and a panner's attributes; and three cases were added for what they showed unheld: the paused
+  source's rows, the forged feed into a source at rest, and a chunk chained in a later quantum.
+- **The 80 run on `d96c3be`:** 71 caught as its cases stood. Seven more were caught once the cases were sharpened for
+  them, each sharpened case green on `d96c3be` first:
+  - an owner changed in the copy's own quantum staged into it again, by two gains set two quanta apart;
+  - a playback's buffer not compared, and its starts not compared, by a start with no buffer and the buffer set on
+    it then, each before its start's time, so no playhead moves to change the rows instead; a cue of a source that
+    has a buffer is seen through the buffer, which the cue clears and places again, so it never needed the starts;
+  - a render changing its rows though its playhead stays, by a source playing at a rate of 0, since a paused source
+    returns before its playback is kept;
+  - a source at rest passed though fed, which is heard the same where the fed source's render changes nothing, by
+    the count of nodes rendered and by a voice fed, whose level is its render's;
+  - the far side's post walking every owner after the first changed, by its count in the quantum one gain's set
+    lands in;
+  - the links' bound a chunk lower, by the largest pool the links name going on to ask for its memory.
+- **The parameters with something to do** (`src/graph/automation.kama`, 18): a reset, an assign and an event added
+  waking nothing; a wake listing a parameter listed already (a hang, the list a ring); a parameter never leaving, or
+  leaving at its first quantum's end; one leaving taking the list's head, or staying marked listed; `rests` taking a
+  parameter with no event as never at rest, one with events to come as at rest, an event not yet begun as passed, an
+  event at the quantum's first frame as not, a target as at rest, and a ramp's end, a curve's end and a set each as
+  never; and the two wakes removed.
+- **The quantum's end over the list** (`src/graph/engine.kama`, 5): a parameter's end changing no owner's rows, or
+  its own row's number as an owner, or its owner's whatever its value; the one before kept though it left; a chunk's
+  row read as its own owner.
+- **The owners by last change** (22): a copy's quantum never kept, every copy read as the first, a copy's quantum
+  kept as the first's; the first owner, or a later one, changed at the copy's quantum staged again; only the latest
+  staged; the walk never stopping at the copy's quantum; a quantum not counted; an owner listed again without
+  leaving, the head leaving keeping the list's head, one leaving keeping the later one's link to it (each a hang);
+  the head's sooner link not kept; an owner holding no node listed by a change; a change never listing its owner
+  again; one leaving staying marked listed; a freed node staying listed; a node made not listed; a chunk chained
+  changing no owner's rows, or keeping its last owner; the listener not listed at the make, or its chunks naming no
+  owner. **Equivalent:** an owner changed twice in a quantum listed again, which moves it to the head of that
+  quantum's owners, where the list's order by quantum is the same.
+- **A playback's rows** (6): a playback kept changing no rows; its buffer, or its starts, not compared; a render's
+  playhead changing no rows, or changing them though it stays. **Equivalent:** its position not compared where it is
+  kept, since nothing keeps a playback moved alone: a cue counts a start, an attach sets a buffer, and a render's own
+  move is compared in the render. The comparison stays, the keep's rule whole for a command that moves a playhead.
+- **The render's pass** (9): every node rendered; a source at rest passed though fed; every silent node passed; a
+  node kept keeping its mark; a node made not at rest, or at rest whatever its kind; an ended source, or one not
+  started, not at rest; any node not started at rest.
+- **The update's list** (`src/graph/graph.kama`, 13): a call scheduled, or waiting, listing nothing; a call
+  scheduled dropping nothing passed; a parameter never leaving, or leaving at its first update; one leaving taking
+  the list's head, or staying marked busy; the one before kept though it left, and a busy parameter listed again
+  (each a hang); a call waiting idle; one event not idle; events to drop idle; events past 31 bits asked for.
+- **The far side's post** (`src/graph/far.kama`, 5): the post's quantum never kept, or kept a quantum on or back; the
+  walk from the first owner, or of every owner after the first, whatever changed.
+- **The links' bounds** (`src/graph/chains.kama`, 2): parameters past 31 bits asked for; refused a chunk early.
+- **The named copy** (`src/rt/triple.kama`, 2): the writer's copy always named 0; the reader's named.

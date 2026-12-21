@@ -204,7 +204,8 @@ kyoten's fps example (KYR-65).
                   its own. *Built 2026-12-20* (SPEC.md § The work that follows what changed, § Proved by mutation;
                   decision 120's build: the owners kept by when their rows last changed, each snapshot copy with the
                   quantum it is whole as of; the links 32 bits wide; the record of a voice at rest its counts of work,
-                  no parameter ended, no row staged and no voice rendered, held by the `rest` cases on every leg);
+                  no parameter ended, no row staged and no voice rendered, held by the `rest` cases on every leg;
+                  82 mutations, 78 caught and four shown equivalent, two of those removed with their code);
                 - **3b. the mixer's pool** (decisions 119 and 121), as above, its voices and its spares made at the
                   make.
   3. **Virtual voices** (decision 116): past the real voices and below −60 dB a voice goes virtual, 512 in all, and

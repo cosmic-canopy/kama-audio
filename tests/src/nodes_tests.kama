@@ -494,9 +494,11 @@ unsafe fn string ranges() {
 // A context's parameters and its events are each named in 31 bits by the lists that follow change (decision 120): a
 // pool whose rows hold more parameters, and events past them, are OutOfMemory once the rows are counted, with only the
 // four parts drawn before that taken and given back, never a link that wrapped. The memory here has room for no giant
-// part, so a make that went on to ask for one would be refused later, with more parts taken. Where an isize is 32
-// bits no option holds either count, so there is nothing to ask, and rows no isize counts twice over are refused
-// already (`panner`'s pool).
+// part, so a make that went on to ask for one is refused later, with more parts taken: as the largest of each that
+// the links name is, 2^31 − 2 parameters, two a row, and 2^31 − 1 events. A context of 4 nodes holds 20 parameters
+// before its pool's, two a row: its nodes', the destination's, the listener's and the listener's four chunks'. Where
+// an isize is 32 bits no option holds either count past the links', so there is nothing to ask, and rows no isize
+// counts twice over are refused already (`panner`'s pool).
 unsafe fn string linksFit() {
     InlineArray<int64>#(4) cells = [0; (4)];
     UnsafePtr<int64> c = addr(of: cells[0]);
@@ -516,7 +518,30 @@ unsafe fn string linksFit() {
     why = answers(o: o, c: c, want: "OutOfMemory", what: "2^31 automation events");
     if (!why.isEmpty()) { return why; }
     taken = c[2];
-    return taken == 4 ? "" : "2^31 automation events were refused after ${taken} parts, where the 4 drawn before the rows are counted were due";
+    if (taken != 4) { return "2^31 automation events were refused after ${taken} parts, where the 4 drawn before the rows are counted were due"; }
+    // The first pool past the links: its rows' parameters 2^31 with the 20 before it.
+    cells[2] = 0;
+    o = optionsIn(memory: countedIn(cells: c), nodes: 4);
+    o.parameterCapacity = past - 20;
+    why = answers(o: o, c: c, want: "OutOfMemory", what: "a pool whose rows hold 2^31 parameters");
+    if (!why.isEmpty()) { return why; }
+    taken = c[2];
+    if (taken != 4) { return "a pool whose rows hold 2^31 parameters was refused after ${taken} parts, where the 4 drawn before the rows are counted were due"; }
+    // The largest the links name: the make goes on, and is refused for its memory.
+    cells[2] = 0;
+    o = optionsIn(memory: countedIn(cells: c), nodes: 4);
+    o.parameterCapacity = past - 22;
+    why = answers(o: o, c: c, want: "OutOfMemory", what: "a pool whose rows hold 2^31 - 2 parameters");
+    if (!why.isEmpty()) { return why; }
+    taken = c[2];
+    if (taken <= 4) { return "a pool whose rows hold 2^31 - 2 parameters, which the links name, was refused after ${taken} parts, as one past them is"; }
+    cells[2] = 0;
+    o = optionsIn(memory: countedIn(cells: c), nodes: 4);
+    o.eventCapacity = past - 1;
+    why = answers(o: o, c: c, want: "OutOfMemory", what: "2^31 - 1 automation events");
+    if (!why.isEmpty()) { return why; }
+    taken = c[2];
+    return taken > 4 ? "" : "2^31 - 1 automation events, which the links name, were refused after ${taken} parts, as one more is";
 }
 
 // Memory with no room for the context is OutOfMemory at every budget short of it, and leaves nothing out: not the

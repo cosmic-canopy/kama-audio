@@ -483,6 +483,20 @@
           16036006
         ],
         "why": "AUD-30's second part, step 2's first two parts and the quantum end's fast path, read from the notice of CI's Linux job on 37eb9a3 (run 50664369589): the order kept between quanta (4919e24, decision 117), a voice in one node (08e5f9f, decisions 118 and 119) and a parameter with nothing scheduled costing nothing at a quantum's end (77706eb): 1,235,618 fewer (7.15 %). The notice gives the count, its 3 runs' median, and every count on this toolchain has had its 3 runs the same to the instruction. Counted in a container on the Mac (aarch64, clang 18.1.3, glibc 2.39, Valgrind 3.22.0), ff2cdd4 against 77706eb, the voice node's engine changes added 750 and the fast path took 546,750 off."
+      },
+      {
+        "date": "2026-12-20",
+        "kama": "0.9.1136+g856223c0",
+        "arch": "x86_64",
+        "cc": "clang 21.1.8",
+        "libc": "glibc 2.43",
+        "valgrind": "valgrind-3.26.0",
+        "runs": [
+          15433756,
+          15433756,
+          15433756
+        ],
+        "why": "AUD-30's second part, step 2's part 3a (43e7e46 and d96c3be, decision 120), read from the notice of CI's Linux job on 436ec09 (run 50718554961): a quantum's end run for the parameters with something to do alone, the snapshot's rows staged for the owners that changed, and a source at rest passed once its output is silent: 602,250 fewer (3.76 %). The notice gives the count, its 3 runs' median, and every count on this toolchain has had its 3 runs the same to the instruction. Counted in a container on the Mac (aarch64, clang 18.1.3, glibc 2.39, Valgrind 3.22.0) at 43e7e46, the loop's render was 4.2 % fewer."
       }
     ]
   }

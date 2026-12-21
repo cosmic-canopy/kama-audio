@@ -147,6 +147,18 @@
           },
           "code": 171771,
           "why": "The work of a quantum and of an update follows what changed (decision 120): the code of its four lists, the parameters with something to do, the owners by when their rows of the snapshot last changed, a source at rest passed by the render, and the update's own list. Measured raw against the commit before it: 6,232 to 6,290 B more wasm a build (sfx's isolated build 325,350 to 331,640) and 6,438 B more in the worklet's instance. The tests' oracle reaches no build: the loop's isolated wasm is the same to the byte with it unreferenced"
+        },
+        {
+          "date": "2026-12-20",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 108459,
+            "sfx.js": 13847,
+            "sfx-worklet.js": 49326
+          },
+          "code": 171632,
+          "why": "AUD-30's second part, step 2's part 3a as its first mutations sharpened it (d96c3be, decision 120): a cancel and a hold list no parameter, since neither changes one at rest, the only package code changed since 43e7e46's entry (src/graph/automation.kama, three lines). Read from CI's run on 436ec09 (50718554961), each leg the same to the byte, and measured again on the Mac at 436ec09: 139 B fewer after brotli."
         }
       ]
     },
@@ -284,6 +296,17 @@
           },
           "code": 122131,
           "why": "The work of a quantum and of an update follows what changed (decision 120): the code of its four lists, the parameters with something to do, the owners by when their rows of the snapshot last changed, a source at rest passed by the render, and the update's own list. Measured raw against the commit before it: 6,232 to 6,290 B more wasm a build (sfx's isolated build 325,350 to 331,640) and 6,438 B more in the worklet's instance. The tests' oracle reaches no build: the loop's isolated wasm is the same to the byte with it unreferenced"
+        },
+        {
+          "date": "2026-12-20",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 108334,
+            "sfx.js": 13740
+          },
+          "code": 122074,
+          "why": "AUD-30's second part, step 2's part 3a as its first mutations sharpened it (d96c3be, decision 120): a cancel and a hold list no parameter, since neither changes one at rest, the only package code changed since 43e7e46's entry (src/graph/automation.kama, three lines). Read from CI's run on 436ec09 (50718554961), each leg the same to the byte, and measured again on the Mac at 436ec09: 57 B fewer after brotli."
         }
       ]
     }

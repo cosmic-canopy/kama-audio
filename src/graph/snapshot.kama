@@ -17,12 +17,13 @@
 //   as the program side counts the starts it sends. A source starts again once its end is read, so until its new start
 //   lands the row still holds the last start's playhead, which the program side reads as none, the counts differing.
 //   The way back's reports need no count: a start again waits for the end before it, and they come in order.
-// - **The row of each node held is written every quantum,** since a publish is of the whole copy and the copy the audio
-//   side gets back is stale, walking the nodes held and never the declared slots (AUD-43). A slot holding no node is
-//   not written: a slot never used keeps the empty row, 0, that each copy was made with; a freed one, its last node's
-//   row, whose id no node has again, since the slot comes back at the next generation (decision 34), so it says
-//   nothing of a later node, as above. 32 bytes a row, 32 KiB at the default 1,024 rows, three copies of it: 96 bytes a
-//   node row.
+// - **A row is written where it changed** (decision 120). A publish is of the whole copy and the copy the audio side
+//   gets back is stale, as old as the program side's last take made it, so the audio side keeps the quantum each copy
+//   is whole as of and its owners by when their rows last changed, and stages the rows changed since: never the nodes
+//   held, nor the declared slots (AUD-43). A slot holding no node is not written: a slot never used keeps the empty
+//   row, 0, that each copy was made with; a freed one, its last node's row, whose id no node has again, since the slot
+//   comes back at the next generation (decision 34), so it says nothing of a later node, as above. 32 bytes a row,
+//   32 KiB at the default 1,024 rows, three copies of it: 96 bytes a node row.
 // - **The landings** (decision 108): where the changes from now landed, the last four quanta that applied any, each the
 //   count of changes from now applied through it and its first frame, where each of them landed. The program side numbers
 //   its changes from now in the order it sends them, and places change k at the frame of the first of the four whose count

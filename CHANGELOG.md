@@ -5,6 +5,18 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- The work of a quantum and of an update follows what changed (AUD-30's second part, step 2's third part, decision
+  120, 2026-12-20). A node at rest, a source not started or ended or a node nothing is scheduled on, costs a quantum
+  and an update next to nothing. The audio side ends a quantum for the parameters with something to do alone, stages
+  the snapshot's rows of the nodes that changed, and passes a source at rest. `update()` visits only the parameters a
+  call scheduled on, and the page route's far side posts from the nodes that changed. The samples, the reports and
+  every value read are unchanged. A voice at rest costs 39 instructions a quantum where it cost 1,375, the loop's
+  render takes 4.2 % fewer instructions, and sfx's 74.5 % fewer. `TripleBuffer` gains `staging()`, the copy its writer
+  holds, for a writer that stages only what changed. A node row costs 1,765 bytes in stereo (1,737 on wasm32), a chunk
+  of the pool 244, and a context 2,806,908 bytes at the defaults (2,752,864), the render's output apart. A make now
+  answers `OutOfMemory` for capacities that give a context 2^31 parameters or more, or an `eventCapacity` of 2^31 or
+  more.
+
 - A parameter with nothing scheduled costs nothing at a quantum's end: the render keeps its value as it is, where it
   walked its empty timeline twice (2026-12-20). The loop's render takes 4.5 % fewer instructions, and sfx's 1.5 %
   fewer.

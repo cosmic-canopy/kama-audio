@@ -135,6 +135,18 @@
           },
           "code": 168131,
           "why": "A parameter with nothing scheduled kept at the quantum's end with nothing walked (automation.kama's endQuantum), 102 B less: the worklet's instance 42 B more, the check's own, the loop's to the byte, and the page's wasm 136 B less, compressed anew around it."
+        },
+        {
+          "date": "2026-12-20",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 108486,
+            "sfx.js": 13863,
+            "sfx-worklet.js": 49422
+          },
+          "code": 171771,
+          "why": "The work of a quantum and of an update follows what changed (decision 120): the code of its four lists, the parameters with something to do, the owners by when their rows of the snapshot last changed, a source at rest passed by the render, and the update's own list. Measured raw against the commit before it: 6,232 to 6,290 B more wasm a build (sfx's isolated build 325,350 to 331,640) and 6,438 B more in the worklet's instance. The tests' oracle reaches no build: the loop's isolated wasm is the same to the byte with it unreferenced"
         }
       ]
     },
@@ -261,6 +273,17 @@
           },
           "code": 120041,
           "why": "A parameter with nothing scheduled kept at the quantum's end with nothing walked (automation.kama's endQuantum), 69 B more, all of it the wasm's."
+        },
+        {
+          "date": "2026-12-20",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 108391,
+            "sfx.js": 13740
+          },
+          "code": 122131,
+          "why": "The work of a quantum and of an update follows what changed (decision 120): the code of its four lists, the parameters with something to do, the owners by when their rows of the snapshot last changed, a source at rest passed by the render, and the update's own list. Measured raw against the commit before it: 6,232 to 6,290 B more wasm a build (sfx's isolated build 325,350 to 331,640) and 6,438 B more in the worklet's instance. The tests' oracle reaches no build: the loop's isolated wasm is the same to the byte with it unreferenced"
         }
       ]
     }

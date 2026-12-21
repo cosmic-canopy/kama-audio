@@ -148,6 +148,51 @@ fn string neverAliased(ref TripleBuffer<Stamp, Cell> b) {
     return "";
 }
 
+// A writer that keeps, for each copy, the publish it is whole as of stages only the rows changed since: `staging()`
+// names the copy it holds, 0 to 2. Round after round one row changes and the reader takes on two rounds of five, so a
+// copy the reader let go comes back rounds old, and every take still reads every row as last changed.
+fn string namesItsCopy(ref TripleBuffer<Stamp, Cell> b) {
+    InlineArray<int64>#(3) wholeAt = [-1; (3)];   // [copy]: the round it was last staged for
+    InlineArray<int64>#(4) changed = [-1; (4)];   // [row]: the round that last changed it
+    InlineArray<bool>#(3) named = [false; (3)];
+    int64 round = 0;
+    while (round < 60) {
+        changed[(round * 3 + round / 4) % 4] = round;
+        int64 copy = b.staging();
+        if (copy < 0 || copy > 2) { return "round ${round}: the writer's copy was named ${copy}, outside 0 to 2"; }
+        named[copy] = true;
+        b.stageHeader(header: Stamp.make(seq: round));
+        int64 i = 0;
+        while (i < 4) {
+            if (changed[i] > wholeAt[copy] && !b.stageRow(index: i, row: Cell.make(seq: changed[i], at: i))) {
+                return "round ${round}: row ${i} was refused a stage";
+            }
+            i = i + 1;
+        }
+        wholeAt[copy] = round;
+        b.publish();
+        if (round % 5 == 1 || round % 5 == 4) {
+            if (!b.take()) { return "round ${round}: a publish was not there to take"; }
+            Stamp h = b.header();
+            if (h.seq != round) { return "round ${round}: the take read publish ${h.seq}"; }
+            i = 0;
+            while (i < 4) {
+                int64 due = changed[i];
+                int64 at = due < 0 ? -1 : i;
+                Optional<Cell> got = b.row(index: i);
+                string why = match (got) {
+                    case Some(value: c): c.seq == due && c.at == at ? "" : "round ${round}, copy ${copy}: row ${i} holds round ${c.seq}'s change where round ${due}'s was due";
+                    case None: "round ${round}: row ${i} was not read";
+                };
+                if (!why.isEmpty()) { return why; }
+                i = i + 1;
+            }
+        }
+        round = round + 1;
+    }
+    return named[0] && named[1] && named[2] ? "" : "the writer staged in fewer than the three copies";
+}
+
 fn string outsideRefused(ref TripleBuffer<Stamp, Cell> b) {
     if (b.stageRow(index: 4, row: Cell.make(seq: 9, at: 4))) { return "a row past the last of 4 was staged"; }
     if (b.stageRow(index: -1, row: Cell.make(seq: 9, at: -1))) { return "a row at -1 was staged"; }
@@ -422,6 +467,8 @@ unsafe fn void tripleTests(ref Tally t) {
     withTriple(t: t, name: "triple: of five publishes before a take, the take sees the last", rows: 4, body: lastOfSeveral);
     withTriple(t: t, name: "triple: what the writer stages never changes the copy the reader holds", rows: 4,
                body: neverAliased);
+    withTriple(t: t, name: "triple: the writer's copy is named, so staging what changed since it held a copy leaves every take whole",
+               rows: 4, body: namesItsCopy);
     withTriple(t: t, name: "triple: a row outside its count is refused on both sides", rows: 4, body: outsideRefused);
     badCount(t: t);
     unstagedReadsAsMade(t: t);

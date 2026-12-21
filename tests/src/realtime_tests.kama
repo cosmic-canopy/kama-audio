@@ -558,8 +558,8 @@ unsafe fn string refusals() {
 unsafe fn string noRoom(bool converting) {
     InlineArray<int64>#(4) cells = [0; (4)];
     UnsafePtr<int64> c = addr(of: cells[0]);
-    int64 parts = converting ? 43 : 39;
-    InlineArray<bool>#(44) refusedAfter = [false; (44)];
+    int64 parts = converting ? 45 : 41;   // two more since decision 120: the owners by last change, and each chunk's owner
+    InlineArray<bool>#(46) refusedAfter = [false; (46)];
     int64 budget = 0;
     while (budget <= 400000) {
         cells[0] = 0;

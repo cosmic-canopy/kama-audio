@@ -51,7 +51,7 @@ type enum NodeKind {
     }
 
     // Whether the node is a source a start schedules.
-    public const fn bool isSource() {
+    @noheap public const fn bool isSource() {
         return match (this) {
             case Gain: false;
             case Destination: false;
@@ -177,13 +177,20 @@ comptime float32 MOST_FLOAT = 3.4028234663852886e38;
 // An attribute's is the exact double the program set (decision 106), in the 16 bytes a float32 took with its padding.
 // Then the first of its calls waiting behind a change from now (decision 108), a point of the events' pool, or NO_EVENT,
 // and its smoothing time, in seconds (decision 108): above 0 its `setValue` is a linear ramp from now over it, and 0, as
-// a parameter is made, keeps Web Audio's set. Kept on this side alone, since that ramp carries its frames.
+// a parameter is made, keeps Web Audio's set. Kept on this side alone, since that ramp carries its frames. Last its place
+// among the parameters an update has work for (decision 120): the one after it, -1 at their end, or NOT_BUSY. That link
+// and the first waiting call's are 32 bits each, in the eight bytes the waiting call's took, so a parameter costs no more
+// for the list: a context's events and its parameters each fit 31 bits (`stateFrom`).
 type value Current {
     public float64 value = 0;
     public int64 setAt = -1;
-    public int64 waits = -1;
+    public int32 waits = -1;
+    public int32 busyAfter = -2;
     public float64 smoothing = 0;
 }
+
+comptime int32 NONE_WAITING = -1;
+comptime int32 NOT_BUSY = -2;
 
 // A call waiting behind a change from now (decision 108), kept as a point of the events' pool until it is placed: a set,
 // a ramp or a target by its own kind, which is placed as it is; and these. A change from now's hold, `WAITING_NOW`, never
@@ -485,6 +492,8 @@ type resource ContextState {
     FixedArray<Optional<HeldBuffer>, AudioMemory> held;   // by buffer slot: its samples, until its last source is done
     Timelines timelines;                      // the program side's copy of every parameter's timeline (decision 42)
     Slots<Current, AudioMemory> currents;     // by parameter: its `[[current value]]` as `setValue` set it
+    int64 busyHead = -1;                      // the first of the parameters an update has work for, or -1 (decision 120)
+    int64 settledCount = 0;                   // the parameters the last update placed and dropped
     Chains chains;                            // which chunks of the pool each owner holds (decision 105)
     AudioMemory memory;                       // the context's, which a curve's values are drawn from (decision 44)
     float32 rate = 0;
@@ -531,10 +540,13 @@ type resource ContextState {
         while (q < parameters) {
             this.currents[q].value = 0;
             this.currents[q].setAt = -1;
-            this.currents[q].waits = NO_EVENT;
+            this.currents[q].waits = NONE_WAITING;
             this.currents[q].smoothing = 0;
+            this.currents[q].busyAfter = NOT_BUSY;
             q = q + 1;
         }
+        this.busyHead = -1;
+        this.settledCount = 0;
         // The listener's parameters, the context's own (decision 105), at their defaults from the make.
         int64 owner = this.chains.listener();
         int64 i = 0;
@@ -578,20 +590,54 @@ type resource ContextState {
     //   waiting calls let go with its timelines, and each of its changes from now landed before its release did.
     // - The changes landed are those numbered up to the newest landing's count, in the order sent, and every one is
     //   placed here, each parameter's calls up to its first change that has not landed.
+    // - Only the parameters with work for an update are visited (decision 120), on a list threaded through their own
+    //   states: one a call scheduled on, until it has no call waiting and its timeline at most the one event the rule
+    //   keeps, which nothing more can drop. A parameter no call has scheduled on costs an update nothing.
     public fn void settle() {
         this.link.receive();
         isize freed = this.poll();
         bool fresh = this.link.takeSnapshot();
         Snapshot taken = this.link.snapshot();
         this.renderedSoFar = taken.rendered;
-        int64 parameters = this.currents.count();
-        int64 p = 0;
-        while (p < parameters) {
-            if (this.currents[p].waits != NO_EVENT) { this.place(p: p, landed: taken.landed); }
+        this.settledCount = 0;
+        int64 before = -1;
+        int64 p = this.busyHead;
+        while (p >= 0) {
+            int64 after = cast<int64>(this.currents[p].busyAfter);
+            if (this.currents[p].waits != NONE_WAITING) { this.place(p: p, landed: taken.landed); }
             isize gone = this.timelines.dropPassed(parameter: p, next: this.renderedSoFar);
-            p = p + 1;
+            this.settledCount = this.settledCount + 1;
+            if (this.idle(p: p)) {
+                if (before < 0) { this.busyHead = after; } else { this.currents[before].busyAfter = cast<int32>(after); }
+                this.currents[p].busyAfter = NOT_BUSY;
+            } else {
+                before = p;
+            }
+            p = after;
         }
         this.nowPlaced = taken.landed.newest();
+    }
+
+    // Whether an update has no work for parameter `p`: no call waiting, and a timeline of at most one event, which the
+    // rule keeps.
+    const fn bool idle(int64 p) {
+        if (this.currents[p].waits != NONE_WAITING) { return false; }
+        int64 first = this.timelines.first(parameter: p);
+        return first == NO_EVENT || this.timelines.nextOf(at: first) == NO_EVENT;
+    }
+
+    // Parameter `p` has work for an update from now, a call having scheduled on it: it joins the list, or stays on it.
+    fn void busy(int64 p) {
+        if (this.currents[p].busyAfter != NOT_BUSY) { return; }
+        this.currents[p].busyAfter = cast<int32>(this.busyHead);
+        this.busyHead = p;
+    }
+
+    // Parameter `p`'s timeline has just changed at a call: it has work for an update, and the rule is applied by the
+    // current frame, as each call applies it.
+    fn void scheduled(int64 p) {
+        this.busy(p: p);
+        isize gone = this.timelines.dropPassed(parameter: p, next: this.renderedSoFar);
     }
 
     // Copies the destination's block of the last quantum into `into` from `frame`, its first `frames` frames of each
@@ -672,10 +718,39 @@ type resource ContextState {
         return match (this.link) { case InPlace(side: s): s.isMuted(id: id); case ByMessage(posted: p): false; };
     }
 
-    // The slots the audio side's last quantum walked over its nodes (AUD-43): here, or none where the audio side is the
-    // far side's, which counts its own walk over the rows it posts.
-    public const fn Optional<int64> walked() {
-        return match (this.link) { case InPlace(side: s): Optional::Some(value: s.walked()); case ByMessage(posted: p): Optional::None; };
+    // What the audio side's last quantum's work came to (decision 120), here, or none where the audio side is the far
+    // side's: the tests' seam.
+    public const fn Optional<int64> worked(int32 what) {
+        return match (this.link) { case InPlace(side: s): Optional::Some(value: s.worked(what: what)); case ByMessage(posted: p): Optional::None; };
+    }
+
+    // The parameters the last update placed and dropped (decision 120): the tests' seam.
+    public const fn int64 settled() { return this.settledCount; }
+
+    // Whether what decision 120's lists leave out is as the whole walks would have left it: the tests' oracle, over
+    // every parameter here and every node the audio side holds. 0 when it is; 5, a parameter off the update's list with
+    // a call waiting or events to drop, or that list broken; else the audio side's answer (`Engine.restBroken`), in
+    // place.
+    public const fn int32 restBroken() {
+        int64 parameters = this.currents.count();
+        int64 marked = 0;
+        int64 p = 0;
+        while (p < parameters) {
+            if (this.currents[p].busyAfter != NOT_BUSY) {
+                marked = marked + 1;
+            } else if (!this.idle(p: p)) {
+                return 5;
+            }
+            p = p + 1;
+        }
+        int64 listed = 0;
+        p = this.busyHead;
+        while (p >= 0 && listed <= parameters) {
+            listed = listed + 1;
+            p = cast<int64>(this.currents[p].busyAfter);
+        }
+        if (listed != marked) { return 5; }
+        return match (this.link) { case InPlace(side: s): s.restBroken(); case ByMessage(posted: m): 0; };
     }
 
     // The whole searches of the render's order the audio side has run (decision 117): here, or none by message.
@@ -1282,7 +1357,7 @@ type resource ContextState {
         if (this.timelines.room() < 1) { return Result::Err(error: AudioError::TooManyEvents); }
         this.addOrWait(p: p, frame: frame, kind: SET_VALUE);
         bool sent = this.send(command: Command::SetValue(node: node, frame: frame, value: value, param: truncate<uint8>(index)));
-        isize gone = this.timelines.dropPassed(parameter: p, next: this.renderedSoFar);
+        this.scheduled(p: p);
         return Result::Ok(value: Unit::Unit);
     }
 
@@ -1299,7 +1374,7 @@ type resource ContextState {
         int64 p = this.parameterOf(node: node, index: index);
         Optional<AudioError> overlap = this.overlaps(p: p, frame: frame);
         match (overlap) { case Some(value: e): { return Result::Err(error: e); } case None: { } };
-        bool behind = this.currents[p].waits != NO_EVENT;
+        bool behind = this.currents[p].waits != NONE_WAITING;
         bool anchored = behind || this.timelines.bare(parameter: p, frame: this.renderedSoFar, ramp: frame);
         isize needed = anchored ? 2 : 1;
         if (this.waiting.capacity() - this.waiting.length() < needed) { return Result::Err(error: AudioError::TooManyCommands); }
@@ -1313,7 +1388,7 @@ type resource ContextState {
         Command ramp = exponential ? Command::ExponentialRamp(node: node, frame: frame, value: value, param: param)
                                    : Command::LinearRamp(node: node, frame: frame, value: value, param: param);
         bool sent = this.send(command: ramp);
-        isize gone = this.timelines.dropPassed(parameter: p, next: this.renderedSoFar);
+        this.scheduled(p: p);
         return Result::Ok(value: Unit::Unit);
     }
 
@@ -1332,7 +1407,7 @@ type resource ContextState {
         this.addOrWait(p: p, frame: frame, kind: SET_TARGET);
         bool sent = this.send(command: Command::SetTarget(node: node, frame: frame, value: target, constant: timeConstant,
                                                           param: truncate<uint8>(index)));
-        isize gone = this.timelines.dropPassed(parameter: p, next: this.renderedSoFar);
+        this.scheduled(p: p);
         return Result::Ok(value: Unit::Unit);
     }
 
@@ -1361,7 +1436,7 @@ type resource ContextState {
         if (!(stop < 2251799813685248.0)) { return Result::Err(error: AudioError::Range); }
         int64 end = cast<int64>(stop);
         int64 p = this.parameterOf(node: node, index: index);
-        if (this.currents[p].waits != NO_EVENT) { return Result::Err(error: AudioError::InvalidState); }
+        if (this.currents[p].waits != NONE_WAITING) { return Result::Err(error: AudioError::InvalidState); }
         int64 after = this.timelines.firstAfter(parameter: p, frame: frame);
         if (this.timelines.inCurve(parameter: p, frame: frame) || (after != NO_EVENT && this.timelines.frameOf(at: after) < end)) {
             return Result::Err(error: AudioError::NotSupported);
@@ -1388,7 +1463,7 @@ type resource ContextState {
         bool ended = this.send(command: Command::CurveEnd(node: node, frame: end, value: last, param: param));
         int64 c = this.timelines.add(parameter: p, frame: frame, kind: CURVE);
         bool sent = this.send(command: Command::Curve(node: node, frame: frame, buffer: id, param: param));
-        isize gone = this.timelines.dropPassed(parameter: p, next: this.renderedSoFar);
+        this.scheduled(p: p);
         return Result::Ok(value: Unit::Unit);
     }
 
@@ -1399,7 +1474,7 @@ type resource ContextState {
         int64 frame = match (at) { case Some(value: f): f; case None: { return Result::Err(error: AudioError::Range); } };
         if (!this.canSend()) { return Result::Err(error: AudioError::TooManyCommands); }
         int64 p = this.parameterOf(node: node, index: index);
-        if (this.currents[p].waits != NO_EVENT) {
+        if (this.currents[p].waits != NONE_WAITING) {
             if (this.timelines.room() < 1) { return Result::Err(error: AudioError::TooManyEvents); }
             this.wait(p: p, frame: frame, kind: WAITING_CANCEL);
             bool waitSent = this.send(command: Command::Cancel(node: node, frame: frame, param: truncate<uint8>(index)));
@@ -1407,7 +1482,7 @@ type resource ContextState {
         }
         isize cut = this.timelines.removeFrom(parameter: p, frame: frame);
         bool sent = this.send(command: Command::Cancel(node: node, frame: frame, param: truncate<uint8>(index)));
-        isize gone = this.timelines.dropPassed(parameter: p, next: this.renderedSoFar);
+        this.scheduled(p: p);
         return Result::Ok(value: Unit::Unit);
     }
 
@@ -1474,7 +1549,7 @@ type resource ContextState {
         int64 frame = match (at) { case Some(value: f): f; case None: { return Result::Err(error: AudioError::Range); } };
         if (!this.canSend()) { return Result::Err(error: AudioError::TooManyCommands); }
         int64 p = this.parameterOf(node: node, index: index);
-        if (this.currents[p].waits != NO_EVENT) {
+        if (this.currents[p].waits != NONE_WAITING) {
             if (this.timelines.room() < 1) { return Result::Err(error: AudioError::TooManyEvents); }
             this.wait(p: p, frame: frame, kind: WAITING_HOLD);
         } else {
@@ -1489,7 +1564,7 @@ type resource ContextState {
             this.holdAt(p: p, frame: frame);
         }
         bool sent = this.send(command: Command::Hold(node: node, frame: frame, param: truncate<uint8>(index)));
-        isize gone = this.timelines.dropPassed(parameter: p, next: this.renderedSoFar);
+        this.scheduled(p: p);
         return Result::Ok(value: Unit::Unit);
     }
 
@@ -1520,7 +1595,7 @@ type resource ContextState {
     // that has not landed, `InvalidState` while `p` holds a curve anywhere, since where the change lands decides what is
     // left of it.
     const fn Optional<AudioError> overlaps(int64 p, int64 frame) {
-        if (this.currents[p].waits != NO_EVENT) {
+        if (this.currents[p].waits != NONE_WAITING) {
             return this.timelines.holdsCurve(parameter: p) ? Optional::Some(value: AudioError::InvalidState) : Optional::None;
         }
         return this.timelines.inCurve(parameter: p, frame: frame) ? Optional::Some(value: AudioError::NotSupported) : Optional::None;
@@ -1529,7 +1604,7 @@ type resource ContextState {
     // An event of `kind` at `frame` on parameter `p`'s copy, or, behind a change from now, kept waiting. The caller has
     // seen to the room.
     fn void addOrWait(int64 p, int64 frame, uint8 kind) {
-        if (this.currents[p].waits != NO_EVENT) {
+        if (this.currents[p].waits != NONE_WAITING) {
             this.wait(p: p, frame: frame, kind: kind);
         } else {
             int64 e = this.timelines.add(parameter: p, frame: frame, kind: kind);
@@ -1539,10 +1614,11 @@ type resource ContextState {
     // A call on parameter `p` of `kind` at `frame`, kept as a point of the events' pool behind the calls already waiting
     // on it, in the order made. The caller has seen to the room.
     fn void wait(int64 p, int64 frame, uint8 kind) {
+        this.busy(p: p);
         int64 e = this.timelines.keep(frame: frame, kind: kind);
-        int64 last = this.currents[p].waits;
+        int64 last = cast<int64>(this.currents[p].waits);
         if (last == NO_EVENT) {
-            this.currents[p].waits = e;
+            this.currents[p].waits = cast<int32>(e);
             return;
         }
         while (this.timelines.nextOf(at: last) != NO_EVENT) { last = this.timelines.nextOf(at: last); }
@@ -1556,7 +1632,7 @@ type resource ContextState {
     // its hold, at the frame the hold landed at: a ramp from its start there, the event the hold left or a set of the
     // value there, which the hold's point kept room for, to its end its frames on.
     fn void place(int64 p, const ref Landings landed) {
-        int64 e = this.currents[p].waits;
+        int64 e = cast<int64>(this.currents[p].waits);
         int64 landedAt = -1;
         while (e != NO_EVENT) {
             uint8 kind = this.timelines.kindOf(at: e);
@@ -1567,7 +1643,7 @@ type resource ContextState {
                 landedAt = frame;
             }
             int64 next = this.timelines.nextOf(at: e);
-            this.currents[p].waits = next;
+            this.currents[p].waits = cast<int32>(next);
             if (kind == WAITING_ANCHOR) {
                 if (this.timelines.bare(parameter: p, frame: frame, ramp: this.timelines.frameOf(at: next))) {
                     this.timelines.setKind(at: e, kind: SET_VALUE);
@@ -1601,13 +1677,13 @@ type resource ContextState {
 
     // Parameter `p`'s calls waiting behind a change from now let go, its node freed.
     fn void letGoWaiting(int64 p) {
-        int64 e = this.currents[p].waits;
+        int64 e = cast<int64>(this.currents[p].waits);
         while (e != NO_EVENT) {
             int64 next = this.timelines.nextOf(at: e);
             this.timelines.letGo(at: e);
             e = next;
         }
-        this.currents[p].waits = NO_EVENT;
+        this.currents[p].waits = NONE_WAITING;
     }
 
     // The frame `time` takes effect at, by decision 3's rule, clamped to the current frame, as Web Audio clamps a time
@@ -1682,6 +1758,8 @@ fn Result<Shared<ContextState, AudioMemory>, AudioError> stateFrom(AudioMemory m
     // and the listener's past it, then the pool's chunks and the listener's.
     Optional<isize> counted = rowsFor(nodeCapacity: nodeCapacity, parameterCapacity: parameterCapacity);
     isize rows = match (counted) { case Some(value: r): r; case None: { return Result::Err(error: AudioError::OutOfMemory); } };
+    // A parameter names its first waiting call, an event of the pool, in 32 bits (`Current`).
+    if (cast<int64>(eventCapacity) > 2147483647) { return Result::Err(error: AudioError::OutOfMemory); }
     Result<Connections, CapacityError> made =
         Connections.withCapacity(memory: memory, nodes: slots, connections: connectionCapacity);
     Connections links = match (give made) {

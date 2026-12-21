@@ -264,20 +264,25 @@ DSP, and the packages built on this one's public API, report levels the same way
   write its own copy with plain stores, the row refused with `false` outside the count; `publish()` swaps its copy into
   the middle, marked fresh, with one acq_rel swap, and keeps the copy it gets back to stage next.
 - **A publish is of the whole copy:** the copy the writer gets back is one the reader let go, or one it published
-  before, so the writer stages every row it means to publish, each time.
+  before, so the writer stages every row it means to publish, each time, or keeps what it last staged in each copy and
+  stages what changed since: `staging()` names the copy it holds, 0, 1 or 2, which a publish changes and nothing else
+  does. A context's snapshot is staged so (§ The work that follows what changed).
 - **The reader's side:** `take()` answers whether a copy was published since the last take, and when one was, swaps its
   own copy for it with one acq_rel swap. Every read until the next take is of the copy it holds, in place:
   `header()`, and `row(index:)`, `None` outside the count. Of several publishes before a take, the take sees the last.
 - **Never torn, and neither side waits:** no copy is written while the other side reads it, and each side's call is one
   swap. The writer's index, the reader's and the middle's each sit on their own 128-byte line, as the ring's counters
   do. Measured against a sequence count and a double buffer in RESEARCH.md § 16.
-- **Tested** (`tests/src/triple_tests.kama`, the `triple` cases, 11 of them, each seen red against a stub first but the
-  unstaged copies', written for the mutations):
+- **Tested** (`tests/src/triple_tests.kama`, the `triple` cases, 12 of them, each seen red against a stub first but the
+  unstaged copies' and the named copy's, written for the mutations):
   - a fresh buffer reads the header and the rows it was made with, with nothing to take;
   - a publish is seen only once taken, and a take answers true once a publish, then false;
   - of five publishes before a take, the take sees the last;
   - over thirty rounds, the reader taking every third, what the writer stages and publishes never changes the copy the
     reader holds, so every copy passes through every place;
+  - over sixty rounds, one row changing a round and the reader taking on two rounds of five, a writer that keeps the
+    round each named copy was last staged for and stages only the rows changed since leaves every take whole, every
+    row as last changed, a copy the reader let go coming back rounds old, and stages in all three copies;
   - a row outside the count is refused on both sides, and a whole publish is then taken;
   - fewer than one row is `BadCapacity`, before the allocator is asked;
   - a copy published with nothing staged is the header and rows it was made with, every copy in turn, from memory that
@@ -413,14 +418,15 @@ made:
     count, taken two at a time (§ Parameters, The pool of a node's parameters; decisions 105 and 106): a panner's nine
     for each of 128 panners;
   - `memory`, `AudioMemory.global()` by default.
-- **What a make takes:** forty-two parts, drawn from `options.memory` once each and in this order: the slot table,
+- **What a make takes:** forty-four parts, drawn from `options.memory` once each and in this order: the slot table,
   the command ring, the backlog, the way back, the program side's connections (the connections and a list head for
   each slot, two allocations), the audio side (the chains of the pool, a head for each owner and a link for each chunk,
   two allocations, decision 105, its array of nodes, its connections, two allocations, the marks of the
   lifetime walk and the order's search, the render's order, the slots' states, their blocks, a quantum for each of the
   channels a node carries, decision 38, and its parameters: their timelines, the events and a list head for each
   parameter, two allocations, the events' values, the parameters' states and the curves, then the buffers it holds and
-  each slot's playback, and the snapshot's three copies, decision 55: their headers, then their rows, one a slot), the
+  each slot's playback, the owners by when their rows of the snapshot last changed and each chunk's owner, decision
+  120, and the snapshot's three copies, decision 55: their headers, then their rows, one a slot), the
   rows' source states, a byte each, the frames the rows' sources started on, 8 bytes each (decision 111), the rows'
   buffers, a buffer source's
   each (an `Optional<AudioBuffer>`, seven pointers wide: 56 bytes on a 64-bit target, 28 on wasm32), the buffer each
@@ -435,8 +441,8 @@ made:
   the buffers' parts and the curves `bufferCapacity`; the array, the list heads, the marks, the order, the states and
   the blocks have one more, the destination's slot. The parameters' parts and the snapshot's rows have a row for each
   slot, the destination's, the listener's, then one for each chunk of the pool and the listener's four (decision 105),
-  two parameters a row; the chains' heads one for each slot, the destination's and the listener's, and their links one
-  for each chunk. The blocks are the render's sample memory: 1 MiB at 1,024
+  two parameters a row; the chains' heads and the owners' changes one for each slot, the destination's and the
+  listener's, and the chains' links and the chunks' owners one for each chunk. The blocks are the render's sample memory: 1 MiB at 1,024
   rows in stereo, 16 MiB at 32 channels. An event takes 72 bytes across both sides, a point of 24 on each and its values'
   24 on the audio side (288 KiB at the default 4,096), and the parameters 96 bytes a slot, two of 48 (96 KiB at 1,024
   rows). The
@@ -450,30 +456,32 @@ made:
 
   | Capacity | Default | A row | wasm32 | At the default | wasm32 | Share |
   |---|---:|---:|---:|---:|---:|---:|
-  | `nodeCapacity` | 1,024 | 1,749 | 1,721 | 1,790,976 | 1,762,304 | 64.2 % |
-  | `eventCapacity` | 4,096 | 72 | 72 | 294,912 | 294,912 | 10.6 % |
+  | `nodeCapacity` | 1,024 | 1,765 | 1,737 | 1,807,360 | 1,778,688 | 64.4 % |
+  | `eventCapacity` | 4,096 | 72 | 72 | 294,912 | 294,912 | 10.5 % |
   | `bufferCapacity` | 1,024 | 200 | 176 | 204,800 | 180,224 | 7.3 % |
-  | `backlogCapacity` | 4,096 | 40 | 40 | 163,840 | 163,840 | 5.9 % |
-  | `parameterCapacity` | 1,280 | 120 | 120 | 153,600 | 153,600 | 5.5 % |
+  | `backlogCapacity` | 4,096 | 40 | 40 | 163,840 | 163,840 | 5.8 % |
+  | `parameterCapacity` | 1,280 | 122 | 122 | 156,160 | 156,160 | 5.6 % |
   | `connectionCapacity` | 4,096 | 32 | 32 | 131,072 | 131,072 | 4.7 % |
   | `ringCapacity` | 1,024 | 40 | 40 | 40,960 | 40,960 | 1.5 % |
   | `suspendCapacity` | 64 | 8 | 8 | 512 | 512 | 0.02 % |
-  | the rest | | | | 7,068 | 6,304 | 0.3 % |
-  | **the context** | | | | **2,787,740** | **2,733,728** | |
+  | the rest | | | | 7,292 | 6,496 | 0.3 % |
+  | **the context** | | | | **2,806,908** | **2,752,864** | |
 
   - **A node row** is its slot in every part sized for the nodes (§ Parameters, Tested): its blocks, a quantum of
-    float32s for each channel a node carries, 1,024 of its bytes in stereo and 37.6 % of the context, then its
+    float32s for each channel a node carries, 1,024 of its bytes in stereo and 37.4 % of the context, then its
     parameters, the way back's three reports, 24 bytes each since a start's carries its frame, and the frame its source
     started on with the count of its starts sent, 16 (decisions 111 and 115), its snapshot's three copies, 96 bytes with
     a buffer source's playhead and the start it belongs to (decisions 113 and 115),
-    its place in the held list and in the render's order (decision 117), the head of its
+    its place in the held list and in the render's order (decision 117), its place among the owners by when their
+    rows last changed, 16 bytes (decision 120), the head of its
     chain of the pool's chunks on each side (decision 105), its record on the audio side, 56 bytes with a source's
     fade (decision 107), and a buffer source's playback, 88 bytes with its pause's ramp and its count of starts placed
     (decisions 113 and 115).
-  - **`parameterCapacity`** is counted in parameters, two a chunk, so a chunk's 240 bytes are 120 a parameter: on each
-    side its two parameters' list heads and their states or current values and its link in its chain, and its
-    snapshot's row, whose playhead and its start a chunk's row holds none of (§ Parameters, The pool of a node's
-    parameters).
+  - **`parameterCapacity`** is counted in parameters, two a chunk, so a chunk's 244 bytes are 122 a parameter: on each
+    side its two parameters' list heads and their states or current values and its link in its chain, its owner on
+    the audio side, 4 bytes (decision 120), and its snapshot's row, whose playhead and its start a chunk's row holds
+    none of (§ Parameters, The pool of a node's parameters). A parameter's places in the lists that follow change are
+    in its state on each side, and take no more.
   - **`channelCapacity`** sizes the blocks: each channel more takes 512 bytes in every node slot, the destination's
     among them, so 524,800 at the defaults. It is the one capacity whose cost grows with another's.
   - **A command,** in the ring or the backlog, is 40 bytes: its widest kinds, a buffer's install, a source's cue and
@@ -483,8 +491,9 @@ made:
     **A suspend** is its frame.
   - **The rest** is the destination's slot in each part sized for it, the listener's parameters, its own row and its
     four chunks past the pool (decision 105), and the parts' and the state's own fields, the render's count of its
-    copies among them (AUD-44), and the audio side's counts of the order's whole searches and of the nodes muted
-    (decision 117).
+    copies among them (AUD-44), the audio side's counts of the order's whole searches and of the nodes muted
+    (decision 117), and the heads and counts of the lists that follow change, each snapshot copy's quantum among
+    them, with the two parts that hold the owners' order and the chunks' owners (decision 120).
   - The context column is the loop's memory record (`examples/loop/cost.json`), to the byte.
 - **What a make answers instead** (`audio::AudioError`), with nothing left allocated:
   - `NotSupported` for an option outside Web Audio's ranges, as Web Audio's `NotSupportedError`: 1 to 32 channels, a
@@ -495,13 +504,15 @@ made:
   - `OutOfMemory` when the memory has no room for a part. Every part taken before it goes back. A capacity whose
     bytes no `usize` can hold, and an output whose samples no `isize` can count, are `OutOfMemory` too, before the
     allocator is asked: never a size that overflowed. So is a `nodeCapacity` of 2^32 or more, which would leave the
-    destination's slot no id, a `parameterCapacity` of 2^32 or more, and a snapshot's rows whose parameters no `isize`
-    can count.
+    destination's slot no id, a `parameterCapacity` of 2^32 or more, a snapshot's rows whose parameters, two a row,
+    are 2^31 or more, and an `eventCapacity` of 2^31 or more: the lists that follow change name a parameter, an owner
+    and an event in 31 bits (decision 120), as an `isize` of 32 bits bounds each already. Both are refused once the
+    rows are counted, after the slot table, the ring, the backlog and the way back, which go back.
 - **What it answers:** `sampleRate()`, `length()` and `numberOfChannels()`, as it was made, `destination()` and
   `listener()` (§ `audio::AudioListener`).
 - **Its render:** `startRendering()`, `update()`, `suspend(suspendTime:)`, `resume()` and `currentTime()` (§ The offline
   render).
-- **The test seam:** twenty-six `friend` grants to the tests program:
+- **The test seam:** twenty-nine `friend` grants to the tests program:
   - `audiotests::rowsHeldIn` reads its rows held;
   - `audiotests::releaseDueIn` takes its next release due straight from the table;
   - `audiotests::flushIn` flushes it;
@@ -513,7 +524,8 @@ made:
     `audiotests::forgeConnectIn` a connection between any ids, and `audiotests::forgeDisconnectIn` and
     `audiotests::forgeDisconnectAllIn` a disconnection of any ids, one or all; `audiotests::forgePannerIn` a panner's
     make of any id, which sends no chunk, `audiotests::forgeChainIn` a chunk of any number chained to any id, and
-    `audiotests::forgeAssignIn` an attribute's value to any id and parameter (decisions 105 and 106);
+    `audiotests::forgeAssignIn` an attribute's value to any id and parameter (decisions 105 and 106), and
+    `audiotests::forgeStartIn` a start of any id at any frame (decision 111);
   - `audiotests::markIn` writes a value into its render's output at a channel and frame in range, where silence could
     not show a render's overrun or a read of the wrong channel or frame;
   - `audiotests::orderAtIn` reads the node at a position in its render's order, `audiotests::mutedIn` whether a
@@ -522,8 +534,11 @@ made:
     updates too, where `engineStats()` reads the count as the last update took it, as `audiotests::refusedIn` reads the
     commands refused between the quanta a case runs by hand. The late calls have no seam: every case reads them after
     an update, so through `engineStats()` (AUD-48);
-  - `audiotests::walkedIn` reads the nodes its audio side's walks visited in the last quantum (AUD-43), and
-    `audiotests::copiesIn` the copies its render made into its output (AUD-44);
+  - `audiotests::workedIn` reads what its audio side's last quantum's work came to, the parameters whose quantum it
+    ended, the owners whose rows it staged or the nodes it rendered, `audiotests::settledIn` the parameters its last
+    update placed and dropped, and `audiotests::restBrokenIn` whether what its lists leave out is as the whole walks
+    would have left it, 0, or which list is not (decision 120; § The work that follows what changed);
+  - `audiotests::copiesIn` reads the copies its render made into its output (AUD-44);
   - `audiotests::eventsHeldIn` reads the automation events its program side counts, and `audiotests::audioEventsIn`
     those its audio side holds (decision 42);
   - `audiotests::buffersHeldIn` reads the buffers its program side holds for the audio side, and
@@ -635,7 +650,8 @@ so a quantum is a call.
   read, the row stays held, so a context whose rows are all released refuses a make.
 - **Tested** (`tests/src/audio_side_tests.kama`, the `audio side` cases, 11 of them: the first seven seen red against a
   stub first, the next two against the mutation each was written for, and AUD-43's two, the walks' against the walks
-  over every slot and the last against the mutation it was written for):
+  over every slot, and again against the walks over every node held (decision 120), and the last against the mutation
+  it was written for):
   - a quantum applies what a flush published before it, each command once, and nothing still in the backlog; the ring
     it empties takes the next flush;
   - a gain released is freed at once, its report read only after the quantum, and its row back only after the read;
@@ -648,14 +664,95 @@ so a quantum is a call.
   - a refused release reports nothing, so with one row the node's own report still fits beside it;
   - the way back holds a report for every row whatever the command ring's size: with a ring of 1, four releases in four
     quanta wait, unread, until one read frees all four rows;
-  - a quantum walks the nodes held, never the declared slots (AUD-43): holding three gains, its two walks, automation
-    settled and the snapshot staged, visit 8 slots at 1,024 declared nodes as at 8, each node and the destination once
-    a walk, and 4 once two of the gains are freed (they visited 2,049 and 17 before);
+  - a quantum walks what changed, never the declared slots (AUD-43) nor every node held (decision 120): the quantum
+    after three gains' makes ends no parameter and stages four owners' rows, theirs and the listener's in the
+    snapshot's other copy, at 1,024 declared nodes as at 8, and the one after it walks nothing; once two of the gains
+    are freed, two and then nothing (its two walks visited 8 slots a quantum until then, and 2,049 and 17 before
+    AUD-43);
   - a node in a slot past as many as are held settles its automation: once two of three gains are freed, a new one
     takes slot 3 while three nodes are held, and its first set leaves once its second has begun.
 
   The `nodes` cases cover the state's two new parts, six allocations in all, each in turn refused with what came before
   it given back.
+
+### The work that follows what changed
+
+**A quantum and an update visit what has something to do, never every node held nor every parameter declared**
+(decision 120). Four lists, each threaded through state its side keeps already, stand for four walks, and none changes
+a sample, a report or a value read: what a list leaves out is what its walk would have left as it is.
+- **The parameters with something to do** (the audio side, `audio::graph::Automation`). A parameter joins their list
+  when a command gives it work: its node's make, which resets it, a value set or assigned, an event added, a cancel
+  or a hold. A quantum's end keeps the value of each parameter listed and drops the events the rule has passed
+  (§ Parameters, The pool and the one rule), and a parameter it then finds **at rest** leaves the list: one with no
+  event, or with one alone, at or before the quantum's first frame, that is a set, a ramp's end or a curve's end, so
+  nothing more changes its value. A target never rests, its value still moving. A parameter off the list keeps the
+  value and the snapshot's value its last quantum's end left.
+- **The owners by when their rows last changed** (the audio side, `audio::graph::Engine`). An owner is a node or the
+  listener: its rows of the snapshot are its own and its chunks'. It goes to the head of the list, stamped with the
+  quantum, when it is made, when a chunk is chained to it, when a quantum's end changes the bits of one of its
+  parameters' values in the snapshot, and when its playback's buffer, its playhead or its count of starts changes; a
+  freed node leaves it. Each of the snapshot's three copies has the quantum it holds every row as of. A stage writes
+  the header, then walks the list from the latest change back to the staged copy's quantum, writes those owners'
+  rows, and stops (`TripleBuffer.staging()` names the copy). So a copy however old, one the program's take let go
+  many quanta before, is whole once staged, and no stage visits a node at rest once its rows are in all three copies.
+- **A source at rest is passed by the render** (the audio side). A constant source, a buffer source or a voice not
+  started, or ended, reads no input and makes silence, so the render passes it once its output is silent: its node is
+  not read, its parameters are not computed, and it feeds nothing. A source at rest that a connection feeds, which no
+  call can make, is rendered all the same, its output then not silent. Every other node is rendered as before.
+- **The update's list** (the program side, `ContextState`). A parameter joins it when a call schedules on it, and an
+  update places the calls waiting behind a change from now, and drops the events passed, for the parameters listed
+  alone; one leaves when it has no call waiting and its timeline holds at most the one event the rule keeps.
+- **The far side's post walks the owners changed since its last post** (§ The far side, `audio::graph::Far`), and
+  still sends only the rows that differ from those it last posted.
+- **What it costs:** 16 bytes a node row, its stamp and its two links among the owners, and 4 a chunk, its owner; a
+  parameter's link on each side is in its state, which grew by none, the audio side's where the frame of its
+  snapshot was, which nothing read. The links are 32 bits wide, so a context names at most 2^31 − 1 parameters and
+  events (§ `audio::OfflineAudioContext`, What a make answers instead). A wasm build is 6.2 to 6.3 KB larger before
+  compression (`examples/loop/web-size.json`).
+- **What it saves,** counted under cachegrind, the release build on the pin, aarch64 Linux, a quantum:
+
+  | Holding | Before | After |
+  |---|---:|---:|
+  | one gain | 138,106 | 3,527 |
+  | one gain and 64 voices never started | 226,106 | 6,023 |
+  | one gain and 64 voices played out | 223,098 | 6,023 |
+  | 64 voices playing, placed | 2,016,713 | 1,836,181 |
+  | 64 voices playing, unplaced | 1,440,523 | 1,259,991 |
+  | 64 buffer sources into gains into panners | 2,297,801 | 2,070,933 |
+
+  A voice at rest costs 39 instructions a quantum, the render's two passes over its slot, where it cost 1,375: its
+  fifteen parameters' quantum end, its rows staged and the render's visit. Most of a bare context's count was its
+  update's, every declared parameter placed and dropped at each. `examples/loop`'s render is 4.2 % fewer instructions
+  a second of audio and `examples/sfx`'s 74.5 % fewer, sfx updating every quantum (the peers read and the prototype
+  measured are RESEARCH.md § 24.4).
+- **What stays:** a parameter a `setTargetAtTime` drives is ended every quantum for as long as the target is its last
+  event, as Web Audio's target never arrives; a source paused is rendered each quantum, though its rows are staged
+  only when its playhead moves; and a node that is not a source is rendered whether or not anything feeds it.
+- **Tested** (`tests/src/rest_tests.kama`, the `rest` cases, 7 of them, the first four seen red by their counts
+  against the walks over every node held, the last three, of what the lists leave out, written for the mutations;
+  the counts are read through `workedIn` and `settledIn`, and the oracle through `restBrokenIn`):
+  - holding three gains and four voices never started, the quantum their makes land in ends each parameter made once
+    and stages the eight owners' rows, the listener's among them; the next stages them in the snapshot's other copy;
+    and from then on a quantum ends no parameter, stages no row and renders the gains and the destination alone. The
+    copy an update lets go is staged, once, in the quantum it comes back in;
+  - a parameter is ended while it has something to do: a set for one quantum, a set four quanta on for five, a ramp
+    five quanta long for six, and a target at each of forty;
+  - a playing buffer source's rows are staged each quantum, then once more for its end in the other copy, then never;
+  - an update places and drops for the parameters with work alone, and for none with nothing scheduled;
+  - a copy of the snapshot however old is whole once staged, so an update made late reads every value as last set;
+  - over 40 seeds of 160 rounds each, gains, constants, buffer sources, panners and voices made into the destination
+    and let go, their parameters and the listener's set, scheduled with an event of each kind, cancelled, held and
+    changed from now, and their sources started, stopped with a fade or none, paused, resumed and looped, all at
+    random, one to three quanta between updates, in the tests' poisoned memory: after every update the oracle finds
+    each list whole and nothing left out that its walk would have changed: every parameter off the audio side's list
+    at rest, its value and its snapshot's the one its timeline gives, every node the render passes a source at rest
+    and no other, every row of the copy the update took the row a whole stage would write, and every parameter off
+    the update's list with no call waiting and nothing to drop;
+  - so too in a render under way, a quantum an update.
+
+  The `capacities` cases hold the links' bounds, a pool of 2^31 parameters and 2^31 events each `OutOfMemory` with
+  only the four parts drawn before the rows are counted taken, and given back; the `triple` cases the named copy
+  (§ `audio::rt::TripleBuffer<H, R, A>`); and the `by message` cases the far side's walk (§ The page route by message).
 
 ## Connections
 
@@ -1350,8 +1447,9 @@ RESEARCH.md § 12).
 - **Each side applies it to a parameter whenever it changes it,** the program side at the call by its current frame,
   the audio side when the command lands by its clock, never behind; and to every parameter as time passes, the program
   side after each update by the frames rendered, and the audio side at the end of each quantum, a node muted or silent
-  included. There, a parameter with nothing scheduled holds its value, and is kept as it is with nothing walked: most
-  of a node's parameters, a panner's place among them, are set by an `Assign` or not at all. So at every command the audio side holds no more events than the program side counted when it made the
+  included. Each side visits only the parameters with something to do (decision 120; § The work that follows what
+  changed): a parameter with nothing scheduled holds its value and is on neither list, as most of a node's
+  parameters, a panner's place among them, are set by an `Assign` or not at all. So at every command the audio side holds no more events than the program side counted when it made the
   call: calls that each pass the one before take one place, even landing in one quantum. A cancel the program side has
   applied is still on its way until it lands, and lands before any call that uses the room it made.
 - **A freed node's events leave on both sides,** the audio side's when it frees the node, the program side's when the
@@ -1385,12 +1483,13 @@ Decisions 105 and 106: a node's parameters past its own two come from one pool a
   command, never automated. The program side keeps the exact float64 set, which its getter answers; `Assign` carries it
   as a float32, the value the render uses: a cast that rounds to the nearest, and goes to infinity past the largest
   finite float32, which the setters' ranges leave nothing to reach.
-- **Its cost:** 240 bytes a chunk, 120 a parameter, on each side its two parameters' list heads and their states or
+- **Its cost:** 244 bytes a chunk, 122 a parameter, on each side its two parameters' list heads and their states or
   current values, each current value with the first of its calls waiting behind a change from now and its smoothing
-  time (decision 108), and its link in its chain, and its snapshot's row, 96 bytes in three copies since a row holds a
+  time (decision 108), and its link in its chain, its owner on the audio side, 4 bytes (240 until the work followed
+  what changed, decision 120), and its snapshot's row, 96 bytes in three copies since a row holds a
   playhead and the start it belongs to (decisions 113 and 115), which a chunk's holds none of
   (§ `audio::OfflineAudioContext`, What each declared row costs). At the default 1,280, a panner's nine for each of
-  128 panners, 153,600 bytes. A voice takes seven chunks, fourteen places, so the default holds 91 voices.
+  128 panners, 156,160 bytes. A voice takes seven chunks, fourteen places, so the default holds 91 voices.
 
 ### The curve
 
@@ -1512,8 +1611,10 @@ The pool adds two (decisions 105 and 106): `Chain(node, chunk)`, a chunk of the 
   - a freed node's events come back, one at frame 0 too;
   - a node the render does not run passes its events all the same;
   - each call sends its frame, a ramp with nothing before it its anchor first, naming the ramp's frame;
-  - an event takes 72 bytes (64 until the curve), and a node row 1,749 in stereo on a 64-bit target and 1,721 on wasm32,
-    its place in the render's order 8 of them (1,741 and 1,713 until the order was kept between quanta, decision 117),
+  - an event takes 72 bytes (64 until the curve), and a node row 1,765 in stereo on a 64-bit target and 1,737 on wasm32,
+    its place among the owners by when their rows last changed 16 of them (1,749 and 1,721 until the work followed
+    what changed, decision 120),
+    its place in the render's order 8 (1,741 and 1,713 until the order was kept between quanta, decision 117),
     a buffer source's playback 88, the snapshot's three copies of its row 96 and its start kept on the program
     side 16 (1,701 and 1,673 until a source's start again, decision 115, which counts its starts in each), the playback
     80 (1,677 and 1,649 until its pause's ramp, decision 113),
@@ -2139,11 +2240,14 @@ and `pan` render a voice's level and its place, `pan` shared with the panner's r
 - **What it saves:** two nodes' blocks and the hops between them, the gain's copy of its input, the panner's mix of
   its own, and two node rows. Counted under cachegrind, the release build on the pin, aarch64 Linux, for 64 voices each
   looping a mono second into one bus, its parameters set at its make and none scheduled:
-  - **placed,** 2,016,713 instructions a quantum, against 2,297,801 for a buffer source into a gain into a panner:
-    12 % fewer;
-  - **unplaced,** 1,440,523, against 1,532,427 for a buffer source into a gain: 6 % fewer, the gain's mix saved, the
-    12 parameters it has past the chain's held at the quantum's end with nothing walked;
-  - **between,** 3,095,625: a third more than the chain placed, each frame mixed both ways.
+  - **placed,** 1,836,181 instructions a quantum, against 2,070,933 for a buffer source into a gain into a panner:
+    11 % fewer;
+  - **unplaced,** 1,259,991, against 1,365,975 for a buffer source into a gain: 8 % fewer, the gain's mix saved, the
+    12 parameters it has past the chain's on no list at rest;
+  - **between,** 2,915,093: two fifths more than the chain placed, each frame mixed both ways.
+
+  Until the work followed what changed (decision 120) they were 2,016,713 against 2,297,801, 1,440,523 against
+  1,532,427, and 3,095,625.
 
 ### Tested
 
@@ -3565,9 +3669,9 @@ front of it, the converter when the rates differ, and the snapshot the program r
   then. The state is drawn at the rate asked, or the device's, and, when the device gave another, a converter
   (`RateConverter`, its rates whole, pulled at most the device's period at a time) boxed in a block of the memory; the
   feed is filled in, and the device started.
-- **What a make takes:** the feed's block, the block the device's events are read into, the state's thirty-seven parts
-  (the offline context's, less the offline render's), and with a converter its three parts and its block: thirty-nine
-  or forty-three allocations.
+- **What a make takes:** the feed's block, the block the device's events are read into, the state's thirty-nine parts
+  (the offline context's, less the offline render's), and with a converter its three parts and its block: forty-one
+  or forty-five allocations.
 - **What a make answers instead:** `NotSupported` for channels outside 1 to 32, a node's channels outside 1 to 32, a
   capacity below one, a `parameterCapacity` below zero or odd, a rate outside 3,000 to 768,000 Hz or not whole, a `latencyHint` in seconds that is not finite (Web
   Audio's IDL `TypeError`, folded in as for a rate; a negative one is handed on, the user agent's to clamp), a request
@@ -3688,15 +3792,18 @@ front of it, the converter when the rates differ, and the snapshot the program r
   the row names its start: the events need no count, since a start again waits for the program to read the last end,
   and the way back carries each start's reports in order, a start's before its end. A
   chunk's row names the node it is chained to, and the listener's rows its id. The audio side stages the rows of each
-  node it holds, its own and its chunks', then the listener's, walking the nodes held and never the declared slots (AUD-43), and
-  stages no other: a slot never used keeps the empty row each copy was made with, its id and values 0, never its
+  owner, a node it holds or the listener, its own and its chunks', that changed since the copy it stages was last
+  staged (decision 120; § The work that follows what changed), walking neither the declared slots (AUD-43) nor every
+  node held, and stages no other: a slot never used keeps the empty row each copy was made with, its id and values 0, never its
   parameters' state, which nothing has written (found on wasm, where the far side posted such rows as changed, then
   natively on the tests' poisoned memory); a freed slot keeps its last node's row, whose id no node has again, since
   the slot comes back at the next generation (decision 34). A parameter's `value()` is the row's when the row holds
   that node, and the snapshot's quantum is at or after the node's last `setValue`; otherwise what `setValue` set, so a
   row naming another node, not yet made or freed, reads as none.
 - **What it costs:** 32 bytes a row, three copies, so 96 bytes a node row (§ Parameters, Tested), 96 KiB at the default
-  1,024 rows; 72 until the start (decision 115), 48 until the playhead (decision 113). Staging walks the nodes held since AUD-43, so its time follows the graph, not the rows declared: with the
+  1,024 rows; 72 until the start (decision 115), 48 until the playhead (decision 113). Staging walks the owners whose
+  rows changed (decision 120), so its time follows what plays: a node at rest is staged by no quantum once its rows
+  are in all three copies. It walked the nodes held since AUD-43, its time following the graph, not the rows declared: with the
   automation's walk beside it, it was 31 % of the loop's render at the default 1,024 rows holding 2 nodes (decision 99),
   and the render fell a quarter without it (`examples/loop/cost.json`, 2026-12-16). Staging every row cost about 2 µs a
   quantum at 1,024 rows, natively and on wasm, under 0.1% of a 2.67 ms quantum: a 128-frame callback on an empty graph took 2.5 to 3.0 µs natively and 3.4 to 4.1 µs on wasm as built, and
@@ -3741,9 +3848,10 @@ front of it, the converter when the rates differ, and the snapshot the program r
     `InvalidState`, and the playhead stays where the device left it;
   - a suspend a scripted device refuses answers `OutOfMemory`, its refusal, and the context stays running; a resume it
     refuses answers `InvalidState`, and the context stays suspended;
-  - memory with no room is `OutOfMemory` at every budget short of the context, each of its thirty-eight parts in turn
-    the one refused, leaving nothing out; and so with a converter's, forty-two (thirty-four and thirty-eight until the
-    pool, decision 105); the drop closes the device and gives
+  - memory with no room is `OutOfMemory` at every budget short of the context, each of its forty-one parts in turn
+    the one refused, leaving nothing out; and so with a converter's, forty-five (thirty-nine and forty-three until
+    the work followed what changed, decision 120; thirty-four and thirty-eight until the pool, decision 105); the drop
+    closes the device and gives
     back every block;
   - while another thread renders the device, a call at a time of 441, 1, 128 or 300 frames, every update reads one
     whole quantum:
@@ -3854,8 +3962,9 @@ page route on the web). Both run the far side through one host, `audio::graph::F
   3. it renders the quantum;
   4. it gives back each block whose buffer's forgetting the quantum applied;
   5. it posts what it has drained, the reports since its last post, the snapshot's header, and each row that changed
-     since its last post, beside its slot (decision 72), walking the nodes the audio side holds and never the declared
-     rows (AUD-43), each node's own row then its chunks', then the listener's (decision 105): a freed slot's row, which the audio side no longer stages, is never posted again, and reads as none
+     since its last post, beside its slot (decision 72), walking the owners the audio side changed since that post,
+     never the nodes it holds nor the declared rows (decision 120, AUD-43), each owner's own row then its chunks', the
+     listener's as a node's (decision 105), and comparing each with the row it last posted: a freed slot's row, which the audio side no longer stages, is never posted again, and reads as none
      on the page as in place. A playing buffer source's row changes with its playhead each quantum it moves, so it is
      posted each, 40 bytes with its slot, and none once it stops (decision 113); a source started again is posted with
      its new start's count, though its playhead has not moved (decision 115). "Drained" counts every command taken off a flush, applied or
@@ -3905,7 +4014,8 @@ page route on the web). Both run the far side through one host, `audio::graph::F
 `tests/src/bymessage_tests.kama`, the `by message` cases, 23 of them, each seen red against a stub that left every
 context in place first, but the refused copy's, the two installs' and the `loop-exact` graph's, written after the first
 build, and the two the third part added for `FarHost`, each proved by mutation (§ Proved by mutation), the far
-side's walk, seen red against its walk over every row (AUD-43), and the two of a start's report (decision 111), the
+side's walk, seen red against its walk over every row (AUD-43) and again against its walk over every node held
+(decision 120), and the two of a start's report (decision 111), the
 first seen red against a stub answering none and the second proved by mutation (§ Proved by mutation, A start's
 report):
 - the make posts the far side its options, made at the device's first callback from its own memory, nothing rendered
@@ -3936,8 +4046,9 @@ report):
 - a buffer's 1,024-byte block on the far side is given back by the quantum that applied its forgetting;
 - the far side posts only the rows that changed, its memory poisoned: a gain's make one, a quantum changing nothing
   none, each of two value sets one, and a buffer source's `detune`, its second parameter, set at a quantum of its own;
-- the far side walks the nodes held for the rows that changed (AUD-43): holding three gains, its post walks 4 rows at
-  1,024 declared nodes as at 8, each node and the destination once (it walked 1,024 and 8 before);
+- the far side walks the owners that changed for the rows that did (AUD-43, decision 120): holding three gains at
+  rest, its post walks none, at 1,024 declared nodes as at 8 (it walked 4 until the work followed what changed, and
+  1,024 and 8 before AUD-43);
 - a far side of one buffer posts once in four quanta between two updates, the first quantum's, and none with no buffer
   in hand; its next post, once the read handed the buffer back, carries a constant's end and a gain's set from quanta it
   held, with its own quantum's `currentTime` (decision 81). Seen red against a far side that never asked;

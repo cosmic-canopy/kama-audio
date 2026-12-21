@@ -692,8 +692,8 @@ unsafe fn string changedRows() {
     return detune == 100 ? "" : "the detune reads ${detune} once its row came back, not 100";
 }
 
-// What the far side's post walked to find the rows that changed, on the page route, in a quantum after the one that
-// made three gains, on a context of `nodes` declared rows; or why it was not read.
+// The owners the far side's post walked to find the rows that changed, on the page route, in a quantum after the one
+// that made three gains, on a context of `nodes` declared rows; or why it was not read.
 unsafe fn string farWalkedAt(isize nodes, ref int64 walked) {
     InlineArray<int64>#(4) cells = [0; (4)];
     cells[3] = -1;
@@ -722,18 +722,18 @@ unsafe fn string farWalkedAt(isize nodes, ref int64 walked) {
     return "";
 }
 
-// The far side walks the nodes held to find the rows that changed, never every declared row (AUD-43; decision 72):
-// holding three gains, its post walks the same at 1,024 declared nodes as at 8, each node held and the destination
-// once.
-unsafe fn string farWalksHeld() {
+// The far side walks the owners that changed since its last post to find the rows that did, never every declared row
+// (AUD-43; decision 72) nor every node held (decision 120): holding three gains at rest, its post walks none, at 1,024
+// declared nodes as at 8.
+unsafe fn string farWalksWhatChanged() {
     int64 few = -1;
     string why = farWalkedAt(nodes: 8, walked: few);
     if (!why.isEmpty()) { return why; }
     int64 many = -1;
     why = farWalkedAt(nodes: 1024, walked: many);
     if (!why.isEmpty()) { return why; }
-    if (many != few) { return "holding 3 gains, the far side's post walked ${many} rows at 1,024 declared nodes and ${few} at 8"; }
-    return many == 4 ? "" : "holding 3 gains, the far side's post walked ${many} rows, where each node and the destination once, 4, were due";
+    if (many != few) { return "holding 3 gains, the far side's post walked ${many} owners at 1,024 declared nodes and ${few} at 8"; }
+    return many == 0 ? "" : "holding 3 gains at rest, the far side's post walked ${many} owners, where none had changed";
 }
 
 // A far side of one buffer (decision 81): it posts once, then holds its posts until the page's next read hands the
@@ -1024,8 +1024,8 @@ unsafe fn void byMessageTests(ref Tally t) {
     t.verdict(name: "web-routes: a buffer's block on the far side is given back once the quantum that applied its forgetting has run",
               why: blockFreed());
     t.verdict(name: "web-routes: the far side posts only the rows that changed since its last post", why: changedRows());
-    t.verdict(name: "web-routes: the far side walks the nodes held for the rows that changed, the same at 1,024 declared nodes as at 8 (AUD-43)",
-              why: farWalksHeld());
+    t.verdict(name: "web-routes: the far side walks the owners that changed for the rows that did, none at rest, the same at 1,024 declared nodes as at 8 (AUD-43, decision 120)",
+              why: farWalksWhatChanged());
     t.verdict(name: "web-routes: a far side with no buffer in hand posts nothing, and its next post carries what the quanta it held reported and changed",
               why: heldPosts());
     t.verdict(name: "web-routes: a buffer the far side has no room for is refused at its landing, counted with the refusals, and nothing after it is held back",

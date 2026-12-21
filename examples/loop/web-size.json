@@ -375,6 +375,18 @@
           },
           "code": 152599,
           "why": "A parameter with nothing scheduled kept at the quantum's end with nothing walked (automation.kama's endQuantum), 255 B more: the worklet's instance 42 B, the check's own, and the page's wasm 217 B, its code compressed anew around the same few instructions."
+        },
+        {
+          "date": "2026-12-20",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 93139,
+            "loop.js": 13778,
+            "loop-worklet.js": 49422
+          },
+          "code": 156339,
+          "why": "The work of a quantum and of an update follows what changed (decision 120): the code of its four lists, the parameters with something to do, the owners by when their rows of the snapshot last changed, a source at rest passed by the render, and the update's own list. Measured raw against the commit before it: 6,232 to 6,290 B more wasm a build (the loop's isolated build 268,320 to 274,552) and 6,438 B more in the worklet's instance. The tests' oracle reaches no build: the loop's isolated wasm is the same to the byte with it unreferenced"
         }
       ]
     },
@@ -721,6 +733,17 @@
           },
           "code": 104354,
           "why": "A parameter with nothing scheduled kept at the quantum's end with nothing walked (automation.kama's endQuantum), 171 B less, all of it the wasm's, compressed anew around the check."
+        },
+        {
+          "date": "2026-12-20",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 92960,
+            "loop.js": 13661
+          },
+          "code": 106621,
+          "why": "The work of a quantum and of an update follows what changed (decision 120): the code of its four lists, the parameters with something to do, the owners by when their rows of the snapshot last changed, a source at rest passed by the render, and the update's own list. Measured raw against the commit before it: 6,232 to 6,290 B more wasm a build (the loop's isolated build 268,320 to 274,552) and 6,438 B more in the worklet's instance. The tests' oracle reaches no build: the loop's isolated wasm is the same to the byte with it unreferenced"
         }
       ]
     },
@@ -1086,6 +1109,18 @@
           },
           "code": 151065,
           "why": "A parameter with nothing scheduled kept at the quantum's end with nothing walked (automation.kama's endQuantum), 38 B more: the worklet's instance 42 B, the check's own, the wasm 6 B more and the JS 10 B less."
+        },
+        {
+          "date": "2026-12-20",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 91477,
+            "loop.js": 13754,
+            "loop-worklet.js": 49422
+          },
+          "code": 154653,
+          "why": "The work of a quantum and of an update follows what changed (decision 120): the code of its four lists, the parameters with something to do, the owners by when their rows of the snapshot last changed, a source at rest passed by the render, and the update's own list. Measured raw against the commit before it: 6,232 to 6,290 B more wasm a build (the loop's isolated build 268,320 to 274,552) and 6,438 B more in the worklet's instance. The tests' oracle reaches no build: the loop's isolated wasm is the same to the byte with it unreferenced"
         }
       ]
     }

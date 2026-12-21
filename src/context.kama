@@ -146,7 +146,9 @@ type resource OfflineAudioContext implements BaseAudioContext {
     friend audiotests::orderAtIn[orderAt];
     friend audiotests::mutedIn[muted];
     friend audiotests::downMixedIn[downMixed];
-    friend audiotests::walkedIn[walked];
+    friend audiotests::workedIn[worked];
+    friend audiotests::settledIn[settled];
+    friend audiotests::restBrokenIn[restBroken];
     friend audiotests::searchedIn[searched];
     friend audiotests::copiesIn[copiesMade];
     friend audiotests::eventsHeldIn[eventsHeld];
@@ -301,8 +303,15 @@ type resource OfflineAudioContext implements BaseAudioContext {
     // (decision 38), between updates too: the tests' seam. `engineStats()` reads it as the last update took it.
     private const fn int64 downMixed() { return this.state.downMixed(); }
 
-    // The nodes its audio side's walks visited in the last quantum, in place, or none by message (AUD-43): the tests' seam.
-    private const fn Optional<int64> walked() { return this.state.walked(); }
+    // What its audio side's last quantum's work came to, in place (decision 120): 0, the parameters ended; 1, the owners
+    // whose rows were staged; 2, the nodes rendered. And the parameters its last update placed and dropped. The tests' seam.
+    private const fn Optional<int64> worked(int32 what) { return this.state.worked(what: what); }
+
+    private const fn int64 settled() { return this.state.settled(); }
+
+    // Whether what its lists leave out is as the whole walks would have left it, 0, or what is not (decision 120,
+    // `ContextState.restBroken`): the tests' oracle.
+    private const fn int32 restBroken() { return this.state.restBroken(); }
 
     // The whole searches of the render's order its audio side has run, in place (decision 117): the tests' seam.
     private const fn Optional<int64> searched() { return this.state.searched(); }

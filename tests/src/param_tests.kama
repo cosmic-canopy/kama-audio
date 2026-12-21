@@ -570,16 +570,18 @@ unsafe fn int64 bytesOf(isize events, isize nodes) {
 }
 
 // What the parameters cost, for a program's budget (decision 40): an event takes 72 bytes, a point of 24 on each side
-// and its values' 24 on the audio side, a curve's buffer among them; and a node row 1,749 bytes in stereo on a 64-bit
+// and its values' 24 on the audio side, a curve's buffer among them; and a node row 1,765 bytes in stereo on a 64-bit
 // target, its two parameters' 128 among them (each a list head and a state of 16 bytes on each side, and on the program
 // side the first of its calls waiting behind a change from now, 8, and its smoothing time, 8, decision 108), its buffer's 56:
 // an `Optional<AudioBuffer>`, seven pointers wide (the `Shared`'s pointer and its count's, its allocator's user pointer
-// and three functions, and the optional's tag, padded), so 28 bytes and a row of 1,721 on wasm32; its playback's 88,
+// and three functions, and the optional's tag, padded), so 28 bytes and a row of 1,737 on wasm32; its playback's 88,
 // the id of the buffer its source plays and the audio side's player with its start's fraction, its pause's ramp
 // (decision 113, 24, its flag beside the loop's in its padding) and its count of starts (decision 115, 8); its loop's
 // 48, the attributes on each side; its snapshot's 96, three copies of its row, its id, its parameters' values, its
 // playhead and the start it belongs to (decisions 55, 113 and 115, the playhead 24 and its start 24);
-// its place among the nodes the audio side holds, 8, the list a quantum walks (AUD-43); its place in the render's order,
+// its place among the nodes the audio side holds, 8 (AUD-43); its place among the owners by when their rows of the
+// snapshot last changed, 16, the quantum and a link each way, the list a stage walks (decision 120), its parameters'
+// places among those with something to do costing nothing more, on either side; its place in the render's order,
 // 8, which the order keeps between quanta (decision 117); and the head of its chain of
 // the pool's chunks on each side, 16 (decision 105); and its record on the audio side, 56 bytes since a source's fade
 // (decision 107) took 24 and its two flags moved together gave 8 of them back; and its three reports on the way back,
@@ -595,7 +597,7 @@ unsafe fn string eventBytes() {
     if (perEvent != 72) { return "an event took ${perEvent} bytes where 72 were due"; }
     int64 perRow = five - eight;
     int64 pointer = cast<int64>(sizeof(UnsafePtr<uint8>));
-    int64 due = 1693 + 7 * pointer;
+    int64 due = 1709 + 7 * pointer;
     return perRow == due ? "" : "a node row took ${perRow} bytes where ${due} were due, with pointers of ${pointer}";
 }
 
@@ -616,5 +618,5 @@ unsafe fn void paramTests(ref Tally t) {
     t.verdict(name: "param: a freed node's events come back", why: freedGivesBack());
     t.verdict(name: "param: a node the render does not run passes its events all the same", why: unrenderedPasses());
     t.verdict(name: "param: each call sends its frame, a ramp with nothing before it its start too", why: sendsItsFrame());
-    t.verdict(name: "param: an event takes 72 bytes, and a node row 1,749 in stereo (1,721 on wasm32)", why: eventBytes());
+    t.verdict(name: "param: an event takes 72 bytes, and a node row 1,765 in stereo (1,737 on wasm32)", why: eventBytes());
 }

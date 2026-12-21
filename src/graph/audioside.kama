@@ -126,17 +126,25 @@ type resource AudioSide {
 
     public const fn int64 downMixed() { return this.engine.downMixed(); }
 
-    public const fn int64 walked() { return this.engine.walked(); }
+    // The owners whose rows changed after quantum `since`, the latest first, and the quanta begun (decision 120): what
+    // the far side's post walks.
+    public const fn int64 changedFirst(int64 since) { return this.engine.changedFirst(since: since); }
+
+    public const fn int64 changedAfter(int64 owner, int64 since) { return this.engine.changedAfter(owner: owner, since: since); }
+
+    public const fn int64 begun() { return this.engine.begun(); }
+
+    // What the engine's last quantum's work came to (decision 120): the tests' seam.
+    public const fn int64 worked(int32 what) { return this.engine.worked(what: what); }
+
+    // The engine's oracle of what its lists leave out, against the snapshot's reading copy: the tests' seam.
+    public const fn int32 restBroken() { return this.engine.restBroken(snapshots: this.snapshots); }
 
     public const fn int64 searched() { return this.engine.searched(); }
 
     public const fn isize held() { return this.engine.held(); }
 
-    public const fn int64 heldIdAt(isize position) { return this.engine.heldIdAt(position: position); }
-
     public const fn int64 rowAfter(int64 owner, int64 row) { return this.engine.rowAfter(owner: owner, row: row); }
-
-    public const fn int64 listener() { return this.engine.listener(); }
 
     public const fn int64 refused() { return this.engine.refused(); }
 

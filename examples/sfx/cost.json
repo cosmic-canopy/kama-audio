@@ -51,6 +51,14 @@
           "mixer": 37240,
           "buffers": 285360,
           "why": "The render's order kept between quanta (AUD-30's second part, step 2's first part, decision 117): each slot's mark keeps its node's place in the order, 8 bytes over the context's 1,024 node rows and the destination's slot, and the audio side counts its whole searches and the nodes muted, 16; 8,216 bytes more on each leg, the mixer and the buffers drawing what they did"
+        },
+        {
+          "date": "2026-12-20",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2806908,
+          "mixer": 37240,
+          "buffers": 285360,
+          "why": "The work of a quantum and of an update follows what changed (decision 120): a node row 16 bytes more, its place among the owners by when their rows of the snapshot last changed, a chunk 4, its owner, and 224 besides (192 on wasm32), the two parts' own fields, the lists' heads and each snapshot copy's quantum; the parameters' links take none"
         }
       ]
     },
@@ -104,6 +112,14 @@
           "mixer": 23604,
           "buffers": 284904,
           "why": "The render's order kept between quanta (AUD-30's second part, step 2's first part, decision 117): each slot's mark keeps its node's place in the order, 8 bytes over the context's 1,024 node rows and the destination's slot, and the audio side counts its whole searches and the nodes muted, 16; 8,216 bytes more on each leg, the mixer and the buffers drawing what they did"
+        },
+        {
+          "date": "2026-12-20",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2752864,
+          "mixer": 23604,
+          "buffers": 284904,
+          "why": "The work of a quantum and of an update follows what changed (decision 120): a node row 16 bytes more, its place among the owners by when their rows of the snapshot last changed, a chunk 4, its owner, and 224 besides (192 on wasm32), the two parts' own fields, the lists' heads and each snapshot copy's quantum; the parameters' links take none"
         }
       ]
     }

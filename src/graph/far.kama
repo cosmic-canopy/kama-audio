@@ -125,7 +125,8 @@ type resource Far {
     int64 quanta = 0;
     int64 served = 128;
     int64 lastRows = 0;
-    int64 lastWalked = 0;    // the rows the last post walked to find those that changed (AUD-43)
+    int64 lastWalked = 0;    // the owners the last post walked to find the rows that changed (decision 120)
+    int64 postedAt = -1;     // the audio side's quanta begun at the last post: the owners changed since are the next's
 
     private ctor adopt(AudioSide side, AudioMemory memory, FarOptions options, Slots<int64, AudioMemory> arrival,
                        Slots<Command, AudioMemory> pending, Slots<Arrived, AudioMemory> flushes,
@@ -156,6 +157,8 @@ type resource Far {
         this.quanta = 0;
         this.served = QUANTUM;
         this.lastRows = 0;
+        this.lastWalked = 0;
+        this.postedAt = -1;
         int64 slot = 0;
         while (slot < this.nodes) {
             this.posted[slot] = SnapshotRow.make(id: 0, first: 0, second: 0, playhead: noPlayhead(), start: 0);
@@ -485,19 +488,17 @@ type resource Far {
         bool fresh = this.side.takeSnapshot();
         Snapshot head = this.side.snapshot();
         head.refused = head.refused + this.refusedHere;
-        // The rows of the nodes held, each against the row the last post left (AUD-43): a row the audio side no longer
-        // stages, its slot freed, keeps its last node's id, which no node has again (decision 34), so it is never posted
-        // again, and the page reads it as none. Each node's rows are its own and its chunks', and the listener's are
-        // walked after the nodes' (decision 105).
+        // The rows of the owners that changed since the last post, the audio side's list of them from the latest back
+        // (decision 120), each against the row the last post left: a quantum's end that brings a parameter back to the
+        // value posted changes its owner and posts nothing. An owner at rest is not walked. A row the audio side no
+        // longer stages, its slot freed, keeps its last node's id, which no node has again (decision 34), so it is
+        // never posted again, and the page reads it as none. Each owner's rows are its own and its chunks', the
+        // listener's as a node's (decision 105).
         int64 rows = 0;
         int64 walked = 0;
-        isize position = 0;
-        int64 id = this.side.heldIdAt(position: position);
-        int64 listener = this.side.listener();
-        bool walking = true;
-        while (walking) {
-            int64 owner = id != 0 ? slotOf(id: id) : listener;
-            if (id != 0) { walked = walked + 1; }
+        int64 owner = this.side.changedFirst(since: this.postedAt);
+        while (owner >= 0) {
+            walked = walked + 1;
             int64 row = owner;
             while (row >= 0) {
                 if (row < this.nodes) {
@@ -520,13 +521,9 @@ type resource Far {
                 }
                 row = this.side.rowAfter(owner: owner, row: row);
             }
-            if (id == 0) {
-                walking = false;
-            } else {
-                position = position + 1;
-                id = this.side.heldIdAt(position: position);
-            }
+            owner = this.side.changedAfter(owner: owner, since: this.postedAt);
         }
+        this.postedAt = this.side.begun();
         putAt::<int64>(bytes: out, at: 0, item: this.drained);
         putAt::<int64>(bytes: out, at: 8, item: events);
         putAt::<int64>(bytes: out, at: 16, item: rows);
@@ -541,6 +538,7 @@ type resource Far {
 
     public const fn int64 rowsPosted() { return this.lastRows; }
 
-    // The rows the last post walked to find those that changed: the nodes held, never the declared rows (AUD-43).
+    // The owners the last post walked to find the rows that changed: those the audio side changed since the post before,
+    // never the nodes held nor the declared rows (decision 120).
     public const fn int64 rowsWalked() { return this.lastWalked; }
 }

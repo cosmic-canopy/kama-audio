@@ -11,7 +11,9 @@
 //   one swap. It is the only crossing RESEARCH.md § 16 measured that does both: a sequence count's reader retries, and
 //   starved for 14.8 ms under a writer publishing back to back; a double buffer tears.
 // - **A publish is of the whole copy.** The copy the writer gets back is the one the reader last let go, or the one it
-//   published before that, so what it held is stale: the writer stages every row it means to publish, each time.
+//   published before that, so what it held is stale: the writer stages every row it means to publish, each time, or
+//   keeps what it last staged in each copy, `staging()` naming the one it holds, and stages what changed since, as a
+//   context's snapshot does (decision 120).
 // - **Its copies are drawn at the make** from the allocator it is handed (decision 6), the global heap by default, and
 //   each starts as the header and the row it was made with, so a read before any publish reads them. The writer's and
 //   the reader's indices and the middle's each sit on their own 128-byte line, as `Ring`'s counters do.
@@ -99,6 +101,10 @@ type resource TripleBuffer<H: value, R: value, A: Allocator = GlobalAllocator> {
         this.cells[this.back * this.rows + index] = row;
         return true;
     }
+
+    // Which of the three copies the writer stages now: 0, 1 or 2. A writer that stages only what changed keeps, for each
+    // copy, what it last staged there.
+    @noheap public const fn int64 staging() { return this.back; }
 
     // Makes the writer's copy the freshest, with one swap, and takes back the copy that was in the middle to stage next.
     @noheap public fn void publish() {

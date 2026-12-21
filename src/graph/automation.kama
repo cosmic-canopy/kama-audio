@@ -30,6 +30,13 @@
 //   no input, so nothing can leave their range or be NaN; the clamp to `[minValue, maxValue]` and the NaN rule come with
 //   the first parameter with a narrower range or an input.
 // - **A quantum the timeline does not change computes one value** (decision 41), as Chromium's `HasSampleAccurateValues`.
+// - **A quantum ends for the parameters with something to do alone** (decision 120), which are on a list threaded
+//   through the parameters' own states. A command that changes a parameter puts it there: its make, an `Assign`, an
+//   event added, a cancel, a hold. It leaves at the end of a quantum that finds it at rest: holding one value from that
+//   quantum's first frame on, with no event, or with one alone that has passed and holds its value after it, a set, a
+//   ramp or a curve's end. A target never rests, approaching its value for good. At rest its state is the one the end
+//   of every later quantum would leave, so none is run for it, and it costs a quantum nothing: as Chromium's
+//   `AudioParamTimeline` computes nothing for a parameter with no event.
 
 import { audio::AudioMemory, audio::rt::CapacityError, audio::rt::slotOf, audio::store::Slots, std::math::exp,
          std::math::pow, Timelines, NO_EVENT, SET_VALUE, LINEAR_RAMP, EXPONENTIAL_RAMP, SET_TARGET, CURVE,
@@ -57,13 +64,17 @@ type value Curve {
     public int64 next = -1;
 }
 
-// A parameter's state: its held value, and the value at the first frame of the last quantum rendered and that frame,
-// which the program side reads as `[[current value]]`.
+// A parameter's state: its held value; the value at the first frame of the last quantum that ended for it, which the
+// program side reads as `[[current value]]`; and its place among the parameters with something to do (decision 120),
+// the one after it, LAST at their end, or AT_REST when it is not one.
 type value Param {
     public float32 held = 0;
     public float32 snapshot = 0;
-    public int64 snapshotAt = -1;
+    public int64 after = -2;
 }
+
+comptime int64 LAST = -1;
+comptime int64 AT_REST = -2;
 
 // Where a walk over a timeline is: the last event at or before a frame, its start (a target's), and the first after it.
 type value Cursor {
@@ -85,6 +96,7 @@ type resource Automation {
     Slots<Param, AudioMemory> params;   // by parameter
     Slots<Curve, AudioMemory> curves;   // by buffer slot
     int64 leftHead = -1;                // the first of the curves that have left and are not reported, by slot, or -1
+    int64 liveHead = -1;                // the first of the parameters with something to do, or LAST (decision 120)
     float64 rate = 48000;
 
     private ctor adopt(Timelines lists, Slots<Shape, AudioMemory> shapes, Slots<Param, AudioMemory> params,
@@ -94,6 +106,13 @@ type resource Automation {
         this.params = give params;
         this.curves = give curves;
         this.leftHead = -1;
+        this.liveHead = LAST;
+        int64 parameters = this.params.count();
+        int64 p = 0;
+        while (p < parameters) {
+            this.params[p].after = AT_REST;
+            p = p + 1;
+        }
         this.rate = cast<float64>(rate);
     }
 
@@ -132,12 +151,19 @@ type resource Automation {
     // A parameter of a node made, or of a chunk chained to it: its value `value`, its kind's at the make, until a quantum
     // computes it. Its timeline is empty already, cleared when its last node was freed, and the quantum the make lands in
     // writes its snapshot before the program side can read it.
-    @noheap public fn void reset(int64 parameter, float32 value) { this.params[parameter].held = value; }
+    @noheap public fn void reset(int64 parameter, float32 value) {
+        this.params[parameter].held = value;
+        this.wake(parameter: parameter);
+    }
 
     // A parameter's value set outside any timeline (decision 106): what an `Assign` sets.
-    @noheap public fn void assign(int64 parameter, float32 value) { this.params[parameter].held = value; }
+    @noheap public fn void assign(int64 parameter, float32 value) {
+        this.params[parameter].held = value;
+        this.wake(parameter: parameter);
+    }
 
-    // A parameter of a node freed: its events back in the pool.
+    // A parameter of a node freed: its events back in the pool. One at rest stays at rest, holding the value it held,
+    // and one with something to do leaves its list at the end of this quantum, which finds it with no event.
     @noheap public fn void clear(int64 parameter) {
         this.leaveFrom(at: this.lists.first(parameter: parameter));
         isize gone = this.lists.clear(parameter: parameter);
@@ -146,11 +172,77 @@ type resource Automation {
     // The events every parameter holds.
     public const fn isize length() { return this.lists.length(); }
 
-    // `[[current value]]` as the audio side last computed it, and the first frame of the quantum it was computed for
-    // (-1 before any).
-    public const fn float32 snapshot(int64 parameter) { return this.params[parameter].snapshot; }
+    // `[[current value]]` as the audio side last computed it: the value at the first frame of the last quantum that
+    // ended for the parameter, which it has held since when that quantum is not the last rendered (decision 120).
+    @noheap public const fn float32 snapshot(int64 parameter) { return this.params[parameter].snapshot; }
 
-    public const fn int64 snapshotAt(int64 parameter) { return this.params[parameter].snapshotAt; }
+    // ---- the parameters with something to do (decision 120) -----------------------------------------------------------
+
+    // Puts `parameter` among them, a command having changed its value or its timeline; one already there stays where
+    // it is.
+    @noheap fn void wake(int64 parameter) {
+        if (this.params[parameter].after != AT_REST) { return; }
+        this.params[parameter].after = this.liveHead;
+        this.liveHead = parameter;
+    }
+
+    // The first of them, and the one after `parameter`, one of them: below 0 at their end.
+    @noheap public const fn int64 firstLive() { return this.liveHead; }
+
+    @noheap public const fn int64 liveAfter(int64 parameter) { return this.params[parameter].after; }
+
+    // Whether `parameter` is one of them.
+    @noheap public const fn bool live(int64 parameter) { return this.params[parameter].after != AT_REST; }
+
+    // The end of a quantum of `frames` frames from `clock` for `parameter`, one of them, `before` the one before it on
+    // their list or below 0 at its head: `endQuantum`, and then, at rest, it leaves the list. Answers whether it left.
+    @noheap public fn bool endLive(int64 parameter, int64 before, int64 clock, int64 frames) {
+        int64 after = this.params[parameter].after;
+        this.endQuantum(parameter: parameter, clock: clock, frames: frames);
+        if (!this.rests(parameter: parameter, clock: clock)) { return false; }
+        if (before < 0) { this.liveHead = after; } else { this.params[before].after = after; }
+        this.params[parameter].after = AT_REST;
+        return true;
+    }
+
+    // Whether `parameter` holds one value from `clock` on with nothing to drop: no event, or one alone, at or before
+    // `clock`, that holds its value after it. So the end of a quantum from `clock`, and of every one after it, leaves it
+    // as that quantum's end left it.
+    @noheap public const fn bool rests(int64 parameter, int64 clock) {
+        int64 h = this.lists.first(parameter: parameter);
+        if (h == NO_EVENT) { return true; }
+        if (this.lists.nextOf(at: h) != NO_EVENT) { return false; }
+        uint8 kind = this.lists.kindOf(at: h);
+        return this.lists.frameOf(at: h) <= clock && (kind == SET_VALUE || isRamp(kind: kind) || kind == CURVE_END);
+    }
+
+    // Whether the end of a quantum from `clock` would leave `parameter` as it is: at rest, its `[[current value]]` its
+    // held value, and that the value of the one event it may hold. What the tests hold a parameter off the list to.
+    @noheap public const fn bool settled(int64 parameter, int64 clock) {
+        if (!this.rests(parameter: parameter, clock: clock)) { return false; }
+        Param p = this.params[parameter];
+        if (bitcast<uint32>(p.snapshot) != bitcast<uint32>(p.held)) { return false; }
+        int64 h = this.lists.first(parameter: parameter);
+        return h == NO_EVENT || bitcast<uint32>(this.shapes[h].value) == bitcast<uint32>(p.held);
+    }
+
+    // Whether their list holds each parameter marked as one of them, once: the tests' oracle, over every parameter.
+    public const fn bool listWhole() {
+        int64 parameters = this.params.count();
+        int64 marked = 0;
+        int64 p = 0;
+        while (p < parameters) {
+            if (this.params[p].after != AT_REST) { marked = marked + 1; }
+            p = p + 1;
+        }
+        int64 listed = 0;
+        p = this.liveHead;
+        while (p >= 0 && listed <= parameters) {
+            listed = listed + 1;
+            p = this.params[p].after;
+        }
+        return listed == marked;
+    }
 
     // ---- the calls, as each command applies them ----------------------------------------------------------------------
 
@@ -196,6 +288,7 @@ type resource Automation {
     @noheap public fn bool add(int64 parameter, int64 frame, uint8 kind, float32 value, float32 constant) {
         int64 e = this.lists.add(parameter: parameter, frame: frame, kind: kind);
         if (e == NO_EVENT) { return false; }
+        this.wake(parameter: parameter);
         this.shapes[e].value = value;
         this.shapes[e].constant = constant;
         this.shapes[e].start = 0;
@@ -215,6 +308,7 @@ type resource Automation {
 
     // Web Audio's cancelScheduledValues: every event at or after `frame` cut, and a curve it is inside.
     @noheap public fn void cancelFrom(int64 parameter, int64 frame) {
+        this.wake(parameter: parameter);
         this.leaveFrom(at: this.lists.firstCancelled(parameter: parameter, frame: frame));
         isize gone = this.lists.removeFrom(parameter: parameter, frame: frame);
     }
@@ -224,6 +318,7 @@ type resource Automation {
     // otherwise a ramp E2 ends at `frame` at the value it has there; otherwise a target E1 stops there, a set added at its
     // value; then every event after `frame` is cut. False when the set had no room.
     @noheap public fn bool hold(int64 parameter, int64 frame) {
+        this.wake(parameter: parameter);
         int64 e1 = this.lists.lastAtOrBefore(parameter: parameter, frame: frame);
         int64 e2 = e1 == NO_EVENT ? this.lists.first(parameter: parameter) : this.lists.nextOf(at: e1);
         float64 v = this.valueAt(parameter: parameter, frame: frame);
@@ -332,16 +427,14 @@ type resource Automation {
     // the value at its last held; then the rule by the next frame to render. A parameter with nothing scheduled holds
     // its value at every frame, `valueOf`'s answer with no event, so it is kept as it is and nothing is walked: most of
     // a node's parameters, a panner's and a voice's place among them, are set by an `Assign` or not at all.
-    @noheap public fn void endQuantum(int64 parameter, int64 clock, int64 frames) {
+    @noheap fn void endQuantum(int64 parameter, int64 clock, int64 frames) {
         if (this.lists.first(parameter: parameter) == NO_EVENT) {
             this.params[parameter].snapshot = this.params[parameter].held;
-            this.params[parameter].snapshotAt = clock;
             return;
         }
         float64 first = this.valueAt(parameter: parameter, frame: clock);
         float64 last = this.valueAt(parameter: parameter, frame: clock + frames - 1);
         this.params[parameter].snapshot = cast<float32>(first);
-        this.params[parameter].snapshotAt = clock;
         this.params[parameter].held = cast<float32>(last);
         this.dropBegun(parameter: parameter, next: clock + frames);
     }

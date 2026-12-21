@@ -13,12 +13,12 @@
 // The tests reach the audio side through the package's seam (`friend` grants in `src/context.kama`). An offline
 // context's audio side runs on the program's thread, so a quantum is a call.
 
-import { Tally, named, letGo, rowsHeldIn, idAt, CommandsCase, withCommands, gainIn, letGoOf, flushSends, flushIn,
+import { Tally, named, letGo, rowsHeldIn, idAt, CommandsCase, withCommands, gainIn, letGoOf, flushSends, flushIn, workedIn,
          audioEventsIn, timeOf, takes, audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError,
          audio::GainNode, audio::AudioParam };
 
 export { audioSideTests, quantumIn, pollIn, audioHeldIn, refusedIn, forgeIn, quantumApplies, audioHolds, pollFrees,
-         rowsHeld, refusedSoFar, walkedIn };
+         rowsHeld, refusedSoFar };
 
 // The package's seam into a context's audio side and its way back.
 fn isize quantumIn(ref OfflineAudioContext context) { return context.renderQuantum(); }
@@ -30,8 +30,6 @@ fn isize audioHeldIn(ref OfflineAudioContext context) { return context.audioHeld
 fn int64 refusedIn(ref OfflineAudioContext context) { return context.refused(); }
 
 fn bool forgeIn(ref OfflineAudioContext context, bool made, int64 node) { return context.forge(made: made, node: node); }
-
-fn Optional<int64> walkedIn(ref OfflineAudioContext context) { return context.walked(); }
 
 // ---- helpers ----------------------------------------------------------------------------------------------------------
 
@@ -337,11 +335,12 @@ fn string wayBackOfEveryRow(ref OfflineAudioContext context) {
     return rowsHeld(context: context, want: 0);
 }
 
-// ---- what a quantum walks (AUD-43; decision 99) -----------------------------------------------------------------------
+// ---- what a quantum walks (AUD-43; decisions 99 and 120) --------------------------------------------------------------
 
-// What the walks over its nodes visited in a quantum that applied nothing, on a fresh context of `nodes` declared rows
-// holding three gains, `freed` of them let go and freed in the quantum before; or why it was not read.
-fn string walkedAt(isize nodes, isize freed, ref int64 walked) {
+// What a quantum that applied nothing walked, on a fresh context of `nodes` declared rows holding three gains, `freed`
+// of them let go and freed in the quantum before: the parameters it ended and the owners whose rows it staged, in the
+// quantum after the makes' into `next`, and in the one after that into `later`; or why they were not read.
+fn string walkedAt(isize nodes, isize freed, ref int64 next, ref int64 later) {
     OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 128, sampleRate: 48000);
     o.nodeCapacity = nodes;
     Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
@@ -360,31 +359,45 @@ fn string walkedAt(isize nodes, isize freed, ref int64 walked) {
     string why = audioHolds(context: context, want: 3 - freed);
     if (!why.isEmpty()) { return why; }
     applied = quantumIn(context: context);
-    Optional<int64> w = walkedIn(context: context);
-    match (w) {
-        case Some(value: n): { walked = n; }
-        case None: { return "the context said nothing of its walks"; }
-    };
-    return "";
+    next = walkOf(context: context);
+    applied = quantumIn(context: context);
+    later = walkOf(context: context);
+    return next < 0 || later < 0 ? "the context said nothing of its walks" : "";
 }
 
-// A quantum walks the nodes a context holds, never every slot it declared: settling each one's automation and staging
-// each one's snapshot row, it visits each node held once, the destination with them, so a render costs what its graph
-// does (AUD-43; decision 99: at the defaults the two walks were 31 % of the loop's render, holding 2 nodes of 1,024).
-// The same three gains walk the same at 8 declared nodes as at 1,024, and two freed leave one to walk.
-fn string walksWhatIsHeld() {
+// The parameters the last quantum ended and the owners whose rows it staged, together; below 0 when the context says
+// nothing of them.
+fn int64 walkOf(ref OfflineAudioContext context) {
+    Optional<int64> ended = workedIn(context: context, what: 0);
+    Optional<int64> staged = workedIn(context: context, what: 1);
+    int64 e = match (ended) { case Some(value: n): n; case None: -1; };
+    int64 s = match (staged) { case Some(value: n): n; case None: -1; };
+    return e < 0 || s < 0 ? -1 : e + s;
+}
+
+// A quantum walks what changed, never every slot a context declared (AUD-43; decision 99: at the defaults the two
+// walks were 31 % of the loop's render, holding 2 nodes of 1,024), nor every node it holds (decision 120). The quantum
+// after three gains' makes ends no parameter and stages their rows and the listener's in the snapshot's other copy,
+// four owners, the same at 8 declared nodes as at 1,024, and the one after it walks nothing. Two gains freed leave one
+// and the listener, then nothing.
+fn string walksWhatChanged() {
     int64 few = -1;
-    string why = walkedAt(nodes: 8, freed: 0, walked: few);
+    int64 fewLater = -1;
+    string why = walkedAt(nodes: 8, freed: 0, next: few, later: fewLater);
     if (!why.isEmpty()) { return why; }
     int64 many = -1;
-    why = walkedAt(nodes: 1024, freed: 0, walked: many);
+    int64 manyLater = -1;
+    why = walkedAt(nodes: 1024, freed: 0, next: many, later: manyLater);
     if (!why.isEmpty()) { return why; }
-    if (many != few) { return "holding 3 gains, a quantum walked ${many} slots at 1,024 declared nodes and ${few} at 8"; }
-    if (many != 8) { return "holding 3 gains, a quantum walked ${many} slots, where each node and the destination twice, 8, were due"; }
+    if (many != few) { return "holding 3 gains, the quantum after their makes walked ${many} at 1,024 declared nodes and ${few} at 8"; }
+    if (many != 4) { return "holding 3 gains, the quantum after their makes walked ${many}, where their rows and the listener's in the other copy, 4, were due"; }
+    if (manyLater != 0 || fewLater != 0) { return "holding 3 gains at rest, a quantum walked ${manyLater} at 1,024 declared nodes and ${fewLater} at 8, where nothing was due"; }
     int64 left = -1;
-    why = walkedAt(nodes: 1024, freed: 2, walked: left);
+    int64 leftLater = -1;
+    why = walkedAt(nodes: 1024, freed: 2, next: left, later: leftLater);
     if (!why.isEmpty()) { return why; }
-    return left == 4 ? "" : "holding 1 gain once 2 were freed, a quantum walked ${left} slots, where it and the destination twice, 4, were due";
+    if (left != 2) { return "holding 1 gain once 2 were freed, the quantum after walked ${left}, where its rows and the listener's in the other copy, 2, were due"; }
+    return leftLater == 0 ? "" : "holding 1 gain at rest once 2 were freed, a quantum walked ${leftLater}, where nothing was due";
 }
 
 // A node held in a slot past as many as are held settles its automation like any other (AUD-43): a freed slot waits
@@ -442,8 +455,8 @@ fn void audioSideTests(ref Tally t) {
                  ring: 8, backlog: 8, body: refusedTakesNoRoom);
     withCommands(t: t, name: "way-back: the way back holds a report for every row, whatever the command ring's size",
                  nodes: 4, ring: 1, backlog: 8, body: wayBackOfEveryRow);
-    t.verdict(name: "audio side: a quantum walks the nodes held, the same at 1,024 declared nodes as at 8 (AUD-43)",
-              why: walksWhatIsHeld());
+    t.verdict(name: "audio side: a quantum walks what changed, never the nodes held, the same at 1,024 declared nodes as at 8 (AUD-43, decision 120)",
+              why: walksWhatChanged());
     withCommands(t: t, name: "audio side: a node in a slot past as many as are held settles its automation (AUD-43)",
                  nodes: 4, ring: 16, backlog: 16, body: settlesPastTheHeld);
 }

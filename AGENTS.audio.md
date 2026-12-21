@@ -1298,6 +1298,9 @@ natively. What it built is SPEC.md; how, session by session, follows.
          package's manifest, beside the codecs'.
        - **KAUD-26 filed:** `cast<usize>(addr(of: this))` passes `kama check` and its C does not compile, on 0.9.1136,
          kyoten's 0.9.1232 and kama's 0.9.1255; found prototyping the third part.
+       - **The third part's shape, decided** (decision 123): both shapes prototyped in worktrees and measured with a
+         probe of a source's `start`, the peers read at source (Chromium's and Gecko's buffer sources, miniaudio's
+         resource manager); the owner took the hash index of the samples' address beside each context's table.
 
        **At the session of 2026-12-20** (the owner: "lets start the next session"):
        - **Step 0:** kyoten even, then fast-forwarded to `57436cf` as its other machines pushed; kama-graphics
@@ -6983,6 +6986,38 @@ Those questions stay in kyoten's `audio.md`.
        at the 6th, the 22nd and the 151st; the bound's edges on both sides; a reading too long among the first 21
        and past them; none on time in 221 refused in words that read alone; 21 readings where none is held), red
        first on decision 87's rule.
+123. **Decided on 2026-12-21: a context finds the buffers it holds through a hash index of their samples' address**
+     (AUD-53's third part; decision 44's table, decision 120). The owner took "(a) Hash index (Recommended)".
+     - **The problem.** A start that plays a buffer, and a curve, asks whether the context holds its samples already
+       (`ContextState.holding`), then takes a hold on them (`acquire`), each a pass over every declared buffer slot
+       comparing the samples' address. Measured with `.scratch/aud53/lookup-*`, a source's `start` on a buffer held
+       late in the table and on one no context holds, after a warm-up, 2026-12-21, the M4: 83 ns at 8 buffers, 6.5 µs at
+       1,024 and 26.4 µs at 4,096 natively, a hit and a miss alike; 84 to 125 ns, 5.3 µs and 21.1 µs on wasm under node.
+     - **The shape:** beside the table, 2^k places, at least twice the declared buffers so at most half are taken, each
+       a buffer's id or none. A buffer's place is the top k bits of its samples' address times 2^64 over the golden
+       ratio (Fibonacci hashing), so addresses a block apart land far apart; a lookup reads on from there until an id
+       held at that address or an empty place; a hold taken writes its id at the first empty place from its own; a
+       hold let go takes its id out and moves each id after it back into the hole when its own place is not between
+       the hole and it, so no marker is left and a lookup stays short however many come and go. The address is the
+       key since the table's hold keeps the samples alive, so no other block can have it while the id is there.
+     - **Why:** constant in every case, a buffer several contexts play at once included, as Web Audio allows and
+       decision 44 keeps (an offline bounce beside the live context); each context's index is its own, so nothing
+       crosses contexts and a buffer still belongs to none. The prototype's start: 42 ns natively and 83 to 125 ns on
+       wasm at 8, 1,024 and 4,096 buffers, hit or miss.
+     - **What it costs:** 8 bytes a place, so 16 a declared buffer at a power of two and up to 32 just past one, 16 KiB
+       at the default 1,024 buffers; one more part drawn at the make; and in the prototype 1,075 B of the loop's
+       isolated wasm after brotli, which the build measures again.
+     - **Turned down:** the id kept in the buffer's own shared block, the newest context to hold it and the id it
+       holds it at: 41 ns and 42 to 83 ns, 8 bytes a declared buffer, 16 in each buffer and 132 B of web code, but a
+       buffer two contexts hold at once falls back to the pass in the one that is not the newest, and making that
+       constant needs a list of holders in each buffer, linked through the contexts' rows by raw pointers across
+       contexts, so a buffer would know its contexts.
+     - **The peers** (read at source, 2026-12-21): Chromium's `AudioBufferSourceHandler::SetBuffer` hands each source
+       a `SharedAudioBuffer` of its own, and Gecko's `AudioBufferSourceNodeEngine` holds the buffer's `AudioChunk`
+       moved in by a message, so neither has a table and a start finds nothing; decision 44 chose a table, so the
+       audio side is handed each buffer once by id and its capacity is declared. miniaudio's resource manager keeps its
+       data buffers in an unbalanced binary tree keyed by a 32-bit MurmurHash3 of the file name, searched when a
+       sound's data is loaded, not at its start.
 
 ## Where the truth is
 

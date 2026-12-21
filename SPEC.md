@@ -914,8 +914,8 @@ deleted once nothing references it and then disconnects its outputs).
 - **Tested** (`tests/src/walk_tests.kama`, the `walk` cases, 5 of them; through the tests' seam, the rows the last
   quantum's lifetime walk passed over, each released node once and each it reached along an output once more,
   `worked(what: 3)`, and the tests' oracle, which runs the walk as it was, over every row, before each quantum's walk on
-  the same graph and counts the slots where the two free differently, and each row whose mark and the list of released
-  nodes disagree. The oracle is built only under the package's flag `AUDIO_TEST_ORACLES`, which the tests' manifest
+  the same graph and counts the slots where the two free differently, and each row marked listed that is not the one
+  at its place in the list of released nodes; before its first comparison it answers -1. The oracle is built only under the package's flag `AUDIO_TEST_ORACLES`, which the tests' manifest
   turns on, so nothing in a program's build calls it and its code is not linked; without it the seam answers -1 and
   the random case fails):
   - a source still held walks nothing at its end, a buffer source's or a constant's (red against an end that made the
@@ -7002,3 +7002,44 @@ walking in the quantum after, was green on its first run and proved here.
   - **a constant source's end** (3): the walk due at every end, at none, or at a held source's alone;
   - **a buffer source's end** (3): the same three;
   - **the count of rows walked** (3): never set; not reset each quantum; the seam's fourth answer the render's count.
+
+**38 mutations of its second part on `fa93dd8`: 33 caught, two of them by a hang. Then 13 on `a9358fd`, the count and
+the oracle sharpened for three of the five not caught, and 9 on `953f858` proving the oracle's checks: every walk
+mutation caught, and the oracle's checks each proved by one it alone catches** (`.scratch/`'s runner, the tests natively
+in debug in a worktree, each file restored byte for byte; kama refused none). Of the five `walk` cases, three were red
+against the walk over every row, and the random case, which holds the walk to that walk, green on it.
+- **Caught on `fa93dd8`** (33):
+  - **the marks cleared** (3): a listed node's reached mark not cleared, or its count of inputs from released nodes;
+    every listed node's but the last;
+  - **the inputs from released nodes counted** (3 of 4): never; not along the last listed node's outputs; along each
+    node's first output alone;
+  - **the seeds** (7): a node fed from outside not one; a source that can sound not one; one with as many inputs as come
+    from released nodes taken; one with a single input from outside not; a seed not marked reached, or not pushed; the
+    last listed never one;
+  - **the following** (4 of 5): never; a reached node followed again, by a hang; a reached node not pushed; a node's
+    first output alone followed;
+  - **the frees** (4): the oracle's mark of a free never set; the node moved into a freed one's place not looked at; a
+    reached node freed and an unreached kept; the count every row;
+  - **the list** (5 of 7): a release not listed; a listed node's place not recorded; the list's count not raised, or not
+    lowered, by a hang; the moved node's place not updated;
+  - **the input counts** (5): a connection not counted in; a cut not counted out; a freed node's outputs not counted
+    out; not zeroed at the make; a count landing in the slot after;
+  - **the oracle** (2 of 3): its comparison reversed; its marks of the frees not cleared.
+- **Not caught on `fa93dd8`, and what changed** (5):
+  - **equivalent** (1): the inputs from released nodes counted into held nodes too, whose count is cleared at their
+    release before anything reads it;
+  - **the walk following into nodes the program holds** (3): the condition dropped, a freed node still marked listed,
+    every row marked listed at the make. Nothing else is freed, but it is the work the part took away. The walk's count
+    now takes each node it reaches along an output too (`releasedEndWalks`' first walk 3; `releasedAlone`'s fed gain
+    feeds the destination, which the walk must not follow into), and the oracle holds each row marked listed to the one
+    at its place in the list (`a9358fd`): all three caught on it;
+  - **the oracle's count of disagreements never raised** (1): the oracle blind, which only a wrong walk shows; its
+    sight is proved below.
+- **On `a9358fd`** (13, 8 caught): the three above; the count every row; the count not raised along an output, or
+  raised twice; the whole walk never run; the oracle said not built. Not caught, four of the oracle's own checks, which
+  a right walk never trips, and the walks never compared, which ran the random case with no oracle: its count is now -1
+  until the first comparison, so the case fails (`953f858`), caught on it.
+- **The oracle's checks proved** (`953f858`), each by a walk mutation caught with the check and missed without it:
+  the comparison of the frees by a reached node not pushed; the row check by a freed node still marked listed, which
+  each of its two clauses catches alone, so neither is proved apart. A check that the list's entries name rows marked
+  so was dropped: a release listed twice, the mutation it was for, is caught by 28 cases without it.

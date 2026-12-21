@@ -2057,7 +2057,7 @@ type resource Engine {
 
     // Counts each slot whose node this quantum's walk freed where the whole walk keeps it, or kept where the whole walk
     // frees it, a quantum with no walk freeing none; and each slot marked listed that is not the one at its place in the
-    // list, or listed and not so marked. The first comparison starts the count at 0 from the -1 the oracle's turning on
+    // list. The first comparison starts the count at 0 from the -1 the oracle's turning on
     // set, so an oracle that never compares answers -1.
     @noheap fn void compareWalks() {
         if (this.walkMismatchCount < 0) { this.walkMismatchCount = 0; }
@@ -2070,11 +2070,6 @@ type resource Engine {
                 this.walkMismatchCount = this.walkMismatchCount + 1;
             }
             slot = slot + 1;
-        }
-        int64 i = 0;
-        while (i < this.releasedCount) {
-            if (this.marks[this.marks[i].listedSlot].listed != i) { this.walkMismatchCount = this.walkMismatchCount + 1; }
-            i = i + 1;
         }
     }
 

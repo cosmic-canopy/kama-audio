@@ -561,6 +561,9 @@ type resource FreedRow {
         };
     }
 
+    // Whether an update has its start to read: its source started and no update has read where.
+    public const fn bool waits() { return this.start < 0 && this.source.isSome(); }
+
     // Where the voice `voice` started, if it is the one kept and its start was read.
     public const fn Optional<int64> startOf(int64 voice) {
         if (voice != this.voice || this.start < 0) { return Optional::None; }
@@ -568,7 +571,80 @@ type resource FreedRow {
     }
 }
 
+// A set of the indexes below a capacity, listed as each joins and the last listed moved into its place as one leaves
+// (AUD-53): what an update walks, so it visits what has work alone, at any capacity. One block of the mixer's memory,
+// the members, then each index's place among them, -1 for none.
+type resource Listed {
+    FixedArray<isize, AudioMemory> cells;
+    isize cap = 0;
+    isize size = 0;
+
+    // Room for `capacity` indexes, none listed; `AllocError` with no room in `memory`.
+    public ctor Result<Listed, AllocError> make(AudioMemory memory, isize capacity) {
+        Result<FixedArray<isize, AudioMemory>, AllocError> drawn =
+            FixedArray::<isize, AudioMemory>.tryWithAllocator(allocator: memory, size: capacity * 2);
+        FixedArray<isize, AudioMemory> cells = match (give drawn) {
+            case Ok(value: v): give v;
+            case Err(error: e): { return Result::Err(error: e); }
+        };
+        isize k = 0;
+        while (k < capacity) {
+            cells[capacity + k] = -1;
+            k = k + 1;
+        }
+        this.cells = give cells;
+        this.cap = capacity;
+    }
+
+    // How many are listed, and the `index`th of them.
+    public const fn isize count() { return this.size; }
+    public const fn isize at(isize index) { return this.cells[index]; }
+
+    // Whether `item` is listed.
+    public const fn bool has(isize item) { return this.cells[this.cap + item] >= 0; }
+
+    // `item` listed, last; nothing if it is.
+    public fn void join(isize item) {
+        if (this.has(item: item)) { return; }
+        this.cells[this.size] = item;
+        this.cells[this.cap + item] = this.size;
+        this.size = this.size + 1;
+    }
+
+    // `item` off the list, the last listed moved into its place; nothing if it is not listed.
+    public fn void leave(isize item) {
+        if (!this.has(item: item)) { return; }
+        isize place = this.cells[this.cap + item];
+        isize last = this.size - 1;
+        isize lastItem = this.cells[last];
+        this.cells[place] = lastItem;
+        this.cells[this.cap + lastItem] = place;
+        this.cells[this.cap + item] = -1;
+        this.size = last;
+    }
+
+    // What its members and its places disagree on, 0 when nothing: a member whose place is not where it is listed,
+    // and an index placed past the count or where another is listed. The tests' oracle's.
+    public const fn int64 broken() {
+        int64 wrong = 0;
+        isize i = 0;
+        while (i < this.size) {
+            if (this.cells[this.cap + this.cells[i]] != i) { wrong = wrong + 1; }
+            i = i + 1;
+        }
+        isize k = 0;
+        while (k < this.cap) {
+            isize place = this.cells[this.cap + k];
+            if (place >= this.size || (place >= 0 && this.cells[place] != k)) { wrong = wrong + 1; }
+            k = k + 1;
+        }
+        return wrong;
+    }
+}
+
 type resource Mixer<C: BaseAudioContext> implements SoundMixer {
+    friend audiotests::mixerWorkedIn[worked];
+    friend audiotests::mixerListsBrokenIn[listsBroken];
     C held;
     Bus top;                                           // the master (decision 109)
     Shared<MixerState, AudioMemory> sounds;
@@ -576,11 +652,15 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
     FixedArray<Optional<VoiceRow>, AudioMemory> voices;   // each playing voice, by its id's slot
     FixedArray<Optional<Seat>, AudioMemory> seats;        // its voice nodes, made once (decisions 119 and 121)
     FixedArray<Optional<FreedRow>, AudioMemory> freed;    // the voice last freed from each slot, for its start
+    Listed live;                                       // the slots that hold a voice, playing or waiting (AUD-53)
+    Listed unread;                                     // the slots whose freed voice has its start to read
+    Listed busy;                                       // the voice nodes playing: started, and no update has read their end
     int64 plays = 0;                                   // the plays taken: each voice's order
     Rng picks;                                         // what every play's random picks draw from, in play order
     InlineArray<float32>#(9) heardFrom = [0; (9)];     // the listener as last set: position, forward and up (decision 110)
     InlineArray<float32>#(9) sentTo = [0; (9)];        // the listener as last moved
     float32 listenerGlide = 0.01;                      // the seconds a move of the listener glides over
+    int64 workedCount = 0;                             // the voices, freed rows and voice nodes the last update visited (AUD-53)
 
     public ctor Result<Mixer<C>, Refusal<C>> make(C context, MixerOptions options) {
         if (options.voiceCapacity < 1 || options.fadeCapacity < 0 || options.soundCapacity < 1 || options.busCapacity < 0
@@ -632,6 +712,22 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
             case Ok(value: v): give v;
             case Err(error: e): { return Result::Err(error: Refusal::Refused(error: AudioError::OutOfMemory, context: give context)); }
         };
+        // What an update walks (AUD-53): the voices held, the freed voices whose start is unread, the voice nodes playing.
+        Result<Listed, AllocError> listedLive = Listed.make(memory: options.memory, capacity: options.voiceCapacity);
+        Listed live = match (give listedLive) {
+            case Ok(value: l): give l;
+            case Err(error: e): { return Result::Err(error: Refusal::Refused(error: AudioError::OutOfMemory, context: give context)); }
+        };
+        Result<Listed, AllocError> listedUnread = Listed.make(memory: options.memory, capacity: options.voiceCapacity);
+        Listed unread = match (give listedUnread) {
+            case Ok(value: l): give l;
+            case Err(error: e): { return Result::Err(error: Refusal::Refused(error: AudioError::OutOfMemory, context: give context)); }
+        };
+        Result<Listed, AllocError> listedBusy = Listed.make(memory: options.memory, capacity: nodes);
+        Listed busy = match (give listedBusy) {
+            case Ok(value: l): give l;
+            case Err(error: e): { return Result::Err(error: Refusal::Refused(error: AudioError::OutOfMemory, context: give context)); }
+        };
         // The master's state is drawn with the rest, before its node is made (decision 109).
         Result<Bus, AudioError> topped = Bus.masterOf(key: MixerKey.mint(), mixer: copy state, context: context);
         Bus top = match (give topped) {
@@ -664,6 +760,9 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
         this.voices = give voices;
         this.seats = give seats;
         this.freed = give freed;
+        this.live = give live;
+        this.unread = give unread;
+        this.busy = give busy;
         this.picks = streamOf(seed: options.seed);
         // Its record of the listener starts where the context's is.
         isize i = 0;
@@ -706,8 +805,9 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
     // Each voice at an emitter moved to where the emitter was last set.
     private fn void followEmitters() {
         isize i = 0;
-        while (i < this.voices.length()) {
-            match (this.voices[i]) {
+        while (i < this.live.count()) {
+            this.workedCount = this.workedCount + 1;
+            match (this.voices[this.live.at(index: i)]) {
                 case Some(value: v): v.follow();
                 case None: {}
             };
@@ -721,27 +821,40 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
     // next generation; each voice node whose playback's end it read is at rest, free for a play; and each at rest
     // wired into a bus since dropped is cut from it.
     public fn void update() {
+        this.workedCount = 0;
         this.moveListener();
         this.followEmitters();
         this.startPlays();
         this.held.update();
-        isize i = 0;
-        while (i < this.voices.length()) {
-            match (this.freed[i]) {
+        // Each walk is over its list (AUD-53), and one that leaves it takes the last listed into its place, visited next.
+        isize u = 0;
+        while (u < this.unread.count()) {
+            this.workedCount = this.workedCount + 1;
+            isize slot = this.unread.at(index: u);
+            match (this.freed[slot]) {
                 case Some(value: f): f.settle();
                 case None: {}
             };
-            int64 ended = match (this.voices[i]) { case Some(value: v): v.ended() ? v.id() : 0; case None: 0; };
-            if (ended != 0) { this.freeVoice(slot: i, id: ended); }
-            i = i + 1;
+            bool waits = match (this.freed[slot]) { case Some(value: f): f.waits(); case None: false; };
+            if (waits) { u = u + 1; } else { this.unread.leave(item: slot); }
+        }
+        isize i = 0;
+        while (i < this.live.count()) {
+            this.workedCount = this.workedCount + 1;
+            isize slot = this.live.at(index: i);
+            int64 ended = match (this.voices[slot]) { case Some(value: v): v.ended() ? v.id() : 0; case None: 0; };
+            if (ended != 0) { this.freeVoice(slot: slot, id: ended); } else { i = i + 1; }
         }
         isize k = 0;
-        while (k < this.seats.length()) {
-            match (this.seats[k]) {
+        while (k < this.busy.count()) {
+            this.workedCount = this.workedCount + 1;
+            isize seat = this.busy.at(index: k);
+            match (this.seats[seat]) {
                 case Some(value: s): s.settle();
                 case None: {}
             };
-            k = k + 1;
+            bool rest = match (this.seats[seat]) { case Some(value: s): s.free(); case None: true; };
+            if (rest) { this.busy.leave(item: seat); } else { k = k + 1; }
         }
         if (this.sounds.anyGone()) { this.cutGone(); }
     }
@@ -785,9 +898,12 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
             case Some(value: v): Optional::Some(value: FreedRow.of(voice: id, row: v));
             case None: Optional::None;
         };
+        bool waits = match (kept) { case Some(value: f): f.waits(); case None: false; };
         this.freed[slot] = give kept;
+        if (waits) { this.unread.join(item: slot); } else { this.unread.leave(item: slot); }
         Optional<VoiceRow> none = Optional::None;
         this.voices[slot] = give none;
+        this.live.leave(item: slot);
         this.release(id: id);
     }
 
@@ -905,6 +1021,7 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
                         case Some(value: s): s.began();
                         case None: {}
                     };
+                    this.busy.join(item: seat);
                 }
             }
             case Err(error: e): { this.freeVoice(slot: slot, id: id); }
@@ -933,8 +1050,9 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
             float32 nh = 0;
             int64 no = 0;
             isize i = 0;
-            while (i < this.voices.length()) {
-                match (this.voices[i]) {
+            while (i < this.live.count()) {
+                this.workedCount = this.workedCount + 1;
+                match (this.voices[this.live.at(index: i)]) {
                     case Some(value: v): {
                         if (!v.started() && !v.waiting()) {
                             float32 vh = v.loudness(lx: lx, ly: ly, lz: lz);
@@ -992,8 +1110,8 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
         float64 farthest = 0;
         int64 farOrder = 0;
         isize i = 0;
-        while (i < this.voices.length()) {
-            match (this.voices[i]) {
+        while (i < this.live.count()) {
+            match (this.voices[this.live.at(index: i)]) {
                 case Some(value: v): {
                     float32 vh = v.loudness(lx: lx, ly: ly, lz: lz);
                     if (least == 0 || lessImportant(priority: v.priority(), heard: vh, order: v.played(),
@@ -1077,6 +1195,31 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
 
     // The context the mixer owns, as its own type.
     public fn ref C context() { return this.held; }
+
+    // The voices, freed rows and voice nodes the last update visited (AUD-53): the tests' seam.
+    private const fn int64 worked() { return this.workedCount; }
+
+    // What the lists an update walks and the tables they stand for disagree on, 0 when nothing (AUD-53): a slot holding
+    // a voice and not listed live, or listed and holding none; a freed voice with its start to read and not listed
+    // unread, or listed and with none; a voice node playing and not listed busy, or listed and at rest; and each list's
+    // own members and places. The tests' oracle, which only their seam calls.
+    private const fn int64 listsBroken() {
+        int64 wrong = this.live.broken() + this.unread.broken() + this.busy.broken();
+        isize i = 0;
+        while (i < this.voices.length()) {
+            if (this.voices[i].isSome() != this.live.has(item: i)) { wrong = wrong + 1; }
+            bool waits = match (this.freed[i]) { case Some(value: f): f.waits(); case None: false; };
+            if (waits != this.unread.has(item: i)) { wrong = wrong + 1; }
+            i = i + 1;
+        }
+        isize k = 0;
+        while (k < this.seats.length()) {
+            bool playing = match (this.seats[k]) { case Some(value: s): !s.free(); case None: false; };
+            if (playing != this.busy.has(item: k)) { wrong = wrong + 1; }
+            k = k + 1;
+        }
+        return wrong;
+    }
 
     // Plays `sound` unplaced (decisions 103, 104 and 121): a voice of one of its variations at the sound's level into
     // the sound's bus, given a voice node and started by the next update at 0, Web Audio's "now", and the voice
@@ -1169,6 +1312,7 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
         row.name(voice: id);
         Optional<VoiceRow> playing = Optional::Some(value: give row);
         this.voices[cast<isize>(slotOf(id: id))] = give playing;
+        this.live.join(item: cast<isize>(slotOf(id: id)));
         this.plays = order;
         sound.played(key: MixerKey.mint(), index: index);
         return Result::Ok(value: Voice.of(id: id));

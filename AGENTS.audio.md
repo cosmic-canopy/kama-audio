@@ -1314,6 +1314,20 @@ natively. What it built is SPEC.md; how, session by session, follows.
          since the second part, corrected); the web code 0.8 to 1.1 KB more a route, the loop's page 159,277 B,
          page-no-wav 157,696 and isolated 108,716, sfx's page 176,498 and isolated 126,323; FEATURES' 159.3 KB · 2.81 MB
          and 176.5 KB · 2.85 MB, and WAV's 1.6 KB, from 1.5, 108 B more apart in brotli's two builds.
+       - **AUD-53's fourth part built** (SPEC.md § `audio::sound::Mixer`, an update visits what has work): the mixer
+         keeps three lists, the voices held, the freed voices whose start is unread and the voice nodes playing, each
+         joined where its state changes and left where its work is done, and its update's walks, its plays' rounds and
+         a steal's weighing go over them. Red first on the walks over every slot and node, an update before any play
+         visiting 36 at 8 voices and 2,052 at 512; the `mixer rest` cases, 2, the second held to the package's oracle
+         `listsBroken` after every one of 40 seeds' 300 random steps. 795 cases natively in debug and 774 on wasm, sfx's
+         golden and live run natively, none failed. An update at rest 41 to 42 ns natively and 83 on wasm at 8, 64 and
+         512 voices, from 42 ns, 125 to 166 ns and 1.1 to 1.2 µs, and 83 ns, 292 to 583 ns and 1.75 to 1.79 µs.
+         **For the owner to object to:** the voices whose end one update reads are freed in their list's order, where
+         they were freed by slot, which names the slot and so the id a later play takes, and nothing heard; and a
+         start still walks the voice nodes to choose one, `freeSeat`'s first by bus, which a play's cost carries.
+         **Its records, each with its reason:** the mixer three blocks more, ten, its lists two of a pointer's width a
+         place, sfx's mixer 55,888 B natively and 38,264 on wasm, from 52,560 and 36,600; sfx's web code 845 B more on
+         its page, 177,343, and 1,141 on its isolated route, 127,464; FEATURES' 177.3 KB · 2.85 MB.
 
        **At the session of 2026-12-20** (the owner: "lets start the next session"):
        - **Step 0:** kyoten even, then fast-forwarded to `57436cf` as its other machines pushed; kama-graphics

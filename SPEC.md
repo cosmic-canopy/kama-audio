@@ -2430,6 +2430,22 @@ public API alone (decision 2), so a program could build it itself.
   miniaudio's `ma_engine` its node graph. The moves and the starts land in the context's flush that follows. The upper
   tier's part frees each voice whose playback the context's update read as ended, puts each voice node whose
   playback's end it read at rest, and cuts each node at rest from a bus since dropped (§ Voices, § Buses).
+- **An update visits what has work, at any capacity** (AUD-53, by decision 120's rule): three lists, each an index's
+  place among its members and the members in the order they joined, the last moved into a place one leaves:
+  - the voices held, playing or waiting, joined at a play and left at the voice's free, which the moves, the plays'
+    rounds, the reads of ends and a steal's weighing walk;
+  - the freed voices whose start an update has yet to read, joined at a free that leaves one and left once read;
+  - the voice nodes playing, joined at a start and left once an update reads their end.
+
+  So with every voice at rest an update visits none of them, at 8 voices declared as at 512. Each walk's work is the
+  same as the walk over every slot and node it replaced but for one order: the voices whose end one update reads are
+  freed in the order of their list, where they were freed by slot, which names the slot a later play takes and so its
+  id, and nothing heard. What an update at rest costs (`.scratch/aud53/rest-{before,tree}`, a mixer of 4 voice nodes
+  more on a real-time context over `ManualDevice`, rendering nothing, three plays ended and read first; release builds,
+  3,000 updates a figure after 30,000 not counted, 2026-12-21, a load of 14 to 19): 41 to 42 ns natively at 8, 64 and
+  512 voices, one tick of the M4's clock, and 83 ns on wasm under node, from 42 ns, 125 to 166 ns and 1.1 to 1.2 µs
+  natively and 83 ns, 292 to 583 ns and 1.75 to 1.79 µs on wasm. A start still walks the voice nodes to choose one
+  (`freeSeat`), and a bus's drop walks them until each wired into it is cut (§ Buses).
 - **`context()` reaches the graph** as its own type, for a program that also wires nodes, starts an offline render or
   resumes a real-time context.
 - **Its master is a `Bus` of its own** (§ Buses): a `GainNode` into the destination, a node row and a connection of
@@ -2450,10 +2466,12 @@ public API alone (decision 2), so a program could build it itself.
   emitters held at once, 1,024 by default, from 0 (§ Emitters and the listener); `memory`, the `AudioMemory` its own
   state and every sound's, bus's and emitter's is drawn from (decision 36), the global heap by default; and `seed`, an
   `Optional<uint64>` its plays' random picks draw from, none by default (§ The picks).
-- **Its state is drawn from its memory at its make,** seven blocks: the bus each voice node is wired into, one a
+- **Its state is drawn from its memory at its make,** ten blocks: the bus each voice node is wired into, one a
   node; the block its sounds and buses share; then its voices' ids, their rows and what it keeps of each slot's voice
   last freed (§ Voices, `startFrame`), each sized by `voiceCapacity`; then its voice nodes' records, one a node; then
-  its master's state.
+  the three lists its update walks, two of a pointer's width a place, `voiceCapacity` places for the voices held and
+  as many for the freed voices with a start to read, and one a voice node for those playing (AUD-53); then its
+  master's state.
 - **The block its sounds, buses and emitters share** is held by every one made from it too, so one outliving its mixer
   gives its place back to a state still there. It keeps the context's sample rate, by which an emitter's smoothing time
   is counted. It implements `SoundMixer` (§ `audio::sound::Sound`).
@@ -2830,6 +2848,20 @@ none of its behavior), then proved by mutation (§ Proved by mutation, The mixer
 The three of its rows were written again for the pool (decisions 119 and 121), each seen red against the mixer that
 made a play's nodes at the play.
 
+`tests/src/mixer_rest_tests.kama`, the `mixer rest` cases, 2 of them (AUD-53), each read through the package's seams:
+the voices, freed voices and voice nodes the last update visited, and the oracle, what the lists and the tables they
+stand for disagree on. The first was seen red on the walks over every slot and node, an update before any play
+visiting 36 at 8 voices and 2,052 at 512; the second was written with the lists, and both are proved by mutation
+(§ Proved by mutation):
+- the same scene at 8 voices and at 512, each with 4 voice nodes more: two updates before any play, three plays of a
+  long sound and one of a short one played on for six, the three stopped and twelve more, each update visiting the
+  same at both, and none before the plays or at the last two;
+- 40 seeded runs of 300 random steps, a mixer of 6 voices and 2 voice nodes more: plays of four sounds, one limited to
+  two voices stealing its oldest, one placed and one cut at its stop, unplaced, at an emitter and at a place; stops,
+  pauses and resumes of the voices held; the emitter's moves; and updates, each step leaving every list holding what
+  its table has with work and its members and places agreeing; then, every voice stopped and 40 updates run, an update
+  visits nothing.
+
 `tests/src/sound_tests.kama`, the `sound` cases, 5 of them. Four were seen red against a stub first, a sound always
 refused and a mixer drawing nothing from its options' memory; two of them were then sharpened, a variation's copy and
 the budget swept byte by byte, and the fifth written, each proved by mutation (§ Proved by mutation, The sound):
@@ -3015,8 +3047,9 @@ case's blocks seven, both seen red against the mixer that made a play's nodes at
   16, the backlog filled by the program's gains, a set is `TooManyCommands`, the gain kept at 0.5, and taken after an
   update;
 - every budget short of a mixer's, in a context of two rows past its voice nodes', is `OutOfMemory`, no block left
-  drawn and the context handed back, some after its sixth draw, and its make draws seven blocks, its voice nodes'
-  buses, its state, ids, rows, freed voices', voice nodes' and master's (decisions 119 and 121); every budget short of
+  drawn and the context handed back, some after its ninth draw, and its make draws ten blocks, its voice nodes'
+  buses, its state, ids, rows, freed voices', voice nodes', the three lists its update walks (AUD-53) and master's
+  (decisions 119 and 121); every budget short of
   a bus's is `OutOfMemory`, no block left drawn, and the bus that fits draws one block and takes the context's one
   free row.
 

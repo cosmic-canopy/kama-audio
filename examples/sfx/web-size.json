@@ -219,6 +219,18 @@
           },
           "code": 176498,
           "why": "AUD-53's third part, decision 123: a context finds the buffers it holds through a hash index of their samples' address beside its table, its lookup, a hold's place in it and a let-go's shift back, where a start passed over every declared buffer twice."
+        },
+        {
+          "date": "2026-12-21",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 113096,
+            "sfx.js": 13887,
+            "sfx-worklet.js": 50360
+          },
+          "code": 177343,
+          "why": "AUD-53's fourth part: the mixer's update walks three lists of what has work, the voices held, the freed voices whose start is unread and the voice nodes playing, each joined where its state changes and left where its work is done, where it walked every voice slot three times and every voice node once."
         }
       ]
     },
@@ -422,6 +434,17 @@
           },
           "code": 126323,
           "why": "AUD-53's third part, decision 123: a context finds the buffers it holds through a hash index of their samples' address beside its table, its lookup, a hold's place in it and a let-go's shift back, where a start passed over every declared buffer twice."
+        },
+        {
+          "date": "2026-12-21",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 113724,
+            "sfx.js": 13740
+          },
+          "code": 127464,
+          "why": "AUD-53's fourth part: the mixer's update walks three lists of what has work, the voices held, the freed voices whose start is unread and the voice nodes playing, each joined where its state changes and left where its work is done, where it walked every voice slot three times and every voice node once."
         }
       ]
     }

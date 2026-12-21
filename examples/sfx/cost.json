@@ -91,6 +91,14 @@
           "mixer": 52560,
           "buffers": 285360,
           "why": "AUD-53's third part, decision 123: the buffers' index by their samples' address, 8 bytes a place at the least power of two of places twice the buffers or more, 16,384 at the default 1,024 buffers; and 64 bytes besides natively (48 on wasm32), the index's Slots, the shift that places a hash and the count of places the last lookup read."
+        },
+        {
+          "date": "2026-12-21",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2864484,
+          "mixer": 55888,
+          "buffers": 285360,
+          "why": "AUD-53's fourth part: the mixer's update walks three lists of what has work, each an index's place and its members in one block of the mixer's memory, two of a pointer's width a place: the voices held and the freed voices whose start is unread, voiceCapacity places each, and the voice nodes playing, one a node."
         }
       ]
     },
@@ -184,6 +192,14 @@
           "mixer": 36600,
           "buffers": 284904,
           "why": "AUD-53's third part, decision 123: the buffers' index by their samples' address, 8 bytes a place at the least power of two of places twice the buffers or more, 16,384 at the default 1,024 buffers; and 64 bytes besides natively (48 on wasm32), the index's Slots, the shift that places a hash and the count of places the last lookup read."
+        },
+        {
+          "date": "2026-12-21",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2810392,
+          "mixer": 38264,
+          "buffers": 284904,
+          "why": "AUD-53's fourth part: the mixer's update walks three lists of what has work, each an index's place and its members in one block of the mixer's memory, two of a pointer's width a place: the voices held and the freed voices whose start is unread, voiceCapacity places each, and the voice nodes playing, one a node."
         }
       ]
     }

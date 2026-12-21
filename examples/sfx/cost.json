@@ -67,6 +67,14 @@
           "mixer": 53200,
           "buffers": 285360,
           "why": "The mixer's voices play on voice nodes made at its make (AUD-30's second part, step 2's part 3b; decisions 119 and 121): 80 at the scene's options, 64 voices' and 16 more for those fading out, each with what it was last set to and the bus it is wired into, drawn with the mixer's state, and each voice's row holds what its node is set to; 15,960 bytes more natively and 13,636 on wasm32. The context draws what it did, its rows, connections and parameters declared as before, and the buffers the same"
+        },
+        {
+          "date": "2026-12-21",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2806908,
+          "mixer": 52560,
+          "buffers": 285360,
+          "why": "The pool's mutations sharpened (4afb0c3): a voice node's record of the voice on it, redundant with its being at rest, is gone, 8 B a node of the mixer's 80, and with it the code that kept it; the count of nodes wired into a dropped bus is a flag its walk clears: the mixer 640 B less on each leg."
         }
       ]
     },
@@ -136,6 +144,14 @@
           "mixer": 37240,
           "buffers": 284904,
           "why": "The mixer's voices play on voice nodes made at its make (AUD-30's second part, step 2's part 3b; decisions 119 and 121): 80 at the scene's options, 64 voices' and 16 more for those fading out, each with what it was last set to and the bus it is wired into, drawn with the mixer's state, and each voice's row holds what its node is set to; 15,960 bytes more natively and 13,636 on wasm32. The context draws what it did, its rows, connections and parameters declared as before, and the buffers the same"
+        },
+        {
+          "date": "2026-12-21",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2752864,
+          "mixer": 36600,
+          "buffers": 284904,
+          "why": "The pool's mutations sharpened (4afb0c3): a voice node's record of the voice on it, redundant with its being at rest, is gone, 8 B a node of the mixer's 80, and with it the code that kept it; the count of nodes wired into a dropped bus is a flag its walk clears: the mixer 640 B less on each leg."
         }
       ]
     }

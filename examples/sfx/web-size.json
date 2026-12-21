@@ -171,6 +171,18 @@
           },
           "code": 174348,
           "why": "The mixer's voices play on voice nodes made at its make (AUD-30's second part, step 2's part 3b; decisions 119 and 121): the make's 80 voice nodes, a play's seat, the update's starts, a voice node chosen by the bus it is wired into and set where it differs from what it holds, and the engine's place for a start in the render's order, which the loop's builds measure alone: 2,716 B more after brotli, its wasm 2,283 and its worklet's instance 427."
+        },
+        {
+          "date": "2026-12-21",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 110615,
+            "sfx.js": 13853,
+            "sfx-worklet.js": 49753
+          },
+          "code": 174221,
+          "why": "The pool's mutations sharpened (4afb0c3): a voice node's record of the voice on it, redundant with its being at rest, is gone, 8 B a node of the mixer's 80, and with it the code that kept it; the count of nodes wired into a dropped bus is a flag its walk clears: 127 B less."
         }
       ]
     },
@@ -330,6 +342,17 @@
           },
           "code": 125069,
           "why": "The mixer's voices play on voice nodes made at its make (AUD-30's second part, step 2's part 3b; decisions 119 and 121): the make's 80 voice nodes, a play's seat, the update's starts, a voice node chosen by the bus it is wired into and set where it differs from what it holds, and the engine's place for a start in the render's order, which the loop's builds measure alone: 2,995 B more after brotli."
+        },
+        {
+          "date": "2026-12-21",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 111001,
+            "sfx.js": 13713
+          },
+          "code": 124714,
+          "why": "The pool's mutations sharpened (4afb0c3): a voice node's record of the voice on it, redundant with its being at rest, is gone, 8 B a node of the mixer's 80, and with it the code that kept it; the count of nodes wired into a dropped bus is a flag its walk clears: 355 B less."
         }
       ]
     }

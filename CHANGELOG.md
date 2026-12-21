@@ -14,7 +14,7 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     voice node more. A voice with no node free, its sound's voices all fading, waits unheard and plays from the
     update that frees one.
   - A default mixer now takes 81 node rows, 81 connections and 1,120 of the default 1,280 pool parameters of its
-    context, and sends 722 commands at its make. Its own state is 53,200 bytes (37,240 on wasm32) where it was 37,240
+    context, and sends 722 commands at its make. Its own state is 52,560 bytes (36,600 on wasm32) where it was 37,240
     (23,604).
   - `play()` sends nothing but a stolen voice's fade. `update()` gives the frame's plays their nodes, most important
     first, and sets on each only what differs from what it holds: the same sound again on its node is three commands.

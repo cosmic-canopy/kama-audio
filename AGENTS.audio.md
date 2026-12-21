@@ -1437,6 +1437,10 @@ natively. What it built is SPEC.md; how, session by session, follows.
          leg, red first on decision 87's rule ("one on time at the 22nd took 21 readings, where 22"); 786 cases
          natively in debug, and the leg on this Mac's own output, three runs, 21 readings each, the longest 9.9 to
          12.4 µs from the open's. RESEARCH.md § 20.1 has the hosted Mac's readings.
+         - **Its mutations** (SPEC.md § Proved by mutation): 25 of the rule and the loop on `5efb0fa`, the case
+           feeding the leg's own loop through a scripted device by then, 23 caught; the two not caught were the
+           leg's arguments at its call, so the leg now reads through one function the case calls too (`06def42`):
+           four of it, three caught, one not, readings 9 ms apart, which sleep's overrun hides.
        - **The loop's times** were not re-recorded: the Mac's load was 4 to 26 all session. Tried once at its end,
          the load at 3 to 5 beside a container of kama's own session: the five runs of a leg were 5 to 25 % apart,
          where the record's are 0.5 to 3 %, so nothing was written (the loop's medians read 0.530 ms natively, 0.754

@@ -6925,3 +6925,24 @@ and proved here.
   plays a buffer, so no keep from one closes a cycle.
 - **A cost alone** (1): the walk's flag left set, a walk of the voice nodes at every update after a bus's first drop,
   nothing heard or sent.
+
+### The real-output leg reading on until a callback is on time (AUD-29, decision 122, 2026-12-21)
+
+**25 mutations of the readings' rule and the loop on `5efb0fa`: 23 caught, two not. Then four of the leg's own reader on
+`06def42`, the case sharpened for those two: three caught, one not** (`.scratch/`'s runner, the tests natively in debug
+in two worktrees at once, each file restored byte for byte; kama refused none). The case of the readings' rule was red
+first on decision 87's rule, and was proved here with the loop and the reader it reaches.
+- **Caught** (26):
+  - **when it reads on** (9): the first readings 20 or 22; reading on where the longest is not held; never reading
+    on; 220 or 222 at most; reading on with the longest at the bound, within 0.4 ms of it, or past it too long;
+  - **what it keeps** (7): the first 20 sorted, or sorted the other way; the longest the newest reading, or the least;
+    a reading counted twice; the median the 12th, the shortest the 2nd;
+  - **the bound** (5): the open's less 0.5 ms refused, or more 0.5 ms; one side alone held, or the other; a refusal
+    naming 21 readings whatever it took;
+  - **the loop** (2): reading 21 alone, whatever the rule says; taking a reading a nanosecond short;
+  - **the leg's own reader** (3 of 4): reading on nowhere, and reading none apart, both on `5efb0fa` the leg's own
+    arguments at its call, which only a late real output reaches, and on `06def42` caught once the case called
+    `legLatency` itself; and the 10 ms between readings only before the second.
+- **Not caught** (1): readings 9 ms apart, not 10. The case holds 22 readings to 220 ms at least by kama's clock, and
+  sleep's overrun on this Mac covers 22 ms in 22. Readings 9 ms apart are still each a callback apart at CI's period of
+  128 frames, 2.7 ms, and at the 384 frames, 8 ms, of Linux's output.

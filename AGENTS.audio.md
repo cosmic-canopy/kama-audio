@@ -66,7 +66,7 @@ keeps its start until its slot is freed again, an ended source is silent, and a 
 the hitched run held to what a hitch makes, on the wall clock and the context's own (decision 112, 2026-12-19); and
 AUD-47's first three parts, a hold, a ramp and
 a target from now, each begun where its command lands, the program side placing it there once the snapshot says, and each
-parameter's smoothing time, which makes its `setValue` a ramp from now (decision 108, 2026-12-18). **The second part** was laid out voices first on 2026-12-19 (decisions 114 to 116; ROADMAP_DETAIL.md § AUD-30), and its step 1 is built: a buffer source that starts again once its end is read, its buffer set whenever it is not playing (AUD-50's step 1, decision 115, 2026-12-19); and step 2, the voice pool, was laid out, measured and decided on 2026-12-20 (decisions 117 to 121): the engine keeps its order between quanta, a voice's placement is a 2D-to-3D level inside it, a real voice is one node past Web Audio's, the mixer making one for each at its make, the work of a quantum and of an update follows what changed, and voices fading out play on spare nodes, declared. AUD-43 to AUD-45 shipped on 2026-12-16. The move to kyoten's pin, 0.9.1165, waits for kama's fix of KAMA_GAPS.md
+parameter's smoothing time, which makes its `setValue` a ramp from now (decision 108, 2026-12-18). **The second part** was laid out voices first on 2026-12-19 (decisions 114 to 116; ROADMAP_DETAIL.md § AUD-30), and its step 1 is built: a buffer source that starts again once its end is read, its buffer set whenever it is not playing (AUD-50's step 1, decision 115, 2026-12-19); and step 2, the voice pool, was laid out, measured and decided on 2026-12-20 (decisions 117 to 121): the engine keeps its order between quanta, a voice's placement is a 2D-to-3D level inside it, a real voice is one node past Web Audio's, the mixer making one for each at its make, the work of a quantum and of an update follows what changed, and voices fading out play on spare nodes, declared. A start, an end and the mixer's update cost what they change at any capacity declared (AUD-53, 2026-12-21): a start finds its buffer through an index of its samples' address (decision 123), the lifetime walk runs only for a released node and over the released nodes, and an update visits only the voices and voice nodes with work. AUD-43 to AUD-45 shipped on 2026-12-16. The move to kyoten's pin, 0.9.1165, waits for kama's fix of KAMA_GAPS.md
 KAUD-22, as the owner chose on 2026-12-16, its KR-531 port made (`7550801`).
 
 **AUD-29, a sample-exact loop, the first slice, shipped on 2026-12-15,** built test-first, depth-first, on the web and
@@ -1337,6 +1337,48 @@ natively. What it built is SPEC.md; how, session by session, follows.
          **Its records, each with its reason:** the mixer three blocks more, ten, its lists two of a pointer's width a
          place, sfx's mixer 55,888 B natively and 38,264 on wasm, from 52,560 and 36,600; sfx's web code 845 B more on
          its page, 177,343, and 1,141 on its isolated route, 127,464; FEATURES' 177.3 KB · 2.85 MB.
+       - **Part 4's mutations, and what they sharpened** (SPEC.md § Proved by mutation): 28 on `df6f36e`, 25 caught,
+         six by a hang or a trap alone. The three not caught each need an update that passes while a stopped voice's
+         start is unread, which the random case never made, every offline update rendering before it reads: its steps
+         now suspend the render at its next quantum or resume it, and `startsOfStopped` runs an update before its
+         device plays; all three caught. So the guard in a list's join is needed: a slot whose freed voice waits can be
+         freed again with a start to read before an update reads the first. On those cases the 28 again, 27 caught:
+         the voice node moved into a resting one's place, passed by the update, had been caught by chance, a dropped
+         voice still playing at seed 39's last update. What it breaks is now a pool case of its own, two nodes at rest
+         in one update each free for the next update's plays; caught by it alone. The oracle's five checks each proved
+         alone. 797 cases natively in debug, none failed (`26cf1d8`).
+       - **The instruction records, from CI's Linux notices on `df6f36e`** (run 50896749487, red on the loop's count
+         alone; the runs on `7589af0` to `a9358fd` and on `ca8a3ad` were cancelled): the loop's render 15,434,131 a
+         second, 375 more (0.0024 %), the same on `37e8eee` before parts 3 and 4: one store a quantum, the walk's count
+         of rows set to 0 at each quantum's start, the oracle's two checks beside the walk compiled away in a program's
+         build, where neither function has a symbol. sfx's 21,267,826, 1,590,881 fewer (6.96 %), 125,668 of them from
+         parts 1 and 2, the rest from 3 and 4. The hosted Mac's real-output leg took 21 readings in each build on
+         `37e8eee`, none past the first 21.
+       - **AUD-53 retired as built:** a start 41 to 42 ns natively and 83 to 84 on wasm at 8 and at 4,096 buffers; an
+         end at 4,096 rows 1.62 µs natively and 2.10 to 2.13 on wasm, as at 96; an update at rest 41 to 42 ns and 83 at
+         8 and at 512 voices; each held by cases as a count of work, the `lookup` cases' places read, the `walk` cases'
+         rows walked and the `mixer rest` cases' visits. Its row leaves ROADMAP.md and its section ROADMAP_DETAIL.md,
+         SPEC.md holding the probes; `tools/check-roadmap.sh` and `tools/check-features.sh` pass.
+       - **Readied for the next session:**
+         - **kama's `dev` on origin read from `4a140ca4` to `d4549a8e`** (0.9.1257, 2 commits): KR-532 still open, so
+           KAUD-22 stands and the package stays on 0.9.1136. 0.9.1257 names a module an installed dependency does not
+           list from its manifest; KR-656, ruled, makes a `preloadFiles` entry an object, a field none of the package's
+           manifests use.
+         - **The checkouts:** kyoten pulled to `1a0bcbd`, its pin and `.siblings` unmoved; every other checkout clean
+           and even with its origin, kama-image at `64ba7cd`. This session's worktrees under `.scratch/aud53/` removed, decision 123's two
+           prototypes kept as `shape-a-hash-index.diff` and `shape-b-id-in-block.diff` beside them; the probes there
+           of the code before each part reach it through `pkg` links to `head`, `before4`, `shape-a` and `shape-b`,
+           which `git worktree add` at `ca8a3ad` or `fa93dd8`, and each diff applied, bring back.
+       - **Next:**
+         1. **CI** on `26cf1d8`, this session's last push of code: green on the three legs, with the loop's and sfx's instruction records
+            held to Linux's counts. On each macOS job, the real-output notices' count of readings; one over 21 goes
+            in RESEARCH.md § 20.1's table.
+         2. **AUD-52, the worklet's first frame** (ROADMAP_DETAIL.md § AUD-52): the device's place on the context's
+            clock from more than one quantum, test-first on a faked read. The report for Chromium is drafted
+            (`.scratch/chromium/report-worklet-current-frame-lags.md`), the owner's to file.
+         3. **AUD-30's second part, step 3, virtual voices** (decision 116), which closes AUD-49.
+         4. **The loop's times and sfx's on a quiet machine,** with the reasons since their last records, AUD-53's
+            among them.
 
        **At the session of 2026-12-20** (the owner: "lets start the next session"):
        - **Step 0:** kyoten even, then fast-forwarded to `57436cf` as its other machines pushed; kama-graphics

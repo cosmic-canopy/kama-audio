@@ -14,7 +14,7 @@
 > **`AUD-<n>` is a permanent id, not a position.** It is assigned once, from the counter below, which the same edit
 > bumps. It is never reused or renumbered, and a shipped row's id retires with it.
 
-**Next id: AUD-54**
+**Next id: AUD-55**
 
 **The order is by example** (decision 28, 2026-11-15: "sounds good to me so far", so it may change). Each slice is what one of the library's examples needs, built depth-first on
 the web and natively, and every example is a test. The parts that areas 2 to 4 decided are built by the first slice
@@ -58,6 +58,7 @@ start, an end and an update cost what they change, at any capacity declared (202
 | id | item | why |
 |---|---|---|
 | AUD-39 | **The first publish**: `tests/` green on every target the library claims, the notices complete, and the README and description written for the registry | [detail](ROADMAP_DETAIL.md#publish) |
+| AUD-54 | *Claimed: the Mac, 2026-12-21* **A live run replayed update for update**: sfx's rebuild makes one offline update for each live one, at its playhead, its commands held to where the live ones landed; the steal check holds the rule, and each play's choices are held before the bits (decision 124) | [detail](ROADMAP_DETAIL.md#replay) |
 | AUD-41 | **A page whose first stream Firefox lost**: measure whether making the page's contexts anew gets a working stream, and how long a start that never runs takes to tell from a page waiting for its gesture; then decide whether `WebAudioDevice` detects it and remakes its context | [detail](ROADMAP_DETAIL.md#lost-stream) |
 | AUD-42 | **A buffer the far side had no room for, reported per buffer**: on the page route, the refusal named on the way back and a read a program learns it from, its shape decided once FMOD's, Wwise's and Web Audio's error surfaces are read at their source. Until then it is refused and counted, its sources silent | [decision 76](AGENTS.audio.md#decided) |
 | AUD-47 | **A change heard from where it lands**: a ramp, a target or a hold from the quantum its command lands in, replacing later events, as decision 107's fade; a smoothing time each parameter keeps for its sets; each flush's landing frame reported back. Before AUD-30's buses | [decision 108](AGENTS.audio.md#decided) · [detail](ROADMAP_DETAIL.md#landing) |

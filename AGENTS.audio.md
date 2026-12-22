@@ -7192,6 +7192,45 @@ Those questions stay in kyoten's `audio.md`.
        data buffers in an unbalanced binary tree keyed by a 32-bit MurmurHash3 of the file name, searched when a
        sound's data is loaded, not at its start.
 
+124. **Decided on 2026-12-21: a live run is held to its rebuild update for update** (AUD-54; decisions 111, 112 and
+     33; RESEARCH.md § 20.6). The owner took "Replay each update (Recommended)", asked with the problem, each option's
+     path and the peers' practice.
+     - **The problem.** sfx's live run is held bit for bit to the scene rendered again offline from where each play
+       landed (decision 111). The mixer chooses a steal (`victimFor`) and a voice node (`freeSeat`) from what its last
+       update read. The live mixer reads ends only at its updates, which fall where the game's frames and the device's
+       periods put them, and the rebuild every quantum; and a live play is chosen ahead of where it lands (decision
+       112), from older knowledge than the rebuild's. So the two choose differently from the same plays wherever an
+       end falls between: on CI's macOS job, hitched by 1,000 ms on the web, the live mixer stole two shots already
+       silent and the rebuild none, and the check holding one outcome failed though the render held.
+     - **The shape:**
+       - the live run records the playhead each update settled, as it keeps each cue's `madeIn`, `madeAt` and
+         `started`;
+       - the rebuild runs one offline update for each live one: it renders to that update's playhead and settles
+         there, makes the cues the live run made before it, and lands their commands where the live ones landed;
+       - the one new mechanism is the lower tier's, an offline update whose commands are held until a frame it is
+         given, since a live play is chosen ahead of where it lands. Every change in a cue lands with its flush
+         (decision 33), so nothing in the mixer takes a time of its own;
+       - the steal check holds the rule against what the mixer had read, in both runs: at each shot past the limit
+         of 3, the voice stolen is the oldest shot the mixer still held;
+       - the rebuild holds each play's choices to the live run's before its bits, where the public API reads them
+         (each voice playing or stolen, each start), so a red of choices is told apart from a red of the route.
+     - **Why:** the rebuild's mixer then makes the live mixer's steals and node choices, so the hold covers the whole
+       program under any timing, and a red left is the route's.
+     - **Turned down:**
+       - **the check alone:** the reproduced red goes, but the hold then passes only while no choice the rebuild makes
+         differently is heard, and a steal by priority or `Quietest` can be heard. A stopgap;
+       - **a live leg in lockstep, the peers' way:** deterministic by taking out the device's timing, which is what
+         the live legs are for; the offline golden already holds that case;
+       - **steals decided on the audio side where a play lands:** the render would depend on the landings alone, but
+         it moves decisions 103, 104, 120 and 121's choices into the render, and `play` could no longer answer at once
+         which voice it replaced. A product question, not the test's fix;
+       - **scheduled plays on the mixer** (AUD-31's `when`, Unity's `PlayScheduled`): each change in a cue would need
+         a time of its own, and the rebuild would exercise scheduled plays rather than the "now" plays a game makes.
+     - **The peers** (RESEARCH.md § 20.6): none holds a run on a real-time device to an offline render. Each takes the
+       device's clock out for a deterministic one (FMOD's NRT outputs, Wwise's offline rendering, Unity's
+       `AudioRenderer`, Godot's Movie Maker, Unreal's non-realtime renderer, kira's `MockBackend`). FMOD Studio's
+       command capture, replayed at each command's frame and time, is the nearest to this replay.
+
 ## Where the truth is
 
 - **This repository's documents, each to one purpose:**

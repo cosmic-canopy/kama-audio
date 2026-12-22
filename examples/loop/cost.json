@@ -553,6 +553,20 @@
           15434131
         ],
         "why": "AUD-53's second part (fa93dd8), read from the notice of CI's Linux job on df6f36e (run 50896749487), the same 15,434,131 as on 37e8eee (run 50868937320) before parts 3 and 4, the runs between cancelled: the count of the rows a quantum's lifetime walk passes over, set to 0 at each quantum's start as its other counts of work are (decision 120's seam), one store a quantum, 375 a second of audio at 48,000 Hz: 375 more (0.0024 %). The oracle's two checks beside the walk compile away in a program's build, where walkBefore and walkAfter are empty: the loop's native release build on the Mac has no symbol of either. The notice gives the count, its 3 runs' median, and every count on this toolchain has had its 3 runs the same to the instruction."
+      },
+      {
+        "date": "2026-12-21",
+        "kama": "0.9.1136+g856223c0",
+        "arch": "x86_64",
+        "cc": "clang 21.1.8",
+        "libc": "glibc 2.43",
+        "valgrind": "valgrind-3.26.0",
+        "runs": [
+          15435631,
+          15435631,
+          15435631
+        ],
+        "why": "the held flush (decision 124): the engine's drain reads each command's hold and compares the quantum's clock with the frame a hold keeps the ring back until, 1,500 instructions a second of audio, counted by CI's Linux job on ee8154e (run 50964225355)"
       }
     ]
   }

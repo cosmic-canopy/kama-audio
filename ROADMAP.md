@@ -27,7 +27,8 @@ found (decision 99) are fixed, and its render's work is held as the instructions
 slice is in two parts (decision 62): the sounds an fps needs, which kyoten's audio module binds, are built, held by
 `examples/sfx`'s first form (2026-12-19); the rest was laid out voices first on 2026-12-19 (decision 114), and its
 first two steps are built, a source that starts again and the mixer's voices on voice nodes made once (2026-12-21). A
-start, an end and an update cost what they change, at any capacity declared (2026-12-21).
+start, an end and an update cost what they change, at any capacity declared (2026-12-21). A live run is held to its
+rebuild update for update, through the lower tier's held flush (2026-12-21).
 
 | id | item | why |
 |---|---|---|
@@ -58,7 +59,6 @@ start, an end and an update cost what they change, at any capacity declared (202
 | id | item | why |
 |---|---|---|
 | AUD-39 | **The first publish**: `tests/` green on every target the library claims, the notices complete, and the README and description written for the registry | [detail](ROADMAP_DETAIL.md#publish) |
-| AUD-54 | *Claimed: the Mac, 2026-12-21* **A live run replayed update for update**: sfx's rebuild makes one offline update for each live one, at its playhead, its commands held to where the live ones landed; the steal check holds the rule, and each play's choices are held before the bits (decision 124) | [detail](ROADMAP_DETAIL.md#replay) |
 | AUD-41 | **A page whose first stream Firefox lost**: measure whether making the page's contexts anew gets a working stream, and how long a start that never runs takes to tell from a page waiting for its gesture; then decide whether `WebAudioDevice` detects it and remakes its context | [detail](ROADMAP_DETAIL.md#lost-stream) |
 | AUD-42 | **A buffer the far side had no room for, reported per buffer**: on the page route, the refusal named on the way back and a read a program learns it from, its shape decided once FMOD's, Wwise's and Web Audio's error surfaces are read at their source. Until then it is refused and counted, its sources silent | [decision 76](AGENTS.audio.md#decided) |
 | AUD-47 | **A change heard from where it lands**: a ramp, a target or a hold from the quantum its command lands in, replacing later events, as decision 107's fade; a smoothing time each parameter keeps for its sets; each flush's landing frame reported back. Before AUD-30's buses | [decision 108](AGENTS.audio.md#decided) · [detail](ROADMAP_DETAIL.md#landing) |

@@ -2837,6 +2837,33 @@ kira at `b032571`; Unreal's own source was not reached).
 knowledge can differ in the rebuild. The check that holds one steal outcome is the red reproduced here. Whether the
 stalled run's difference is such a choice, or the route's own, is open.
 
+**Replayed update for update** (decision 124, AUD-54; measured on 2026-12-21 on `cad00d9` and `ee8154e`). The live run
+records every update's playhead, and the rebuild makes one offline update for each, its cues held to where their
+plays started (`holdUntil`), its render stopped at that playhead. Each play's steal and start are held to the live
+run's before the bits.
+- **Hitched 610 ms:** red on every run before, it now holds bit for bit natively in debug and release, each run
+  stealing cues 3 and 4 by 7 and 8, as its replay does. The crafted case of its updates was red against a rebuild
+  that read ends every quantum: "cue 3's play was not stolen in the replay, where it was stolen by cue 7 live".
+- **On the web,** both routes in Firefox and Chrome for Testing: debug plain, and release plain and hitched by 200 and
+  1,000 ms. All 16 runs held. In Chrome for Testing, the run hitched by 1,000 ms stole cues 3 and 4 two updates after
+  they started, as CI's red run did, and held.
+- **Plain, 20 runs at background priority beside 14 busy loops** (§ 20.1's load):
+  - 18 held bit for bit, every play's choices first, each stealing cues 3 and 4 by 7 and 8;
+  - 2 failed before the hold, their plays landing past what the tape holds (ending on frames 312,320 and 403,968);
+  - none failed the hold or its choices. Before the replay, 1 of 31 such runs failed the hold: the stalled run above,
+    among the first 10, and none of 21 more on 2026-12-21 with the printing tree, of which 20 held and 1 failed before
+    the hold.
+- **The stalled run's cause stays unshown.** Nothing like it came back under the replay, whose knowledge is the live
+  run's: in 20 loaded runs, none failed the hold.
+- **What can still differ, read from the code.** A live update learns of starts and ends from the way back, which
+  `ContextState.settle` reads before it takes its snapshot ("the way back is read first, so the snapshot is at least as
+  new as every report read"). The audio side can render quanta between the two, so the playhead an update settles
+  can be ahead of what it read, and an end in that gap waits for the next update. The replay renders to that playhead
+  and reads all of it.
+  - An end there that changes the next update's steal shows as a choice red, naming the cue.
+  - One that changes a voice node shows in the bits alone, and in this scene the node moves no bit (above).
+  - Not seen in any run above.
+
 ## 21. A worklet's instance that packs the program's files (measured on 2026-12-13; AUD-29)
 
 `examples/loop` on the page route (AUD-29's step 5) played exactly in debug, in both browsers, and in release was

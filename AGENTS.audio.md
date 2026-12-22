@@ -1248,9 +1248,9 @@ natively. What it built is SPEC.md; how, session by session, follows.
          (decision 61), and its browser leg, which runs the web device's cases and its gesture's headless in the pinned
          Firefox and Chrome for Testing. A failed browser run keeps its evidence in `tests/out/evidence/`, and a Firefox
          run that lost its first stream is named so (RESEARCH.md § 18.3): run the gate again;
-       - read kama's log on origin's `dev` since `4a140ca4` (0.9.1256, read at the readying of 2026-12-21; the package's
+       - read kama's log on origin's `dev` since `e388637a` (read at the session of 2026-12-21, its third; the package's
          pin is 0.9.1136, `856223c0`, since `549ba00`, and kyoten's 0.9.1232, `94f35abb`):
-         `git -C ../kama fetch origin dev`, then `git log 4a140ca4..origin/dev`. Never read `../kama`'s own `dev`, which
+         `git -C ../kama fetch origin dev`, then `git log e388637a..origin/dev`. Never read `../kama`'s own `dev`, which
          holds kama's Mac session's commits before it pushes them;
        - read this package's CI on `main`'s newest commit, and fix it first if red: GitHub's API is readable without
          signing in, and `gh` is not on the Mac (`curl -s https://api.github.com/repos/cosmic-canopy/kama-audio/actions/runs?per_page=3`,
@@ -1260,6 +1260,55 @@ natively. What it built is SPEC.md; how, session by session, follows.
          "the context was refused" lines are always there, green job or red;
        - kyoten records the sibling repositories' commits its gate builds in its `.siblings`
          (`tools/siblings.sh check`); fast-forward each clean checkout to its origin.
+
+       **At the session of 2026-12-21, its third** (the owner: "lets start the next session"; asked, the owner took the
+       readying's recommendation for sfx's live hold, `holdUntil(time:)` for its shape, and @kama/jolt 0.1.1's publish as
+       the session's own time):
+       - **Step 0:** kama-graphics fast-forwarded to `97f6166` and fps to `f27943d`; kama-window, kama-gpu and
+         kama-graphics ahead of kyoten's `.siblings`, the Windows box's to record; this one's untracked `kama.lock` of
+         2026-12-15 left as it was. kama's `dev` on origin read from `d4549a8e` to `e388637a` (KR-659 and KR-660 filed):
+         KR-532 still open, so KAUD-22 stands and the package stays on 0.9.1136. CI green on `bfecca1`, and nothing
+         after it started a run; the native tests in debug the baseline, 797 cases, none failed.
+       - **Decision 124, the owner's** (`bcdc765`): a live run held to its rebuild update for update. AUD-54 claimed.
+       - **AUD-54 built, test-first, and retired:**
+         - **the held flush** (`e5db0e6`): `OfflineAudioContext.holdUntil(time:)`, a `LandAt` command whose frame the
+           engine's drain stops at until a quantum begins there. 10 cases, 9 red first against a stub; the context 8 B
+           more and the web code 88 to 343 B, each record with its reason. 13 mutations, all caught, the tenth case's
+           among them;
+         - **sfx's replay** (`cad00d9`, sharpened in `ee8154e`): each shot held to the steal rule as it is made, the
+           scene's record of every update's playhead and of each play's steal, and `replayScene`, each play's choices
+           held before its bits. The crafted `--hitch 610` case was red against a stub that read ends every quantum.
+           `sfx live --hitch 610`, red on every run before, holds natively in debug and release; on the web, both routes
+           in both pinned browsers, debug plain and release plain and hitched by 200 and 1,000 ms, all 16 hold. 15
+           mutations, 13 caught; a playhead kept a quantum on was caught once `recordHeld` held the record, and the
+           scripted steals' check switched off was dropped as a mutation of a check (SPEC.md § Proved by mutation);
+         - **its records:** sfx's web code 980 B more on the page route and 571 B isolated; CI's Linux job on `ee8154e`
+           (run 50964225355) counted the loop's render 1,500 instructions a second of audio over its record and sfx's
+           11,903, the held flush's drain and the scene's bookkeeping, recorded with that reason; its macOS job was
+           cancelled when the Linux job failed;
+         - **the stalled run** (Next 1's first step; RESEARCH.md § 20.6): a stall of 1,770 ms made by hand held bit for
+           bit in 9 runs; at background priority beside 14 busy loops, 21 more runs of the code before the replay held
+           or starved before the hold, so its cause stays unshown. On the replay, 20 such runs: 18 held, every play's
+           choices first, 2 starved before the hold, none failed. What can still differ is read from the code: an
+           update learns of ends from the way back, read before its snapshot, so its playhead can run ahead of what it
+           read, where the replay reads all of it; a steal changed so would be a choice red naming the cue.
+       - **@kama/jolt 0.1.1 readied for the owner's publish** (kama-jolt `4fb9e8f`, annotated tag `v0.1.1`, both
+         pushed): its gate green on 0.9.1165, its floor, and on 0.9.1232, 313 cases natively and 312 on wasm; the dry
+         run 608 files, 1,022,045 bytes. The publish, permanent, is the owner's to run from the Mac:
+         `cd ~/Documents/kama-registry && KAMA=~/Documents/kyoten/.kama-pin/kama ./ops publish ../kama-jolt/kama.json && git push`.
+       - **Next:**
+         1. **CI** on this session's last push, all three jobs; the loop's and sfx's instruction records stand on
+            `ee8154e`'s counts. A choice red in sfx's live runs names its cue: read it against RESEARCH.md § 20.6's
+            last point before anything else.
+         2. **@kama/jolt 0.1.1, once the owner has published it:** the registry's index lists 0.1.1 at `4fb9e8f`, and
+            its tarball is tag `v0.1.1`'s files byte for byte; then JOLT-16 retired in kama-jolt's ROADMAP.md, the
+            publish recorded in its AGENTS.jolt.md, and kyoten's FIRST-SLICE item marked done, pulling first.
+         3. **AUD-52, the worklet's first frame** (ROADMAP_DETAIL.md § AUD-52): the device's place on the context's
+            clock from more than one quantum, test-first on a faked read. The report for Chromium is drafted
+            (`.scratch/chromium/report-worklet-current-frame-lags.md`), the owner's to file.
+         4. **AUD-30's second part, step 3, virtual voices** (decision 116), which closes AUD-49, and where the product
+            question of a stale view's steal is weighed.
+         5. **The loop's times and sfx's on a quiet machine,** with the reasons since their last records.
 
        **At the session of 2026-12-21, its second** (the owner: "lets start the next session"):
        - **Step 0:** every repository clean and even with its origin, kyoten at `15e0cc3`, but kama-image, fast-forwarded

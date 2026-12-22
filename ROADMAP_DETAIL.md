@@ -355,29 +355,6 @@ From the audit of 2026-12-16 (AUD-47's section).
 - **Done:** AUD-30's virtual voices built on it (decision 116, AUD-30's second part, step 3): a paused voice a steal
   takes goes virtual and keeps its place.
 
-<a id="replay"></a>
-## AUD-54: a live run replayed update for update
-
-Found by CI's macOS job on `a9799d5` (run 50903449779), in `examples/sfx`'s live runs, and `06def42`, older, fails the same way (RESEARCH.md
-§ 20.6; decision 124).
-- **What goes wrong.** A live run is held bit for bit to the scene rendered again offline from where each play landed
-  (decision 111). The mixer chooses a steal and a voice node from what its last update read. The live mixer reads ends
-  only at its updates, where the game's frames fall, and the rebuild every quantum, so the two choose differently from
-  the same plays wherever an end falls between. Hitched by 1,000 ms on the web the live mixer stole two shots already
-  silent, the rebuild none, and the check holding one outcome failed though the render held.
-- **What it builds,** test-first:
-  - the lower tier's held flush: an offline update whose commands land at a frame it is given, its render settled at
-    a frame of the program's, so an update reads the way back where the live one did;
-  - the live run's record of each update's playhead, and the rebuild making one offline update for each, the cues
-    the live run made before it made before it, and their commands held to where the live ones landed, natively and
-    on both web routes;
-  - the steal check holding the rule, at each shot past its limit the oldest shot the mixer still held, on crafted
-    knowledge;
-  - each play's choices, playing or stolen and its start, held to the live run's before its bits.
-- **Done:** the `--hitch 610` run's updates crafted as an offline case whose rebuild steals as the live run did, red
-  before; sfx's live runs green natively and on both web routes, hitched and under load, any red left shown to be the
-  route's own and fixed red first.
-
 <a id="first-frame"></a>
 ## AUD-52: the worklet's first frame, from more than one quantum
 

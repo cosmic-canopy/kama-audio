@@ -383,6 +383,20 @@
           21267826
         ],
         "why": "AUD-53's four parts, read from the notice of CI's Linux job on df6f36e (run 50896749487): 1,590,881 fewer (6.96 %). On 37e8eee (run 50868937320), after the first two, an end making the lifetime walk due only for a released source and the walk over the released nodes (7589af0, fa93dd8), it was 22,733,039, 125,668 fewer (0.55 %); so the last two took 1,465,213 more (6.45 %): a start finding its buffer through the index of the samples' address (ca8a3ad, decision 123), and the mixer's update over the voices and voice nodes with work, not every slot and node (df6f36e). The runs between were cancelled. The notice gives the count, its 3 runs' median, and every count on this toolchain has had its 3 runs the same to the instruction."
+      },
+      {
+        "date": "2026-12-21",
+        "kama": "0.9.1136+g856223c0",
+        "arch": "x86_64",
+        "cc": "clang 21.1.8",
+        "libc": "glibc 2.43",
+        "valgrind": "valgrind-3.26.0",
+        "runs": [
+          21279729,
+          21279720,
+          21279729
+        ],
+        "why": "sfx's live hold replayed (decision 124): the engine's drain reading each command's hold, and the scene holding each shot to the steal rule as it is made, recording the play it stole, and keeping every update's playhead, 11,903 instructions a second of audio, counted by CI's Linux job on ee8154e (run 50964225355)"
       }
     ]
   }

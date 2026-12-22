@@ -1288,11 +1288,14 @@ natively. What it built is SPEC.md; how, session by session, follows.
          here, of 1,162 to 2,462 quanta each, its node made once the context runs. The gate green in 35 min. The web code: the loop's builds 19 to 130 B more, sfx's isolated 103 B more and its page
          build 122 B less, brotli packing its 53 B more of wasm smaller; each record with its reason. The Chromium draft
          has the start's numbers (`.scratch/chromium/report-worklet-current-frame-lags.md`), the owner's to file.
+       - **Decision 126, the owner's:** AUD-30's step 3 laid out, with the peers read for decision 116's four points
+         left to the build (RESEARCH.md § 24.1): a sound's loop first, fades both ways, a 3 dB margin, and
+         `virtualCapacity`, each as recommended.
        - **Next:**
          1. **CI on this session's push,** all three jobs; the instruction counts on Linux should not move, since the
             native render is untouched.
-         2. **AUD-30's second part, step 3, virtual voices** (decision 116), which closes AUD-49: its four points left
-            to the build laid out and asked first.
+         2. **AUD-30's second part, step 3, virtual voices** (decisions 116 and 126), which closes AUD-49: 3a, a
+            sound's loop, then 3b, the virtual voices (ROADMAP_DETAIL.md § AUD-30), each test-first.
          3. **The loop's times and sfx's on a quiet machine,** with the reasons since their last records.
 
        **At the session of 2026-12-21, its third** (the owner: "lets start the next session"; asked, the owner took the
@@ -7369,6 +7372,37 @@ Those questions stay in kyoten's `audio.md`.
        Tone.js never map their frames. Natively the OS hands the device's position with every callback, and the
        libraries whose work is timing read it at every callback (§ 17). Keeping the greatest is a clock filter's rule
        for an error on one side, as NTP keeps the sample of least delay (RFC 5905 § 10).
+126. **Decided on 2026-12-22: a sound loops before a voice goes virtual, a voice fades both ways, a 3 dB margin keeps
+     one from flipping, and the count of all voices is `virtualCapacity`** (AUD-30's step 3; decisions 103, 107, 113,
+     116 and 121; RESEARCH.md § 24.1). Decision 116 left four points to the build and the code raised a fifth; the owner
+     took the four recommendations asked, with the peers read for each.
+     - **The problem.** Virtual voices are for a bed far away, a loop, and the mixer's sounds cannot loop: only the lower
+       tier's voice node has `loop`, `loopStart` and `loopEnd`. A voice going virtual or coming back mid-sound clicks
+       unless it fades, and one at a threshold, −60 dB or the 64th loudest beside the 65th, would fade out and in at
+       each update.
+     - **The rule:**
+       - **a sound's loop first:** `SoundOptions` gains `loop`, `loopStart` and `loopEnd`, Web Audio's names, which
+         each play's voice node takes; a looping play sounds until it is stopped or stolen;
+       - **fades both ways:** a voice going virtual fades out over its sound's fade, played out on a spare voice node as
+         a stop is (decisions 107 and 121), and one coming back fades in over the same fade from where it would be;
+       - **a 3 dB margin:** a voice goes virtual below −60 dB and comes back only above −57 dB; at the real voices'
+         count a virtual voice takes a real one's place only when it is heard 3 dB louder or has a higher priority;
+       - **`MixerOptions.virtualCapacity`,** 512, counts every voice the mixer keeps, real and virtual, as Unity's Max
+         Virtual Voices and FMOD's `maxchannels` do; `voiceCapacity` stays the real voices;
+       - **settled in the layout, for the owner to object to:** a virtual voice's time is counted at each update, the
+         context frames since the last times the rate set then, wrapped by its loop, and a one-shot whose end passes
+         while virtual ends; and decision 124's stale view's steal is answered, since past the real voices a play makes
+         the least important virtual rather than ending it, so a voice counted though it just ended goes virtual for
+         one update and comes back at the next.
+     - **Turned down:** virtual voices on one-shots only, the loop waiting for sound definitions as data (step 4); a
+       fade out alone, as Wwise documents, and no fades, as SoLoud has, each clicking when a loud voice comes back; a
+       minimum time virtual, which can bring an important voice back late, and a sort at each update with no margin, as
+       FMOD and Unity, which fades voices at a threshold out and in 60 times a second; and `keptCapacity` or
+       `totalVoiceCapacity`, a word of our own and one that reads as counting the fading voices.
+     - **The peers** (RESEARCH.md § 24.1): Wwise alone documents a fade when a voice goes virtual, one audio frame, and
+       none a fade back in; none documents a margin, Unreal re-checking a virtual loop every 0.1 to 3 s by distance;
+       SoLoud steps a ticking inaudible voice by its play speed each mix block, wrapping a loop and stopping a one-shot
+       at its end, and Unreal's experimental seek factors in pitch.
 
 ## Where the truth is
 

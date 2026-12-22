@@ -217,7 +217,17 @@ kyoten's fps example (KYR-65).
                   are caught, three shown equivalent and one a cost alone: SPEC.md § Proved by mutation).
   3. **Virtual voices** (decision 116): past the real voices and below −60 dB a voice goes virtual, 512 in all, and
      comes back from its elapsed time, or as its sound chooses from its start, resumed, or killed. It closes AUD-49.
-     FEATURES: Virtual voices.
+     Laid out and decided on 2026-12-22 (decision 126), in two parts, each test-first and proved by mutation:
+     - **3a. a sound's loop:** `SoundOptions`' `loop`, `loopStart` and `loopEnd`, Web Audio's names, which each play's
+       voice node is set to where they differ from what it last played with; a looping play sounds until it is stopped
+       or stolen. Held by goldens on every leg. FEATURES: Looping sounds.
+     - **3b. the virtual voices:** `MixerOptions.virtualCapacity`, 512, the voices kept, real and virtual; at each
+       update the voices weighed as a steal weighs them, the first `voiceCapacity` heard above −60 dB real and the
+       rest virtual, a 3 dB margin at the threshold and at the count; a voice going virtual faded out on a spare voice
+       node and its time counted at each update through its rate and its loop, a one-shot whose end passes ending; one
+       coming back started where it would be and faded in over its sound's fade; a paused voice virtual; past
+       `virtualCapacity` a play stealing as now. A sound chooses its return. `examples/sfx`'s scene gains a bed far
+       away that goes virtual and comes back, held offline and live. FEATURES: Virtual voices.
   4. **Cooldown, and sound definitions as data,** a `Sound`'s record past the first part's asked first. FEATURES:
      Cooldown, Sound definitions as data.
   5. **The lower tier's effects in Web Audio's names,** each held by goldens checked against the spec's formulas in

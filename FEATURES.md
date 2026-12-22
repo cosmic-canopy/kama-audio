@@ -266,6 +266,7 @@ that kind needs.
 |---|---|---|---|---|---|---|
 | Sounds and their variations | — | sequence · shuffle · random without repeats · weighted; random pitch and volume | built | sfx | variations | 178.4 KB · 2.85 MB, the sfx's |
 | Sound definitions as data | — | records a program loads | planned | sfx | sound-data | — |
+| Looping sounds | `loop`, `loopStart`, `loopEnd` | the whole buffer · a region of it | planned | sfx | sound-loop | — |
 | Voices | — | — | built | sfx | voices | 178.4 KB · 2.85 MB, the sfx's |
 | Voice nodes made once and played again | — | the voices' at the mixer's make · more for those fading out | built | sfx | pool | 178.4 KB · 2.85 MB, the sfx's |
 | Voice limits and stealing | — | none · oldest · furthest · quietest · lowest priority | built | sfx | voice-stealing | 178.4 KB · 2.85 MB, the sfx's |

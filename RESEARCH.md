@@ -3265,6 +3265,29 @@ d1s9dnlmdewoh1.cloudfront.net), Unreal 5.9's and its Python 5.8 API pages, Unity
   virtual, and FMOD, Unity and Wwise count a virtual voice's time so it comes back where it would be; FMOD's manual
   recommends a silence threshold of 0.001, −60 dB.
 
+- **Decision 116's four points left to the build, read on 2026-12-22** (decision 126; FMOD 2.03's docs, Wwise
+  2026.1.5's library, Unity 6's Audio Manager, Unreal 5's API pages and console commands, its source not readable
+  unsigned, SoLoud at `e82fd32`):
+  - **the counts' names:** FMOD's `System::init` `maxchannels`, "also known as virtual voices", and
+    `setSoftwareChannels`' "real Channels", 64 by default; Unity's Max Real Voices, 32, and Max Virtual Voices, 512,
+    "the total number of sounds, real and virtual"; Wwise's Max Voice Instances, where "Virtual voices don't count as
+    active voices", with no cap on all voices; SoLoud's `setMaxActiveVoiceCount`, 16 by default (`soloud.cpp` line
+    167), and its 1,024 "virtual voices"; OpenAL Soft has none;
+  - **fades:** Wwise alone documents one, "When sounds are becoming virtual, they stay active for a few ms (one audio
+    frame) to fade out and avoid clicking… the number of active voices will temporarily be 2"
+    (`limiting_object_playback_instances`), and none is given for the voice's return. FMOD documents none for going
+    virtual, ramps a volume change by default "to avoid a pop sound" (`ChannelControl::setVolumeRamp`), and says
+    "only the quietest… should be swapping in and out". Unity and SoLoud document none;
+  - **flipping at a threshold:** none documents a margin or a least time virtual. FMOD sorts at `System::update`,
+    Unity "Every frame", and Unreal re-checks a virtual loop on a timer, `au.VirtualLoops.UpdateRate.Min` 0.1 s to
+    `.Max` 3 s by distance, a listener moved 2,500 units forcing a check; SoLoud's source reads "TODO: consider whether
+    we need to re-evaluate the active voices all the time" (`soloud.cpp` line 1968);
+  - **a virtual voice's time:** FMOD's is "still ticked", pitch not named; Wwise's "Play from elapsed time" is "not
+    sample accurate", its voices "serviced at each buffer when virtual"; Unreal's `GetEffectivePlaybackTimes` factors
+    "in pitch multipliers" for its experimental seek; SoLoud, told to tick an inaudible voice, steps it by its play
+    speed each mix block, seeks a loop to its loop point and stops a one-shot at its end (`soloud.cpp` lines 1810 to
+    1906).
+
 ### 24.2 A source started again
 
 - **miniaudio's `ma_sound_start`:** "If the sound is at the end it means we want to start from the start again", a

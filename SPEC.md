@@ -7251,3 +7251,22 @@ run and proved here.
   - **`holdAt`** (5): its frame rounded down; a hold at the frames rendered refused (the case green on its first run);
     a hold at the end taken; a hold with the backlog full taken; a time with no frame taken;
   - **`holdUntil`** (1): holding nothing.
+
+**15 mutations of sfx's replay on `cad00d9`: 13 caught** (the same runner, `sfx offline` and `sfx live` natively in
+debug; kama refused none). The crafted `--hitch 610` case was red against a stub that rendered an update every quantum,
+and the steal rule's crafted plays against one that took every play.
+- **Caught** (13):
+  - **the steal rule** (3): its limit reached only past it; the lists compared unshifted; fewer left taken;
+  - **the scene's record** (3): a steal recorded on the shots kept; a shot never listed as held; no update's playhead
+    kept;
+  - **the replay** (5): no update's calls held; no playhead stopped at; no update past the render's end passed over;
+    a render started where the playhead did not move; the render never resumed;
+  - **the choices compared** (2): a steal compared one way, caught by the record of no steal; a start compared one
+    way, caught by the start recorded off its quantum.
+- **Not caught, and what changed** (2):
+  - **each update's playhead kept a quantum on** (1): a plain live run's choices never turn on an end inside one
+    quantum, so its bits hold either way. A case of its own now holds the record (`recordHeld`), which catches it on
+    `ee8154e`, as it catches a record whose starts are its updates' playheads, the native route's leads being 0;
+  - **the scripted steals' check switched off** (1): dropped, as a mutation of a check, not of the code under it. The
+    golden holds the same outcome, each shot stolen in the scripted scene still sounding, and the steal rule holds
+    each steal as it is made.

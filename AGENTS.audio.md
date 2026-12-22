@@ -1248,9 +1248,9 @@ natively. What it built is SPEC.md; how, session by session, follows.
          (decision 61), and its browser leg, which runs the web device's cases and its gesture's headless in the pinned
          Firefox and Chrome for Testing. A failed browser run keeps its evidence in `tests/out/evidence/`, and a Firefox
          run that lost its first stream is named so (RESEARCH.md § 18.3): run the gate again;
-       - read kama's log on origin's `dev` since `e5a219d2` (read at the session of 2026-12-22; the package's
+       - read kama's log on origin's `dev` since `47a22576` (read at the readying of 2026-12-22; the package's
          pin is 0.9.1136, `856223c0`, since `549ba00`, and kyoten's 0.9.1232, `94f35abb`):
-         `git -C ../kama fetch origin dev`, then `git log e5a219d2..origin/dev`. Never read `../kama`'s own `dev`, which
+         `git -C ../kama fetch origin dev`, then `git log 47a22576..origin/dev`. Never read `../kama`'s own `dev`, which
          holds kama's Mac session's commits before it pushes them;
        - read this package's CI on `main`'s newest commit, and fix it first if red: GitHub's API is readable without
          signing in, and `gh` is not on the Mac (`curl -s https://api.github.com/repos/cosmic-canopy/kama-audio/actions/runs?per_page=3`,
@@ -1298,9 +1298,22 @@ natively. What it built is SPEC.md; how, session by session, follows.
          24 B in each of its 64 voice rows and 2 sounds; each record with its reason. The gate green but for those two
          records, which the gate's own check then held; CI runs the whole gate on the push. FEATURES: Looping sounds,
          built.
+       - **Readied for the next session** (the owner: "get things ready for next session"):
+         - **CI:** `655cbfa` (run 51173336240), AUD-52's code, green on all three jobs, macOS acquiring a runner for the
+           first time in four runs. `fdac9e7` (run 51187740430), step 3a: Linux red on sfx's instruction record
+           alone, 190 instructions a second of audio over it (0.00089 %), each play's voice node now comparing and
+           setting its sound's loop; raised from CI's count, its three runs alike (`a37133c`). macOS was cancelled, never
+           acquiring a runner, and Windows by that push, which starts all three again.
+         - **kama's `dev` on origin read from `e5a219d2` to `47a22576`** (0.9.1259 to 0.9.1264: KR-627, 638, 642, 648,
+           649, 652 and 658, and Linux's `-Werror` build): KR-532 still open, its `nonconst` gate noted, so KAUD-22
+           stands and the package stays on 0.9.1136.
+         - kama-graphics fast-forwarded to the Linux box's `7f7b478`. Every tree clean and pushed: kama-audio, kyoten,
+           fps, vr, kama-window, kama-gpu, kama-jolt, kama-image and kama-registry; this one's untracked `kama.lock` of
+           2026-12-15 left as it was. No browser left running.
+         - The Mac's claims stand: AUD-30's second part, AUD-49 (done with 3b) and AUD-40's Linux half.
        - **Next:**
-         1. **CI on this session's push,** all three jobs; the instruction counts on Linux should not move, since the
-            native render is untouched.
+         1. **CI on the readying's push** (`a37133c` and the record after it), step 3a's first whole run: all three jobs,
+            sfx's instruction record now CI's count; its memory and web-size records were written here.
          2. **AUD-30's second part, step 3b, the virtual voices** (decisions 116 and 126; ROADMAP_DETAIL.md § AUD-30),
             which closes AUD-49, test-first. The build's shape read from the mixer is in `.scratch/aud30-step3/3b-sketch.md`:
             one ranking each update with the 3 dB margin folded in, a real voice's heard taken 3 dB louder and a voice

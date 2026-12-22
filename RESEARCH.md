@@ -2543,8 +2543,12 @@ to the open's to 0.5 ms, printing the median and the shortest beside it (`new_lo
 | `6188cb9` release, passed | −22,542 ns | −846,917 ns | −1,152,209 ns |
 | `06def42` debug, passed, 21 readings | −65,458 ns | −886,917 ns | −1,230,875 ns |
 | `06def42` release, passed, 21 readings | −23,458 ns | −850,875 ns | −1,212,792 ns |
+| `bfecca1` debug, passed, 21 readings | −49,500 ns | −875,250 ns | −1,217,375 ns |
+| `bfecca1` release, passed, 21 readings | −117,708 ns | −955,041 ns | −1,261,125 ns |
 
-- **The runner is late at the median on every run, by about 0.85 to 0.95 ms,** and a run fails only when none of its
+`bfecca1`'s release build missed 300 frames across its stop. `06def42`'s two builds missed none. The case holds what
+the output played, less what it missed, to every frame its callbacks were asked for, and it passed.
+- **The runner is late at the median on every run, by about 0.85 to 0.96 ms,** and a run fails only when none of its
   21 callbacks started on time. Read as independent readings, 2 failed runs in about 50 put one reading in seven
   within 0.5 ms of the open's.
 - **Not measured:** whether a runner's late readings come in spells, which would make two seconds more of them less
@@ -2752,6 +2756,86 @@ seen once and not explained. A step of 0 holds nothing of its play, and the play
 **So the floor of half the hitch held the context's clock, not the hitch.** Decision 112 holds the hitch where it acts,
 the frames that could make cues at least its ms apart on the wall clock, and a play's lateness on the context's own
 clock, at least its update's step.
+
+### 20.6 A live run's choices and its rebuild's (measured and read on 2026-12-21)
+
+**The failures.** CI's macOS job on `a9799d5` (run 50903449779) failed two of `examples/sfx`'s live runs. `06def42`,
+before AUD-53, fails the same way. `bfecca1`'s run (50920512669) passed both on the same code.
+- **Hitched by 1,000 ms on the web,** both routes, in Chrome for Testing: "the rebuild: the shot of cue 5 no longer
+  plays, where it was within the limit of 3".
+- **Live on the null device, in debug:** channel 0's frame 63,744 was one float step from the rebuild's
+  (−0.00042036813 against −0.00042036816).
+
+**What the rebuild assumes.** A live run is held bit for bit to the scene rendered again offline (decision 111). The
+rebuild makes each play before the update whose quantum starts where the live run reported it landed, and runs an
+update every quantum. So it assumes the landings are all of the run's timing that reaches the render.
+
+The mixer's choices depend on that timing too:
+- **A steal and a voice node are chosen from what the mixer's last update read.** The steal is `victimFor`'s. The node
+  is `freeSeat`'s: the first at rest wired to the play's bus, else a bare one, else one from a dropped bus, else
+  another.
+- **The two runs read ends at different times.** The live mixer reads them only at its updates, which fall where the
+  game's frames and the device's periods put them. The rebuild reads them every quantum.
+- **A live play is chosen ahead of where it lands.** It lands at or after the playhead its own update settled
+  (decision 112), so it is chosen from older knowledge than the rebuild's.
+
+**Measured here.** All runs were native, in debug, on `ec5193c`'s code. A scratch tree's sfx printed the steal check
+instead of failing on it, and printed each play's voice node (`.scratch/sfx-choices/`, its diff and its logs).
+- **Hitched 610 ms** (cues 3 to 6 landing at 88,320, cues 7 and 8 at 117,632):
+  - the live mixer still held the first three shots when the fourth and fifth were made, and stole cues 3 and 4, both
+    already silent;
+  - the rebuild had read their ends and stole none, so its check failed;
+  - in the run that printed both sides whole, 11 of the 13 plays took another node in the rebuild;
+  - each of 3 runs held the live render bit for bit to the rebuild, over 201,984 to 203,136 frames.
+- **Plain, 3 runs:** no play took another node, and each held bit for bit.
+- **Plain, 10 runs at background priority beside 14 busy loops** (§ 20.1's load):
+  - 6 runs had plays take other nodes in the rebuild, 2 to 13 of them;
+  - 2 runs failed before the hold, their plays landing past what the tape holds;
+  - 7 runs held bit for bit, 3 of them with nodes differing;
+  - 1 run failed the hold. Its game stalled from 62,464 to 147,584, where cues 9 to 12 landed in one quantum, and 6 of
+    its 13 plays were on other nodes. Channel 0's first frame of that quantum was −4.0681196e−05 live and
+    −2.2320528e−06 rebuilt. That is a difference in what is heard, not in rounding.
+- **The node alone, offline:** the scene was rendered with `freeSeat` scanning the nodes from the last, then again
+  preferring a bare node to one wired to the bus, so that no node is reused. Each matched its golden bit for bit. So in
+  this scene a play sounds the same on whichever node it takes, and the nodes do not explain the stalled run's
+  difference. Its cause is not found.
+
+**The peers, read at source** (FMOD 2.03.16, Wwise SDK 2026.1.5, Unreal 5.9's docs, Godot at `505cb71`, Unity 6000.7,
+kira at `b032571`; Unreal's own source was not reached).
+- **None holds a run on a real-time device to an offline render.** For a deterministic render each takes the device's
+  clock out, rendering a fixed amount of audio per game frame on the game's own thread:
+  - **FMOD:** `FMOD_OUTPUTTYPE_NOSOUND_NRT` and `WAVWRITER_NRT` make "one mix per System::update", which then
+    "drives the software / DSP engine, instead of it running asynchronously in a thread" (`core-api-system.html`).
+  - **Wwise:** "Enabling offline rendering disables asynchronous command processing and audio rendering from the audio
+    thread", and each `RenderAudio()` "will generate sample data as if this much time has elapsed"
+    (`SetOfflineRenderingFrameTime`; `goingfurther_offlinerendering`).
+  - **Unity:** with `AudioRenderer.Start`, "Unity performs audio rendering on the main thread instead of the audio
+    thread", and `Render` is called "once per frame".
+  - **Godot:** Movie Maker's dummy driver mixes `mix_rate / fps` frames for each frame written
+    (`servers/movie_writer/movie_writer.cpp`).
+  - **Unreal:** `FMixerPlatformNonRealtime` is a non-realtime renderer. At runtime, Movie Render Queue's WAV output
+    needs it, "unless your application is launched with -deterministicaudio and -audiomixer". What the flag does in
+    source was not read.
+  - **kira:** `MockBackend` is stepped by hand: `on_start_processing()` applies the queued commands, and `process()`
+    renders a buffer.
+  - **Web Audio:** `OfflineAudioContext.suspend` is "rounded up to the nearest render quantum boundary", for
+    "manipulating the audio graph synchronously".
+- **Where each makes its choices:**
+  - **FMOD:** Core sorts virtual and real channels in `System::update` ("After System::playSound, the virtual Channel
+    sorting needs to be done in System::update"). Studio runs its commands on a thread "every 20ms".
+  - **Unreal:** the audio thread, apart from the render, "does the work to determine what sounds to play", Sound
+    Concurrency among it.
+  - **Godot:** `max_polyphony` is held in `play()` on the caller's thread. A playback that has finished counts against
+    it until the node's next process removes it, as here.
+  - **Wwise:** it takes the game's calls once a game frame (`RenderAudio`: "Processes all commands in the sound
+    engine's command queue … once per game frame"). No source found states where it holds its limits.
+- **A capture replayed:** FMOD Studio records its API's commands "for debugging and profiling purposes", each with the
+  frame it belongs to and its time. It replays them at their timing, or `FAST_FORWARD`. Its docs claim nothing about
+  determinism.
+
+**So the rebuild replays the landings and not what each update read.** A choice the live mixer made from older
+knowledge can differ in the rebuild. The check that holds one steal outcome is the red reproduced here. Whether the
+stalled run's difference is such a choice, or the route's own, is open.
 
 ## 21. A worklet's instance that packs the program's files (measured on 2026-12-13; AUD-29)
 

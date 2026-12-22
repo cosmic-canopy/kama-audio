@@ -1390,12 +1390,84 @@ natively. What it built is SPEC.md; how, session by session, follows.
            mixer's bookkeeping, its steals and the nodes it chooses, is the live run's (what bit-exactness needs if
            the second mechanism is right; the offline render must then land a play without an update reading ends
            there); or the check holding the steal rule at each shot against what the mixer had read, not one outcome.
+       - **After the readying** (the owner: "get things ready for next session... what is the production grade solution
+         you recommend? what do others do?"):
+         - **CI on `bfecca1`** (run 50920512669, `26cf1d8`'s code):
+           - green on all three jobs, sfx's live runs among them;
+           - Windows' "context was refused" annotations are the usual ones;
+           - Linux is green, so the instruction records hold;
+           - the hosted Mac's real-output leg took 21 readings in each build. Its release build missed 300 frames
+             across its stop, which the case allows for (RESEARCH.md § 20.1).
+         - **The rebuild's choices measured against the live run's, and the peers read** (RESEARCH.md § 20.6):
+           - **Why they differ:** the live mixer chooses each steal and voice node from what its last update read, and
+             the rebuild from every quantum's. So their choices differ wherever an end falls between.
+           - **Under `--hitch 610`:** the two runs steal differently (the red), and 11 of 13 plays take other nodes,
+             yet the render holds bit for bit.
+           - **At background priority beside 14 busy loops:** 1 plain run in 10 failed the hold with a difference in
+             what is heard. It came at the quantum where four cues landed after the game stalled 1.77 s, and its cause
+             is not found.
+           - **The node alone moves no bit offline.**
+           - **The peers:** none holds a real-time run to an offline render. Each takes the device's clock out for a
+             deterministic one: FMOD's NRT outputs, Wwise's offline rendering, Unity's `AudioRenderer`, Godot's Movie
+             Maker, Unreal's non-realtime renderer, kira's `MockBackend`.
+         - **The recommendation, the owner's to take** (asked what the production-grade solution is):
+           1. **The rebuild replays what each live update read, not the landings alone.**
+              - The live run records the playhead each update settled. It already keeps each cue's: `madeIn`,
+                `madeAt` and `started`.
+              - The rebuild runs one offline update for each live one. It renders to that update's playhead and
+                settles there, makes the cues the live run made before it, and lands its commands where the live run's
+                landed.
+              - The one new mechanism is the lower tier's: an offline update whose commands are held until a frame it
+                is given, since a live play is chosen ahead of where it lands (decision 112).
+              - Every change in a cue lands with its flush (decision 33), so nothing in the mixer takes a time of its
+                own.
+              - The rebuild's mixer then makes the live mixer's steals and node choices. The hold covers the whole
+                program under any timing, and a red left is the route's.
+           2. **The steal check holds the rule against what the mixer had read,** in both runs: at each shot past the
+              limit of 3, the voice stolen is the oldest shot the mixer still held. One fixed outcome holds only for
+              the timing it was written for.
+           3. **The rebuild holds each play's choices to the live run's before its bits,** where the public API reads
+              them (each voice playing or stolen, each start), so a red of choices is told apart from a red of the
+              route.
+           - **Turned down, each with its reason:**
+             - **The check alone:** the reproduced red goes, but the hold then passes only while no choice the rebuild
+               makes differently is heard, and a steal by priority or `Quietest` can be heard. A stopgap.
+             - **A live leg in lockstep, the peers' way:** deterministic by taking out the device's timing, which is
+               what the live legs are for. The offline golden already holds that case.
+             - **Steals decided on the audio side where a play lands:**
+               - for: the render then depends on the landings alone, and a stale view could never steal a voice still
+                 sounding;
+               - against: it moves decisions 103, 104, 120 and 121's choices into the render, and `play` could no
+                 longer answer at once which voice it replaced;
+               - no peer read is shown to place them there (Wwise's not found);
+               - a product question, not the test's fix.
+             - **Scheduled plays on the mixer** (AUD-31's `when`, Unity's `PlayScheduled`): each change in a cue
+               would need a time of its own, and the rebuild would exercise scheduled plays rather than the "now" plays
+               a game makes.
+         - **A product question it surfaced, for later:**
+           - at a limit, the mixer can steal a voice still sounding while another it still counts has already ended,
+             since it learns of ends at its updates;
+           - that is one update stale at most, or the whole hitch under one;
+           - Godot does the same, and FMOD sorts its channels at its update;
+           - virtual voices (decision 116) are where to weigh it.
        - **Next:**
-         1. **CI, and sfx's rebuild first:** `bfecca1`'s run (50920512669) gates `26cf1d8`'s code; read its macOS job
-            for sfx's live runs and the real-output notices' count of readings, one over 21 going in RESEARCH.md
-            § 20.1's table, and its Linux job for the instruction records. Then the rebuild's update timing above, its
-            shape put to the owner, test-first on `--hitch 610`'s landings, cues 3 to 6 at frame 88,320 and 7 and 8 at
-            117,632, as an offline case; and a ROADMAP row for it.
+         1. **sfx's live hold, first** (RESEARCH.md § 20.6, and the recommendation above, the owner's to take).
+            - **Find the stalled run's cause first, red first.** It reproduces in about 1 plain run in 10, natively in
+              debug, at background priority beside 14 busy loops:
+              - under bash, source `.scratch/env.sh` and `tools/legs.sh`, then run `buildSfxLeg native debug`;
+              - run `taskpolicy -b` with `runSfxLeg native debug live <log>`;
+              - the diff and logs are in `.scratch/sfx-choices/`.
+              On a failure, print both renders around the first differing frame and each update's commands, live and
+              rebuilt. A choice the rebuild made differently is what the replay removes. A difference left is the
+              route's own defect.
+            - **Then, on the owner's word, test-first:**
+              - the lower tier's held flush: a play made "now" in an update held to frame F starts at F, and the update
+                settles its own render;
+              - the `--hitch 610` run's recorded updates (cues 3 to 6 landing at 88,320, cues 7 and 8 at 117,632)
+                crafted as an offline case, its rebuild stealing cues 3 and 4 as the live run did. Red now: "the shot
+                of cue 5 no longer plays";
+              - the steal rule held against what the mixer read, on crafted knowledge;
+              - a ROADMAP row for it.
          2. **AUD-52, the worklet's first frame** (ROADMAP_DETAIL.md § AUD-52): the device's place on the context's
             clock from more than one quantum, test-first on a faked read. The report for Chromium is drafted
             (`.scratch/chromium/report-worklet-current-frame-lags.md`), the owner's to file.

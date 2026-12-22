@@ -1,12 +1,14 @@
 // sfx: a scripted scene of a game's sounds on @kama/audio's upper tier, `audio::sound` (AUD-30's first part, its step 7;
-// AGENTS.audio.md decisions 103 to 111): footsteps with variations around a listener and shots past their limit stolen,
+// AGENTS.audio.md decisions 103 to 111 and 124): footsteps with variations around a listener and shots past their limit stolen,
 // on two buses under the master (src/scene.kama).
 //
-// - `sfx offline`: the scene rendered offline, each cue made at its scripted frame, held to where each play started and
-//   to its golden, goldens/sfx.hash, the same on every leg (src/harness.kama). A render that is not its golden prints
+// - `sfx offline`: the scene rendered offline, each cue made at its scripted frame, held to where each play started, to
+//   the steals its scripted frames make, and to its golden, goldens/sfx.hash, the same on every leg (src/harness.kama);
+//   the steal rule held first on crafted plays, and a live run's recorded updates replayed. A render that is not its golden prints
 //   `golden-hash sfx <hash>` for tools/update-goldens.sh.
 // - `sfx live`: the scene played by a real-time context, its cues made as a game makes its plays, each play's lead
-//   printed, and what it played held to the scene rendered offline again from where each play started. Natively on
+//   printed, each shot's steal held to the rule on what its mixer held, and what it played held to the scene replayed
+//   offline update for update, each play's choices first (decision 124). Natively on
 //   miniaudio's null device, recorded, every frame (src/live.kama); on the web on the package's web device on either
 //   route, as the build is (`--target WASM` or `WEB_PAGE`), on the browser's fake output, recorded by a worklet node of
 //   the page's own, every frame (src/weblive.kama). `sfx live --hitch <ms>` plays it as a game whose frames hitch: its

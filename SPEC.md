@@ -999,8 +999,8 @@ deleted once nothing references it and then disconnects its outputs).
   while the render runs.
 - **`holdUntil(time:)`,** the package's own (AUD-54; decision 124), holds the calls made from now until the render
   reaches the time's frame, rounded up to a quantum as a suspend's is: they land there together, in the order they were
-  made, however many updates render before it, as a live run's landed where its device next rendered. A rebuild of a
-  live run lands each update's calls where the live one's did with it. It answers `Result<Unit, AudioError>`:
+  made, however many updates render before it, as a live run's landed where its device next rendered. `examples/sfx`'s
+  replay of a live run lands each update's calls where the live one's did with it. It answers `Result<Unit, AudioError>`:
   - `InvalidState` for a time negative, NaN, infinite or past 2^51 frames, or a quantum before the frames rendered, at
     the end or past it; `TooManyCommands` with the backlog full. A refusal holds nothing;
   - a hold at the frames rendered holds nothing, and calls made before a hold land as they would;
@@ -2650,7 +2650,7 @@ public API alone (decision 2), so a program could build it itself.
   read, after its start. A slot freed waits longest before it serves again, so the start is kept as long as the
   mixer's capacity allows. `None` before an update reads the start, for a voice never started, one waiting for a voice
   node among them, for one whose slot was freed again, and for `Voice.none()`. A game reads where a play began from it,
-  and `examples/sfx` rebuilds its live render offline from it.
+  and `examples/sfx` replays its live run offline from it.
 - **`position(voice:)`** answers where the voice reads in its variation's buffer, in seconds of the buffer's time
   (decision 113): its voice node's `playbackPosition()`, from the snapshot the last update took. `None` before an
   update reads its start, while it waits for a voice node, and once it is freed, ended, stopped or stolen, its id
@@ -4815,28 +4815,56 @@ path, with `reproducible-float` and `AUDIO_WAV` on.
     listener moves to 1, 0, 0 in the step's at quantum 908;
   - each change is made in a cue with a play, so it lands in the quantum the play starts in, which the play's report
     names (decision 111).
-- **`renderScene`** renders it offline at 128 frames an update from given landings:
+- **Each shot is held to the steal rule as it is made** (`stealHeld`, decision 124): with the 3 shots its limit holds
+  among those the mixer held just before the play, the play must steal the oldest and leave the rest; with fewer it
+  must steal none. So a steal is held to what the mixer had read when it chose, wherever its updates fell, not to one
+  outcome of the script. The play it stole is recorded (`Scene.stolenOf`). The rule is held first on crafted plays: of
+  cues 3, 4 and 5, cue 3 stolen is taken, cue 4 stolen and none stolen each refused; of cue 5 alone, none stolen is
+  taken and cue 5 stolen refused.
+- **`renderScene`** renders it offline at 128 frames an update from given landings, the golden's path:
   - each cue is made before the update whose quantum begins at its landing, and cues landing together are made before
     one update, in the script's order;
   - it renders `framesFor(landings:)` frames, the scripted scene's 144,000 and the latest play's lateness, its landing
     less its scripted frame, so a scene played late is rendered through its last sound;
-  - each play must be reported started where it landed;
+  - each play must be reported started where it landed, and the shots stolen as the scripted frames have them, cues 3
+    and 4 by cues 7 and 8 and no other play (`stealsScripted`);
   - a landing that is not a quantum's first frame, at or after the cue before's, within the scene, is refused by name.
+- **`replayScene`** renders a live run again update for update (decision 124), from what its updates did (`LiveRun`,
+  `Scene.run()`): the playhead each update settled, and each cue's update, start and steal.
+  - For each of the run's updates, the cues it made before it are made again in its order, their calls held to the
+    frame their plays started on (`holdUntil(time:)`), then an update renders to the playhead the live one settled
+    (`suspend(suspendTime:)`) and reads the way back there. An update whose playhead did not move renders nothing, the
+    render starts at the first that moved, and those at or past the render's end are passed over; then one update
+    renders the rest. So each play is chosen from what the live mixer had read when it chose.
+  - It renders `framesFor` the run's starts. A playhead that is not a quantum's first frame at or after the one before,
+    a cue made before an update the playheads do not reach, and a replayed update settling another playhead are
+    refused by name.
+  - Each play's choices are held to the run's before its bits (`Scene.choicesAs`): every cue's steal, then every
+    cue's start, the first that differs named, so a choice made from other knowledge is told apart from a route that
+    renders a choice otherwise.
 - **A play never heard is put where the plays made with it landed** (`Scene.update`): a play stolen before the update
   that would start it, by one made before that same update, is never started and never reported, so it is taken as
   started where the first later play reported started began, which is of its update. `Scene.endFrame()` is the scene's
   end as it landed, its scripted end and the latest lateness, once every play has started.
 - **`sfx offline`** renders the scene from its scripted frames and holds:
+  - first, the steal rule on its crafted plays;
   - each play reported started on its cue's frame;
-  - after the fifth shot, the first two shots no longer playing and the other three playing;
+  - each shot held to the steal rule, and the first two shots stolen by the fourth and the fifth, and no other play;
   - the render heard, its loudest sample above 0.05 and at most 1 (0.38846967), so a silent or clipped render cannot be
     written as its golden;
   - the render to its golden, `5762a308…0f67`, on all four legs;
   - then two crafted landings: the last cue 40 quanta late renders 149,120 frames, 40 quanta past the scripted scene,
     its last step heard past frame 144,000 and its last quantum silent; and cues 4 to 8 made before one update, at the
     eighth's 62,464, so the fifth shot steals the second before either starts, each play reported started at 62,464,
-    the second shot's by the rule above.
-- **`sfx live`, natively** (decisions 89 and 111):
+    the second shot's by the rule above;
+  - then the updates of `sfx live --hitch 610` replayed, crafted from a run this Mac made (RESEARCH.md § 20.6): its
+    playheads 0, 29,440, 58,880, 88,320, 117,632, 146,816, 176,640 and 205,952, its cues made before its third to its
+    seventh updates and starting at the playheads they settled. Its mixer still held the first three shots when the
+    fourth and the fifth were made, so the replay steals cues 3 and 4 by 7 and 8, as the run did, where a render from
+    its landings alone, reading ends every quantum, steals none. The same run recorded with no steal is refused for cue
+    3's steal, and recorded with cue 12 started on frame 176,700, which a play held there starts on the quantum after,
+    for cue 12's start.
+- **`sfx live`, natively** (decisions 89, 111 and 124):
   - a real-time context at 48 kHz plays the scene on miniaudio's null device, through the loop's recording device
     (`src/recorder.kama`);
   - the cues are made as a game makes its plays: about every 10 ms, those whose scripted frame the playhead has passed,
@@ -4859,12 +4887,13 @@ path, with `reproducible-float` and `AUDIO_WAV` on.
   - each play's lead is printed, its start frame less the playhead the update that carried it settled, and the least and
     the most of them;
   - the device plays until it has been handed the scene's landed end (`Scene.endFrame()`), onto a tape of up to
-    288,000 frames (6 s). The scene is then rendered offline again from those frames, and every frame of that render,
-    both channels, is held bit for bit to what the device was handed, a tape short of it refused by name;
+    288,000 frames (6 s). The scene is then replayed offline update for update (`replayScene`), each play's choices
+    held to the live run's, and every frame of that render, both channels, is held bit for bit to what the device was
+    handed, a tape short of it refused by name;
   - the run first holds that comparison against a crafted render of the scripted scene and 256 frames more: a tape with
     a frame changed past the scripted scene, at 144,200, and one a frame short each refused for it, and the render's own
     held. It says so in a line the gate holds.
-- **`sfx live`, on the web,** on both routes (decisions 89, 92 and 111):
+- **`sfx live`, on the web,** on both routes (decisions 89, 92, 111 and 124):
   - the isolated route is one build whose memory is shared; the page route is the `WEB_PAGE` build, its worklet's
     instance built first for the mode from the player's part with none of the example's files (`--select PART=SFX_PLAYER
     --select FILES=SFX_NO_FILES`, decision 95), packed from `examples/sfx/instance/` (git-ignored) and opened from a Blob
@@ -4891,7 +4920,8 @@ path, with `reproducible-float` and `AUDIO_WAV` on.
     order, whatever the page's thread was doing and however long a silence lasts. A quantum whose count is not the
     tape's frames, having skipped frames or repeated them, fails the run, as does one past the tape's 480,000
     frames;
-  - once every play has started, the scene is rendered offline again from where each play started, over `framesFor`.
+  - once every play has started, the scene is replayed offline update for update (`replayScene`), over `framesFor`,
+    each play's choices held to the live run's.
     The run goes on until the tape holds that render's last frame, placed by the first frame with sound in each on
     either channel, and 4,096 frames more: it reads no clock. Then the context is closed and the tape held to the
     render, each channel bit for bit: the tape must begin in silence before the scene's first sound, and hold the

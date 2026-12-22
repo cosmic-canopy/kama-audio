@@ -1,7 +1,9 @@
-// `sfx offline` (AUD-30's step 7): the scene rendered offline, each cue made before the update whose quantum begins at
-// its scripted frame, then held:
-// - each play reported started on its cue's frame (decision 111), and the shots past their limit stolen, the oldest
-//   first (src/scene.kama's `renderScene`);
+// `sfx offline` (AUD-30's step 7): the steal rule held first on crafted plays (src/scene.kama's `stealsCrafted`,
+// decision 124), then the scene rendered offline, each cue made before the update whose quantum begins at its scripted
+// frame, then held:
+// - each play reported started on its cue's frame (decision 111), each shot held to the steal rule on what its mixer
+//   held, and the first two shots stolen by the fourth and the fifth, as its scripted frames make it (src/scene.kama's
+//   `renderScene`);
 // - heard, its loudest sample above 0.05 and at most 1, so a silent or a clipped render cannot be written as its golden;
 // - to its golden, goldens/sfx.hash, the same on every leg (decision 27, src/golden.kama).
 // Then two scenes as a game's late frames leave them, which its live runs meet only when a frame is late enough:
@@ -9,12 +11,15 @@
 //   its last quantum silent;
 // - cues 4 to 8 made before one update, as a frame late by 66 quanta makes them: the shot of cue 4 is stolen before the
 //   update that would start it, never heard, and put where they landed, each play reported there.
+// And a live run's updates replayed (decision 124): those of `sfx live --hitch 610`, its mixer still holding the first
+// three shots when the fourth and the fifth were made, steal cues 3 and 4 as it did, and a record of no steal is refused.
 
 file @compileFor(!SFX_PLAYER);
 
 import {
     core::println, std::collections::DynamicArray, std::collections::FixedArray, audio::AudioBuffer, audio::AudioError,
-    QUANTUM, SCENE_FRAMES, CUES, soundsDecoded, scriptedLandings, renderScene, goldenHeld,
+    QUANTUM, SCENE_FRAMES, CUES, soundsDecoded, scriptedLandings, renderScene, goldenHeld, stealsCrafted, replayScene,
+    LiveRun,
 };
 
 export { offline };
@@ -89,6 +94,67 @@ unsafe fn string stalledRendered(ref DynamicArray<AudioBuffer> sounds) {
     return match (give rendered) { case Some(value: b): ""; case None: copy why; };
 }
 
+// The updates of `sfx live --hitch 610` natively (decision 124; RESEARCH.md § 20.6), crafted from the run the brief
+// records: an update every 610 ms or so, its playheads 0, 29,440, 58,880, 88,320, 117,632, 146,816, 176,640 and
+// 205,952; cues 0 and 1 made before its third and landing at 58,880, cues 2 to 6 before its fourth at 88,320, cues 7 to
+// 9 before its fifth at 117,632, cues 10 and 11 before its sixth at 146,816, and cue 12 before its seventh at 176,640,
+// each play starting at the playhead its update settled. Its mixer still held the first three shots when the fourth and
+// the fifth were made, so they stole cues 3 and 4, as `steals` records; without it, the run records no steal. Cue 12's
+// start is `lastStart`, 176,640 as it was.
+fn LiveRun hitchedRun(bool steals, int64 lastStart) {
+    DynamicArray<int64> heads = DynamicArray::<int64>.empty();
+    heads.add(item: 0);
+    heads.add(item: 29440);
+    heads.add(item: 58880);
+    heads.add(item: 88320);
+    heads.add(item: 117632);
+    heads.add(item: 146816);
+    heads.add(item: 176640);
+    heads.add(item: 205952);
+    DynamicArray<int64> madeIn = DynamicArray::<int64>.empty();
+    DynamicArray<int64> starts = DynamicArray::<int64>.empty();
+    DynamicArray<int64> stolenBy = DynamicArray::<int64>.empty();
+    isize i = 0;
+    while (i < CUES) {
+        int64 update = i < 2 ? 2 : i < 7 ? 3 : i < 10 ? 4 : i < 12 ? 5 : 6;
+        madeIn.add(item: update);
+        starts.add(item: i == 12 ? lastStart : heads[cast<isize>(update)]);
+        stolenBy.add(item: steals && i == 3 ? 7 : steals && i == 4 ? 8 : -1);
+        i = i + 1;
+    }
+    return LiveRun.of(heads: give heads, madeIn: give madeIn, starts: give starts, stolenBy: give stolenBy);
+}
+
+// The 610 ms hitch's run replayed (decision 124): "" when its replay steals cues 3 and 4 by 7 and 8, as the live run
+// did, every play where it started live; and the run recorded with no steal is refused for cue 3's, and with cue 12
+// started on frame 176,700, which a play held there starts on the quantum after, for cue 12's start; or why not.
+unsafe fn string hitchReplayed(ref DynamicArray<AudioBuffer> sounds) {
+    LiveRun run = hitchedRun(steals: true, lastStart: 176640);
+    string why = "";
+    Optional<AudioBuffer> replayed = replayScene(run: run, sounds: sounds, why: why);
+    match (give replayed) {
+        case Some(value: b): {}
+        case None: { return "its replay: " + why; }
+    };
+    LiveRun other = hitchedRun(steals: false, lastStart: 176640);
+    why = "";
+    Optional<AudioBuffer> refused = replayScene(run: other, sounds: sounds, why: why);
+    bool made = match (give refused) { case Some(value: b): true; case None: false; };
+    if (made) { return "the same run recorded with no steal was replayed"; }
+    if (!why.contains(substring: "cue 3's play was stolen by cue 7 in the replay, where it was not stolen live")) {
+        return "the same run recorded with no steal was not refused for cue 3's: '${why}'";
+    }
+    LiveRun off = hitchedRun(steals: true, lastStart: 176700);
+    why = "";
+    Optional<AudioBuffer> moved = replayScene(run: off, sounds: sounds, why: why);
+    bool replayedOff = match (give moved) { case Some(value: b): true; case None: false; };
+    if (replayedOff) { return "the same run recorded with cue 12 started on frame 176,700 was replayed"; }
+    if (!why.contains(substring: "cue 12's play started on frame 176768 in the replay, where it started on 176700 live")) {
+        return "the same run recorded with cue 12 started on frame 176,700 was not refused for its start: '${why}'";
+    }
+    return "";
+}
+
 // `sfx offline`: its exit status.
 unsafe fn uint8 offline() {
     int32 failed = 0;
@@ -101,6 +167,12 @@ unsafe fn uint8 offline() {
             return 1;
         }
     };
+    string rule = stealsCrafted();
+    if (!rule.isEmpty()) {
+        println(s: "FAIL sfx, offline: the steal rule: " + rule);
+        return 1;
+    }
+    println(s: "ok   sfx, offline: the steal rule takes the oldest of three shots stolen at the limit of 3 and none under it, and refuses another stolen, none at the limit, and one under it");
     DynamicArray<int64> landings = scriptedLandings();
     Optional<AudioBuffer> rendered = renderScene(landings: landings, sounds: sounds, why: why);
     AudioBuffer render = match (give rendered) {
@@ -131,6 +203,13 @@ unsafe fn uint8 offline() {
         println(s: "ok   sfx, offline: cues 4 to 8 made before one update, the shot of cue 4 stolen before it started is put where they landed");
     } else {
         println(s: "FAIL sfx, offline: cues 4 to 8 made before one update: " + stalled);
+        failed = failed + 1;
+    }
+    string replayed = hitchReplayed(sounds: sounds);
+    if (replayed.isEmpty()) {
+        println(s: "ok   sfx, offline: a live run hitched by 610 ms, replayed update for update, steals cues 3 and 4 by 7 and 8 as it did live, and a record of no steal or of a start off its quantum is refused");
+    } else {
+        println(s: "FAIL sfx, offline: a live run hitched by 610 ms: " + replayed);
         failed = failed + 1;
     }
     println(s: "sfx: offline, ${failed} failed");

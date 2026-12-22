@@ -22,7 +22,7 @@
 #     crafted cases;
 #   - the examples, each rendered offline on every leg and held to its golden, and played live natively on miniaudio's
 #     null device, recorded and held to its offline render: examples/loop (decisions 88 to 90), with its costs, its
-#     player and its web routes, and examples/sfx (AUD-30's step 7), its live render rebuilt from where each play started,
+#     player and its web routes, and examples/sfx (AUD-30's step 7), its live render replayed offline update for update,
 #     natively and on the web, on both routes in each browser.
 #
 # Every leg is held to every golden (tests/goldens/<test>.hash, decision 27): it must declare exactly the goldens on disk,
@@ -1353,13 +1353,14 @@ else
         '^ok   loop, offline: ' '^ok   golden loop$' '^loop: offline, 0 failed$'
 fi
 
-# examples/sfx (AUD-30's step 7; decisions 103 to 111) on the tests' legs (tools/legs.sh): `sfx offline`, the scene
-# rendered offline, each cue at its scripted frame, held to where each play started, to its steals and to its golden,
-# examples/sfx/goldens/sfx.hash, on every leg, then a scene whose last play landed late and one whose cues 4 to 8 were
-# made before one update rendered and held; and natively `sfx live`, the scene played on miniaudio's null device through
-# a recording device as a game makes its plays, each play's lead printed, and every frame held to the scene rendered
-# offline again from where each play started (decision 111), as long as its latest play's lateness makes it, the hold
-# held first on crafted tapes; then `sfx live --hitch 200`, the same with its frames 200 ms apart, as a game whose frames
+# examples/sfx (AUD-30's step 7; decisions 103 to 111 and 124) on the tests' legs (tools/legs.sh): `sfx offline`, the
+# steal rule held first on crafted plays, then the scene rendered offline, each cue at its scripted frame, held to where
+# each play started, to its steals and to its golden, examples/sfx/goldens/sfx.hash, on every leg, then a scene whose
+# last play landed late and one whose cues 4 to 8 were made before one update rendered and held, and the updates of a
+# live run hitched by 610 ms replayed, stealing as it did; and natively `sfx live`, the scene played on miniaudio's null
+# device through a recording device as a game makes its plays, each play's lead printed, and every frame held to the
+# scene replayed offline update for update (decision 124), each play's choices first, as long as its latest play's
+# lateness makes it, the hold held first on crafted tapes; then `sfx live --hitch 200`, the same with its frames 200 ms apart, as a game whose frames
 # hitch, so plays land late, some past the scripted scene, steps start and end between two frames and a shot can be
 # stolen before the frame that would start it, the run held to what the hitch makes (decision 112): its frames that far
 # apart on the wall clock and each play at least its update's step late on the context's own, the guard held first on
@@ -1393,8 +1394,11 @@ for host in native wasm; do
         fi
         runSfxLeg "$host" "$mode" offline "$OUT/run-sfx-offline-$host-$mode.log" || failed=1
         sfxHeld "$OUT/run-sfx-offline-$host-$mode.log" "offline, $host, $mode" "$mode" \
-            '^ok   sfx, offline: ' '^ok   golden sfx$' '^ok   sfx, offline: a scene whose last play landed 40 quanta late ' \
-            '^ok   sfx, offline: cues 4 to 8 made before one update, ' '^sfx: offline, 0 failed$'
+            '^ok   sfx, offline: the steal rule takes the oldest of three shots stolen at the limit of 3 ' \
+            '^ok   sfx, offline: 13 cues over ' '^ok   golden sfx$' '^ok   sfx, offline: a scene whose last play landed 40 quanta late ' \
+            '^ok   sfx, offline: cues 4 to 8 made before one update, ' \
+            '^ok   sfx, offline: a live run hitched by 610 ms, replayed update for update, steals cues 3 and 4 by 7 and 8 ' \
+            '^sfx: offline, 0 failed$'
         if [ "$host" = native ]; then
             runSfxLeg native "$mode" live "$OUT/run-sfx-live-$mode.log" || failed=1
             sfxHeld "$OUT/run-sfx-live-$mode.log" "live on the null device, $mode" "$mode" \
@@ -2594,15 +2598,15 @@ post(1, [['out', 'crafted: first']]);"
     done <<< "$browsers"
 fi
 
-# examples/sfx's `sfx live` on the web (AUD-30's step 7; decisions 89, 92 and 111), on both routes: in each browser the
+# examples/sfx's `sfx live` on the web (AUD-30's step 7; decisions 89, 92, 111 and 124), on both routes: in each browser the
 # leg names, debug and release, always on the browser's fake output, as the loop's live runs are, and at release hitched
 # too (`--hitch 200`), as natively, held to what the hitch makes (decision 112), which on Firefox's mock output is held on
 # the mock's own clock (decision 94), and hitched by a second (`--hitch 1000`), whose silences between two footsteps
 # outlast any window an analyser holds. The scene's cues are made as a game makes its plays and each play's lead
 # printed; its output is recorded by a worklet node of the page's own on the package's, each quantum once and in the
-# order the browser rendered them, until the tape holds the last frame of the scene rendered offline again from where
-# each play started, as long as its latest play's lateness makes it, and 4,096 more, and the tape held to that render,
-# each channel bit for bit.
+# order the browser rendered them, until the tape holds the last frame of the scene replayed offline update for update
+# (decision 124), as long as its latest play's lateness makes it, and 4,096 more, and the tape held to that render, each
+# play's choices first, then each channel bit for bit.
 # The reader the run had first, an analyser's windows
 # placed by what they hold, could place none that held only silence where it overlapped the last: CI's macOS leg failed
 # on it once at 200 ms (run 50718554961), and at 1,000 ms every run tried did. The run is held as the native one is

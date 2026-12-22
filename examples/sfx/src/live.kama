@@ -8,10 +8,12 @@
 //   on the context's own. The guard is held first, on crafted runs.
 // - Each play's lead is printed: the frames from the playhead the update that carried it settled to the frame it
 //   started on, how far ahead of the update's playhead this route lands a play.
-// - The scene is then rendered offline again from where each play started (src/scene.kama's `renderScene`), as long as
-//   its latest play's lateness needs, and every frame the device was handed, from the context's first, is held to it bit
-//   for bit: so the device's callback, the context's feed, its audio side and the mixer keep a game's plays exact in
-//   real time, wherever they land. The hold is held first, on crafted tapes.
+// - The scene is then replayed offline update for update (src/scene.kama's `replayScene`, decision 124): each update
+//   rendered to the playhead the live one settled, its cues made again before it and held to where their plays started,
+//   as long as its latest play's lateness needs. Each play's choices, its steal and its start, are held to the live
+//   run's first, then every frame the device was handed, from the context's first, bit for bit: so the device's
+//   callback, the context's feed, its audio side and the mixer keep a game's plays exact in real time, wherever they
+//   land and whatever the mixer had read when it chose them. The hold is held first, on crafted tapes.
 
 file @compileFor(!SFX_PLAYER, !ARCH_WASM32);
 
@@ -21,7 +23,7 @@ import {
     audio::AudioContext, audio::AudioContextOptions, audio::AudioError, audio::AudioBuffer, audio::AudioDevice,
     audio::AudioMemory, audio::boxDevice, audio::MiniaudioDevice, audio::MiniaudioDeviceOptions, audio::DeviceError,
     audio::AudioBufferOptions, audio::sound::Mixer, audio::sound::Refusal,
-    SCENE_FRAMES, Scene, mixerOptions, soundsDecoded, hitchCrafted, renderScene, Tape, RecordingDevice,
+    SCENE_FRAMES, Scene, mixerOptions, soundsDecoded, hitchCrafted, replayScene, LiveRun, Tape, RecordingDevice,
 };
 
 export { live };
@@ -132,9 +134,9 @@ unsafe fn string holdsCrafted() {
 }
 
 // The scene played on the null device into `tape`, its frames `hitch` ms apart, or 10 for 0: each cue made once the
-// playhead passed its scripted frame, then the update; its plays' start frames in `landings`, read back, its leads said,
+// playhead passed its scripted frame, then the update; what its updates did in `run` (decision 124), its leads said,
 // and a hitched run held to its hitch (decision 112). "" or why it failed.
-unsafe fn string played(ref DynamicArray<AudioBuffer> sounds, ref Tape tape, ref DynamicArray<int64> landings, int32 hitch) {
+unsafe fn string played(ref DynamicArray<AudioBuffer> sounds, ref Tape tape, ref LiveRun run, int32 hitch) {
     MiniaudioDeviceOptions nullOutput = MiniaudioDeviceOptions.make();
     nullOutput.nullOutput = true;
     Result<MiniaudioDevice, DeviceError> madeDevice = MiniaudioDevice.make(options: nullOutput);
@@ -191,7 +193,7 @@ unsafe fn string played(ref DynamicArray<AudioBuffer> sounds, ref Tape tape, ref
     string starts = scene.startsHeld();
     if (!starts.isEmpty()) { return starts + ", in ${PATIENCE_MS} ms"; }
     scene.sayLeads();
-    landings = scene.landings();
+    run = scene.run();
     if (hitch > 0) { return scene.hitched(hitch: hitch, acted: acted); }
     return "";
 }
@@ -221,13 +223,13 @@ unsafe fn uint8 live(int32 hitch) {
     }
     println(s: "ok   sfx, live: the hitch's guard takes a run at a quarter of real time, and refuses it with its frames 10 ms apart, its first or last two 199 ms apart, none recorded, or its first or last cue made a quantum early");
     Owned<Tape> tape = new Tape.make(capacity: TAPE_FRAMES);
-    DynamicArray<int64> landings = DynamicArray::<int64>.empty();
-    why = played(sounds: sounds, tape: tape.derefMut(), landings: landings, hitch: hitch);
+    LiveRun run = LiveRun.empty();
+    why = played(sounds: sounds, tape: tape.derefMut(), run: run, hitch: hitch);
     if (!why.isEmpty()) {
         println(s: "FAIL sfx, live: " + why);
         return 1;
     }
-    Optional<AudioBuffer> rebuilt = renderScene(landings: landings, sounds: sounds, why: why);
+    Optional<AudioBuffer> rebuilt = replayScene(run: run, sounds: sounds, why: why);
     AudioBuffer render = match (give rebuilt) {
         case Some(value: b): give b;
         case None: {
@@ -241,7 +243,7 @@ unsafe fn uint8 live(int32 hitch) {
         return 1;
     }
     int64 frames = render.length();
-    println(s: "ok   sfx, live: the first ${frames} frames the null device was handed are the scene rendered offline from where each play started");
+    println(s: "ok   sfx, live: the first ${frames} frames the null device was handed are the scene replayed offline update for update, each play's choices first");
     println(s: "sfx: live, 0 failed");
     return 0;
 }

@@ -12,8 +12,8 @@
 //   the tape there, each following the one before. So the tape holds every frame from the recorder's first, whatever
 //   the page's thread was doing and however long a silence lasts; a quantum that skips frames or repeats them fails
 //   the run. The cues wait for the tape's first frames. The reader is held first, on crafted runs.
-// - Once every play has started, the scene is rendered offline again from where each play started (src/scene.kama's
-//   `renderScene`), as long as its latest play's lateness makes it. The run goes on until the tape holds that
+// - Once every play has started, the scene is replayed offline update for update (src/scene.kama's `replayScene`,
+//   decision 124), each play's choices held to the live run's first, as long as its latest play's lateness makes it. The run goes on until the tape holds that
 //   render's last frame, placed by the first frame with sound in each, and 4,096 frames more; then the tape is held
 //   to it frame for frame, each channel bit for bit, from silence before the scene's first sound through the render's
 //   last frame, and silence after.
@@ -26,7 +26,7 @@ import {
     audio::AudioContext, audio::AudioContextOptions, audio::AudioError, audio::AudioBuffer, audio::AudioDevice,
     audio::AudioMemory, audio::AudioContextState, audio::boxDevice, audio::WebAudioDevice, audio::WebAudioDeviceOptions,
     audio::DeviceError, audio::AudioBufferOptions, audio::sound::Mixer, audio::sound::Refusal,
-    SCENE_FRAMES, Scene, mixerOptions, soundsDecoded, hitchCrafted, renderScene,
+    SCENE_FRAMES, Scene, mixerOptions, soundsDecoded, hitchCrafted, replayScene, LiveRun,
     nowNs, onPage, instancePath, instanceModule,
 };
 
@@ -325,16 +325,16 @@ type resource LiveWeb implements App {
     }
 
     // Once every play has started: the scene's plays held where they started, its leads said, the hitch held to what it
-    // made, then the scene rebuilt from where each play started, a channel each kept for the hold. "" or why not.
+    // made, then the scene replayed update for update, a channel each kept for the hold. "" or why not.
     unsafe fn string settle() {
         string starts = "";
-        DynamicArray<int64> landings = DynamicArray::<int64>.empty();
+        LiveRun record = LiveRun.empty();
         match (this.scene) {
             case Some(value: s): {
                 starts = s.startsHeld();
                 if (starts.isEmpty()) {
                     s.sayLeads();
-                    landings = s.landings();
+                    record = s.run();
                     if (this.hitch > 0) { starts = s.hitched(hitch: cast<int32>(this.hitch / 1000000), acted: this.acted); }
                 }
             }
@@ -342,7 +342,7 @@ type resource LiveWeb implements App {
         };
         if (!starts.isEmpty()) { return give starts; }
         string why = "";
-        Optional<AudioBuffer> rebuilt = renderScene(landings: landings, sounds: this.sounds, why: why);
+        Optional<AudioBuffer> rebuilt = replayScene(run: record, sounds: this.sounds, why: why);
         AudioBuffer render = match (give rebuilt) {
             case Some(value: b): give b;
             case None: { return "the rebuild: " + why; }
@@ -379,7 +379,7 @@ type resource LiveWeb implements App {
         if (code == 0) {
             int32 n = this.reads;
             int64 had = this.filled;
-            println(s: "ok   sfx, live, web: the scene read in ${n} quanta, ${had} frames each once and in the order the browser rendered them, is the scene rendered offline from where each play started, each channel bit for bit, every frame from silence before its first sound through its last");
+            println(s: "ok   sfx, live, web: the scene read in ${n} quanta, ${had} frames each once and in the order the browser rendered them, is the scene replayed offline update for update, each play's choices first, each channel bit for bit, every frame from silence before its first sound through its last");
             println(s: "sfx: live, 0 failed");
         } else {
             println(s: "FAIL sfx, live, web: " + this.fault);
@@ -503,7 +503,7 @@ type resource LiveWeb implements App {
 }
 
 // `sfx live` on the web: the scene played on the package's web device and recorded by a worklet node of the page's, held to the scene
-// rebuilt offline from where each play started, its cues made `hitch` ms apart at the least. The app ends the program
+// replayed offline update for update, its cues made `hitch` ms apart at the least. The app ends the program
 // with its status.
 unsafe fn uint8 live(int32 hitch) {
     string route = onPage() ? "page" : "isolated";

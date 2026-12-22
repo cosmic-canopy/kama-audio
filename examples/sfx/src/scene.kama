@@ -15,8 +15,9 @@
 //   which the mixer reports (decision 111).
 //
 // The scene is made by `Scene`, over a mixer of either context: before an update, the program makes the cues due, then
-// updates, and the update after reads where each play started. `renderScene` renders it offline from given landings:
-// its scripted frames for the golden (src/harness.kama), and a live run's reported ones to rebuild it (src/live.kama).
+// updates, and the update after reads where each play started. `renderScene` renders it offline from its scripted
+// frames for the golden (src/harness.kama), an update every quantum; `replayScene` renders a live run again update for
+// update (src/live.kama, decision 124), each play chosen from what the live mixer had read.
 
 import {
     core::println, std::asset::read, std::io::IoError, std::collections::DynamicArray, std::math::floor,
@@ -30,7 +31,7 @@ import {
 
 export {
     QUANTUM, SCENE_QUANTA, SCENE_FRAMES, CUES, Scene, mixerOptions, fileName, soundsDecoded, scriptedLandings, framesFor,
-    hitchHeld, hitchCrafted, renderScene, framesAt,
+    hitchHeld, hitchCrafted, stealsCrafted, renderScene, replayScene, LiveRun, framesAt,
 };
 
 comptime int64 QUANTUM = 128;
@@ -39,6 +40,7 @@ comptime int64 SCENE_FRAMES = 144000;   // SCENE_QUANTA quanta, 3 s at 48 kHz
 comptime isize CUES = 13;
 comptime isize FIRST_SHOT = 3;          // the cue of the scene's first shot, stolen by its fourth
 comptime isize LAST_SHOT = 8;           // the cue of its fifth, which steals its second
+comptime isize SHOT_LIMIT = 3;          // the shots held at once, past which a shot steals the oldest
 comptime uint64 SEED = 2026;            // what its mixer's picks draw from
 comptime float32 STEPS_GAIN = 0.8;
 comptime float32 STEPS_DUCKED = 0.3;
@@ -247,6 +249,84 @@ fn string hitchCrafted() {
     return "";
 }
 
+// A play's steal said: "stolen by cue 7", or "not stolen" for -1.
+fn string stealSaid(int64 by) { return by < 0 ? "not stolen" : "stolen by cue ${by}"; }
+
+// Cues `a`, `b` and `c`, each that is at least 0, in that order: a crafted list of the shots a mixer held.
+fn DynamicArray<int64> cuesOf(int64 a, int64 b, int64 c) {
+    DynamicArray<int64> cues = DynamicArray::<int64>.empty();
+    if (a >= 0) { cues.add(item: a); }
+    if (b >= 0) { cues.add(item: b); }
+    if (c >= 0) { cues.add(item: c); }
+    return cues;
+}
+
+// Cues said as a list, "3, 4, 5", or "none".
+fn string listed(const ref DynamicArray<int64> cues) {
+    if (cues.length() == 0) { return "none"; }
+    string said = "";
+    isize i = 0;
+    while (i < cues.length()) {
+        int64 c = cues[i];
+        said = i == 0 ? "${c}" : said + ", ${c}";
+        i = i + 1;
+    }
+    return said;
+}
+
+// The rule of a sound held to `limit` voices that steals its oldest (decision 103), held on the cues of its plays the
+// mixer held just before a play of it, in the order they were made, and just after (decision 124): "" when, with
+// `limit` of them held, the play stole the oldest and left the rest, and with fewer stole none; or how it did not. So a
+// steal is held to what the mixer knew when it chose, wherever its updates fell, and not to one outcome of the script.
+fn string stealHeld(const ref DynamicArray<int64> before, const ref DynamicArray<int64> after, isize limit) {
+    isize held = before.length();
+    isize from = held >= limit ? 1 : 0;   // at the limit, the oldest goes
+    bool same = after.length() == held - from;
+    isize i = 0;
+    while (same && i < after.length()) {
+        if (after[i] != before[i + from]) { same = false; }
+        i = i + 1;
+    }
+    if (same) { return ""; }
+    string was = listed(cues: before);
+    string left = listed(cues: after);
+    if (from == 1) {
+        int64 oldest = before[0];
+        return "with cues ${was} held at the limit of ${limit}, it left ${left}, where the oldest, cue ${oldest}, was due stolen";
+    }
+    return "with cues ${was} held under the limit of ${limit}, it left ${left}, where none was due stolen";
+}
+
+// The steal rule held first (decision 124), on crafted plays: "" when it takes the oldest of three shots stolen at the
+// limit of 3 and none stolen under it, and refuses the second stolen in its place, none stolen at the limit, and one
+// stolen under it; or which it did not.
+fn string stealsCrafted() {
+    DynamicArray<int64> three = cuesOf(a: 3, b: 4, c: 5);
+    DynamicArray<int64> oldestGone = cuesOf(a: 4, b: 5, c: -1);
+    string taken = stealHeld(before: three, after: oldestGone, limit: SHOT_LIMIT);
+    if (!taken.isEmpty()) { return "a play that stole cue 3 from cues 3, 4 and 5, the oldest at the limit, was refused: " + taken; }
+    DynamicArray<int64> secondGone = cuesOf(a: 3, b: 5, c: -1);
+    string second = stealHeld(before: three, after: secondGone, limit: SHOT_LIMIT);
+    if (!second.contains(substring: "with cues 3, 4, 5 held at the limit of 3, it left 3, 5, where the oldest, cue 3, was due stolen")) {
+        return "a play that stole cue 4 from cues 3, 4 and 5 was not refused for it: '${second}'";
+    }
+    DynamicArray<int64> noneGone = cuesOf(a: 3, b: 4, c: 5);
+    string kept = stealHeld(before: three, after: noneGone, limit: SHOT_LIMIT);
+    if (!kept.contains(substring: "with cues 3, 4, 5 held at the limit of 3, it left 3, 4, 5, where the oldest, cue 3, was due stolen")) {
+        return "a play that stole none of cues 3, 4 and 5, at the limit, was not refused for it: '${kept}'";
+    }
+    DynamicArray<int64> one = cuesOf(a: 5, b: -1, c: -1);
+    DynamicArray<int64> stillOne = cuesOf(a: 5, b: -1, c: -1);
+    string under = stealHeld(before: one, after: stillOne, limit: SHOT_LIMIT);
+    if (!under.isEmpty()) { return "a play that stole none of cue 5 alone, under the limit, was refused: " + under; }
+    DynamicArray<int64> none = cuesOf(a: -1, b: -1, c: -1);
+    string stole = stealHeld(before: one, after: none, limit: SHOT_LIMIT);
+    if (!stole.contains(substring: "with cues 5 held under the limit of 3, it left none, where none was due stolen")) {
+        return "a play that stole cue 5, held alone under the limit, was not refused for it: '${stole}'";
+    }
+    return "";
+}
+
 // The mixer's options: the defaults, 64 voices, its picks drawn from SEED.
 fn MixerOptions mixerOptions() {
     MixerOptions o = MixerOptions.make();
@@ -256,6 +336,63 @@ fn MixerOptions mixerOptions() {
 
 // The frame `seconds` in, at 48 kHz, to the nearest.
 fn int64 framesAt(float64 seconds) { return cast<int64>(floor(x: seconds * 48000.0 + 0.5)); }
+
+// A copy of `from`.
+fn DynamicArray<int64> copyOf(const ref DynamicArray<int64> from) {
+    DynamicArray<int64> to = DynamicArray::<int64>.empty();
+    isize i = 0;
+    while (i < from.length()) {
+        to.add(item: from[i]);
+        i = i + 1;
+    }
+    return to;
+}
+
+// What a live run's updates did (decision 124), for `replayScene` to make again: the playhead each update settled, in
+// order, and for each cue the update it was made before, counted from 0, the frame its play started on, and the cue
+// whose play stole it, or -1.
+type resource LiveRun {
+    DynamicArray<int64> heads;
+    DynamicArray<int64> madeIn;
+    DynamicArray<int64> starts;
+    DynamicArray<int64> stolenBy;
+
+    public ctor of(DynamicArray<int64> heads, DynamicArray<int64> madeIn, DynamicArray<int64> starts,
+                   DynamicArray<int64> stolenBy) {
+        this.heads = give heads;
+        this.madeIn = give madeIn;
+        this.starts = give starts;
+        this.stolenBy = give stolenBy;
+    }
+
+    // A run with no update and no cue, as one is before it is played.
+    public ctor empty() {
+        this.heads = DynamicArray::<int64>.empty();
+        this.madeIn = DynamicArray::<int64>.empty();
+        this.starts = DynamicArray::<int64>.empty();
+        this.stolenBy = DynamicArray::<int64>.empty();
+    }
+
+    public const fn isize updates() { return this.heads.length(); }
+
+    // The playhead update `update` settled.
+    public const fn int64 playheadOf(isize update) { return this.heads[update]; }
+
+    // The cues it made, each with its update, its start and its steal; -1 when its lists disagree on how many.
+    public const fn isize cues() {
+        isize n = this.starts.length();
+        return this.madeIn.length() == n && this.stolenBy.length() == n ? n : -1;
+    }
+
+    public const fn int64 madeBefore(isize cue) { return this.madeIn[cue]; }
+
+    public const fn int64 startOf(isize cue) { return this.starts[cue]; }
+
+    public const fn int64 stolenOf(isize cue) { return this.stolenBy[cue]; }
+
+    // The frame each cue's play started on, in the script's order.
+    public const fn DynamicArray<int64> landings() { return copyOf(from: this.starts); }
+}
 
 // The scene over a mixer of either context, made by its script a cue at a time, and where each play started.
 type resource Scene<C: BaseAudioContext> {
@@ -271,6 +408,9 @@ type resource Scene<C: BaseAudioContext> {
     DynamicArray<int64> madeIn;      // the update each was made before, counted from 0
     DynamicArray<int64> heads;       // the playhead that update settled, or -1 before it
     DynamicArray<int64> madeAt;      // the playhead each was made at, as the update before it settled it
+    DynamicArray<int64> stolenBy;    // the cue whose play stole each's, or -1
+    DynamicArray<int64> shotsHeld;   // the shots' cues the mixer held after the latest shot's play, in the order made
+    DynamicArray<int64> playheads;   // the playhead each update settled, in order
     isize settled;                   // the cues before it have their playhead and their start read
     int64 updates;
 
@@ -287,6 +427,9 @@ type resource Scene<C: BaseAudioContext> {
         this.madeIn = DynamicArray::<int64>.empty();
         this.heads = DynamicArray::<int64>.empty();
         this.madeAt = DynamicArray::<int64>.empty();
+        this.stolenBy = DynamicArray::<int64>.empty();
+        this.shotsHeld = DynamicArray::<int64>.empty();
+        this.playheads = DynamicArray::<int64>.empty();
         this.settled = 0;
         this.updates = 0;
     }
@@ -322,7 +465,7 @@ type resource Scene<C: BaseAudioContext> {
         shooting.add(item: Variation.make(buffer: copy sounds[4], weight: 1));
         shooting.add(item: Variation.make(buffer: copy sounds[5], weight: 1));
         SoundOptions firing = SoundOptions.make();
-        firing.voiceLimit = 3;
+        firing.voiceLimit = SHOT_LIMIT;
         firing.steal = StealRule::Oldest;
         firing.placed = true;
         Result<Sound, AudioError> madeShot = Sound.make(mixer: m, variations: shooting.view(), options: firing);
@@ -420,12 +563,13 @@ type resource Scene<C: BaseAudioContext> {
         return this.mixer.playAt(sound: this.footstep, emitter: this.walker);
     }
 
-    // The next cue made, before the next update: "", or why it was refused; after the scene's fifth shot, "" when its
-    // first two shots were stolen and the other three play, or which is not so.
+    // The next cue made, before the next update: "", or why it was refused; a shot's play held to the steal rule on the
+    // shots the mixer held just before it and just after (`stealHeld`, decision 124), the one it stole recorded.
     public unsafe fn string performNext() {
         isize i = this.voices.length();
         if (i >= this.cues.length()) { return "a cue was made past the script's last"; }
         Cue cue = this.cues[i];
+        DynamicArray<int64> before = cue.shot ? this.shotsStillHeld() : DynamicArray::<int64>.empty();
         Result<Voice, AudioError> played = this.perform(cue: cue);
         Voice v = match (played) {
             case Ok(value: x): x;
@@ -436,8 +580,36 @@ type resource Scene<C: BaseAudioContext> {
         this.madeIn.add(item: this.updates);
         this.heads.add(item: -1);
         this.madeAt.add(item: this.playhead());
-        return i == LAST_SHOT ? this.stealsHeld() : "";
+        this.stolenBy.add(item: -1);
+        if (!cue.shot) { return ""; }
+        DynamicArray<int64> after = this.shotsStillHeld();
+        string off = stealHeld(before: before, after: after, limit: SHOT_LIMIT);
+        isize k = 0;
+        while (k < before.length()) {
+            int64 c = before[k];
+            if (!after.contains(item: c)) { this.stolenBy[cast<isize>(c)] = cast<int64>(i); }
+            k = k + 1;
+        }
+        after.add(item: cast<int64>(i));
+        this.shotsHeld = give after;
+        if (!off.isEmpty()) { return "the shot of cue ${i}, " + off; }
+        return "";
     }
+
+    // The shots' cues the mixer still holds, of those it held after the latest shot's play, in the order made.
+    private fn DynamicArray<int64> shotsStillHeld() {
+        DynamicArray<int64> held = DynamicArray::<int64>.empty();
+        isize k = 0;
+        while (k < this.shotsHeld.length()) {
+            int64 c = this.shotsHeld[k];
+            if (this.mixer.playing(voice: this.voices[cast<isize>(c)])) { held.add(item: c); }
+            k = k + 1;
+        }
+        return held;
+    }
+
+    // The cue whose play stole cue `cue`'s, or -1.
+    public const fn int64 stolenOf(isize cue) { return this.stolenBy[cue]; }
 
     // The cues whose scripted frame the playhead has passed made, before the next update, as a game makes its frame's
     // plays: "", or why one was refused.
@@ -450,18 +622,17 @@ type resource Scene<C: BaseAudioContext> {
         return "";
     }
 
-    // "" when the shots up to the fifth are as its limit of 3 and Oldest leave them, the first two stolen, the rest
-    // playing; or the first that is not.
-    private fn string stealsHeld() {
+    // "" when the script's steals were made as its scripted frames make them, the first two shots stolen by the fourth
+    // and the fifth, and no other play; or the first that was not.
+    public const fn string stealsScripted() {
         isize i = 0;
-        while (i <= LAST_SHOT) {
-            Cue c = this.cues[i];
-            if (c.shot) {
-                bool stolen = i == FIRST_SHOT || i == FIRST_SHOT + 1;
-                if (this.mixer.playing(voice: this.voices[i]) == stolen) {
-                    return stolen ? "the shot of cue ${i} still plays, where the limit of 3 had it stolen, the oldest"
-                                  : "the shot of cue ${i} no longer plays, where it was within the limit of 3";
-                }
+        while (i < this.stolenBy.length()) {
+            int64 want = i == FIRST_SHOT ? cast<int64>(LAST_SHOT - 1) : i == FIRST_SHOT + 1 ? cast<int64>(LAST_SHOT) : -1;
+            int64 got = this.stolenBy[i];
+            if (got != want) {
+                string was = stealSaid(by: got);
+                string due = stealSaid(by: want);
+                return "cue ${i}'s play was ${was}, where its scripted frames have it ${due}";
             }
             i = i + 1;
         }
@@ -473,11 +644,14 @@ type resource Scene<C: BaseAudioContext> {
     // however many plays were made.
     // A play stolen before the update that would have started it was never heard, so it reports no start: once a later
     // play made before the same update reports one, which every play that update started does in the same read, the
-    // unheard play is put where they landed, so a rebuild makes it before that update too, where it is stolen again.
+    // unheard play is put where they landed, so a render from those landings makes it before that update too, where it is
+    // stolen again.
+    // Each update's playhead is kept too, every update's, for the scene to be replayed (decision 124).
     public fn void update() {
         this.mixer.update();
         this.updates = this.updates + 1;
         int64 head = this.playhead();
+        this.playheads.add(item: head);
         isize i = this.settled;
         while (i < this.voices.length()) {
             if (this.heads[i] < 0) { this.heads[i] = head; }
@@ -540,6 +714,36 @@ type resource Scene<C: BaseAudioContext> {
         return why;
     }
 
+    // What its updates did, for the scene to be replayed (decision 124).
+    public const fn LiveRun run() {
+        return LiveRun.of(heads: copyOf(from: this.playheads), madeIn: copyOf(from: this.madeIn),
+                          starts: copyOf(from: this.started), stolenBy: copyOf(from: this.stolenBy));
+    }
+
+    // "" when each play made the choices `run`'s made, every cue's steal first and then its start, so a choice made from
+    // other knowledge is told apart from a route that renders what it chose otherwise; or the first that did not.
+    public const fn string choicesAs(const ref LiveRun run) {
+        isize i = 0;
+        while (i < CUES) {
+            int64 by = this.stolenBy[i];
+            int64 liveBy = run.stolenOf(cue: i);
+            if (by != liveBy) {
+                string replayed = stealSaid(by: by);
+                string lived = stealSaid(by: liveBy);
+                return "cue ${i}'s play was ${replayed} in the replay, where it was ${lived} live";
+            }
+            i = i + 1;
+        }
+        i = 0;
+        while (i < CUES) {
+            int64 got = this.started[i];
+            int64 want = run.startOf(cue: i);
+            if (got != want) { return "cue ${i}'s play started on frame ${got} in the replay, where it started on ${want} live"; }
+            i = i + 1;
+        }
+        return "";
+    }
+
     // The frame each cue's play started on, in the script's order, as the mixer reported them.
     public const fn DynamicArray<int64> landings() {
         DynamicArray<int64> at = DynamicArray::<int64>.empty();
@@ -551,8 +755,8 @@ type resource Scene<C: BaseAudioContext> {
         return at;
     }
 
-    // Each play's lead said, its start frame less the playhead the update that carried it settled, then the least and
-    // the most: how far ahead of the update's playhead this route lands a play.
+    // Each play's lead said, its start frame less the playhead the update that carried it settled, and the cue that stole
+    // it, then the least and the most: how far ahead of the update's playhead this route lands a play.
     public const fn void sayLeads() {
         int64 least = 0;
         int64 most = 0;
@@ -561,7 +765,9 @@ type resource Scene<C: BaseAudioContext> {
             int64 f = this.started[i];
             int64 head = this.heads[i];
             int64 lead = f - head;
-            println(s: "sfx: live, cue ${i}: its update's playhead ${head}, started on ${f}, a lead of ${lead} frames");
+            int64 by = this.stolenBy[i];
+            string stolen = by < 0 ? "" : ", stolen by cue ${by}";
+            println(s: "sfx: live, cue ${i}: its update's playhead ${head}, started on ${f}, a lead of ${lead} frames${stolen}");
             if (i == 0 || lead < least) { least = lead; }
             if (i == 0 || lead > most) { most = lead; }
             i = i + 1;
@@ -637,20 +843,13 @@ unsafe fn Optional<AudioBuffer> decoded(DynamicArray<uint8> bytes, const ref str
     return Optional::None;
 }
 
-// The scene rendered offline at 128 frames an update, each cue made before the update whose quantum begins at its
-// landing in `landings`, cues landing together made in one update in the script's order, over as many frames as those
-// landings need (`framesFor`); or None with why. Each play must be reported started where it landed.
-unsafe fn Optional<AudioBuffer> renderScene(const ref DynamicArray<int64> landings, ref DynamicArray<AudioBuffer> sounds,
-                                            ref string why) {
-    if (landings.length() != CUES) {
-        isize n = landings.length();
-        why = "${n} landings were given for the script's ${CUES} cues";
-        return Optional::None;
-    }
-    int64 frames = framesFor(landings: landings);
+// The scene over a mixer of an offline context of `frames` frames, two channels at 48 kHz, each update rendering at
+// least `perUpdate`: or None with why.
+unsafe fn Optional<Scene<OfflineAudioContext>> offlineScene(int64 frames, int64 perUpdate, ref DynamicArray<AudioBuffer> sounds,
+                                                            ref string why) {
     OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: frames, sampleRate: 48000);
     o.numberOfChannels = 2;
-    o.framesPerUpdate = QUANTUM;
+    o.framesPerUpdate = perUpdate;
     Result<OfflineAudioContext, AudioError> madeContext = OfflineAudioContext.make(options: o);
     OfflineAudioContext context = match (give madeContext) {
         case Ok(value: c): give c;
@@ -669,13 +868,158 @@ unsafe fn Optional<AudioBuffer> renderScene(const ref DynamicArray<int64> landin
         }
     };
     Result<Scene<OfflineAudioContext>, AudioError> madeScene = Scene::<OfflineAudioContext>.make(mixer: give mixer, sounds: sounds);
-    Scene<OfflineAudioContext> scene = match (give madeScene) {
-        case Ok(value: s): give s;
+    return match (give madeScene) {
+        case Ok(value: s): Optional::Some(value: give s);
         case Err(error: e): {
             why = "the scene was refused: " + e.message();
-            return Optional::None;
+            := Optional::None;
         }
     };
+}
+
+// The render `request` answers once its last update has rendered every frame, or None with why.
+fn Optional<AudioBuffer> renderOf(ref RenderRequest request, ref string why) {
+    RenderStatus status = request.poll();
+    return match (give status) {
+        case Ready(buffer: b): Optional::Some(value: give b);
+        case Pending(framesRendered: n): {
+            why = "the render was pending after its last update, at frame ${n}";
+            := Optional::None;
+        }
+        case Suspended(framesRendered: n): {
+            why = "the render was suspended at frame ${n} after its last update";
+            := Optional::None;
+        }
+    };
+}
+
+// The scene rendered offline as `run`'s live updates made it (decision 124): for each of its updates, the cues the live
+// run made before it made again, in its order, their calls held to the frame their plays started on (`holdUntil`), then
+// an update whose render stops at the playhead that update settled (`suspend`); then the rest rendered in one update.
+// So each play is chosen from what the live mixer had read when it chose, wherever its updates fell, and lands where it
+// landed. An update whose playhead did not move renders nothing, the first renders from where one moved, and those at
+// or past the render's end are passed over. Each play's choices are held to the run's before its bits are (`choicesAs`):
+// the render, or None with why.
+unsafe fn Optional<AudioBuffer> replayScene(const ref LiveRun run, ref DynamicArray<AudioBuffer> sounds, ref string why) {
+    isize cues = run.cues();
+    if (cues != CUES) {
+        why = "the run recorded ${cues} cues, where the script has ${CUES}";
+        return Optional::None;
+    }
+    DynamicArray<int64> landings = run.landings();
+    int64 frames = framesFor(landings: landings);
+    Optional<Scene<OfflineAudioContext>> made = offlineScene(frames: frames, perUpdate: frames, sounds: sounds, why: why);
+    Scene<OfflineAudioContext> scene = match (give made) { case Some(value: s): give s; case None: { return Optional::None; } };
+    Optional<RenderRequest> request = Optional::None;
+    int64 rendered = 0;
+    isize u = 0;
+    while (u < run.updates() && run.playheadOf(update: u) < frames) {
+        int64 head = run.playheadOf(update: u);
+        if (head % QUANTUM != 0 || head < rendered) {
+            why = "the run's update ${u} settled its playhead at ${head}, not a quantum's first at or after the update before's, ${rendered}";
+            return Optional::None;
+        }
+        int64 update = cast<int64>(u);
+        if (scene.made() < CUES && run.madeBefore(cue: scene.made()) < update) {
+            isize c = scene.made();
+            int64 before = run.madeBefore(cue: c);
+            why = "the run made cue ${c} before its update ${before}, an update its playheads do not reach before the render's end";
+            return Optional::None;
+        }
+        if (scene.made() < CUES && run.madeBefore(cue: scene.made()) == update) {
+            int64 at = run.startOf(cue: scene.made());
+            Result<Unit, AudioError> held = scene.context().holdUntil(time: cast<float64>(at) / 48000.0);
+            match (held) {
+                case Ok(value: x): {}
+                case Err(error: e): {
+                    why = "the calls of the run's update ${u} were not held to frame ${at}: " + e.message();
+                    return Optional::None;
+                }
+            };
+        }
+        while (scene.made() < CUES && run.madeBefore(cue: scene.made()) == update) {
+            string off = scene.performNext();
+            if (!off.isEmpty()) {
+                why = give off;
+                return Optional::None;
+            }
+        }
+        if (head > rendered) {
+            string on = renders(scene: scene, request: request);
+            if (on.isEmpty()) {
+                Result<Unit, AudioError> stops = scene.context().suspend(suspendTime: cast<float64>(head) / 48000.0);
+                match (stops) { case Ok(value: x): {} case Err(error: e): { on = "no suspend at frame ${head}: " + e.message(); } };
+            }
+            if (!on.isEmpty()) {
+                why = "the run's update ${u}: " + on;
+                return Optional::None;
+            }
+        }
+        scene.update();
+        rendered = scene.playhead();
+        if (rendered != head) {
+            why = "the replay's update ${u} settled its playhead at ${rendered}, where the run's settled it at ${head}";
+            return Optional::None;
+        }
+        u = u + 1;
+    }
+    if (scene.made() < CUES) {
+        isize c = scene.made();
+        int64 before = run.madeBefore(cue: c);
+        why = "the run made cue ${c} before its update ${before}, an update its playheads do not reach before the render's end";
+        return Optional::None;
+    }
+    string rest = renders(scene: scene, request: request);
+    if (!rest.isEmpty()) {
+        why = "the render's rest: " + rest;
+        return Optional::None;
+    }
+    scene.update();
+    string choices = scene.choicesAs(run: run);
+    if (!choices.isEmpty()) {
+        why = give choices;
+        return Optional::None;
+    }
+    return match (give request) {
+        case Some(value: q): renderOf(request: q, why: why);
+        case None: {
+            why = "the render was never started";
+            := Optional::None;
+        }
+    };
+}
+
+// `scene`'s render going on: started, its request kept in `request`, or resumed from its suspend. "" or why not.
+fn string renders(ref Scene<OfflineAudioContext> scene, ref Optional<RenderRequest> request) {
+    bool begun = match (request) { case Some(value: q): true; case None: false; };
+    if (begun) {
+        Result<Unit, AudioError> on = scene.context().resume();
+        return match (on) { case Ok(value: x): ""; case Err(error: e): "it was not resumed: " + e.message(); };
+    }
+    Result<RenderRequest, AudioError> began = scene.context().startRendering();
+    return match (give began) {
+        case Ok(value: q): {
+            request = Optional::Some(value: give q);
+            := "";
+        }
+        case Err(error: e): "it was not started: " + e.message();
+    };
+}
+
+// The scene rendered offline at 128 frames an update, each cue made before the update whose quantum begins at its
+// landing in `landings`, cues landing together made in one update in the script's order, over as many frames as those
+// landings need (`framesFor`); or None with why. Each play must be reported started where it landed, and the shots
+// stolen as the scripted frames have them (`stealsScripted`): the golden's path, and its late and stalled scenes'.
+unsafe fn Optional<AudioBuffer> renderScene(const ref DynamicArray<int64> landings, ref DynamicArray<AudioBuffer> sounds,
+                                            ref string why) {
+    if (landings.length() != CUES) {
+        isize n = landings.length();
+        why = "${n} landings were given for the script's ${CUES} cues";
+        return Optional::None;
+    }
+    int64 frames = framesFor(landings: landings);
+    Optional<Scene<OfflineAudioContext>> made = offlineScene(frames: frames, perUpdate: QUANTUM, sounds: sounds, why: why);
+    Scene<OfflineAudioContext> scene = match (give made) { case Some(value: s): give s; case None: { return Optional::None; } };
     Result<RenderRequest, AudioError> began = scene.context().startRendering();
     RenderRequest request = match (give began) {
         case Ok(value: q): give q;
@@ -712,16 +1056,10 @@ unsafe fn Optional<AudioBuffer> renderScene(const ref DynamicArray<int64> landin
         }
         i = i + 1;
     }
-    RenderStatus status = request.poll();
-    return match (give status) {
-        case Ready(buffer: b): Optional::Some(value: give b);
-        case Pending(framesRendered: n): {
-            why = "the render was pending after its last update, at frame ${n}";
-            := Optional::None;
-        }
-        case Suspended(framesRendered: n): {
-            why = "the render was suspended at frame ${n}, where none was asked";
-            := Optional::None;
-        }
-    };
+    string steals = scene.stealsScripted();
+    if (!steals.isEmpty()) {
+        why = give steals;
+        return Optional::None;
+    }
+    return renderOf(request: request, why: why);
 }

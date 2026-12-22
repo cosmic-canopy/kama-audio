@@ -255,6 +255,18 @@
           },
           "code": 177519,
           "why": "the held flush (decision 124): the engine stopping at a hold's command and the command's text, in the wasm and in the page route's worklet instance alike"
+        },
+        {
+          "date": "2026-12-21",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 114154,
+            "sfx.js": 13859,
+            "sfx-worklet.js": 50486
+          },
+          "code": 178499,
+          "why": "sfx's live hold replayed (decision 124): each shot held to the steal rule as it is made and the play it stole recorded, and each update's playhead kept, in the scene its player plays"
         }
       ]
     },
@@ -491,6 +503,17 @@
           },
           "code": 127446,
           "why": "the held flush (decision 124): the engine stopping at a hold's command and the command's text, in the wasm and in the page route's worklet instance alike"
+        },
+        {
+          "date": "2026-12-21",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 114298,
+            "sfx.js": 13719
+          },
+          "code": 128017,
+          "why": "sfx's live hold replayed (decision 124): each shot held to the steal rule as it is made and the play it stole recorded, and each update's playhead kept, in the scene its player plays"
         }
       ]
     }

@@ -468,8 +468,8 @@ made:
   | `connectionCapacity` | 4,096 | 32 | 32 | 131,072 | 131,072 | 4.6 % |
   | `ringCapacity` | 1,024 | 40 | 40 | 40,960 | 40,960 | 1.4 % |
   | `suspendCapacity` | 64 | 8 | 8 | 512 | 512 | 0.02 % |
-  | the rest | | | | 7,524 | 6,680 | 0.3 % |
-  | **the context** | | | | **2,864,484** | **2,810,392** | |
+  | the rest | | | | 7,532 | 6,688 | 0.3 % |
+  | **the context** | | | | **2,864,492** | **2,810,400** | |
 
   - **A node row** is its slot in every part sized for the nodes (§ Parameters, Tested): its blocks, a quantum of
     float32s for each channel a node carries, 1,024 of its bytes in stereo and 36.6 % of the context, then its
@@ -518,8 +518,8 @@ made:
     rows are counted, after the slot table, the ring, the backlog and the way back, which go back.
 - **What it answers:** `sampleRate()`, `length()` and `numberOfChannels()`, as it was made, `destination()` and
   `listener()` (§ `audio::AudioListener`).
-- **Its render:** `startRendering()`, `update()`, `suspend(suspendTime:)`, `resume()` and `currentTime()` (§ The offline
-  render).
+- **Its render:** `startRendering()`, `update()`, `suspend(suspendTime:)`, `resume()`, `holdUntil(time:)` and
+  `currentTime()` (§ The offline render).
 - **The test seam:** twenty-nine `friend` grants to the tests program:
   - `audiotests::rowsHeldIn` reads its rows held;
   - `audiotests::releaseDueIn` takes its next release due straight from the table;
@@ -997,6 +997,20 @@ deleted once nothing references it and then disconnects its outputs).
   until `resume()` land in the quantum at that frame. Suspends scheduled out of order stop in order.
 - **`resume()`,** Web Audio's, goes on rendering. It is `InvalidState` before the start, and taken, changing nothing,
   while the render runs.
+- **`holdUntil(time:)`,** the package's own (AUD-54; decision 124), holds the calls made from now until the render
+  reaches the time's frame, rounded up to a quantum as a suspend's is: they land there together, in the order they were
+  made, however many updates render before it, as a live run's landed where its device next rendered. A rebuild of a
+  live run lands each update's calls where the live one's did with it. It answers `Result<Unit, AudioError>`:
+  - `InvalidState` for a time negative, NaN, infinite or past 2^51 frames, or a quantum before the frames rendered, at
+    the end or past it; `TooManyCommands` with the backlog full. A refusal holds nothing;
+  - a hold at the frames rendered holds nothing, and calls made before a hold land as they would;
+  - the render is not held: an update renders its declared frames and reads the way back at its own playhead;
+  - holds stack: each lands its calls at its own frame behind the earlier's, and a hold behind an earlier one's frame
+    lands its calls with the earlier one's, since calls land in the order they were made.
+  
+  It sends a `LandAt` at the frame before the calls it holds, and the audio side, draining the ring at a quantum's
+  top, takes nothing behind one whose frame is past that quantum's until a quantum begins there: the engine keeps
+  that frame, 8 bytes. A real-time context has none; its device's clock places its calls.
 - **`currentTime()`,** Web Audio's `currentTime`, is the frames of the quanta rendered over the sample rate, in seconds:
   the time of the frame after the last block the graph processed, so after a last quantum the output holds only part
   of, the whole quantum. It is the snapshot's playhead, taken at the end of each update, as a real-time context's is.

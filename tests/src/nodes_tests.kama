@@ -811,8 +811,8 @@ unsafe fn string channelBytes() {
     return each == 3072 ? "" : "at 5 nodes, a channel more took ${each} bytes where 3,072 were due";
 }
 
-// A context draws each row's cost times its capacity, its buffers' index and 8,036 bytes besides on a 64-bit target,
-// 7,192 on wasm32: the destination's slot in each part sized for it, the listener's parameters, its own two and its
+// A context draws each row's cost times its capacity, its buffers' index and 8,044 bytes besides on a 64-bit target,
+// 7,200 on wasm32: the destination's slot in each part sized for it, the listener's parameters, its own two and its
 // four chunks past the
 // pool (decision 105), the parts' and the state's own fields, and the output, 512 of them at 128 frames of one channel.
 // The changes from now took 416 of them (decision 108): the snapshot's landings, 64 bytes in each of its three copies,
@@ -833,8 +833,9 @@ unsafe fn string channelBytes() {
 // of the released nodes and the tests' oracle, its flag and its count, 24; and the counts of inputs on each side, each a
 // `Slots`, 48 (32). The buffers' index took 64 more, 48 on wasm32 (decision 123): its `Slots`, 48 (32), the shift that
 // places a hash, 4 and its padding, and the count of places the last lookup read, 8; and the index itself is 8 bytes a
-// place, at the least power of two of places that is twice the buffers or more, 16,384 at the default 1,024. So at the
-// defaults it draws 2,864,996 bytes (2,810,904 on wasm32), the table SPEC.md keeps, and nothing grows with two
+// place, at the least power of two of places that is twice the buffers or more, 16,384 at the default 1,024. The held
+// flush took 8 more, the frame a hold keeps the ring's commands back until (decision 124). So at the
+// defaults it draws 2,865,004 bytes (2,810,912 on wasm32), the table SPEC.md keeps, and nothing grows with two
 // capacities at once but the channels with the node rows.
 unsafe fn string defaultsAddUp() {
     OfflineAudioContextOptions d = OfflineAudioContextOptions.make(length: 128, sampleRate: 48000);
@@ -857,13 +858,13 @@ unsafe fn string defaultsAddUp() {
     int64 smallRows = (node + ring + backlog + connection + event + buffer + suspend) * 4 + chunk * 2 + indexBytes(buffers: 4);
     int64 rest = small - smallRows;
     int64 pointer = cast<int64>(sizeof(UnsafePtr<uint8>));
-    int64 restDue = pointer == 8 ? 8036 : 7192;
+    int64 restDue = pointer == 8 ? 8044 : 7200;
     if (rest != restDue) { return "the small context drew ${rest} bytes besides its rows where ${restDue} were due"; }
     if (defaults != rows + rest) {
         int64 off = defaults - rows - rest;
         return "the defaults drew ${defaults} bytes, ${off} more than their rows and the rest";
     }
-    int64 due = pointer == 8 ? 2864996 : 2810904;
+    int64 due = pointer == 8 ? 2865004 : 2810912;
     return defaults == due ? "" : "the defaults drew ${defaults} bytes where ${due} were due";
 }
 
@@ -893,6 +894,6 @@ fn void nodesTests(ref Tally t) {
               why: chunkBytes());
     t.verdict(name: "capacities: a channel more takes 512 bytes in every node slot, the destination's among them",
               why: channelBytes());
-    t.verdict(name: "capacities: a context draws each row's cost times its capacity, its buffers' index and 8,036 bytes besides (7,192 on wasm32), 2,864,996 at the defaults (2,810,904)",
+    t.verdict(name: "capacities: a context draws each row's cost times its capacity, its buffers' index and 8,044 bytes besides (7,200 on wasm32), 2,865,004 at the defaults (2,810,912)",
               why: defaultsAddUp());
 }

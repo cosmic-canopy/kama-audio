@@ -11,7 +11,7 @@
 //   the way back and takes the snapshot, whose playhead counts the last quantum whole.
 
 import { audio::AudioMemory, audio::AudioError, audio::store::Slots, audio::rt::CapacityError, std::memory::Shared,
-         ContextState, Samples, samplesFrom, QUANTUM, frameAt };
+         ContextState, Command, Samples, samplesFrom, QUANTUM, frameAt };
 
 export { OfflineRender, offlineFrom };
 
@@ -62,6 +62,23 @@ type resource OfflineRender {
         }
         this.suspends[place] = quantum;
         this.suspendCount = this.suspendCount + 1;
+        return Result::Ok(value: Unit::Unit);
+    }
+
+    // Holds the calls made from now until the render reaches `time` (decision 124): a `LandAt` at its frame by decision
+    // 3's rule, rounded up to a quantum, sent before them. `InvalidState` when the time is negative or not finite, or that
+    // quantum is before the frames rendered, at the end or past it; `TooManyCommands` with the backlog full.
+    public fn Result<Unit, AudioError> holdAt(float64 time) {
+        Optional<int64> at = frameAt(time: time, sampleRate: this.state.sampleRate());
+        int64 frame = match (at) {
+            case Some(value: f): f;
+            case None: { return Result::Err(error: AudioError::InvalidState); }
+        };
+        int64 quantum = (frame + QUANTUM - 1) / QUANTUM * QUANTUM;
+        if (quantum < this.rendered || quantum >= this.rendering.frames()) {
+            return Result::Err(error: AudioError::InvalidState);
+        }
+        if (!this.state.send(command: Command::LandAt(frame: quantum))) { return Result::Err(error: AudioError::TooManyCommands); }
         return Result::Ok(value: Unit::Unit);
     }
 

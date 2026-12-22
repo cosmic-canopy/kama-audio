@@ -440,6 +440,7 @@ type resource Engine {
     int32 capacity = 1;                  // the most channels a node carries (decision 38)
     int64 destinationSlot = 0;
     int64 clock = 0;                     // the first frame of the next quantum
+    int64 heldUntil = 0;                 // the frame a hold keeps the ring's commands back until (decision 124)
     int64 refusedCount = 0;
     int64 lateCount = 0;
     int64 lateMost = 0;                  // the most frames a late call landed after its frame (AUD-48)
@@ -550,12 +551,20 @@ type resource Engine {
         this.renderedCount = 0;
         this.walkedCount = 0;
         isize applied = 0;
-        bool more = true;
+        // A hold whose frame is past this quantum's keeps every command behind it in the ring until a quantum begins
+        // there (decision 124).
+        bool more = this.clock >= this.heldUntil;
         while (more) {
             Optional<Command> got = commands.pop();
             match (got) {
                 case Some(value: c): {
-                    this.apply(command: c, events: events);
+                    int64 held = c.heldTo();
+                    if (held > this.clock) {
+                        this.heldUntil = held;
+                        more = false;
+                    } else {
+                        this.apply(command: c, events: events);
+                    }
                     applied = applied + 1;
                 }
                 case None: { more = false; }
@@ -1898,6 +1907,7 @@ type resource Engine {
                 int64 p = this.parameterFor(id: id, index: i, frame: this.clock);
                 if (p >= 0) { this.automation.assign(parameter: p, value: v); }
             }
+            case LandAt(frame: f): {}   // reached: what was behind it is taken now (decision 124)
         };
     }
 

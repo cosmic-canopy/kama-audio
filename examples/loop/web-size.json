@@ -459,6 +459,18 @@
           },
           "code": 159475,
           "why": "AUD-53's third part sharpened for its mutations: the tests' seams homeOf and indexPlaces, which no program links (its C holds their prototypes alone, and the loop's isolated wasm is the same 284,035 B before brotli), shift the lines of graph.kama after them, so the line each trap site carries in the code is another number, which brotli takes otherwise."
+        },
+        {
+          "date": "2026-12-21",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 95296,
+            "loop.js": 13781,
+            "loop-worklet.js": 50486
+          },
+          "code": 159563,
+          "why": "the held flush (decision 124): the engine stopping at a hold's command and the command's text, in the wasm and in the page route's worklet instance alike"
         }
       ]
     },
@@ -882,6 +894,17 @@
           },
           "code": 108852,
           "why": "AUD-53's third part sharpened for its mutations: the tests' seams homeOf and indexPlaces, which no program links (its C holds their prototypes alone, and the loop's isolated wasm is the same 284,035 B before brotli), shift the lines of graph.kama after them, so the line each trap site carries in the code is another number, which brotli takes otherwise."
+        },
+        {
+          "date": "2026-12-21",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 95132,
+            "loop.js": 13650
+          },
+          "code": 108782,
+          "why": "the held flush (decision 124): the engine stopping at a hold's command and the command's text, which brotli takes 70 B smaller in this build's wasm, its bytes compressing otherwise around the drain"
         }
       ]
     },
@@ -1331,6 +1354,18 @@
           },
           "code": 157692,
           "why": "AUD-53's third part sharpened for its mutations: the tests' seams homeOf and indexPlaces, which no program links (its C holds their prototypes alone, and the loop's isolated wasm is the same 284,035 B before brotli), shift the lines of graph.kama after them, so the line each trap site carries in the code is another number, which brotli takes otherwise."
+        },
+        {
+          "date": "2026-12-21",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 93618,
+            "loop.js": 13777,
+            "loop-worklet.js": 50486
+          },
+          "code": 157881,
+          "why": "the held flush (decision 124): the engine stopping at a hold's command and the command's text, in the wasm and in the page route's worklet instance alike"
         }
       ]
     }

@@ -7216,6 +7216,14 @@ Those questions stay in kyoten's `audio.md`.
          (each voice playing or stolen, each start), so a red of choices is told apart from a red of the route.
      - **Why:** the rebuild's mixer then makes the live mixer's steals and node choices, so the hold covers the whole
        program under any timing, and a red left is the route's.
+     - **The held flush's shape,** asked the same day once the offline render was read, the owner taking
+       "holdUntil(time:) (Recommended)": `OfflineAudioContext.holdUntil(time:)`, the calls made from now landing no
+       earlier than that time's quantum, rounded up as a suspend's is. It sends a `LandAt` command before them, and the
+       engine, draining the ring at each quantum's top, stops at one whose frame is past its quantum until a quantum
+       begins there, so holds stack in the ring's order. The rebuild renders between the live updates with plain
+       updates, so nothing else is new. Turned down: deferring the offline render's flush on the program side, no
+       engine change, but a second hold made before the first lands, which the page route's lead of a quantum makes
+       common, needs a list of call counts and frames there, and calls made before a hold flushed first.
      - **Turned down:**
        - **the check alone:** the reproduced red goes, but the hold then passes only while no choice the rebuild makes
          differently is heard, and a steal by priority or `Quietest` can be heard. A stopgap;

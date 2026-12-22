@@ -236,6 +236,15 @@ type resource OfflineAudioContext implements BaseAudioContext {
         return Result::Ok(value: Unit::Unit);
     }
 
+    // Holds the calls made from now until the render reaches `time` (decision 124): they land together, in the order
+    // they were made, no earlier than the quantum at that time's frame (decision 3), rounded up to a quantum as a
+    // suspend's is, however many updates render before it. The render is not held: an update renders its declared
+    // frames and reads the way back at its own playhead. Calls made before it land as they would; a hold at the frames
+    // rendered holds nothing; a hold behind an earlier one lands its calls with the earlier one's. `InvalidState` when
+    // the time is negative or not finite, or its quantum is before the frames rendered, at the render's end or past it;
+    // `TooManyCommands` with the backlog full; and a refusal holds nothing.
+    public fn Result<Unit, AudioError> holdUntil(float64 time) { return this.render.holdAt(time: time); }
+
     // Web Audio's `currentTime`: the frames rendered so far over the sample rate, in seconds.
     public const fn float64 currentTime() { return this.state.currentTime(); }
 

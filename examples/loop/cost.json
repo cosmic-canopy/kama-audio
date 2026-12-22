@@ -115,6 +115,13 @@
           "context": 2864484,
           "buffer": 384200,
           "why": "AUD-53's third part, decision 123: the buffers' index by their samples' address, 8 bytes a place at the least power of two of places twice the buffers or more, 16,384 at the default 1,024 buffers; and 64 bytes besides natively (48 on wasm32), the index's Slots, the shift that places a hash and the count of places the last lookup read."
+        },
+        {
+          "date": "2026-12-21",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2864492,
+          "buffer": 384200,
+          "why": "the held flush (decision 124): the engine's frame a hold keeps the ring's commands back until, 8 bytes a context"
         }
       ]
     },
@@ -232,6 +239,13 @@
           "context": 2810392,
           "buffer": 384124,
           "why": "AUD-53's third part, decision 123: the buffers' index by their samples' address, 8 bytes a place at the least power of two of places twice the buffers or more, 16,384 at the default 1,024 buffers; and 64 bytes besides natively (48 on wasm32), the index's Slots, the shift that places a hash and the count of places the last lookup read."
+        },
+        {
+          "date": "2026-12-21",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2810400,
+          "buffer": 384124,
+          "why": "the held flush (decision 124): the engine's frame a hold keeps the ring's commands back until, 8 bytes a context"
         }
       ]
     }

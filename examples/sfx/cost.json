@@ -99,6 +99,14 @@
           "mixer": 55888,
           "buffers": 285360,
           "why": "AUD-53's fourth part: the mixer's update walks three lists of what has work, each an index's place and its members in one block of the mixer's memory, two of a pointer's width a place: the voices held and the freed voices whose start is unread, voiceCapacity places each, and the voice nodes playing, one a node."
+        },
+        {
+          "date": "2026-12-21",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2864492,
+          "mixer": 55888,
+          "buffers": 285360,
+          "why": "the held flush (decision 124): the engine's frame a hold keeps the ring's commands back until, 8 bytes a context"
         }
       ]
     },
@@ -200,6 +208,14 @@
           "mixer": 38264,
           "buffers": 284904,
           "why": "AUD-53's fourth part: the mixer's update walks three lists of what has work, each an index's place and its members in one block of the mixer's memory, two of a pointer's width a place: the voices held and the freed voices whose start is unread, voiceCapacity places each, and the voice nodes playing, one a node."
+        },
+        {
+          "date": "2026-12-21",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2810400,
+          "mixer": 38264,
+          "buffers": 284904,
+          "why": "the held flush (decision 124): the engine's frame a hold keeps the ring's commands back until, 8 bytes a context"
         }
       ]
     }

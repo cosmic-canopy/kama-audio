@@ -224,6 +224,9 @@ comptime uint8 WAITING_TARGET_NOW = 12;
 // A node with parameters past its own two takes chunks of the pool at its make (decision 105), each sent behind its
 // `Made` as a `Chain`, in the order its parameters fill them. An `Assign` sets a parameter's value outside any timeline:
 // a panner's option at its make, and an attribute at its setter (decision 106), rounded to a float32.
+//
+// A `LandAt` is an offline render's hold (decision 124): the audio side takes nothing behind it until the quantum at its
+// frame, so the calls made after `holdUntil` land there together, as a live run's landed where the device next rendered.
 type enum Command {
     Made(int64 node, NodeKind kind),
     Connect(int64 from, int64 to),
@@ -252,7 +255,8 @@ type enum Command {
     Attach(int64 node, int64 buffer),
     Loop(int64 node, bool loop, float64 start, float64 end),
     Chain(int64 node, int64 chunk),
-    Assign(int64 node, float32 value, uint8 param);
+    Assign(int64 node, float32 value, uint8 param),
+    LandAt(int64 frame);
 
     // The command as text, for a test's or a log's reading: `made gain 0:1`, `connect 0:1 to 1:1`, `start 0:1 at 256`,
     // `stop 0:1 at 300`, `release 0:1`, each node as its slot and generation.
@@ -409,6 +413,15 @@ type enum Command {
                 string who = parameterNamed(node: n, param: p);
                 return "assign ${who} to ${v}";
             }
+            case LandAt(frame: f): "land at ${f}";
+        };
+    }
+
+    // The frame a hold keeps what is behind it back until (decision 124), or -1 for every other command.
+    @noheap public const fn int64 heldTo() {
+        return match (this) {
+            case LandAt(frame: f): f;
+            case _: -1;
         };
     }
 

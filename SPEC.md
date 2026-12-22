@@ -4857,6 +4857,9 @@ path, with `reproducible-float` and `AUDIO_WAV` on.
     its last step heard past frame 144,000 and its last quantum silent; and cues 4 to 8 made before one update, at the
     eighth's 62,464, so the fifth shot steals the second before either starts, each play reported started at 62,464,
     the second shot's by the rule above;
+  - then a scene's record of its updates, held on an offline scene whose updates render 1,024 frames, three of them,
+    cue 0 made after the first: the playheads 1,024, 2,048 and 3,072, and cue 0 made before the second, started on
+    1,024 and stolen by none;
   - then the updates of `sfx live --hitch 610` replayed, crafted from a run this Mac made (RESEARCH.md § 20.6): its
     playheads 0, 29,440, 58,880, 88,320, 117,632, 146,816, 176,640 and 205,952, its cues made before its third to its
     seventh updates and starting at the playheads they settled. Its mixer still held the first three shots when the
@@ -7234,3 +7237,17 @@ node; the random one, which holds the lists to their tables, was written with th
   naming their members, by a left index's place kept; the voices against the list of those held, by a voice kept live
   at its free; the freed voices against those with a start to read, by a freed voice with no start to read kept
   listed; and the voice nodes against those playing, by a voice node at rest kept listed.
+
+### A live run replayed update for update (AUD-54, decision 124, 2026-12-21)
+
+**13 mutations of the held flush on `e5db0e6`: 13 caught** (`.scratch/`'s runner, the tests natively in debug in a
+worktree, each file restored byte for byte; kama refused none). Of the ten `hold` cases, nine were red against a stub
+that took the hold and held nothing; the tenth, a hold at the frames rendered holding nothing, was green on its first
+run and proved here.
+- **Caught** (13):
+  - **the engine's drain** (5): commands taken whatever the hold; taken a quantum past it; a hold at the clock holding;
+    a hold reached and never kept; a hold reached and the drain going on past it;
+  - **the command** (2): `heldTo` naming no frame; the command said as another;
+  - **`holdAt`** (5): its frame rounded down; a hold at the frames rendered refused (the case green on its first run);
+    a hold at the end taken; a hold with the backlog full taken; a time with no frame taken;
+  - **`holdUntil`** (1): holding nothing.

@@ -31,7 +31,7 @@ import {
 
 export {
     QUANTUM, SCENE_QUANTA, SCENE_FRAMES, CUES, Scene, mixerOptions, fileName, soundsDecoded, scriptedLandings, framesFor,
-    hitchHeld, hitchCrafted, stealsCrafted, renderScene, replayScene, LiveRun, framesAt,
+    hitchHeld, hitchCrafted, stealsCrafted, recordHeld, renderScene, replayScene, LiveRun, framesAt,
 };
 
 comptime int64 QUANTUM = 128;
@@ -987,6 +987,43 @@ unsafe fn Optional<AudioBuffer> replayScene(const ref LiveRun run, ref DynamicAr
             := Optional::None;
         }
     };
+}
+
+// The record a scene keeps of its updates (decision 124), held on an offline scene whose updates render 1,024 frames
+// each, three of them, cue 0 made after the first: "" when it holds the playhead each settled, 1,024, 2,048 and 3,072,
+// and cue 0 made before the second, started on 1,024 and stolen by none; or what it holds instead.
+unsafe fn string recordHeld(ref DynamicArray<AudioBuffer> sounds) {
+    string why = "";
+    Optional<Scene<OfflineAudioContext>> made = offlineScene(frames: SCENE_FRAMES, perUpdate: 1024, sounds: sounds, why: why);
+    Scene<OfflineAudioContext> scene = match (give made) { case Some(value: s): give s; case None: { return why; } };
+    Result<RenderRequest, AudioError> began = scene.context().startRendering();
+    match (give began) {
+        case Ok(value: q): {}
+        case Err(error: e): { return "the render was refused: " + e.message(); }
+    };
+    scene.update();
+    string off = scene.performDue();
+    if (!off.isEmpty()) { return off; }
+    scene.update();
+    scene.update();
+    LiveRun run = scene.run();
+    string heads = "";
+    isize u = 0;
+    while (u < run.updates()) {
+        int64 h = run.playheadOf(update: u);
+        heads = u == 0 ? "${h}" : heads + ", ${h}";
+        u = u + 1;
+    }
+    if (heads != "1024, 2048, 3072") { return "its updates' playheads were kept as ${heads}, where 1024, 2048, 3072 were settled"; }
+    isize cues = run.cues();
+    if (cues != 1) { return "it kept ${cues} cues, where 1 was made"; }
+    int64 before = run.madeBefore(cue: 0);
+    int64 start = run.startOf(cue: 0);
+    int64 by = run.stolenOf(cue: 0);
+    if (before != 1 || start != 1024 || by != -1) {
+        return "it kept cue 0 made before update ${before}, started on ${start} and stolen by ${by}, where 1, 1024 and -1 were due";
+    }
+    return "";
 }
 
 // `scene`'s render going on: started, its request kept in `request`, or resumed from its suspend. "" or why not.

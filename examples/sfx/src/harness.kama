@@ -11,7 +11,7 @@
 //   its last quantum silent;
 // - cues 4 to 8 made before one update, as a frame late by 66 quanta makes them: the shot of cue 4 is stolen before the
 //   update that would start it, never heard, and put where they landed, each play reported there.
-// And a live run's updates replayed (decision 124): those of `sfx live --hitch 610`, its mixer still holding the first
+// And a scene's record of its updates, for its replay, and a live run's updates replayed (decision 124): those of `sfx live --hitch 610`, its mixer still holding the first
 // three shots when the fourth and the fifth were made, steal cues 3 and 4 as it did, and a record of no steal is refused.
 
 file @compileFor(!SFX_PLAYER);
@@ -19,7 +19,7 @@ file @compileFor(!SFX_PLAYER);
 import {
     core::println, std::collections::DynamicArray, std::collections::FixedArray, audio::AudioBuffer, audio::AudioError,
     QUANTUM, SCENE_FRAMES, CUES, soundsDecoded, scriptedLandings, renderScene, goldenHeld, stealsCrafted, replayScene,
-    LiveRun,
+    LiveRun, recordHeld,
 };
 
 export { offline };
@@ -203,6 +203,13 @@ unsafe fn uint8 offline() {
         println(s: "ok   sfx, offline: cues 4 to 8 made before one update, the shot of cue 4 stolen before it started is put where they landed");
     } else {
         println(s: "FAIL sfx, offline: cues 4 to 8 made before one update: " + stalled);
+        failed = failed + 1;
+    }
+    string record = recordHeld(sounds: sounds);
+    if (record.isEmpty()) {
+        println(s: "ok   sfx, offline: a scene keeps the playhead each update settled, and each cue's update, start and steal, for its replay");
+    } else {
+        println(s: "FAIL sfx, offline: a scene's record of its updates: " + record);
         failed = failed + 1;
     }
     string replayed = hitchReplayed(sounds: sounds);

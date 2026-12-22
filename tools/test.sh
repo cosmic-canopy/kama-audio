@@ -1397,6 +1397,7 @@ for host in native wasm; do
             '^ok   sfx, offline: the steal rule takes the oldest of three shots stolen at the limit of 3 ' \
             '^ok   sfx, offline: 13 cues over ' '^ok   golden sfx$' '^ok   sfx, offline: a scene whose last play landed 40 quanta late ' \
             '^ok   sfx, offline: cues 4 to 8 made before one update, ' \
+            '^ok   sfx, offline: a scene keeps the playhead each update settled, ' \
             '^ok   sfx, offline: a live run hitched by 610 ms, replayed update for update, steals cues 3 and 4 by 7 and 8 ' \
             '^sfx: offline, 0 failed$'
         if [ "$host" = native ]; then

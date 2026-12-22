@@ -267,6 +267,18 @@
           },
           "code": 178499,
           "why": "sfx's live hold replayed (decision 124): each shot held to the steal rule as it is made and the play it stole recorded, and each update's playhead kept, in the scene its player plays"
+        },
+        {
+          "date": "2026-12-22",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 113991,
+            "sfx.js": 13900,
+            "sfx-worklet.js": 50486
+          },
+          "code": 178377,
+          "why": "the worklet's first frame from every quantum (AUD-52, decision 125): the page route's processor reads currentFrame at each quantum it renders, less the frames it rendered before, and posts each rise, which the page keeps as it comes; 106 B more of JS and 53 B more of wasm before brotli, which brotli packs 163 B smaller in sfx's wasm, so the build is 122 B less"
         }
       ]
     },
@@ -514,6 +526,17 @@
           },
           "code": 128017,
           "why": "sfx's live hold replayed (decision 124): each shot held to the steal rule as it is made and the play it stole recorded, and each update's playhead kept, in the scene its player plays"
+        },
+        {
+          "date": "2026-12-22",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 114401,
+            "sfx.js": 13719
+          },
+          "code": 128120,
+          "why": "the worklet's first frame from every quantum (AUD-52, decision 125): the worklet route's callback reads currentFrame at each quantum, less the frames it rendered before, and keeps the greatest; 37 B more of wasm before brotli, the JS unchanged"
         }
       ]
     }

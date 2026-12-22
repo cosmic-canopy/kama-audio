@@ -86,7 +86,10 @@ typedef struct control {
     int32_t node;
     int32_t worker;    /* opened off the page: the page publishes what only it can read (decision 63) */
     int32_t page;      /* where `worker`, the page's state as it last published it: 0 stopped, 1 running, 2 closed */
-    int64_t first;     /* the worklet's currentFrame at its first callback, -1 before */
+    int64_t placed;    /* where the device's frames are on the context's clock, the context's frame less the device's:
+                          the greatest of the worklet's currentFrame less the frames rendered before it, read at every
+                          callback, since a read that lags only lowers it (decision 125); -1 before the first */
+    int64_t rendered;  /* the frames the worklet route's callbacks have rendered, kept on the worklet's thread */
     int64_t room;      /* the stack left below the worklet's first callback, in bytes, -1 before */
     kama_audio_web_render render;
     void *user;
@@ -220,14 +223,17 @@ static bool process(int numInputs, const AudioSampleFrame *inputs, int numOutput
         __atomic_store_n(&c->inside, 0, __ATOMIC_SEQ_CST);
         return false;   /* emscripten copies nothing back: the browser's own silence */
     }
-    if (__atomic_load_n(&c->first, __ATOMIC_RELAXED) < 0) {
+    int64_t placed = __atomic_load_n(&c->placed, __ATOMIC_RELAXED);
+    if (placed < 0) {
         int64_t room = (int64_t)emscripten_stack_get_current() - (int64_t)emscripten_stack_get_end();
         __atomic_store_n(&c->room, room, __ATOMIC_RELAXED);
-        double frame = EM_ASM_DOUBLE({ return globalThis['currentFrame']; });
-        __atomic_store_n(&c->first, (int64_t)frame, __ATOMIC_RELEASE);
     }
+    double frame = EM_ASM_DOUBLE({ return globalThis['currentFrame']; });
+    int64_t seen = (int64_t)frame - c->rendered;
+    if (seen > placed) __atomic_store_n(&c->placed, seen, __ATOMIC_RELEASE);
     AudioSampleFrame *out = &outputs[0];
     c->render(c->user, out->data, out->numberOfChannels, 1, out->samplesPerChannel, out->samplesPerChannel);
+    c->rendered += out->samplesPerChannel;
     __atomic_store_n(&c->inside, 0, __ATOMIC_SEQ_CST);
     return true;
 }
@@ -296,7 +302,8 @@ static void begun(control *c, int32_t context, int32_t channels, int64_t events)
     c->node = 0;
     c->worker = 0;
     c->page = 0;
-    c->first = -1;
+    c->placed = -1;
+    c->rendered = 0;
     c->room = -1;
     c->render = NULL;
     c->user = NULL;
@@ -325,8 +332,8 @@ void kama_audio_web_start(int32_t context, void *block, int64_t bytes, int32_t c
 }
 
 /* The page route's start's events, on the page's thread (kama_audio_webjs_page_begin): 1 the start ended, `value` the
-   node's handle or 0; 2 it failed; 3 the far side's first rendered frame; 4 the far side was lost, its open or its
-   processor having thrown. */
+   node's handle or 0; 2 it failed; 3 where the far side's frames are placed, each time that rises (decision 125); 4 the
+   far side was lost, its open or its processor having thrown. */
 static void page_event(void *block, int32_t kind, double value) {
     control *c = (control *)block;
     if (kind == 1) {
@@ -336,7 +343,7 @@ static void page_event(void *block, int32_t kind, double value) {
         __atomic_store_n(&c->failed, 1, __ATOMIC_SEQ_CST);
         ended(c);
     } else if (kind == 3) {
-        if (__atomic_load_n(&c->first, __ATOMIC_RELAXED) < 0) __atomic_store_n(&c->first, (int64_t)value, __ATOMIC_RELEASE);
+        __atomic_store_n(&c->placed, (int64_t)value, __ATOMIC_RELEASE);   /* the processor posts only a rise, in order */
     } else if (kind == 4) {
         __atomic_store_n(&c->failed, 1, __ATOMIC_SEQ_CST);
     }
@@ -438,13 +445,13 @@ static void heard(int32_t context, const control *c, int64_t *out) {
     out[1] = 0;
     out[2] = 0;
     out[3] = 0;
-    int64_t first = __atomic_load_n(&c->first, __ATOMIC_ACQUIRE);
-    if (first < 0 || __atomic_load_n(&c->closed, __ATOMIC_SEQ_CST)) return;
+    int64_t placed = __atomic_load_n(&c->placed, __ATOMIC_ACQUIRE);
+    if (placed < 0 || __atomic_load_n(&c->closed, __ATOMIC_SEQ_CST)) return;
     double page[6] = { 0, 0, 0, 0, 0, -1 };
     kama_audio_webjs_timestamp(context, page);
     double rate = page[5];
     if (rate <= 0 || page[1] <= 0) return;
-    int64_t frame = (int64_t)llround(page[0] * rate) - first;
+    int64_t frame = (int64_t)llround(page[0] * rate) - placed;
     if (frame < 0) return;
     out[0] = 1;
     out[1] = frame;
@@ -487,9 +494,13 @@ void kama_audio_web_unwatch(void *block) {
     if (__atomic_load_n(&c->worker, __ATOMIC_RELAXED)) kama_audio_webjs_unwatch(block);
 }
 
+int64_t kama_audio_web_offset(const void *block) {
+    return __atomic_load_n(&((const control *)block)->placed, __ATOMIC_ACQUIRE);
+}
+
 int64_t kama_audio_web_room(const void *block) {
     const control *c = (const control *)block;
-    return __atomic_load_n(&c->first, __ATOMIC_ACQUIRE) < 0 ? -1 : __atomic_load_n(&c->room, __ATOMIC_RELAXED);
+    return __atomic_load_n(&c->placed, __ATOMIC_ACQUIRE) < 0 ? -1 : __atomic_load_n(&c->room, __ATOMIC_RELAXED);
 }
 
 void kama_audio_web_hint(int32_t context, double *out) { kama_audio_webjs_hint(context, out); }

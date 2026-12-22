@@ -471,6 +471,18 @@
           },
           "code": 159563,
           "why": "the held flush (decision 124): the engine stopping at a hold's command and the command's text, in the wasm and in the page route's worklet instance alike"
+        },
+        {
+          "date": "2026-12-22",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 95278,
+            "loop.js": 13818,
+            "loop-worklet.js": 50486
+          },
+          "code": 159582,
+          "why": "the worklet's first frame from every quantum (AUD-52, decision 125): the page route's processor reads currentFrame at each quantum it renders, less the frames it rendered before, and posts each rise, which the page keeps as it comes; 106 B more of JS and 53 B more of wasm before brotli"
         }
       ]
     },
@@ -905,6 +917,17 @@
           },
           "code": 108782,
           "why": "the held flush (decision 124): the engine stopping at a hold's command and the command's text, which brotli takes 70 B smaller in this build's wasm, its bytes compressing otherwise around the drain"
+        },
+        {
+          "date": "2026-12-22",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 95262,
+            "loop.js": 13650
+          },
+          "code": 108912,
+          "why": "the worklet's first frame from every quantum (AUD-52, decision 125): the worklet route's callback reads currentFrame at each quantum, less the frames it rendered before, and keeps the greatest; 37 B more of wasm before brotli, the JS unchanged"
         }
       ]
     },
@@ -1366,6 +1389,18 @@
           },
           "code": 157881,
           "why": "the held flush (decision 124): the engine stopping at a hold's command and the command's text, in the wasm and in the page route's worklet instance alike"
+        },
+        {
+          "date": "2026-12-22",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 93674,
+            "loop.js": 13818,
+            "loop-worklet.js": 50486
+          },
+          "code": 157978,
+          "why": "the worklet's first frame from every quantum (AUD-52, decision 125): the page route's processor reads currentFrame at each quantum it renders, less the frames it rendered before, and posts each rise, which the page keeps as it comes, as the page build's"
         }
       ]
     }

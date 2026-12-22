@@ -3721,8 +3721,11 @@ hand. Built before the context, which is its first user, so the context's own lo
   thread's record from the stack's low end into the program's thread list and never unlinks it, so the next worklet's
   start would write into a block given back. One block for each device opened, for the program's life.
 - **`timestamp()` is the page's** (decision 63), read at the call on the page, or the latest the page published:
-  - its frame is the output timestamp's `contextTime` times the rate, less the worklet's `currentFrame` at its first
-    callback;
+  - its frame is the output timestamp's `contextTime` times the rate, less where the device's frames are placed: the
+    greatest of the worklet's `currentFrame` less the frames rendered before it, read at every callback for the
+    context's life (decision 125). Chromium's render thread sets `currentFrame` only when it takes the graph's lock on a
+    try, so a read can lag by quanta but never leads, and a lagging read only lowers the value (RESEARCH.md § 18.6).
+    The frame is known from the first callback, and steps back only by a lag that callback's read hid;
   - its moment is `performanceTime` on kama's clock, the page's `emscripten_get_now()` read with it less the
     timestamp's age (RESEARCH.md § 18);
   - its latency is the page's `outputLatency`;
@@ -4457,8 +4460,8 @@ route by message describes. `kama run` serves such a build unisolated, as a page
   processor makes a pool of 32 buffers of 1 KiB with itself, never in a quantum, and answers the far side whether one is
   in hand. A post goes into one, or, larger than every one in hand, into a new one of a power of two from 1 KiB that
   replaces one, the only buffer it makes after; each is transferred with the count it made (decision 81). Each quantum is filled into the far side's block and copied to the output once the far side renders; its
-  first such quantum posts its `currentFrame`, which places the timestamp's frames as the worklet's first callback does
-  on the shared route (decision 58). A factory that fails, an instance with no far side, a host of 0, or an open that
+  each such quantum reads its `currentFrame` less the frames the far side rendered before it, and posts it each time
+  that rises, which places the timestamp's frames as the shared route's callbacks do (decisions 58 and 125). A factory that fails, an instance with no far side, a host of 0, or an open that
   finds no room is posted back, each by its own cause, and the device reads `Closed`.
   **A processor that throws** (a trap in the far side's instance, say) is reported by its node's `processorerror`,
   after which the browser renders the node as silence: the page reports the far side lost, and the device reads
@@ -4913,7 +4916,9 @@ path, with `reproducible-float` and `AUDIO_WAV` on.
     - the count is the processor's own, not the worklet's `currentFrame`, which Chromium sets at each quantum's end
       only when it takes the graph's lock at a try (`BaseAudioContext::UpdateWorkletGlobalScopeOnRenderingThread`),
       so a quantum rendered while the page's thread holds that lock is labelled as the one before. Seen: one quantum
-      in 10 runs of 1,168 on the page route in Chrome for Testing, the count unbroken and the tape held;
+      in 10 runs of 1,168 on the page route in Chrome for Testing, the count unbroken and the tape held. The run
+      prints how many of its quanta read a `currentFrame` behind its count less the greatest seen, and how far its
+      first read was behind the greatest: the lag the device's placement must outlast (decision 125);
     - the recorder has one output, silent, connected to the destination, so it is pulled with the graph each
       quantum. A node with no output connected is one of Chromium's automatic pull nodes, processed after the graph
       only when their list's lock is taken at a try (`DeferredTaskHandler::ProcessAutomaticPullNodes`), so a quantum
@@ -7270,3 +7275,23 @@ and the steal rule's crafted plays against one that took every play.
   - **the scripted steals' check switched off** (1): dropped, as a mutation of a check, not of the code under it. The
     golden holds the same outcome, each shot stolen in the scripted scene still sounding, and the steal rule holds
     each steal as it is made.
+
+### The worklet's first frame, from every quantum (AUD-52, decision 125, 2026-12-22)
+
+The two `placed` cases, one a route (`web device: a first read of the worklet's currentFrame a quantum behind, …`
+and its `web page:` twin), were red on the read-once code in both pinned browsers, debug, each "placed at 1048448,
+-128 from the 1048576 its true reads put them at", every other case green. Each shadows the worklet's `currentFrame`
+with a scripted clock, a module added before the device's own (`tests/js/page.js`'s `audiotests_shadow`): its first
+read a quantum behind, the next eight true, and from the tenth two quanta behind. So reading once is a quantum off,
+keeping the latest or the least is two, and only the greatest of every read is where the true reads put the frames.
+
+**13 mutations of the placement: 13 caught** (`.scratch/aud52/mutate.py`, each the web device's or the page route's
+leg in Chrome for Testing, debug, its baseline passed first, each file restored byte for byte; kama refused none).
+Each was caught by its route's `placed` case; the five marked † turned a timestamp case red as well.
+- **The worklet route** (7, `csrc/kama_audio_web.c`): read only at the first callback; the latest kept; the least
+  kept; the frames rendered not subtracted †; never counted †; counted before the quantum's read; a start leaving the
+  count its block held before † (caught because the allocator hands a device the block an earlier one gave back).
+- **The page route** (6, `js/kama_audio_page.js` and the page's `page_event`): posted at the first quantum only; every
+  read posted; the least posted; the frames rendered not subtracted †; never counted †; the page keeping the first it
+  was told. Every read posted is caught because the page takes each post as it comes, so the rule that keeps the
+  greatest is the processor's alone.

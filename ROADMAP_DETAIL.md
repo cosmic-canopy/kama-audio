@@ -355,39 +355,6 @@ From the audit of 2026-12-16 (AUD-47's section).
 - **Done:** AUD-30's virtual voices built on it (decision 116, AUD-30's second part, step 3): a paused voice a steal
   takes goes virtual and keeps its place.
 
-<a id="first-frame"></a>
-## AUD-52: the worklet's first frame, from more than one quantum
-
-Found by `examples/sfx`'s live web run (2026-12-20; AGENTS.audio.md, step 7's second part, its reader).
-- **What goes wrong.** The web device places its frames on the context's clock by the worklet's `currentFrame` at
-  its first callback, read once on each route (`csrc/kama_audio_web.c`'s `process`, `js/kama_audio_page.js`'s
-  processor), and the output timestamp (decision 58) is the context's frame less that. Chromium sets `currentFrame`
-  at each quantum's end only when it takes the graph's lock at a try
-  (`BaseAudioContext::UpdateWorkletGlobalScopeOnRenderingThread`, read at 157.0.8103.50), so a quantum rendered
-  while the page's thread holds that lock reads the frame of the one before. A first callback that reads so leaves
-  every output timestamp a quantum, 128 frames, ahead for the context's life.
-- **How often:** in the sfx run's recorder, 1 quantum of 11,680 over 10 runs on the page route in Chrome for
-  Testing 157 on the Mac at a load of 7 to 9, its own count unbroken; the first callback's own odds are not
-  measured, and a context's start is when the page's thread most often holds that lock.
-  - **On a page of plain JS that connects and disconnects two nodes** (`.scratch/chromium/repro/`, 2026-12-21,
-    headless Chrome for Testing 157): 1,581 and 1,595 of 3,720 quanta read a `currentFrame` behind the
-    processor's own count, and the lag stacks, four quanta in a row leaving it 512 frames behind; with the page
-    idle, none of 3,732. An `OfflineAudioContext` does it too, 788 of 750,000 quanta, none idle. Firefox 160 under
-    the same page: none of 2,872. So the read can lag by more than one quantum, and the greatest seen stays the
-    rule.
-  - **At a context's start** (RESEARCH.md § 18.6, 2026-12-22): the first read 256 frames behind in 36 of 60 fresh
-    contexts with the page idle and 42 of 60 with a recorder made at the start, so most of Chrome's starts left the
-    timestamp 5.3 ms ahead; a stale read, not a quantum the node missed. Firefox 160: none in 120.
-- **What it builds** (decision 125), test-first on a faked read: the offset between the context's frames and the
-  device's is constant, and a read that lags only lowers it, so each route reads `currentFrame` at every quantum and
-  keeps the greatest of it less the frames rendered, the page route's processor posting it only when it rises. The
-  timestamp is known from the first callback and moves back when a truer read comes.
-- **Upstream:** a report to Chromium, drafted in `.scratch/chromium/` with that page as its repro and the three
-  source files read at the tag, since Web Audio has `currentFrame` the frame of the block being processed. It is
-  the owner's to file; its tracker is not yet searched for a duplicate.
-- **Done:** a faked first read a quantum behind leaves the output timestamp where a true one does, on both routes,
-  and the recorder's count of lagging labels is said by a case.
-
 <a id="music"></a>
 ## AUD-31: adaptive music
 

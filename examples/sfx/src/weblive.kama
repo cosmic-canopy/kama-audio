@@ -35,6 +35,7 @@ export { live };
 extern "sfx.h";
 extern fn int32 sfx_tap();
 extern fn int32 sfx_read(UnsafePtr<float32> left, UnsafePtr<float32> right, int32 capacity, UnsafePtr<float64> frame);
+extern fn void sfx_lagged(UnsafePtr<float64> out);
 
 comptime int32 RUN = 32768;                 // the most frames one read, or one crafted run, takes
 comptime int64 TAPE = 480000;               // the most frames the tape holds, 10 s at 48 kHz
@@ -376,6 +377,13 @@ type resource LiveWeb implements App {
 
     unsafe fn void end(uint8 code) {
         match (this.scene) { case Some(value: s): { Result<Unit, AudioError> r = s.context().close(); } case None: { } };
+        // How often the browser's currentFrame lagged in this run (AUD-52, decision 125), as the recorder read it.
+        InlineArray<float64>#(3) lag = [0.0; (3)];
+        sfx_lagged(out: addr(of: lag[0]));
+        int64 behind = cast<int64>(lag[0]);
+        int64 quanta = cast<int64>(lag[1]);
+        int64 first = cast<int64>(lag[2]);
+        println(s: "sfx: live, web, the recorder: ${behind} of ${quanta} quanta read a currentFrame behind its own count, its first ${first} frames behind the greatest");
         if (code == 0) {
             int32 n = this.reads;
             int64 had = this.filled;

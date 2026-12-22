@@ -12,6 +12,9 @@
 //   - The count is the processor's own, not the worklet's `currentFrame`: Chromium sets that at each quantum's end
 //     only when it takes the graph's lock at a try (BaseAudioContext::UpdateWorkletGlobalScopeOnRenderingThread), so
 //     a quantum rendered while the page's thread holds the lock is labelled as the one before.
+//   - Each post also carries how many quanta would have been labelled early (AUD-52, decision 125): those whose
+//     `currentFrame` less the recorder's count fell below the greatest that difference reached before them, the quanta
+//     fed, and how far the first fell below the greatest at the end. `sfx_lagged` reads them, as of the newest post.
 //   - The recorder has an output, silent, connected to the destination, so the destination pulls it with the graph
 //     each quantum. A node with no output connected is one of Chromium's automatic pull nodes, processed after the
 //     graph only when their list's lock is taken at a try (DeferredTaskHandler::ProcessAutomaticPullNodes), so a
@@ -51,14 +54,18 @@ addToLibrary({
     var context = newest['context'];
     // The processor runs in the worklet's scope, so it is text here, as it is written: Closure reads none of it.
     var code = "registerProcessor('sfx-recorder', class extends AudioWorkletProcessor {" +
-      " constructor() { super(); this.fed = 0; }" +
+      " constructor() { super(); this.fed = 0; this.quanta = 0; this.behind = 0; this.most = 0; this.first = 0; }" +
       " process(inputs) {" +
       " var i = inputs[0];" +
       " var n = i.length > 0 ? i[0].length : 128;" +
       " var l = new Float32Array(n);" +
       " var r = new Float32Array(n);" +
       " if (i.length > 0) { l.set(i[0]); r.set(i.length > 1 ? i[1] : i[0]); }" +
-      " this.port.postMessage({f: this.fed, l: l, r: r}, [l.buffer, r.buffer]);" +
+      " var at = currentFrame - this.fed;" +
+      " if (this.quanta === 0) { this.first = at; this.most = at; } else if (at < this.most) this.behind++; else this.most = at;" +
+      " this.quanta++;" +
+      " this.port.postMessage({f: this.fed, l: l, r: r, b: this.behind, q: this.quanta, g: this.most - this.first}," +
+      " [l.buffer, r.buffer]);" +
       " this.fed += n;" +
       " return true;" +
       " } });";
@@ -70,7 +77,9 @@ addToLibrary({
         'channelCount': 2, 'channelCountMode': 'explicit', 'channelInterpretation': 'speakers',
       });
       node['port']['onmessage'] = (e) => {
-        sfxTap['queue'].push(e['data']);
+        var d = e['data'];
+        sfxTap['lag'] = [d['b'], d['q'], d['g']];
+        sfxTap['queue'].push(d);
         if (sfxTap['state'] === 2) sfxTap['state'] = 3;
       };
       newest['connect'](node);
@@ -79,6 +88,13 @@ addToLibrary({
       sfxTap['state'] = 2;
     }, () => { sfxTap['state'] = -1; });
     return 0;
+  },
+  // The recorder's labels that would have lagged, as of its newest post: the quanta whose `currentFrame` fell behind its
+  // count, the quanta fed, and the frames its first read fell behind the greatest, as three doubles at `out`.
+  sfx_lagged__deps: ['$sfxTap', '$HEAPF64'],
+  sfx_lagged: (out) => {
+    var l = sfxTap['lag'] || [0, 0, 0];
+    for (var i = 0; i < 3; i++) HEAPF64[(out >> 3) + i] = l[i];
   },
   sfx_read__deps: ['$sfxTap', '$HEAPF32', '$HEAPF64'],
   sfx_read: (left, right, capacity, frame) => {

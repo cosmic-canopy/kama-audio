@@ -17,3 +17,8 @@ int32_t audiotests_scan(double v0, double v1, double v2, double v3);
    1 running, 2 closed, 3 another; -1 with no node), currentTime, its output timestamp's contextTime and
    performanceTime, performance.now(), baseLatency and outputLatency. */
 void audiotests_browser_clock(double *out);
+/* The placement cases' scripted clock (decision 125): the next context's worklet reads a `currentFrame` of `placedAt` plus
+   `quantum` frames a read, its first read a quantum behind and every read from the tenth on two quanta behind; and the
+   browser's own put back when no context took it. */
+void audiotests_shadow(double placedAt, double quantum);
+void audiotests_unshadow(void);

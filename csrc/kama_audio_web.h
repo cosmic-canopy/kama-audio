@@ -129,6 +129,9 @@ void kama_audio_web_suspend_behind(int32_t context);
 void kama_audio_web_unwatch(void *block);
 /* For the tests: the stack left below the worklet's first callback, in bytes, -1 before it (decision 68). */
 int64_t kama_audio_web_room(const void *block);
+/* For the tests: where the device places its frames on the context's clock, the context's frame less the device's
+   (decisions 58 and 125), -1 before its first callback. */
+int64_t kama_audio_web_offset(const void *block);
 /* For the tests: the audio objects the page has registered, contexts and nodes; 0 in a build without -sAUDIO_WORKLET. */
 int32_t kama_audio_web_objects(void);
 /* For the tests: the page's contexts this package made whose close was never asked of the page; 0 in a build without

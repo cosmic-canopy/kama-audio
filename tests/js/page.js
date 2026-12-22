@@ -34,6 +34,40 @@ addToLibrary({
   // 1 when the page is cross-origin isolated, so shares its memory, 0 when it is not.
   audiotests_isolated: () => (globalThis['crossOriginIsolated'] ? 1 : 0),
 
+  // The placement cases' scripted clock (decision 125): the next context's first module is preceded by one that replaces
+  // its worklet's `currentFrame` with a count of its reads, `placedAt` plus `quantum` frames a read, the first read a quantum
+  // behind and every read from the tenth on two quanta behind, as Chromium's lags leave it. A device that reads it once a
+  // quantum and keeps the greatest of it less the frames rendered places its frames at `placedAt`. Made once, by the next
+  // `addModule` of any context, which puts the browser's own back; `audiotests_unshadow` puts it back unused. Run on the
+  // page's thread, where the contexts are, whether `main` runs there or in a worker.
+  $audiotestsShadow: [null],
+  audiotests_shadow__deps: ['$audiotestsShadow'],
+  audiotests_shadow__proxy: 'sync',
+  audiotests_shadow: (placedAt, quantum) => {
+    var was = audiotestsShadow[0];
+    if (was) globalThis['AudioWorklet']['prototype']['addModule'] = was;
+    var text = "(() => { var g = globalThis, k = 0; Object.defineProperty(g, 'currentFrame', {configurable: true, " +
+               "get() { var n = k++; return " + placedAt + " + " + quantum + " * n - (n === 0 ? " + quantum +
+               " : n >= 10 ? " + (2 * quantum) + " : 0); }}); })();";
+    var url = URL['createObjectURL'](new Blob([text], {'type': 'text/javascript'}));
+    var proto = globalThis['AudioWorklet']['prototype'];
+    var real = proto['addModule'];
+    audiotestsShadow[0] = real;
+    proto['addModule'] = function(src, options) {
+      proto['addModule'] = real;
+      audiotestsShadow[0] = null;
+      var w = this;
+      return real.call(w, url).then(() => real.call(w, src, options));
+    };
+  },
+  audiotests_unshadow__deps: ['$audiotestsShadow'],
+  audiotests_unshadow__proxy: 'sync',
+  audiotests_unshadow: () => {
+    var real = audiotestsShadow[0];
+    if (real) globalThis['AudioWorklet']['prototype']['addModule'] = real;
+    audiotestsShadow[0] = null;
+  },
+
   // The page route's output, read for a case: an AnalyserNode on the newest worklet node the package registered, both
   // channels mixed as the analyser mixes them, keeping its largest window, 32,768 frames (0.68 s at 48 kHz), so a read
   // sees what played since the last one on a page whose frames come up to half a second apart. `audiotests_tapped`

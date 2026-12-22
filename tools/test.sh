@@ -2679,6 +2679,7 @@ for route in isolated page; do
                     failed=1
                 fi
                 sfxHeld "$log" "$what" "$mode" "^sfx: live, web, on the $route route\$" "$hitched" "$landed" \
+                    '^sfx: live, web, the recorder: [0-9]+ of [0-9]+ quanta read a currentFrame behind its own count, its first [0-9]+ frames behind the greatest$' \
                     '^ok   sfx, live, web: the hold refuses a tape begun at the first sound, ' \
                     '^ok   sfx, live, web: the reader keeps a silence of 40,960 frames between two sounds frame for frame, ' \
                     '^ok   sfx, live, web: the hitch.s guard takes a run at a quarter of real time, ' \

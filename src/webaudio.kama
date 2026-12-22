@@ -66,6 +66,7 @@ extern fn void kama_audio_web_start(int32 context, UnsafePtr block, int64 bytes,
                                     DeviceRender render, UnsafePtr user, PagePublish publish, UnsafePtr reading);
 extern fn void kama_audio_web_unwatch(UnsafePtr block);
 extern fn int64 kama_audio_web_room(UnsafeConstPtr<uint8> block);
+extern fn int64 kama_audio_web_offset(UnsafeConstPtr<uint8> block);
 extern fn int32 kama_audio_web_objects();
 extern fn int32 kama_audio_web_contexts();
 extern fn void kama_audio_web_resume(int32 context, UnsafePtr block);
@@ -181,6 +182,7 @@ type resource WebAudioDevice implements AudioDevice {
     friend audiotests::webGuardIn[guardOnly];
     friend audiotests::webControlBytesIn[controlBytes];
     friend audiotests::webStackRoomIn[stackRoom];
+    friend audiotests::webOffsetIn[framesPlaced];
     friend audiotests::webPublishedIn[publishedBytes, publishedBlocks];
     friend audiotests::webPageObjectsIn[pageObjects, pageContexts];
     friend audiotests::webPageCountsIn[pageCounts];
@@ -456,6 +458,13 @@ type resource WebAudioDevice implements AudioDevice {
     private unsafe const fn int64 stackRoom() {
         if (this.context == 0) { return -1; }
         return kama_audio_web_room(block: cast<UnsafeConstPtr<uint8>>(this.block));
+    }
+
+    // Where it places its frames on the context's clock, the context's frame less its own (decisions 58 and 125), or -1
+    // before its first callback.
+    private unsafe const fn int64 framesPlaced() {
+        if (this.context == 0) { return -1; }
+        return kama_audio_web_offset(block: cast<UnsafeConstPtr<uint8>>(this.block));
     }
 
     // The close's guard alone, the page's context still running: no render follows its return (decision 66).

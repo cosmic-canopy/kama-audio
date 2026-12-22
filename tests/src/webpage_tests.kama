@@ -21,13 +21,16 @@ import { Tally, core::println, std::app::App, std::app::Lifecycle, std::app::Pac
          audio::DeviceRequest, audio::DeviceFormat, audio::DeviceError, audio::DeviceState, audio::AudioContext,
          audio::AudioContextOptions, audio::AudioContextState, audio::AudioTimestamp, audio::AudioError, audio::AudioBuffer,
          audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, audio::AudioDestinationNode, audio::GainNode,
-         audio::AudioParam, realtimeRefusedIn, contextStateNamed,
-         bufferOf, named, webPageObjectsIn, stateNamed, openedAs, buildKind, webTellErrorIn, eventsTakenFrom };
+         audio::AudioParam, audio::DeviceRender, audio::DeviceTimestamp, audio::DeviceUnderruns, audio::DeviceEvent,
+         audio::PagePort, realtimeRefusedIn, contextStateNamed, bufferOf, named, webPageObjectsIn, stateNamed, openedAs,
+         buildKind, webTellErrorIn, eventsTakenFrom, webOffsetIn, PLACED_AT };
 
 export { webPageRun, webPageCountsIn };
 
 extern "page.h";
 extern fn int32 audiotests_url(int32 kind, UnsafeConstPtr<cchar> text, UnsafePtr<uint8> out, int32 capacity);
+extern fn void audiotests_shadow(float64 placedAt, float64 quantum);
+extern fn void audiotests_unshadow();
 extern fn int32 audiotests_isolated();
 extern fn int32 audiotests_tap();
 extern fn float64 audiotests_tapped();
@@ -161,6 +164,27 @@ unsafe fn Optional<WebAudioDevice> pagedDevice(const ref string module) {
 @noheap unsafe fn void unused(UnsafePtr user, UnsafePtr<float32> output, int32 channels, int64 frameStride,
                               int64 channelStride, int64 frames) { }
 
+// A device that hands each call to a web device the case keeps, so the case reads that device while a context runs over
+// this one.
+type resource KeptWeb implements AudioDevice {
+    UnsafePtr<WebAudioDevice> inner;
+
+    public unsafe ctor make(UnsafePtr<WebAudioDevice> inner) { this.inner = inner; }
+
+    public unsafe fn Result<DeviceFormat, DeviceError> open(DeviceRequest request, DeviceRender render, UnsafePtr user) {
+        return this.inner[0].open(request: request, render: render, user: user);
+    }
+    public unsafe fn Result<Unit, DeviceError> start() { return this.inner[0].start(); }
+    public unsafe fn Result<Unit, DeviceError> stop() { return this.inner[0].stop(); }
+    public unsafe fn void close() { this.inner[0].close(); }
+    public unsafe const fn DeviceState state() { return this.inner[0].state(); }
+    public unsafe fn DeviceTimestamp timestamp() { return this.inner[0].timestamp(); }
+    public unsafe fn DeviceUnderruns underruns() { return this.inner[0].underruns(); }
+    public unsafe fn Optional<PagePort> pagePort() { return this.inner[0].pagePort(); }
+    public unsafe fn Optional<DeviceEvent> takeEvent() { return this.inner[0].takeEvent(); }
+    public unsafe const fn int64 eventsDropped() { return this.inner[0].eventsDropped(); }
+}
+
 // ---- the cases --------------------------------------------------------------------------------------------------------
 
 type resource WebPageCases implements App {
@@ -180,6 +204,7 @@ type resource WebPageCases implements App {
     Optional<WebAudioDevice> device = Optional::None;
     Optional<WebAudioDevice> counts = Optional::None;   // never opened: what the page's counts are read through
     Optional<AudioContext> context = Optional::None;
+    Optional<Owned<WebAudioDevice, AudioMemory>> kept = Optional::None;   // the placement case's, under its context's KeptWeb
     Optional<AudioBufferSourceNode> source = Optional::None;
     Optional<AudioBufferSourceNode> after = Optional::None;
     bool asked = false;       // the case's context's close was asked
@@ -228,6 +253,24 @@ type resource WebPageCases implements App {
         WebAudioDevice d = match (give got) { case Some(value: x): give x; case None: { return "no device"; } };
         Optional<Owned<AudioDevice, AudioMemory>> boxed = boxDevice(memory: AudioMemory.global(), device: give d);
         Owned<AudioDevice, AudioMemory> b = match (give boxed) { case Some(value: x): give x; case None: { return "not boxed"; } };
+        return this.contextOver(device: give b, nodes: nodes);
+    }
+
+    // A context over a page-route device of this run's instance that the case keeps (`kept`), reached through a
+    // `KeptWeb`, or why not.
+    unsafe fn string keptContext() {
+        Optional<WebAudioDevice> got = pagedDevice(module: this.module);
+        WebAudioDevice d = match (give got) { case Some(value: x): give x; case None: { return "no device"; } };
+        Optional<Owned<WebAudioDevice, AudioMemory>> boxedWeb = try new(allocator: AudioMemory.global()) give d;
+        Owned<WebAudioDevice, AudioMemory> h = match (give boxedWeb) { case Some(value: x): give x; case None: { return "not kept"; } };
+        UnsafePtr<WebAudioDevice> at = addr(of: h.derefMut());
+        this.kept = Optional::Some(value: give h);
+        Optional<Owned<AudioDevice, AudioMemory>> boxed = boxDevice(memory: AudioMemory.global(), device: KeptWeb.make(inner: at));
+        Owned<AudioDevice, AudioMemory> b = match (give boxed) { case Some(value: x): give x; case None: { return "not boxed"; } };
+        return this.contextOver(device: give b, nodes: 8);
+    }
+
+    unsafe fn string contextOver(Owned<AudioDevice, AudioMemory> device, isize nodes) {
         AudioContextOptions o = AudioContextOptions.make();
         o.nodeCapacity = nodes;
         o.ringCapacity = 64;
@@ -235,7 +278,7 @@ type resource WebPageCases implements App {
         o.connectionCapacity = 16;
         o.eventCapacity = 64;
         o.bufferCapacity = 4;
-        Result<AudioContext, AudioError> c = AudioContext.make(options: o, device: give b);
+        Result<AudioContext, AudioError> c = AudioContext.make(options: o, device: give device);
         return match (give c) {
             case Ok(value: x): { this.context = Optional::Some(value: give x); := ""; }
             case Err(error: e): { string n = named(e: e); := "the context was refused: ${n}"; }
@@ -347,6 +390,7 @@ type resource WebPageCases implements App {
             this.after = Optional::None;
             this.gain = Optional::None;
             this.context = Optional::None;
+            this.kept = Optional::None;
             this.next();
         }
     }
@@ -965,6 +1009,40 @@ type resource WebPageCases implements App {
         this.next();
     }
 
+    // ---- 17: where it places its frames (decision 125) ----
+    // A context over a device the case keeps, its far side's worklet reading a scripted currentFrame (tests/js/page.js):
+    // PLACED_AT plus a quantum a read, the first read a quantum behind and every read from the tenth on two quanta behind,
+    // as Chromium's lags leave it. Read once a quantum the far side renders and the greatest of it less the frames
+    // rendered kept, its frames are placed at PLACED_AT: read once, a quantum before; the latest or the least kept, two.
+    unsafe fn void placed() {
+        string name = "web page: a first read of the worklet's currentFrame a quantum behind, and reads two quanta behind from the tenth, leave its frames placed where its true reads put them";
+        if (this.stage == 0) {
+            audiotests_shadow(placedAt: cast<float64>(PLACED_AT), quantum: 128.0);
+            this.fault = this.keptContext();
+            this.stage = 1;
+            return;
+        }
+        if (this.stage == 1) {
+            this.update();
+            float64 t = this.time();
+            // A third of a second of the far side's render, past a hundred quanta, so ninety past the tenth read.
+            if (t < 0.34 && this.fault.isEmpty() && !this.late()) { return; }
+            audiotests_unshadow();
+            int64 at = match (this.kept) { case Some(value: k): webOffsetIn(device: k.deref()); case None: -1; };
+            string why = copy this.fault;
+            if (why.isEmpty() && t < 0.34) { why = "after ${PAGE_LIMIT} ms its currentTime was ${t} s"; }
+            if (why.isEmpty() && at != PLACED_AT) {
+                int64 off = at - PLACED_AT;
+                why = "its frames were placed at ${at}, ${off} from the ${PLACED_AT} its true reads put them at";
+            }
+            this.tally.verdict(name: name, why: why);
+            this.began = pageNow();
+            this.stage = 2;
+            return;
+        }
+        this.closing();
+    }
+
     public unsafe fn bool tick() {
         if (this.index == 0) { this.routed(); }
         else if (this.index == 1) { this.unloadable(); }
@@ -983,6 +1061,7 @@ type resource WebPageCases implements App {
         else if (this.index == 14) { this.waits(); }
         else if (this.index == 15) { this.closes(); }
         else if (this.index == 16) { this.errored(); }
+        else if (this.index == 17) { this.placed(); }
         else {
             int32 ran = this.tally.count();
             int32 bad = this.tally.failed();

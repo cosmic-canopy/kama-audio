@@ -104,7 +104,7 @@ addToLibrary({
           kamaAudioPageCounts[1] += d['made'] - page.farMade;
           page.farMade = d['made'];
         }
-        if (d['first'] !== undefined) tell(3, d['first']);
+        if (d['placed'] !== undefined) tell(3, d['placed']);
         if (d['lost']) {
           kamaAudioPageCounts[4] = d['lost'];
           tell(4, 0);
@@ -190,8 +190,10 @@ addToLibrary({
   //   larger than every buffer in hand replaces one with a new one, a power of two from 1 KiB, the only buffer made after.
   // - Each quantum is filled once the far side renders, into the far side's block, then the output; before, the
   //   browser's own silence. The block is made for the node's channels and the context's quantum, which the page
-  //   passes as the device sizes its own (renderQuantumSize where the browser gives one, else 128). The first quantum
-  //   it renders posts {first: currentFrame}, which places its frames (decision 58).
+  //   passes as the device sizes its own (renderQuantumSize where the browser gives one, else 128). Each quantum it
+  //   renders reads currentFrame, and posts {placed}, the greatest of it less the frames rendered before, each time that
+  //   rises: it places the far side's frames on the context's clock (decisions 58 and 125), and a read Chromium left
+  //   behind only lowers it.
   // A function answering the text, since emscripten takes a library entry that is a string as code.
   $kamaAudioProcessor: () => [
     "registerProcessor('kama-audio-far', class extends AudioWorkletProcessor {",
@@ -199,7 +201,7 @@ addToLibrary({
     "    super();",
     "    this.m = null; this.h = 0; this.q = []; this.seq = 0; this.kept = new Map(); this.spare = []; this.made = 0;",
     "    while (this.made < 32) { this.spare.push(new ArrayBuffer(1024)); this.made++; }",
-    "    this.o = null; this.first = false;",
+    "    this.o = null; this.placed = -1; this.rendered = 0;",
     "    const channels = options.outputChannelCount[0], frames = options.processorOptions.frames;",
     "    this.port.onmessage = (e) => { if (this.m) this.take(e.data); else this.q.push(e.data); };",
     "    const lost = (why) => { this.port.postMessage({lost: why}); };",
@@ -266,9 +268,10 @@ addToLibrary({
     "    const o = outputs[0];",
     "    if (!this.h || !o.length) return true;",
     "    this.o = o;",
-    "    if (this.m._kamaaudio_far_fill(this.h, o.length, o[0].length) && !this.first) {",
-    "      this.first = true;",
-    "      this.port.postMessage({first: currentFrame});",
+    "    if (this.m._kamaaudio_far_fill(this.h, o.length, o[0].length)) {",
+    "      const seen = currentFrame - this.rendered;",
+    "      if (seen > this.placed) { this.placed = seen; this.port.postMessage({placed: seen}); }",
+    "      this.rendered += o[0].length;",
     "    }",
     "    return true;",
     "  }",

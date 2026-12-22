@@ -19,8 +19,8 @@ import { Tally, countedIn, core::println, std::app::App, std::app::Lifecycle, st
 
 export { webDeviceRun, webBlockBytesIn, webDestinationChannelsIn, webHintGivenIn, webGuardIn, webControlBytesIn,
          webStackRoomIn, webPublishedIn, webPageObjectsIn, webStartStepIn, webClosedAtIn, webTellErrorIn,
-         webSuspendBehindIn, Recorder, silence, webDevice, stateNamed, calledAs, openedAs, buildKind, placement,
-         eventsTakenFrom };
+         webSuspendBehindIn, webOffsetIn, Recorder, silence, webDevice, stateNamed, calledAs, openedAs, buildKind,
+         placement, eventsTakenFrom, PLACED_AT };
 
 // The package's seams into a web device (`friend` grants in `src/webaudio.kama`).
 fn int64 webBlockBytesIn(ref WebAudioDevice device) { return device.blockBytes(); }
@@ -34,6 +34,8 @@ unsafe fn void webGuardIn(ref WebAudioDevice device) { device.guardOnly(); }
 unsafe fn int64 webControlBytesIn(ref WebAudioDevice device) { return device.controlBytes(); }
 
 unsafe fn int64 webStackRoomIn(ref WebAudioDevice device) { return device.stackRoom(); }
+
+unsafe fn int64 webOffsetIn(const ref WebAudioDevice device) { return device.framesPlaced(); }
 
 unsafe fn int32 webStartStepIn(ref WebAudioDevice device) { return device.startStep(); }
 
@@ -1250,6 +1252,59 @@ type resource WebCases implements App {
         }
     }
 
+    // ---- 11: where it places its frames (decision 125) ----
+    // Its worklet reads a scripted currentFrame (tests/js/page.js): PLACED_AT plus a quantum a read, the first read a
+    // quantum behind and every read from the tenth on two quanta behind, as Chromium's lags leave it. Read once a quantum
+    // and the greatest of it less the frames rendered kept, its frames are placed at PLACED_AT: read once, a quantum
+    // before; the latest or the least kept, two.
+    unsafe fn void placed() {
+        string name = "web device: a first read of the worklet's currentFrame a quantum behind, and reads two quanta behind from the tenth, leave its frames placed where its true reads put them";
+        if (this.stage == 0) {
+            Optional<WebAudioDevice> made = webDevice(memory: AudioMemory.global(), reserve: RESERVE);
+            match (made) {
+                case Some(value: d): {
+                    audiotests_shadow(placedAt: cast<float64>(PLACED_AT), quantum: 128.0);
+                    Result<DeviceFormat, DeviceError> r = d.open(request: DeviceRequest.make(channels: 2), render: silence,
+                                                                 user: cast<UnsafePtr>(addr(of: this.rec)));
+                    match (r) {
+                        case Ok(value: f): { this.format = f; }
+                        case Err(error: e): { string n = errorNamed(e: e); this.fault = "the open: '${n}'"; }
+                    };
+                    string s = calledAs(r: d.start());
+                    if (this.fault.isEmpty() && s != "") { this.fault = "the start: '${s}'"; }
+                }
+                case None: { this.fault = "no device"; }
+            };
+            this.device = give made;
+            this.mark = this.rec.callbacks();
+            this.stage = 1;
+            return;
+        }
+        if (this.stage == 1) {
+            // Thirty callbacks, twenty of them past the tenth read.
+            int64 calls = this.rec.callbacks() - this.mark;
+            if (calls < 30 && this.fault.isEmpty() && !this.late()) { return; }
+            audiotests_unshadow();
+            int64 at = match (this.device) { case Some(value: d): webOffsetIn(device: d); case None: -1; };
+            string why = copy this.fault;
+            if (why.isEmpty() && calls < 30) { why = "${calls} callbacks in ${LIMIT} ms"; }
+            int64 quantum = this.format.period;
+            if (why.isEmpty() && quantum != 128) { why = "its quantum is ${quantum} frames, where the scripted clock steps by 128"; }
+            if (why.isEmpty() && at != PLACED_AT) {
+                int64 off = at - PLACED_AT;
+                why = "its frames were placed at ${at}, ${off} from the ${PLACED_AT} its true reads put them at";
+            }
+            this.tally.verdict(name: name, why: why);
+            match (this.device) { case Some(value: d): { d.close(); } case None: { } };
+            this.stage = 2;
+            return;
+        }
+        if (this.deviceState() == DeviceState::Closed || this.late()) {
+            this.device = Optional::None;
+            this.next();
+        }
+    }
+
     public unsafe fn bool tick() {
         if (this.index == 0) { this.refused(); }
         else if (this.index == 1) { this.inOrder(); }
@@ -1262,6 +1317,7 @@ type resource WebCases implements App {
         else if (this.index == 8) { this.guarded(); }
         else if (this.index == 9) { this.overContext(); }
         else if (this.index == 10) { this.errors(); }
+        else if (this.index == 11) { this.placed(); }
         else {
             int32 ran = this.tally.count();
             int32 bad = this.tally.failed();
@@ -1311,6 +1367,14 @@ extern fn bool emscripten_is_main_browser_thread();
 
 extern "thr.h";
 extern fn int32 thr_tls_touch();
+
+extern "page.h";
+extern fn void audiotests_shadow(float64 placedAt, float64 quantum);
+extern fn void audiotests_unshadow();
+
+// Where the placement cases' scripted clock puts a device's frames (decision 125): 2^20 frames, about 22 s at 48 kHz,
+// far from any frame a context reaches in a case, so a device that placed them by the browser's own clock is told apart.
+comptime int64 PLACED_AT = 1048576;
 
 // Where `main` runs, printed with the build, so the gate holds each leg to the placement it names.
 unsafe fn string placement() { return emscripten_is_main_browser_thread() ? "main on the page" : "main in a worker"; }

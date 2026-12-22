@@ -151,11 +151,14 @@ fn bool lessImportant(int32 priority, float32 heard, int64 order, int32 otherPri
 // The most voice nodes a mixer is asked for: what a context's 32-bit links can name.
 comptime isize MOST_SEATS = 2147483647;
 
-// What a voice node is set to for a play: its level, its pitch in cents, whether it is heard from a place and where,
-// its sound's distance settings, and its bus's serial.
+// What a voice node is set to for a play: its level, its pitch in cents, its sound's loop, whether it is heard from a
+// place and where, its sound's distance settings, and its bus's serial.
 type value Setting {
     public float32 level = 1;
     public float32 detune = 0;
+    public bool loop = false;
+    public float64 loopStart = 0;
+    public float64 loopEnd = 0;
     public bool placed = false;
     public float32 x = 0;
     public float32 y = 0;
@@ -236,8 +239,9 @@ type resource Seat {
         return r;
     }
 
-    // Sets it to a play (decisions 118 and 119): `buffer`, and of `ask` its level, its pitch and its 2D-to-3D level, 1
-    // placed and 0 not, each sent where it differs from what the node was last set to; and placed, its distance
+    // Sets it to a play (decisions 118, 119 and 126): `buffer`, and of `ask` its level, its pitch, its loop and its
+    // 2D-to-3D level, 1 placed and 0 not, each set where it differs from what the node was last set to, a loop kept on
+    // the program's side until the start sends it; and placed, its distance
     // settings where they differ, and its place, each coordinate a change from now with no glide (decision 108), which
     // cuts whatever its last voice's emitter left it doing, so the voice is heard there from its first frame. The
     // graph's refusal, with no room for a command or an event: what was taken before it stays set, the node at rest.
@@ -253,6 +257,9 @@ type resource Seat {
             why = failed(r: p.setValue(value: ask.detune));
             if (why.isNone()) { this.detune = ask.detune; }
         }
+        if (why.isNone() && ask.loopStart != this.node.loopStart()) { why = failed(r: this.node.setLoopStart(loopStart: ask.loopStart)); }
+        if (why.isNone() && ask.loopEnd != this.node.loopEnd()) { why = failed(r: this.node.setLoopEnd(loopEnd: ask.loopEnd)); }
+        if (why.isNone() && ask.loop != this.node.loop()) { why = failed(r: this.node.setLoop(loop: ask.loop)); }
         float32 to = ask.placed ? 1 : 0;
         if (why.isNone() && to != this.blend) {
             AudioParam p = this.node.spatialBlend();
@@ -320,6 +327,9 @@ type resource VoiceRow {
         Setting set = Setting.make();
         set.level = level;
         set.detune = detune;
+        set.loop = sound.loop();
+        set.loopStart = sound.loopStart();
+        set.loopEnd = sound.loopEnd();
         set.placed = spot.placed;
         set.x = spot.x;
         set.y = spot.y;

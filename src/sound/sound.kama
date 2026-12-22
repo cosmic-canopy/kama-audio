@@ -94,6 +94,9 @@ type value SoundOptions {
     public float64 refDistance = 1;       // the distance it is heard at its own level within, from 0
     public float64 maxDistance = 10000;   // past which it is no quieter, "linear"'s alone, above 0
     public float64 rolloffFactor = 1;     // how fast it falls off, from 0
+    public bool loop = false;             // whether each play loops until it is stopped or stolen (decision 126)
+    public float64 loopStart = 0;         // the seconds into its buffer a loop goes back to, Web Audio's
+    public float64 loopEnd = 0;           // the seconds into its buffer a loop ends at, 0 for its end, Web Audio's
 
     public ctor make() {}
 }
@@ -240,7 +243,7 @@ type resource Sound implements Copyable<This>(bare: give) {
 
     // A sound in `mixer` of `variations`, each copied into the mixer's memory, playing as `options` says.
     // `NotSupported` for no variations or weights all 0, `Range` for a weight, the gain or the fade below 0 or not
-    // finite, a priority outside 0 to 256 or a voice limit below 0, `TooManySounds` with every sound the mixer declared
+    // finite, a priority outside 0 to 256, a voice limit below 0 or a loop's time not finite, `TooManySounds` with every sound the mixer declared
     // held, or `OutOfMemory` with no room in its memory, and then nothing changes.
     public ctor Result<Sound, AudioError> make(SoundMixer mixer, ConstView<Variation> variations, SoundOptions options) {
         // The weights' sum, 0 for no variations, is a float64, so no count of finite float32 weights can overflow it.
@@ -262,6 +265,10 @@ type resource Sound implements Copyable<This>(bare: give) {
         if (!inRange(value: options.randomPitch) || !inRange(value: options.randomVolume)) { return Result::Err(error: AudioError::Range); }
         float64 loudest = cast<float64>(options.gain) * pow(x: 10.0, y: cast<float64>(options.randomVolume) / 20.0);
         if (!(loudest <= cast<float64>(MOST_FLOAT))) { return Result::Err(error: AudioError::Range); }
+        // A loop's times finite, as a buffer source's (Web Audio's IDL `TypeError`), so a voice node refuses neither.
+        if (!(options.loopStart - options.loopStart == 0) || !(options.loopEnd - options.loopEnd == 0)) {
+            return Result::Err(error: AudioError::Range);
+        }
         // A panner's own ranges (decision 106), so a placed voice's panner refuses none of them.
         if (!(options.refDistance >= 0 && options.refDistance - options.refDistance == 0)
             || !(options.maxDistance > 0 && options.maxDistance - options.maxDistance == 0)
@@ -379,6 +386,21 @@ type resource Sound implements Copyable<This>(bare: give) {
     public const fn bool placed() {
         SoundOptions o = this.state.options();
         return o.placed;
+    }
+
+    public const fn bool loop() {
+        SoundOptions o = this.state.options();
+        return o.loop;
+    }
+
+    public const fn float64 loopStart() {
+        SoundOptions o = this.state.options();
+        return o.loopStart;
+    }
+
+    public const fn float64 loopEnd() {
+        SoundOptions o = this.state.options();
+        return o.loopEnd;
     }
 
     public const fn DistanceModelType distanceModel() {

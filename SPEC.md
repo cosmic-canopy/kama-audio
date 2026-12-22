@@ -2525,7 +2525,7 @@ public API alone (decision 2), so a program could build it itself.
   sounds at once.
 - **`SoundOptions.make()`** holds how it plays, and the sound's `gain()`, `priority()`, `fade()`, `voiceLimit()`,
   `steal()`, `picking()`, `randomPitch()`, `randomVolume()`, `placed()`, `distanceModel()`, `refDistance()`,
-  `maxDistance()` and `rolloffFactor()` answer them:
+  `maxDistance()`, `rolloffFactor()`, `loop()`, `loopStart()` and `loopEnd()` answer them:
   - `gain`, a linear gain from 0, 1 by default (decision 104);
   - `priority`, 0 the most important to 256 the least, 128 by default (decision 103);
   - `fade`, the seconds a stop fades over, 0.01 by default (decision 104);
@@ -2538,7 +2538,12 @@ public API alone (decision 2), so a program could build it itself.
   - `placed`, whether a play given a place is heard there, through a panner (§ Emitters and the listener), false by
     default, as FMOD's, Unreal's, Unity's and Wwise's sounds are unplaced until made 3D; and its panner's distance
     settings, Web Audio's names and defaults (§ `audio::PannerNode`): `distanceModel`, `DistanceModelType::Inverse`,
-    and `refDistance` 1, `maxDistance` 10,000 and `rolloffFactor` 1, each a `float64`.
+    and `refDistance` 1, `maxDistance` 10,000 and `rolloffFactor` 1, each a `float64`;
+  - `loop`, `loopStart` and `loopEnd`, `AudioBufferSourceNode`'s names and defaults (decision 126): whether each play
+    loops, false by default, and the seconds into its buffer its loop goes back to and ends at, each a `float64` from 0
+    by default, a `loopEnd` of 0 the buffer's end. Each play's voice node is set to them where they differ from what it
+    last played with, kept on the program's side until the start sends them, so a looping play sounds the region again
+    and again, the voice playing, until it is stopped or stolen, and the next voice on its node keeps nothing of it.
 - **Its plays go to its bus** (§ Buses): the master until `setBus(bus:)` names another of its mixer's, which every
   copy shares and later plays take, the voices playing keeping theirs. A bus of another mixer is `InvalidAccess`, which
   changes nothing.
@@ -2547,7 +2552,8 @@ public API alone (decision 2), so a program could build it itself.
   - a weight, the gain, the fade, the random pitch or the random volume below 0, infinite or NaN, a priority outside 0
     to 256, or a voice limit below 0, is `Range`; so is a random volume whose loudest play, the gain times
     10^(randomVolume/20) worked in float64, is past the largest float32, and a distance setting a panner refuses,
-    `refDistance` or `rolloffFactor` below 0, `maxDistance` not above 0, or any not finite, placed or not;
+    `refDistance` or `rolloffFactor` below 0, `maxDistance` not above 0, or any not finite, placed or not, and a
+    `loopStart` or `loopEnd` not finite, looping or not (Web Audio's IDL `TypeError`);
   - every sound the mixer declared held is `TooManySounds`;
   - no room in the mixer's memory for any of its blocks is `OutOfMemory`. A refusal at the last block gives the place
     back as its state drops.
@@ -7295,3 +7301,17 @@ Each was caught by its route's `placed` case; the five marked † turned a times
   read posted; the least posted; the frames rendered not subtracted †; never counted †; the page keeping the first it
   was told. Every read posted is caught because the page takes each post as it comes, so the rule that keeps the
   greatest is the processor's alone.
+
+### A sound's loop (AUD-30's second part, step 3a, decision 126, 2026-12-22)
+
+The five `sound-loop` cases (`tests/src/sound_loop_tests.kama`) were each red against a stub that kept the options and
+answered them, refused no time and sent nothing to the voice node: a loopStart of NaN taken; the looping voices freed at
+their buffers' ends; and the two stopped, freed before their stops landed.
+
+**14 mutations of the loop: 14 caught** (`.scratch/aud30-step3/mutate.py`, the tests natively in debug, its baseline
+passed first, each file restored byte for byte; kama refused none).
+- **The sound** (6): no time refused; `loopEnd` not refused; `loopStart` not refused; `loop()` answering off;
+  `loopStart()` answering the end; `loopEnd()` answering the start.
+- **The play and its voice node** (8): a play never looping; looping from 0; looping to the buffer's end; a loop set
+  only when on, the one case whose stub was red before its claim, caught by its one-shot looping on; `loopStart` never
+  set; `loopEnd` never set; `loopStart` set to the end; and the loop set only where it does not differ.

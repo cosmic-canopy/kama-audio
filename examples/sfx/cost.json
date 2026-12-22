@@ -107,6 +107,14 @@
           "mixer": 55888,
           "buffers": 285360,
           "why": "the held flush (decision 124): the engine's frame a hold keeps the ring's commands back until, 8 bytes a context"
+        },
+        {
+          "date": "2026-12-22",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2864492,
+          "mixer": 57472,
+          "buffers": 285360,
+          "why": "a sound's loop (decision 126, AUD-30's step 3a): loop, loopStart and loopEnd, 24 B, in each of the mixer's 64 voice rows' settings and in each of the scene's 2 sounds' options, 1,584 B more of the mixer's on each leg"
         }
       ]
     },
@@ -216,6 +224,14 @@
           "mixer": 38264,
           "buffers": 284904,
           "why": "the held flush (decision 124): the engine's frame a hold keeps the ring's commands back until, 8 bytes a context"
+        },
+        {
+          "date": "2026-12-22",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2810400,
+          "mixer": 39848,
+          "buffers": 284904,
+          "why": "a sound's loop (decision 126, AUD-30's step 3a): loop, loopStart and loopEnd, 24 B, in each of the mixer's 64 voice rows' settings and in each of the scene's 2 sounds' options, 1,584 B more of the mixer's on each leg"
         }
       ]
     }

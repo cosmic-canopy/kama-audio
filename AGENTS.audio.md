@@ -1248,9 +1248,9 @@ natively. What it built is SPEC.md; how, session by session, follows.
          (decision 61), and its browser leg, which runs the web device's cases and its gesture's headless in the pinned
          Firefox and Chrome for Testing. A failed browser run keeps its evidence in `tests/out/evidence/`, and a Firefox
          run that lost its first stream is named so (RESEARCH.md § 18.3): run the gate again;
-       - read kama's log on origin's `dev` since `e388637a` (read at the session of 2026-12-21, its third; the package's
+       - read kama's log on origin's `dev` since `914288d8` (read at the readying of 2026-12-22; the package's
          pin is 0.9.1136, `856223c0`, since `549ba00`, and kyoten's 0.9.1232, `94f35abb`):
-         `git -C ../kama fetch origin dev`, then `git log e388637a..origin/dev`. Never read `../kama`'s own `dev`, which
+         `git -C ../kama fetch origin dev`, then `git log 914288d8..origin/dev`. Never read `../kama`'s own `dev`, which
          holds kama's Mac session's commits before it pushes them;
        - read this package's CI on `main`'s newest commit, and fix it first if red: GitHub's API is readable without
          signing in, and `gh` is not on the Mac (`curl -s https://api.github.com/repos/cosmic-canopy/kama-audio/actions/runs?per_page=3`,
@@ -1296,19 +1296,34 @@ natively. What it built is SPEC.md; how, session by session, follows.
          pushed): its gate green on 0.9.1165, its floor, and on 0.9.1232, 313 cases natively and 312 on wasm; the dry
          run 608 files, 1,022,045 bytes. The publish, permanent, is the owner's to run from the Mac:
          `cd ~/Documents/kama-registry && KAMA=~/Documents/kyoten/.kama-pin/kama ./ops publish ../kama-jolt/kama.json && git push`.
+       - **Readied for the next session** (2026-12-22, the owner: "I have the registry project publishing the jolt
+         package... you can make any claims you need and be sure they are pushed and then get ready for next session"):
+         - **CI on `2aa2204`** (run 50968180418): Linux and Windows green, the loop's and sfx's instruction records
+           holding on Linux's counts. macOS's job never ran: "The job was not acquired by Runner of type hosted even
+           after multiple attempts", GitHub's macOS arm64 capacity, as kyoten's macOS part on 2026-12-21. So the replay
+           has not yet run on a hosted Mac: `bcdc765` to `cad00d9` were cancelled by the pushes after them, and
+           `ee8154e`'s macOS job by Linux's failure. This readying's claim touches ROADMAP.md, so its push starts a run
+           of all three jobs.
+         - **@kama/jolt 0.1.1 published** by the registry's session (kama-registry `8665871`): the index lists 0.1.1
+           at `4fb9e8f`, its tarball's sha256 is the index's integrity, and its 608 files are tag `v0.1.1`'s byte for
+           byte, the 13 the tag holds beside them the repository's own. JOLT-16 retired and the publish recorded
+           (kama-jolt `26c9335`, its SPEC's line `2326030`), and kyoten's FIRST-SLICE item marked done (`983d2e0`).
+         - **AUD-52 claimed** for the next session (ROADMAP.md); AUD-30's second part, AUD-49 and AUD-40's Linux half
+           were already the Mac's.
+         - **kama's `dev` on origin read from `e388637a` to `914288d8`**: one roadmap commit, KR-646 claimed by the
+           Windows box. KR-532 is still open, so KAUD-22 stands and the package stays on 0.9.1136.
+         - Every tree clean and pushed: kama-audio, kama-jolt, kyoten and kama-registry; kama-graphics and kama-image
+           fast-forwarded to the Linux box's `45d19e3` and `4ce11cf`.
        - **Next:**
-         1. **CI** on this session's last push, all three jobs; the loop's and sfx's instruction records stand on
-            `ee8154e`'s counts. A choice red in sfx's live runs names its cue: read it against RESEARCH.md § 20.6's
+         1. **CI on the readying's push,** all three jobs, macOS's the first on a hosted Mac since the held flush and
+            the replay landed. A choice red in sfx's live runs names its cue: read it against RESEARCH.md § 20.6's
             last point before anything else.
-         2. **@kama/jolt 0.1.1, once the owner has published it:** the registry's index lists 0.1.1 at `4fb9e8f`, and
-            its tarball is tag `v0.1.1`'s files byte for byte; then JOLT-16 retired in kama-jolt's ROADMAP.md, the
-            publish recorded in its AGENTS.jolt.md, and kyoten's FIRST-SLICE item marked done, pulling first.
-         3. **AUD-52, the worklet's first frame** (ROADMAP_DETAIL.md § AUD-52): the device's place on the context's
-            clock from more than one quantum, test-first on a faked read. The report for Chromium is drafted
+         2. **AUD-52, the worklet's first frame** (claimed; ROADMAP_DETAIL.md § AUD-52): the device's place on the
+            context's clock from more than one quantum, test-first on a faked read. The report for Chromium is drafted
             (`.scratch/chromium/report-worklet-current-frame-lags.md`), the owner's to file.
-         4. **AUD-30's second part, step 3, virtual voices** (decision 116), which closes AUD-49, and where the product
+         3. **AUD-30's second part, step 3, virtual voices** (decision 116), which closes AUD-49, and where the product
             question of a stale view's steal is weighed.
-         5. **The loop's times and sfx's on a quiet machine,** with the reasons since their last records.
+         4. **The loop's times and sfx's on a quiet machine,** with the reasons since their last records.
 
        **At the session of 2026-12-21, its second** (the owner: "lets start the next session"):
        - **Step 0:** every repository clean and even with its origin, kyoten at `15e0cc3`, but kama-image, fast-forwarded

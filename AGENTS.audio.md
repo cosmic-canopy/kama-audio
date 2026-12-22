@@ -7302,6 +7302,39 @@ Those questions stay in kyoten's `audio.md`.
        device's clock out for a deterministic one (FMOD's NRT outputs, Wwise's offline rendering, Unity's
        `AudioRenderer`, Godot's Movie Maker, Unreal's non-realtime renderer, kira's `MockBackend`). FMOD Studio's
        command capture, replayed at each command's frame and time, is the nearest to this replay.
+125. **Decided on 2026-12-22: the web device places its frames by the greatest offset it reads, at every quantum, and
+     its timestamp is known from the first** (AUD-52; decisions 58, 63 and 77; RESEARCH.md § 18.6). The owner took
+     "Every quantum, greatest kept (Recommended)" and "Known at once, corrected (Recommended)", asked first with the
+     measurements, then again with the peers' practice once the owner asked whether that was the production answer.
+     - **The problem.** The web device puts the frames it renders on the context's clock by the worklet's
+       `currentFrame`, read once at its first callback on each route, and the output timestamp is the context's frame
+       less that. Chromium sets the worklet's frame at a quantum's end only when its try at the graph's lock succeeds,
+       and a page making nodes holds that lock. So at a context's start, Chrome for Testing 157's first read was 256
+       frames behind in 36 of 60 contexts with the page idle and 42 of 60 with a recorder made at the start, and every
+       output timestamp after it 5.3 ms ahead for the context's life. While the page changes the graph, reads lag
+       later too, up to 8 quanta in a row. Firefox 160's never lagged.
+     - **The shape:**
+       - each route reads `currentFrame` in every callback and keeps the greatest of it less the frames its node
+         rendered before the call: the worklet route in the seam's `process`, the page route in its processor, which
+         posts the greatest to the page only when it rises;
+       - the output timestamp is known from the first callback, as before, and moves back by the lag when a truer read
+         comes: in the starts measured, by the 2nd callback with the page idle or recording, by the 8th under churn.
+     - **Why:** a read is only ever behind, so the greatest is the true offset once one read is true, and no later lag
+       moves it. A read costs 62 ns in Chrome's worklet route at the most, 0.002% of a quantum. It is not a stopgap:
+       once Chromium sets the frame at every quantum, the first read is already the greatest, and nothing is removed.
+     - **Turned down:**
+       - **the first 32 quanta only:** it saves 62 ns a quantum after 85 ms, and a page that changes the graph through
+         its whole start can lag every read in the window;
+       - **the timestamp unknown for 8 quanta:** a counter more, and no guarantee, since a correction after the window
+         is still possible;
+       - **a `ConstantSourceNode` started at a known time into an input of the worklet node,** placing the frames
+         without `currentFrame`: more graph work at the start, which is what makes Chrome's read lag, and no
+         timestamp until it starts.
+     - **The peers** (RESEARCH.md § 18.6): Faust's worklet and Web Audio Modules 2 read `currentFrame` or
+       `currentTime` at every quantum and take it as true, so under Chrome's lag their events land late; Elementary and
+       Tone.js never map their frames. Natively the OS hands the device's position with every callback, and the
+       libraries whose work is timing read it at every callback (§ 17). Keeping the greatest is a clock filter's rule
+       for an error on one side, as NTP keeps the sample of least delay (RFC 5905 § 10).
 
 ## Where the truth is
 

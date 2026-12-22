@@ -375,9 +375,13 @@ Found by `examples/sfx`'s live web run (2026-12-20; AGENTS.audio.md, step 7's se
     idle, none of 3,732. An `OfflineAudioContext` does it too, 788 of 750,000 quanta, none idle. Firefox 160 under
     the same page: none of 2,872. So the read can lag by more than one quantum, and the greatest seen stays the
     rule.
-- **What it builds,** test-first on a faked read: the offset between the context's frames and the device's is
-  constant, and a read that lags only lowers it, so it is the greatest `currentFrame` less the frames rendered seen
-  over the device's first quanta, how many decided by what the read costs in the callback on each route.
+  - **At a context's start** (RESEARCH.md § 18.6, 2026-12-22): the first read 256 frames behind in 36 of 60 fresh
+    contexts with the page idle and 42 of 60 with a recorder made at the start, so most of Chrome's starts left the
+    timestamp 5.3 ms ahead; a stale read, not a quantum the node missed. Firefox 160: none in 120.
+- **What it builds** (decision 125), test-first on a faked read: the offset between the context's frames and the
+  device's is constant, and a read that lags only lowers it, so each route reads `currentFrame` at every quantum and
+  keeps the greatest of it less the frames rendered, the page route's processor posting it only when it rises. The
+  timestamp is known from the first callback and moves back when a truer read comes.
 - **Upstream:** a report to Chromium, drafted in `.scratch/chromium/` with that page as its repro and the three
   source files read at the tag, since Web Audio has `currentFrame` the frame of the block being processed. It is
   the owner's to file; its tracker is not yet searched for a duplicate.

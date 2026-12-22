@@ -2370,6 +2370,67 @@ polled, full values each time, and nobody hands buffers back; a buffer is copied
 paces it or speaks of a glitch. Where the page has shared memory, WAM, Superpowered, Csound's worker mode and Godot's
 threaded build use it, behind the same API.
 
+### 18.6 The worklet's first frame: when `currentFrame` lags, what reading it costs, and what the peers read (measured and read on 2026-12-22; AUD-52, decision 125)
+
+Measured on the Mac (Apple M4, macOS 26.7.3) at 48 kHz, the load average 3 to 5, headless in the pinned Chrome for
+Testing 157.0.8103.50 and Firefox 160.0: `.scratch/aud52/probe/` (`serve.mjs` serves a page and prints what it posts),
+its runs in `.scratch/aud52/results/`.
+
+**At a context's start** (`start.html`): a fresh `AudioContext`, the module added, an `AudioWorkletNode` with no input
+and one silent output connected to the destination, then `resume()`, the order both routes start in; for each of the
+node's first 375 quanta, `currentFrame` less the frames it rendered before the call. That difference is the offset
+between the context's frames and the node's, and the greatest seen is the true one, since a read is only ever behind:
+Chromium sets the worklet's frame at a quantum's end only when its try at the graph's lock succeeds
+(`BaseAudioContext::UpdateWorkletGlobalScopeOnRenderingThread`), and otherwise leaves the frame it had.
+
+| Chrome for Testing 157, 60 contexts each | first read behind | by | the true offset first read | reads behind later |
+|---|---|---|---|---|
+| the page idle | 36 | 256 frames, one by 128 | at the 2nd callback | none |
+| a second worklet node and four gains made at the start, as a page that records does | 42 | 256, one by 128 | at the 2nd | none |
+| the page connecting and disconnecting two gains in 8 ms bursts through the first second | 36 | 128 to 768 | by the 8th | in every context, up to 8 in a row, the last at quantum 367 |
+
+Firefox 160: no read behind in 120 contexts, 40 under each load.
+
+**A stale read, not a quantum the node missed** (`heard.html`): a node that writes its call's count into each quantum
+it renders, feeding a taker connected to the destination that keeps each count it receives beside its own call count.
+- Added to a context already running, with the page idle: in 30 of 30 the taker received count 1 first, and every read
+  was true.
+- Made with the taker at a context's start: in 30 of 30 the taker received counts 1, 2, 3 and 4 in its calls 0 to 3, so
+  no quantum was missed. In 2 of them both nodes read 0 at their first call and 384 at their second, where the frames
+  rendered say 128: the first quantum was in the graph and heard, and its read was two quanta stale.
+- So the read-once rule leaves the output timestamp 256 frames (5.3 ms) ahead for the context's life in most of
+  Chrome's starts. AUD-52's first count, 1 quantum of 11,680 labelled early by sfx's recorder, saw only the lag mid-run.
+
+**What the read costs** (`cost.c`, a Wasm Audio Worklet at `-O2` on emsdk 7.0.4, and `start.html?cost`, the page route's
+JS): a million reads inside one callback, timed by `Date.now` (a worklet has no `performance.now()`), three times.
+
+| a read | Chrome 157 | Firefox 160 |
+|---|---|---|
+| the worklet route's, `EM_ASM_DOUBLE` of `currentFrame` | 62 to 65 ns | 29 to 31 ns |
+| of which the crossing, an `EM_ASM_DOUBLE` answering a constant | 25 to 26 ns | 26 to 28 ns |
+| the worklet route's, with the subtraction and the greatest kept | 62 to 63 ns | 29 to 30 ns |
+| the page route's, in the processor's JS, either way | 41 to 42 ns | 3 to 4 ns |
+
+A quantum at 48 kHz lasts 2,667 µs, so a read every quantum costs at most 0.002% of it.
+
+**What the peers read,** each at its source on its default branch that day (line numbers drift):
+- **Faust's worklet** (faustwasm `902788d`, `FaustAudioWorkletProcessor.ts`): `currentFrame` at every `process()`, to
+  place each queued control on its frame, taken as it is.
+- **Web Audio Modules 2** (`sdk` `d425ee7`, `WamProcessor.js`, `_getProcessingSlices`): `currentTime` at every quantum,
+  each event placed at `event.time − currentTime`, taken as it is.
+- **Elementary** (`60e7234`, `wasm/Main.cpp`): its own count of the samples it rendered, never mapped to the context's.
+- **Tone.js** (`d529569`): its worklets read no clock; its scheduling is the page's, a look-ahead ahead.
+- So the two that read the context's frame in the worklet read it every quantum, and under Chrome's lag place an event
+  late by the quanta the read lags. None corrects it.
+- **Natively** (§ 17): the OS hands the device's position with every callback (CoreAudio's `AudioTimeStamp`, WASAPI's
+  `IAudioClock::GetPosition`, ALSA's status), and the libraries whose work is timing (Chromium, cubeb, PortAudio, JUCE,
+  cpal) read it at every callback.
+- **Keeping the greatest** is a clock filter's rule for an error on one side only: NTP keeps, of its last samples, the
+  one of least delay (RFC 5905 § 10).
+- **Not taken:** a `ConstantSourceNode` started at a known time into an input of the worklet node, whose first frame
+  that is not zero would place the device's frames exactly without `currentFrame`. It is more graph work at the start,
+  which is what makes Chrome's read lag, and gives no timestamp until it starts. No peer does it.
+
 ## 19. AUD-21's layout: how a program opts into a codec, WAV's path to kama, and the decode's rate (measured on 2026-12-11 and 12)
 
 On the pin, kama 0.9.1113 (`0.9.1113+gec35da78`), emsdk 7.0.4, node 26.13.0, on the Mac (Apple M4). The probes are in

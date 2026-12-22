@@ -1248,9 +1248,9 @@ natively. What it built is SPEC.md; how, session by session, follows.
          (decision 61), and its browser leg, which runs the web device's cases and its gesture's headless in the pinned
          Firefox and Chrome for Testing. A failed browser run keeps its evidence in `tests/out/evidence/`, and a Firefox
          run that lost its first stream is named so (RESEARCH.md § 18.3): run the gate again;
-       - read kama's log on origin's `dev` since `914288d8` (read at the readying of 2026-12-22; the package's
+       - read kama's log on origin's `dev` since `e5a219d2` (read at the session of 2026-12-22; the package's
          pin is 0.9.1136, `856223c0`, since `549ba00`, and kyoten's 0.9.1232, `94f35abb`):
-         `git -C ../kama fetch origin dev`, then `git log 914288d8..origin/dev`. Never read `../kama`'s own `dev`, which
+         `git -C ../kama fetch origin dev`, then `git log e5a219d2..origin/dev`. Never read `../kama`'s own `dev`, which
          holds kama's Mac session's commits before it pushes them;
        - read this package's CI on `main`'s newest commit, and fix it first if red: GitHub's API is readable without
          signing in, and `gh` is not on the Mac (`curl -s https://api.github.com/repos/cosmic-canopy/kama-audio/actions/runs?per_page=3`,
@@ -1260,6 +1260,40 @@ natively. What it built is SPEC.md; how, session by session, follows.
          "the context was refused" lines are always there, green job or red;
        - kyoten records the sibling repositories' commits its gate builds in its `.siblings`
          (`tools/siblings.sh check`); fast-forward each clean checkout to its origin.
+
+       **At the session of 2026-12-22** (the owner: "lets start the next session"; asked AUD-52's two questions, the
+       owner asked first for the production answer and what the peers do, then took both recommendations):
+       - **Step 0:** kyoten pulled to `2e9a36f` and fps fast-forwarded to `5a3fe03`; kama-window `1b1608a`, kama-gpu
+         `3699981`, kama-graphics `45d19e3` and kama-jolt `2326030` ahead of kyoten's `.siblings`, the Windows box's to
+         record; this one's untracked `kama.lock` of 2026-12-15 left as it was. kama's `dev` on origin read from
+         `914288d8` to `e5a219d2` (0.9.1258's fiber scheduler, and claims): KR-532 still open, so KAUD-22 stands and the
+         package stays on 0.9.1136. CI on `906c0af` (run 51113141016): Linux and Windows green, macOS "not acquired by
+         Runner of type hosted" for the third run running, GitHub's capacity. The native tests in debug the baseline,
+         807 cases, none failed.
+       - **AUD-52 measured** (RESEARCH.md § 18.6, `75f5437`): in Chrome for Testing 157 a context's first callback read
+         `currentFrame` 256 frames behind in 36 of 60 starts with the page idle and 42 of 60 with a recorder made at the
+         start, true by the second; under graph work at the start, 128 to 768 behind and lags as late as quantum 367. A
+         stale read, not a quantum missed. Firefox 160: none in 120. A read costs 62 to 65 ns on the worklet route in
+         Chrome and 29 to 31 in Firefox, 41 and 3 ns on the page route's JS. Faust's worklet and WAM 2 read the clock
+         every quantum and take it as it is; natively the OS hands the position with every callback.
+       - **Decision 125, the owner's** (`75f5437`): every quantum read, the greatest kept, the timestamp known at once
+         and corrected.
+       - **AUD-52 built, test-first, and retired:** each route reads `currentFrame` less the frames it rendered before,
+         at every quantum, and keeps the greatest, the page route's processor posting only a rise and the page storing
+         each as it comes. Two `placed` cases, one a route, shadow the worklet's `currentFrame` with a scripted clock, a
+         module added before the device's own: its first read a quantum behind, from the tenth two behind. Both were red
+         on the read-once code in both pinned browsers, then green: web-device 16 cases and web-page 18, debug and
+         release, `main` on the page and in a worker. 13 mutations, all caught (SPEC.md § Proved by mutation). sfx's
+         recorder now prints the quanta that read behind its count, held by the gate; none did in the gate's 16 runs
+         here, of 1,162 to 2,462 quanta each, its node made once the context runs. The gate green in 35 min. The web code: the loop's builds 19 to 130 B more, sfx's isolated 103 B more and its page
+         build 122 B less, brotli packing its 53 B more of wasm smaller; each record with its reason. The Chromium draft
+         has the start's numbers (`.scratch/chromium/report-worklet-current-frame-lags.md`), the owner's to file.
+       - **Next:**
+         1. **CI on this session's push,** all three jobs; the instruction counts on Linux should not move, since the
+            native render is untouched.
+         2. **AUD-30's second part, step 3, virtual voices** (decision 116), which closes AUD-49: its four points left
+            to the build laid out and asked first.
+         3. **The loop's times and sfx's on a quiet machine,** with the reasons since their last records.
 
        **At the session of 2026-12-21, its third** (the owner: "lets start the next session"; asked, the owner took the
        readying's recommendation for sfx's live hold, `holdUntil(time:)` for its shape, and @kama/jolt 0.1.1's publish as

@@ -1291,11 +1291,22 @@ natively. What it built is SPEC.md; how, session by session, follows.
        - **Decision 126, the owner's:** AUD-30's step 3 laid out, with the peers read for decision 116's four points
          left to the build (RESEARCH.md § 24.1): a sound's loop first, fades both ways, a 3 dB margin, and
          `virtualCapacity`, each as recommended.
+       - **Step 3a built, test-first: a sound's loop** (decision 126): `SoundOptions`' `loop`, `loopStart` and `loopEnd`,
+         a time not finite `Range`, each play's voice node set to them where they differ. Five `sound-loop` cases, red
+         against a stub that kept them and sent nothing; 14 mutations, all caught. sfx's web code 905 B more on the page
+         route and 232 B isolated, 1,121 B of wasm before brotli on each; its mixer's memory 1,584 B more on each leg,
+         24 B in each of its 64 voice rows and 2 sounds; each record with its reason. The gate green but for those two
+         records, which the gate's own check then held; CI runs the whole gate on the push. FEATURES: Looping sounds,
+         built.
        - **Next:**
          1. **CI on this session's push,** all three jobs; the instruction counts on Linux should not move, since the
             native render is untouched.
-         2. **AUD-30's second part, step 3, virtual voices** (decisions 116 and 126), which closes AUD-49: 3a, a
-            sound's loop, then 3b, the virtual voices (ROADMAP_DETAIL.md § AUD-30), each test-first.
+         2. **AUD-30's second part, step 3b, the virtual voices** (decisions 116 and 126; ROADMAP_DETAIL.md § AUD-30),
+            which closes AUD-49, test-first. The build's shape read from the mixer is in `.scratch/aud30-step3/3b-sketch.md`:
+            one ranking each update with the 3 dB margin folded in, a real voice's heard taken 3 dB louder and a voice
+            real only above −57 dB so; each voice's own clock, an origin frame and position and its rate, which places
+            a virtual voice and a returning one; the seats unchanged, a voice going virtual faded out on its node and
+            one coming back started at its clock's position with its gain ramped in.
          3. **The loop's times and sfx's on a quiet machine,** with the reasons since their last records.
 
        **At the session of 2026-12-21, its third** (the owner: "lets start the next session"; asked, the owner took the

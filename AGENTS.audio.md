@@ -1248,9 +1248,9 @@ natively. What it built is SPEC.md; how, session by session, follows.
          (decision 61), and its browser leg, which runs the web device's cases and its gesture's headless in the pinned
          Firefox and Chrome for Testing. A failed browser run keeps its evidence in `tests/out/evidence/`, and a Firefox
          run that lost its first stream is named so (RESEARCH.md § 18.3): run the gate again;
-       - read kama's log on origin's `dev` since `47a22576` (read at the readying of 2026-12-22; the package's
-         pin is 0.9.1136, `856223c0`, since `549ba00`, and kyoten's 0.9.1232, `94f35abb`):
-         `git -C ../kama fetch origin dev`, then `git log 47a22576..origin/dev`. Never read `../kama`'s own `dev`, which
+       - read kama's log on origin's `dev` since `03b4c4e4` (read at the session of 2026-12-22, its second; the
+         package's pin is 0.9.1136, `856223c0`, since `549ba00`, and kyoten's 0.9.1232, `94f35abb`):
+         `git -C ../kama fetch origin dev`, then `git log 03b4c4e4..origin/dev`. Never read `../kama`'s own `dev`, which
          holds kama's Mac session's commits before it pushes them;
        - read this package's CI on `main`'s newest commit, and fix it first if red: GitHub's API is readable without
          signing in, and `gh` is not on the Mac (`curl -s https://api.github.com/repos/cosmic-canopy/kama-audio/actions/runs?per_page=3`,
@@ -7435,7 +7435,17 @@ Those questions stay in kyoten's `audio.md`.
          with nothing to start costs nothing there; and a virtual voice stolen past `virtualCapacity` is freed with no
          fade;
        - a fade out the graph refuses, with the backlog full, leaves the voice real on its node, to go virtual at the
-         next update, as a move the graph refuses is tried again.
+         next update, as a move the graph refuses is tried again;
+       - `FromStart` comes back with no fade in, as a play starts, its clock still counted while it is virtual, so a
+         one-shot of it ends as one of `Elapsed` does;
+       - `Resume` is held where its fade out leaves its playhead, as a pause is, so nothing is heard twice, and comes
+         back fading in, as a resume does; a play of it past the real voices is held at its start and comes back as a
+         play, and a one-shot of it never ends while it is virtual, kept until it comes back, is stolen or stopped;
+       - `Kill` ends a real voice not chosen as a steal does, fading out, and frees a play past the real voices unheard
+         at the update that weighs it, while a play chosen with no node free waits, as any play does;
+       - a paused voice keeps its place whatever its rule, as a pause is the program's: it goes virtual held and comes
+         back where it held, and its rule applies from its resume, so one resumed and not chosen is virtual by its rule
+         from then, one of `Kill` freed.
      - **Turned down:** virtual voices on one-shots only, the loop waiting for sound definitions as data (step 4); a
        fade out alone, as Wwise documents, and no fades, as SoLoud has, each clicking when a loud voice comes back; a
        minimum time virtual, which can bring an important voice back late, and a sort at each update with no margin, as

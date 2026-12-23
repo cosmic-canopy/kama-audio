@@ -11,6 +11,7 @@
 //   and the fade a stop takes, in seconds (10 ms) (decisions 103 and 104); and the most voices of its own at once, 0
 //   for no limit but the mixer's (the default), with the rule that chooses which goes at it, `StealRule`; and how a
 //   play picks among its variations, `PickRule`, at random by weight and never the last twice running by default;
+//   and where its voices come back once virtual, `VirtualReturn`, where they would be by default (decision 126);
 //   and a play's random pitch, in cents either way, and random volume, in dB either way, none by default (0); and
 //   whether it is placed, unplaced by default, with its panner's distance settings, Web Audio's and at its defaults.
 // - **A placed sound played at an emitter or a position is heard there** (decision 104), through a panner of its voice's
@@ -32,7 +33,7 @@ import { audio::AudioBuffer, audio::AudioError, audio::AudioMemory, audio::GainN
          std::collections::ConstView, std::collections::FixedArray, std::memory::AllocError, std::random::Rng,
          std::math::pow };
 
-export { Sound, SoundOptions, StealRule, PickRule, Variation, SoundMixer };
+export { Sound, SoundOptions, StealRule, PickRule, VirtualReturn, Variation, SoundMixer };
 
 // What a sound and a bus are made from, each reached with a key only this package mints: a mixer's shared state, its
 // master, and a gain in its context.
@@ -71,6 +72,15 @@ type enum StealRule {
     Farthest,    // the farthest from the listener, then the oldest: a play farther than each is TooManyVoices
 }
 
+// Where a voice of a sound comes back once it went virtual (decisions 116 and 126; the owner's names, 2026-12-22). A
+// voice paused comes back from where its pause held it whatever its sound's rule, as a pause is the program's.
+type enum VirtualReturn {
+    Elapsed,     // where it would be had it played on, its clock running while it is virtual: the default
+    FromStart,   // from its buffer's start, as a play starts; its clock runs, so a one-shot still ends while virtual
+    Resume,      // from where it went virtual, its clock held while it is virtual, fading in
+    Kill,        // never kept virtual: ended as a steal ends it, a real voice fading out over its sound's fade
+}
+
 // How a play picks among a sound's variations (decision 103). A variation weighted 0 never plays by any rule.
 type enum PickRule {
     RandomNoRepeat,   // at random by weight, never the variation played last unless it is the only one heard: the default
@@ -97,6 +107,7 @@ type value SoundOptions {
     public bool loop = false;             // whether each play loops until it is stopped or stolen (decision 126)
     public float64 loopStart = 0;         // the seconds into its buffer a loop goes back to, Web Audio's
     public float64 loopEnd = 0;           // the seconds into its buffer a loop ends at, 0 for its end, Web Audio's
+    public VirtualReturn virtualReturn = VirtualReturn::Elapsed;   // where a voice of it comes back once virtual
 
     public ctor make() {}
 }
@@ -366,6 +377,11 @@ type resource Sound implements Copyable<This>(bare: give) {
     public const fn StealRule steal() {
         SoundOptions o = this.state.options();
         return o.steal;
+    }
+
+    public const fn VirtualReturn virtualReturn() {
+        SoundOptions o = this.state.options();
+        return o.virtualReturn;
     }
 
     public const fn PickRule picking() {

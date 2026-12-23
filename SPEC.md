@@ -21,7 +21,7 @@ Decision 31 sets the first cut:
 | Module | What it holds |
 |---|---|
 | `audio` | the lower tier, Web Audio's graph under Web Audio's names, Web Audio the model and never the limit (decision 3): `AudioMemory`, with the callbacks a program's allocator is handed over as (`AllocateFn`, `ReallocateFn`, `DeallocateFn`), `BaseAudioContext`, `OfflineAudioContext`, `OfflineAudioContextOptions`, `AudioError`, `AudioNode`, `AudioDestinationNode`, `AudioParam`, `GainNode`, `ConstantSourceNode`, `ConstantSourceOptions`, `AudioBufferSourceNode`, `AudioBufferSourceOptions`, `PannerNode`, `PannerOptions`, `PanningModelType`, `DistanceModelType`, `distanceGain`, `AudioListener`, `AudioBuffer`, `AudioBufferOptions`, its write window (`SamplesWritable`, `ChannelsMut`), `RenderRequest`, `RenderStatus`; the decode, `decodeAudioData`, `DecodeRequest`, `DecodeStatus` and `DecodeOptions`; the real-time context, `AudioContext`, `AudioContextOptions`, `AudioContextState`, `AudioTimestamp` and `AudioPlaybackStats`; and the device it is handed (decisions 53 and 56), `AudioDevice`, `boxDevice`, `DeviceRender`, `DeviceRequest`, `LatencyHint`, `DeviceFormat`, `DeviceError`, `DeviceState`, `DeviceTimestamp`, `DeviceUnderruns`, `DeviceEvent`, `DeviceEventKind`, `ManualDevice`, `ManualDeviceOptions`, the page route's port (`PagePort`, `PageSegment`, `PagePostFn`, `PageReceiveFn`), natively `MiniaudioDevice` and `MiniaudioDeviceOptions`, and on the web `WebAudioDevice` and `WebAudioDeviceOptions` |
-| `audio::sound` | the upper tier (decisions 103 and 104), on the lower tier's public API alone (decision 2): `Mixer`, `MixerOptions`, `Refusal`, `Voice`, `SoundMixer`, `Sound`, `SoundOptions`, `StealRule`, `PickRule`, `Variation`, `Bus`, `BusOptions`, `Emitter`, `EmitterOptions`, `gainOf` and `decibelsOf` |
+| `audio::sound` | the upper tier (decisions 103 and 104), on the lower tier's public API alone (decision 2): `Mixer`, `MixerOptions`, `Refusal`, `Voice`, `SoundMixer`, `Sound`, `SoundOptions`, `StealRule`, `PickRule`, `VirtualReturn`, `Variation`, `Bus`, `BusOptions`, `Emitter`, `EmitterOptions`, `gainOf` and `decibelsOf` |
 | `audio::mix` | **internal**: what a mixer and the sounds, buses and emitters made from it share, `MixerState`; where an emitter is, `EmitterPlace`, which its voices share past it; `MixerKey`, which `SoundMixer`'s members ask for, so only the package reaches that state; and the upper tier's range checks, `inRange` and `MOST_FLOAT`, `finite` and `countable` |
 | `audio::rt` | the real-time primitives that the engine and a program's own DSP share: `Ring`, `Backlog`, `SlotTable`, `SlotArray`, `TripleBuffer`, `OutputClock`, `CapacityError`, `slotOf`, `generationOf` |
 | `audio::dsp` | the DSP that the engine and a program's own share, public for `audio::rt`'s reasons (the tests program, and the DAW and speech packages, reach only public modules): `RateConverter` and `RateError` |
@@ -2530,7 +2530,7 @@ public API alone (decision 2), so a program could build it itself.
   sounds at once.
 - **`SoundOptions.make()`** holds how it plays, and the sound's `gain()`, `priority()`, `fade()`, `voiceLimit()`,
   `steal()`, `picking()`, `randomPitch()`, `randomVolume()`, `placed()`, `distanceModel()`, `refDistance()`,
-  `maxDistance()`, `rolloffFactor()`, `loop()`, `loopStart()` and `loopEnd()` answer them:
+  `maxDistance()`, `rolloffFactor()`, `loop()`, `loopStart()`, `loopEnd()` and `virtualReturn()` answer them:
   - `gain`, a linear gain from 0, 1 by default (decision 104);
   - `priority`, 0 the most important to 256 the least, 128 by default (decision 103);
   - `fade`, the seconds a stop fades over, 0.01 by default (decision 104);
@@ -2538,6 +2538,8 @@ public API alone (decision 2), so a program could build it itself.
   - `steal`, a `StealRule`, which of its own voices a play at its limit takes (§ Limits and stealing), `Quietest` by
     default;
   - `pick`, a `PickRule`, how a play picks among its variations (§ The picks), `RandomNoRepeat` by default;
+  - `virtualReturn`, a `VirtualReturn`, where its voices come back once virtual (§ Virtual voices), `Elapsed` by
+    default;
   - `randomPitch`, the most cents a play's pitch moves either way, and `randomVolume`, the most dB its level moves
     either way, each drawn at each play (§ The picks), 0 by default for none (decision 103);
   - `placed`, whether a play given a place is heard there, through a panner (§ Emitters and the listener), false by
@@ -2795,6 +2797,21 @@ voice too quiet to hear and a paused voice cost no render, and none is lost at t
   fade (`linearRampToValue`), all landing in the one flush. A play starts at its buffer's start at its level, with no
   fade. The frame's starts go most important first; with no node free, a voice coming back stays virtual, its clock
   moving on, and a play waits at its start, its clock held there (decision 121), so it is heard whole.
+- **Each sound's `virtualReturn` says where its voices come back** (decision 126), Wwise's three returns and its kill,
+  by the owner's names:
+  - `Elapsed`, the default, where it would be had it played on, as above;
+  - `FromStart`, from its buffer's start, as a play starts, with no fade in; its clock still counts while it is
+    virtual, so a one-shot whose end passes then ends;
+  - `Resume`, from where it went virtual, as a pause holds and a resume reads on: its clock held where its fade out
+    leaves its playhead, the fade's frames counted as the engine counts a stop's, so nothing is heard twice, and it
+    comes back fading in. A play past the real voices is held at its start, and comes back as a play. A one-shot of
+    `Resume` does not end while it is virtual;
+  - `Kill`, never kept virtual: a real voice not chosen is ended as a steal ends it, fading out over its sound's fade,
+    and a play past the real voices is freed unheard by the update that weighs it, its id naming nothing from then
+    on. A play chosen with no node free waits, as any play does.
+
+  A paused voice keeps its place whatever its rule: it goes virtual once its pause is heard and comes back where it
+  held. Resumed and not chosen, it is virtual by its rule from then, one of `Kill` freed.
 - **What a virtual voice answers:** `isVirtual(voice:)`, Unity's name, is true for a voice kept on no voice node that
   an update has weighed, a play waiting for a node among them, and false for a play before its first update, a real
   voice and one freed. `playing(voice:)` is true for it; `position(voice:)` reads its clock; `startFrame(voice:)` its
@@ -2803,18 +2820,24 @@ voice too quiet to hear and a paused voice cost no render, and none is lost at t
 - **What it costs,** measured on 2026-12-22:
   - **memory:** each voice kept is a slot's id, its row, what it keeps of the voice last freed from it and two list
     places, 760 B natively, and the ranking's heap a pointer's width a real voice; so `examples/sfx`'s default mixer
-    draws 407,680 B natively and 291,496 B on wasm32, where it drew 57,472 and 39,848 keeping 64;
+    draws 407,696 B natively and 291,512 B on wasm32, where it drew 57,472 and 39,848 keeping 64, 16 B of it its two
+    sounds' return rules;
   - **work** (`.scratch/aud30-step3b/cost/`: a mixer of 64 real voices playing one looping sound at one level, counted
     under cachegrind at 200 and 400 updates of 128 frames offline, the difference over 200, natively at `--release` on
-    Linux aarch64): with 64 voices, all real, an update executes 1,280,120 instructions, render and mixer, 12,662 more
-    than before the virtual voices, the weighing's 198 a voice; with 512, 448 of them virtual, 1,744,996, each
-    virtual voice 1,038, about a nineteenth of what a real one costs, in the heap's worst case, every voice weighed
-    taking the place of the least chosen.
-- **Tested** with the nineteen `virtual-voices` cases (`tests/src/virtual_tests.kama`), ten seen red against a stub
-  that kept the count and answered no voice virtual, and nine written green and proved by mutation (§ Proved by
-  mutation, The virtual voices): the heap's order, the clock's step, a fade out refused, a node's level after a fade
-  in, a waiting play outranked, a comeback waiting for a node, a paused voice's place among the real voices, its pause
-  heard only once the clock moves, and a voice held at its buffer's first frame:
+    Linux aarch64): with 64 voices, all real, an update executes 1,280,060 instructions, render and mixer, 12,602 more
+    than before the virtual voices, the weighing's 197 a voice; with 512, 448 of them virtual, 1,756,584, each
+    virtual voice 1,064, 26 of them its sound's return rule read, about a nineteenth of what a real one costs, in the
+    heap's worst case, every voice weighed taking the place of the least chosen.
+- **Tested** with the twenty-eight `virtual-voices` cases (`tests/src/virtual_tests.kama`). Of the nineteen of the
+  voices themselves, ten were seen red against a stub that kept the count and answered no voice virtual, and nine
+  written green and proved by mutation (§ Proved by mutation, The virtual voices): the heap's order, the clock's step,
+  a fade out refused, a node's level after a fade in, a waiting play outranked, a comeback waiting for a node, a paused
+  voice's place among the real voices, its pause heard only once the clock moves, and a voice held at its buffer's
+  first frame. Of the nine of the
+  return rules, six were seen red against a stub whose every sound answered `Elapsed`, two, a play of `Kill` waiting
+  for a node and a paused voice whatever its rule, written green and proved by mutation, and one, a voice of
+  `FromStart` back at the very next update, written for a mutation the first run did not catch (§ Proved by
+  mutation, Each sound's return):
   - a mixer keeps 512 voices by default, a `virtualCapacity` of `voiceCapacity` taken and one below it `NotSupported`;
   - in a mixer of 2 real voices a third play as loud is virtual, at 128 frames after its play, with no start; once a
     real voice is stopped it comes back at frame 512 at its buffer's frame 384, its first start then, heard so;
@@ -2852,7 +2875,25 @@ voice too quiet to hear and a paused voice cost no render, and none is lost at t
   - in a mixer keeping 2 voices, one real, a play past both steals the virtual one with no fade, a play less important
     than every voice kept is `TooManyVoices`, and the real voice is heard alone throughout;
   - a virtual voice that started before it went virtual answers its first start; stopped, it is freed at once and
-    still answers that start.
+    still answers that start;
+  - a sound's options come back from their elapsed time by default, and a sound answers the rule its options name;
+  - a ramp of `FromStart` made virtual at 256 answers its frame 896 at 896, and comes back there from its frame 0 at its
+    level, with no fade in, sample for sample;
+  - a ramp of `FromStart` made virtual at 256, the play that outranked it stopped before the next update, comes back
+    at that update, 384, a spare voice node free, from its frame 0 with no fade in, sample for sample;
+  - a ramp of `Resume` made virtual at 256, fading over 375 frames, is held at its frame 631, and comes back at 896 from
+    there, fading in, sample for sample;
+  - past two real voices, one-shots of 1,000 frames of `Elapsed` and of `FromStart` end by 1,024, a ramp of `Resume`
+    is held at its frame 0 and a looping ramp of `FromStart` plays on, and once the real voices are stopped at 1,152
+    both come back from their start with no fade in, sample for sample;
+  - a voice of `Kill` made virtual at 256 is freed, fading out as a steal does, two plays of `Kill` past the real
+    voices are freed by their first update, and once the play of a higher priority is stopped nothing comes back;
+  - in a mixer of one voice node, a play of `Kill` chosen while the node plays out a stop's fade waits, kept, and
+    starts from its start once the node is at rest;
+  - a ramp of `FromStart` that came back from its start at 896, paused at 1,024, goes virtual held at its frame 503,
+    and resumed at 2,048 comes back from there, fading in, sample for sample;
+  - a voice of `Kill` and a ramp of `FromStart`, paused at 256, go virtual held at their frame 631, and resumed at 1,280
+    both come back from there, fading in, sample for sample.
 
 ### Buses
 
@@ -7459,3 +7500,23 @@ one, a held clock never run on, as unreachable code, and it was recast as a cond
   real voice started again.
 - **Going virtual** (2): a real voice not chosen staying real; a fade out refused still leaving.
 - **The count** (2): too few kept taken; the slots sized by the real voices.
+
+### Each sound's return (AUD-30's second part, step 3b, decision 126, 2026-12-22)
+
+Six of the nine `virtual-voices` cases of the return rules (`tests/src/virtual_tests.kama`) were red against a stub
+whose every sound answered `Elapsed`. Two were written green, a play of `Kill` waiting for a node and a paused voice
+whatever its rule, and one more for the mutation a first run did not catch: a voice of `FromStart` back at the very
+next update, which no update between marks to come back from its start.
+
+**17 mutations of the return rules: all 17 caught** (`.scratch/aud30-step3b/mutate-return.py`, the tests natively in
+debug, four copies at once, its baseline passed first, each file restored byte for byte). kama refused one, a fade out
+counted as none, whose arms were all literals (KAUD-28), and it was recast as the frame less itself. The first run
+caught 15; the one it missed was caught by a case written for it, and both were run again on the whole suite.
+- **The rule** (1): the rule never answered, every sound's `Elapsed`.
+- **`FromStart`** (5): not marked as it goes virtual; not marked while virtual; a restart from its clock; the mark
+  kept after its start; a restart faded in.
+- **`Resume`** (3): its clock running on once it left; held where its fade began, not where it ends; running on while
+  virtual.
+- **The pauses** (3): the rule applied to a paused voice going virtual; to one virtual; a paused voice killed.
+- **`Kill`** (3): never killing; killing a real voice alone; the place a killed voice left skipped in the walk.
+- **The fade's frames** (2): counted as none; counted at 44.1 kHz, not the context's rate.

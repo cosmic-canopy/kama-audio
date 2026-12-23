@@ -47,7 +47,11 @@
 //   as a steal's does, and its clock goes on from where the node read, through its loop, so a one-shot that ends while
 //   virtual is freed; one coming back starts on a node where its clock is, fading in on its voice's gain over the same.
 //   A play weighed short of the real ones is virtual from its first frame, its clock running from there; one weighed in
-//   with no node free waits, its clock held at its first frame, so that it is heard whole once a node is free.
+//   with no node free waits, its clock held at its first frame, so that it is heard whole once a node is free. Where a
+//   voice comes back is its sound's `VirtualReturn`: by default where it would be, as above; `FromStart` from its
+//   buffer's start, as a play starts, its clock still counted so a one-shot ends; `Resume` from where it went virtual,
+//   its clock held where its fade out left it, as a pause holds; and `Kill` never, ended as a steal ends it rather than
+//   kept virtual. A paused voice keeps its place whatever its rule, which applies from its resume.
 // - **A play with no room steals** (decision 103): at the sound's own limit, one of its own voices by its `StealRule`;
 //   with every voice kept, the voice least important, of the lowest priority, then the quietest as heard, its level
 //   times its buses' and, placed, its distance's gain from the listener (decision 110), then the oldest, if it is less
@@ -70,7 +74,7 @@ import { audio::BaseAudioContext, audio::AudioError, audio::AudioMemory, audio::
          audio::AudioListener, audio::distanceGain, audio::mix::MixerState, audio::mix::MixerKey, audio::mix::EmitterPlace,
          audio::mix::UNWIRED, audio::mix::GONE,
          audio::mix::finite, audio::mix::countable, audio::rt::SlotTable, audio::rt::CapacityError, audio::rt::slotOf,
-         SoundMixer, Sound, StealRule, Bus, Emitter,
+         audio::graph::frameAt, SoundMixer, Sound, StealRule, VirtualReturn, Bus, Emitter,
          std::memory::Shared, std::memory::AllocError, std::collections::FixedArray, std::math::pow, std::math::log10,
          std::math::sqrt, std::math::floor, std::math::fmod, std::random::Rng };
 
@@ -361,7 +365,8 @@ type resource VoiceRow {
     float64 step = 1;       // its playhead's move a frame of the context's, in its buffer's frames
     int64 clockFrame = 0;   // its clock: the context's frame at which its playhead was, or would be, at `clockPos`,
     float64 clockPos = 0;   // in its buffer's frames,
-    bool clockRuns = true;  // and whether it moves on from there, false while it is paused
+    bool clockRuns = true;  // and whether it moves on from there, false while it is paused or held by its sound's rule
+    bool restart = false;   // whether it comes back from its buffer's start, its sound's rule `FromStart`
     int64 firstStart = -1;                              // the frame its first playback started on, once read
     Optional<VoiceNode> firstNode;                      // the node of its first playback, while that start is unread
     float32 figure = 0;     // how the last update weighed it: as heard, a real voice 3 dB louder
@@ -527,14 +532,42 @@ type resource VoiceRow {
         this.clockRuns = true;
     }
 
-    // The seconds it fades in over, started at `frame`: 0 for a play, and its sound's fade for a voice coming back
-    // (decision 126).
-    public const fn float64 fadeInAt(int64 frame) { return this.fresh(frame: frame) ? 0 : cast<float64>(this.sound.fade()); }
+    // The seconds it fades in over, started at `frame`: 0 for a play and for a voice coming back from its buffer's start,
+    // as a play starts, and its sound's fade for one coming back from where it was or would be (decision 126).
+    public const fn float64 fadeInAt(int64 frame) {
+        return this.fresh(frame: frame) || this.restart ? 0 : cast<float64>(this.sound.fade());
+    }
 
-    // Starts its node's playback at 0, Web Audio's "now", where its clock says at the context's frame `frame`, its clock
-    // then set from there: the graph's refusal, with no room for its buffer or its commands, and `VoiceGone` on no node.
+    // Its sound's rule for where it comes back once virtual (decision 126).
+    public const fn VirtualReturn returns() { return this.sound.virtualReturn(); }
+
+    // Virtual at the context's frame `frame` and not chosen, not paused, as its sound's rule has it (decision 126):
+    // `Elapsed` its clock moving on, `FromStart` too and marked to come back from its start, `Resume` its clock held
+    // where it is; a paused voice's held as its pause holds it, whatever its rule.
+    public fn void idle(int64 frame) {
+        if (this.paused) { return; }
+        match (this.returns()) {
+            case Resume: {
+                if (this.clockRuns) {
+                    this.clockPos = this.clockAt(frame: frame);
+                    this.clockFrame = frame;
+                    this.clockRuns = false;
+                }
+            }
+            case FromStart: {
+                this.restart = true;
+                this.runFrom(frame: frame);
+            }
+            case Elapsed: { this.runFrom(frame: frame); }
+            case Kill: {}
+        };
+    }
+
+    // Starts its node's playback at 0, Web Audio's "now", where its clock says at the context's frame `frame`, or at its
+    // buffer's start where its sound's rule `FromStart` says so, its clock then set from there: the graph's refusal,
+    // with no room for its buffer or its commands, and `VoiceGone` on no node.
     public fn Result<Unit, AudioError> start(int64 frame) {
-        float64 from = this.clockAt(frame: frame);
+        float64 from = this.restart ? 0 : this.clockAt(frame: frame);
         Result<Unit, AudioError> r = match (this.node) {
             case Some(value: n): n.start(when: 0, offset: from / this.rate, duration: Optional::None);
             case None: Result::Err(error: AudioError::VoiceGone);
@@ -543,6 +576,7 @@ type resource VoiceRow {
             case Ok(value: u): {
                 if (!this.begun) { this.firstNode = match (this.node) { case Some(value: n): Optional::Some(value: copy n); case None: Optional::None; }; }
                 this.begun = true;
+                this.restart = false;
                 this.clockPos = from;
                 this.clockFrame = frame;
                 this.clockRuns = true;
@@ -552,10 +586,11 @@ type resource VoiceRow {
         return r;
     }
 
-    // It goes virtual at the context's frame `frame` (decisions 116 and 126), its node's fade under way: its clock taken
-    // from its playhead as the last update read it, at `frame`, or, unread, counted on from its start, and held while it
-    // is paused; its node left to its seat, which plays the fade out.
-    public fn void leave(int64 frame) {
+    // It goes virtual at the context's frame `frame` (decisions 116 and 126), its node's fade under way over `fade`
+    // frames: its clock taken from its playhead as the last update read it, at `frame`, or, unread, counted on from its
+    // start, and held while it is paused; its sound's rule `Resume` holding it where the fade leaves it, as a pause
+    // does, and `FromStart` marking it to come back from its start; its node left to its seat, which plays the fade out.
+    public fn void leave(int64 frame, int64 fade) {
         Optional<float64> read = this.position();
         match (read) {
             case Some(value: p): {
@@ -568,6 +603,18 @@ type resource VoiceRow {
             }
         };
         this.clockRuns = !this.paused;
+        if (!this.paused) {
+            match (this.returns()) {
+                case Resume: {
+                    this.clockPos = this.clockAt(frame: frame + fade);
+                    this.clockFrame = frame + fade;
+                    this.clockRuns = false;
+                }
+                case FromStart: { this.restart = true; }
+                case Elapsed: {}
+                case Kill: {}
+            };
+        }
         Optional<VoiceNode> none = Optional::None;
         this.node = give none;
         this.seat = -1;
@@ -672,6 +719,9 @@ type resource VoiceRow {
 
     // Whether it is a voice of `sound`.
     public unsafe const fn bool of(const ref Sound sound) { return this.sound.sameAs(key: MixerKey.mint(), other: sound); }
+
+    // Its sound's fade, in seconds: what a stop, a pause and a voice going virtual or coming back fade over.
+    public const fn float32 fadeSeconds() { return this.sound.fade(); }
 
     // Fades the voice's playback out over its sound's fade from the quantum the call lands in, then stops it (decision
     // 107), a fade of 0 a cut; the graph's refusal, which changes nothing. On no node, nothing to fade.
@@ -1161,29 +1211,56 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
             c = c + 1;
         }
         this.waitCount = w;
+        float32 rate = this.held.sampleRate();
         isize j = 0;
         while (j < this.live.count()) {
             this.workedCount = this.workedCount + 1;
             isize slot = this.live.at(index: j);
-            bool goes = match (this.voices[slot]) { case Some(value: v): v.real() && !v.isChosen(); case None: false; };
+            // A voice not chosen and not paused whose sound's rule is `Kill` is ended, a real one as a steal ends it.
+            int64 kill = 0;
+            bool goes = false;
             match (this.voices[slot]) {
-                case Some(value: v): { if (!v.real() && !v.isChosen()) { v.runFrom(frame: now); } }
+                case Some(value: v): {
+                    if (!v.isChosen()) {
+                        bool kills = !v.isPaused() && v.returns() == VirtualReturn::Kill;
+                        if (kills) {
+                            kill = v.id();
+                        } else if (v.real()) {
+                            goes = true;
+                        } else {
+                            v.idle(frame: now);
+                        }
+                    }
+                }
                 case None: {}
             };
-            if (goes) {
-                Result<Unit, AudioError> faded = match (this.voices[slot]) {
-                    case Some(value: v): v.fadeOut();
-                    case None: Result::Ok(value: Unit::Unit);
-                };
-                bool sent = match (faded) { case Ok(value: u): true; case Err(error: e): false; };
-                if (sent) {
-                    match (this.voices[slot]) {
-                        case Some(value: v): v.leave(frame: now);
-                        case None: {}
+            if (kill != 0) {
+                Result<Unit, AudioError> ended = this.end(id: kill);
+                bool gone = match (ended) { case Ok(value: u): true; case Err(error: e): false; };
+                if (!gone) { j = j + 1; }
+            } else {
+                if (goes) {
+                    int64 fade = match (this.voices[slot]) {
+                        case Some(value: v): match (frameAt(time: cast<float64>(v.fadeSeconds()), sampleRate: rate)) {
+                            case Some(value: f): f;
+                            case None: 0;
+                        };
+                        case None: 0;
                     };
+                    Result<Unit, AudioError> faded = match (this.voices[slot]) {
+                        case Some(value: v): v.fadeOut();
+                        case None: Result::Ok(value: Unit::Unit);
+                    };
+                    bool sent = match (faded) { case Ok(value: u): true; case Err(error: e): false; };
+                    if (sent) {
+                        match (this.voices[slot]) {
+                            case Some(value: v): v.leave(frame: now, fade: fade);
+                            case None: {}
+                        };
+                    }
                 }
+                j = j + 1;
             }
-            j = j + 1;
         }
     }
 

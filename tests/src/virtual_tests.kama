@@ -13,12 +13,17 @@
 //   where it held.
 // - Past `virtualCapacity` a play steals as it did, a virtual voice taken freed unheard, and a stop of a virtual voice
 //   frees it, its first start kept.
+// - Each sound's `virtualReturn` says where its voices come back (decision 126): `Elapsed`, the default, as above;
+//   `FromStart` from its buffer's start, as a play starts, with no fade in, its clock still counted so a one-shot ends;
+//   `Resume` from where it went virtual, as a pause holds and a resume reads on, its clock held where its fade out left
+//   it, so nothing is heard twice; and `Kill` never kept virtual, a real voice ended as a steal ends it, fading out, and
+//   a play past the real voices freed unheard. A paused voice keeps its place whatever its rule.
 
 import { Tally, named, bufferOf, roomFor, readyIn, sampleAt, heldFrom, mixerListsBrokenIn,
          audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer,
          audio::RenderRequest, audio::GainNode, audio::AudioParam, audio::DistanceModelType,
          audio::sound::Mixer, audio::sound::MixerOptions, audio::sound::Refusal, audio::sound::Sound,
-         audio::sound::SoundOptions, audio::sound::Variation, audio::sound::Voice, audio::sound::Bus,
+         audio::sound::SoundOptions, audio::sound::Variation, audio::sound::Voice, audio::sound::Bus, audio::sound::VirtualReturn,
          audio::sound::BusOptions, std::collections::DynamicArray };
 
 export { virtualTests };
@@ -1074,6 +1079,429 @@ unsafe fn string stopsAVirtualVoice() {
     return heldFrom(b: out, from: 256, to: 1024, want: 0.25);
 }
 
+// ---- each sound's return ----------------------------------------------------------------------------------------------
+
+// A sound comes back from its elapsed time by default, and answers the rule its options name.
+unsafe fn string returnsAsItsSoundSays() {
+    SoundOptions d = SoundOptions.make();
+    if (d.virtualReturn != VirtualReturn::Elapsed) { return "a sound's options did not come back from their elapsed time by default"; }
+    Optional<Mixer<OfflineAudioContext>> rm = keptMixer(voices: 1, spares: 1, kept: 4, length: 256);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    SoundOptions o = heardAs(gain: 1, priority: 128, loop: false, fade: 0);
+    Result<Sound, AudioError> me = keptSound(mixer: m, frames: 100, value: 0.5, ramp: false, options: o);
+    Sound e = match (give me) { case Ok(value: x): give x; case Err(error: x): { string n = named(e: x); return "the default sound was ${n}"; } };
+    if (e.virtualReturn() != VirtualReturn::Elapsed) { return "a sound made with the default options did not answer Elapsed"; }
+    o.virtualReturn = VirtualReturn::FromStart;
+    Result<Sound, AudioError> mf = keptSound(mixer: m, frames: 100, value: 0.5, ramp: false, options: o);
+    Sound f = match (give mf) { case Ok(value: x): give x; case Err(error: x): { string n = named(e: x); return "the FromStart sound was ${n}"; } };
+    if (f.virtualReturn() != VirtualReturn::FromStart) { return "a sound made with FromStart did not answer it"; }
+    o.virtualReturn = VirtualReturn::Resume;
+    Result<Sound, AudioError> mr = keptSound(mixer: m, frames: 100, value: 0.5, ramp: false, options: o);
+    Sound r = match (give mr) { case Ok(value: x): give x; case Err(error: x): { string n = named(e: x); return "the Resume sound was ${n}"; } };
+    if (r.virtualReturn() != VirtualReturn::Resume) { return "a sound made with Resume did not answer it"; }
+    o.virtualReturn = VirtualReturn::Kill;
+    Result<Sound, AudioError> mk = keptSound(mixer: m, frames: 100, value: 0.5, ramp: false, options: o);
+    Sound k = match (give mk) { case Ok(value: x): give x; case Err(error: x): { string n = named(e: x); return "the Kill sound was ${n}"; } };
+    if (k.virtualReturn() != VirtualReturn::Kill) { return "a sound made with Kill did not answer it"; }
+    return "";
+}
+
+// A ramp of 4,000 frames, its sound's rule `rule`, fading over 375 frames, made virtual at frame 256 by a play of a
+// higher priority, cut, at 0.25, which is stopped at frame 896: "" when the ramp's voice answers `virtualAt` frames of
+// its buffer at frame 896, and comes back at frame 896 from its buffer's frame `backFrom`, faded in over its fade when
+// `fades`, sample for sample.
+unsafe fn string comesBackBy(VirtualReturn rule, int64 virtualAt, int64 backFrom, bool fades) {
+    Optional<Mixer<OfflineAudioContext>> rm = keptMixer(voices: 1, spares: 1, kept: 4, length: 2048);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    SoundOptions ro = heardAs(gain: 1, priority: 128, loop: false, fade: 0.0078125);
+    ro.virtualReturn = rule;
+    Result<Sound, AudioError> ma = keptSound(mixer: m, frames: 4000, value: 0, ramp: true, options: ro);
+    Sound a = match (give ma) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the ramp was ${n}"; } };
+    Result<Sound, AudioError> mb = keptSound(mixer: m, frames: 100, value: 0.25, ramp: false, options: heardAs(gain: 1, priority: 64, loop: true, fade: 0));
+    Sound b = match (give mb) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the higher sound was ${n}"; } };
+    string why = "";
+    Voice va = keptVoice(r: m.play(sound: a), why: why, what: "the ramp's play");
+    updated(mixer: m, n: 2);
+    Voice vb = keptVoice(r: m.play(sound: b), why: why, what: "the higher play");
+    m.update();
+    if (why.isEmpty()) { why = virtualAs(mixer: m, voice: va, want: true, what: "the ramp's voice, beside a higher priority"); }
+    if (!why.isEmpty()) { return why; }
+    updated(mixer: m, n: 4);
+    why = positionAs(mixer: m, voice: va, frames: virtualAt, what: "the virtual voice at frame 896");
+    if (!why.isEmpty()) { return why; }
+    Result<Unit, AudioError> stopped = m.stop(voice: vb);
+    match (stopped) {
+        case Ok(value: u): {}
+        case Err(error: e): { string n = named(e: e); return "the stop was ${n}"; }
+    };
+    m.update();
+    why = virtualAs(mixer: m, voice: va, want: false, what: "the ramp's voice once the higher priority was stopped");
+    if (!why.isEmpty()) { return why; }
+    updated(mixer: m, n: 8);
+    int64 broken = mixerListsBrokenIn(mixer: m);
+    if (broken != 0) { return "the mixer's lists disagreed with its tables in ${broken} places"; }
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    AudioBuffer out = match (give ready) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    int64 f = 0;
+    while (f < 896) {
+        float32 ramp = cast<float32>(f + 1) / 2048;
+        float32 heard = f < 256 ? ramp : (f < 631 ? ramp * fadedAt(k: f - 256, n: 375) : 0);
+        float32 want = f < 256 ? heard : heard + 0.25;
+        float32 x = sampleAt(b: out, frame: f);
+        if (x != want) { return "frame ${f} held ${x} where ${want} was due before the ramp came back"; }
+        f = f + 1;
+    }
+    while (f < 2048) {
+        int64 k = backFrom + (f - 896);
+        float32 ramp = cast<float32>(k + 1) / 2048;
+        float32 want = fades && f < 1271 ? ramp * rampedAt(k: f - 896, n: 375) : ramp;
+        float32 x = sampleAt(b: out, frame: f);
+        if (x != want) { return "frame ${f} held ${x} where ${want}, the ramp's frame ${k}, was due once it came back"; }
+        f = f + 1;
+    }
+    return "";
+}
+
+// A voice of `FromStart` answers its elapsed time while it is virtual, and comes back from its buffer's start, with no
+// fade in, as a play starts.
+unsafe fn string fromStartComesBack() { return comesBackBy(rule: VirtualReturn::FromStart, virtualAt: 896, backFrom: 0, fades: false); }
+
+// A voice of `FromStart` made virtual at frame 256, the play that outranked it stopped before the next update, comes
+// back at that update, frame 384, a spare voice node free, from its buffer's start with no fade in: marked so as it went
+// virtual, with no update between to mark it, sample for sample.
+unsafe fn string fromStartAtTheNextUpdate() {
+    Optional<Mixer<OfflineAudioContext>> rm = keptMixer(voices: 1, spares: 2, kept: 4, length: 1024);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    SoundOptions ro = heardAs(gain: 1, priority: 128, loop: false, fade: 0.0078125);
+    ro.virtualReturn = VirtualReturn::FromStart;
+    Result<Sound, AudioError> ma = keptSound(mixer: m, frames: 4000, value: 0, ramp: true, options: ro);
+    Sound a = match (give ma) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the ramp was ${n}"; } };
+    Result<Sound, AudioError> mb = keptSound(mixer: m, frames: 100, value: 0.25, ramp: false, options: heardAs(gain: 1, priority: 64, loop: true, fade: 0));
+    Sound b = match (give mb) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the higher sound was ${n}"; } };
+    string why = "";
+    Voice va = keptVoice(r: m.play(sound: a), why: why, what: "the ramp's play");
+    updated(mixer: m, n: 2);
+    Voice vb = keptVoice(r: m.play(sound: b), why: why, what: "the higher play");
+    m.update();
+    if (why.isEmpty()) { why = virtualAs(mixer: m, voice: va, want: true, what: "the ramp's voice, beside a higher priority"); }
+    if (!why.isEmpty()) { return why; }
+    Result<Unit, AudioError> stopped = m.stop(voice: vb);
+    match (stopped) {
+        case Ok(value: u): {}
+        case Err(error: e): { string n = named(e: e); return "the stop was ${n}"; }
+    };
+    m.update();
+    why = virtualAs(mixer: m, voice: va, want: false, what: "the ramp's voice at the update after the stop");
+    if (!why.isEmpty()) { return why; }
+    updated(mixer: m, n: 4);
+    int64 broken = mixerListsBrokenIn(mixer: m);
+    if (broken != 0) { return "the mixer's lists disagreed with its tables in ${broken} places"; }
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    AudioBuffer out = match (give ready) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    int64 f = 0;
+    while (f < 1024) {
+        float32 ramp = cast<float32>(f + 1) / 2048;
+        float32 heard = f < 256 ? ramp : (f < 631 ? ramp * fadedAt(k: f - 256, n: 375) : 0);
+        float32 played = f >= 256 && f < 384 ? heard + 0.25 : heard;
+        float32 want = f < 384 ? played : played + cast<float32>(f - 384 + 1) / 2048;
+        float32 x = sampleAt(b: out, frame: f);
+        if (x != want) { return "frame ${f} held ${x} where ${want} was due"; }
+        f = f + 1;
+    }
+    return "";
+}
+
+// A voice of `Resume` is held where its fade out left it, its buffer's frame 631, and comes back from there, fading in,
+// as a pause and a resume would have it.
+unsafe fn string resumeComesBack() { return comesBackBy(rule: VirtualReturn::Resume, virtualAt: 631, backFrom: 631, fades: true); }
+
+// Plays past the real voices, virtual from their first frame: a one-shot of 1,000 frames of `Elapsed` and one of
+// `FromStart` end by frame 1,024, their clocks counted; a ramp of `Resume` is held at its start and a looping ramp of
+// `FromStart` plays on, and once the two real voices are stopped at frame 1,152 both come back from their buffers'
+// start, as plays, with no fade in.
+unsafe fn string playsPastByRule() {
+    Optional<Mixer<OfflineAudioContext>> rm = keptMixer(voices: 2, spares: 2, kept: 8, length: 2048);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    Result<Sound, AudioError> mb = keptSound(mixer: m, frames: 100, value: 0.25, ramp: false, options: heardAs(gain: 1, priority: 64, loop: true, fade: 0));
+    Sound b = match (give mb) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the higher sound was ${n}"; } };
+    SoundOptions eo = heardAs(gain: 1, priority: 128, loop: false, fade: 0.0078125);
+    Result<Sound, AudioError> me = keptSound(mixer: m, frames: 1000, value: 0.5, ramp: false, options: eo);
+    Sound e = match (give me) { case Ok(value: x): give x; case Err(error: x): { string n = named(e: x); return "the Elapsed one-shot was ${n}"; } };
+    SoundOptions fo = heardAs(gain: 1, priority: 128, loop: false, fade: 0.0078125);
+    fo.virtualReturn = VirtualReturn::FromStart;
+    Result<Sound, AudioError> mf = keptSound(mixer: m, frames: 1000, value: 0.5, ramp: false, options: fo);
+    Sound f1 = match (give mf) { case Ok(value: x): give x; case Err(error: x): { string n = named(e: x); return "the FromStart one-shot was ${n}"; } };
+    SoundOptions ro = heardAs(gain: 1, priority: 128, loop: false, fade: 0.0078125);
+    ro.virtualReturn = VirtualReturn::Resume;
+    Result<Sound, AudioError> mr = keptSound(mixer: m, frames: 1000, value: 0, ramp: true, options: ro);
+    Sound q = match (give mr) { case Ok(value: x): give x; case Err(error: x): { string n = named(e: x); return "the Resume ramp was ${n}"; } };
+    SoundOptions lo = heardAs(gain: 1, priority: 128, loop: true, fade: 0.0078125);
+    lo.virtualReturn = VirtualReturn::FromStart;
+    Result<Sound, AudioError> ml = keptSound(mixer: m, frames: 4000, value: 0, ramp: true, options: lo);
+    Sound l = match (give ml) { case Ok(value: x): give x; case Err(error: x): { string n = named(e: x); return "the FromStart loop was ${n}"; } };
+    string why = "";
+    Voice b1 = keptVoice(r: m.play(sound: b), why: why, what: "the first higher play");
+    Voice b2 = keptVoice(r: m.play(sound: b), why: why, what: "the second higher play");
+    Voice ve = keptVoice(r: m.play(sound: e), why: why, what: "the Elapsed play");
+    Voice vf = keptVoice(r: m.play(sound: f1), why: why, what: "the FromStart play");
+    Voice vr = keptVoice(r: m.play(sound: q), why: why, what: "the Resume play");
+    Voice vl = keptVoice(r: m.play(sound: l), why: why, what: "the looping FromStart play");
+    if (!why.isEmpty()) { return why; }
+    m.update();
+    why = virtualAs(mixer: m, voice: ve, want: true, what: "the Elapsed one-shot past the real voices");
+    if (why.isEmpty()) { why = virtualAs(mixer: m, voice: vf, want: true, what: "the FromStart one-shot past the real voices"); }
+    if (why.isEmpty()) { why = virtualAs(mixer: m, voice: vr, want: true, what: "the Resume ramp past the real voices"); }
+    if (why.isEmpty()) { why = virtualAs(mixer: m, voice: vl, want: true, what: "the FromStart loop past the real voices"); }
+    if (!why.isEmpty()) { return why; }
+    updated(mixer: m, n: 7);
+    if (m.playing(voice: ve)) { return "the Elapsed one-shot still played at frame 1,024, past its end at 1,000"; }
+    if (m.playing(voice: vf)) { return "the FromStart one-shot still played at frame 1,024, past its end at 1,000"; }
+    m.update();
+    why = virtualAs(mixer: m, voice: vr, want: true, what: "the Resume ramp at frame 1,152");
+    if (why.isEmpty()) { why = positionAs(mixer: m, voice: vr, frames: 0, what: "the Resume ramp, held from its first frame"); }
+    if (why.isEmpty()) { why = virtualAs(mixer: m, voice: vl, want: true, what: "the FromStart loop at frame 1,152"); }
+    if (!why.isEmpty()) { return why; }
+    Result<Unit, AudioError> s1 = m.stop(voice: b1);
+    Result<Unit, AudioError> s2 = m.stop(voice: b2);
+    m.update();
+    why = virtualAs(mixer: m, voice: vr, want: false, what: "the Resume ramp once the real voices were stopped");
+    if (why.isEmpty()) { why = virtualAs(mixer: m, voice: vl, want: false, what: "the FromStart loop once the real voices were stopped"); }
+    if (!why.isEmpty()) { return why; }
+    updated(mixer: m, n: 6);
+    int64 broken = mixerListsBrokenIn(mixer: m);
+    if (broken != 0) { return "the mixer's lists disagreed with its tables in ${broken} places"; }
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    AudioBuffer out = match (give ready) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = heldFrom(b: out, from: 0, to: 1152, want: 0.5);
+    if (!why.isEmpty()) { return "with the real voices playing, ${why}"; }
+    int64 k = 1152;
+    while (k < 2048) {
+        float32 ramp = cast<float32>(k - 1152 + 1) / 2048;
+        float32 want = ramp + ramp;
+        float32 x = sampleAt(b: out, frame: k);
+        if (x != want) { return "frame ${k} held ${x} where ${want}, both ramps' frame ${k} - 1,152, was due"; }
+        k = k + 1;
+    }
+    return "";
+}
+
+// A voice of `Kill` made virtual by a play of a higher priority at frame 256 is ended as a steal ends it, fading out
+// over its sound's fade, freed; two plays of `Kill` past the real voices are freed unheard at their first update; and
+// once the higher play is stopped at frame 896 nothing comes back.
+unsafe fn string killEnds() {
+    Optional<Mixer<OfflineAudioContext>> rm = keptMixer(voices: 1, spares: 1, kept: 4, length: 2048);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    SoundOptions ko = heardAs(gain: 1, priority: 128, loop: true, fade: 0.0078125);
+    ko.virtualReturn = VirtualReturn::Kill;
+    Result<Sound, AudioError> mk = keptSound(mixer: m, frames: 100, value: 0.5, ramp: false, options: ko);
+    Sound k = match (give mk) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the Kill sound was ${n}"; } };
+    Result<Sound, AudioError> mb = keptSound(mixer: m, frames: 100, value: 0.25, ramp: false, options: heardAs(gain: 1, priority: 64, loop: true, fade: 0));
+    Sound b = match (give mb) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the higher sound was ${n}"; } };
+    string why = "";
+    Voice vk = keptVoice(r: m.play(sound: k), why: why, what: "the Kill play");
+    updated(mixer: m, n: 2);
+    Voice vb = keptVoice(r: m.play(sound: b), why: why, what: "the higher play");
+    if (!why.isEmpty()) { return why; }
+    m.update();
+    if (m.playing(voice: vk)) { return "the Kill voice still played once a higher priority took its place"; }
+    Voice late = keptVoice(r: m.play(sound: k), why: why, what: "the Kill play past the real voices");
+    Voice later = keptVoice(r: m.play(sound: k), why: why, what: "the second Kill play past the real voices");
+    if (!why.isEmpty()) { return why; }
+    m.update();
+    if (m.playing(voice: late)) { return "the Kill play past the real voices still played after its first update"; }
+    if (m.playing(voice: later)) { return "the second Kill play past the real voices still played after its first update"; }
+    updated(mixer: m, n: 3);
+    Result<Unit, AudioError> stopped = m.stop(voice: vb);
+    match (stopped) {
+        case Ok(value: u): {}
+        case Err(error: e): { string n = named(e: e); return "the stop was ${n}"; }
+    };
+    updated(mixer: m, n: 9);
+    int64 broken = mixerListsBrokenIn(mixer: m);
+    if (broken != 0) { return "the mixer's lists disagreed with its tables in ${broken} places"; }
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    AudioBuffer out = match (give ready) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = heldFrom(b: out, from: 0, to: 256, want: 0.5);
+    if (!why.isEmpty()) { return "before the higher priority, ${why}"; }
+    int64 f = 256;
+    while (f < 631) {
+        float32 want = 0.5 * fadedAt(k: f - 256, n: 375) + 0.25;
+        float32 x = sampleAt(b: out, frame: f);
+        if (x != want) { return "frame ${f} of the steal's fade from 256 held ${x} where ${want} was due"; }
+        f = f + 1;
+    }
+    why = heldFrom(b: out, from: 631, to: 896, want: 0.25);
+    if (!why.isEmpty()) { return "with the higher play alone, ${why}"; }
+    return heldFrom(b: out, from: 896, to: 2048, want: 0);
+}
+
+// In a mixer of one voice node, a play of `Kill` chosen to be real while the node plays out a stop's fade waits for it,
+// kept, as any play does, and starts once the node is at rest, from its start.
+unsafe fn string killWaitsForANode() {
+    Optional<Mixer<OfflineAudioContext>> rm = keptMixer(voices: 1, spares: 0, kept: 4, length: 2048);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    Result<Sound, AudioError> ma = keptSound(mixer: m, frames: 100, value: 0.25, ramp: false, options: heardAs(gain: 1, priority: 128, loop: true, fade: 0.0078125));
+    Sound a = match (give ma) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the first sound was ${n}"; } };
+    SoundOptions ko = heardAs(gain: 1, priority: 128, loop: false, fade: 0);
+    ko.virtualReturn = VirtualReturn::Kill;
+    Result<Sound, AudioError> mk = keptSound(mixer: m, frames: 4000, value: 0, ramp: true, options: ko);
+    Sound k = match (give mk) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the Kill ramp was ${n}"; } };
+    string why = "";
+    Voice va = keptVoice(r: m.play(sound: a), why: why, what: "the first play");
+    updated(mixer: m, n: 2);
+    Result<Unit, AudioError> stopped = m.stop(voice: va);
+    match (stopped) {
+        case Ok(value: u): {}
+        case Err(error: e): { string n = named(e: e); return "the stop was ${n}"; }
+    };
+    Voice vk = keptVoice(r: m.play(sound: k), why: why, what: "the Kill play");
+    if (!why.isEmpty()) { return why; }
+    isize u = 2;
+    while (u < 12 && m.startFrame(voice: vk).isNone()) {
+        m.update();
+        if (!m.playing(voice: vk)) {
+            int64 at = cast<int64>(u) * 128;
+            return "the Kill play waiting for the voice node was freed at frame ${at}";
+        }
+        u = u + 1;
+    }
+    Optional<int64> sf = m.startFrame(voice: vk);
+    int64 from = match (sf) { case Some(value: x): x; case None: -1; };
+    if (from < 631) { return "the Kill play started at ${from}, before the stop's fade ended at 631"; }
+    updated(mixer: m, n: 16 - u);
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    AudioBuffer out = match (give ready) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    int64 f = from;
+    while (f < 2048) {
+        float32 want = cast<float32>(f - from + 1) / 2048;
+        float32 x = sampleAt(b: out, frame: f);
+        if (x != want) { return "frame ${f} held ${x} where ${want}, the ramp's frame ${f} - ${from}, was due"; }
+        f = f + 1;
+    }
+    return "";
+}
+
+// A ramp of `FromStart` made virtual at frame 256 comes back from its start at frame 896; paused at frame 1,024 over
+// its fade of 375 frames, it goes virtual held at its buffer's frame 503, and resumed at frame 2,048 comes back from
+// there, fading in: its return from its start is spent by the start that took it.
+unsafe fn string fromStartThenPaused() {
+    Optional<Mixer<OfflineAudioContext>> rm = keptMixer(voices: 1, spares: 1, kept: 4, length: 4096);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    SoundOptions fo = heardAs(gain: 1, priority: 128, loop: false, fade: 0.0078125);
+    fo.virtualReturn = VirtualReturn::FromStart;
+    Result<Sound, AudioError> ma = keptSound(mixer: m, frames: 4000, value: 0, ramp: true, options: fo);
+    Sound a = match (give ma) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the ramp was ${n}"; } };
+    Result<Sound, AudioError> mb = keptSound(mixer: m, frames: 100, value: 0.25, ramp: false, options: heardAs(gain: 1, priority: 64, loop: true, fade: 0));
+    Sound b = match (give mb) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the higher sound was ${n}"; } };
+    string why = "";
+    Voice va = keptVoice(r: m.play(sound: a), why: why, what: "the ramp's play");
+    updated(mixer: m, n: 2);
+    Voice vb = keptVoice(r: m.play(sound: b), why: why, what: "the higher play");
+    if (!why.isEmpty()) { return why; }
+    updated(mixer: m, n: 5);
+    Result<Unit, AudioError> stopped = m.stop(voice: vb);
+    match (stopped) {
+        case Ok(value: u): {}
+        case Err(error: e): { string n = named(e: e); return "the stop was ${n}"; }
+    };
+    m.update();
+    why = virtualAs(mixer: m, voice: va, want: false, what: "the ramp's voice once the higher priority was stopped");
+    if (!why.isEmpty()) { return why; }
+    Result<Unit, AudioError> paused = m.pause(voice: va);
+    match (paused) {
+        case Ok(value: u): {}
+        case Err(error: e): { string n = named(e: e); return "the pause was ${n}"; }
+    };
+    isize u = 8;
+    while (u < 16) {
+        m.update();
+        u = u + 1;
+    }
+    why = virtualAs(mixer: m, voice: va, want: true, what: "the ramp paused at frame 1,024, by frame 2,048");
+    if (why.isEmpty()) { why = positionAs(mixer: m, voice: va, frames: 503, what: "the paused ramp"); }
+    if (!why.isEmpty()) { return why; }
+    Result<Unit, AudioError> resumed = m.resume(voice: va);
+    match (resumed) {
+        case Ok(value: k): {}
+        case Err(error: e): { string n = named(e: e); return "the resume was ${n}"; }
+    };
+    updated(mixer: m, n: 16);
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    AudioBuffer out = match (give ready) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    int64 f = 2048;
+    while (f < 4096) {
+        int64 k = 503 + (f - 2048);
+        float32 ramp = cast<float32>(k + 1) / 2048;
+        float32 want = f < 2423 ? ramp * rampedAt(k: f - 2048, n: 375) : ramp;
+        float32 x = sampleAt(b: out, frame: f);
+        if (x != want) { return "frame ${f} held ${x} where ${want}, the ramp's frame ${k} faded in, was due"; }
+        f = f + 1;
+    }
+    return "";
+}
+
+// A voice of `Kill` and a ramp of `FromStart`, paused at frame 256, go virtual once their pauses are heard, each kept and
+// held where its fade left it, its buffer's frame 631; resumed at frame 1,280, both come back from there, fading in.
+unsafe fn string pausedWhateverItsRule() {
+    Optional<Mixer<OfflineAudioContext>> rm = keptMixer(voices: 2, spares: 2, kept: 4, length: 2048);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    SoundOptions ko = heardAs(gain: 1, priority: 128, loop: true, fade: 0.0078125);
+    ko.virtualReturn = VirtualReturn::Kill;
+    Result<Sound, AudioError> mk = keptSound(mixer: m, frames: 4000, value: 0.5, ramp: false, options: ko);
+    Sound k = match (give mk) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the Kill sound was ${n}"; } };
+    SoundOptions fo = heardAs(gain: 1, priority: 128, loop: false, fade: 0.0078125);
+    fo.virtualReturn = VirtualReturn::FromStart;
+    Result<Sound, AudioError> mf = keptSound(mixer: m, frames: 4000, value: 0, ramp: true, options: fo);
+    Sound fs = match (give mf) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the FromStart ramp was ${n}"; } };
+    string why = "";
+    Voice vk = keptVoice(r: m.play(sound: k), why: why, what: "the Kill play");
+    Voice vf = keptVoice(r: m.play(sound: fs), why: why, what: "the FromStart play");
+    if (!why.isEmpty()) { return why; }
+    updated(mixer: m, n: 2);
+    Result<Unit, AudioError> pk = m.pause(voice: vk);
+    Result<Unit, AudioError> pf = m.pause(voice: vf);
+    updated(mixer: m, n: 8);
+    why = virtualAs(mixer: m, voice: vk, want: true, what: "the Kill voice paused, by frame 1,280");
+    if (why.isEmpty()) { why = positionAs(mixer: m, voice: vk, frames: 631, what: "the paused Kill voice"); }
+    if (why.isEmpty()) { why = virtualAs(mixer: m, voice: vf, want: true, what: "the FromStart voice paused, by frame 1,280"); }
+    if (why.isEmpty()) { why = positionAs(mixer: m, voice: vf, frames: 631, what: "the paused FromStart voice"); }
+    if (!why.isEmpty()) { return why; }
+    Result<Unit, AudioError> rk = m.resume(voice: vk);
+    Result<Unit, AudioError> rf = m.resume(voice: vf);
+    m.update();
+    why = virtualAs(mixer: m, voice: vk, want: false, what: "the Kill voice resumed");
+    if (why.isEmpty()) { why = virtualAs(mixer: m, voice: vf, want: false, what: "the FromStart voice resumed"); }
+    if (!why.isEmpty()) { return why; }
+    updated(mixer: m, n: 5);
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    AudioBuffer out = match (give ready) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    int64 f = 1280;
+    while (f < 2048) {
+        int64 at = 631 + (f - 1280);
+        float32 ramp = cast<float32>(at + 1) / 2048;
+        float32 in1 = f < 1655 ? rampedAt(k: f - 1280, n: 375) : 1;
+        float32 want = ramp * in1 + 0.5 * in1;
+        float32 x = sampleAt(b: out, frame: f);
+        if (x != want) { return "frame ${f} held ${x} where ${want}, the ramp's frame ${at} and the loop, faded in, was due"; }
+        f = f + 1;
+    }
+    return "";
+}
+
 unsafe fn void virtualTests(ref Tally t) {
     t.verdict(name: "virtual-voices: a mixer keeps 512 voices by default, real and virtual, and a virtualCapacity below voiceCapacity is NotSupported",
               why: keepsItsVoices());
@@ -1113,4 +1541,22 @@ unsafe fn void virtualTests(ref Tally t) {
               why: stealsPastTheKept());
     t.verdict(name: "virtual-voices: a virtual voice stopped is freed at once, and answers its first start",
               why: stopsAVirtualVoice());
+    t.verdict(name: "virtual-voices: a sound comes back from its elapsed time by default, and answers the rule its options name",
+              why: returnsAsItsSoundSays());
+    t.verdict(name: "virtual-voices: a voice of FromStart counts its time while virtual and comes back from its start, as a play",
+              why: fromStartComesBack());
+    t.verdict(name: "virtual-voices: a voice of FromStart outranked comes back from its start at the very next update, with no fade in",
+              why: fromStartAtTheNextUpdate());
+    t.verdict(name: "virtual-voices: a voice of Resume is held where its fade out left it, and comes back from there, fading in",
+              why: resumeComesBack());
+    t.verdict(name: "virtual-voices: past the real voices one-shots of Elapsed and FromStart end, one of Resume is held, and both come back from their start",
+              why: playsPastByRule());
+    t.verdict(name: "virtual-voices: a voice of Kill is ended as a steal ends it, and a play of Kill past the real voices is freed unheard",
+              why: killEnds());
+    t.verdict(name: "virtual-voices: a play of Kill waiting for a voice node is kept, and starts once one is at rest",
+              why: killWaitsForANode());
+    t.verdict(name: "virtual-voices: a voice of FromStart that came back, then paused, comes back from where its pause held it",
+              why: fromStartThenPaused());
+    t.verdict(name: "virtual-voices: a paused voice keeps its place whatever its sound's rule, and comes back from where it held",
+              why: pausedWhateverItsRule());
 }

@@ -303,6 +303,18 @@
           },
           "code": 181110,
           "why": "AUD-30's step 3b, the virtual voices (decisions 116 and 126): each update weighs every voice kept in a heap of the real voices, a voice's clock counts where it would be, and a voice goes virtual and comes back with a fade each way, its starts put in order by insertion."
+        },
+        {
+          "date": "2026-12-22",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 117080,
+            "sfx.js": 13902,
+            "sfx-worklet.js": 50486
+          },
+          "code": 181468,
+          "why": "AUD-30's step 3b, each sound's return (decision 126): a voice not chosen goes by its sound's VirtualReturn, Elapsed, FromStart, Resume or Kill, a Resume held where its fade out leaves it, a Kill ended as a steal."
         }
       ]
     },
@@ -583,6 +595,17 @@
           },
           "code": 130847,
           "why": "AUD-30's step 3b, the virtual voices (decisions 116 and 126): each update weighs every voice kept in a heap of the real voices, a voice's clock counts where it would be, and a voice goes virtual and comes back with a fade each way, its starts put in order by insertion."
+        },
+        {
+          "date": "2026-12-22",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 117626,
+            "sfx.js": 13741
+          },
+          "code": 131367,
+          "why": "AUD-30's step 3b, each sound's return (decision 126): a voice not chosen goes by its sound's VirtualReturn, Elapsed, FromStart, Resume or Kill, a Resume held where its fade out leaves it, a Kill ended as a steal."
         }
       ]
     }

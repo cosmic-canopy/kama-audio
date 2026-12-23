@@ -5,6 +5,20 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- Each sound chooses where its voices come back once virtual (AUD-30's second part, step 3b, decision 126,
+  2026-12-22): `SoundOptions.virtualReturn`, a `VirtualReturn`, new, which `Sound.virtualReturn()` answers.
+  - `Elapsed`, the default, where the voice would be had it played on, as the virtual voices came back.
+  - `FromStart`, from its buffer's start, as a play starts, with no fade in; its clock still counts while it is
+    virtual, so a one-shot whose end passes ends.
+  - `Resume`, from where it went virtual, held where its fade out left its playhead, so nothing is heard twice, and
+    faded in; a one-shot of it does not end while it is virtual.
+  - `Kill`, never kept virtual: a real voice the ranking does not choose is ended as a steal ends it, and a play past
+    the real voices is freed unheard at the update that weighs it.
+  - A paused voice keeps its place whatever its rule, its rule applying from its resume.
+  - sfx's web code is 358 bytes larger after brotli on its page build, 181,468, and 520 on its isolated build,
+    131,367; a default mixer's own state is 16 bytes more, its two sounds' options 8 each. Each virtual voice reads
+    its rule at each update, 26 instructions: with 512 voices, 448 of them virtual, an update executes 0.66 % more.
+
 - A mixer keeps more voices than it renders: virtual voices (AUD-30's second part, step 3b, decisions 116 and 126,
   2026-12-22). Past its real voices, and below −60 dB, a voice goes virtual: it keeps its slot, its row and a clock,
   renders nothing, and comes back where it would be had it played on.

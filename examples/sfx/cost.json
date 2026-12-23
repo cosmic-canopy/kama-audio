@@ -123,6 +123,14 @@
           "mixer": 407680,
           "buffers": 285360,
           "why": "AUD-30's step 3b, the virtual voices (decisions 116 and 126): sfx's mixer keeps MixerOptions' default of 512 voices, real and virtual, where it kept its 64 real voices alone. Each voice kept is a slot's id, its row, what it keeps of the voice last freed from it and two list places, 760 B natively, and the ranking's heap is a pointer's width a real voice."
+        },
+        {
+          "date": "2026-12-22",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2864492,
+          "mixer": 407696,
+          "buffers": 285360,
+          "why": "AUD-30's step 3b, each sound's return (decision 126): each sound's options keep its VirtualReturn, 8 B with its padding in each of sfx's 2 sounds; the voice row's mark of a return from its buffer's start fits the row's padding."
         }
       ]
     },
@@ -248,6 +256,14 @@
           "mixer": 291496,
           "buffers": 284904,
           "why": "AUD-30's step 3b, the virtual voices (decisions 116 and 126): sfx's mixer keeps MixerOptions' default of 512 voices, real and virtual, where it kept its 64 real voices alone. Each voice kept is a slot's id, its row, what it keeps of the voice last freed from it and two list places, 760 B natively, and the ranking's heap is a pointer's width a real voice."
+        },
+        {
+          "date": "2026-12-22",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2810400,
+          "mixer": 291512,
+          "buffers": 284904,
+          "why": "AUD-30's step 3b, each sound's return (decision 126): each sound's options keep its VirtualReturn, 8 B with its padding in each of sfx's 2 sounds; the voice row's mark of a return from its buffer's start fits the row's padding."
         }
       ]
     }
@@ -443,6 +459,20 @@
           21279946
         ],
         "why": "a sound's loop (decision 126, AUD-30's step 3a): each play's voice node compared with its sound's loop, loopStart and loopEnd and set where they differ, 190 instructions a second of audio, counted by CI's Linux job on fdac9e7 (run 51187740430), its three runs alike"
+      },
+      {
+        "date": "2026-12-22",
+        "kama": "0.9.1136+g856223c0",
+        "arch": "x86_64",
+        "cc": "clang 21.1.8",
+        "libc": "glibc 2.43",
+        "valgrind": "valgrind-3.26.0",
+        "runs": [
+          21394929,
+          21394929,
+          21394929
+        ],
+        "why": "the virtual voices (decisions 116 and 126, AUD-30's step 3b, 945282a): each update weighs every voice kept in a heap of the real voices, then walks them once more to fade out those not chosen, sfx's voices all real, 114,983 instructions a second of audio (0.54 %), counted by CI's Linux job on 945282a (run 51245158901), its three runs alike; each sound's return after it counted 2,418 fewer under cachegrind on Linux aarch64, so this count holds it until CI counts it"
       }
     ]
   }

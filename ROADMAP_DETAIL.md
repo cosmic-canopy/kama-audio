@@ -228,9 +228,10 @@ kyoten's fps example (KYR-65).
        node and its time counted at each update through its rate and its loop, a one-shot whose end passes ending; one
        coming back started where it would be and faded in over its sound's fade; a paused voice virtual; past
        `virtualCapacity` a play stealing as now. A sound chooses its return. `examples/sfx`'s scene gains a bed far
-       away that goes virtual and comes back, held offline and live. FEATURES: Virtual voices. *The virtual voices
-       built 2026-12-22, and each sound's return, `SoundOptions.virtualReturn` (the owner's name, decision 126)
-       (SPEC.md § Virtual voices); sfx's bed next.*
+       away that goes virtual and comes back, held offline and live. FEATURES: Virtual voices. *Built 2026-12-22 and
+       2026-12-23: the virtual voices, each sound's return, `SoundOptions.virtualReturn` (the owner's name, decision
+       126), a voice going virtual only once an update has read its playhead, which sfx's bed found, and the bed, held
+       offline to its golden and live on every leg (SPEC.md § Virtual voices, § `examples/sfx`).*
   4. **Cooldown, and sound definitions as data,** a `Sound`'s record past the first part's asked first. FEATURES:
      Cooldown, Sound definitions as data.
   5. **The lower tier's effects in Web Audio's names,** each held by goldens checked against the spec's formulas in

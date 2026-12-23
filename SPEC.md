@@ -4960,12 +4960,13 @@ gain, what cosmic-forge's page needs (its CF-24) without the page. It is a progr
 The upper tier's own program for AUD-30 (its step 7; decisions 103 to 111): a scripted scene of a game's sounds on
 `audio::sound`, in its first form. It is a program of its own beside the tests, `examples/sfx/kama.json`, on the package by
 path, with `reproducible-float` and `AUDIO_WAV` on.
-- **Its sounds are six WAVs in `assets/`,** mono 16-bit PCM at 48 kHz, written by `tools/make-wavs.mjs` and committed:
-  - four footsteps, `step-1.wav` to `step-4.wav`, 5,760 frames each (0.12 s), and two shots, `shot-1.wav` and
-    `shot-2.wav`, 24,000 frames each (0.5 s);
+- **Its sounds are seven WAVs in `assets/`,** mono 16-bit PCM at 48 kHz, written by `tools/make-wavs.mjs` and committed:
+  - four footsteps, `step-1.wav` to `step-4.wav`, 5,760 frames each (0.12 s), two shots, `shot-1.wav` and
+    `shot-2.wav`, 24,000 frames each (0.5 s), and a bed, `bed.wav`, a loop of 24,000 frames (0.5 s);
   - each seeded noise, xorshift64 (13, 7, 17), through a one-pole lowpass under an envelope that rises linearly over its
     attack and then falls by a fixed factor a frame, every step an exactly rounded IEEE-754 operation or `Math.round`, so
-    every machine's node writes the same bytes;
+    every machine's node writes the same bytes. The bed's envelope is flat, and its first 2,400 frames are crossed
+    linearly into the 2,400 its noise runs on past its end, so its loop has no seam;
   - the gate holds each file to its script's bytes, and the check to 3 crafted copies of the folder: a sample changed,
     a short file and a file missing, each refused by name.
 - **Its scene** (`src/scene.kama`) is 13 cues over 144,000 frames, 1,125 quanta (3 s). A cue is a quantum and a play,
@@ -4979,6 +4980,11 @@ path, with `reproducible-float` and `AUDIO_WAV` on.
   - **a shot:** the two shots as variations, placed, at most 3 at once and `Oldest` stolen past that, played at a fixed
     place ahead of the listener. There are 5 shots from quantum 400, 22 quanta apart, so the fourth and the fifth steal
     the first and the second while each still plays;
+  - **a bed** (AUD-30's step 3b, decisions 116 and 126): the bed's loop as a sound of its own, at a gain of 0.5 on the
+    master, placed, with a fade of 0.1 s, played in the first step's cue at an emitter of its own 4 m behind where the
+    listener starts, 0, 0, 4. That emitter is moved 2 km off, to 0, 0, 2000, in the first shot's cue, where the bed is
+    heard 66 dB below its level, under −60 dB, so it goes virtual; back in the step's at quantum 758, so it comes back
+    where its clock says, through its loop; and the bed is stopped in the last step's;
   - the steps' bus is ducked to 0.3 in the first shot's cue and restored to 0.8 in the step's at quantum 758, and the
     listener moves to 1, 0, 0 in the step's at quantum 908;
   - each change is made in a cue with a play, so it lands in the quantum the play starts in, which the play's report
@@ -4989,6 +4995,17 @@ path, with `reproducible-float` and `AUDIO_WAV` on.
   outcome of the script. The play it stole is recorded (`Scene.stolenOf`). The rule is held first on crafted plays: of
   cues 3, 4 and 5, cue 3 stolen is taken, cue 4 stolen and none stolen each refused; of cue 5 alone, none stolen is
   taken and cue 5 stolen refused.
+- **The bed is read after each update and held at the scene's end** (`Scene.bedHeld`, decision 126), in every render,
+  replay and live run: one bed played, started on the frame cue 0's play started on; gone virtual at the update that
+  made the first shot's cue, or, where no update had read its playhead before that one, at the first after the one that
+  did, as a voice goes virtual only once an update has read where it is; back at the update that made the step's at
+  quantum 758, at no other update; after each update it was virtual at, its position its frames since its start wrapped
+  through its loop, to the frame; and stopped by the end. A frame a second late can make two of its cues before one
+  update, which weighs it as the second leaves it, and the rule follows: where the update that brought it back is at or
+  before the one due to make it virtual, it is never virtual; where the update that brought it back also made the last
+  step's cue, which stops it, it is stopped virtual and never comes back; and where the update that played it also made
+  the first shot's cue, it is played far off, virtual from its first frame, and first starts with the play of the step
+  at quantum 758, or never where it was stopped first. The first way it was not is named.
 - **`renderScene`** renders it offline at 128 frames an update from given landings, the golden's path:
   - each cue is made before the update whose quantum begins at its landing, and cues landing together are made before
     one update, in the script's order;
@@ -5018,13 +5035,17 @@ path, with `reproducible-float` and `AUDIO_WAV` on.
   - first, the steal rule on its crafted plays;
   - each play reported started on its cue's frame;
   - each shot held to the steal rule, and the first two shots stolen by the fourth and the fifth, and no other play;
-  - the render heard, its loudest sample above 0.05 and at most 1 (0.38846967), so a silent or clipped render cannot be
+  - the render heard, its loudest sample above 0.05 and at most 1 (0.3844665), so a silent or clipped render cannot be
     written as its golden;
-  - the render to its golden, `5762a308…0f67`, on all four legs;
-  - then two crafted landings: the last cue 40 quanta late renders 149,120 frames, 40 quanta past the scripted scene,
-    its last step heard past frame 144,000 and its last quantum silent; and cues 4 to 8 made before one update, at the
-    eighth's 62,464, so the fifth shot steals the second before either starts, each play reported started at 62,464,
-    the second shot's by the rule above;
+  - the render to its golden, `47209a56…ec85`, on all four legs;
+  - then five crafted landings: the last cue 40 quanta late renders 149,120 frames, 40 quanta past the scripted scene,
+    its last step heard past frame 144,000 and its last quantum silent; cues 4 to 8 made before one update, at the
+    eighth's 62,464, so the fifth shot steals the second before either starts, each play reported started at 62,464, the
+    second shot's by the rule above; and the bed's cues two at a time before one update, each held by the bed's rule:
+    cues 0 to 3, at the third's 51,200, so the bed is played far off, virtual from its first frame, and first starts at
+    97,024; cues 3 to 10, at the tenth's 97,024, so it is sent off and brought back before an update weighs it, and is
+    never virtual; and cues 10 to 12, at the twelfth's 135,424, so it is brought back and stopped before an update
+    weighs it, and never comes back;
   - then a scene's record of its updates, held on an offline scene whose updates render 1,024 frames, three of them,
     cue 0 made after the first: the playheads 1,024, 2,048 and 3,072, and cue 0 made before the second, started on
     1,024 and stolen by none;
@@ -5139,7 +5160,7 @@ path, with `reproducible-float` and `AUDIO_WAV` on.
 - **Its player's web code as a player gets it is held to its record,** `examples/sfx/web-size.json`, as the loop's is
   (decisions 90 and 96): the page route's build, its wasm, JS and worklet's instance, the headline of the sound tier's
   rows in FEATURES.md, and the isolated route's, its wasm and JS, each part at brotli quality 11 without the page shell
-  or the six sounds, each built at `--release` with its harness left out and run through Closure.
+  or the seven sounds, each built at `--release` with its harness left out and run through Closure.
   `tools/update-web-size.sh --example sfx <page|isolated> "<why>"` alone writes an entry. Its worklet's instance is the
   loop's to the byte, since the audio side renders every kind of node whichever a program makes.
 - **Its costs are measured as the loop's are** (decisions 90 and 98; `examples/sfx/cost.json`, `tools/loop-cost.mjs
@@ -5149,13 +5170,14 @@ path, with `reproducible-float` and `AUDIO_WAV` on.
     before the update whose quantum begins at its scripted frame. Each play is held to have started there, and the
     first time's steals as `sfx offline` holds them, so what is timed is the scene;
   - the whole render, the cues made and the updates, is timed in ms of one core a second of the audio it made, the
-    median of 3 renders after 2 untimed; the six sounds' decodes before each render are timed the same way, a second
+    median of 3 renders after 2 untimed; the seven sounds' decodes before each render are timed the same way, a second
     being the frames decoded;
   - its memory is drawn from a counted `AudioMemory` (decision 36) in three parts, each held to the record a pointer
     width as the loop's is: the offline context's at the scene's options, which is everything out at the render's end
     that is no other part's, so what its graph still holds for the plays and what a render kept show as its growth; its
-    mixer's, with the scene's buses, sounds and walker; and its six sounds' buffers'. The render's own output is apart.
-    The run also says what was drawn while the scene played and held at its end, and the most out at once;
+    mixer's, with the scene's buses, sounds and emitters, the walker and the bed's; and its seven sounds' buffers'. The
+    render's own output is apart. The run also says what was drawn while the scene played and held at its end, and the
+    most out at once;
   - `Scene.update` reads the start of each play not yet read and passes over the rest, so an update's own cost stays the
     mixer's however many plays were made;
   - the harness's `sfx count <times>` plays the scene that many times over offline once, from 1 to 200, as each of

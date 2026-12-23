@@ -58,7 +58,7 @@ const EXAMPLES = {
         memoryParts: ['context', 'mixer', 'buffers'],
         measures: "examples/sfx's costs (AUD-30's step 7; AGENTS.audio.md decisions 90 and 98), measured by its " +
             "harness's `sfx cost` (tools/loop-cost.mjs): the memory the offline context at the scene's options, the mixer " +
-            "at its options with the scene's buses, sounds and walker, and its six sounds' decoded buffers draw, a leg a " +
+            "at its options with the scene's buses, sounds and walker, and its seven sounds' decoded buffers draw, a leg a " +
             'pointer width; the scene\'s render and its sounds\' decode in ms of one core a second of audio, a machine ' +
             "each; and the scene's render's instructions a second of audio, a toolchain each. Each entry is what sfx " +
             'cost when it was written, and why.',

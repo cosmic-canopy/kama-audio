@@ -6,11 +6,15 @@
 //   `renderScene`);
 // - heard, its loudest sample above 0.05 and at most 1, so a silent or a clipped render cannot be written as its golden;
 // - to its golden, goldens/sfx.hash, the same on every leg (decision 27, src/golden.kama).
-// Then two scenes as a game's late frames leave them, which its live runs meet only when a frame is late enough:
+// Then five scenes as a game's late frames leave them, which its live runs meet only when a frame is late enough:
 // - its last play landed 40 quanta late: rendered 40 quanta past the scripted scene, its last step heard past it and
 //   its last quantum silent;
 // - cues 4 to 8 made before one update, as a frame late by 66 quanta makes them: the shot of cue 4 is stolen before the
-//   update that would start it, never heard, and put where they landed, each play reported there.
+//   update that would start it, never heard, and put where they landed, each play reported there;
+// - and the bed's cues two at a time before one update, as a frame a second late makes them, each held by the bed's
+//   own rule (src/scene.kama's `bedHeld`): cues 0 to 3, the bed played far off, virtual from its first frame and first
+//   started where it comes back; cues 3 to 10, sent off and brought back before an update weighs it, never virtual;
+//   and cues 10 to 12, brought back and stopped before an update weighs it, never back.
 // And a scene's record of its updates, for its replay, and a live run's updates replayed (decision 124): those of `sfx live --hitch 610`, its mixer still holding the first
 // three shots when the fourth and the fifth were made, steal cues 3 and 4 as it did, and a record of no steal is refused.
 
@@ -19,7 +23,7 @@ file @compileFor(!SFX_PLAYER);
 import {
     core::println, std::collections::DynamicArray, std::collections::FixedArray, audio::AudioBuffer, audio::AudioError,
     QUANTUM, SCENE_FRAMES, CUES, soundsDecoded, scriptedLandings, renderScene, goldenHeld, stealsCrafted, replayScene,
-    LiveRun, recordHeld,
+    LiveRun, recordHeld, BED_AWAY, BED_BACK, BED_STOP,
 };
 
 export { offline };
@@ -79,13 +83,14 @@ unsafe fn string lateRendered(ref DynamicArray<AudioBuffer> sounds) {
     return soundIn(render: render, from: frames - QUANTUM, to: frames, heard: false);
 }
 
-// Cues 4 to 8 made before one update, the fifth shot's: "" when the scene renders, each play reported where it landed,
-// the shot of cue 4 among them though it was stolen before it started, and the first two shots stolen; or why not.
-unsafe fn string stalledRendered(ref DynamicArray<AudioBuffer> sounds) {
+// Cues `first` to `last` made before one update, the one whose quantum begins at `last`'s scripted frame, as a late
+// frame makes them: "" when the scene renders and holds as `renderScene` holds it, each play reported where it landed
+// and the bed as those updates leave it; or why not.
+unsafe fn string madeTogether(ref DynamicArray<AudioBuffer> sounds, isize first, isize last) {
     DynamicArray<int64> landings = scriptedLandings();
-    int64 at = landings[8];
-    isize i = 4;
-    while (i < 8) {
+    int64 at = landings[last];
+    isize i = first;
+    while (i < last) {
         landings[i] = at;
         i = i + 1;
     }
@@ -198,11 +203,32 @@ unsafe fn uint8 offline() {
         println(s: "FAIL sfx, offline: a scene whose last play landed 40 quanta late: " + late);
         failed = failed + 1;
     }
-    string stalled = stalledRendered(sounds: sounds);
+    string stalled = madeTogether(sounds: sounds, first: 4, last: 8);
     if (stalled.isEmpty()) {
         println(s: "ok   sfx, offline: cues 4 to 8 made before one update, the shot of cue 4 stolen before it started is put where they landed");
     } else {
         println(s: "FAIL sfx, offline: cues 4 to 8 made before one update: " + stalled);
+        failed = failed + 1;
+    }
+    string far = madeTogether(sounds: sounds, first: 0, last: BED_AWAY);
+    if (far.isEmpty()) {
+        println(s: "ok   sfx, offline: cues 0 to ${BED_AWAY} made before one update, the bed played far off is virtual from its first frame and first starts where it comes back");
+    } else {
+        println(s: "FAIL sfx, offline: cues 0 to ${BED_AWAY} made before one update: " + far);
+        failed = failed + 1;
+    }
+    string stayed = madeTogether(sounds: sounds, first: BED_AWAY, last: BED_BACK);
+    if (stayed.isEmpty()) {
+        println(s: "ok   sfx, offline: cues ${BED_AWAY} to ${BED_BACK} made before one update, the bed sent off and brought back before an update weighed it is never virtual");
+    } else {
+        println(s: "FAIL sfx, offline: cues ${BED_AWAY} to ${BED_BACK} made before one update: " + stayed);
+        failed = failed + 1;
+    }
+    string unheard = madeTogether(sounds: sounds, first: BED_BACK, last: BED_STOP);
+    if (unheard.isEmpty()) {
+        println(s: "ok   sfx, offline: cues ${BED_BACK} to ${BED_STOP} made before one update, the bed brought back and stopped before an update weighed it never comes back");
+    } else {
+        println(s: "FAIL sfx, offline: cues ${BED_BACK} to ${BED_STOP} made before one update: " + unheard);
         failed = failed + 1;
     }
     string record = recordHeld(sounds: sounds);

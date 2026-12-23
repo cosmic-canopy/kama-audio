@@ -13,6 +13,11 @@
 // - The steps' bus ducks to 0.3 at the first shot and is restored at the step after the shots ended, and the listener
 //   moves once, near the end. Each change is made in a cue with a play, so it lands in the quantum the play starts in,
 //   which the mixer reports (decision 111).
+// - A bed (AUD-30's step 3b, decisions 116 and 126): a loop of 0.5 s on the master, its own sound, played at an emitter
+//   4 m behind the listener with the first step, its emitter moved 2 km off with the first shot, so it is heard below
+//   -60 dB and goes virtual, and back with the step that restores the steps' bus, so it comes back where its clock
+//   says, through its loop, and stopped with the last step. Each move is made in a cue with a play, as the changes are,
+//   so its fade out and its return land in the quantum that play starts in.
 //
 // The scene is made by `Scene`, over a mixer of either context: before an update, the program makes the cues due, then
 // updates, and the update after reads where each play started. `renderScene` renders it offline from its scripted
@@ -30,7 +35,8 @@ import {
 };
 
 export {
-    QUANTUM, SCENE_QUANTA, SCENE_FRAMES, CUES, Scene, mixerOptions, fileName, soundsDecoded, scriptedLandings, framesFor,
+    QUANTUM, SCENE_QUANTA, SCENE_FRAMES, CUES, SOUND_FILES, Scene, mixerOptions, fileName, soundsDecoded, scriptedLandings,
+    framesFor, BED_AWAY, BED_BACK, BED_STOP,
     hitchHeld, hitchCrafted, stealsCrafted, recordHeld, renderScene, replayScene, LiveRun, framesAt,
 };
 
@@ -47,6 +53,18 @@ comptime float32 STEPS_DUCKED = 0.3;
 comptime float32 SHOTS_GAIN = 0.5;
 comptime float32 LISTENER_X = 1;        // where the listener moves, 1 m to the right
 comptime float32 DIAGONAL = 1.4142135;  // the circle's 45 degrees, 2 m out: 2 / √2
+comptime isize SOUND_FILES = 7;         // the four steps', the two shots' and the bed's
+comptime float32 BED_GAIN = 0.5;
+comptime float32 BED_FADE = 0.1;        // the seconds the bed fades over, going virtual, coming back and at its stop
+comptime float32 BED_NEAR = 4;          // the bed's emitter, 4 m behind the listener, at 0, 0, BED_NEAR
+comptime float32 BED_FAR = 2000;        // and 2 km off, where it is heard 66 dB below its level, at 0, 0, BED_FAR
+comptime int64 BED_LOOP = 24000;        // the bed's frames, its loop
+comptime isize BED_AWAY = 3;            // the cue that moves the bed off, the first shot's
+comptime isize BED_BACK = 10;           // the cue that brings it back, the step that restores the steps' bus
+comptime isize BED_STOP = 12;           // the cue that stops it, the last step's
+
+// What a cue does to the bed, before its play: nothing, plays it, moves it off or back, or stops it.
+type enum BedMove { Still, Played, Away, Back, Stopped }
 
 // A cue of the script: the quantum it is scripted at, and what is made there, a play and the changes made before it.
 type value Cue {
@@ -56,6 +74,7 @@ type value Cue {
     public float32 z = 0;
     public float32 steps = -1;       // the steps' bus set to this level first, or -1 for none
     public bool listener = false;    // the listener moved first, to LISTENER_X, 0, 0
+    public BedMove bed = BedMove::Still;   // what is done to the bed first
 
     public ctor make() {}
 }
@@ -78,11 +97,14 @@ fn Cue shotAt(int64 quantum, float32 x, float32 z) {
 // turn a step, and five shots from quantum 400, 22 quanta apart, ahead of the listener.
 fn DynamicArray<Cue> script() {
     DynamicArray<Cue> s = DynamicArray::<Cue>.empty();
-    s.add(item: stepAt(quantum: 8, x: 2, z: 0));
+    Cue first = stepAt(quantum: 8, x: 2, z: 0);
+    first.bed = BedMove::Played;
+    s.add(item: first);
     s.add(item: stepAt(quantum: 158, x: DIAGONAL, z: -DIAGONAL));
     s.add(item: stepAt(quantum: 308, x: 0, z: -2));
     Cue duck = shotAt(quantum: 400, x: 3, z: -2);
     duck.steps = STEPS_DUCKED;
+    duck.bed = BedMove::Away;
     s.add(item: duck);
     s.add(item: shotAt(quantum: 422, x: -2, z: -3));
     s.add(item: shotAt(quantum: 444, x: 1, z: -4));
@@ -92,11 +114,14 @@ fn DynamicArray<Cue> script() {
     s.add(item: stepAt(quantum: 608, x: -2, z: 0));
     Cue restore = stepAt(quantum: 758, x: -DIAGONAL, z: DIAGONAL);
     restore.steps = STEPS_GAIN;
+    restore.bed = BedMove::Back;
     s.add(item: restore);
     Cue moves = stepAt(quantum: 908, x: 0, z: 2);
     moves.listener = true;
     s.add(item: moves);
-    s.add(item: stepAt(quantum: 1058, x: DIAGONAL, z: DIAGONAL));
+    Cue last = stepAt(quantum: 1058, x: DIAGONAL, z: DIAGONAL);
+    last.bed = BedMove::Stopped;
+    s.add(item: last);
     return s;
 }
 
@@ -402,6 +427,8 @@ type resource Scene<C: BaseAudioContext> {
     Sound footstep;
     Sound gunshot;
     Emitter walker;
+    Sound bedSound;
+    Emitter bedAt;
     DynamicArray<Cue> cues;
     DynamicArray<Voice> voices;      // each cue's voice, made so far
     DynamicArray<int64> started;     // the frame each started on, as the mixer reported it, or -1
@@ -413,14 +440,23 @@ type resource Scene<C: BaseAudioContext> {
     DynamicArray<int64> playheads;   // the playhead each update settled, in order
     isize settled;                   // the cues before it have their playhead and their start read
     int64 updates;
+    DynamicArray<Voice> beds;        // the bed's voice of each time the script played it, in order
+    int64 bedStart;                  // the frame the latest bed started on, as the mixer reported it, or -1
+    bool bedVirtual;                 // whether the latest bed was virtual at the last update
+    int64 bedRead;                   // the update, counted from 0, after which the latest bed's playhead was first read
+    DynamicArray<int64> bedChanges;  // the updates, counted from 0, after which the latest bed went virtual or came back
+    string bedOff;                   // how its clock first read other than its frames since its start, or ""
 
-    private ctor of(Mixer<C> mixer, Bus steps, Bus shots, Sound footstep, Sound gunshot, Emitter walker) {
+    private ctor of(Mixer<C> mixer, Bus steps, Bus shots, Sound footstep, Sound gunshot, Emitter walker, Sound bedSound,
+                    Emitter bedAt) {
         this.mixer = give mixer;
         this.steps = give steps;
         this.shots = give shots;
         this.footstep = give footstep;
         this.gunshot = give gunshot;
         this.walker = give walker;
+        this.bedSound = give bedSound;
+        this.bedAt = give bedAt;
         this.cues = script();
         this.voices = DynamicArray::<Voice>.empty();
         this.started = DynamicArray::<int64>.empty();
@@ -432,6 +468,12 @@ type resource Scene<C: BaseAudioContext> {
         this.playheads = DynamicArray::<int64>.empty();
         this.settled = 0;
         this.updates = 0;
+        this.beds = DynamicArray::<Voice>.empty();
+        this.bedStart = -1;
+        this.bedVirtual = false;
+        this.bedRead = -1;
+        this.bedChanges = DynamicArray::<int64>.empty();
+        this.bedOff = "";
     }
 
     // The scene's buses, sounds and walker made over `mixer`, from `sounds` as soundsDecoded gives them; or the first
@@ -474,8 +516,19 @@ type resource Scene<C: BaseAudioContext> {
         match (routed) { case Ok(value: u): {} case Err(error: e): { return Result::Err(error: e); } };
         Result<Emitter, AudioError> madeWalker = Emitter.make(mixer: m, options: EmitterOptions.make());
         Emitter walker = match (give madeWalker) { case Ok(value: w): give w; case Err(error: e): { return Result::Err(error: e); } };
+        DynamicArray<Variation> bedding = DynamicArray::<Variation>.empty();
+        bedding.add(item: Variation.make(buffer: copy sounds[6], weight: 1));
+        SoundOptions looping = SoundOptions.make();
+        looping.gain = BED_GAIN;
+        looping.fade = BED_FADE;
+        looping.loop = true;
+        looping.placed = true;
+        Result<Sound, AudioError> madeBed = Sound.make(mixer: m, variations: bedding.view(), options: looping);
+        Sound bed = match (give madeBed) { case Ok(value: s): give s; case Err(error: e): { return Result::Err(error: e); } };
+        Result<Emitter, AudioError> madeBedAt = Emitter.make(mixer: m, options: EmitterOptions.make());
+        Emitter bedAt = match (give madeBedAt) { case Ok(value: w): give w; case Err(error: e): { return Result::Err(error: e); } };
         return Result::Ok(value: Scene.of(mixer: give m, steps: give steps, shots: give shots, footstep: give footstep,
-                                          gunshot: give gunshot, walker: give walker));
+                                          gunshot: give gunshot, walker: give walker, bedSound: give bed, bedAt: give bedAt));
     }
 
     // The script played `times` over, each time SCENE_QUANTA quanta after the last began, as a game keeps playing: the
@@ -557,10 +610,41 @@ type resource Scene<C: BaseAudioContext> {
             Result<Unit, AudioError> moved = this.mixer.setListenerPosition(x: LISTENER_X, y: 0, z: 0);
             match (moved) { case Ok(value: u): {} case Err(error: e): { return Result::Err(error: e); } };
         }
+        Result<Unit, AudioError> bedDone = this.moveBed(move: cue.bed);
+        match (bedDone) { case Ok(value: u): {} case Err(error: e): { return Result::Err(error: e); } };
         if (cue.shot) { return this.mixer.playAtPosition(sound: this.gunshot, x: cue.x, y: 0, z: cue.z); }
         Result<Unit, AudioError> walked = this.walker.setPosition(x: cue.x, y: 0, z: cue.z);
         match (walked) { case Ok(value: u): {} case Err(error: e): { return Result::Err(error: e); } };
         return this.mixer.playAt(sound: this.footstep, emitter: this.walker);
+    }
+
+    // What a cue does to the bed (`BedMove`): it played at its emitter set BED_NEAR behind the listener, its emitter moved
+    // BED_FAR off or back, or the latest bed stopped; or the first refusal.
+    private fn Result<Unit, AudioError> moveBed(BedMove move) {
+        return match (move) {
+            case Still: Result::Ok(value: Unit::Unit);
+            case Played: {
+                Result<Unit, AudioError> placed = this.bedAt.setPosition(x: 0, y: 0, z: BED_NEAR);
+                match (placed) { case Ok(value: u): {} case Err(error: e): { return Result::Err(error: e); } };
+                Result<Voice, AudioError> played = this.mixer.playAt(sound: this.bedSound, emitter: this.bedAt);
+                match (played) {
+                    case Ok(value: v): {
+                        this.beds.add(item: v);
+                        this.bedStart = -1;
+                        this.bedRead = -1;
+                    }
+                    case Err(error: e): { return Result::Err(error: e); }
+                };
+                := Result::Ok(value: Unit::Unit);
+            }
+            case Away: this.bedAt.setPosition(x: 0, y: 0, z: BED_FAR);
+            case Back: this.bedAt.setPosition(x: 0, y: 0, z: BED_NEAR);
+            case Stopped: {
+                isize n = this.beds.length();
+                if (n == 0) { return Result::Err(error: AudioError::VoiceGone); }
+                := this.mixer.stop(voice: this.beds[n - 1]);
+            }
+        };
     }
 
     // The next cue made, before the next update: "", or why it was refused; a shot's play held to the steal rule on the
@@ -669,6 +753,93 @@ type resource Scene<C: BaseAudioContext> {
         while (this.settled < this.voices.length() && this.started[this.settled] >= 0) {
             this.settled = this.settled + 1;
         }
+        this.bedHeard(head: head);
+    }
+
+    // The latest bed read after an update that settled the playhead at `head`: its start, once it reports one; the
+    // update that first read its playhead; the update, when it went virtual or came back; and while it is virtual, its
+    // clock held to its frames since its start, wrapped through its loop, as its time is counted at each update
+    // (decision 126).
+    private fn void bedHeard(int64 head) {
+        isize n = this.beds.length();
+        if (n == 0) { return; }
+        Voice bed = this.beds[n - 1];
+        if (!this.mixer.playing(voice: bed)) { return; }
+        if (this.bedStart < 0) {
+            Optional<int64> f = this.mixer.startFrame(voice: bed);
+            match (f) { case Some(value: x): { this.bedStart = x; } case None: {} };
+        }
+        bool away = this.mixer.isVirtual(voice: bed);
+        if (this.bedRead < 0 && !away && this.mixer.position(voice: bed).isSome()) { this.bedRead = this.updates - 1; }
+        if (away != this.bedVirtual) {
+            this.bedChanges.add(item: this.updates - 1);
+            this.bedVirtual = away;
+        }
+        if (!away || !this.bedOff.isEmpty() || this.bedStart < 0) { return; }
+        int64 want = (head - this.bedStart) % BED_LOOP;
+        Optional<float64> at = this.mixer.position(voice: bed);
+        int64 got = match (at) { case Some(value: p): framesAt(seconds: p); case None: -1; };
+        if (got != want) {
+            this.bedOff = "after the update that settled the playhead at ${head} the virtual bed read its frame ${got}, where its frames since its start, wrapped through its loop, are ${want}";
+        }
+    }
+
+    // "" when the script's bed started with cue 0's play, went virtual at the update that made the cue that moves it off,
+    // or the first after the update that first read its playhead where none had before it, as a voice goes virtual only
+    // once an update has read where it is, came back at the one that made the cue that brings it back, at no other
+    // update, read its frames since its start while virtual, and was stopped; or the first way it did not. A late frame
+    // can make two of its cues before one update, which weighs the bed as the second leaves it: where the update that
+    // made the cue that brings it back is at or before the one due to make it virtual, it is never virtual; where the
+    // update that brings it back also made the cue that stops it, it is stopped virtual and never comes back; and where
+    // the update that played it also made the cue that moves it off, it is played far off, virtual from its first frame,
+    // and first starts with the play of the cue that brings it back, or never where it is stopped first.
+    public const fn string bedHeld() {
+        isize n = this.beds.length();
+        if (n != 1) { return "${n} beds were played, where the script plays one"; }
+        if (this.started.length() < CUES) { return "the bed was held before every cue was made"; }
+        int64 played = this.madeIn[0];
+        int64 moved = this.madeIn[BED_AWAY];
+        int64 back = this.madeIn[BED_BACK];
+        int64 stop = this.madeIn[BED_STOP];
+        bool far = moved <= played && played < back;
+        if (far) {
+            int64 due = back < stop ? this.started[BED_BACK] : -1;
+            if (this.bedStart != due) { return "the bed, played where cue ${BED_AWAY} had moved it off, started on frame ${this.bedStart}, where ${due} was due: cue ${BED_BACK}'s start, or none where cue ${BED_STOP} stopped it before it came back"; }
+        } else {
+            int64 first = this.started[0];
+            if (this.bedStart != first) { return "the bed started on frame ${this.bedStart}, where cue 0's play, made with it, started on ${first}"; }
+        }
+        int64 away = far ? played : this.bedRead >= moved ? this.bedRead + 1 : moved;
+        isize changes = this.bedChanges.length();
+        if (away >= back) {
+            if (changes > 0) {
+                int64 early = this.bedChanges[0];
+                return "the bed went virtual after update ${early}, where the update that made cue ${BED_BACK}, ${back}, brought it back at or before the one due to make it virtual, ${away}";
+            }
+        } else {
+            if (changes == 0) { return "the bed was never virtual, where the update that made cue ${BED_AWAY} was due to make it so"; }
+            int64 went = this.bedChanges[0];
+            if (went != away) {
+                return "the bed went virtual after update ${went}, where ${away} was due: the update that made cue ${BED_AWAY}, ${moved}, or the first after the one that first read its playhead, ${this.bedRead}";
+            }
+            if (back >= stop) {
+                if (changes > 1) {
+                    int64 back2 = this.bedChanges[1];
+                    return "the bed came back after update ${back2}, where the update that made cue ${BED_BACK}, ${back}, made cue ${BED_STOP}, which stops it, too";
+                }
+            } else {
+                if (changes < 2) { return "the bed never came back, where the update that made cue ${BED_BACK} was due to bring it"; }
+                int64 came = this.bedChanges[1];
+                if (came != back) { return "the bed came back after update ${came}, where the update that made cue ${BED_BACK}, ${back}, was due to bring it"; }
+                if (changes > 2) {
+                    int64 more = this.bedChanges[2];
+                    return "the bed went virtual again after update ${more}, where it was due to stay real until its stop";
+                }
+            }
+        }
+        if (!this.bedOff.isEmpty()) { return copy this.bedOff; }
+        if (this.mixer.playing(voice: this.beds[0])) { return "the bed was still playing at the scene's end, where the last cue stops it"; }
+        return "";
     }
 
     // The frame the first play made after cue `cue` that reports a start started on; or -1. A play is stolen only by a
@@ -776,8 +947,9 @@ type resource Scene<C: BaseAudioContext> {
     }
 }
 
-// The name of sound `index`'s file: the steps', then the shots'.
+// The name of sound `index`'s file: the steps', the shots', then the bed's.
 fn string fileName(isize index) {
+    if (index == 6) { return "bed.wav"; }
     if (index < 4) {
         int64 n = cast<int64>(index) + 1;
         return "step-${n}.wav";
@@ -786,12 +958,12 @@ fn string fileName(isize index) {
     return "shot-${n}.wav";
 }
 
-// The scene's six sounds, each read through std::asset and decoded, the four steps', then the two shots'; or None with
-// why.
+// The scene's seven sounds, each read through std::asset and decoded, the four steps', the two shots', then the bed's;
+// or None with why.
 unsafe fn Optional<DynamicArray<AudioBuffer>> soundsDecoded(ref string why) {
     DynamicArray<AudioBuffer> sounds = DynamicArray::<AudioBuffer>.empty();
     isize i = 0;
-    while (i < 6) {
+    while (i < SOUND_FILES) {
         string name = fileName(index: i);
         Result<DynamicArray<uint8>, IoError> file = read(name: name);
         DynamicArray<uint8> bytes = match (give file) {
@@ -980,6 +1152,11 @@ unsafe fn Optional<AudioBuffer> replayScene(const ref LiveRun run, ref DynamicAr
         why = give choices;
         return Optional::None;
     }
+    string bed = scene.bedHeld();
+    if (!bed.isEmpty()) {
+        why = "the bed, replayed: " + bed;
+        return Optional::None;
+    }
     return match (give request) {
         case Some(value: q): renderOf(request: q, why: why);
         case None: {
@@ -1096,6 +1273,11 @@ unsafe fn Optional<AudioBuffer> renderScene(const ref DynamicArray<int64> landin
     string steals = scene.stealsScripted();
     if (!steals.isEmpty()) {
         why = give steals;
+        return Optional::None;
+    }
+    string bed = scene.bedHeld();
+    if (!bed.isEmpty()) {
+        why = "the bed: " + bed;
         return Optional::None;
     }
     return renderOf(request: request, why: why);

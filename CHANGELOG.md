@@ -5,6 +5,19 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- `examples/sfx`'s scene plays a bed that goes virtual and comes back (AUD-30's second part, step 3b, decisions 116
+  and 126, 2026-12-23). The bed is its seventh sound, `bed.wav`, a loop of 0.5 s. It is played with the first step at
+  an emitter 4 m behind the listener and moved 2 km off with the first shot, where it is heard 66 dB down and goes
+  virtual. It is moved back with the step that restores the steps' bus, and comes back where its clock says, through
+  its loop.
+  - Every render, replay and live run reads the bed after each update and holds it at the end: the update it went
+    virtual at and the one it came back at, and its clock while virtual, to the frame. A frame a second late can make
+    two of its cues before one update, and the rule follows: played where it was already sent off, it is virtual from
+    its first frame; brought back before it was due to go, it is never virtual; and stopped by the update that brings it
+    back, it never comes back.
+  - Its golden is new. Its web code is 183,039 bytes after brotli on its page build and 133,014 on its isolated build,
+    the bed 1,671 and 1,847 of them. The bed's buffer draws 96,200 bytes natively, and its sound and emitter 592.
+
 - Each sound chooses where its voices come back once virtual (AUD-30's second part, step 3b, decision 126,
   2026-12-22): `SoundOptions.virtualReturn`, a `VirtualReturn`, new, which `Sound.virtualReturn()` answers.
   - `Elapsed`, the default, where the voice would be had it played on, as the virtual voices came back.

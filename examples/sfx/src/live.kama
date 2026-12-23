@@ -192,6 +192,8 @@ unsafe fn string played(ref DynamicArray<AudioBuffer> sounds, ref Tape tape, ref
     if (heard < end) { return "the device was handed ${heard} frames in ${PATIENCE_MS} ms, where ${end} were awaited"; }
     string starts = scene.startsHeld();
     if (!starts.isEmpty()) { return starts + ", in ${PATIENCE_MS} ms"; }
+    string bed = scene.bedHeld();
+    if (!bed.isEmpty()) { return "the bed: " + bed; }
     scene.sayLeads();
     run = scene.run();
     if (hitch > 0) { return scene.hitched(hitch: hitch, acted: acted); }

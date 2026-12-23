@@ -1,5 +1,5 @@
 {
-  "measures": "examples/sfx's costs (AUD-30's step 7; AGENTS.audio.md decisions 90 and 98), measured by its harness's `sfx cost` (tools/loop-cost.mjs): the memory the offline context at the scene's options, the mixer at its options with the scene's buses, sounds and walker, and its six sounds' decoded buffers draw, a leg a pointer width; the scene's render and its sounds' decode in ms of one core a second of audio, a machine each; and the scene's render's instructions a second of audio, a toolchain each. Each entry is what sfx cost when it was written, and why.",
+  "measures": "examples/sfx's costs (AUD-30's step 7; AGENTS.audio.md decisions 90 and 98), measured by its harness's `sfx cost` (tools/loop-cost.mjs): the memory the offline context at the scene's options, the mixer at its options with the scene's buses, sounds and walker, and its seven sounds' decoded buffers draw, a leg a pointer width; the scene's render and its sounds' decode in ms of one core a second of audio, a machine each; and the scene's render's instructions a second of audio, a toolchain each. Each entry is what sfx cost when it was written, and why.",
   "memory": {
     "native": {
       "measures": "a native build at --release, 64-bit",
@@ -131,6 +131,14 @@
           "mixer": 407696,
           "buffers": 285360,
           "why": "AUD-30's step 3b, each sound's return (decision 126): each sound's options keep its VirtualReturn, 8 B with its padding in each of sfx's 2 sounds; the voice row's mark of a return from its buffer's start fits the row's padding."
+        },
+        {
+          "date": "2026-12-23",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2864492,
+          "mixer": 408288,
+          "buffers": 381560,
+          "why": "AUD-30's step 3b, sfx's bed (decisions 116 and 126): the scene plays a loop of 24,000 frames as a sound of its own at an emitter of its own, which goes virtual 2 km off and comes back. Its buffer is 96,000 B of samples and the 200 B natively, 124 on wasm, each of sfx's buffers takes over its samples; its sound, its one variation and its emitter are 592 B of the mixer's natively and 352 on wasm. The context's is unchanged: the bed plays on the voice nodes the mixer made at its make."
         }
       ]
     },
@@ -264,6 +272,14 @@
           "mixer": 291512,
           "buffers": 284904,
           "why": "AUD-30's step 3b, each sound's return (decision 126): each sound's options keep its VirtualReturn, 8 B with its padding in each of sfx's 2 sounds; the voice row's mark of a return from its buffer's start fits the row's padding."
+        },
+        {
+          "date": "2026-12-23",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2810400,
+          "mixer": 291864,
+          "buffers": 381028,
+          "why": "AUD-30's step 3b, sfx's bed (decisions 116 and 126): the scene plays a loop of 24,000 frames as a sound of its own at an emitter of its own, which goes virtual 2 km off and comes back. Its buffer is 96,000 B of samples and the 200 B natively, 124 on wasm, each of sfx's buffers takes over its samples; its sound, its one variation and its emitter are 592 B of the mixer's natively and 352 on wasm. The context's is unchanged: the bed plays on the voice nodes the mixer made at its make."
         }
       ]
     }

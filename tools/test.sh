@@ -972,7 +972,7 @@ else
     gateCase "costMemory: a run's memory read as the tool takes it" "context=2394428 buffer=384200" "$(costMemory "$dir/run.log")"
 
     # `--example <name>` after the kind and the command names the example whose record it is, the loop's by default
-    # (AUD-30's step 7): sfx's memory is three parts, its offline context's, its mixer's and its six sounds' buffers',
+    # (AUD-30's step 7): sfx's memory is three parts, its offline context's, its mixer's and its seven sounds' buffers',
     # its times the loop's two, and every way to write its record names it.
     sfxMem='{"memory":{"wasm":{"history":[{"date":"2026-12-19","kama":"0.9.1136","context":100,"mixer":60,"buffers":50,"why":"first"}]}}}'
     sfxRaise='raising the record takes a written reason (tools/update-loop-cost.sh --example sfx memory "<why>")'
@@ -1355,17 +1355,19 @@ fi
 
 # examples/sfx (AUD-30's step 7; decisions 103 to 111 and 124) on the tests' legs (tools/legs.sh): `sfx offline`, the
 # steal rule held first on crafted plays, then the scene rendered offline, each cue at its scripted frame, held to where
-# each play started, to its steals and to its golden, examples/sfx/goldens/sfx.hash, on every leg, then a scene whose
-# last play landed late and one whose cues 4 to 8 were made before one update rendered and held, and the updates of a
-# live run hitched by 610 ms replayed, stealing as it did; and natively `sfx live`, the scene played on miniaudio's null
-# device through a recording device as a game makes its plays, each play's lead printed, and every frame held to the
-# scene replayed offline update for update (decision 124), each play's choices first, as long as its latest play's
-# lateness makes it, the hold held first on crafted tapes; then `sfx live --hitch 200`, the same with its frames 200 ms apart, as a game whose frames
-# hitch, so plays land late, some past the scripted scene, steps start and end between two frames and a shot can be
-# stolen before the frame that would start it, the run held to what the hitch makes (decision 112): its frames that far
-# apart on the wall clock and each play at least its update's step late on the context's own, the guard held first on
-# crafted runs in every live run. A run is held to the build it names, to its harness being in (out, for
-# the player's build), and to every line its verdict needs, and fails on any FAIL or golden-hash line.
+# each play started, to its steals, to its bed going virtual and coming back, and to its golden,
+# examples/sfx/goldens/sfx.hash, on every leg, then a scene whose last play landed late and one whose cues 4 to 8 were
+# made before one update rendered and held, three whose bed's cues were made two at a time before one update, as a frame
+# a second late makes them, each held to the bed's rule, and the updates of a live run hitched by 610 ms replayed,
+# stealing as it did; and natively `sfx live`, the scene played on miniaudio's null device through a recording device as
+# a game makes its plays, each play's lead printed, and every frame held to the scene replayed offline update for update
+# (decision 124), each play's choices first, as long as its latest play's lateness makes it, the hold held first on
+# crafted tapes; then `sfx live --hitch 200`, the same with its frames 200 ms apart, as a game whose frames hitch, so
+# plays land late, some past the scripted scene, steps start and end between two frames and a shot can be stolen before
+# the frame that would start it, the run held to what the hitch makes (decision 112): its frames that far apart on the
+# wall clock and each play at least its update's step late on the context's own, the guard held first on crafted runs in
+# every live run. A run is held to the build it names, to its harness being in (out, for the player's build), and to
+# every line its verdict needs, and fails on any FAIL or golden-hash line.
 sfxHeldAs() {   # <in or out> <log> <what> <mode> <pattern>...: each pattern a line the run must print
     local harness="$1" log="$2" what="$3" mode="$4" pattern absent=""
     shift 4
@@ -1397,6 +1399,9 @@ for host in native wasm; do
             '^ok   sfx, offline: the steal rule takes the oldest of three shots stolen at the limit of 3 ' \
             '^ok   sfx, offline: 13 cues over ' '^ok   golden sfx$' '^ok   sfx, offline: a scene whose last play landed 40 quanta late ' \
             '^ok   sfx, offline: cues 4 to 8 made before one update, ' \
+            '^ok   sfx, offline: cues 0 to 3 made before one update, the bed played far off ' \
+            '^ok   sfx, offline: cues 3 to 10 made before one update, the bed sent off and brought back ' \
+            '^ok   sfx, offline: cues 10 to 12 made before one update, the bed brought back and stopped ' \
             '^ok   sfx, offline: a scene keeps the playhead each update settled, ' \
             '^ok   sfx, offline: a live run hitched by 610 ms, replayed update for update, steals cues 3 and 4 by 7 and 8 ' \
             '^sfx: offline, 0 failed$'
@@ -1418,10 +1423,10 @@ for host in native wasm; do
 done
 
 # examples/sfx's costs (AUD-30's step 7; decisions 90 and 98), as the loop's: `sfx cost`, from the harness's release
-# builds above, natively and on wasm under node. Its scene is played 8 times over on one offline context and one mixer, as
-# a game keeps playing, each render's cues made and updates run timed, ms of one core a second of the audio it made, and
-# its six sounds' decodes the same; and the memory its offline context at the scene's options, its mixer with the scene's
-# buses, sounds and walker, and its sounds' buffers draw from a counted memory. Its memory is held to
+# builds above, natively and on wasm under node. Its scene is played 8 times over on one offline context and one mixer,
+# as a game keeps playing, each render's cues made and updates run timed, ms of one core a second of the audio it made,
+# and its seven sounds' decodes the same; and the memory its offline context at the scene's options, its mixer with the
+# scene's buses, sounds and walker, and its sounds' buffers draw from a counted memory. Its memory is held to
 # examples/sfx/cost.json on each leg, a pointer width, and its times compared with the record of a machine that names
 # itself in KAMA_AUDIO_MACHINE, warning and never failing, as the loop's are.
 for host in native wasm; do
@@ -1441,7 +1446,7 @@ for host in native wasm; do
     runSfxLeg "$host" release cost "$log" || failed=1
     sfxHeld "$log" "cost, $host, release" release \
         '^sfx: cost, render: [0-9.]* ms of one core per second of audio, the median of 3 renders of the scene 8 times over, its 104 plays in 1152000 frames at 48000 Hz offline after 2 untimed ' \
-        '^sfx: cost, decode: [0-9.]* ms of one core per second of audio, the median of 3 decodes of its 6 sounds. 71040 frames at 48000 Hz ' \
+        '^sfx: cost, decode: [0-9.]* ms of one core per second of audio, the median of 3 decodes of its 7 sounds. 95040 frames at 48000 Hz ' \
         '^sfx: cost, memory: '
     if memory="$(costMemory "$log" sfx)"; then
         said="$(node tools/loop-cost.mjs memory check --example sfx "$(costRecord sfx)" "$host" $memory 2>&1)" && code=0 || code=$?
@@ -1513,7 +1518,7 @@ instructionsCounted "$OUT/sfx-native-release/sfx$EXE" "$(costRecord sfx)" valgri
     "$(countCc)" "$(countLibc)" sfx
 
 # examples/sfx's player build (AUD-30's step 7; decisions 90, 96 and 97), each mode: `--select PART=SFX_PLAYER` leaves
-# the harness out, so it refuses a harness's run by name, and ships its six sounds alone, its golden left out with the
+# the harness out, so it refuses a harness's run by name, and ships its seven sounds alone, its golden left out with the
 # harness's `assets`. Its own run, `sfx play [--volume <0 to 100>]`, takes a whole number from 0 to 100 or nothing and
 # refuses anything else by name, as the loop's does; it plays natively after the loop's player, below, and on the web
 # after sfx's web legs.
@@ -1524,7 +1529,7 @@ sfxPlayRefused() {   # <the line it must refuse with> <argument>...: the debug p
     gateCase "the sfx player refuses '$*' by name" "build: debug"$'\n'"harness: out"$'\n'"$want"$'\n'"exit 1" "$said"
 }
 for mode in debug release; do
-    step "examples/sfx's player build, $mode (--select PART=SFX_PLAYER): no harness, its six sounds its only assets"
+    step "examples/sfx's player build, $mode (--select PART=SFX_PLAYER): no harness, its seven sounds its only assets"
     player="$OUT/sfx-player-native-$mode"
     rm -rf "$player"
     flag=""
@@ -1540,8 +1545,8 @@ for mode in debug release; do
     gateCase "the sfx player build, $mode, refuses a harness's run by name" \
         "build: $mode"$'\n'"harness: out"$'\n'"FAIL sfx: the player's build carries no harness: the run names 'offline'"$'\n'"exit 1" \
         "$said"
-    gateCase "the sfx player build, $mode, ships its six sounds alone" \
-        "shot-1.wav shot-2.wav step-1.wav step-2.wav step-3.wav step-4.wav" \
+    gateCase "the sfx player build, $mode, ships its seven sounds alone" \
+        "bed.wav shot-1.wav shot-2.wav step-1.wav step-2.wav step-3.wav step-4.wav" \
         "$(ls "$player/assets" 2>&1 | tr '\n' ' ' | sed 's/ $//')"
     if [ "$mode" = debug ]; then
         volumeTakes="FAIL sfx: --volume takes a whole number from 0 to 100"
@@ -2469,13 +2474,13 @@ for route in page page-no-wav isolated; do
     fi
 done
 
-# examples/sfx's player as a player gets it (AUD-30's step 7; decisions 90 and 96), each web route a build of its own, as
-# the loop's, held to its record in examples/sfx/web-size.json (tools/web-size.mjs --example sfx): the page route's wasm,
-# JS and worklet instance, the headline of the sound tier's rows in FEATURES.md, then the isolated route's wasm and JS,
-# each part at brotli quality 11, without its six sounds. Above its record a build fails, and raising the record takes a
-# written reason (tools/update-web-size.sh --example sfx <route> "<why>"); below it, it passes and says to lower it. Each
-# is built as the player's web runs build it, at --release with its harness left out, and must have been run through
-# Closure.
+# examples/sfx's player as a player gets it (AUD-30's step 7; decisions 90 and 96), each web route a build of its own,
+# as the loop's, held to its record in examples/sfx/web-size.json (tools/web-size.mjs --example sfx): the page route's
+# wasm, JS and worklet instance, the headline of the sound tier's rows in FEATURES.md, then the isolated route's wasm
+# and JS, each part at brotli quality 11, without its seven sounds. Above its record a build fails, and raising the
+# record takes a written reason (tools/update-web-size.sh --example sfx <route> "<why>"); below it, it passes and says
+# to lower it. Each is built as the player's web runs build it, at --release with its harness left out, and must have
+# been run through Closure.
 for route in page isolated; do
     step "examples/sfx's player as a player gets it, the $route build: its web code held to its record"
     if ! haveWasm; then

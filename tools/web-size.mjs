@@ -47,7 +47,7 @@ const EXAMPLES = {
     },
     sfx: {
         measures: "examples/sfx's player as a player gets it, each web route a build of its own (AUD-30's step 7; " +
-            'AGENTS.audio.md decisions 90 and 96): each part at brotli quality 11, without the page shell or its six ' +
+            'AGENTS.audio.md decisions 90 and 96): each part at brotli quality 11, without the page shell or its seven ' +
             'sounds (tools/web-size.mjs). Each entry is a size the build had on the emcc it names, and why.',
         builds: {
             page: "the page route, `--target WEB_PAGE`, at --release with --select PART=SFX_PLAYER: its wasm, its JS and " +

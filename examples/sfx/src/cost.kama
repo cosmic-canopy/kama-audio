@@ -7,7 +7,7 @@
 //   second of the audio it made (its frames over its rate): 3 renders after WARMUPS untimed, the median of the 3. Each
 //   render holds what the scene's own run does, the shots past their limit stolen and each play started on its
 //   scripted frame, so what is timed is the scene.
-// - Its decode: the six sounds decoded before each render, each poll timed the same way, a second being the frames
+// - Its decode: the seven sounds decoded before each render, each poll timed the same way, a second being the frames
 //   decoded.
 // - Its memory: what the offline context at the scene's options, its mixer with the scene's buses, sounds and walker,
 //   and its sounds' buffers draw from the program's memory, a counted `AudioMemory` (decision 36), the render's own
@@ -30,7 +30,7 @@ import {
     audio::OfflineAudioContextOptions, audio::RenderRequest, audio::RenderStatus, audio::decodeAudioData,
     audio::DecodeOptions, audio::DecodeRequest, audio::DecodeStatus,
     audio::sound::Mixer, audio::sound::MixerOptions, audio::sound::Refusal,
-    QUANTUM, SCENE_QUANTA, SCENE_FRAMES, Scene, mixerOptions, fileName,
+    QUANTUM, SCENE_QUANTA, SCENE_FRAMES, SOUND_FILES, Scene, mixerOptions, fileName,
 };
 
 export { cost, count };
@@ -38,7 +38,6 @@ export { cost, count };
 comptime int64 COST_TIMES = 8;            // the scene played 8 times over a render, 24 s
 comptime int64 COST_RATE = 48000;         // the scene's sample rate, as every context of the example's
 comptime int32 CHANNELS = 2;
-comptime isize SOUNDS = 6;
 comptime isize WARMUPS = 2;               // renders first, untimed: wasm's code is tiered up while they run
 
 fn int64 nowNs() { return cast<int64>(monotonicNow().rawNanos); }
@@ -103,13 +102,13 @@ type value Measured {
     public ctor make() { }
 }
 
-// The scene's six sounds read and decoded into `memory`, each poll timed into `m`; or None with why.
+// The scene's seven sounds read and decoded into `memory`, each poll timed into `m`; or None with why.
 unsafe fn Optional<DynamicArray<AudioBuffer>> timedSounds(AudioMemory memory, ref Measured m, ref string why) {
     DynamicArray<AudioBuffer> sounds = DynamicArray::<AudioBuffer>.empty();
     m.decodeNs = 0;
     m.decoded = 0;
     isize i = 0;
-    while (i < SOUNDS) {
+    while (i < SOUND_FILES) {
         string name = fileName(index: i);
         Result<DynamicArray<uint8>, IoError> file = read(name: name);
         DynamicArray<uint8> bytes = match (give file) {
@@ -288,7 +287,7 @@ unsafe fn uint8 cost() {
     int64 context = m.ended - buffers - mixer - output;
     int64 played = m.ended - m.started;
     println(s: "sfx: cost, render: ${render} ms of one core per second of audio, the median of 3 renders of the scene ${COST_TIMES} times over, its ${plays} plays in ${rendered} frames at ${renderRate} Hz offline after ${WARMUPS} untimed (${ra}, ${rb} and ${rc})");
-    println(s: "sfx: cost, decode: ${decode} ms of one core per second of audio, the median of 3 decodes of its ${SOUNDS} sounds' ${decoded} frames at ${decodeRate} Hz (${da}, ${db} and ${dc})");
+    println(s: "sfx: cost, decode: ${decode} ms of one core per second of audio, the median of 3 decodes of its ${SOUND_FILES} sounds' ${decoded} frames at ${decodeRate} Hz (${da}, ${db} and ${dc})");
     println(s: "sfx: cost, memory: ${context} bytes drawn by the offline context at the scene's options and ${mixer} by its mixer with the scene's buses, sounds and walker, beside its sounds' buffers' ${buffers} and the render's output's ${output}; ${played} of them drawn while it played and held at its end, ${peak} at the most");
     return 0;
 }

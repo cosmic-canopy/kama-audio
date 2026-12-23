@@ -1,15 +1,18 @@
 // examples/sfx/tools/make-wavs.mjs: examples/sfx's sounds, written once and committed as the example's assets (AUD-30's
-// step 7): four footsteps, step-1.wav to step-4.wav, 0.12 s each, and two shots, shot-1.wav and shot-2.wav, 0.5 s each,
-// every one mono, 16-bit PCM, 48 kHz. node 22 or later; no npm packages.
+// step 7): four footsteps, step-1.wav to step-4.wav, 0.12 s each, two shots, shot-1.wav and shot-2.wav, 0.5 s each, and
+// a bed, bed.wav, a loop of 0.5 s (AUD-30's step 3b), every one mono, 16-bit PCM, 48 kHz. node 22 or later; no npm
+// packages.
 //
-//   node examples/sfx/tools/make-wavs.mjs write <folder>   writes the six files, run on purpose; their diff is reviewed
-//   node examples/sfx/tools/make-wavs.mjs check <folder>   whether the folder's six are the script's; tools/test.sh runs it
+//   node examples/sfx/tools/make-wavs.mjs write <folder>   writes the seven files, run on purpose; their diff is reviewed
+//   node examples/sfx/tools/make-wavs.mjs check <folder>   whether the folder's seven are the script's; tools/test.sh runs it
 //
 // Each is seeded noise, xorshift64 with shifts 13, 7 and 17 as the loop's, through a one-pole lowpass, y += a (x - y),
 // under an envelope that rises linearly over its attack and then falls by a fixed factor each frame. Every step is one
 // IEEE-754 addition, subtraction, multiplication or division, each exactly rounded, and Math.round, so every machine's
 // node writes the same bytes: no Math.exp or Math.sin, whose last bit an engine may choose. A footstep is dull, its
-// lowpass low; a shot bright and long.
+// lowpass low; a shot bright and long. The bed is duller still, at one level throughout, and loops with no seam: its
+// noise made `crossfade` frames past its end, and those frames faded linearly into its first, frame f of them taken as
+// its own times f / crossfade plus the one `frames` after it times the rest, so its last frame runs on into its first.
 //
 // Exit 0 with an `ok` line; else one FAIL line, and exit 1. A wrong command line exits 2.
 
@@ -20,8 +23,9 @@ const RATE = 48000;
 const HEADER = 44;
 const MASK = (1n << 64n) - 1n;
 
-// The six sounds: a name, its frames, the noise's seed, the lowpass's coefficient, the attack's frames, the factor the
-// envelope falls by each frame after it, and its peak.
+// The seven sounds: a name, its frames, the noise's seed, the lowpass's coefficient, the attack's frames, the factor the
+// envelope falls by each frame after it, and its peak; the bed's level is its peak throughout, its attack 0 and its fall
+// 1, and `crossfade` the frames its loop's end is faded into its start over.
 const SOUNDS = [
     { name: 'step-1', frames: 5760, seed: 3141592653589793238n, lowpass: 0.06, attack: 96, fall: 0.9985, peak: 3.6 },
     { name: 'step-2', frames: 5760, seed: 2718281828459045235n, lowpass: 0.09, attack: 72, fall: 0.9982, peak: 2.8 },
@@ -29,6 +33,7 @@ const SOUNDS = [
     { name: 'step-4', frames: 5760, seed: 1732050807568877293n, lowpass: 0.15, attack: 84, fall: 0.9984, peak: 2.2 },
     { name: 'shot-1', frames: 24000, seed: 6180339887498948482n, lowpass: 0.6, attack: 24, fall: 0.99975, peak: 0.9 },
     { name: 'shot-2', frames: 24000, seed: 5772156649015328606n, lowpass: 0.5, attack: 32, fall: 0.9997, peak: 0.85 },
+    { name: 'bed', frames: 24000, seed: 6931471805599453094n, lowpass: 0.02, attack: 0, fall: 1, peak: 3, crossfade: 2400 },
 ];
 
 const n = (v) => v.toLocaleString('en-US');
@@ -50,10 +55,12 @@ function made(s) {
     b.writeUInt16LE(16, 34);
     b.write('data', 36, 'latin1');
     b.writeUInt32LE(data, 40);
+    const past = s.crossfade || 0;
+    const samples = new Array(s.frames + past);
     let x = s.seed;
     let y = 0;
     let level = s.peak;
-    for (let f = 0; f < s.frames; f++) {
+    for (let f = 0; f < s.frames + past; f++) {
         x ^= (x << 13n) & MASK;
         x ^= x >> 7n;
         x ^= (x << 17n) & MASK;
@@ -66,7 +73,12 @@ function made(s) {
             envelope = level;
             level = level * s.fall;
         }
-        const v = Math.round(y * envelope * 32767);
+        samples[f] = y * envelope;
+    }
+    for (let f = 0; f < s.frames; f++) {
+        const t = f < past ? f / past : 1;
+        const sample = f < past ? samples[f] * t + samples[s.frames + f] * (1 - t) : samples[f];
+        const v = Math.round(sample * 32767);
         b.writeInt16LE(Math.max(-32768, Math.min(32767, v)), HEADER + 2 * f);
     }
     return b;

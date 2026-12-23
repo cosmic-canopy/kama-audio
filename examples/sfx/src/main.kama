@@ -28,9 +28,9 @@
 //   instance is built with none (`--select FILES=SFX_NO_FILES`), and with the player's part, which carries no golden
 //   (`--select PART=SFX_PLAYER`): a worklet cannot fetch a file (decision 95, KAUD-21).
 //
-// The player's build, `--select PART=SFX_PLAYER`, leaves the harness and its golden out and ships the six sounds alone
-// (src/player.kama). Each run's first two lines name the build and whether the harness is in, which the gate holds each
-// run to.
+// The player's build, `--select PART=SFX_PLAYER`, leaves the harness and its golden out and ships the seven sounds
+// alone (src/player.kama). Each run's first two lines name the build and whether the harness is in, which the gate
+// holds each run to.
 
 import {
     core::println, core::env::args, core::env::Args, std::fmt::Parseable, std::fmt::ParseError, offline, live, cost,

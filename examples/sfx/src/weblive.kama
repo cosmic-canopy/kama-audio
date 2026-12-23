@@ -334,6 +334,10 @@ type resource LiveWeb implements App {
             case Some(value: s): {
                 starts = s.startsHeld();
                 if (starts.isEmpty()) {
+                    string bed = s.bedHeld();
+                    if (!bed.isEmpty()) { starts = "the bed: " + bed; }
+                }
+                if (starts.isEmpty()) {
                     s.sayLeads();
                     record = s.run();
                     if (this.hitch > 0) { starts = s.hitched(hitch: cast<int32>(this.hitch / 1000000), acted: this.acted); }

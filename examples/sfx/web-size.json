@@ -1,5 +1,5 @@
 {
-  "measures": "examples/sfx's player as a player gets it, each web route a build of its own (AUD-30's step 7; AGENTS.audio.md decisions 90 and 96): each part at brotli quality 11, without the page shell or its six sounds (tools/web-size.mjs). Each entry is a size the build had on the emcc it names, and why.",
+  "measures": "examples/sfx's player as a player gets it, each web route a build of its own (AUD-30's step 7; AGENTS.audio.md decisions 90 and 96): each part at brotli quality 11, without the page shell or its seven sounds (tools/web-size.mjs). Each entry is a size the build had on the emcc it names, and why.",
   "builds": {
     "page": {
       "measures": "the page route, `--target WEB_PAGE`, at --release with --select PART=SFX_PLAYER: its wasm, its JS and its worklet's instance (`--target AUDIO_WORKLET_INSTANCE --select FILES=SFX_NO_FILES`, which the page build packs among its files). The headline of the sound tier's rows (FEATURES.md).",
@@ -315,6 +315,18 @@
           },
           "code": 181468,
           "why": "AUD-30's step 3b, each sound's return (decision 126): a voice not chosen goes by its sound's VirtualReturn, Elapsed, FromStart, Resume or Kill, a Resume held where its fade out leaves it, a Kill ended as a steal."
+        },
+        {
+          "date": "2026-12-23",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 118644,
+            "sfx.js": 13909,
+            "sfx-worklet.js": 50486
+          },
+          "code": 183039,
+          "why": "AUD-30's step 3b, sfx's bed (decisions 116 and 126): the scene plays a loop at an emitter of its own, moved 2 km off and back and stopped by its cues, and reads it after each update, its rule as a late frame leaves it; 1,671 B more after brotli, its wasm 1,664 and its JS 7. A voice going virtual only once an update has read its playhead (d0290a8) had made the build 100 B less, its wasm's, so it is 1,571 B more than the entry before."
         }
       ]
     },
@@ -606,6 +618,17 @@
           },
           "code": 131367,
           "why": "AUD-30's step 3b, each sound's return (decision 126): a voice not chosen goes by its sound's VirtualReturn, Elapsed, FromStart, Resume or Kill, a Resume held where its fade out leaves it, a Kill ended as a steal."
+        },
+        {
+          "date": "2026-12-23",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 119265,
+            "sfx.js": 13749
+          },
+          "code": 133014,
+          "why": "AUD-30's step 3b, sfx's bed (decisions 116 and 126): the scene plays a loop at an emitter of its own, moved 2 km off and back and stopped by its cues, and reads it after each update, its rule as a late frame leaves it; 1,847 B more after brotli, its wasm 1,839 and its JS 8. A voice going virtual only once an update has read its playhead (d0290a8) had made the build 200 B less, its wasm's, so it is 1,647 B more than the entry before."
         }
       ]
     }

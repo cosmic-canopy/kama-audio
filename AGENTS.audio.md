@@ -7451,7 +7451,19 @@ Those questions stay in kyoten's `audio.md`.
          at the update that weighs it, while a play chosen with no node free waits, as any play does;
        - a paused voice keeps its place whatever its rule, as a pause is the program's: it goes virtual held and comes
          back where it held, and its rule applies from its resume, so one resumed and not chosen is virtual by its rule
-         from then, one of `Kill` freed.
+         from then, one of `Kill` freed;
+       - sfx's bed, the scene's virtual voice, is sent far off rather than outnumbered: an emitter of its own moved 2 km
+         away, where it is heard 66 dB down, under the threshold whatever the count, so it goes virtual alone and the
+         steals the scene holds are unchanged. It plays on the master, fading over 0.1 s, so its fade out and its fade
+         in each span 37.5 quanta of the golden. Every render, replay and live run reads it after each update, its clock
+         to the frame, so a route that counts it otherwise fails at the update where it does. A frame a second late can
+         make two of its cues before one update, which weighs it as the second leaves it, the cues being 50,176, 45,824
+         and 38,400 frames apart, and the rule follows: the bed played where the first shot's cue has sent it off is
+         virtual from its first frame and first starts where it comes back; one brought back before the update due to
+         make it virtual is never virtual; and one stopped by the update that brings it back never comes back. The
+         gate's runs on the web hitched by 1000 ms found the second, on the isolated route in Firefox and Chrome for
+         Testing, and the third, on the page route in Chrome for Testing, and a crafted landing holds each of the three
+         offline, each red against the rule before it.
      - **Turned down:** virtual voices on one-shots only, the loop waiting for sound definitions as data (step 4); a
        fade out alone, as Wwise documents, and no fades, as SoLoud has, each clicking when a loud voice comes back; a
        minimum time virtual, which can bring an important voice back late, and a sort at each update with no margin, as

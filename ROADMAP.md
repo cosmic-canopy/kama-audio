@@ -28,7 +28,9 @@ slice is in two parts (decision 62): the sounds an fps needs, which kyoten's aud
 `examples/sfx`'s first form (2026-12-19); the rest was laid out voices first on 2026-12-19 (decision 114), and its
 first two steps are built, a source that starts again and the mixer's voices on voice nodes made once (2026-12-21). A
 start, an end and an update cost what they change, at any capacity declared (2026-12-21). A live run is held to its
-rebuild update for update, through the lower tier's held flush (2026-12-21).
+rebuild update for update, through the lower tier's held flush (2026-12-21). Its third step is built: a sound's loop,
+and virtual voices, each sound choosing where its voices come back, held by a bed in sfx's scene that goes virtual far
+off and comes back where its clock says (2026-12-23).
 
 | id | item | why |
 |---|---|---|

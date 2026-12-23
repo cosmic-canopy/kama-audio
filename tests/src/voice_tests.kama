@@ -24,7 +24,8 @@ import { Tally, named, countedIn, bufferOf, roomFor, roomOn, holds, fades, frame
 export { voiceTests, voicedIn, voicedWith, filledOf, readyIn, playRefused };
 
 // A mixer of `voices` voices and `sounds` sounds over an offline context of `nodes` rows past its voice nodes', `buffers`
-// buffers and `length` frames at 48 kHz, 128 an update; or none.
+// buffers and `length` frames at 48 kHz, 128 an update; or none. It keeps no voice past them, every voice it keeps real
+// (virtualCapacity = voiceCapacity), so a play past them steals (decisions 103 and 116).
 fn Optional<Mixer<OfflineAudioContext>> voicedIn(isize voices, isize sounds, isize nodes, isize buffers, int64 length) {
     OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: length, sampleRate: 48000);
     o.framesPerUpdate = 128;
@@ -33,6 +34,7 @@ fn Optional<Mixer<OfflineAudioContext>> voicedIn(isize voices, isize sounds, isi
     o.bufferCapacity = buffers;
     MixerOptions m = MixerOptions.make();
     m.voiceCapacity = voices;
+    m.virtualCapacity = voices;
     m.soundCapacity = sounds;
     roomFor(o: o, mixer: m);
     Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
@@ -43,7 +45,8 @@ fn Optional<Mixer<OfflineAudioContext>> voicedIn(isize voices, isize sounds, isi
 
 // A mixer of `voices` voices, and one voice node more for one fading out, over an offline context of 64 rows past its
 // voice nodes' and `length` frames at 48 kHz, 128 an update, holding `backlog` commands waiting, which its make's, nine
-// a voice node and the master's two, must fit; or none.
+// a voice node and the master's two, must fit; or none. It keeps no voice past them, so a play past them steals
+// (decisions 103 and 116).
 fn Optional<Mixer<OfflineAudioContext>> voicedWith(isize voices, isize backlog, int64 length) {
     OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: length, sampleRate: 48000);
     o.framesPerUpdate = 128;
@@ -53,6 +56,7 @@ fn Optional<Mixer<OfflineAudioContext>> voicedWith(isize voices, isize backlog, 
     o.backlogCapacity = backlog;
     MixerOptions m = MixerOptions.make();
     m.voiceCapacity = voices;
+    m.virtualCapacity = voices;
     m.fadeCapacity = 1;
     roomFor(o: o, mixer: m);
     Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);

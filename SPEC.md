@@ -2443,15 +2443,17 @@ public API alone (decision 2), so a program could build it itself.
   `give`, any type of `BaseAudioContext`, so the mixer's type names it, `Mixer<OfflineAudioContext>` or
   `Mixer<AudioContext>`. It returns `Result<Mixer<C>, Refusal<C>>`.
 - **`update()` is a frame's work:** the listener and each voice at an emitter moved to where they were last set (§
-  Emitters and the listener), the frame's plays each given a voice node and started, then the context's `update()`,
+  Emitters and the listener), the voices kept weighed, each real one not chosen gone virtual and each chosen on no
+  voice node given one and started (§ Virtual voices), the frame's plays among them, then the context's `update()`,
   then the upper tier's own, so a program's frame is one call, as FMOD Studio's `update()` runs its Core system and
-  miniaudio's `ma_engine` its node graph. The moves and the starts land in the context's flush that follows. The upper
-  tier's part frees each voice whose playback the context's update read as ended, puts each voice node whose
-  playback's end it read at rest, and cuts each node at rest from a bus since dropped (§ Voices, § Buses).
+  miniaudio's `ma_engine` its node graph. The moves, the fades and the starts land in the context's flush that follows.
+  The upper tier's part frees each voice whose playback the context's update read as ended, and each virtual one-shot
+  whose clock passed its buffer's end, puts each voice node whose playback's end it read at rest, and cuts each node at
+  rest from a bus since dropped (§ Voices, § Buses).
 - **An update visits what has work, at any capacity** (AUD-53, by decision 120's rule): three lists, each an index's
   place among its members and the members in the order they joined, the last moved into a place one leaves:
-  - the voices held, playing or waiting, joined at a play and left at the voice's free, which the moves, the plays'
-    rounds, the reads of ends and a steal's weighing walk;
+  - the voices kept, real, virtual or waiting, joined at a play and left at the voice's free, which the moves, the
+    ranking's two walks (§ Virtual voices), the reads of ends and a steal's weighing walk;
   - the freed voices whose start an update has yet to read, joined at a free that leaves one and left once read;
   - the voice nodes playing, joined at a start and left once an update reads their end.
 
@@ -2463,7 +2465,8 @@ public API alone (decision 2), so a program could build it itself.
   3,000 updates a figure after 30,000 not counted, 2026-12-21, a load of 14 to 19): 41 to 42 ns natively at 8, 64 and
   512 voices, one tick of the M4's clock, and 83 ns on wasm under node, from 42 ns, 125 to 166 ns and 1.1 to 1.2 µs
   natively and 83 ns, 292 to 583 ns and 1.75 to 1.79 µs on wasm. A start still walks the voice nodes to choose one
-  (`freeSeat`), and a bus's drop walks them until each wired into it is cut (§ Buses).
+  (`freeSeat`), and a bus's drop walks them until each wired into it is cut (§ Buses). The frame's starts walk only
+  the voices the ranking chose on no voice node, so an update with none to start visits no more for them.
 - **`context()` reaches the graph** as its own type, for a program that also wires nodes, starts an offline render or
   resumes a real-time context.
 - **Its master is a `Bus` of its own** (§ Buses): a `GainNode` into the destination, a node row and a connection of
@@ -2477,26 +2480,28 @@ public API alone (decision 2), so a program could build it itself.
   - nine commands each at the make, its make's eight and its connection, and the master's two, all of which must fit
     the backlog: 722 at the defaults, of the default 4,096. A ring smaller than that hands them over across more than
     one update, and a play waits behind them.
-- **`MixerOptions.make()`** declares what it holds (decision 6): `voiceCapacity`, the voices it plays at once, 64 by
-  default (decision 103), at least 1; `fadeCapacity`, the voices that may fade out at once past those playing, each a
+- **`MixerOptions.make()`** declares what it holds (decision 6): `voiceCapacity`, the voices it renders at once, real,
+  each on a voice node, 64 by default (decision 103), at least 1; `virtualCapacity`, the voices it keeps, real and
+  virtual, 512 by default (decisions 116 and 126), at least `voiceCapacity` (§ Virtual voices); `fadeCapacity`, the voices that may fade out at once past those playing, each a
   voice node more, 16 by default (decision 121), from 0; `soundCapacity`, the sounds held at once, 1,024 by default, at least 1;
   `busCapacity`, the buses under the master held at once, 64 by default, from 0 (§ Buses); `emitterCapacity`, the
   emitters held at once, 1,024 by default, from 0 (§ Emitters and the listener); `memory`, the `AudioMemory` its own
   state and every sound's, bus's and emitter's is drawn from (decision 36), the global heap by default; and `seed`, an
   `Optional<uint64>` its plays' random picks draw from, none by default (§ The picks).
-- **Its state is drawn from its memory at its make,** ten blocks: the bus each voice node is wired into, one a
+- **Its state is drawn from its memory at its make,** eleven blocks: the bus each voice node is wired into, one a
   node; the block its sounds and buses share; then its voices' ids, their rows and what it keeps of each slot's voice
-  last freed (§ Voices, `startFrame`), each sized by `voiceCapacity`; then its voice nodes' records, one a node; then
-  the three lists its update walks, two of a pointer's width a place, `voiceCapacity` places for the voices held and
-  as many for the freed voices with a start to read, and one a voice node for those playing (AUD-53); then its
-  master's state.
+  last freed (§ Voices, `startFrame`), each sized by `virtualCapacity`; then its voice nodes' records, one a node; then
+  the three lists its update walks, two of a pointer's width a place, `virtualCapacity` places for the voices kept and
+  as many for the freed voices with a start to read, and one a voice node for those playing (AUD-53); then the
+  ranking's heap, one of a pointer's width a real voice (§ Virtual voices); then its master's state.
 - **The block its sounds, buses and emitters share** is held by every one made from it too, so one outliving its mixer
   gives its place back to a state still there. It keeps the context's sample rate, by which an emitter's smoothing time
   is counted. It implements `SoundMixer` (§ `audio::sound::Sound`).
 - **A make it refuses hands the context back,** so a refused make never costs the program its context: a `Refusal<C>`
   is `Refused(error:, context:)`, the `AudioError` why and the context as it was, which a consuming `match` gives out.
   Its `error()` reads why, and its `message()` is the error's. Its refusals:
-  - an option outside its range is `NotSupported`, checked before anything is made;
+  - an option outside its range is `NotSupported`, checked before anything is made, a `virtualCapacity` below
+    `voiceCapacity` among them;
   - more voice nodes than a context can name, `voiceCapacity + fadeCapacity` past 2^31 − 1, or no room in its memory
     for its state, its voices' tables, its voice nodes' or its master's state, is `OutOfMemory`, checked before the
     master's node is made;
@@ -2623,10 +2628,10 @@ public API alone (decision 2), so a program could build it itself.
   render is, to the bit, that of a graph of the lower tier with a voice node made for each play, so what is heard
   never depends on which node a play took, nor on how often the program updates.
 - **With no voice node free, a play waits** (decision 121), as a voice paused before its start waits (decision 113):
-  it holds its slot, unheard, with no start and no playhead, and each later update gives the most important of those
-  waiting the first node free. It is a voice all the while: stopped or stolen, it is dropped unheard; paused, it is
-  kept past a node's coming free and starts at its resume; and it counts against its sound's limit and the mixer's
-  voices. A node comes free at the update that reads its playback's end, so a play waits only in a burst that fades
+  it holds its slot, unheard, with no start, its clock held at its buffer's start, so it reads 0 s (§ Virtual voices),
+  and each later update gives the most important of those waiting the first node free. It is a voice all the while:
+  stopped or stolen, it is dropped unheard; paused, it is kept past a node's coming free and starts at its resume; and
+  it counts against its sound's limit and the mixer's kept voices. A node comes free at the update that reads its playback's end, so a play waits only in a burst that fades
   out more voices at once than `fadeCapacity` declares. With no spare at all, a play that steals a voice waits out
   the stolen voice's fade and one update: in a mixer of one voice node, a voice stolen at frame 128 fades to 608, and
   the new one starts at 640.
@@ -2654,13 +2659,15 @@ public API alone (decision 2), so a program could build it itself.
   before any update read it, still answers. One stopped or stolen before its start was read answers from the update
   that reads it, the mixer holding a copy of its voice node until then, which no play starts again before its end is
   read, after its start. A slot freed waits longest before it serves again, so the start is kept as long as the
-  mixer's capacity allows. `None` before an update reads the start, for a voice never started, one waiting for a voice
-  node among them, for one whose slot was freed again, and for `Voice.none()`. A game reads where a play began from it,
+  mixer's capacity allows. A voice that went virtual and came back answers its first start, the one it came back with
+  not counted. `None` before an update reads the start, for a voice never started, one waiting for a voice node or
+  virtual from its play among them, for one whose slot was freed again, and for `Voice.none()`. A game reads where a play began from it,
   and `examples/sfx` replays its live run offline from it.
 - **`position(voice:)`** answers where the voice reads in its variation's buffer, in seconds of the buffer's time
-  (decision 113): its voice node's `playbackPosition()`, from the snapshot the last update took. `None` before an
-  update reads its start, while it waits for a voice node, and once it is freed, ended, stopped or stolen, its id
-  naming nothing; for `Voice.none()`. Tested
+  (decision 113): real, its voice node's `playbackPosition()`, from the snapshot the last update took; virtual, or
+  waiting for a voice node, its clock's at the context's frame the last update read (§ Virtual voices). `None` before
+  an update reads its start or weighs it, and once it is freed, ended, stopped or stolen, its id naming nothing; for
+  `Voice.none()`. Tested
   with the voices' cases, in a mixer of one voice: a voice played before the first update reads none, then 128 frames
   after it and 384 after three; none once stopped, and still with its slot serving the next play, which reads its own
   128; none once played through and freed by the update that read its end, and for a voice naming none (seen red
@@ -2669,16 +2676,18 @@ public API alone (decision 2), so a program could build it itself.
   `stopWithFade(when: 0, fade:)`, so it fades from the quantum the stop lands in, then stops, a fade of 0 a cut. The
   voice is freed at once, its slot serving a new voice at its next generation, and its voice node plays out the fade,
   free for a play once an update has read its end, so `fadeCapacity` is the voices fading at once past those playing.
-  A voice not yet started, one waiting for a voice node among them, is freed with no fade and no command. Its refusals change nothing: a voice that ended, was stopped or
+  A voice not yet started, one waiting for a voice node among them, or virtual, is freed with no fade and no command. Its refusals change nothing: a voice that ended, was stopped or
   stolen, or names none is `VoiceGone`, never reaching a voice that took its slot; a full backlog is the graph's
   `TooManyCommands`.
 - **`pause(voice:)` and `resume(voice:)` pause a voice at its sound's fade** (decision 113, AUD-49's step 3): its
   voice node's `pause(when: 0, fade:)` and `resume(when: 0, fade:)` (§ The buffer player), so it fades from the quantum the
   call lands in, a fade of 0 a cut, its playhead held while it is paused and read on from where it held, so nothing is
-  heard twice. A paused voice keeps its slot and its voice node: it still plays, and its variation's end never frees it while
-  it holds. So it counts against its sound's limit and the mixer's voices, and a steal weighs it as heard, silent
-  (§ Limits and stealing), taking it before a voice heard of its priority; its resume is then `VoiceGone`, until AUD-30's
-  virtual voices keep it. A voice paused before the update that starts it takes no voice node and is not started until
+  heard twice. A paused voice keeps its slot: it still plays, and its variation's end never frees it while it holds. It
+  keeps its voice node until an update has heard its pause, then goes virtual, its clock held where the node held, and
+  resumed it comes back on a node started there, fading in on its gain over its sound's fade (§ Virtual voices). So it
+  counts against its sound's limit and the mixer's kept voices, and a steal past them weighs it as heard, silent (§
+  Limits and stealing), taking it before a voice heard of its priority, its resume then `VoiceGone`. A voice paused
+  before the update that starts it takes no voice node and is not started until
   it is resumed, and then starts as a play does, from its variation's start at its full level, so nothing of it is heard faded; paused and
   resumed before that update, it starts there as if never paused. A stop ends it, paused or not. Its refusals change
   nothing, the voice weighed as before: `VoiceGone` as `stop`'s, and the graph's `TooManyCommands` with the backlog
@@ -2686,10 +2695,12 @@ public API alone (decision 2), so a program could build it itself.
 - **Its pause, tested** with the voice pause cases, each red against stubs that took every call and did nothing, but
   the place's, which needs no code of the pause's:
   - a counting variation of 1,000 frames, its sound fading over 480, paused at 128: it fades there reading 129 to 608,
-    holds to 1,024 still playing, past where it would have ended, and resumed there fades in from 609, the frame its
-    resume lands on held, reads 735 frames at 1,152 and plays to its end, freed then;
-  - a voice paused before its start is silent through three updates, with no start and no playhead, then resumed
-    starts at 384 counting from 1 at its full level; one paused and resumed before its start starts at 0;
+    holds to 1,024 still playing, past where it would have ended, gone virtual once its pause was heard, and resumed
+    there comes back on a node started at its frame 608 at gain 0, so 1,024 is silent, fades in reading 610 at 1,025,
+    reads 736 frames at 1,152 and plays to its end at 1,415, freed then (rewritten for decision 116);
+  - a voice paused before its start is silent through three updates, with no start and its clock at 0 s (rewritten for
+    decision 116), then resumed starts at 384 counting from 1 at its full level; one paused and resumed before its
+    start starts at 0;
   - a paused voice holds its place: a sound of one voice that refuses a new one answers `TooManyVoices`, and a mixer
     of one voice to a play of a lower priority;
   - a steal takes a paused voice at 1 before a voice heard at 0.25, of one priority, and its resume is then
@@ -2699,7 +2710,8 @@ public API alone (decision 2), so a program could build it itself.
     refused leaves it silent, so a play at 0.25 takes it;
   - `VoiceGone` for `Voice.none()`, a voice freed at its end with its slot serving another, and one stopped while
     paused; and with the backlog full a pause of a voice playing and a resume of one paused are `TooManyCommands`, the
-    one playing on to 896 frames and the other held at 608, each taken with room after.
+    one playing on to 896 frames and the other held at 608, each taken with room after, the one resumed back from
+    virtual reading 736 at 1,280 and 1,248 at 1,792 (rewritten for decision 116).
 - **A play's refusals change nothing but its pick's draw** (§ The picks), **the voice given back,** in this order:
   - before anything is drawn, `playAt`'s emitter of another mixer is `InvalidAccess`, and `playAtPosition`'s position
     not finite `Range`;
@@ -2738,17 +2750,109 @@ for a lower, then the quietest (RESEARCH.md § 23.3). Each detail was settled in
     listener, the listener where it was set (decision 110). The play counts as `Quietest` weighs it: one farther than
     each of its voices is `TooManyVoices`, so a far play never takes a near voice's place, which neither peer's text
     says either way.
-- **A full mixer,** every one of its `voiceCapacity` voices held, takes its least important voice, when that is less
-  important than the play. A play less important than every voice, or as important as each, is `TooManyVoices`, so a
+- **A full mixer,** every one of its `virtualCapacity` voices kept, real and virtual (§ Virtual voices), takes its
+  least important voice, when that is less important than the play. A play less important than every voice, or as important as each, is `TooManyVoices`, so a
   lower priority never takes a higher one's voice.
 - **Each play evicts the least important of the voices held and itself,** so the voices left are the most important,
   whatever order the frame's plays came in.
 - **A stolen voice ends as a stop ends it:** one heard fades over its sound's fade from the quantum the steal lands in,
-  its voice node playing out the fade, the one command a play can send; one not yet started is dropped unheard and
-  takes none. A steal refused for its fade changes nothing. The play that stole it starts on another voice node, on
+  its voice node playing out the fade, the one command a play can send; one not yet started, or virtual, is dropped
+  unheard and takes none. A steal refused for its fade changes nothing. The play that stole it starts on another voice node, on
   time, while one of the mixer's is free, and waits for one otherwise (§ Voices).
 - **The frame's starts go most important first,** so with room in the graph for fewer, the least important are those
   refused, and with voice nodes for fewer, those that wait (§ Voices).
+
+### Virtual voices
+
+**A mixer keeps more voices than it renders** (decisions 116 and 126, AUD-30's second part, step 3b), as FMOD's and
+Unity's virtual voices do (RESEARCH.md § 24.1): `virtualCapacity`, 512 by default, of which at most `voiceCapacity` are
+real, each on a voice node, and the rest virtual, a row and a clock alone, which render nothing. So a far-off bed, a
+voice too quiet to hear and a paused voice cost no render, and none is lost at the count of the voices rendered.
+- **Each update weighs every voice kept once,** before it starts any: its importance as a steal weighs it (§ Limits and
+  stealing), its priority, then how loud it is heard, then its order, a real voice's loudness taken 3 dB louder, times
+  10^(3/20); and a voice is eligible to be real only at −57 dB or more on that figure, 10^(−57/20). Of those eligible
+  the `voiceCapacity` most important are chosen, a partial selection in a heap of `voiceCapacity` places, never a sort.
+  So a real voice stays real down to −60 dB, a virtual one comes back only above −57 dB, and at the count a virtual
+  voice takes a real one's place only heard 3 dB louder or of a higher priority, so two voices near one level do not
+  trade places from update to update.
+- **A paused voice is heard at 0 and chosen by none,** but one on its voice node keeps the node, and its place among the
+  real voices, until an update hears its pause: its playhead read where the last update read it, the context's frame
+  moved on, so the pause's fade is over (§ Voices). It then goes virtual, its clock held.
+- **A real voice not chosen goes virtual:** its node fades out over its sound's fade from the quantum the update lands
+  in, as a steal's fade does, and plays it out, free once an update reads its end (decision 121). The voice keeps its
+  slot and its row, and its clock is set from its node's playhead as that update read it. A fade the graph refuses,
+  with the backlog full, leaves it real, to go at the next update.
+- **A virtual voice's clock** counts where its playhead would be: its buffer's frame when it went virtual, moved on by
+  its step a frame of the context's, two to the detune over 1,200 times its buffer's rate over the context's, as the
+  engine's playhead steps at a playback rate of 1, clamped to 1,024; looping, wrapped into its loop as the engine wraps
+  a playhead, its loop's times read as the engine reads them (§ The buffer player). It counts the frames at once where
+  the engine adds a step a frame, so the two agree exactly for a step a power of two, and otherwise to a float64's
+  rounding.
+- **A one-shot whose clock passes its buffer's end while it is virtual ends,** freed by the update that counts it, its
+  id naming nothing from then on, as a real one is freed by the update that reads its end.
+- **A voice chosen on no voice node comes back:** it takes a node as a play does (§ Voices), and its playback starts at
+  0, Web Audio's "now", at the offset its clock says, its node's gain set to 0 and ramped to its level over its sound's
+  fade (`linearRampToValue`), all landing in the one flush. A play starts at its buffer's start at its level, with no
+  fade. The frame's starts go most important first; with no node free, a voice coming back stays virtual, its clock
+  moving on, and a play waits at its start, its clock held there (decision 121), so it is heard whole.
+- **What a virtual voice answers:** `isVirtual(voice:)`, Unity's name, is true for a voice kept on no voice node that
+  an update has weighed, a play waiting for a node among them, and false for a play before its first update, a real
+  voice and one freed. `playing(voice:)` is true for it; `position(voice:)` reads its clock; `startFrame(voice:)` its
+  first start, or none if it never started; `stop(voice:)` frees it at once, with no fade and no command; `pause` holds
+  its clock and `resume` runs it on from there; and a steal past `virtualCapacity` frees it unheard.
+- **What it costs,** measured on 2026-12-22:
+  - **memory:** each voice kept is a slot's id, its row, what it keeps of the voice last freed from it and two list
+    places, 760 B natively, and the ranking's heap a pointer's width a real voice; so `examples/sfx`'s default mixer
+    draws 407,680 B natively and 291,496 B on wasm32, where it drew 57,472 and 39,848 keeping 64;
+  - **work** (`.scratch/aud30-step3b/cost/`: a mixer of 64 real voices playing one looping sound at one level, counted
+    under cachegrind at 200 and 400 updates of 128 frames offline, the difference over 200, natively at `--release` on
+    Linux aarch64): with 64 voices, all real, an update executes 1,280,120 instructions, render and mixer, 12,662 more
+    than before the virtual voices, the weighing's 198 a voice; with 512, 448 of them virtual, 1,744,996, each
+    virtual voice 1,038, about a nineteenth of what a real one costs, in the heap's worst case, every voice weighed
+    taking the place of the least chosen.
+- **Tested** with the nineteen `virtual-voices` cases (`tests/src/virtual_tests.kama`), ten seen red against a stub
+  that kept the count and answered no voice virtual, and nine written green and proved by mutation (§ Proved by
+  mutation, The virtual voices): the heap's order, the clock's step, a fade out refused, a node's level after a fade
+  in, a waiting play outranked, a comeback waiting for a node, a paused voice's place among the real voices, its pause
+  heard only once the clock moves, and a voice held at its buffer's first frame:
+  - a mixer keeps 512 voices by default, a `virtualCapacity` of `voiceCapacity` taken and one below it `NotSupported`;
+  - in a mixer of 2 real voices a third play as loud is virtual, at 128 frames after its play, with no start; once a
+    real voice is stopped it comes back at frame 512 at its buffer's frame 384, its first start then, heard so;
+  - a voice heard below −60 dB goes virtual at any count, one at −59.2 dB staying real; it comes back only above
+    −57 dB, not at −57.7; and a play heard at −57.7 dB starts virtual;
+  - in a mixer of one real voice, a play 2.9 dB louder than the voice playing stays virtual, one 3.05 dB louder takes
+    its place, and one quieter of a higher priority takes that one's;
+  - in a mixer of 6 real voices, of 24 plays of one placed sound at 1 to 24 m, played in an order that takes the heap
+    through its every move, the 6 nearest are real at the update that weighs them and at the next, and with the three
+    nearest then paused, kept on their nodes, the same 6, the heap trimmed to the three places left;
+  - a voice of a sound at a gain of 0.5 made virtual by a play of a higher priority fades out over its sound's 375
+    frames beside the play, and once that play is stopped fades back in over the same to its level, sample for sample;
+  - a voice whose bus drops below −60 dB with the backlog full, so its fade out is refused, stays real at that update
+    and goes virtual at the next;
+  - a voice that came back fading in leaves its node set to its level: a play of its sound again on that node, played
+    out, is started with room for three commands, its level not set again;
+  - a voice of a ramp looping its frames 750 to 1,500, made virtual at frame 256, answers its frame 1,298 at frame
+    2,048 and comes back there, heard on as though it had never stopped;
+  - a voice of a 24 kHz buffer answers its frame 1,024 at frame 2,048, virtual from 384, and a voice detuned by its
+    sound's random pitch answers 2,048 times the step it was read at while real, to a nanosecond;
+  - in a mixer of one voice node, a play chosen while the node plays out a stop's fade waits, held at its start, and
+    outranked at 384 by a play of a higher priority is virtual from then, at its frame 640 at 1,024;
+  - in a mixer of one voice node, a voice made virtual at 256 and chosen again at 1,024, once the play that took its
+    place is stopped, waits while the node plays out the stop's fade, its clock moving on, at its frame 1,280 at 1,280;
+  - a one-shot of 1,000 frames made virtual at 256 plays on unheard through the update ending at 896, and the one
+    ending at 1,024 frees it;
+  - a voice paused at 256 fades out as a pause alone, then goes virtual held at its frame 631, and resumed at 1,280
+    comes back from there, fading in;
+  - a ramp looping its 253 frames, paused at 384 over 375 frames, holds at its frame 0 and goes virtual there, and
+    resumed at 1,280 comes back fading in, never as a play;
+  - in a mixer of one real voice and one node spare, a voice of a higher priority paused at 256 keeps its node and its
+    place while its pause fades, a quieter voice staying virtual, its node spare unused, until the pause is heard;
+  - a voice paused at 256, with the render suspended at 512, stays real at two updates of that frame, and once the
+    render goes on is heard and goes virtual at its frame 631;
+  - in a mixer keeping 2 voices, one real, a play past both steals the virtual one with no fade, a play less important
+    than every voice kept is `TooManyVoices`, and the real voice is heard alone throughout;
+  - a virtual voice that started before it went virtual answers its first start; stopped, it is freed at once and
+    still answers that start.
 
 ### Buses
 
@@ -2880,12 +2984,14 @@ visiting 36 at 8 voices and 2,052 at 512; the second was written with the lists,
 - the same scene at 8 voices and at 512, each with 4 voice nodes more: two updates before any play, three plays of a
   long sound and one of a short one played on for six, the three stopped and twelve more, each update visiting the
   same at both, and none before the plays or at the last two;
-- 40 seeded runs of 300 random steps, a mixer of 6 voices and 2 voice nodes more: plays of four sounds, one limited to
+- 40 seeded runs of 300 random steps, a mixer of 6 voices, 16 kept, and 2 voice nodes more, so that voices go
+  virtual and come back and a play past the 16 steals (decision 116): plays of four sounds, one limited to
   two voices stealing its oldest, one placed and one cut at its stop, unplaced, at an emitter and at a place; stops,
   pauses and resumes of the voices held; the emitter's moves; the render suspended at its next quantum or resumed, so
   that updates pass with a start unread and a slot is played and freed again before one is read; and updates, each
   step leaving every list holding what its table has with work and its members and places agreeing; then, every voice
-  stopped and 40 updates run, each after a resume, an update visits nothing.
+  played stopped, those whose handle the run dropped too, as a voice paused is now kept virtual rather than stolen,
+  and 40 updates run, each after a resume, an update visits nothing.
 
 `tests/src/sound_tests.kama`, the `sound` cases, 5 of them. Four were seen red against a stub first, a sound always
 refused and a mixer drawing nothing from its options' memory; two of them were then sharpened, a variation's copy and
@@ -3073,9 +3179,9 @@ case's blocks seven, both seen red against the mixer that made a play's nodes at
   16, the backlog filled by the program's gains, a set is `TooManyCommands`, the gain kept at 0.5, and taken after an
   update;
 - every budget short of a mixer's, in a context of two rows past its voice nodes', is `OutOfMemory`, no block left
-  drawn and the context handed back, some after its ninth draw, and its make draws ten blocks, its voice nodes'
-  buses, its state, ids, rows, freed voices', voice nodes', the three lists its update walks (AUD-53) and master's
-  (decisions 119 and 121); every budget short of
+  drawn and the context handed back, some after its ninth draw, and its make draws eleven blocks, its voice nodes'
+  buses, its state, ids, rows, freed voices', voice nodes', the three lists its update walks (AUD-53), the ranking's
+  heap (decision 116) and master's (decisions 119 and 121); every budget short of
   a bus's is `OutOfMemory`, no block left drawn, and the bus that fits draws one block and takes the context's one
   free row.
 
@@ -3161,7 +3267,7 @@ frame's starts, written for them (§ Proved by mutation, The distance in a steal
 - in a context that holds one buffer, of a play 4 m below the origin and then one 1 m below, the listener set 5 m below
   before the update, the first is the one started, nearer the listener though earlier in the walk.
 
-`tests/src/pool_tests.kama`, the `pool` cases, 16 of them (decisions 119 and 121). Twelve were seen red against a stub,
+`tests/src/pool_tests.kama`, the `pool` cases, 17 of them (decisions 119 and 121). Twelve were seen red against a stub,
 the mixer that made a play's nodes at the play with `fadeCapacity` alone added, and with them the eight cases of the
 lists above whose contract the pool changed: the mixer's three, the voices' refused plays, the steal's room, the
 buses' graph refusals and their memory, and the emitters' placed play. The sum's case, and the random case held to the
@@ -3191,8 +3297,8 @@ frame 385. Each is proved by mutation (§ Proved by mutation, The mixer's pool):
   the same sound at another place with three more than the plain, its place's alone;
 - a voice heard at 0.25, stolen at frame 128 by one heard at 0.125 in a mixer of one voice and one voice node more,
   fades over its sound's 480 frames on its node while the new one starts at 128 on the other, on time, the two summed;
-- with no voice node more, the new voice waits, a voice with no start and no playhead: the fade is heard whole, and
-  the update after the one that read its end starts the new voice, at frame 640;
+- with no voice node more, the new voice waits, a voice with no start, its clock held at 0 s (rewritten for decision
+  116): the fade is heard whole, and the update after the one that read its end starts the new voice, at frame 640;
 - a waiting voice stopped is dropped unheard, a second stop `VoiceGone`, and a play after the fade's end starts on
   time, at 768;
 - a waiting voice paused is kept past its node's coming free at 640, with no start, and resumed after frame 896 it
@@ -3200,6 +3306,11 @@ frame 385. Each is proved by mutation (§ Proved by mutation, The mixer's pool):
 - in a mixer of two voices and no voice node more, two voices started at 0, the first stopped at 128 and the second at
   384, their fades ending at 608 and 864, a play of priority 200 after the first stop and one of 100 after the second
   both wait; the one of 100, though played later, starts at 640 on the node free first, and the one of 200 at 896;
+- in a context holding one buffer, three plays in one frame of one priority and level, the first and the third of one
+  sound and the second of another, start newest first: the third, then the second, refused with no room for its
+  buffer and freed, then the first, on the buffer the third installed, so the first and the third both start at 0
+  (written for step 3b, whose first starts' loop stopped at a refusal, seen red there: "the first voice, started after
+  the refusal read frame 128 where 0 was due");
 - in a mixer of two voices and no voice node more, two voices of 64 frames started at 0 end in the first quantum, so
   the first update reads both ends; two plays after it each start at 128, neither waiting, and are heard together from
   there (AUD-53, proved by mutation there);
@@ -7315,3 +7426,36 @@ passed first, each file restored byte for byte; kama refused none).
 - **The play and its voice node** (8): a play never looping; looping from 0; looping to the buffer's end; a loop set
   only when on, the one case whose stub was red before its claim, caught by its one-shot looping on; `loopStart` never
   set; `loopEnd` never set; `loopStart` set to the end; and the loop set only where it does not differ.
+
+### The virtual voices (AUD-30's second part, step 3b, decisions 116 and 126, 2026-12-22)
+
+Ten of the nineteen `virtual-voices` cases (`tests/src/virtual_tests.kama`) were red against a stub that kept the count
+and answered no voice virtual. The clock's step was written green, and eight more were written green for the mutations
+a first run did not catch: the heap's order, a fade out refused, a node's level after a fade in, a waiting play
+outranked, a comeback waiting for a node, a paused voice's place among the real voices, its pause heard only once the
+clock moves, and a voice held at its buffer's first frame. The fade case was sharpened, its voice a buffer of 1 at a
+gain of 0.5, so a fade in past its level is heard. The `pool` case of the frame's starts going on past a refusal was red
+against the step's first draft, which stopped there. The cases decision 116 changed were rewritten to it, each with its
+reason (§ Voices).
+
+**42 mutations of the virtual voices: 41 caught and one shown equivalent** (`.scratch/aud30-step3b/mutate.py`, the
+tests natively in debug, four copies at once, its baseline passed first, each file restored byte for byte). kama refused
+one, a held clock never run on, as unreachable code, and it was recast as a condition always true. The first run caught
+30; each of the 11 it missed was caught by a case written for it, and all 11 were run again on the whole suite.
+- **The weighing** (3): no margin for a real voice; no threshold; the margin on the virtual voice.
+- **The pauses** (6): a paused real voice not kept on its node; the paused voices kept not counted; a pause heard at
+  once; a pause heard with the clock still; a paused voice leaving with its clock running; a virtual pause running on.
+- **The clock** (11): without its step; its step without the buffer's rate; without its detune; no loop wrap; the loop
+  wrapped from 0; the loop's end ignored; a virtual one-shot never ending; a waiting play not held; a held clock never
+  run on; a voice leaving from its clock, not its playhead; and the walk freeing no virtual one-shot.
+- **Coming back** (8): a start ignored in telling a play; never a fade in; a play faded in; the fade in from the level;
+  the fade in to 1; the node's level left at 0 after a fade in; a comeback started at 0; a comeback with no node held.
+- **The answers** (3): virtual before an update weighed it; a position before an update weighed it; and the first
+  start's node taken by a comeback's, shown equivalent. A voice's first start is unread only while the render has not
+  reached it, before the render starts, suspended or held (decision 124), and every start of it then lands in that one
+  quantum, so a comeback's node answers the same frame.
+- **The heap and the starts** (7): the heap keeping the less important; sifting up the wrong way; a right child
+  ignored; the last dropped in place of the least; the starts not put in order; the starts least important first; a
+  real voice started again.
+- **Going virtual** (2): a real voice not chosen staying real; a fade out refused still leaving.
+- **The count** (2): too few kept taken; the slots sized by the real voices.

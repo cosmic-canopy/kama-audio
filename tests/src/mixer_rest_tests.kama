@@ -25,12 +25,13 @@ fn int64 mixerListsBrokenIn(ref Mixer<OfflineAudioContext> mixer) { return mixer
 
 // ---- helpers ----------------------------------------------------------------------------------------------------------
 
-// A mixer of `voices` voices and `spares` voice nodes more over an offline context of one channel and `quanta` quanta,
-// 128 frames an update, with room for its voice nodes and nothing else, and a ring that takes its make's commands in one
+// A mixer of `voices` voices, `kept` kept with those virtual (decision 116), and `spares` voice nodes more over an
+// offline context of one channel and `quanta` quanta, 128 frames an update, with room for its voice nodes and nothing else, and a ring that takes its make's commands in one
 // flush; or none.
-fn Optional<Mixer<OfflineAudioContext>> mixerOf(isize voices, isize spares, int64 quanta) {
+fn Optional<Mixer<OfflineAudioContext>> mixerOf(isize voices, isize kept, isize spares, int64 quanta) {
     MixerOptions m = MixerOptions.make();
     m.voiceCapacity = voices;
+    m.virtualCapacity = kept;
     m.fadeCapacity = spares;
     m.soundCapacity = 4;
     m.busCapacity = 0;
@@ -75,11 +76,11 @@ fn void counted(ref Mixer<OfflineAudioContext> mixer, ref DynamicArray<int64> co
 
 // ---- the same at any capacity -----------------------------------------------------------------------------------------
 
-// One scene on a mixer of `voices` voices, each update's visits in `counts`: two updates with nothing played; three
+// One scene on a mixer of `voices` voices, as many kept, each update's visits in `counts`: two updates with nothing played; three
 // plays of a long sound and one of a short one, and the updates that start them and play on, the short one ending; a
 // stop of the three, and updates until their fades have ended and been read; then two more, every voice at rest.
 unsafe fn string sceneAt(isize voices, ref DynamicArray<int64> counts) {
-    Optional<Mixer<OfflineAudioContext>> made = mixerOf(voices: voices, spares: 4, quanta: 256);
+    Optional<Mixer<OfflineAudioContext>> made = mixerOf(voices: voices, kept: voices, spares: 4, quanta: 256);
     Mixer<OfflineAudioContext> m = match (give made) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
     Result<RenderRequest, AudioError> started = m.context().startRendering();
     RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
@@ -154,14 +155,16 @@ comptime isize HANDLES = 12;   // the voices the case keeps a handle to, at most
 // Where `voice` was, a place of `handles`, the handle given back to none.
 fn void forget(ref DynamicArray<Voice> handles, isize at) { handles[at] = Voice.none(); }
 
-// One seed: a mixer of 6 voices and 2 voice nodes more, four sounds, short, long and limited to 2 of its own voices
+// One seed: a mixer of 6 voices, 16 kept, so that voices go virtual and come back and a play past the 16 steals, and 2
+// voice nodes more, four sounds, short, long and limited to 2 of its own voices
 // stealing the oldest, placed, and quieter and cut at its stop, and an emitter; 300 random steps of plays unplaced, at
 // the emitter and at a place, stops, pauses, resumes, the emitter's moves, the render suspended at its next quantum or
 // resumed, so that a voice can be stopped, and its slot played and freed again, while updates pass with its start
-// unread, and updates, the lists held to their tables after each; then every voice stopped and 40 updates, each after a
-// resume, the lists still held, and an update visiting nothing.
+// unread, and updates, the lists held to their tables after each; then every voice played stopped, those with no handle
+// kept too, a paused one among them kept virtual for good, and 40 updates, each after a resume, the lists still held,
+// and an update visiting nothing.
 unsafe fn string randomOnce(uint64 seed) {
-    Optional<Mixer<OfflineAudioContext>> made = mixerOf(voices: 6, spares: 2, quanta: 1024);
+    Optional<Mixer<OfflineAudioContext>> made = mixerOf(voices: 6, kept: 16, spares: 2, quanta: 1024);
     Mixer<OfflineAudioContext> m = match (give made) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
     Result<RenderRequest, AudioError> started = m.context().startRendering();
     RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
@@ -194,20 +197,21 @@ unsafe fn string randomOnce(uint64 seed) {
         handles.add(item: Voice.none());
         h = h + 1;
     }
+    DynamicArray<Voice> played = DynamicArray::<Voice>.empty();   // every voice played, its handle kept or not
     int32 step = 0;
     while (step < 300) {
         isize op = rng.below(n: 12);
         isize at = rng.below(n: HANDLES);
         if (op < 3) {
             Result<Voice, AudioError> p = m.play(sound: sounds[rng.below(n: 4)]);
-            match (p) { case Ok(value: v): { handles[at] = v; } case Err(error: w): {} };
+            match (p) { case Ok(value: v): { handles[at] = v; played.add(item: v); } case Err(error: w): {} };
         } else if (op == 3) {
             Result<Voice, AudioError> p = m.playAt(sound: sounds[2], emitter: e);
-            match (p) { case Ok(value: v): { handles[at] = v; } case Err(error: w): {} };
+            match (p) { case Ok(value: v): { handles[at] = v; played.add(item: v); } case Err(error: w): {} };
         } else if (op == 4) {
             float32 x = cast<float32>(rng.below(n: 21)) - 10;
             Result<Voice, AudioError> p = m.playAtPosition(sound: sounds[2], x: x, y: 0, z: 1);
-            match (p) { case Ok(value: v): { handles[at] = v; } case Err(error: w): {} };
+            match (p) { case Ok(value: v): { handles[at] = v; played.add(item: v); } case Err(error: w): {} };
         } else if (op == 5) {
             Result<Unit, AudioError> stopped = m.stop(voice: handles[at]);
             forget(handles: handles, at: at);
@@ -232,10 +236,10 @@ unsafe fn string randomOnce(uint64 seed) {
         if (broken != 0) { return "seed ${seed}, step ${step}: the lists and the tables disagreed in ${broken} ways"; }
         step = step + 1;
     }
-    h = 0;
-    while (h < HANDLES) {
-        Result<Unit, AudioError> stopped = m.stop(voice: handles[h]);
-        h = h + 1;
+    isize g = 0;
+    while (g < played.length()) {
+        Result<Unit, AudioError> stopped = m.stop(voice: played[g]);
+        g = g + 1;
     }
     int32 q = 0;
     while (q < 40) {
@@ -263,6 +267,6 @@ unsafe fn string atRandom() {
 unsafe fn void mixerRestTests(ref Tally t) {
     t.verdict(name: "mixer rest: an update visits the same at 8 voices as at 512, and nothing with every voice at rest",
               why: sameAtAnyCapacity());
-    t.verdict(name: "mixer rest: random plays, stops, pauses, resumes, steals and moves, the render suspended at times, leave each list holding what its table has with work",
+    t.verdict(name: "mixer rest: random plays, stops, pauses, resumes, steals, voices gone virtual and back, and moves, the render suspended at times, leave each list holding what its table has with work",
               why: atRandom());
 }

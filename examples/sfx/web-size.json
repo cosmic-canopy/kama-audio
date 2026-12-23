@@ -291,6 +291,18 @@
           },
           "code": 179282,
           "why": "a sound's loop (decision 126, AUD-30's step 3a): SoundOptions' loop, loopStart and loopEnd, a time not finite refused, and each play's voice node set to them where they differ; 1,121 B more of wasm before brotli, 905 B after it, the 163 B brotli took off at the record before coming back"
+        },
+        {
+          "date": "2026-12-22",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 116742,
+            "sfx.js": 13882,
+            "sfx-worklet.js": 50486
+          },
+          "code": 181110,
+          "why": "AUD-30's step 3b, the virtual voices (decisions 116 and 126): each update weighs every voice kept in a heap of the real voices, a voice's clock counts where it would be, and a voice goes virtual and comes back with a fade each way, its starts put in order by insertion."
         }
       ]
     },
@@ -560,6 +572,17 @@
           },
           "code": 128352,
           "why": "a sound's loop (decision 126, AUD-30's step 3a): SoundOptions' loop, loopStart and loopEnd, a time not finite refused, and each play's voice node set to them where they differ; 1,122 B more of wasm before brotli"
+        },
+        {
+          "date": "2026-12-22",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 117113,
+            "sfx.js": 13734
+          },
+          "code": 130847,
+          "why": "AUD-30's step 3b, the virtual voices (decisions 116 and 126): each update weighs every voice kept in a heap of the real voices, a voice's clock counts where it would be, and a voice goes virtual and comes back with a fade each way, its starts put in order by insertion."
         }
       ]
     }

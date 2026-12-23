@@ -1,12 +1,13 @@
 // voice pause: the mixer's pause and resume of a voice (AUD-49's step 3; AGENTS.audio.md decisions 103, 104 and 113).
 // - `pause(voice:)` pauses the voice's source over its sound's fade from the quantum the call lands in, and
 //   `resume(voice:)` resumes it over the same fade, as `stop(voice:)` fades it (decision 113): its playhead held while
-//   it is paused, so nothing is heard twice, and the voice kept, its slot and its nodes held, not freed though its
-//   variation would have played to its end.
+//   it is paused, so nothing is heard twice, and the voice kept, its slot held, not freed though its variation would
+//   have played to its end. Once its pause is heard its node is given back and it is kept virtual, its clock held where
+//   the node held; resumed, it comes back on a node started there, fading in on its voice's gain (decision 116).
 // - A voice paused before the update that starts it is not started until it is resumed, then starts as a play does, from
 //   its variation's start at its full level, so nothing of it is heard faded; one paused and resumed before that update
 //   starts at it, as if never paused.
-// - A paused voice counts against its sound's limit and the mixer's voices, as it holds a slot and its nodes; a steal
+// - A paused voice counts against its sound's limit and the mixer's kept voices, as it holds a slot; a steal
 //   weighs it as heard (decisions 103 and 110), silent, so it is taken before a voice heard of its priority, and resumed
 //   it weighs as heard again.
 // - `VoiceGone` for a voice that ended, was stopped or stolen, or names none; the graph's `TooManyCommands` with the
@@ -67,6 +68,7 @@ fn Optional<Mixer<OfflineAudioContext>> roomyIn() {
     o.backlogCapacity = 32;
     MixerOptions m = MixerOptions.make();
     m.voiceCapacity = 2;
+    m.virtualCapacity = 2;   // none kept past them, so a play past them steals (decisions 103 and 116)
     m.fadeCapacity = 1;
     roomFor(o: o, mixer: m);
     Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
@@ -140,10 +142,13 @@ unsafe fn string filled(ref Mixer<OfflineAudioContext> mixer, ref DynamicArray<C
 // ---- the cases --------------------------------------------------------------------------------------------------------
 
 // A voice paused fades over its sound's 480 frames from the quantum the pause lands in, then holds, kept though its
-// variation would have ended; resumed, it fades back in over the same from where it held, the frame its resume lands on
-// held, and plays on to its end, freed then. A counting variation of 1,000 frames: it counts 1 to 128, fades from 128
-// reading 129 to 608, holds from 608 to 1,024, where it reads 608 and still plays, then reads 609 at 1,025, reads 735
-// at 1,152, and reads 1,000 at 1,416, its last frame, silent from 1,417 and freed.
+// variation would have ended; once its pause is heard it goes virtual, its node given back and its clock held where the
+// node held (decision 116). Resumed, it comes back on a node started where its clock held, fading in over the same
+// 480 frames on its voice's gain from 0, and plays on to its end, freed then. A counting variation of 1,000 frames: it
+// counts 1 to 128, fades from 128 reading 129 to 608, holds from 608 to 1,024, where it reads 608 and still plays, then
+// starts again at 1,024 from frame 608, at gain 0, so 1,024 is silent; it reads 610 at 1,025, 1/480 of the way in, 736
+// at 1,152, and 1,000 at 1,415, its last frame, silent from 1,416 and freed. A pause kept on its node read 735 at 1,152,
+// the frame its resume landed on held; a voice back from virtual has no held frame, its start reading on.
 unsafe fn string pausedAtItsFade() {
     Optional<Mixer<OfflineAudioContext>> rm = voicedIn(voices: 1, sounds: 4, nodes: 16, buffers: 8, length: 2048);
     Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
@@ -165,7 +170,7 @@ unsafe fn string pausedAtItsFade() {
     why = taken(r: m.resume(voice: v), what: "the resume");
     if (!why.isEmpty()) { return why; }
     m.update();
-    why = placed(got: m.position(voice: v), frames: 735, rate: 48000, what: "the voice resumed at 1,024, at frame 1,152");
+    why = placed(got: m.position(voice: v), frames: 736, rate: 48000, what: "the voice resumed at 1,024, back from virtual, at frame 1,152");
     if (!why.isEmpty()) { return why; }
     stepped(mixer: m, count: 7);
     why = playsAs(mixer: m, voice: v, want: false, what: "the voice played to its end");
@@ -176,16 +181,17 @@ unsafe fn string pausedAtItsFade() {
     if (!why.isEmpty()) { return "before the pause: ${why}"; }
     why = ramps(b: b, from: 128, count: 480, value: 129, over: 480, into: 0, level: 1, target: 0, stopOver: 0, stopInto: 0);
     if (!why.isEmpty()) { return "through the pause's fade: ${why}"; }
-    why = holds(b: b, channel: 0, from: 608, to: 1024, want: 0);
-    if (!why.isEmpty()) { return "paused: ${why}"; }
-    why = ramps(b: b, from: 1024, count: 393, value: 609, over: 480, into: 0, level: 0, target: 1, stopOver: 0, stopInto: 0);
-    if (!why.isEmpty()) { return "through the resume's fade: ${why}"; }
-    why = holds(b: b, channel: 0, from: 1417, to: 2048, want: 0);
+    why = holds(b: b, channel: 0, from: 608, to: 1025, want: 0);
+    if (!why.isEmpty()) { return "paused, and the first frame back at gain 0: ${why}"; }
+    why = ramps(b: b, from: 1025, count: 391, value: 610, over: 480, into: 1, level: 0, target: 1, stopOver: 0, stopInto: 0);
+    if (!why.isEmpty()) { return "through the comeback's fade: ${why}"; }
+    why = holds(b: b, channel: 0, from: 1416, to: 2048, want: 0);
     return why.isEmpty() ? "" : "past its end: ${why}";
 }
 
 // A voice paused before the update that starts it is not started: through three updates it is silent, still playing,
-// with no start and no playhead; resumed, the next update starts it at 384, counting from 1 at its full level, and reads
+// with no start, its clock held at its first frame, so it answers 0 s (decision 116: a voice on no node answers its
+// clock once weighed); resumed, the next update starts it at 384, counting from 1 at its full level, and reads
 // its start at 384 and 128 frames. One paused and resumed before the update that starts it starts at 0, counting from 1,
 // as if never paused.
 unsafe fn string heldUnstarted() {
@@ -203,7 +209,7 @@ unsafe fn string heldUnstarted() {
     stepped(mixer: m, count: 3);
     why = playsAs(mixer: m, voice: v, want: true, what: "the voice paused before its start");
     if (why.isEmpty()) { why = unframed(got: m.startFrame(voice: v), what: "the voice paused before its start"); }
-    if (why.isEmpty()) { why = unplaced(got: m.position(voice: v), what: "the voice paused before its start"); }
+    if (why.isEmpty()) { why = placed(got: m.position(voice: v), frames: 0, rate: 48000, what: "the voice paused before its start, its clock held at its first frame"); }
     if (!why.isEmpty()) { return why; }
     why = taken(r: m.resume(voice: v), what: "the resume of a voice never started");
     if (!why.isEmpty()) { return why; }
@@ -395,7 +401,8 @@ unsafe fn string refusedWeighsAsBefore() {
 // stopped while paused are VoiceGone. With the backlog full, a pause of a voice playing and a resume of one paused are TooManyCommands and change
 // nothing, the one playing on and the other held, and each is taken with room: of three voices started at 256, the one
 // playing reads 896 frames at 1,152, then paused there reads 1,376 at 1,792; the one paused at 384 reads 608 from its
-// fade's end, then resumed at 1,152 reads 735 at 1,280 and 1,247 at 1,792.
+// fade's end, then resumed at 1,152, back from virtual on a node started where its clock held, reads 736 at 1,280 and
+// 1,248 at 1,792 (decision 116: a voice back from virtual has no held frame, as one paused on its node had).
 unsafe fn string voicePauseRefusals() {
     Optional<Mixer<OfflineAudioContext>> rm = voicedWith(voices: 3, backlog: 40, length: 4096);
     Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
@@ -443,11 +450,11 @@ unsafe fn string voicePauseRefusals() {
     if (why.isEmpty()) { why = taken(r: m.resume(voice: d), what: "a resume with room"); }
     if (!why.isEmpty()) { return why; }
     m.update();
-    why = placed(got: m.position(voice: d), frames: 735, rate: 48000, what: "the voice resumed at 1,152, at 1,280");
+    why = placed(got: m.position(voice: d), frames: 736, rate: 48000, what: "the voice resumed at 1,152, back from virtual, at 1,280");
     if (!why.isEmpty()) { return why; }
     stepped(mixer: m, count: 4);
     why = placed(got: m.position(voice: c), frames: 1376, rate: 48000, what: "the voice paused at 1,152, at 1,792");
-    if (why.isEmpty()) { why = placed(got: m.position(voice: d), frames: 1247, rate: 48000, what: "the voice resumed at 1,152, at 1,792"); }
+    if (why.isEmpty()) { why = placed(got: m.position(voice: d), frames: 1248, rate: 48000, what: "the voice resumed at 1,152, back from virtual, at 1,792"); }
     return why;
 }
 

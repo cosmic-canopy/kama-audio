@@ -1000,6 +1000,7 @@ unsafe fn string drawsFromMemory() {
 fn Optional<Mixer<OfflineAudioContext>> voicedMixer(isize voices) {
     MixerOptions m = MixerOptions.make();
     m.voiceCapacity = voices;
+    m.virtualCapacity = voices;   // none kept past them, so a play past them steals (decisions 103 and 116)
     m.soundCapacity = 8;
     m.emitterCapacity = 8;
     OfflineAudioContextOptions roomed = stereoOf(length: 4096);

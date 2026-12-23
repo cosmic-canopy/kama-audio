@@ -41,6 +41,7 @@ fn Optional<Mixer<OfflineAudioContext>> voicesSeededIn(isize voices, int64 quant
     o.bufferCapacity = 64;
     MixerOptions m = MixerOptions.make();
     m.voiceCapacity = voices;
+    m.virtualCapacity = voices;   // none kept past them, so a play past them steals (decisions 103 and 116)
     m.seed = seed;
     roomFor(o: o, mixer: m);
     Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);

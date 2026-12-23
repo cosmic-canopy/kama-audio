@@ -115,6 +115,14 @@
           "mixer": 57472,
           "buffers": 285360,
           "why": "a sound's loop (decision 126, AUD-30's step 3a): loop, loopStart and loopEnd, 24 B, in each of the mixer's 64 voice rows' settings and in each of the scene's 2 sounds' options, 1,584 B more of the mixer's on each leg"
+        },
+        {
+          "date": "2026-12-22",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2864492,
+          "mixer": 407680,
+          "buffers": 285360,
+          "why": "AUD-30's step 3b, the virtual voices (decisions 116 and 126): sfx's mixer keeps MixerOptions' default of 512 voices, real and virtual, where it kept its 64 real voices alone. Each voice kept is a slot's id, its row, what it keeps of the voice last freed from it and two list places, 760 B natively, and the ranking's heap is a pointer's width a real voice."
         }
       ]
     },
@@ -232,6 +240,14 @@
           "mixer": 39848,
           "buffers": 284904,
           "why": "a sound's loop (decision 126, AUD-30's step 3a): loop, loopStart and loopEnd, 24 B, in each of the mixer's 64 voice rows' settings and in each of the scene's 2 sounds' options, 1,584 B more of the mixer's on each leg"
+        },
+        {
+          "date": "2026-12-22",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2810400,
+          "mixer": 291496,
+          "buffers": 284904,
+          "why": "AUD-30's step 3b, the virtual voices (decisions 116 and 126): sfx's mixer keeps MixerOptions' default of 512 voices, real and virtual, where it kept its 64 real voices alone. Each voice kept is a slot's id, its row, what it keeps of the voice last freed from it and two list places, 760 B natively, and the ranking's heap is a pointer's width a real voice."
         }
       ]
     }

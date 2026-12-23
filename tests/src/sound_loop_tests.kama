@@ -12,7 +12,7 @@ import { Tally, named, bufferOf, roomFor, readyIn,
          audio::sound::Mixer, audio::sound::MixerOptions, audio::sound::Refusal, audio::sound::Sound,
          audio::sound::SoundOptions, audio::sound::Variation, audio::sound::Voice, std::collections::DynamicArray };
 
-export { soundLoopTests };
+export { soundLoopTests, heldFrom };
 
 // A mixer of `voices` voices and `spares` voice nodes more, 8 sounds, over an offline context of `length` frames at
 // 48 kHz, 128 an update; or none.

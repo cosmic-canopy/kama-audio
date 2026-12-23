@@ -7418,6 +7418,24 @@ Those questions stay in kyoten's `audio.md`.
          while virtual ends; and decision 124's stale view's steal is answered, since past the real voices a play makes
          the least important virtual rather than ending it, so a voice counted though it just ended goes virtual for
          one update and comes back at the next.
+     - **Named by the owner on 2026-12-22, asked while building step 3b:** the return rule is
+       `SoundOptions.virtualReturn`, a `VirtualReturn` of `Elapsed`, the default, `FromStart`, `Resume` and `Kill`, and
+       the query `Mixer.isVirtual(voice:)`, Unity's name. `virtual` is a kama modifier, so neither can be called that.
+     - **Settled in building step 3b, for the owner to object to:**
+       - a paused voice keeps its voice node, chosen and counted among the real voices, until an update hears its
+         pause, its playhead read where the last update read it with the context's frame moved on, so its fade is heard
+         as a pause's and not cut short by a fade out; then it goes virtual, its clock held;
+       - a voice comes back fading in on its voice's gain, `setValue(0)` then `linearRampToValue` to its level over its
+         sound's fade, landing with its start, so the voice node's own envelope stays the stop's and the pause's alone;
+       - a play weighed short of the real voices is virtual from its first frame, its clock running from its play, and
+         one chosen with no voice node free waits at its start, its clock held there (decision 121), so it is heard
+         whole; `isVirtual` is true for both, as both are kept with no node, and false before the first update weighs a
+         play;
+       - the frame's starts take the voices the ranking chose on no node alone, put in order by insertion, so an update
+         with nothing to start costs nothing there; and a virtual voice stolen past `virtualCapacity` is freed with no
+         fade;
+       - a fade out the graph refuses, with the backlog full, leaves the voice real on its node, to go virtual at the
+         next update, as a move the graph refuses is tried again.
      - **Turned down:** virtual voices on one-shots only, the loop waiting for sound definitions as data (step 4); a
        fade out alone, as Wwise documents, and no fades, as SoLoud has, each clicking when a loud voice comes back; a
        minimum time virtual, which can bring an important voice back late, and a sort at each update with no margin, as

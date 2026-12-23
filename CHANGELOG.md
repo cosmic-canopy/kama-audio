@@ -5,6 +5,26 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- A mixer keeps more voices than it renders: virtual voices (AUD-30's second part, step 3b, decisions 116 and 126,
+  2026-12-22). Past its real voices, and below −60 dB, a voice goes virtual: it keeps its slot, its row and a clock,
+  renders nothing, and comes back where it would be had it played on.
+  - `MixerOptions.virtualCapacity`, new, 512 by default and at least `voiceCapacity`: the voices kept, real and
+    virtual. `voiceCapacity` is the voices rendered. A play past `voiceCapacity` now goes virtual where it stole, and
+    one past `virtualCapacity` steals as before; a mixer with `virtualCapacity = voiceCapacity` steals at the count.
+  - Each update weighs every voice once, as a steal weighs it, a real voice 3 dB louder than it is heard, and renders
+    the `voiceCapacity` most important weighed at −57 dB or more. A voice going virtual fades out over its sound's
+    fade; one coming back starts where its clock says, through its loop, its rate and its detune, and fades in over
+    the same. A one-shot whose end passes while it is virtual ends.
+  - A paused voice goes virtual once its pause is heard, keeping its place, and comes back on its resume from where it
+    held, fading in on its gain: it reads on a frame further than a voice resumed on its node did.
+  - `Mixer.isVirtual(voice:)`, new. `position(voice:)` answers a virtual voice's clock, and 0 s for a play waiting for
+    a voice node, where it answered none.
+  - A default mixer's own state is 407,680 bytes natively (291,496 on wasm32) where it was 57,472 (39,848), each voice
+    kept 760 bytes. With 64 voices, all real, an update executes 1.0 % more instructions, and each virtual voice about
+    1,038, a nineteenth of a real one.
+  - sfx's web code is 1,828 bytes larger after brotli on its page build, 181,110, and 2,495 on its isolated build,
+    130,847.
+
 - The mixer's voices play on voice nodes it makes once, at its make (AUD-30's second part, step 2's fourth part,
   decisions 119 and 121, 2026-12-20). A mixer makes `voiceCapacity + fadeCapacity` voice nodes, each into its master,
   and wires a play's node into its sound's bus only where that differs from the node's last play. So a play makes no

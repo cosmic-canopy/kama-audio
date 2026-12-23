@@ -216,7 +216,8 @@ kyoten's fps example (KYR-65).
                   `75d0ce8` left 16 uncaught, and on `4afb0c3`, its code and cases sharpened for them, 76 of 80
                   are caught, three shown equivalent and one a cost alone: SPEC.md § Proved by mutation).
   3. **Virtual voices** (decision 116): past the real voices and below −60 dB a voice goes virtual, 512 in all, and
-     comes back from its elapsed time, or as its sound chooses from its start, resumed, or killed. It closes AUD-49.
+     comes back from its elapsed time, or as its sound chooses from its start, resumed, or killed. It closed the row of
+     where a source plays and a pause (decision 113), whose three steps it builds on.
      Laid out and decided on 2026-12-22 (decision 126), in two parts, each test-first and proved by mutation:
      - **3a. a sound's loop:** `SoundOptions`' `loop`, `loopStart` and `loopEnd`, Web Audio's names, which each play's
        voice node is set to where they differ from what it last played with; a looping play sounds until it is stopped
@@ -227,7 +228,9 @@ kyoten's fps example (KYR-65).
        node and its time counted at each update through its rate and its loop, a one-shot whose end passes ending; one
        coming back started where it would be and faded in over its sound's fade; a paused voice virtual; past
        `virtualCapacity` a play stealing as now. A sound chooses its return. `examples/sfx`'s scene gains a bed far
-       away that goes virtual and comes back, held offline and live. FEATURES: Virtual voices.
+       away that goes virtual and comes back, held offline and live. FEATURES: Virtual voices. *The virtual voices
+       built 2026-12-22, coming back from their elapsed time (SPEC.md § Virtual voices); a sound's return,
+       `SoundOptions.virtualReturn` (the owner's name, decision 126), and sfx's bed next.*
   4. **Cooldown, and sound definitions as data,** a `Sound`'s record past the first part's asked first. FEATURES:
      Cooldown, Sound definitions as data.
   5. **The lower tier's effects in Web Audio's names,** each held by goldens checked against the spec's formulas in
@@ -324,46 +327,6 @@ stand.
   Chromium moves a late event to its landing time, which keeps a target continuous but still steps a ramp whose end has
   passed; it was turned down with a shift of a late timed call by its lateness.
 - **Done:** AUD-30's bus levels, ducking and emitters change through it, each held by a golden on every leg.
-
-<a id="playhead"></a>
-## AUD-49: where a source plays, and a pause
-
-From the audit of 2026-12-16 (AUD-47's section).
-- **What a program cannot do.** The way back reports `Freed`, `Ended` and `CurveDone` alone (SPEC.md § The audio side
-  and the way back), and the snapshot no playhead. A start at 0, or a late one, begins at the quantum it lands in, which
-  nothing reports, and with loops, a rate's changes, the rate's clamp and the loop's wrap, only the audio side knows
-  where a source reads. There is no pause. So none of these can be built on the public API:
-  - virtual voices, paused or played on silently and resumed from the elapsed time (FEATURES.md, Virtual voices);
-  - a layer started in time with music started now, or a sound chained gaplessly after another;
-  - a pause menu that pauses the world's sounds and not the interface's;
-  - a clip's playhead under varispeed, or a progress bar.
-- **Web Audio** has no position and no pause on a source (as generally known): a page tracks `currentTime − when`,
-  which a browser keeps within a quantum and decision 33 does not, and pauses by stopping and making a source anew.
-- **The peers:** miniaudio's `ma_sound_get_cursor_in_pcm_frames` and `ma_sound_seek_to_pcm_frame`, and a stopped sound
-  started again resuming from its cursor (`ma_sound_start`, line 79020); Wwise's virtual voices returning from the
-  start or the elapsed time (RESEARCH.md § 10.1); FMOD's `Channel::getPosition`, `setPosition` and `setPaused`, Godot's
-  `get_playback_position`, `seek` and `stream_paused`, and Unity's `AudioSource.time` and `Pause` (as generally known).
-- **What it builds** (decision 113, 2026-12-19):
-  - the frame a source began, reported on the way back: built with decision 111 (2026-12-18);
-  - its playhead in its buffer, in the snapshot, read in seconds of the buffer's time, about 24 bytes a node row across
-    the snapshot's three copies;
-  - pause and resume, faded as a stop is, the playhead held, on the context's one clock;
-  - later, a node paused so it pulls no input, a bus, as miniaudio's stopped node does, when a pause menu or the music
-    slice asks.
-- **Its steps, each test-first and proved by mutation:**
-  1. the playhead: each buffer source's position in its snapshot row, natively, on the isolated route and in the page
-     route's posts; `AudioBufferSourceNode.playbackPosition()` and `Mixer.position(voice:)`, held under loops, a rate
-     changed and its clamp. *Built 2026-12-19* (SPEC.md § `audio::AudioBufferSourceNode`, § Proved by mutation);
-  2. `pause(when:, fade:)` and `resume(when:, fade:)` on a buffer source, with the rules decision 113 leaves to the
-     build: the latest call wins, as a later stop does, and a frame at level 0 reads nothing; a stop ends it paused or
-     not; a released source held for good ends and is freed. *Built 2026-12-19* (SPEC.md §
-     `audio::AudioBufferSourceNode`, § Proved by mutation);
-  3. the mixer's `pause(voice:)` and `resume(voice:)`, at the sound's fade, with the rules decision 113 leaves to the
-     build: a paused voice keeps its slot and its nodes, so it counts against its sound's limit and the mixer's voices,
-     and a steal weighs it as heard, silent; one paused before its start waits for its resume to start. *Built
-     2026-12-19* (SPEC.md § `audio::sound::Mixer`, § Proved by mutation).
-- **Done:** AUD-30's virtual voices built on it (decision 116, AUD-30's second part, step 3): a paused voice a steal
-  takes goes virtual and keeps its place.
 
 <a id="music"></a>
 ## AUD-31: adaptive music

@@ -23,7 +23,7 @@
 //   voice nodes take of a context at its make, added to what the case itself needs.
 
 import { Tally, named, takes, holds, fades, filledOf, readyIn, rowsHeldIn, searchedIn, countedIn, spreadFrom, levelAt,
-         framed, unframed, unplaced,
+         framed, unframed, placed,
          audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioContextOptions, audio::AudioError,
          audio::AudioBuffer, audio::RenderRequest, audio::AudioMemory, audio::GainNode, audio::AudioParam,
          audio::PannerNode, audio::PannerOptions, audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions,
@@ -67,6 +67,7 @@ fn void roomOn(ref AudioContextOptions o, MixerOptions mixer) {
 fn MixerOptions pooled(isize voices, isize spares) {
     MixerOptions m = MixerOptions.make();
     m.voiceCapacity = voices;
+    m.virtualCapacity = voices;   // none kept past them, so a play past them steals (decisions 103 and 116)
     m.fadeCapacity = spares;
     m.soundCapacity = 16;
     m.busCapacity = 4;
@@ -558,7 +559,7 @@ unsafe fn isize leastRoom(int32 kind, bool placedFirst) {
         Sound quiet = match (give r1) { case Ok(value: x): give x; case Err(error: e): { return -1; } };
         Result<Sound, AudioError> r2 = soundOn(mixer: m, buffer: buffer,
                                                options: placedAs(model: DistanceModelType::Inverse, refDistance: 1, maxDistance: 10000, rolloffFactor: 1));
-        Sound placed = match (give r2) { case Ok(value: x): give x; case Err(error: e): { return -1; } };
+        Sound atPlace = match (give r2) { case Ok(value: x): give x; case Err(error: e): { return -1; } };
         Result<Sound, AudioError> r3 = soundOn(mixer: m, buffer: buffer,
                                                options: placedAs(model: DistanceModelType::Linear, refDistance: 2, maxDistance: 20, rolloffFactor: 0.5));
         Sound linear = match (give r3) { case Ok(value: x): give x; case Err(error: e): { return -1; } };
@@ -567,7 +568,7 @@ unsafe fn isize leastRoom(int32 kind, bool placedFirst) {
         string why = takes(r: bused.setBus(bus: bus), what: "the bus");
         Result<RenderRequest, AudioError> started = m.context().startRendering();
         RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return -1; } };
-        Voice one = placedFirst ? voiceOf(r: m.playAtPosition(sound: placed, x: 1, y: 0, z: 0), why: why, what: "the first play")
+        Voice one = placedFirst ? voiceOf(r: m.playAtPosition(sound: atPlace, x: 1, y: 0, z: 0), why: why, what: "the first play")
                                 : voiceOf(r: m.play(sound: plain), why: why, what: "the first play");
         if (!why.isEmpty()) { return -1; }
         updates(mixer: m, count: 6);
@@ -583,7 +584,7 @@ unsafe fn isize leastRoom(int32 kind, bool placedFirst) {
         Voice two = Voice.none();
         if (kind == 0) { two = voiceOf(r: m.play(sound: plain), why: why, what: "the second play"); }
         if (kind == 1) { two = voiceOf(r: m.play(sound: quiet), why: why, what: "the second play"); }
-        if (kind == 2) { two = voiceOf(r: m.playAtPosition(sound: placed, x: 2, y: 0, z: 0), why: why, what: "the second play"); }
+        if (kind == 2) { two = voiceOf(r: m.playAtPosition(sound: atPlace, x: 2, y: 0, z: 0), why: why, what: "the second play"); }
         if (kind == 3) { two = voiceOf(r: m.playAtPosition(sound: linear, x: 2, y: 0, z: 0), why: why, what: "the second play"); }
         if (kind == 4) { two = voiceOf(r: m.play(sound: bused), why: why, what: "the second play"); }
         if (!why.isEmpty()) { return -1; }
@@ -606,10 +607,10 @@ unsafe fn string setsWhatDiffers() {
     if (again != 3) { return "the same sound again was started with room for ${again} commands at the least, where its buffer's install, its cue and its start, 3, were due"; }
     isize quiet = leastRoom(kind: 1, placedFirst: false);
     if (quiet != again + 1) { return "a sound at half the level was started with room for ${quiet} commands at the least, where one more than ${again} was due"; }
-    isize placed = leastRoom(kind: 2, placedFirst: false);
-    if (placed != again + 4) { return "a placed sound after a plain one was started with room for ${placed} commands at the least, where four more than ${again} were due"; }
+    isize placedRoom = leastRoom(kind: 2, placedFirst: false);
+    if (placedRoom != again + 4) { return "a placed sound after a plain one was started with room for ${placedRoom} commands at the least, where four more than ${again} were due"; }
     isize linear = leastRoom(kind: 3, placedFirst: false);
-    if (linear != placed + 4) { return "a placed sound by a linear model of its own was started with room for ${linear} commands at the least, where four more than ${placed} were due"; }
+    if (linear != placedRoom + 4) { return "a placed sound by a linear model of its own was started with room for ${linear} commands at the least, where four more than ${placedRoom} were due"; }
     isize bused = leastRoom(kind: 4, placedFirst: false);
     if (bused != again + 2) { return "a sound into a bus was started with room for ${bused} commands at the least, where two more than ${again} were due"; }
     isize moved = leastRoom(kind: 2, placedFirst: true);
@@ -621,8 +622,9 @@ unsafe fn string setsWhatDiffers() {
 
 // A voice of 0.25 as heard, stolen at frame 128 by one of 0.125, in a mixer of one voice and `spare` voice nodes more.
 // With one more, the stolen voice fades over its sound's 480 frames on its node while the new one starts at 128 on the
-// other, on time, the two summed. With none, the new voice waits, a voice with no start and no playhead: the fade is
-// heard whole, and the update after the one that read its end starts the new voice, at frame 640.
+// other, on time, the two summed. With none, the new voice waits, a voice with no start whose clock is held at its first
+// frame, so it answers 0 s (decision 116: a voice on no node answers its clock once weighed): the fade is heard whole,
+// and the update after the one that read its end starts the new voice, at frame 640.
 unsafe fn string stolenWith(isize spare) {
     MixerOptions mo = pooled(voices: 1, spares: spare);
     OfflineAudioContextOptions o = sizedFor(mixer: mo, channels: 1, length: 1280, nodes: 1, connections: 1);
@@ -647,7 +649,7 @@ unsafe fn string stolenWith(isize spare) {
         why = framed(got: m.startFrame(voice: b), want: 128, what: "the voice that took the stolen one's place, a voice node at rest");
     } else {
         why = unframed(got: m.startFrame(voice: b), what: "the voice waiting for a voice node");
-        if (why.isEmpty()) { why = unplaced(got: m.position(voice: b), what: "the voice waiting for a voice node"); }
+        if (why.isEmpty()) { why = placed(got: m.position(voice: b), frames: 0, rate: 48000, what: "the voice waiting for a voice node, its clock held at its first frame"); }
         if (why.isEmpty() && !m.playing(voice: b)) { why = "the voice waiting for a voice node was gone"; }
     }
     if (!why.isEmpty()) { return why; }
@@ -792,6 +794,34 @@ unsafe fn string mostImportantFirst() {
     why = holds(b: out, channel: 0, from: 896, to: 1280, want: 0.1875);
     if (!why.isEmpty()) { return "the two waiting voices, both started: ${why}"; }
     return "";
+}
+
+// The frame's starts go on past one the graph refuses (decision 121, SPEC.md § Voices): in a context holding one
+// buffer, three plays in one frame of one priority and level, the first and the third of one sound and the second of
+// another, are started newest first, the third, then the second, refused with no room for its buffer and freed,
+// unheard, then the first, on the buffer the third installed: the first and the third both start at 0.
+unsafe fn string startsPastARefusal() {
+    MixerOptions mo = pooled(voices: 4, spares: 0);
+    OfflineAudioContextOptions o = sizedFor(mixer: mo, channels: 1, length: 512, nodes: 1, connections: 1);
+    o.bufferCapacity = 1;
+    Optional<Mixer<OfflineAudioContext>> rm = mixerOn(options: o, mixer: mo);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    Result<Sound, AudioError> ra = toneIn(mixer: m, frames: 2048, value: 0.5, options: ranked(gain: 0.5, priority: 128));
+    Sound one = match (give ra) { case Ok(value: x): give x; case Err(error: e): { return "the first sound was refused"; } };
+    Result<Sound, AudioError> rb = toneIn(mixer: m, frames: 2048, value: 0.25, options: ranked(gain: 0.5, priority: 128));
+    Sound other = match (give rb) { case Ok(value: x): give x; case Err(error: e): { return "the second sound was refused"; } };
+    string why = "";
+    Voice first = voiceOf(r: m.play(sound: one), why: why, what: "the first play");
+    Voice second = voiceOf(r: m.play(sound: other), why: why, what: "the second play, of the other buffer");
+    Voice third = voiceOf(r: m.play(sound: one), why: why, what: "the third play");
+    if (!why.isEmpty()) { return why; }
+    updates(mixer: m, count: 2);
+    if (m.playing(voice: second)) { return "the voice the graph refused a buffer for still played"; }
+    why = framed(got: m.startFrame(voice: third), want: 0, what: "the third voice, the frame's most important");
+    if (why.isEmpty()) { why = framed(got: m.startFrame(voice: first), want: 0, what: "the first voice, started after the refusal"); }
+    return why;
 }
 
 // Voice nodes whose ends one update reads are each free for the next update's plays (decision 121; AUD-53's lists): in
@@ -1254,7 +1284,7 @@ unsafe fn string heldToTheLowerTier() {
     InlineArray<float32>#(6) gain = [1, 0.5, 1, 0.75, 1, 0.25];
     InlineArray<float32>#(6) pitch = [0, 700, 0, 0, 300, 0];
     InlineArray<float32>#(6) volume = [0, 0, 6, 0, 0, 3];
-    InlineArray<bool>#(6) placed = [false, false, true, true, true, false];
+    InlineArray<bool>#(6) placedOf = [false, false, true, true, true, false];
     InlineArray<isize>#(6) model = [0, 0, 0, 1, 2, 0];
     InlineArray<float64>#(6) refDistance = [1, 1, 1, 2, 1.5, 1];
     InlineArray<float64>#(6) maxDistance = [10000, 10000, 10000, 20, 10000, 10000];
@@ -1271,7 +1301,7 @@ unsafe fn string heldToTheLowerTier() {
         so.gain = gain[k];
         so.randomPitch = pitch[k];
         so.randomVolume = volume[k];
-        so.placed = placed[k];
+        so.placed = placedOf[k];
         so.distanceModel = modelOf(index: model[k]);
         so.refDistance = refDistance[k];
         so.maxDistance = maxDistance[k];
@@ -1333,14 +1363,14 @@ unsafe fn string heldToTheLowerTier() {
             float32 pz = coordinate(dice: dice);
             float64 cents = spreadFrom(g: twin, by: pitch[which]);
             float64 db = spreadFrom(g: twin, by: volume[which]);
-            Result<Voice, AudioError> played = placed[which] ? m.playAtPosition(sound: sounds[which], x: px, y: py, z: pz)
+            Result<Voice, AudioError> played = placedOf[which] ? m.playAtPosition(sound: sounds[which], x: px, y: py, z: pz)
                                                                : m.play(sound: sounds[which]);
             Voice v = voiceOf(r: played, why: why, what: "play ${plays}");
             if (!why.isEmpty()) { return why; }
             VoiceOptions vo = VoiceOptions.make();
             vo.source.detune = cast<float32>(cents);
             vo.gain = levelAt(gain: gain[which], db: db);
-            if (placed[which]) {
+            if (placedOf[which]) {
                 vo.spatialBlend = 1;
                 vo.panner.positionX = px;
                 vo.panner.positionY = py;
@@ -1396,6 +1426,7 @@ unsafe fn void poolTests(ref Tally t) {
     t.verdict(name: "pool: a waiting voice stopped is dropped unheard, and the next play starts on time", why: waitingStopped());
     t.verdict(name: "pool: a waiting voice paused is kept past its node's coming free, and starts at its resume", why: waitingPaused());
     t.verdict(name: "pool: the most important of the voices waiting takes the first voice node free", why: mostImportantFirst());
+    t.verdict(name: "pool: the frame's starts go on past one the graph refuses, the refused voice freed", why: startsPastARefusal());
     t.verdict(name: "pool: voice nodes whose ends one update reads are each free for the next update's plays", why: restTogether());
     t.verdict(name: "pool: a voice node is cut from the bus it fed and wired into its voice's, each play heard at its bus's level alone",
               why: rewiresToItsBus());

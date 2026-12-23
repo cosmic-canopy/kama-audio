@@ -7637,3 +7637,25 @@ tests natively in debug, four copies at once, its baseline passed first, each fi
 - **The order** (2): checked before another mixer's refusal; after the pick, which draws.
 - **Its range at the make** (3): none refused; a cooldown of 0 refused; an infinite one taken.
 - **The clock and the reader** (2): weighed at 48 kHz, not the context's rate; the cooldown answered as none.
+
+### Sound records (AUD-30's second part, step 4b, decision 127, 2026-12-23)
+
+Six of the seven `sound-data` cases (`tests/src/sound_data_tests.kama`) were red against a stub whose `options()`
+answered the defaults and whose `fromRecord` refused every record. The seventh, a record read from `{}` and one made in
+code writing the defaults, was green on its first run, as std's `@generate` writes it, and is proved below by a default
+changed and a field's wire name changed. `examples/sfx`'s offline run was red three ways with its built `sounds.json`
+changed: the bed's cooldown 0, its second play taken; its gain 0.25, the golden's hash another; and a field it does not
+know, the file refused by name.
+
+**23 mutations of the record and `fromRecord`: all 23 caught** (`.scratch/aud30-step4/mutate.py b`, on a worktree of
+`918e297`, the tests natively in debug, four copies at once, its baseline passed first, each file restored byte for
+byte).
+- **The record read into options** (7): its gain, cooldown, steal rule, distance model or loop end not read; its voice
+  limit read as none; every option read as the defaults.
+- **The wire** (5): the fade's default another; a variation's weight under another name; its weight 0 by default; its
+  name not required; the bus under another name.
+- **Made in code** (2): without its cooldown; a variation added of weight 1, whatever its weight.
+- **The sound made** (3): each variation's weight ignored; the bus named ignored; the bus asked for when none is named.
+- **The refusals** (6): a buffer not found answered as another error, and a bus not found; another mixer's bus taken;
+  the values checked after the names; a variation's weight not checked; no variations taken, through the check `make`
+  and `fromRecord` share.

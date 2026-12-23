@@ -1248,9 +1248,9 @@ natively. What it built is SPEC.md; how, session by session, follows.
          (decision 61), and its browser leg, which runs the web device's cases and its gesture's headless in the pinned
          Firefox and Chrome for Testing. A failed browser run keeps its evidence in `tests/out/evidence/`, and a Firefox
          run that lost its first stream is named so (RESEARCH.md § 18.3): run the gate again;
-       - read kama's log on origin's `dev` since `03b4c4e4` (read at the session of 2026-12-22, its second, and on
-         2026-12-23; the package's pin is 0.9.1136, `856223c0`, since `549ba00`, and kyoten's 0.9.1232, `94f35abb`):
-         `git -C ../kama fetch origin dev`, then `git log 03b4c4e4..origin/dev`. Never read `../kama`'s own `dev`, which
+       - read kama's log on origin's `dev` since `e1768c89` (read at the session of 2026-12-23; the package's pin is
+         0.9.1136, `856223c0`, since `549ba00`, and kyoten's 0.9.1232, `94f35abb`):
+         `git -C ../kama fetch origin dev`, then `git log e1768c89..origin/dev`. Never read `../kama`'s own `dev`, which
          holds kama's Mac session's commits before it pushes them;
        - read this package's CI on `main`'s newest commit, and fix it first if red: GitHub's API is readable without
          signing in, and `gh` is not on the Mac (`curl -s https://api.github.com/repos/cosmic-canopy/kama-audio/actions/runs?per_page=3`,
@@ -1260,6 +1260,53 @@ natively. What it built is SPEC.md; how, session by session, follows.
          "the context was refused" lines are always there, green job or red;
        - kyoten records the sibling repositories' commits its gate builds in its `.siblings`
          (`tools/siblings.sh check`); fast-forward each clean checkout to its origin.
+
+       **At the session of 2026-12-23** (the owner: "lets start the next session", and a summary of what remains for
+       audio in kyoten, with an estimate of sessions; asked step 4's three questions, the owner took the recommended
+       answers and names):
+       - **Step 0:** kyoten pulled to `2d2cbea` and kama-graphics to `08a0719`; kama-window, kama-gpu, kama-graphics and
+         kama-jolt ahead of kyoten's `.siblings`, the Windows box's to record; this one's untracked `kama.lock` of
+         2026-12-15 left as it was. CI on `e74cddd` (run 51290284170) green on all three jobs, the bed's first whole run
+         on Windows and macOS. kama's `dev` on origin read from `03b4c4e4` to `3574855b` (KR-558 at 0.9.1276, KR-560 at
+         0.9.1277, KR-559 and KR-561 briefed), and at the readying to `e1768c89` (0.9.1278, KR-559 and KR-561 at
+         0.9.1279, KR-665 and KR-666 filed): KR-532 still open, so KAUD-22 stands and the package stays on 0.9.1136.
+         The native tests in debug the baseline, 842 cases, none failed.
+       - **The times not measured:** the load read 2.8 while planning and 2.0 to 3.3 through the session, kama's own
+         session busy on the machine, and 18 at the mutations' peak; they stay owed.
+       - **Decision 127** (`8268ce8`): the owner's three choices, a cooldown per sound from its last play taken, a
+         sound's definition a record any std backend reads, and FMOD's names. RESEARCH.md § 24.5 read FMOD Studio's
+         Cooldown, Unreal's `retrigger_time`, Godot and Unity at source, Wwise's site refusing again.
+       - **Step 4a built, test-first: the cooldown** (`bbf749a`): `SoundOptions.cooldown`, a play inside it
+         `AudioError::TooSoon` with nothing drawn or changed. 6 `cooldown` cases, 4 red against a stub; 13 mutations,
+         all caught. sfx's bed played twice with the first step, its cooldown of 1 s refusing the second, red with a
+         cooldown of 0, its golden unchanged. Each sound 24 B more of the mixer's memory; sfx's web code 564 B more on
+         its page build and 47 isolated, the loop's 178, 157 and 26, the new error's message. The gate green in 37 min
+         but the loop's three web-size records, raised with that reason.
+       - **Step 4b built, test-first: sound definitions as data** (`918e297`): `SoundRecord` and `VariationRecord`, read
+         and written through `@generate`, `Sound.fromRecord` through the program's `SoundAssets`, a name not resolved
+         `AudioError::NotFound`. 7 `sound-data` cases, 6 red against a stub whose options were the defaults and whose
+         `fromRecord` refused every record, and the seventh, the defaults' JSON, std's own code, proved by mutation.
+         sfx's three sounds defined in its `assets/sounds.json`, its golden unchanged, red three ways when the file was
+         changed (a cooldown of 0, a gain of 0.25, an unknown field); its player build ships the file. sfx's memory
+         unchanged to the byte; its web code 11,836 B more on its page build and 11,929 isolated, std's JSON reader of
+         its records; the loop's 126 B less, 90 and 46 more, the new error's message. sfx's worklet instance is the
+         loop's in size and code but lies 12 B further on in its static data, 18 B after brotli, so SPEC's "to the byte"
+         was rewritten. 23 mutations, all caught. The gate green in 40 min.
+       - **CI on `bbf749a`** (run 51397953627): Windows green; Linux red on sfx's instruction record alone, 121
+         instructions a second of audio over it (0.00036 %), the cooldown's comparison at each play, raised in
+         `918e297` from that count; macOS cancelled by the next push.
+       - Every tree clean and pushed: kama-audio and kyoten; this one's untracked `kama.lock` of 2026-12-15 left as it
+         was. No browser left running. The Mac's claims stand: AUD-30's second part and AUD-40's Linux half.
+       - **Next:**
+         1. **CI on `918e297`** (run 51410344463), running at the readying: sfx's records' first run on every job and
+            its instruction record raised from `bbf749a`'s Linux count. The readying's push changes docs CI skips.
+         2. **The loop's times and sfx's on a quiet machine,** with the reasons since their last records: the kept
+            order, the voice node, the work that follows what changed, the pool, AUD-53, the virtual voices, the bed,
+            the cooldown and sfx's records.
+         3. **AUD-30's second part, step 5: the lower tier's effects in Web Audio's names** (ROADMAP_DETAIL.md
+            § AUD-30): `BiquadFilterNode`'s eight types, `StereoPannerNode` and `DynamicsCompressorNode`, each held by
+            goldens checked against the spec's formulas in float64, and meters, peak and RMS as snapshots. Read the
+            spec's formulas and the peers' first; no new question is due unless the meters' API needs one.
 
        **At the session of 2026-12-22, its second, run on into 2026-12-23** (the owner: "lets start the next session";
        asked the return rule's and the query's names, the owner took the recommended ones):

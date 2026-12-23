@@ -5,6 +5,21 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- A sound's cooldown (AUD-30's second part, step 4a, decision 127, 2026-12-23): `SoundOptions.cooldown`, new, the
+  least seconds from a sound's last play taken to its next, 0 by default for none, which `Sound.cooldown()` answers.
+  FMOD Studio's event Cooldown is the same rule.
+  - A play inside it is `AudioError::TooSoon`, new, by `play`, `playAt` and `playAtPosition` alike. It is checked once
+    the sound is known to be the mixer's and before anything is picked or drawn, so it steals no voice and moves no
+    pick, round or random draw.
+  - It is measured on the mixer's clock, the frame each play is stamped at, from the last play taken, so of the plays
+    one frame makes the first is taken and the rest refused. Every copy of a sound shares it, and a play refused for
+    any reason does not move it.
+  - A cooldown below 0 or not finite is `Range` at the sound's make.
+  - A sound's state is 24 bytes more of the mixer's memory. `examples/sfx`'s bed is played twice with the first step,
+    its cooldown of 1 s refusing the second, and its golden is unchanged; its web code is 183,603 bytes after brotli on
+    its page build and 133,061 on its isolated build, 564 and 47 more. `examples/loop`'s is 178 bytes more on its page
+    build, 157 on its build without the WAV decoder and 26 on its isolated build, the new error's message.
+
 - `examples/sfx`'s scene plays a bed that goes virtual and comes back (AUD-30's second part, step 3b, decisions 116
   and 126, 2026-12-23). The bed is its seventh sound, `bed.wav`, a loop of 0.5 s. It is played with the first step at
   an emitter 4 m behind the listener and moved 2 km off with the first shot, where it is heard 66 dB down and goes

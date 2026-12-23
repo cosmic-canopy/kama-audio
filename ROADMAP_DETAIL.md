@@ -238,7 +238,8 @@ kyoten's fps example (KYR-65).
      by mutation:
      - **4a. the cooldown:** `SoundOptions.cooldown`, seconds, from the last play taken on the mixer's clock, a play
        inside it `AudioError::TooSoon` with nothing drawn or changed; `examples/sfx`'s scene gains a play its cooldown
-       refuses, its golden held. FEATURES: Cooldown.
+       refuses, its golden held. FEATURES: Cooldown. *Built 2026-12-23: the bed played twice with the first step, its
+       cooldown of 1 s refusing the second (SPEC.md § Cooldown, § `examples/sfx`).*
      - **4b. the record:** `SoundRecord` and `VariationRecord`, read and written by any std backend, and
        `Sound.fromRecord(mixer:, record:, assets:)` through the program's `SoundAssets`, a name it cannot resolve
        `AudioError::NotFound`; held on every leg by cases reading records from JSON, a layer merged. FEATURES: Sound

@@ -17,7 +17,9 @@
 //   4 m behind the listener with the first step, its emitter moved 2 km off with the first shot, so it is heard below
 //   -60 dB and goes virtual, and back with the step that restores the steps' bus, so it comes back where its clock
 //   says, through its loop, and stopped with the last step. Each move is made in a cue with a play, as the changes are,
-//   so its fade out and its return land in the quantum that play starts in.
+//   so its fade out and its return land in the quantum that play starts in. It is played twice with the first step, as
+//   a game's two triggers of one ambience in one frame, and its cooldown of 1 s (AUD-30's step 4a, decision 127) refuses
+//   the second, which changes nothing.
 //
 // The scene is made by `Scene`, over a mixer of either context: before an update, the program makes the cues due, then
 // updates, and the update after reads where each play started. `renderScene` renders it offline from its scripted
@@ -56,12 +58,16 @@ comptime float32 DIAGONAL = 1.4142135;  // the circle's 45 degrees, 2 m out: 2 /
 comptime isize SOUND_FILES = 7;         // the four steps', the two shots' and the bed's
 comptime float32 BED_GAIN = 0.5;
 comptime float32 BED_FADE = 0.1;        // the seconds the bed fades over, going virtual, coming back and at its stop
+comptime float64 BED_COOLDOWN = 1;      // the least seconds between the bed's plays, so its second with the first step is refused
 comptime float32 BED_NEAR = 4;          // the bed's emitter, 4 m behind the listener, at 0, 0, BED_NEAR
 comptime float32 BED_FAR = 2000;        // and 2 km off, where it is heard 66 dB below its level, at 0, 0, BED_FAR
 comptime int64 BED_LOOP = 24000;        // the bed's frames, its loop
 comptime isize BED_AWAY = 3;            // the cue that moves the bed off, the first shot's
 comptime isize BED_BACK = 10;           // the cue that brings it back, the step that restores the steps' bus
 comptime isize BED_STOP = 12;           // the cue that stops it, the last step's
+
+// Whether `e` is a cooldown's refusal (decision 127).
+fn bool tooSoon(AudioError e) { return match (e) { case TooSoon: true; case _: false; }; }
 
 // What a cue does to the bed, before its play: nothing, plays it, moves it off or back, or stops it.
 type enum BedMove { Still, Played, Away, Back, Stopped }
@@ -446,6 +452,7 @@ type resource Scene<C: BaseAudioContext> {
     int64 bedRead;                   // the update, counted from 0, after which the latest bed's playhead was first read
     DynamicArray<int64> bedChanges;  // the updates, counted from 0, after which the latest bed went virtual or came back
     string bedOff;                   // how its clock first read other than its frames since its start, or ""
+    string bedAgain;                 // how the bed's second play with the first step answered, where TooSoon was due, or ""
 
     private ctor of(Mixer<C> mixer, Bus steps, Bus shots, Sound footstep, Sound gunshot, Emitter walker, Sound bedSound,
                     Emitter bedAt) {
@@ -474,6 +481,7 @@ type resource Scene<C: BaseAudioContext> {
         this.bedRead = -1;
         this.bedChanges = DynamicArray::<int64>.empty();
         this.bedOff = "";
+        this.bedAgain = "";
     }
 
     // The scene's buses, sounds and walker made over `mixer`, from `sounds` as soundsDecoded gives them; or the first
@@ -523,6 +531,7 @@ type resource Scene<C: BaseAudioContext> {
         looping.fade = BED_FADE;
         looping.loop = true;
         looping.placed = true;
+        looping.cooldown = BED_COOLDOWN;
         Result<Sound, AudioError> madeBed = Sound.make(mixer: m, variations: bedding.view(), options: looping);
         Sound bed = match (give madeBed) { case Ok(value: s): give s; case Err(error: e): { return Result::Err(error: e); } };
         Result<Emitter, AudioError> madeBedAt = Emitter.make(mixer: m, options: EmitterOptions.make());
@@ -634,6 +643,17 @@ type resource Scene<C: BaseAudioContext> {
                         this.bedRead = -1;
                     }
                     case Err(error: e): { return Result::Err(error: e); }
+                };
+                // Played again in the same cue, as a game's two triggers of one ambience in one frame: its cooldown
+                // refuses it (decision 127), and nothing changes.
+                Result<Voice, AudioError> again = this.mixer.playAt(sound: this.bedSound, emitter: this.bedAt);
+                match (again) {
+                    case Ok(value: v): { this.bedAgain = "the bed's second play with the first step was taken, where its cooldown was due to refuse it"; }
+                    case Err(error: e): {
+                        if (!tooSoon(e: e)) {
+                            this.bedAgain = "the bed's second play with the first step was refused, " + e.message() + ", where its cooldown was due to refuse it";
+                        }
+                    }
                 };
                 := Result::Ok(value: Unit::Unit);
             }
@@ -794,6 +814,7 @@ type resource Scene<C: BaseAudioContext> {
     // the update that played it also made the cue that moves it off, it is played far off, virtual from its first frame,
     // and first starts with the play of the cue that brings it back, or never where it is stopped first.
     public const fn string bedHeld() {
+        if (!this.bedAgain.isEmpty()) { return copy this.bedAgain; }
         isize n = this.beds.length();
         if (n != 1) { return "${n} beds were played, where the script plays one"; }
         if (this.started.length() < CUES) { return "the bed was held before every cue was made"; }

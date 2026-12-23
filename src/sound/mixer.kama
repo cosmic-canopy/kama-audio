@@ -54,6 +54,10 @@
 //   buffer's start, as a play starts, its clock still counted so a one-shot ends; `Resume` from where it went virtual,
 //   its clock held where its fade out left it, as a pause holds; and `Kill` never, ended as a steal ends it rather than
 //   kept virtual. A paused voice keeps its place whatever its rule, which applies from its resume.
+// - **A sound's cooldown refuses a play too soon** (decision 127): a play of a sound stamped less than its cooldown's
+//   frames past the frame its last play taken was stamped at, on this mixer's clock, is `TooSoon`, checked once the
+//   sound is known to be this mixer's and before anything is picked or drawn, so of the plays one frame makes the first
+//   is taken and the rest refused, every copy of the sound sharing it. A play refused for any reason does not move it.
 // - **A play with no room steals** (decision 103): at the sound's own limit, one of its own voices by its `StealRule`;
 //   with every voice kept, the voice least important, of the lowest priority, then the quietest as heard, its level
 //   times its buses' and, placed, its distance's gain from the listener (decision 110), then the oldest, if it is less
@@ -1690,9 +1694,10 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
     // the sound's bus, given a voice node and started by the next update at 0, Web Audio's "now", and the voice
     // answered. The voice holds the sound and its bus while it plays. With no room, at the sound's own limit or with
     // every voice held, it steals a voice less important (`victimFor`), which ends as a stop ends it. The play makes no
-    // node and sends nothing but a stolen voice's fade. `InvalidAccess` for a sound of another mixer, `TooManyVoices`
-    // with none to steal, or the graph's `TooManyCommands` with no room for the stolen voice's fade, and then nothing
-    // changes, the voice given back.
+    // node and sends nothing but a stolen voice's fade. `InvalidAccess` for a sound of another mixer, `TooSoon` inside
+    // the sound's cooldown (decision 127), checked before anything is picked or drawn, `TooManyVoices` with none to
+    // steal, or the graph's `TooManyCommands` with no room for the stolen voice's fade, and then nothing changes, the
+    // voice given back.
     public unsafe fn Result<Voice, AudioError> play(ref Sound sound) {
         Optional<Shared<EmitterPlace, AudioMemory>> none = Optional::None;
         return this.playFrom(sound: sound, spot: Spot.make(), at: give none);
@@ -1733,7 +1738,9 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
 
     // A play of `sound` heard from `spot`, following the emitter `at` names: `play`'s work.
     private unsafe fn Result<Voice, AudioError> playFrom(ref Sound sound, Spot spot, Optional<Shared<EmitterPlace, AudioMemory>> at) {
-        Result<isize, AudioError> picked = sound.pick(key: MixerKey.mint(), mixer: this.sounds.where(), rng: this.picks);
+        int64 now = this.frameNow();
+        Result<isize, AudioError> picked = sound.pick(key: MixerKey.mint(), mixer: this.sounds.where(), rng: this.picks,
+                                                      frame: now, rate: cast<float64>(this.held.sampleRate()));
         isize index = match (picked) {
             case Ok(value: i): i;
             case Err(error: e): { return Result::Err(error: e); }
@@ -1763,7 +1770,7 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
                                       order: order);
         if (victim < 0) { return Result::Err(error: AudioError::TooManyVoices); }
         VoiceRow row = VoiceRow.make(bus: bus, sound: sound, buffer: give buffer, order: order, detune: cast<float32>(cents),
-                                     level: level, spot: spot, at: give at, frame: this.frameNow(),
+                                     level: level, spot: spot, at: give at, frame: now,
                                      contextRate: this.held.sampleRate());
         if (victim > 0) {
             Result<Unit, AudioError> ended = this.end(id: victim);
@@ -1780,7 +1787,7 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
         this.voices[cast<isize>(slotOf(id: id))] = give playing;
         this.live.join(item: cast<isize>(slotOf(id: id)));
         this.plays = order;
-        sound.played(key: MixerKey.mint(), index: index);
+        sound.played(key: MixerKey.mint(), index: index, frame: now);
         return Result::Ok(value: Voice.of(id: id));
     }
 

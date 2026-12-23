@@ -139,6 +139,14 @@
           "mixer": 408288,
           "buffers": 381560,
           "why": "AUD-30's step 3b, sfx's bed (decisions 116 and 126): the scene plays a loop of 24,000 frames as a sound of its own at an emitter of its own, which goes virtual 2 km off and comes back. Its buffer is 96,000 B of samples and the 200 B natively, 124 on wasm, each of sfx's buffers takes over its samples; its sound, its one variation and its emitter are 592 B of the mixer's natively and 352 on wasm. The context's is unchanged: the bed plays on the voice nodes the mixer made at its make."
+        },
+        {
+          "date": "2026-12-23",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2864492,
+          "mixer": 408360,
+          "buffers": 381560,
+          "why": "AUD-30's step 4a, the cooldown (decision 127): each sound's state keeps whether a play of it was taken and that play's frame, and sfx's bed is played twice with the first step, its cooldown refusing the second, AudioError's TooSoon and its message beside"
         }
       ]
     },
@@ -280,6 +288,14 @@
           "mixer": 291864,
           "buffers": 381028,
           "why": "AUD-30's step 3b, sfx's bed (decisions 116 and 126): the scene plays a loop of 24,000 frames as a sound of its own at an emitter of its own, which goes virtual 2 km off and comes back. Its buffer is 96,000 B of samples and the 200 B natively, 124 on wasm, each of sfx's buffers takes over its samples; its sound, its one variation and its emitter are 592 B of the mixer's natively and 352 on wasm. The context's is unchanged: the bed plays on the voice nodes the mixer made at its make."
+        },
+        {
+          "date": "2026-12-23",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2810400,
+          "mixer": 291936,
+          "buffers": 381028,
+          "why": "AUD-30's step 4a, the cooldown (decision 127): each sound's state keeps whether a play of it was taken and that play's frame, and sfx's bed is played twice with the first step, its cooldown refusing the second, AudioError's TooSoon and its message beside"
         }
       ]
     }

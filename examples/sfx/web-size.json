@@ -327,6 +327,18 @@
           },
           "code": 183039,
           "why": "AUD-30's step 3b, sfx's bed (decisions 116 and 126): the scene plays a loop at an emitter of its own, moved 2 km off and back and stopped by its cues, and reads it after each update, its rule as a late frame leaves it; 1,671 B more after brotli, its wasm 1,664 and its JS 7. A voice going virtual only once an update has read its playhead (d0290a8) had made the build 100 B less, its wasm's, so it is 1,571 B more than the entry before."
+        },
+        {
+          "date": "2026-12-23",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 119204,
+            "sfx.js": 13913,
+            "sfx-worklet.js": 50486
+          },
+          "code": 183603,
+          "why": "AUD-30's step 4a, the cooldown (decision 127): each sound's state keeps whether a play of it was taken and that play's frame, and sfx's bed is played twice with the first step, its cooldown refusing the second, AudioError's TooSoon and its message beside"
         }
       ]
     },
@@ -629,6 +641,17 @@
           },
           "code": 133014,
           "why": "AUD-30's step 3b, sfx's bed (decisions 116 and 126): the scene plays a loop at an emitter of its own, moved 2 km off and back and stopped by its cues, and reads it after each update, its rule as a late frame leaves it; 1,847 B more after brotli, its wasm 1,839 and its JS 8. A voice going virtual only once an update has read its playhead (d0290a8) had made the build 200 B less, its wasm's, so it is 1,647 B more than the entry before."
+        },
+        {
+          "date": "2026-12-23",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 119353,
+            "sfx.js": 13708
+          },
+          "code": 133061,
+          "why": "AUD-30's step 4a, the cooldown (decision 127): each sound's state keeps whether a play of it was taken and that play's frame, and sfx's bed is played twice with the first step, its cooldown refusing the second, AudioError's TooSoon and its message beside"
         }
       ]
     }

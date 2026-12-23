@@ -483,6 +483,18 @@
           },
           "code": 159582,
           "why": "the worklet's first frame from every quantum (AUD-52, decision 125): the page route's processor reads currentFrame at each quantum it renders, less the frames it rendered before, and posts each rise, which the page keeps as it comes; 106 B more of JS and 53 B more of wasm before brotli"
+        },
+        {
+          "date": "2026-12-23",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 95471,
+            "loop.js": 13803,
+            "loop-worklet.js": 50486
+          },
+          "code": 159760,
+          "why": "AUD-30's step 4a, the cooldown (decision 127): AudioError's TooSoon and its message, which the loop carries as every program that names an AudioError's message does; the worklet's instance unchanged"
         }
       ]
     },
@@ -928,6 +940,17 @@
           },
           "code": 108912,
           "why": "the worklet's first frame from every quantum (AUD-52, decision 125): the worklet route's callback reads currentFrame at each quantum, less the frames it rendered before, and keeps the greatest; 37 B more of wasm before brotli, the JS unchanged"
+        },
+        {
+          "date": "2026-12-23",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 95277,
+            "loop.js": 13661
+          },
+          "code": 108938,
+          "why": "AUD-30's step 4a, the cooldown (decision 127): AudioError's TooSoon and its message, which the loop carries as every program that names an AudioError's message does; the worklet's instance unchanged"
         }
       ]
     },
@@ -1401,6 +1424,18 @@
           },
           "code": 157978,
           "why": "the worklet's first frame from every quantum (AUD-52, decision 125): the page route's processor reads currentFrame at each quantum it renders, less the frames it rendered before, and posts each rise, which the page keeps as it comes, as the page build's"
+        },
+        {
+          "date": "2026-12-23",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 93851,
+            "loop.js": 13798,
+            "loop-worklet.js": 50486
+          },
+          "code": 158135,
+          "why": "AUD-30's step 4a, the cooldown (decision 127): AudioError's TooSoon and its message, which the loop carries as every program that names an AudioError's message does; the worklet's instance unchanged"
         }
       ]
     }

@@ -108,6 +108,7 @@ type value SoundOptions {
     public float64 loopStart = 0;         // the seconds into its buffer a loop goes back to, Web Audio's
     public float64 loopEnd = 0;           // the seconds into its buffer a loop ends at, 0 for its end, Web Audio's
     public VirtualReturn virtualReturn = VirtualReturn::Elapsed;   // where a voice of it comes back once virtual
+    public float64 cooldown = 0;          // the least seconds from its last play taken to its next, none at 0 (decision 127)
 
     public ctor make() {}
 }
@@ -122,6 +123,8 @@ type resource SoundState {
     SoundOptions given;
     isize heard = 0;                        // its variations weighted above 0
     isize last = -1;                        // the variation its last play taken played, -1 before the first
+    bool took = false;                      // whether a play of it was taken: its cooldown runs from the first (decision 127)
+    int64 tookAt = 0;                       // the frame its last play taken was stamped at, on its mixer's clock
 
     public ctor make(Shared<MixerState, AudioMemory> mixer, Bus bus, FixedArray<Optional<Variation>, AudioMemory> held,
                      FixedArray<bool, AudioMemory> spent, SoundOptions options) {
@@ -159,6 +162,13 @@ type resource SoundState {
     public const fn isize variations() { return this.held.length(); }
 
     public const fn SoundOptions options() { return this.given; }
+
+    // Whether a play of it stamped at `frame` of a clock of `rate` Hz is inside its cooldown (decision 127): less than
+    // the cooldown's frames past the frame its last play taken was stamped at. Never before its first play is taken, and
+    // never with a cooldown of 0, the frames worked in float64 so no cooldown overflows them.
+    public const fn bool cooling(int64 frame, float64 rate) {
+        return this.took && cast<float64>(frame - this.tookAt) < this.given.cooldown * rate;
+    }
 
     // Whether the mixer whose state is at `mixer` made it.
     public unsafe const fn bool madeBy(UnsafeConstPtr<MixerState> mixer) { return this.mixer.where() == mixer; }
@@ -220,10 +230,12 @@ type resource SoundState {
         return lastOpen;   // a draw the running sum's rounding left past it
     }
 
-    // A play of its variation at `index` was taken: the next pick follows it, and a shuffle's round marks it, a new
-    // round starting once every variation heard has played.
-    public fn void played(isize index) {
+    // A play of its variation at `index`, stamped at `frame`, was taken: the next pick follows it, a shuffle's round
+    // marks it, a new round starting once every variation heard has played, and its cooldown runs from `frame`.
+    public fn void played(isize index, int64 frame) {
         this.last = index;
+        this.took = true;
+        this.tookAt = frame;
         bool shuffled = match (this.given.pick) { case Shuffle: true; case RandomNoRepeat: false; case Sequential: false; case Random: false; };
         if (!shuffled) { return; }
         this.spent[index] = true;
@@ -253,8 +265,8 @@ type resource Sound implements Copyable<This>(bare: give) {
     private ctor adopt(Shared<SoundState, AudioMemory> state) { this.state = give state; }
 
     // A sound in `mixer` of `variations`, each copied into the mixer's memory, playing as `options` says.
-    // `NotSupported` for no variations or weights all 0, `Range` for a weight, the gain or the fade below 0 or not
-    // finite, a priority outside 0 to 256, a voice limit below 0 or a loop's time not finite, `TooManySounds` with every sound the mixer declared
+    // `NotSupported` for no variations or weights all 0, `Range` for a weight, the gain, the fade or the cooldown below 0
+    // or not finite, a priority outside 0 to 256, a voice limit below 0 or a loop's time not finite, `TooManySounds` with every sound the mixer declared
     // held, or `OutOfMemory` with no room in its memory, and then nothing changes.
     public ctor Result<Sound, AudioError> make(SoundMixer mixer, ConstView<Variation> variations, SoundOptions options) {
         // The weights' sum, 0 for no variations, is a float64, so no count of finite float32 weights can overflow it.
@@ -269,6 +281,7 @@ type resource Sound implements Copyable<This>(bare: give) {
         }
         if (total == 0) { return Result::Err(error: AudioError::NotSupported); }
         if (!inRange(value: options.gain) || !inRange(value: options.fade)) { return Result::Err(error: AudioError::Range); }
+        if (!(options.cooldown >= 0 && options.cooldown - options.cooldown == 0)) { return Result::Err(error: AudioError::Range); }
         if (options.priority < 0 || options.priority > 256 || options.voiceLimit < 0) {
             return Result::Err(error: AudioError::Range);
         }
@@ -322,19 +335,23 @@ type resource Sound implements Copyable<This>(bare: give) {
 
     public ctor copy(ref Sound source) { this.state = copy source.state; }
 
-    // The variation a play of it in the mixer whose state is at `mixer` takes, by its rule, drawing from `rng` where the
-    // rule has a choice; reached with a key only the package mints. `InvalidAccess` when another mixer made it, before
-    // anything is drawn. Nothing is kept until `played` says the play was taken.
-    public unsafe fn Result<isize, AudioError> pick(MixerKey key, UnsafeConstPtr<MixerState> mixer, ref Rng rng) {
+    // The variation a play of it in the mixer whose state is at `mixer`, stamped at `frame` of its clock of `rate` Hz,
+    // takes, by its rule, drawing from `rng` where the rule has a choice; reached with a key only the package mints.
+    // `InvalidAccess` when another mixer made it, then `TooSoon` inside its cooldown (decision 127), each before anything
+    // is drawn. Nothing is kept until `played` says the play was taken.
+    public unsafe fn Result<isize, AudioError> pick(MixerKey key, UnsafeConstPtr<MixerState> mixer, ref Rng rng, int64 frame,
+                                                    float64 rate) {
         if (!this.state.madeBy(mixer: mixer)) { return Result::Err(error: AudioError::InvalidAccess); }
+        if (this.state.cooling(frame: frame, rate: rate)) { return Result::Err(error: AudioError::TooSoon); }
         return Result::Ok(value: this.state.pick(rng: rng));
     }
 
     // The buffer of its variation at `index`, which `pick` answered.
     public const fn Optional<AudioBuffer> bufferAt(MixerKey key, isize index) { return this.state.bufferAt(index: index); }
 
-    // A play of its variation at `index` was taken: every copy of the sound picks on from it.
-    public fn void played(MixerKey key, isize index) { this.state.played(index: index); }
+    // A play of its variation at `index`, stamped at `frame`, was taken: every copy of the sound picks on from it, and
+    // its cooldown runs from `frame`.
+    public fn void played(MixerKey key, isize index, int64 frame) { this.state.played(index: index, frame: frame); }
 
     // The bus its plays go to, reached with a key only the package mints.
     public fn Bus busFor(MixerKey key) { return this.state.bus(); }
@@ -377,6 +394,12 @@ type resource Sound implements Copyable<This>(bare: give) {
     public const fn StealRule steal() {
         SoundOptions o = this.state.options();
         return o.steal;
+    }
+
+    // The least seconds from its last play taken to its next (decision 127): none at 0.
+    public const fn float64 cooldown() {
+        SoundOptions o = this.state.options();
+        return o.cooldown;
     }
 
     public const fn VirtualReturn virtualReturn() {

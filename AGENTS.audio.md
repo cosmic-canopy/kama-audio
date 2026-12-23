@@ -7573,8 +7573,9 @@ Those questions stay in kyoten's `audio.md`.
        `bufferNamed(name:)` and `busNamed(name:)`, `NotFound`, and `Sound.fromRecord`, FMOD's names where it has them.
        Unreal's `retriggerTime` and `SoundDefinition` were the other set.
      - **Settled in the layout, for the owner to object to:**
-       - the cooldown is time on the context's clock, in seconds, finite and from 0, a value past 2^51 frames `Range`,
-         as every time is; a play is refused while its frame is less than the cooldown's frames past the last taken;
+       - the cooldown is time on the context's clock, in seconds, finite and from 0, else `Range`, as a fade is: it is
+         weighed in float64 against the frames since the last play taken, never turned into a frame, so no length
+         overflows; a play is refused while those frames are less than the cooldown's, so one at its end is taken;
        - a play taken is one answered with a voice, virtual from its first frame or waiting for a node among them; a
          play refused for any reason does not move the cooldown;
        - a record is the program's data, not the package's state: what std draws for it is the program's, and

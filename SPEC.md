@@ -2530,7 +2530,8 @@ public API alone (decision 2), so a program could build it itself.
   sounds at once.
 - **`SoundOptions.make()`** holds how it plays, and the sound's `gain()`, `priority()`, `fade()`, `voiceLimit()`,
   `steal()`, `picking()`, `randomPitch()`, `randomVolume()`, `placed()`, `distanceModel()`, `refDistance()`,
-  `maxDistance()`, `rolloffFactor()`, `loop()`, `loopStart()`, `loopEnd()` and `virtualReturn()` answer them:
+  `maxDistance()`, `rolloffFactor()`, `loop()`, `loopStart()`, `loopEnd()`, `virtualReturn()` and `cooldown()` answer
+  them:
   - `gain`, a linear gain from 0, 1 by default (decision 104);
   - `priority`, 0 the most important to 256 the least, 128 by default (decision 103);
   - `fade`, the seconds a stop fades over, 0.01 by default (decision 104);
@@ -2540,6 +2541,8 @@ public API alone (decision 2), so a program could build it itself.
   - `pick`, a `PickRule`, how a play picks among its variations (§ The picks), `RandomNoRepeat` by default;
   - `virtualReturn`, a `VirtualReturn`, where its voices come back once virtual (§ Virtual voices), `Elapsed` by
     default;
+  - `cooldown`, the least seconds from its last play taken to its next (§ Cooldown), a `float64`, 0 by default for
+    none (decision 127);
   - `randomPitch`, the most cents a play's pitch moves either way, and `randomVolume`, the most dB its level moves
     either way, each drawn at each play (§ The picks), 0 by default for none (decision 103);
   - `placed`, whether a play given a place is heard there, through a panner (§ Emitters and the listener), false by
@@ -2556,7 +2559,7 @@ public API alone (decision 2), so a program could build it itself.
   changes nothing.
 - **Its refusals change nothing,** checked in this order:
   - weights summing to 0, no variations included, are `NotSupported`;
-  - a weight, the gain, the fade, the random pitch or the random volume below 0, infinite or NaN, a priority outside 0
+  - a weight, the gain, the fade, the cooldown, the random pitch or the random volume below 0, infinite or NaN, a priority outside 0
     to 256, or a voice limit below 0, is `Range`; so is a random volume whose loudest play, the gain times
     10^(randomVolume/20) worked in float64, is past the largest float32, and a distance setting a panner refuses,
     `refDistance` or `rolloffFactor` below 0, `maxDistance` not above 0, or any not finite, placed or not, and a
@@ -2587,7 +2590,8 @@ public API alone (decision 2), so a program could build it itself.
   order.
 - **Where a sound is in its picks is kept only at a play taken:** the variation it played last and a shuffle's round,
   which every copy of the sound shares. A refused play's draw is spent, and the sound picks on as if the play had not
-  been asked. A sound of another mixer is refused before anything is drawn.
+  been asked. A sound of another mixer is refused before anything is drawn, and so is a play inside its sound's
+  cooldown (§ Cooldown).
 - **A shuffle's round is a byte a variation,** drawn from the mixer's memory with the sound (§ `audio::sound::Sound`);
   a sound of another rule draws none.
 - **A play's random pitch and volume are drawn after its variation,** the pitch first, each with one draw u in [0, 1)
@@ -2596,6 +2600,22 @@ public API alone (decision 2), so a program could build it itself.
     is log-uniform, as Godot draws it (RESEARCH.md § 23.1);
   - its volume, randomVolume × (2u − 1) dB, its voice's level the float32 of the sound's gain times 10^(dB/20). That
     level is the voice's gain and how loud it is heard when a voice is stolen (§ Limits and stealing).
+
+### Cooldown
+
+- **A sound's cooldown is the least time between two of its plays** (decision 127), FMOD Studio's event Cooldown:
+  `SoundOptions.cooldown`, seconds, 0 by default for none, which every copy of the sound shares.
+- **It is measured on the mixer's clock,** the frame each play is stamped at, the context's time as its last update
+  read it (§ Voices): a play while the frames since its sound's last play taken, weighed in float64, are less than the
+  cooldown times the context's rate is `TooSoon`, and one at or past it is taken. So of the plays one frame makes, the
+  first is taken and the rest refused, and a frame a second late, which makes the cues of a second before one update,
+  plays only the first of a sound's. `play`, `playAt` and `playAtPosition` meet it alike.
+- **A play taken is one answered with a voice,** played, waiting for a voice node or virtual from its first frame. A
+  play refused for any reason does not move the cooldown, and the first play of a sound is never refused by it.
+- **A play it refuses changes nothing:** it is checked once the sound is known to be the mixer's and before anything
+  is picked or drawn, so it moves no pick, round or random draw and steals no voice (§ Voices, a play's refusals).
+- **It costs a sound 24 bytes** of the mixer's memory, natively and on wasm, its state keeping whether a play was
+  taken and that play's frame, and a play one comparison.
 
 ### Voices
 
@@ -2718,6 +2738,7 @@ public API alone (decision 2), so a program could build it itself.
   - before anything is drawn, `playAt`'s emitter of another mixer is `InvalidAccess`, and `playAtPosition`'s position
     not finite `Range`;
   - a sound another mixer made is `InvalidAccess`, as Web Audio refuses another context's node;
+  - a play inside its sound's cooldown is `TooSoon` (§ Cooldown), its pick not drawn;
   - with no room and no voice less important than the play to take, `TooManyVoices` (§ Limits and stealing);
   - a steal with no room in the backlog for the stolen voice's fade is `TooManyCommands`, the stolen voice playing
     on.
@@ -4984,7 +5005,9 @@ path, with `reproducible-float` and `AUDIO_WAV` on.
     master, placed, with a fade of 0.1 s, played in the first step's cue at an emitter of its own 4 m behind where the
     listener starts, 0, 0, 4. That emitter is moved 2 km off, to 0, 0, 2000, in the first shot's cue, where the bed is
     heard 66 dB below its level, under −60 dB, so it goes virtual; back in the step's at quantum 758, so it comes back
-    where its clock says, through its loop; and the bed is stopped in the last step's;
+    where its clock says, through its loop; and the bed is stopped in the last step's. It is played twice in the first
+    step's cue, as a game's two triggers of one ambience in one frame, and its cooldown of 1 s (AUD-30's step 4a,
+    decision 127) refuses the second, `TooSoon`, which changes nothing, so the golden is the bed's single play's;
   - the steps' bus is ducked to 0.3 in the first shot's cue and restored to 0.8 in the step's at quantum 758, and the
     listener moves to 1, 0, 0 in the step's at quantum 908;
   - each change is made in a cue with a play, so it lands in the quantum the play starts in, which the play's report
@@ -4996,7 +5019,8 @@ path, with `reproducible-float` and `AUDIO_WAV` on.
   cues 3, 4 and 5, cue 3 stolen is taken, cue 4 stolen and none stolen each refused; of cue 5 alone, none stolen is
   taken and cue 5 stolen refused.
 - **The bed is read after each update and held at the scene's end** (`Scene.bedHeld`, decision 126), in every render,
-  replay and live run: one bed played, started on the frame cue 0's play started on; gone virtual at the update that
+  replay and live run: its second play in cue 0 refused as `TooSoon`, and no other answer taken; one bed played,
+  started on the frame cue 0's play started on; gone virtual at the update that
   made the first shot's cue, or, where no update had read its playhead before that one, at the first after the one that
   did, as a voice goes virtual only once an update has read where it is; back at the update that made the step's at
   quantum 758, at no other update; after each update it was virtual at, its position its frames since its start wrapped

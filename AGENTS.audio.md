@@ -7545,6 +7545,48 @@ Those questions stay in kyoten's `audio.md`.
        none a fade back in; none documents a margin, Unreal re-checking a virtual loop every 0.1 to 3 s by distance;
        SoLoud steps a ticking inaudible voice by its play speed each mix block, wrapping a loop and stopping a one-shot
        at its end, and Unreal's experimental seek factors in pitch.
+127. **Decided on 2026-12-23: a sound's cooldown runs from its last play taken and refuses a play inside it, and a
+     sound's definition is a record any std backend reads, its buffers and bus named and resolved by the program**
+     (AUD-30's step 4; decisions 2, 36, 103, 104 and 126; RESEARCH.md § 24.5). The owner took both recommendations, then
+     the FMOD-style names.
+     - **The problem.** A sound triggered many times at once, twenty bullet impacts in one frame, stacks copies of one
+       sample that phase and clip; a voice limit keeps the count down but still plays them together. And a sound is
+       made only in code today, so an editor's file or a game's content records cannot define one without each program
+       writing its own mapping onto `SoundOptions`.
+     - **The cooldown, FMOD's rule:** `SoundOptions.cooldown`, seconds, 0, none, by default, the least time between two
+       plays of one sound, every copy of it sharing it. It is measured on the mixer's clock, the frame each play is
+       stamped at, from the last play taken, so of the plays one frame makes the first is taken and the rest refused. A
+       play inside it is `AudioError::TooSoon`, checked once the sound is known to be the mixer's and before anything is
+       picked or drawn, so it steals no voice and moves no pick, round or random draw, and nothing changes. FMOD
+       Studio's event Cooldown is the same rule, per event, from "has started to play", the instance not starting.
+     - **The record, read by any std backend:** `audio::sound::SoundRecord`, `@generate(Serializable, Deserializable)`,
+       each field `@field(default)` with `SoundOptions`' default and name, `voiceLimit` an `int64` on the wire, as kama
+       gives an `isize` no wire form; `bus`, a name, empty for the master; and `variations`, a list of
+       `VariationRecord`s, each a buffer's `name` and its `weight`, 1 by default, as Godot's randomizer's streams are.
+       `Sound.fromRecord(mixer:, record:, assets:)` makes the sound, resolving each name through `SoundAssets`, a
+       contract the program implements, `bufferNamed(name:)` and `busNamed(name:)`; a name it cannot resolve is
+       `AudioError::NotFound`, Web Audio 1.1's `NotFoundError`; and a value out of its range answers as
+       `Sound.make` does. The package names no format: JSON, KBIN or a tool's own is the program's, and a layer of
+       data merges into a record through std's `merge…` reads. Godot saves its randomizer by its engine's serializer,
+       naming each stream by reference, and FMOD looks an event up by path once its bank is loaded.
+     - **Named by the owner the same day:** `cooldown`, `TooSoon`, `SoundRecord`, `VariationRecord`, `SoundAssets` with
+       `bufferNamed(name:)` and `busNamed(name:)`, `NotFound`, and `Sound.fromRecord`, FMOD's names where it has them.
+       Unreal's `retriggerTime` and `SoundDefinition` were the other set.
+     - **Settled in the layout, for the owner to object to:**
+       - the cooldown is time on the context's clock, in seconds, finite and from 0, a value past 2^51 frames `Range`,
+         as every time is; a play is refused while its frame is less than the cooldown's frames past the last taken;
+       - a play taken is one answered with a voice, virtual from its first frame or waiting for a node among them; a
+         play refused for any reason does not move the cooldown;
+       - a record is the program's data, not the package's state: what std draws for it is the program's, and
+         `fromRecord` copies what it needs into the sound's state, drawn from the mixer's memory as `make` draws it;
+       - the record's enums cross by their names, `StealRule`, `PickRule`, `VirtualReturn` and the lower tier's
+         `DistanceModelType`, each marked to.
+     - **Turned down:** per sound and per emitter, Unreal's Limit to Owner, a table of last plays for each emitter, for
+       a case a game meets by setting no cooldown on its footsteps; from the last play's end, which no peer does and
+       which a looping sound could never pass; a play queued until the cooldown passes, which no peer does and which
+       plays a hit's sound after the hit; `SoundOptions` itself serializable, which changes `voiceLimit`'s type in the
+       API and leaves the variations and the bus in code; the package reading a JSON file of its own, which imposes a
+       format on every program; and no record in the package, which leaves every program to write the same mapping.
 
 ## Where the truth is
 

@@ -3474,3 +3474,44 @@ fading out play from?
   - **What it leaves for the build:** the 39 instructions a voice at rest still costs, the render's two passes over
     the order; the links as 32-bit indices, for the memory; the order two curves leaving in one quantum report in; and
     cases holding each list to the whole walk it replaces on random graphs changed at random, as the kept order's are.
+
+### 24.5 Cooldown, and a sound's definition as data (read on 2026-12-23; AUD-30's second part, step 4, decision 127)
+
+What step 4 asked first: what a cooldown measures and what a play inside it does, and what shape a sound's definition
+takes as data a program loads. Read at FMOD 2.03's manual and API (build 2.03.16, from FMOD's CDN mirror,
+d1s9dnlmdewoh1.cloudfront.net, since fmod.com's pages gave the fetch no text), Unreal's Python 5.0 API and its 5.9
+Sound Concurrency reference, Godot's `master` (`scene/resources/audio/audio_stream_randomizer.cpp`,
+`doc/classes/AudioStreamPlayer.xml`, `AudioStreamRandomizer.xml`) and Unity 6.0's manual. audiokinetic.com refused
+every page again (403), so Wwise has nothing here.
+
+- **FMOD Studio's event Cooldown** (`event-macro-controls-reference.html` § 19.8): it "determines how soon an instance
+  of this event can be played after an instance of this event has started to play", and "If you attempt to start an
+  instance of an event before the cooldown period has fully elapsed, that instance does not start". It is per event,
+  from the last start, 0 ms to 60 s, for "ensuring two instances of the same event are not played at the same time,
+  which can cause phasing issues". The page says nothing of how it meets Max Instances and Stealing. The API's
+  `FMOD_STUDIO_EVENT_PROPERTY_COOLDOWN` overrides it for one instance, "-1 for default"; `EventInstance::start` lists
+  no error for it, and `FMOD_STUDIO_EVENT_CALLBACK_START_FAILED` is documented for polyphony alone.
+- **Unreal's Retrigger Time** (`SoundConcurrencySettings.retrigger_time`, 0.0 by default): "Amount of time to wait (in
+  seconds) between different sounds which play with this concurrency. Sounds rejected from this will ignore
+  virtualization settings." It is a rule of a Sound Concurrency asset, and "You can use the same Sound Concurrency
+  across multiple sound source assets … the properties and state of the Sound Concurrency are shared between the
+  sources"; Limit to Owner scopes the asset's rules "to each actor that plays the sound". Neither page says whether
+  it counts from a sound's start or end, nor whether Limit to Owner reaches it.
+- **Godot and Unity have none.** Godot's `AudioStreamPlayer` has `max_polyphony` alone ("Calling `play` after this
+  value is reached will cut off the oldest sounds"), and its randomizer gates nothing by time. Unity's Audio Random
+  Container times only its Automatic trigger, a Pulse or an Offset; a manual `Play` is never held back.
+- **Definitions as data:**
+  - **Godot's `AudioStreamRandomizer`** is a resource saved by the engine's own serializer (`.tres`), its properties
+    `playback_mode`, `random_pitch` (its editor showing semitones), `random_volume_offset_db` and `streams_count`, and an
+    array `stream_<i>/stream`, a reference to another resource, with `stream_<i>/weight`, 1.0 by default.
+  - **FMOD** builds events into banks: `System::loadBankFile` "Loads the metadata of a bank", and `System::getEvent`
+    finds one by "a path, such as event:/UI/Cancel … or an ID string", a path only once the strings bank is loaded.
+  - **Unity's container** is an asset listing its Audio Clips, each with its own volume, its file format undocumented.
+  - **Unreal** shares a Sound Concurrency asset among many sounds, as above.
+  - Each names a sample by a reference the engine resolves, and none puts its format in the sound's API.
+- **kama's side, probed on the package's 0.9.1136** (`.scratch/recprobe/`, `kama run kama.json`): a
+  `@generate(Serializable, Deserializable)` record with an enum, `@field(default)` fields, a `string` and a
+  `DynamicArray` of records reads JSON strictly (`{"gain":0.5,"steal":"Oldest","variations":[…]}`), writes it back
+  with every field, the enum by its name, and `mergeJsonBuffer` writes one layer's fields into it, leaving the rest. A
+  record holding a `string` is a `type resource`, so its fields are private behind readers, and an `isize` has no wire
+  form (kama's SPEC), so `voiceLimit` crosses as an `int64`.

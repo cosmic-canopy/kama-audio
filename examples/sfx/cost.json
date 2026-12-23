@@ -489,6 +489,20 @@
           21394929
         ],
         "why": "the virtual voices (decisions 116 and 126, AUD-30's step 3b, 945282a): each update weighs every voice kept in a heap of the real voices, then walks them once more to fade out those not chosen, sfx's voices all real, 114,983 instructions a second of audio (0.54 %), counted by CI's Linux job on 945282a (run 51245158901), its three runs alike; each sound's return after it counted 2,418 fewer under cachegrind on Linux aarch64, so this count holds it until CI counts it"
+      },
+      {
+        "date": "2026-12-23",
+        "kama": "0.9.1136+g856223c0",
+        "arch": "x86_64",
+        "cc": "clang 21.1.8",
+        "libc": "glibc 2.43",
+        "valgrind": "valgrind-3.26.0",
+        "runs": [
+          33532963,
+          33532963,
+          33532963
+        ],
+        "why": "sfx's bed (decisions 116 and 126, AUD-30's step 3b, 9e6f084): one voice more, a loop at an emitter of its own rendered through about two thirds of the scene with its fades and virtual the rest, 12,138,350 instructions a second of audio more than d0290a8's count of 21,394,613 (56.74 %), counted by CI's Linux job on 9e6f084 (run 51285595961), its three runs alike; a voice going virtual only once an update has read its playhead (d0290a8) had counted 316 under the record before it, sfx's voices then all real"
       }
     ]
   }

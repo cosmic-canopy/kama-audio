@@ -1248,8 +1248,8 @@ natively. What it built is SPEC.md; how, session by session, follows.
          (decision 61), and its browser leg, which runs the web device's cases and its gesture's headless in the pinned
          Firefox and Chrome for Testing. A failed browser run keeps its evidence in `tests/out/evidence/`, and a Firefox
          run that lost its first stream is named so (RESEARCH.md § 18.3): run the gate again;
-       - read kama's log on origin's `dev` since `03b4c4e4` (read at the session of 2026-12-22, its second; the
-         package's pin is 0.9.1136, `856223c0`, since `549ba00`, and kyoten's 0.9.1232, `94f35abb`):
+       - read kama's log on origin's `dev` since `03b4c4e4` (read at the session of 2026-12-22, its second, and on
+         2026-12-23; the package's pin is 0.9.1136, `856223c0`, since `549ba00`, and kyoten's 0.9.1232, `94f35abb`):
          `git -C ../kama fetch origin dev`, then `git log 03b4c4e4..origin/dev`. Never read `../kama`'s own `dev`, which
          holds kama's Mac session's commits before it pushes them;
        - read this package's CI on `main`'s newest commit, and fix it first if red: GitHub's API is readable without
@@ -1260,6 +1260,78 @@ natively. What it built is SPEC.md; how, session by session, follows.
          "the context was refused" lines are always there, green job or red;
        - kyoten records the sibling repositories' commits its gate builds in its `.siblings`
          (`tools/siblings.sh check`); fast-forward each clean checkout to its origin.
+
+       **At the session of 2026-12-22, its second, run on into 2026-12-23** (the owner: "lets start the next session";
+       asked the return rule's and the query's names, the owner took the recommended ones):
+       - **Step 0:** every tree clean and even with its origin; this one's untracked `kama.lock` of 2026-12-15 left as
+         it was; the siblings still ahead of kyoten's `.siblings`, the Windows box's to record. CI on `b9250a4` (run
+         51192947071, carrying `a37133c`'s record): Linux and Windows green, macOS "not acquired by Runner of type
+         hosted". The native tests in debug the baseline, 807 cases, none failed.
+       - **The owner's names** (decision 126): `SoundOptions.virtualReturn`, a `VirtualReturn` of `Elapsed`, the
+         default, `FromStart`, `Resume` and `Kill`, and `Mixer.isVirtual(voice:)`, Unity's name.
+       - **Step 3b built, test-first: the virtual voices** (`945282a`): `MixerOptions.virtualCapacity`, 512 by default;
+         each update weighs every voice kept in a heap of the real voices, a real one 3 dB louder, real only at −57 dB
+         or more; a voice going virtual fades out and keeps a clock, one coming back starts where its clock says, faded
+         in; a paused voice keeps its node until its pause is heard. 19 `virtual-voices` cases, 10 red against a stub
+         and 9 green, proved by mutation; a pool case of the starts going on past a refusal, red against the first
+         draft. 42 mutations: a first run caught 30, and a case was written for each of the 11 it missed, all 11 then
+         caught on the whole suite; the twelfth shown equivalent. The cases decision 116 changed were rewritten to it,
+         each with its reason. sfx's mixer 407,680 B natively where it was 57,472, each voice kept 760 B; with 64 voices
+         an update 1.0 % more instructions, each virtual voice a nineteenth of a real one; its web code 1,828 B more on
+         its page build and 2,495 isolated; each record with its reason. AUD-49 retired. KAUD-27 filed: a subscript of
+         a function's name passes `kama check` and its C fails. The gate green in 39 min.
+       - **Each sound's return built, test-first** (`28e87be`): `Elapsed` as the virtual voices came back; `FromStart`
+         from its buffer's start with no fade in, its clock still counting, so a one-shot ends; `Resume` held where its
+         fade out leaves it and faded in; `Kill` ended as a steal where it would go virtual, a play past the real voices
+         freed unheard; a paused voice keeping its place whatever its rule. 9 cases: 6 red against a stub whose every
+         sound answered `Elapsed`, 2 green and proved by mutation, and 1 for the mutation a first run missed, a voice
+         of `FromStart` back at the very next update. 17 mutations, all caught; one kama refused, its arms all
+         literals, filed as KAUD-28 (a `match` whose arms are a `match` of literals alone is typed `int32`) and recast.
+         With 512 voices, 448 virtual, an update 0.66 % more instructions, 26 a virtual voice reading its rule; sfx's
+         mixer 16 B more and its web code 358 B more on its page build, 520 isolated; each record with its reason.
+         FEATURES: Virtual voices, built. The gate green in 41 min.
+       - **A voice goes virtual only once an update has read its playhead** (`d0290a8`), which sfx's bed found. In a
+         live run a play lands after its update's playhead, by a whole update in a hitch, and a voice outranked at the
+         update after its start counted its clock from the frame it was started at: in the bed's replay of the run
+         hitched by 610 ms it read 29,440 frames ahead. A real voice not chosen whose start no update has read stays
+         real until one has; re-basing the clock at that read was turned down, as it must undo each hold and run made
+         before it (decision 126, settled for the owner to object to). 1 case red first; the two cases that weighed
+         voices with no render now render. One instruction a voice an update more; sfx's render unchanged on aarch64 to
+         the instruction. The gate green in 42 min.
+       - **sfx's bed built, test-first** (`9e6f084`): its seventh sound, `bed.wav`, a loop of 0.5 s with no seam, on the
+         master at an emitter of its own, 4 m behind the listener with the first step, moved 2 km off with the first
+         shot, 66 dB down, so it goes virtual, back with the step that restores the steps' bus, and stopped with the
+         last. Every render, replay and live run reads it after each update and holds where it went virtual, where it
+         came back and its clock to the frame (`Scene.bedHeld`), red first. The gate's first run failed three web runs
+         hitched by 1000 ms, the rule's alone: a frame a second late makes two of the bed's cues before one update, so
+         the bed brought back before it was due to go is never virtual, and one stopped by the update that brings it
+         back never comes back; and one played where it was already sent off, a gap a little longer, is virtual from its
+         first frame. Three crafted landings hold them offline, each red against the rule before it (decision 126). Its
+         golden `47209a56…ec85` on all four legs; its memory 96,200 B natively for the buffer and 592 B of the mixer's;
+         its web code 1,671 B more on the page build, 183,039, and 1,847 isolated; each record with its reason. sfx's
+         render 53.9 % more instructions on aarch64, one voice more through about two thirds of the scene. SPEC's golden
+         and loudest sample, stale since step 2's first part, rewritten. The gate green in 34 min.
+       - **CI on `945282a`** (run 51245158901): Linux red on sfx's instruction record alone, 114,983 instructions a
+         second of audio over it (0.54 %), each update weighing every voice kept; raised in `28e87be` from CI's count,
+         its three runs alike. **On `28e87be`** (run 51257361874): Linux and Windows green, sfx's render 491 under its
+         record; macOS cancelled by the next push. **On `d0290a8`** (run 51268926537): all three green, sfx's render 316
+         under. **On `9e6f084`** (run 51285595961): Linux red on sfx's instruction record alone, as due, 33,532,963 a
+         second of audio, 12,138,034 over (56.73 %), its three runs alike, its web code this Mac's to the byte; the
+         record raised from that count in the readying's commit, which cancels the run's Windows and macOS jobs.
+       - **kama's `dev` on origin read from `47a22576` to `03b4c4e4`** (0.9.1265 to 0.9.1275: KR-647, 624, 637, 631,
+         614, 653, 661, 663 and 664), and again on 2026-12-23, unmoved: KR-532 still open, so KAUD-22 stands and the
+         package stays on 0.9.1136.
+       - Every tree clean and pushed: kama-audio, and kyoten, kama-graphics, kama-image and fps fast-forwarded to their
+         origins (kyoten `3608569`, kama-graphics `113285d`, kama-image `1653f6c`, fps `55cf5ab`); this one's untracked
+         `kama.lock` of 2026-12-15 left as it was. No browser left running. The Mac's claims stand: AUD-30's second part
+         and AUD-40's Linux half.
+       - **Next:**
+         1. **CI on the readying's push,** sfx's instruction record raised from `9e6f084`'s Linux count: all three
+            jobs, the bed's first whole run on Windows and macOS.
+         2. **The loop's times and sfx's on a quiet machine,** sfx's with the bed, with the reasons since their last
+            records.
+         3. **AUD-30's second part, step 4: cooldown, and sound definitions as data** (ROADMAP_DETAIL.md § AUD-30), a
+            `Sound`'s record past the first part's asked of the owner first, then test-first.
 
        **At the session of 2026-12-22** (the owner: "lets start the next session"; asked AUD-52's two questions, the
        owner asked first for the production answer and what the peers do, then took both recommendations):

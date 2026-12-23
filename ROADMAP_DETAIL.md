@@ -243,7 +243,8 @@ kyoten's fps example (KYR-65).
      - **4b. the record:** `SoundRecord` and `VariationRecord`, read and written by any std backend, and
        `Sound.fromRecord(mixer:, record:, assets:)` through the program's `SoundAssets`, a name it cannot resolve
        `AudioError::NotFound`; held on every leg by cases reading records from JSON, a layer merged. FEATURES: Sound
-       definitions as data.
+       definitions as data. *Built 2026-12-23: the record and `Sound.fromRecord`, and `examples/sfx`'s three sounds
+       defined in its `assets/sounds.json`, its golden unchanged (SPEC.md § Sound records, § `examples/sfx`).*
   5. **The lower tier's effects in Web Audio's names,** each held by goldens checked against the spec's formulas in
      float64: `BiquadFilterNode`'s eight types, `StereoPannerNode` and `DynamicsCompressorNode`; and meters, peak and RMS
      as snapshots. FEATURES: Biquad filters, Stereo panner, Compressor, Meters.

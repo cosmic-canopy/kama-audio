@@ -7582,6 +7582,12 @@ Those questions stay in kyoten's `audio.md`.
          `fromRecord` copies what it needs into the sound's state, drawn from the mixer's memory as `make` draws it;
        - the record's enums cross by their names, `StealRule`, `PickRule`, `VirtualReturn` and the lower tier's
          `DistanceModelType`, each marked to.
+       - `fromRecord` checks every value as `make` does before it asks any name, so a value out of range answers the
+         same from code and from data, then resolves each variation's buffer as it fills the sound's variations, and the
+         bus last: a name not resolved gives back what was drawn, as every refusal changes nothing (built 2026-12-23);
+       - `examples/sfx` defines its three sounds in data, `assets/sounds.json` read with its WAVs, so the record is held
+         by a golden as well as by its cases; its web code then carries std's JSON reader of them, about 11.8 KB after
+         brotli, the example's choice of format, not the package's (built 2026-12-23).
      - **Turned down:** per sound and per emitter, Unreal's Limit to Owner, a table of last plays for each emitter, for
        a case a game meets by setting no cooldown on its footsteps; from the last play's end, which no peer does and
        which a looping sound could never pass; a play queued until the cooldown passes, which no peer does and which

@@ -18,7 +18,7 @@ import { Tally, named, bufferOf, roomFor, readyIn,
          audio::sound::SoundOptions, audio::sound::Variation, audio::sound::Voice, audio::sound::StealRule,
          audio::sound::Emitter, audio::sound::EmitterOptions, std::collections::DynamicArray };
 
-export { cooldownTests };
+export { cooldownTests, constantOf };
 
 comptime float64 COOL = 0.0078125;   // 2^-7 s: 256 frames at 32,768 Hz
 

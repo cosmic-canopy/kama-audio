@@ -29,7 +29,9 @@ export { PannerNode, PannerOptions, PanningModelType, DistanceModelType, distanc
 // Web Audio's `PanningModelType`: equal-power panning, and HRTF, the binaural rung to come.
 type enum PanningModelType { EqualPower, HRTF; }
 
-// Web Audio's `DistanceModelType`: how the gain falls with the distance from the listener.
+// Web Audio's `DistanceModelType`: how the gain falls with the distance from the listener. A sound's record carries it
+// by its name (audio::sound's `SoundRecord`, decision 127).
+@generate(Serializable, Deserializable)
 type enum DistanceModelType { Linear, Inverse, Exponential; }
 
 // The gain a panner's distance model gives at `distance` from the listener (Web Audio's § Distance Effects), with its

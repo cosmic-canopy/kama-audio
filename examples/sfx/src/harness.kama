@@ -22,7 +22,7 @@ file @compileFor(!SFX_PLAYER);
 
 import {
     core::println, std::collections::DynamicArray, std::collections::FixedArray, audio::AudioBuffer, audio::AudioError,
-    QUANTUM, SCENE_FRAMES, CUES, soundsDecoded, scriptedLandings, renderScene, goldenHeld, stealsCrafted, replayScene,
+    QUANTUM, SCENE_FRAMES, CUES, SceneFiles, soundsDecoded, scriptedLandings, renderScene, goldenHeld, stealsCrafted, replayScene,
     LiveRun, recordHeld, BED_AWAY, BED_BACK, BED_STOP,
 };
 
@@ -69,7 +69,7 @@ fn string soundIn(ref AudioBuffer render, int64 from, int64 to, bool heard) {
 
 // The scene whose last play landed 40 quanta late: "" when it renders 40 quanta past the scripted scene, with sound past
 // the scene's frame SCENE_FRAMES and none in its last quantum, or what is not so.
-unsafe fn string lateRendered(ref DynamicArray<AudioBuffer> sounds) {
+unsafe fn string lateRendered(ref SceneFiles sounds) {
     DynamicArray<int64> landings = scriptedLandings();
     landings[CUES - 1] = landings[CUES - 1] + 40 * QUANTUM;
     string why = "";
@@ -86,7 +86,7 @@ unsafe fn string lateRendered(ref DynamicArray<AudioBuffer> sounds) {
 // Cues `first` to `last` made before one update, the one whose quantum begins at `last`'s scripted frame, as a late
 // frame makes them: "" when the scene renders and holds as `renderScene` holds it, each play reported where it landed
 // and the bed as those updates leave it; or why not.
-unsafe fn string madeTogether(ref DynamicArray<AudioBuffer> sounds, isize first, isize last) {
+unsafe fn string madeTogether(ref SceneFiles sounds, isize first, isize last) {
     DynamicArray<int64> landings = scriptedLandings();
     int64 at = landings[last];
     isize i = first;
@@ -133,7 +133,7 @@ fn LiveRun hitchedRun(bool steals, int64 lastStart) {
 // The 610 ms hitch's run replayed (decision 124): "" when its replay steals cues 3 and 4 by 7 and 8, as the live run
 // did, every play where it started live; and the run recorded with no steal is refused for cue 3's, and with cue 12
 // started on frame 176,700, which a play held there starts on the quantum after, for cue 12's start; or why not.
-unsafe fn string hitchReplayed(ref DynamicArray<AudioBuffer> sounds) {
+unsafe fn string hitchReplayed(ref SceneFiles sounds) {
     LiveRun run = hitchedRun(steals: true, lastStart: 176640);
     string why = "";
     Optional<AudioBuffer> replayed = replayScene(run: run, sounds: sounds, why: why);
@@ -164,8 +164,8 @@ unsafe fn string hitchReplayed(ref DynamicArray<AudioBuffer> sounds) {
 unsafe fn uint8 offline() {
     int32 failed = 0;
     string why = "";
-    Optional<DynamicArray<AudioBuffer>> decodedSounds = soundsDecoded(why: why);
-    DynamicArray<AudioBuffer> sounds = match (give decodedSounds) {
+    Optional<SceneFiles> decodedSounds = soundsDecoded(why: why);
+    SceneFiles sounds = match (give decodedSounds) {
         case Some(value: s): give s;
         case None: {
             println(s: "FAIL sfx, offline: " + why);

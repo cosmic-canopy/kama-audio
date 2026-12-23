@@ -29,7 +29,7 @@
 //   (`--select PART=SFX_PLAYER`): a worklet cannot fetch a file (decision 95, KAUD-21).
 //
 // The player's build, `--select PART=SFX_PLAYER`, leaves the harness and its golden out and ships the seven sounds
-// alone (src/player.kama). Each run's first two lines name the build and whether the harness is in, which the gate
+// and their records alone (src/player.kama). Each run's first two lines name the build and whether the harness is in, which the gate
 // holds each run to.
 
 import {

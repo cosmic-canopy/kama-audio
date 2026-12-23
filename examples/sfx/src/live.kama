@@ -23,7 +23,7 @@ import {
     audio::AudioContext, audio::AudioContextOptions, audio::AudioError, audio::AudioBuffer, audio::AudioDevice,
     audio::AudioMemory, audio::boxDevice, audio::MiniaudioDevice, audio::MiniaudioDeviceOptions, audio::DeviceError,
     audio::AudioBufferOptions, audio::sound::Mixer, audio::sound::Refusal,
-    SCENE_FRAMES, Scene, mixerOptions, soundsDecoded, hitchCrafted, replayScene, LiveRun, Tape, RecordingDevice,
+    SCENE_FRAMES, Scene, SceneFiles, mixerOptions, soundsDecoded, hitchCrafted, replayScene, LiveRun, Tape, RecordingDevice,
 };
 
 export { live };
@@ -136,7 +136,7 @@ unsafe fn string holdsCrafted() {
 // The scene played on the null device into `tape`, its frames `hitch` ms apart, or 10 for 0: each cue made once the
 // playhead passed its scripted frame, then the update; what its updates did in `run` (decision 124), its leads said,
 // and a hitched run held to its hitch (decision 112). "" or why it failed.
-unsafe fn string played(ref DynamicArray<AudioBuffer> sounds, ref Tape tape, ref LiveRun run, int32 hitch) {
+unsafe fn string played(ref SceneFiles sounds, ref Tape tape, ref LiveRun run, int32 hitch) {
     MiniaudioDeviceOptions nullOutput = MiniaudioDeviceOptions.make();
     nullOutput.nullOutput = true;
     Result<MiniaudioDevice, DeviceError> madeDevice = MiniaudioDevice.make(options: nullOutput);
@@ -204,8 +204,8 @@ unsafe fn string played(ref DynamicArray<AudioBuffer> sounds, ref Tape tape, ref
 unsafe fn uint8 live(int32 hitch) {
     if (hitch > 0) { println(s: "sfx: live, hitched: its frames ${hitch} ms apart"); }
     string why = "";
-    Optional<DynamicArray<AudioBuffer>> decodedSounds = soundsDecoded(why: why);
-    DynamicArray<AudioBuffer> sounds = match (give decodedSounds) {
+    Optional<SceneFiles> decodedSounds = soundsDecoded(why: why);
+    SceneFiles sounds = match (give decodedSounds) {
         case Some(value: s): give s;
         case None: {
             println(s: "FAIL sfx, live: " + why);

@@ -1,0 +1,24 @@
+{
+    "footstep": {
+        "randomPitch": 50,
+        "randomVolume": 2,
+        "placed": true,
+        "bus": "steps",
+        "variations": [{ "name": "step-1.wav" }, { "name": "step-2.wav" }, { "name": "step-3.wav" }, { "name": "step-4.wav" }]
+    },
+    "gunshot": {
+        "voiceLimit": 3,
+        "steal": "Oldest",
+        "placed": true,
+        "bus": "shots",
+        "variations": [{ "name": "shot-1.wav" }, { "name": "shot-2.wav" }]
+    },
+    "bed": {
+        "gain": 0.5,
+        "fade": 0.1,
+        "placed": true,
+        "loop": true,
+        "cooldown": 1,
+        "variations": [{ "name": "bed.wav" }]
+    }
+}

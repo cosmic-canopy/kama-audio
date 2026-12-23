@@ -519,6 +519,20 @@
           33532963
         ],
         "why": "sfx's bed (decisions 116 and 126, AUD-30's step 3b, 9e6f084): one voice more, a loop at an emitter of its own rendered through about two thirds of the scene with its fades and virtual the rest, 12,138,350 instructions a second of audio more than d0290a8's count of 21,394,613 (56.74 %), counted by CI's Linux job on 9e6f084 (run 51285595961), its three runs alike; a voice going virtual only once an update has read its playhead (d0290a8) had counted 316 under the record before it, sfx's voices then all real"
+      },
+      {
+        "date": "2026-12-23",
+        "kama": "0.9.1136+g856223c0",
+        "arch": "x86_64",
+        "cc": "clang 21.1.8",
+        "libc": "glibc 2.43",
+        "valgrind": "valgrind-3.26.0",
+        "runs": [
+          33533084,
+          33533084,
+          33533084
+        ],
+        "why": "the cooldown (decision 127, AUD-30's step 4a, bbf749a): a play's one comparison of its sound's frames since its last play taken against its cooldown, 121 instructions a second of audio more than 9e6f084's count of 33,532,963 (0.00036 %), counted by CI's Linux job on bbf749a (run 51397953627), the median its annotation names; a count under Valgrind is exact, as each entry's three runs have been alike; sfx's records (AUD-30's step 4b) read before its render, which the count leaves out"
       }
     ]
   }

@@ -1529,7 +1529,7 @@ sfxPlayRefused() {   # <the line it must refuse with> <argument>...: the debug p
     gateCase "the sfx player refuses '$*' by name" "build: debug"$'\n'"harness: out"$'\n'"$want"$'\n'"exit 1" "$said"
 }
 for mode in debug release; do
-    step "examples/sfx's player build, $mode (--select PART=SFX_PLAYER): no harness, its seven sounds its only assets"
+    step "examples/sfx's player build, $mode (--select PART=SFX_PLAYER): no harness, its seven sounds and their records its only assets"
     player="$OUT/sfx-player-native-$mode"
     rm -rf "$player"
     flag=""
@@ -1545,8 +1545,8 @@ for mode in debug release; do
     gateCase "the sfx player build, $mode, refuses a harness's run by name" \
         "build: $mode"$'\n'"harness: out"$'\n'"FAIL sfx: the player's build carries no harness: the run names 'offline'"$'\n'"exit 1" \
         "$said"
-    gateCase "the sfx player build, $mode, ships its seven sounds alone" \
-        "bed.wav shot-1.wav shot-2.wav step-1.wav step-2.wav step-3.wav step-4.wav" \
+    gateCase "the sfx player build, $mode, ships its seven sounds and their records alone" \
+        "bed.wav shot-1.wav shot-2.wav sounds.json step-1.wav step-2.wav step-3.wav step-4.wav" \
         "$(ls "$player/assets" 2>&1 | tr '\n' ' ' | sed 's/ $//')"
     if [ "$mode" = debug ]; then
         volumeTakes="FAIL sfx: --volume takes a whole number from 0 to 100"

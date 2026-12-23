@@ -14,7 +14,7 @@ import {
     audio::AudioContext, audio::AudioContextOptions, audio::AudioError, audio::AudioBuffer, audio::AudioDevice,
     audio::AudioMemory, audio::AudioContextState, audio::boxDevice, audio::WebAudioDevice, audio::WebAudioDeviceOptions,
     audio::DeviceError, audio::sound::Mixer, audio::sound::Refusal,
-    SCENE_FRAMES, Scene, mixerOptions, soundsDecoded,
+    SCENE_FRAMES, Scene, SceneFiles, mixerOptions, soundsDecoded,
     nowNs, onPage, instancePath, instanceModule,
 };
 
@@ -38,8 +38,8 @@ type resource PlayWeb implements App {
     // context's first update run.
     unsafe fn void begin() {
         string why = "";
-        Optional<DynamicArray<AudioBuffer>> decodedSounds = soundsDecoded(why: why);
-        DynamicArray<AudioBuffer> sounds = match (give decodedSounds) {
+        Optional<SceneFiles> decodedSounds = soundsDecoded(why: why);
+        SceneFiles sounds = match (give decodedSounds) {
             case Some(value: s): give s;
             case None: { this.fault = give why; return; }
         };

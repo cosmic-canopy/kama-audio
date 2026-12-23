@@ -31,7 +31,7 @@
 import { audio::AudioBuffer, audio::AudioError, audio::AudioMemory, audio::GainNode, audio::DistanceModelType, audio::mix::MixerState,
          audio::mix::MixerKey, audio::mix::inRange, audio::mix::MOST_FLOAT, Bus, std::memory::Shared,
          std::collections::ConstView, std::collections::FixedArray, std::memory::AllocError, std::random::Rng,
-         std::math::pow };
+         std::math::pow, SoundRecord, SoundAssets };
 
 export { Sound, SoundOptions, StealRule, PickRule, VirtualReturn, Variation, SoundMixer };
 
@@ -64,7 +64,9 @@ type resource Variation implements Copyable<This>(bare: give) {
     public const fn AudioBuffer buffer() { return copy this.held; }
 }
 
-// Which of a sound's own voices goes when a play finds it at its limit (decision 103).
+// Which of a sound's own voices goes when a play finds it at its limit (decision 103). A record carries it by its name
+// (decision 127).
+@generate(Serializable, Deserializable)
 type enum StealRule {
     Quietest,    // the quietest as heard, then the oldest: the mixer's own rule, within the sound's one priority
     Oldest,      // the oldest, however loud: never refuses a play
@@ -73,7 +75,9 @@ type enum StealRule {
 }
 
 // Where a voice of a sound comes back once it went virtual (decisions 116 and 126; the owner's names, 2026-12-22). A
-// voice paused comes back from where its pause held it whatever its sound's rule, as a pause is the program's.
+// voice paused comes back from where its pause held it whatever its sound's rule, as a pause is the program's. A record
+// carries it by its name (decision 127).
+@generate(Serializable, Deserializable)
 type enum VirtualReturn {
     Elapsed,     // where it would be had it played on, its clock running while it is virtual: the default
     FromStart,   // from its buffer's start, as a play starts; its clock runs, so a one-shot still ends while virtual
@@ -81,7 +85,9 @@ type enum VirtualReturn {
     Kill,        // never kept virtual: ended as a steal ends it, a real voice fading out over its sound's fade
 }
 
-// How a play picks among a sound's variations (decision 103). A variation weighted 0 never plays by any rule.
+// How a play picks among a sound's variations (decision 103). A variation weighted 0 never plays by any rule. A record
+// carries it by its name (decision 127).
+@generate(Serializable, Deserializable)
 type enum PickRule {
     RandomNoRepeat,   // at random by weight, never the variation played last unless it is the only one heard: the default
     Shuffle,          // at random by weight, each variation once a round, and never the last twice running across rounds
@@ -259,6 +265,32 @@ type resource SoundState {
     ~SoundState() { this.mixer.giveSound(); }
 }
 
+// `make`'s checks of a sound's weights' sum, `total`, and its `options` (decisions 103 to 106, 126 and 127): the refusal,
+// or none.
+fn Optional<AudioError> refusalOf(float64 total, SoundOptions options) {
+    if (total == 0) { return Optional::Some(value: AudioError::NotSupported); }
+        if (!inRange(value: options.gain) || !inRange(value: options.fade)) { return Optional::Some(value: AudioError::Range); }
+        if (!(options.cooldown >= 0 && options.cooldown - options.cooldown == 0)) { return Optional::Some(value: AudioError::Range); }
+        if (options.priority < 0 || options.priority > 256 || options.voiceLimit < 0) {
+            return Optional::Some(value: AudioError::Range);
+        }
+        // A spread's loudest play, its gain times 10^(spread/20), must be a finite float32 too, worked in float64.
+        if (!inRange(value: options.randomPitch) || !inRange(value: options.randomVolume)) { return Optional::Some(value: AudioError::Range); }
+        float64 loudest = cast<float64>(options.gain) * pow(x: 10.0, y: cast<float64>(options.randomVolume) / 20.0);
+        if (!(loudest <= cast<float64>(MOST_FLOAT))) { return Optional::Some(value: AudioError::Range); }
+        // A loop's times finite, as a buffer source's (Web Audio's IDL `TypeError`), so a voice node refuses neither.
+        if (!(options.loopStart - options.loopStart == 0) || !(options.loopEnd - options.loopEnd == 0)) {
+            return Optional::Some(value: AudioError::Range);
+        }
+        // A panner's own ranges (decision 106), so a placed voice's panner refuses none of them.
+        if (!(options.refDistance >= 0 && options.refDistance - options.refDistance == 0)
+            || !(options.maxDistance > 0 && options.maxDistance - options.maxDistance == 0)
+            || !(options.rolloffFactor >= 0 && options.rolloffFactor - options.rolloffFactor == 0)) {
+            return Optional::Some(value: AudioError::Range);
+        }
+    return Optional::None;
+}
+
 type resource Sound implements Copyable<This>(bare: give) {
     Shared<SoundState, AudioMemory> state;
 
@@ -279,26 +311,8 @@ type resource Sound implements Copyable<This>(bare: give) {
             total = total + cast<float64>(w);
             i = i + 1;
         }
-        if (total == 0) { return Result::Err(error: AudioError::NotSupported); }
-        if (!inRange(value: options.gain) || !inRange(value: options.fade)) { return Result::Err(error: AudioError::Range); }
-        if (!(options.cooldown >= 0 && options.cooldown - options.cooldown == 0)) { return Result::Err(error: AudioError::Range); }
-        if (options.priority < 0 || options.priority > 256 || options.voiceLimit < 0) {
-            return Result::Err(error: AudioError::Range);
-        }
-        // A spread's loudest play, its gain times 10^(spread/20), must be a finite float32 too, worked in float64.
-        if (!inRange(value: options.randomPitch) || !inRange(value: options.randomVolume)) { return Result::Err(error: AudioError::Range); }
-        float64 loudest = cast<float64>(options.gain) * pow(x: 10.0, y: cast<float64>(options.randomVolume) / 20.0);
-        if (!(loudest <= cast<float64>(MOST_FLOAT))) { return Result::Err(error: AudioError::Range); }
-        // A loop's times finite, as a buffer source's (Web Audio's IDL `TypeError`), so a voice node refuses neither.
-        if (!(options.loopStart - options.loopStart == 0) || !(options.loopEnd - options.loopEnd == 0)) {
-            return Result::Err(error: AudioError::Range);
-        }
-        // A panner's own ranges (decision 106), so a placed voice's panner refuses none of them.
-        if (!(options.refDistance >= 0 && options.refDistance - options.refDistance == 0)
-            || !(options.maxDistance > 0 && options.maxDistance - options.maxDistance == 0)
-            || !(options.rolloffFactor >= 0 && options.rolloffFactor - options.rolloffFactor == 0)) {
-            return Result::Err(error: AudioError::Range);
-        }
+        Optional<AudioError> refused = refusalOf(total: total, options: options);
+        match (refused) { case Some(value: e): { return Result::Err(error: e); } case None: {} };
         Shared<MixerState, AudioMemory> shared = mixer.stateFor(key: MixerKey.mint());
         if (!shared.hasRoom()) { return Result::Err(error: AudioError::TooManySounds); }
         AudioMemory memory = shared.memory();
@@ -314,6 +328,76 @@ type resource Sound implements Copyable<This>(bare: give) {
             held[i] = give one;
             i = i + 1;
         }
+        Bus master = mixer.masterFor(key: MixerKey.mint());
+        return Sound.assembled(shared: give shared, bus: give master, held: give held, options: options);
+    }
+
+    // A sound in `mixer` as `record` defines it (decision 127): its options, each variation's buffer resolved by its
+    // name through `assets` and weighted as the record says, and its plays on the bus the record names, resolved the
+    // same way, or the master for none; made as `make` makes one, drawing the same from the mixer's memory. Refused in
+    // this order, and then nothing changes: a voice limit `isize` cannot hold is `Range`; then `make`'s checks of the
+    // weights and the options, and every sound held, `TooManySounds`; no room for its variations, `OutOfMemory`; a
+    // variation's name `assets` does not resolve, then the bus's, `NotFound`; a bus of another mixer, `InvalidAccess`;
+    // and no room for the rest of its state, `OutOfMemory`.
+    public unsafe ctor Result<Sound, AudioError> fromRecord(SoundMixer mixer, const ref SoundRecord record, SoundAssets assets) {
+        Result<SoundOptions, AudioError> read = record.options();
+        SoundOptions options = match (read) {
+            case Ok(value: o): o;
+            case Err(error: e): { return Result::Err(error: e); }
+        };
+        isize count = record.variations();
+        float64 total = 0;
+        isize i = 0;
+        while (i < count) {
+            float32 w = record.variationWeight(index: i);
+            if (!inRange(value: w)) { return Result::Err(error: AudioError::Range); }
+            total = total + cast<float64>(w);
+            i = i + 1;
+        }
+        Optional<AudioError> refused = refusalOf(total: total, options: options);
+        match (refused) { case Some(value: e): { return Result::Err(error: e); } case None: {} };
+        Shared<MixerState, AudioMemory> shared = mixer.stateFor(key: MixerKey.mint());
+        if (!shared.hasRoom()) { return Result::Err(error: AudioError::TooManySounds); }
+        AudioMemory memory = shared.memory();
+        Result<FixedArray<Optional<Variation>, AudioMemory>, AllocError> drawn =
+            FixedArray::<Optional<Variation>, AudioMemory>.tryWithAllocator(allocator: memory, size: count);
+        FixedArray<Optional<Variation>, AudioMemory> held = match (give drawn) {
+            case Ok(value: a): give a;
+            case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
+        };
+        i = 0;
+        while (i < count) {
+            string name = record.variationName(index: i);
+            Optional<AudioBuffer> found = assets.bufferNamed(name: name);
+            AudioBuffer buffer = match (give found) {
+                case Some(value: b): give b;
+                case None: { return Result::Err(error: AudioError::NotFound); }
+            };
+            Optional<Variation> one = Optional::Some(value: Variation.make(buffer: give buffer, weight: record.variationWeight(index: i)));
+            held[i] = give one;
+            i = i + 1;
+        }
+        string busName = record.bus();
+        Bus out = mixer.masterFor(key: MixerKey.mint());
+        if (!busName.isEmpty()) {
+            Optional<Bus> named = assets.busNamed(name: busName);
+            Bus bus = match (give named) {
+                case Some(value: b): give b;
+                case None: { return Result::Err(error: AudioError::NotFound); }
+            };
+            if (!bus.madeBy(key: MixerKey.mint(), mixer: shared.where())) { return Result::Err(error: AudioError::InvalidAccess); }
+            out = give bus;
+        }
+        return Sound.assembled(shared: give shared, bus: give out, held: give held, options: options);
+    }
+
+    // The sound of `held`, its variations in its mixer's memory, playing as `options` says on `bus`, once every check has
+    // passed: its round's marks drawn, then its state boxed; `OutOfMemory` with no room for either, the mixer's place
+    // given back as its state drops.
+    private ctor Result<Sound, AudioError> assembled(Shared<MixerState, AudioMemory> shared, Bus bus,
+                                                     FixedArray<Optional<Variation>, AudioMemory> held, SoundOptions options) {
+        AudioMemory memory = shared.memory();
+        isize count = held.length();
         // A shuffle's round marks, a byte a variation; any other rule's are none, which draw nothing.
         bool shuffled = match (options.pick) { case Shuffle: true; case RandomNoRepeat: false; case Sequential: false; case Random: false; };
         Result<FixedArray<bool, AudioMemory>, AllocError> marked =
@@ -323,8 +407,7 @@ type resource Sound implements Copyable<This>(bare: give) {
             case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
         };
         // Built before its box is drawn, so a box with no room drops it, and its drop gives the place back.
-        Bus master = mixer.masterFor(key: MixerKey.mint());
-        SoundState built = SoundState.make(mixer: give shared, bus: give master, held: give held, spent: give spent,
+        SoundState built = SoundState.make(mixer: give shared, bus: give bus, held: give held, spent: give spent,
                                            options: options);
         Optional<Shared<SoundState, AudioMemory>> boxed = try new(allocator: memory) give built;
         return match (give boxed) {

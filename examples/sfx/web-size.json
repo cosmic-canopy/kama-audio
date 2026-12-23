@@ -339,6 +339,18 @@
           },
           "code": 183603,
           "why": "AUD-30's step 4a, the cooldown (decision 127): each sound's state keeps whether a play of it was taken and that play's frame, and sfx's bed is played twice with the first step, its cooldown refusing the second, AudioError's TooSoon and its message beside"
+        },
+        {
+          "date": "2026-12-23",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 131022,
+            "sfx.js": 13913,
+            "sfx-worklet.js": 50504
+          },
+          "code": 195439,
+          "why": "AUD-30's step 4b, sound definitions as data (decision 127): sfx's three sounds read from assets/sounds.json by std's JSON reader, strictly, and made by Sound.fromRecord through the scene's shelf, AudioError's NotFound and its message beside"
         }
       ]
     },
@@ -652,6 +664,17 @@
           },
           "code": 133061,
           "why": "AUD-30's step 4a, the cooldown (decision 127): each sound's state keeps whether a play of it was taken and that play's frame, and sfx's bed is played twice with the first step, its cooldown refusing the second, AudioError's TooSoon and its message beside"
+        },
+        {
+          "date": "2026-12-23",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 131272,
+            "sfx.js": 13718
+          },
+          "code": 144990,
+          "why": "AUD-30's step 4b, sound definitions as data (decision 127): sfx's three sounds read from assets/sounds.json by std's JSON reader, strictly, and made by Sound.fromRecord through the scene's shelf, AudioError's NotFound and its message beside"
         }
       ]
     }

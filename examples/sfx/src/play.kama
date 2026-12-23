@@ -13,7 +13,7 @@ import {
     audio::AudioContext, audio::AudioContextOptions, audio::AudioContextState, audio::AudioError, audio::AudioBuffer,
     audio::AudioDevice, audio::AudioMemory, audio::boxDevice, audio::MiniaudioDevice, audio::MiniaudioDeviceOptions,
     audio::DeviceError, audio::sound::Mixer, audio::sound::Refusal,
-    SCENE_FRAMES, Scene, mixerOptions, soundsDecoded,
+    SCENE_FRAMES, Scene, SceneFiles, mixerOptions, soundsDecoded,
 };
 
 export { play };
@@ -31,8 +31,8 @@ fn uint8 failed(const ref string why) {
 unsafe fn uint8 play(int32 volume) {
     println(s: "sfx: play, native");
     string why = "";
-    Optional<DynamicArray<AudioBuffer>> decodedSounds = soundsDecoded(why: why);
-    DynamicArray<AudioBuffer> sounds = match (give decodedSounds) {
+    Optional<SceneFiles> decodedSounds = soundsDecoded(why: why);
+    SceneFiles sounds = match (give decodedSounds) {
         case Some(value: s): give s;
         case None: { return failed(why: why); }
     };

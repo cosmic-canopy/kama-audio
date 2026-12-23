@@ -30,7 +30,7 @@ import {
     audio::OfflineAudioContextOptions, audio::RenderRequest, audio::RenderStatus, audio::decodeAudioData,
     audio::DecodeOptions, audio::DecodeRequest, audio::DecodeStatus,
     audio::sound::Mixer, audio::sound::MixerOptions, audio::sound::Refusal,
-    QUANTUM, SCENE_QUANTA, SCENE_FRAMES, SOUND_FILES, Scene, mixerOptions, fileName,
+    QUANTUM, SCENE_QUANTA, SCENE_FRAMES, SOUND_FILES, Scene, SceneFiles, SceneSounds, mixerOptions, fileName, soundsDefined,
 };
 
 export { cost, count };
@@ -102,8 +102,11 @@ type value Measured {
     public ctor make() { }
 }
 
-// The scene's seven sounds read and decoded into `memory`, each poll timed into `m`; or None with why.
-unsafe fn Optional<DynamicArray<AudioBuffer>> timedSounds(AudioMemory memory, ref Measured m, ref string why) {
+// The scene's files: its three sounds' records, then its seven sounds read and decoded into `memory`, each poll timed
+// into `m`; or None with why.
+unsafe fn Optional<SceneFiles> timedSounds(AudioMemory memory, ref Measured m, ref string why) {
+    Optional<SceneSounds> defined = soundsDefined(why: why);
+    SceneSounds records = match (give defined) { case Some(value: d): give d; case None: { return Optional::None; } };
     DynamicArray<AudioBuffer> sounds = DynamicArray::<AudioBuffer>.empty();
     m.decodeNs = 0;
     m.decoded = 0;
@@ -147,7 +150,7 @@ unsafe fn Optional<DynamicArray<AudioBuffer>> timedSounds(AudioMemory memory, re
         sounds.add(item: give buffer);
         i = i + 1;
     }
-    return Optional::Some(value: give sounds);
+    return Optional::Some(value: SceneFiles.of(buffers: give sounds, defined: give records));
 }
 
 // One render of the scene played `times` over, on a counted memory over `cells`, what it measured into `m`. Returns ""
@@ -157,8 +160,8 @@ unsafe fn string timedRender(UnsafePtr<int64> cells, ref Measured m, int64 times
                                           reallocate: tallyReallocate, deallocate: tallyDeallocate);
     string why = "";
     int64 before = cells[0];
-    Optional<DynamicArray<AudioBuffer>> decodedSounds = timedSounds(memory: memory, m: m, why: why);
-    DynamicArray<AudioBuffer> sounds = match (give decodedSounds) {
+    Optional<SceneFiles> decodedSounds = timedSounds(memory: memory, m: m, why: why);
+    SceneFiles sounds = match (give decodedSounds) {
         case Some(value: s): give s;
         case None: { return why; }
     };

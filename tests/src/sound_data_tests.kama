@@ -1,0 +1,573 @@
+// sound-data: a sound's definition as data (AUD-30's second part, step 4b; AGENTS.audio.md decision 127).
+// - `SoundRecord` holds `SoundOptions`' every field under its name and default, the name of the bus its plays go to,
+//   "" for the master, and its variations, each a `VariationRecord` of a buffer's name and its weight, 1 by default.
+//   `@generate` reads and writes it through any std backend: here JSON, every field optional on the wire but a
+//   variation's name, the enums by their names, and a layer merged through `mergeJsonBuffer` replacing only what it
+//   names. A record made in code, `SoundRecord.of(options:, bus:)` and `addVariation(name:, weight:)`, writes and reads
+//   back the same.
+// - `options()` reads its options, `Range` for a voice limit `isize` cannot hold, as on wasm32 one past 2^31 - 1.
+// - `Sound.fromRecord(mixer:, record:, assets:)` makes the sound it defines, as `Sound.make` makes one of the same
+//   options and buffers on the same bus: the two render sample for sample alike. Each name is resolved through the
+//   program's `SoundAssets`; one it does not know is `NotFound`, a bus of another mixer `InvalidAccess`, a value out of
+//   range answers as `make` does, before any name, and every refusal changes nothing: no block is left drawn, and the
+//   mixer's one place is still free.
+
+import { Tally, named, countedIn, roomFor, readyIn, constantOf,
+         audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer,
+         audio::AudioMemory, audio::RenderRequest, audio::DistanceModelType,
+         audio::sound::Mixer, audio::sound::MixerOptions, audio::sound::Refusal, audio::sound::Sound,
+         audio::sound::SoundOptions, audio::sound::Variation, audio::sound::Voice, audio::sound::StealRule,
+         audio::sound::PickRule, audio::sound::VirtualReturn, audio::sound::Bus, audio::sound::BusOptions,
+         audio::sound::SoundRecord, audio::sound::SoundAssets,
+         std::collections::DynamicArray, std::memory::Owned,
+         std::serialization::text::json::deserializeJsonBuffer, std::serialization::text::json::serializeJsonBuffer,
+         std::serialization::text::json::mergeJsonBuffer };
+
+export { soundDataTests };
+
+// What every case hands `fromRecord`: buffers and buses by name, each answered as a copy of what it holds.
+type resource Shelf implements SoundAssets {
+    DynamicArray<string> bufferNames;
+    DynamicArray<AudioBuffer> buffers;
+    DynamicArray<string> busNames;
+    DynamicArray<Bus> buses;
+
+    public ctor make() {
+        this.bufferNames = DynamicArray::<string>.empty();
+        this.buffers = DynamicArray::<AudioBuffer>.empty();
+        this.busNames = DynamicArray::<string>.empty();
+        this.buses = DynamicArray::<Bus>.empty();
+    }
+
+    // It answers `buffer` for `name`.
+    public fn void putBuffer(string name, AudioBuffer buffer) {
+        this.bufferNames.add(item: give name);
+        this.buffers.add(item: give buffer);
+    }
+
+    // It answers `bus` for `name`.
+    public fn void putBus(string name, Bus bus) {
+        this.busNames.add(item: give name);
+        this.buses.add(item: give bus);
+    }
+
+    public fn Optional<AudioBuffer> bufferNamed(const ref string name) {
+        isize i = 0;
+        while (i < this.bufferNames.length()) {
+            if (this.bufferNames[i] == name) { return Optional::Some(value: copy this.buffers[i]); }
+            i = i + 1;
+        }
+        return Optional::None;
+    }
+
+    public fn Optional<Bus> busNamed(const ref string name) {
+        isize i = 0;
+        while (i < this.busNames.length()) {
+            if (this.busNames[i] == name) { return Optional::Some(value: copy this.buses[i]); }
+            i = i + 1;
+        }
+        return Optional::None;
+    }
+}
+
+// A mixer of `sounds` sounds, 4 voices and 2 buses over an offline context of 1,024 frames at 32,768 Hz, 128 an update,
+// its memory `memory` and its picks drawn from `seed`; or none.
+fn Optional<Mixer<OfflineAudioContext>> dataMixer(isize sounds, AudioMemory memory, Optional<uint64> seed) {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 1024, sampleRate: 32768);
+    o.framesPerUpdate = 128;
+    o.nodeCapacity = 16;
+    o.connectionCapacity = 32;
+    o.bufferCapacity = 8;
+    MixerOptions m = MixerOptions.make();
+    m.voiceCapacity = 4;
+    m.fadeCapacity = 2;
+    m.virtualCapacity = 8;
+    m.soundCapacity = sounds;
+    m.busCapacity = 2;
+    m.emitterCapacity = 0;
+    m.memory = memory;
+    m.seed = seed;
+    roomFor(o: o, mixer: m);
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return Optional::None; } };
+    Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> rm = Mixer.make(context: give context, options: m);
+    return match (give rm) { case Ok(value: x): Optional::Some(value: give x); case Err(error: e): Optional::None; };
+}
+
+// The record `src` defines, read strictly; or none, `why` saying why.
+fn Optional<SoundRecord> recordOf(string src, ref string why) {
+    Result<SoundRecord, Owned<Error>> r = deserializeJsonBuffer::<SoundRecord>(src: give src, strict: true);
+    return match (give r) {
+        case Ok(value: x): Optional::Some(value: give x);
+        case Err(error: e): { string m = e.message(); why = "the read was refused: ${m}"; return Optional::None; }
+    };
+}
+
+// "" when `src` is refused by a strict read, or why not.
+fn string readRefused(string src, const ref string what) {
+    Result<SoundRecord, Owned<Error>> r = deserializeJsonBuffer::<SoundRecord>(src: give src, strict: true);
+    return match (give r) { case Ok(value: x): "${what} was read, where its read was due to be refused"; case Err(error: e): ""; };
+}
+
+// The JSON `record` writes, or "" with `why` saying why not.
+fn string jsonOf(const ref SoundRecord record, ref string why) {
+    Result<string, Owned<Error>> r = serializeJsonBuffer(v: record);
+    return match (give r) {
+        case Ok(value: t): give t;
+        case Err(error: e): { string m = e.message(); why = "the write was refused: ${m}"; return ""; }
+    };
+}
+
+// The options `record` reads, or none, `why` naming the refusal.
+fn Optional<SoundOptions> optionsIn(const ref SoundRecord record, ref string why) {
+    Result<SoundOptions, AudioError> r = record.options();
+    return match (r) {
+        case Ok(value: o): Optional::Some(value: o);
+        case Err(error: e): { string n = named(e: e); why = "its options were ${n}"; return Optional::None; }
+    };
+}
+
+fn string stealName(StealRule r) {
+    return match (r) { case Quietest: "Quietest"; case Oldest: "Oldest"; case RefuseNew: "RefuseNew"; case Farthest: "Farthest"; };
+}
+
+fn string pickName(PickRule r) {
+    return match (r) { case RandomNoRepeat: "RandomNoRepeat"; case Shuffle: "Shuffle"; case Sequential: "Sequential"; case Random: "Random"; };
+}
+
+fn string returnName(VirtualReturn r) {
+    return match (r) { case Elapsed: "Elapsed"; case FromStart: "FromStart"; case Resume: "Resume"; case Kill: "Kill"; };
+}
+
+fn string modelName(DistanceModelType m) {
+    return match (m) { case Linear: "Linear"; case Inverse: "Inverse"; case Exponential: "Exponential"; };
+}
+
+// "" when `got` holds `want`'s every field, or the first that differs.
+fn string sameOptions(SoundOptions got, SoundOptions want) {
+    if (got.gain != want.gain) { return "its gain was ${got.gain}, where ${want.gain} was due"; }
+    if (got.priority != want.priority) { return "its priority was ${got.priority}, where ${want.priority} was due"; }
+    if (got.fade != want.fade) { return "its fade was ${got.fade}, where ${want.fade} was due"; }
+    if (got.voiceLimit != want.voiceLimit) { return "its voice limit was ${got.voiceLimit}, where ${want.voiceLimit} was due"; }
+    string gs = stealName(r: got.steal);
+    string ws = stealName(r: want.steal);
+    if (gs != ws) { return "its steal rule was ${gs}, where ${ws} was due"; }
+    string gp = pickName(r: got.pick);
+    string wp = pickName(r: want.pick);
+    if (gp != wp) { return "its pick rule was ${gp}, where ${wp} was due"; }
+    if (got.randomPitch != want.randomPitch) { return "its random pitch was ${got.randomPitch}, where ${want.randomPitch} was due"; }
+    if (got.randomVolume != want.randomVolume) { return "its random volume was ${got.randomVolume}, where ${want.randomVolume} was due"; }
+    if (got.placed != want.placed) { return "its placed was ${got.placed}, where ${want.placed} was due"; }
+    string gm = modelName(m: got.distanceModel);
+    string wm = modelName(m: want.distanceModel);
+    if (gm != wm) { return "its distance model was ${gm}, where ${wm} was due"; }
+    if (got.refDistance != want.refDistance) { return "its ref distance was ${got.refDistance}, where ${want.refDistance} was due"; }
+    if (got.maxDistance != want.maxDistance) { return "its max distance was ${got.maxDistance}, where ${want.maxDistance} was due"; }
+    if (got.rolloffFactor != want.rolloffFactor) { return "its rolloff was ${got.rolloffFactor}, where ${want.rolloffFactor} was due"; }
+    if (got.loop != want.loop) { return "its loop was ${got.loop}, where ${want.loop} was due"; }
+    if (got.loopStart != want.loopStart) { return "its loop start was ${got.loopStart}, where ${want.loopStart} was due"; }
+    if (got.loopEnd != want.loopEnd) { return "its loop end was ${got.loopEnd}, where ${want.loopEnd} was due"; }
+    string gr = returnName(r: got.virtualReturn);
+    string wr = returnName(r: want.virtualReturn);
+    if (gr != wr) { return "its virtual return was ${gr}, where ${wr} was due"; }
+    if (got.cooldown != want.cooldown) { return "its cooldown was ${got.cooldown}, where ${want.cooldown} was due"; }
+    return "";
+}
+
+// The options every field of which `EVERY` names, none its default.
+fn SoundOptions everyOption() {
+    SoundOptions o = SoundOptions.make();
+    o.gain = 0.5;
+    o.priority = 7;
+    o.fade = 0.25;
+    o.voiceLimit = 3;
+    o.steal = StealRule::Farthest;
+    o.pick = PickRule::Shuffle;
+    o.randomPitch = 50;
+    o.randomVolume = 3;
+    o.placed = true;
+    o.distanceModel = DistanceModelType::Exponential;
+    o.refDistance = 2;
+    o.maxDistance = 50;
+    o.rolloffFactor = 0.5;
+    o.loop = true;
+    o.loopStart = 0.125;
+    o.loopEnd = 0.5;
+    o.virtualReturn = VirtualReturn::Resume;
+    o.cooldown = 0.0625;
+    return o;
+}
+
+// A record naming every field, none its default, as `serializeJsonBuffer` writes it: each field in its order.
+fn string everyField() {
+    return "{\"gain\":0.5,\"priority\":7,\"fade\":0.25,\"voiceLimit\":3,\"steal\":\"Farthest\",\"pick\":\"Shuffle\",\"randomPitch\":50,\"randomVolume\":3,\"placed\":true,\"distanceModel\":\"Exponential\",\"refDistance\":2,\"maxDistance\":50,\"rolloffFactor\":0.5,\"loop\":true,\"loopStart\":0.125,\"loopEnd\":0.5,\"virtualReturn\":\"Resume\",\"cooldown\":0.0625,\"bus\":\"sfx\",\"variations\":[{\"name\":\"a\",\"weight\":1},{\"name\":\"b\",\"weight\":2.5}]}";
+}
+
+// "" when `record` names the bus `bus` and the variations `a` weighted 1 and `b` weighted 2.5, or why not.
+fn string namesAandB(const ref SoundRecord record, const ref string bus) {
+    string b = record.bus();
+    if (b != bus) { return "its bus was \"${b}\", where \"${bus}\" was due"; }
+    isize n = record.variations();
+    if (n != 2) { return "it listed ${n} variations, where 2 were due"; }
+    string n0 = record.variationName(index: 0);
+    string n1 = record.variationName(index: 1);
+    float32 w0 = record.variationWeight(index: 0);
+    float32 w1 = record.variationWeight(index: 1);
+    if (n0 != "a" || n1 != "b") { return "its variations were named \"${n0}\" and \"${n1}\", where \"a\" and \"b\" were due"; }
+    if (w0 != 1 || w1 != 2.5) { return "its variations were weighted ${w0} and ${w1}, where 1 and 2.5 were due"; }
+    return "";
+}
+
+// A record read from nothing, "{}", and one made in code, `SoundRecord.make()`, each hold `SoundOptions`' defaults, the
+// master's bus and no variations, and write every field under its name.
+fn string readsDefaults() {
+    string want = "{\"gain\":1,\"priority\":128,\"fade\":0.01,\"voiceLimit\":0,\"steal\":\"Quietest\",\"pick\":\"RandomNoRepeat\",\"randomPitch\":0,\"randomVolume\":0,\"placed\":false,\"distanceModel\":\"Inverse\",\"refDistance\":1,\"maxDistance\":10000,\"rolloffFactor\":1,\"loop\":false,\"loopStart\":0,\"loopEnd\":0,\"virtualReturn\":\"Elapsed\",\"cooldown\":0,\"bus\":\"\",\"variations\":[]}";
+    string why = "";
+    Optional<SoundRecord> read = recordOf(src: "{}", why: why);
+    SoundRecord r = match (give read) { case Some(value: x): give x; case None: { return "\"{}\": ${why}"; } };
+    SoundRecord made = SoundRecord.make();
+    InlineArray<string>#(2) whats = ["\"{}\"", "SoundRecord.make()"];
+    isize k = 0;
+    while (k < 2) {
+        string what = copy whats[k];
+        Optional<SoundOptions> o = k == 0 ? optionsIn(record: r, why: why) : optionsIn(record: made, why: why);
+        SoundOptions got = match (o) { case Some(value: x): x; case None: { return "${what}: ${why}"; } };
+        why = sameOptions(got: got, want: SoundOptions.make());
+        if (!why.isEmpty()) { return "${what}: ${why}"; }
+        string bus = k == 0 ? r.bus() : made.bus();
+        if (!bus.isEmpty()) { return "${what} named the bus \"${bus}\", where none was due"; }
+        isize n = k == 0 ? r.variations() : made.variations();
+        if (n != 0) { return "${what} listed ${n} variations, where none were due"; }
+        string text = k == 0 ? jsonOf(record: r, why: why) : jsonOf(record: made, why: why);
+        if (!why.isEmpty()) { return "${what}: ${why}"; }
+        if (text != want) { return "${what} wrote ${text}, where ${want} was due"; }
+        k = k + 1;
+    }
+    return "";
+}
+
+// A record naming every field reads each, the enums by their names and a variation's weight 1 when it names none, and
+// writes back what it read; a variation naming no buffer, an enum's unknown name and an unknown field are refused.
+fn string readsEveryField() {
+    string why = "";
+    Optional<SoundRecord> read = recordOf(src: everyField(), why: why);
+    SoundRecord r = match (give read) { case Some(value: x): give x; case None: { return "every field: ${why}"; } };
+    Optional<SoundOptions> o = optionsIn(record: r, why: why);
+    SoundOptions got = match (o) { case Some(value: x): x; case None: { return "every field: ${why}"; } };
+    why = sameOptions(got: got, want: everyOption());
+    if (why.isEmpty()) { why = namesAandB(record: r, bus: "sfx"); }
+    if (!why.isEmpty()) { return "every field: ${why}"; }
+    string text = jsonOf(record: r, why: why);
+    if (!why.isEmpty()) { return "every field: ${why}"; }
+    string want = everyField();
+    if (text != want) { return "every field wrote back ${text}, where ${want} was due"; }
+    Optional<SoundRecord> unweighted = recordOf(src: "{\"variations\":[{\"name\":\"a\"},{\"name\":\"b\",\"weight\":2.5}]}", why: why);
+    SoundRecord u = match (give unweighted) { case Some(value: x): give x; case None: { return "a variation of no weight: ${why}"; } };
+    why = namesAandB(record: u, bus: "");
+    if (!why.isEmpty()) { return "a variation of no weight: ${why}"; }
+    why = readRefused(src: "{\"variations\":[{\"weight\":2}]}", what: "a variation naming no buffer");
+    if (why.isEmpty()) { why = readRefused(src: "{\"steal\":\"Loudest\"}", what: "a steal rule of an unknown name"); }
+    if (why.isEmpty()) { why = readRefused(src: "{\"gian\":0.5}", what: "an unknown field"); }
+    return why;
+}
+
+// A record made in code, its options and bus given and its variations added, holds them, and writes JSON that reads
+// back the same.
+fn string madeInCode() {
+    SoundRecord r = SoundRecord.of(options: everyOption(), bus: "sfx");
+    r.addVariation(name: "a", weight: 1);
+    r.addVariation(name: "b", weight: 2.5);
+    string why = "";
+    Optional<SoundOptions> o = optionsIn(record: r, why: why);
+    SoundOptions got = match (o) { case Some(value: x): x; case None: { return "made in code: ${why}"; } };
+    why = sameOptions(got: got, want: everyOption());
+    if (why.isEmpty()) { why = namesAandB(record: r, bus: "sfx"); }
+    if (!why.isEmpty()) { return "made in code: ${why}"; }
+    string text = jsonOf(record: r, why: why);
+    if (!why.isEmpty()) { return "made in code: ${why}"; }
+    string want = everyField();
+    if (text != want) { return "made in code, it wrote ${text}, where ${want} was due"; }
+    Optional<SoundRecord> back = recordOf(src: give text, why: why);
+    SoundRecord b = match (give back) { case Some(value: x): give x; case None: { return "read back: ${why}"; } };
+    Optional<SoundOptions> bo = optionsIn(record: b, why: why);
+    SoundOptions again = match (bo) { case Some(value: x): x; case None: { return "read back: ${why}"; } };
+    why = sameOptions(got: again, want: everyOption());
+    if (why.isEmpty()) { why = namesAandB(record: b, bus: "sfx"); }
+    if (!why.isEmpty()) { return "read back: ${why}"; }
+    return "";
+}
+
+// A layer merged into a record replaces only what it names, a list whole, and one wrong anywhere leaves it as it was.
+fn string layerMerged() {
+    string why = "";
+    Optional<SoundRecord> read = recordOf(src: everyField(), why: why);
+    SoundRecord r = match (give read) { case Some(value: x): give x; case None: { return "the record: ${why}"; } };
+    Result<Unit, Owned<Error>> m = mergeJsonBuffer(src: "{\"gain\":0.25,\"pick\":\"Sequential\",\"variations\":[{\"name\":\"c\"}]}",
+                                                   into: r, strict: true);
+    match (give m) {
+        case Ok(value: u): {}
+        case Err(error: e): { string msg = e.message(); return "the layer was refused: ${msg}"; }
+    };
+    Optional<SoundOptions> o = optionsIn(record: r, why: why);
+    SoundOptions got = match (o) { case Some(value: x): x; case None: { return "the merged record: ${why}"; } };
+    SoundOptions want = everyOption();
+    want.gain = 0.25;
+    want.pick = PickRule::Sequential;
+    why = sameOptions(got: got, want: want);
+    if (!why.isEmpty()) { return "merged: ${why}"; }
+    string bus = r.bus();
+    if (bus != "sfx") { return "merged, its bus was \"${bus}\", where \"sfx\" was kept"; }
+    isize n = r.variations();
+    string n0 = n == 1 ? r.variationName(index: 0) : "";
+    float32 w0 = n == 1 ? r.variationWeight(index: 0) : 0;
+    if (n != 1 || n0 != "c" || w0 != 1) { return "merged, it listed ${n} variations, the first \"${n0}\" of weight ${w0}, where \"c\" alone of 1 was due"; }
+    Result<Unit, Owned<Error>> bad = mergeJsonBuffer(src: "{\"gain\":0.125,\"steal\":\"Loudest\"}", into: r, strict: true);
+    bool refused = match (give bad) { case Ok(value: u): false; case Err(error: e): true; };
+    if (!refused) { return "a layer naming an unknown steal rule was merged"; }
+    Optional<SoundOptions> after = optionsIn(record: r, why: why);
+    SoundOptions kept = match (after) { case Some(value: x): x; case None: { return "after the refused layer: ${why}"; } };
+    why = sameOptions(got: kept, want: want);
+    if (!why.isEmpty()) { return "after the refused layer, ${why}"; }
+    return "";
+}
+
+@compileFor(ARCH_WASM32)
+fn bool sizeIs32() { return true; }
+
+@compileFor(!ARCH_WASM32)
+fn bool sizeIs32() { return false; }
+
+// A voice limit past what `isize` holds, one past 2^31 - 1 on wasm32, is Range, from `options()` and at `fromRecord`;
+// where `isize` holds it, the options hold it.
+unsafe fn string limitPastSize() {
+    string why = "";
+    Optional<SoundRecord> read = recordOf(src: "{\"voiceLimit\":2147483648,\"variations\":[{\"name\":\"a\"}]}", why: why);
+    SoundRecord r = match (give read) { case Some(value: x): give x; case None: { return "a limit of 2^31: ${why}"; } };
+    Result<SoundOptions, AudioError> o = r.options();
+    Optional<Mixer<OfflineAudioContext>> rm = dataMixer(sounds: 1, memory: AudioMemory.global(), seed: Optional::None);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Shelf shelf = Shelf.make();
+    Optional<AudioBuffer> a = constantOf(frames: 64, value: 0.5);
+    match (give a) { case Some(value: x): shelf.putBuffer(name: "a", buffer: give x); case None: { return "the buffer was refused"; } };
+    Result<Sound, AudioError> made = Sound.fromRecord(mixer: m, record: r, assets: shelf);
+    if (sizeIs32()) {
+        string n = match (o) { case Ok(value: x): ""; case Err(error: e): named(e: e); };
+        if (n != "Range") { return "on wasm32 a limit of 2^31 read options as \"${n}\", where Range was due"; }
+        return refusedAs(r: give made, want: "Range", what: "on wasm32 a sound of a limit of 2^31");
+    }
+    SoundOptions got = match (o) { case Ok(value: x): x; case Err(error: e): { string n = named(e: e); return "a limit of 2^31 was ${n}"; } };
+    int64 held = cast<int64>(got.voiceLimit);
+    if (held != 2147483648) { return "a limit of 2^31 read as ${held}"; }
+    return match (give made) { case Ok(value: s): ""; case Err(error: e): { string n = named(e: e); return "a sound of a limit of 2^31 was ${n}"; } };
+}
+
+// "" when `r` is refused with the error named `want`, or why not.
+fn string refusedAs(Result<Sound, AudioError> r, const ref string want, const ref string what) {
+    return match (give r) {
+        case Ok(value: s): "${what} was taken";
+        case Err(error: e): { string n = named(e: e); if (n == want) { return ""; } return "${what} was ${n}, not ${want}"; }
+    };
+}
+
+// The sound in `mixer` that `src` defines through `assets`, or its refusal; Range with `why` set for a read refused.
+unsafe fn Result<Sound, AudioError> soundFrom(ref Mixer<OfflineAudioContext> mixer, string src, ref Shelf assets, ref string why) {
+    Optional<SoundRecord> read = recordOf(src: give src, why: why);
+    SoundRecord r = match (give read) { case Some(value: x): give x; case None: { return Result::Err(error: AudioError::InvalidState); } };
+    return Sound.fromRecord(mixer: mixer, record: r, assets: assets);
+}
+
+// Renders three variations of levels 1/8, 2/8 and 3/8 weighted 1, 2 and 0.5, shuffled, of random pitch and volume, a
+// gain of 0.75, a limit of 2 stealing the oldest and a fade of 1 ms, on a bus of gain 0.5, played at frames 0, 128,
+// 256 and 384 of a mixer seeded 7; the sound read from a record when `fromData`, else made in code. The render of 1,024
+// frames, or none, `why` saying why.
+unsafe fn Optional<AudioBuffer> twinRender(bool fromData, ref string why) {
+    Optional<Mixer<OfflineAudioContext>> rm = dataMixer(sounds: 2, memory: AudioMemory.global(), seed: Optional::Some(value: 7));
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { why = "the mixer was refused"; return Optional::None; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { why = "the render was refused"; return Optional::None; } };
+    Shelf shelf = Shelf.make();
+    DynamicArray<Variation> list = DynamicArray::<Variation>.empty();
+    InlineArray<string>#(3) names = ["low", "mid", "high"];
+    InlineArray<float32>#(3) weights = [1, 2, 0.5];
+    isize i = 0;
+    while (i < 3) {
+        float32 level = cast<float32>(i + 1) / 8;
+        Optional<AudioBuffer> b = constantOf(frames: 4096, value: level);
+        AudioBuffer x = match (give b) { case Some(value: y): give y; case None: { why = "a buffer was refused"; return Optional::None; } };
+        list.add(item: Variation.make(buffer: copy x, weight: weights[i]));
+        shelf.putBuffer(name: copy names[i], buffer: give x);
+        i = i + 1;
+    }
+    Bus master = m.master();
+    BusOptions bo = BusOptions.make();
+    bo.gain = 0.5;
+    Result<Bus, AudioError> rb = Bus.make(mixer: m, parent: master, options: bo);
+    Bus bus = match (give rb) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); why = "the bus was ${n}"; return Optional::None; } };
+    shelf.putBus(name: "sfx", bus: copy bus);
+    Result<Sound, AudioError> made = Result::Err(error: AudioError::InvalidState);
+    if (fromData) {
+        made = soundFrom(mixer: m, src: "{\"gain\":0.75,\"fade\":0.001,\"voiceLimit\":2,\"steal\":\"Oldest\",\"pick\":\"Shuffle\",\"randomPitch\":100,\"randomVolume\":6,\"bus\":\"sfx\",\"variations\":[{\"name\":\"low\"},{\"name\":\"mid\",\"weight\":2},{\"name\":\"high\",\"weight\":0.5}]}",
+                         assets: shelf, why: why);
+    } else {
+        SoundOptions o = SoundOptions.make();
+        o.gain = 0.75;
+        o.fade = 0.001;
+        o.voiceLimit = 2;
+        o.steal = StealRule::Oldest;
+        o.pick = PickRule::Shuffle;
+        o.randomPitch = 100;
+        o.randomVolume = 6;
+        made = Sound.make(mixer: m, variations: list.view(), options: o);
+    }
+    Sound s = match (give made) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); why = "the sound was ${n} ${why}"; return Optional::None; } };
+    if (!fromData) {
+        Result<Unit, AudioError> routed = s.setBus(bus: bus);
+        match (routed) { case Ok(value: u): {} case Err(error: e): { string n = named(e: e); why = "its bus was ${n}"; return Optional::None; } };
+    }
+    isize u = 0;
+    while (u < 8) {
+        if (u < 4) {
+            Result<Voice, AudioError> p = m.play(sound: s);
+            match (p) { case Ok(value: v): {} case Err(error: e): { string n = named(e: e); why = "the play at update ${u} was ${n}"; return Optional::None; } };
+        }
+        m.update();
+        u = u + 1;
+    }
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    if (ready.isNone()) { why = "the render was not ready"; }
+    return ready;
+}
+
+// A sound read from a record renders sample for sample as one made in code of the same options and buffers, on the
+// same bus.
+unsafe fn string madeAsItsTwin() {
+    string whyData = "";
+    Optional<AudioBuffer> fromData = twinRender(fromData: true, why: whyData);
+    AudioBuffer a = match (give fromData) { case Some(value: x): give x; case None: { return "from its record, ${whyData}"; } };
+    string whyCode = "";
+    Optional<AudioBuffer> fromCode = twinRender(fromData: false, why: whyCode);
+    AudioBuffer b = match (give fromCode) { case Some(value: x): give x; case None: { return "made in code, ${whyCode}"; } };
+    InlineArray<float32>#(1024) left = [7.0; (1024)];
+    InlineArray<float32>#(1024) right = [9.0; (1024)];
+    borrow left.viewMut() as v {
+        Result<Unit, AudioError> ra = a.copyFromChannel(destination: v, channelNumber: 0, bufferOffset: 0);
+    }
+    borrow right.viewMut() as w {
+        Result<Unit, AudioError> rb = b.copyFromChannel(destination: w, channelNumber: 0, bufferOffset: 0);
+    }
+    isize f = 0;
+    bool heard = false;
+    while (f < 1024) {
+        float32 x = left[f];
+        float32 y = right[f];
+        if (x != y) { return "frame ${f} held ${x} from the record and ${y} made in code"; }
+        if (x != 0) { heard = true; }
+        f = f + 1;
+    }
+    if (!heard) { return "both renders were silent"; }
+    return "";
+}
+
+// Through the counted allocator at `cells`, "" when the sound `src` defines in `mixer` is refused with the error named
+// `want` and leaves the blocks drawn as they were, or why not.
+unsafe fn string refusedLeaving(ref Mixer<OfflineAudioContext> mixer, UnsafePtr<int64> cells, string src, ref Shelf assets,
+                                const ref string want, const ref string what) {
+    int64 blocks = cells[0];
+    string why = "";
+    Result<Sound, AudioError> r = soundFrom(mixer: mixer, src: give src, assets: assets, why: why);
+    if (!why.isEmpty()) { return "${what}: ${why}"; }
+    why = refusedAs(r: give r, want: want, what: what);
+    if (!why.isEmpty()) { return why; }
+    if (cells[0] != blocks) { return "${what} left ${cells[0]} blocks drawn, where ${blocks} were"; }
+    return "";
+}
+
+// A shelf of the buffers "a" and "b" and the bus "sfx" of `mixer`; `why` says what went wrong.
+unsafe fn Shelf shelfOf(ref Mixer<OfflineAudioContext> mixer, ref string why) {
+    Shelf shelf = Shelf.make();
+    Optional<AudioBuffer> a = constantOf(frames: 64, value: 0.5);
+    match (give a) { case Some(value: x): shelf.putBuffer(name: "a", buffer: give x); case None: { why = "a buffer was refused"; } };
+    Optional<AudioBuffer> b = constantOf(frames: 64, value: 0.25);
+    match (give b) { case Some(value: x): shelf.putBuffer(name: "b", buffer: give x); case None: { why = "a buffer was refused"; } };
+    Bus master = mixer.master();
+    Result<Bus, AudioError> rb = Bus.make(mixer: mixer, parent: master, options: BusOptions.make());
+    match (give rb) {
+        case Ok(value: x): shelf.putBus(name: "sfx", bus: give x);
+        case Err(error: e): { string n = named(e: e); why = "the bus was ${n}"; }
+    };
+    return shelf;
+}
+
+// A name the program's assets do not know, a variation's or the bus's, is NotFound; a value out of range answers as
+// `Sound.make` does, before any name; a bus of another mixer is InvalidAccess; and each refusal leaves no block drawn,
+// the mixer's one place free for the sound that is then taken.
+unsafe fn string refusals() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    UnsafePtr<int64> c = addr(of: cells[0]);
+    Optional<Mixer<OfflineAudioContext>> rm = dataMixer(sounds: 1, memory: countedIn(cells: c), seed: Optional::None);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Optional<Mixer<OfflineAudioContext>> rn = dataMixer(sounds: 1, memory: AudioMemory.global(), seed: Optional::None);
+    Mixer<OfflineAudioContext> n = match (give rn) { case Some(value: x): give x; case None: { return "the other mixer was refused"; } };
+    string why = "";
+    Shelf shelf = shelfOf(mixer: m, why: why);
+    if (!why.isEmpty()) { return why; }
+    Shelf elsewhere = shelfOf(mixer: n, why: why);
+    if (!why.isEmpty()) { return "the other mixer's ${why}"; }
+    why = refusedLeaving(mixer: m, cells: c, src: "{\"variations\":[{\"name\":\"a\"},{\"name\":\"nope\"}]}", assets: shelf,
+                         want: "NotFound", what: "a variation of an unknown name");
+    if (why.isEmpty()) {
+        why = refusedLeaving(mixer: m, cells: c, src: "{\"bus\":\"music\",\"variations\":[{\"name\":\"a\"}]}", assets: shelf,
+                             want: "NotFound", what: "a bus of an unknown name");
+    }
+    if (why.isEmpty()) {
+        why = refusedLeaving(mixer: m, cells: c, src: "{\"bus\":\"sfx\",\"variations\":[{\"name\":\"a\"}]}", assets: elsewhere,
+                             want: "InvalidAccess", what: "a bus of another mixer");
+    }
+    if (why.isEmpty()) {
+        why = refusedLeaving(mixer: m, cells: c, src: "{\"gain\":-1,\"variations\":[{\"name\":\"nope\"}]}", assets: shelf,
+                             want: "Range", what: "a gain of -1 beside an unknown name");
+    }
+    if (why.isEmpty()) {
+        why = refusedLeaving(mixer: m, cells: c, src: "{}", assets: shelf, want: "NotSupported", what: "a record of no variations");
+    }
+    if (why.isEmpty()) {
+        why = refusedLeaving(mixer: m, cells: c, src: "{\"variations\":[{\"name\":\"a\",\"weight\":0}]}", assets: shelf,
+                             want: "NotSupported", what: "a record of weights all 0");
+    }
+    InlineArray<string>#(6) ranged = ["{\"variations\":[{\"name\":\"a\",\"weight\":-1}]}",
+                                      "{\"priority\":257,\"variations\":[{\"name\":\"a\"}]}",
+                                      "{\"voiceLimit\":-1,\"variations\":[{\"name\":\"a\"}]}",
+                                      "{\"cooldown\":-1,\"variations\":[{\"name\":\"a\"}]}",
+                                      "{\"fade\":-0.5,\"variations\":[{\"name\":\"a\"}]}",
+                                      "{\"maxDistance\":0,\"variations\":[{\"name\":\"a\"}]}"];
+    isize i = 0;
+    while (why.isEmpty() && i < 6) {
+        string src = copy ranged[i];
+        why = refusedLeaving(mixer: m, cells: c, src: copy src, assets: shelf, want: "Range", what: src);
+        i = i + 1;
+    }
+    if (!why.isEmpty()) { return why; }
+    Result<Sound, AudioError> taken = soundFrom(mixer: m, src: "{\"bus\":\"sfx\",\"variations\":[{\"name\":\"a\"},{\"name\":\"b\"}]}",
+                                                assets: shelf, why: why);
+    Sound s = match (give taken) { case Ok(value: x): give x; case Err(error: e): { string k = named(e: e); return "after the refusals, the mixer's one sound was ${k} ${why}"; } };
+    return refusedAs(r: soundFrom(mixer: m, src: "{\"variations\":[{\"name\":\"a\"}]}", assets: shelf, why: why),
+                     want: "TooManySounds", what: "a second sound in a mixer of one");
+}
+
+unsafe fn void soundDataTests(ref Tally t) {
+    t.verdict(name: "sound-data: a record read from {} and one made in code hold SoundOptions' defaults, the master and no variations, and write every field",
+              why: readsDefaults());
+    t.verdict(name: "sound-data: a record reads every field, the enums by name and a weight 1 by default, writing back what it read, and a variation naming no buffer, an unknown enum name or field is refused",
+              why: readsEveryField());
+    t.verdict(name: "sound-data: a record made in code holds its options, bus and variations, and reads back the JSON it writes",
+              why: madeInCode());
+    t.verdict(name: "sound-data: a layer merged replaces only what it names, a list whole, and one wrong anywhere leaves the record as it was",
+              why: layerMerged());
+    t.verdict(name: "sound-data: a voice limit past isize is Range from options() and fromRecord, and held where isize holds it",
+              why: limitPastSize());
+    t.verdict(name: "sound-data: a sound read from a record renders sample for sample as its twin made in code, on the same bus",
+              why: madeAsItsTwin());
+    t.verdict(name: "sound-data: an unknown name is NotFound, another mixer's bus InvalidAccess, a value out of range as make answers before any name, each changing nothing",
+              why: refusals());
+}

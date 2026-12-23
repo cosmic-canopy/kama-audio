@@ -5,6 +5,26 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- A sound's definition as data (AUD-30's second part, step 4b, decision 127, 2026-12-23): `audio::sound::SoundRecord`,
+  new, a sound's options, the name of its bus and its variations, each a `VariationRecord`, new, of a buffer's name
+  and its weight, read and written by any std backend through `@generate`. The package names no format and reads no
+  file.
+  - Every field is optional on the wire, under `SoundOptions`' names and defaults, but a variation's name; the enums
+    cross by their names, `StealRule`, `PickRule`, `VirtualReturn` and `DistanceModelType` each marked to, and
+    `voiceLimit` as an `int64`. A layer of data merges into a record through std's `merge…` reads.
+  - `SoundRecord.make()`, `SoundRecord.of(options:, bus:)` and `addVariation(name:, weight:)` make one in code, and
+    `options()`, `bus()`, `variations()`, `variationName(index:)` and `variationWeight(index:)` read it, `options()`
+    `Range` for a voice limit `isize` cannot hold.
+  - `Sound.fromRecord(mixer:, record:, assets:)`, new, makes the sound a record defines, as `Sound.make` makes one of
+    the same options and buffers on the same bus, each name resolved through `SoundAssets`, a new contract the program
+    implements, `bufferNamed(name:)` and `busNamed(name:)`. A name it does not resolve is `AudioError::NotFound`, new,
+    and a bus of another mixer `InvalidAccess`; every refusal changes nothing.
+  - `examples/sfx`'s three sounds are defined in its `assets/sounds.json`, read strictly with the WAVs and made by
+    `Sound.fromRecord`, and its golden is unchanged. Its player build ships the file with the WAVs. Its web code is
+    195,439 bytes after brotli on its page build and 144,990 on its isolated build, 11,836 and 11,929 more, std's JSON
+    reader of its records and `fromRecord`; `examples/loop`'s is 126 bytes less on its page build, 90 more without the
+    WAV decoder and 46 more isolated, the new error's message, so what the WAV decoder adds is 1.4 KB.
+
 - A sound's cooldown (AUD-30's second part, step 4a, decision 127, 2026-12-23): `SoundOptions.cooldown`, new, the
   least seconds from a sound's last play taken to its next, 0 by default for none, which `Sound.cooldown()` answers.
   FMOD Studio's event Cooldown is the same rule.
@@ -18,7 +38,8 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   - A sound's state is 24 bytes more of the mixer's memory. `examples/sfx`'s bed is played twice with the first step,
     its cooldown of 1 s refusing the second, and its golden is unchanged; its web code is 183,603 bytes after brotli on
     its page build and 133,061 on its isolated build, 564 and 47 more. `examples/loop`'s is 178 bytes more on its page
-    build, 157 on its build without the WAV decoder and 26 on its isolated build, the new error's message.
+    build, 157 on its build without the WAV decoder and 26 on its isolated build, the new error's message. A play is
+    one comparison more: sfx's render 121 instructions a second of audio more on CI's Linux, 0.00036 %.
 
 - `examples/sfx`'s scene plays a bed that goes virtual and comes back (AUD-30's second part, step 3b, decisions 116
   and 126, 2026-12-23). The bed is its seventh sound, `bed.wav`, a loop of 0.5 s. It is played with the first step at

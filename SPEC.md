@@ -21,7 +21,7 @@ Decision 31 sets the first cut:
 | Module | What it holds |
 |---|---|
 | `audio` | the lower tier, Web Audio's graph under Web Audio's names, Web Audio the model and never the limit (decision 3): `AudioMemory`, with the callbacks a program's allocator is handed over as (`AllocateFn`, `ReallocateFn`, `DeallocateFn`), `BaseAudioContext`, `OfflineAudioContext`, `OfflineAudioContextOptions`, `AudioError`, `AudioNode`, `AudioDestinationNode`, `AudioParam`, `GainNode`, `ConstantSourceNode`, `ConstantSourceOptions`, `AudioBufferSourceNode`, `AudioBufferSourceOptions`, `PannerNode`, `PannerOptions`, `PanningModelType`, `DistanceModelType`, `distanceGain`, `AudioListener`, `AudioBuffer`, `AudioBufferOptions`, its write window (`SamplesWritable`, `ChannelsMut`), `RenderRequest`, `RenderStatus`; the decode, `decodeAudioData`, `DecodeRequest`, `DecodeStatus` and `DecodeOptions`; the real-time context, `AudioContext`, `AudioContextOptions`, `AudioContextState`, `AudioTimestamp` and `AudioPlaybackStats`; and the device it is handed (decisions 53 and 56), `AudioDevice`, `boxDevice`, `DeviceRender`, `DeviceRequest`, `LatencyHint`, `DeviceFormat`, `DeviceError`, `DeviceState`, `DeviceTimestamp`, `DeviceUnderruns`, `DeviceEvent`, `DeviceEventKind`, `ManualDevice`, `ManualDeviceOptions`, the page route's port (`PagePort`, `PageSegment`, `PagePostFn`, `PageReceiveFn`), natively `MiniaudioDevice` and `MiniaudioDeviceOptions`, and on the web `WebAudioDevice` and `WebAudioDeviceOptions` |
-| `audio::sound` | the upper tier (decisions 103 and 104), on the lower tier's public API alone (decision 2): `Mixer`, `MixerOptions`, `Refusal`, `Voice`, `SoundMixer`, `Sound`, `SoundOptions`, `StealRule`, `PickRule`, `VirtualReturn`, `Variation`, `Bus`, `BusOptions`, `Emitter`, `EmitterOptions`, `gainOf` and `decibelsOf` |
+| `audio::sound` | the upper tier (decisions 103 and 104), on the lower tier's public API alone (decision 2): `Mixer`, `MixerOptions`, `Refusal`, `Voice`, `SoundMixer`, `Sound`, `SoundOptions`, `StealRule`, `PickRule`, `VirtualReturn`, `Variation`, `SoundRecord`, `VariationRecord`, `SoundAssets`, `Bus`, `BusOptions`, `Emitter`, `EmitterOptions`, `gainOf` and `decibelsOf` |
 | `audio::mix` | **internal**: what a mixer and the sounds, buses and emitters made from it share, `MixerState`; where an emitter is, `EmitterPlace`, which its voices share past it; `MixerKey`, which `SoundMixer`'s members ask for, so only the package reaches that state; and the upper tier's range checks, `inRange` and `MOST_FLOAT`, `finite` and `countable` |
 | `audio::rt` | the real-time primitives that the engine and a program's own DSP share: `Ring`, `Backlog`, `SlotTable`, `SlotArray`, `TripleBuffer`, `OutputClock`, `CapacityError`, `slotOf`, `generationOf` |
 | `audio::dsp` | the DSP that the engine and a program's own share, public for `audio::rt`'s reasons (the tests program, and the DAW and speech packages, reach only public modules): `RateConverter` and `RateError` |
@@ -2515,6 +2515,8 @@ public API alone (decision 2), so a program could build it itself.
 - **A sound is what a game plays** (decision 104): `Sound.make(mixer:, variations:, options:)` returns
   `Result<Sound, AudioError>`. It is a counted resource the program owns: a copy shares it, and its last drop gives
   back its place and its state.
+- **Or it is made from data:** `Sound.fromRecord(mixer:, record:, assets:)` makes the sound a `SoundRecord` defines,
+  which any std backend reads (§ Sound records, decision 127).
 - **It is made through `SoundMixer`,** a contract each `Mixer<C>` implements, as a node is made through
   `BaseAudioContext`, so a sound's type names no context. Its three functions each ask for a `MixerKey`, which only the
   package can make: `stateFor(key:)`, the mixer's shared state; `masterFor(key:)`, its master; and `gainFor(key:)`, a
@@ -2616,6 +2618,44 @@ public API alone (decision 2), so a program could build it itself.
   is picked or drawn, so it moves no pick, round or random draw and steals no voice (§ Voices, a play's refusals).
 - **It costs a sound 24 bytes** of the mixer's memory, natively and on wasm, its state keeping whether a play was
   taken and that play's frame, and a play one comparison.
+
+### Sound records
+
+- **A sound's definition is a record, `SoundRecord`, that any std backend reads and writes** (decision 127): JSON,
+  KBIN or a program's own, through `@generate(Serializable, Deserializable)`. The package names no format and reads no
+  file, so the program chooses both, and a sound an editor or a game's content defines needs no mapping of its own.
+- **It holds `SoundOptions`' every field under its name and default** (§ `audio::sound::Sound`), each optional on the
+  wire, so a record names only what differs; `bus`, the name of the bus its plays go to, "" for the master; and
+  `variations`, a list of `VariationRecord`s, each a buffer's `name`, which it must give, and its `weight`, 1 by
+  default. The enums cross by their names: `StealRule`, `PickRule`, `VirtualReturn` and the lower tier's
+  `DistanceModelType`. `voiceLimit` crosses as an `int64`, as kama gives an `isize` no wire form.
+- **A write names every field, in this order:** `gain`, `priority`, `fade`, `voiceLimit`, `steal`, `pick`,
+  `randomPitch`, `randomVolume`, `placed`, `distanceModel`, `refDistance`, `maxDistance`, `rolloffFactor`, `loop`,
+  `loopStart`, `loopEnd`, `virtualReturn`, `cooldown`, `bus` and `variations`, each variation its `name` then its
+  `weight`. A record read from `{}` holds the defaults and writes them all.
+- **A layer of data merges into a record** through std's `merge…` reads (`mergeJsonBuffer(src:, into:, strict:)`),
+  replacing only what it names, a list of variations whole, and a layer wrong anywhere leaves the record as it was.
+- **It is made in code too:** `SoundRecord.make()`, the defaults, and `SoundRecord.of(options:, bus:)`, with
+  `addVariation(name:, weight:)` adding one after the rest. Its readers: `options()`, a `Result<SoundOptions,
+  AudioError>`, `Range` for a voice limit `isize` cannot hold, as on wasm32 one past 2^31 − 1; `bus()`; `variations()`,
+  how many it lists; and `variationName(index:)` and `variationWeight(index:)`. A `VariationRecord` is made by
+  `VariationRecord.make()` or `VariationRecord.of(name:, weight:)` and answers `name()` and `weight()`.
+- **`Sound.fromRecord(mixer:, record:, assets:)` makes the sound a record defines,** as `Sound.make` makes one of the
+  same options and buffers, set to the same bus: the two render alike, sample for sample. Each name is resolved
+  through `assets`, a `SoundAssets` the program implements: `bufferNamed(name:)`, an `Optional<AudioBuffer>`, a copy
+  sharing what the program holds, and `busNamed(name:)`, an `Optional<Bus>`, asked only for a record naming a bus. It
+  is `unsafe`, as `setBus` is.
+- **A record is the program's data, not the sound's state:** what std draws for it is the program's, and `fromRecord`
+  draws the sound's state from the mixer's memory as `make` draws it, the same blocks.
+- **Its refusals change nothing,** checked in this order:
+  - a voice limit `isize` cannot hold is `Range`;
+  - then `make`'s (§ `audio::sound::Sound`), each value checked as `make` checks it, and every sound held
+    `TooManySounds`, before any name is asked;
+  - no room in the mixer's memory for its variations is `OutOfMemory`;
+  - a variation's name `assets` does not resolve, then the bus's, is `AudioError::NotFound`, Web Audio 1.1's
+    `NotFoundError`;
+  - a bus of another mixer is `InvalidAccess`;
+  - no room for the rest of its state is `OutOfMemory`, the mixer's place given back as its state drops.
 
 ### Voices
 
@@ -4990,6 +5030,12 @@ path, with `reproducible-float` and `AUDIO_WAV` on.
     linearly into the 2,400 its noise runs on past its end, so its loop has no seam;
   - the gate holds each file to its script's bytes, and the check to 3 crafted copies of the folder: a sample changed,
     a short file and a file missing, each refused by name.
+- **Its three sounds are defined in `assets/sounds.json`** (AUD-30's step 4b, decision 127), beside the WAVs: a
+  record of each, `footstep`, `gunshot` and `bed`, its options, its bus by name and its variations by their files'
+  names (§ Sound records). The scene reads it through `std::asset` and std's JSON reader, strictly, so an unknown field
+  is refused, once with the WAVs (`soundsDecoded`), and makes each sound by `Sound.fromRecord` through its shelf
+  (`SceneShelf`): the seven buffers by their files' names, and its buses, `steps` and `shots`. The records hold what
+  the scene made its sounds with in code before them, and the golden is unchanged.
 - **Its scene** (`src/scene.kama`) is 13 cues over 144,000 frames, 1,125 quanta (3 s). A cue is a quantum and a play,
   with the changes made before it:
   - a mixer of 64 voices, and 16 voice nodes more for voices fading out, as its defaults are, its picks drawn from the
@@ -5184,9 +5230,10 @@ path, with `reproducible-float` and `AUDIO_WAV` on.
 - **Its player's web code as a player gets it is held to its record,** `examples/sfx/web-size.json`, as the loop's is
   (decisions 90 and 96): the page route's build, its wasm, JS and worklet's instance, the headline of the sound tier's
   rows in FEATURES.md, and the isolated route's, its wasm and JS, each part at brotli quality 11 without the page shell
-  or the seven sounds, each built at `--release` with its harness left out and run through Closure.
+  or the seven sounds and their records, each built at `--release` with its harness left out and run through Closure.
   `tools/update-web-size.sh --example sfx <page|isolated> "<why>"` alone writes an entry. Its worklet's instance is the
-  loop's to the byte, since the audio side renders every kind of node whichever a program makes.
+  loop's in size and code, since the audio side renders every kind of node whichever a program makes; since step 4b
+  its static data lies 12 bytes further on, which moves the addresses its code names, 18 bytes more after brotli.
 - **Its costs are measured as the loop's are** (decisions 90 and 98; `examples/sfx/cost.json`, `tools/loop-cost.mjs
   --example sfx`):
   - the harness's `sfx cost` plays the scene 8 times over on one offline context and one mixer, each time after the
@@ -7573,3 +7620,20 @@ caught 15; the one it missed was caught by a case written for it, and both were 
 - **The pauses** (3): the rule applied to a paused voice going virtual; to one virtual; a paused voice killed.
 - **`Kill`** (3): never killing; killing a real voice alone; the place a killed voice left skipped in the walk.
 - **The fade's frames** (2): counted as none; counted at 44.1 kHz, not the context's rate.
+
+### The cooldown (AUD-30's second part, step 4a, decision 127, 2026-12-23)
+
+Four of the six `cooldown` cases (`tests/src/cooldown_tests.kama`) were red against a stub that kept the option and
+answered it but refused no play: a sound keeping its cooldown and refusing one out of range, a play inside it refused
+and one at its end taken, a refusal changing nothing, and every copy sharing it. Two were written green, a play the
+sound's limit refuses leaving the cooldown and the refusals checked before it, each proved below. `examples/sfx`'s bed's
+second play with the first step was taken with a cooldown of 0, which `Scene.bedHeld` refuses.
+
+**13 mutations of the cooldown: all 13 caught** (`.scratch/aud30-step4/mutate.py a`, on a worktree of `bbf749a`, the
+tests natively in debug, four copies at once, its baseline passed first, each file restored byte for byte).
+- **The rule** (3): a play at the cooldown's end refused; the first play refused; the cooldown weighed in frames as
+  if they were seconds.
+- **The last play taken** (3): never marked; its frame never kept; marked by a play the sound's limit then refuses.
+- **The order** (2): checked before another mixer's refusal; after the pick, which draws.
+- **Its range at the make** (3): none refused; a cooldown of 0 refused; an infinite one taken.
+- **The clock and the reader** (2): weighed at 48 kHz, not the context's rate; the cooldown answered as none.

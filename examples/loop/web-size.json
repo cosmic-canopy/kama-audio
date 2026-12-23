@@ -495,6 +495,18 @@
           },
           "code": 159760,
           "why": "AUD-30's step 4a, the cooldown (decision 127): AudioError's TooSoon and its message, which the loop carries as every program that names an AudioError's message does; the worklet's instance unchanged"
+        },
+        {
+          "date": "2026-12-23",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 95336,
+            "loop.js": 13812,
+            "loop-worklet.js": 50486
+          },
+          "code": 159634,
+          "why": "AUD-30's step 4b, sound definitions as data (decision 127): AudioError's NotFound and its message, which the loop carries as every program that names an AudioError's message does, its worklet's instance too"
         }
       ]
     },
@@ -951,6 +963,17 @@
           },
           "code": 108938,
           "why": "AUD-30's step 4a, the cooldown (decision 127): AudioError's TooSoon and its message, which the loop carries as every program that names an AudioError's message does; the worklet's instance unchanged"
+        },
+        {
+          "date": "2026-12-23",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 95324,
+            "loop.js": 13660
+          },
+          "code": 108984,
+          "why": "AUD-30's step 4b, sound definitions as data (decision 127): AudioError's NotFound and its message, which the loop carries as every program that names an AudioError's message does, its worklet's instance too"
         }
       ]
     },
@@ -1436,6 +1459,18 @@
           },
           "code": 158135,
           "why": "AUD-30's step 4a, the cooldown (decision 127): AudioError's TooSoon and its message, which the loop carries as every program that names an AudioError's message does; the worklet's instance unchanged"
+        },
+        {
+          "date": "2026-12-23",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 93925,
+            "loop.js": 13814,
+            "loop-worklet.js": 50486
+          },
+          "code": 158225,
+          "why": "AUD-30's step 4b, sound definitions as data (decision 127): AudioError's NotFound and its message, which the loop carries as every program that names an AudioError's message does, its worklet's instance too"
         }
       ]
     }

@@ -1,0 +1,145 @@
+// A sound's definition as data (AUD-30's second part, step 4b; AGENTS.audio.md decision 127): `SoundRecord`, a sound's
+// `SoundOptions`, the bus its plays go to by name and its variations, each a buffer's name and its weight, read and
+// written by any std backend through `@generate`: JSON, KBIN or a program's own. The package names no format and reads
+// no file. `Sound.fromRecord(mixer:, record:, assets:)` makes the sound a record defines, each name resolved through the
+// program's `SoundAssets`.
+// - Every field is optional on the wire, with `SoundOptions`' default under `SoundOptions`' name, so a record names only
+//   what differs, and a layer of data merges into one through std's `merge…` reads, changing only what it names. A
+//   record's plays go to the bus it names, `bus`, the master for none, and a variation names its buffer, `name`, which it
+//   must, and its `weight`, 1 by default.
+// - `voiceLimit` crosses as an `int64`, as kama gives an `isize` no wire form; one `isize` cannot hold is `Range` where
+//   the record is read into options.
+// - The enums cross by their names: `StealRule`, `PickRule`, `VirtualReturn` and the lower tier's `DistanceModelType`.
+// - A record is the program's data, not the package's state: what std draws for it is the program's, and a sound made
+//   from it draws its own state from its mixer's memory, as `make` does.
+
+import { audio::AudioBuffer, audio::AudioError, audio::DistanceModelType, SoundOptions, StealRule, PickRule,
+         VirtualReturn, Bus, std::collections::DynamicArray };
+
+export { SoundRecord, VariationRecord, SoundAssets };
+
+// What a program hands `Sound.fromRecord` to resolve a record's names (decision 127): the buffer a variation names and
+// the bus a record names, each a copy sharing what the program holds, or none for a name it does not know.
+type contract SoundAssets for resource {
+    fn Optional<AudioBuffer> bufferNamed(const ref string name);
+    fn Optional<Bus> busNamed(const ref string name);
+}
+
+// One of a record's variations: its buffer's name, which it must give, and its weight, 1 by default.
+@generate(Serializable, Deserializable)
+type resource VariationRecord {
+    @field(name: "name") string named = "";
+    @field(name: "weight", default) float32 likelihood = 1;
+
+    public ctor make() {}
+
+    // The variation of the buffer named `name`, weighted `weight`.
+    public ctor of(string name, float32 weight) {
+        this.named = give name;
+        this.likelihood = weight;
+    }
+
+    // Its buffer's name, which a program's `SoundAssets` resolves.
+    public const fn string name() { return copy this.named; }
+
+    // How likely a play picks it against the others' weights.
+    public const fn float32 weight() { return this.likelihood; }
+}
+
+// A sound's definition (decision 127): its options under `SoundOptions`' names and defaults, the name of the bus its
+// plays go to, "" for the master, and its variations.
+@generate(Serializable, Deserializable)
+type resource SoundRecord {
+    @field(default) float32 gain = 1;
+    @field(default) int32 priority = 128;
+    @field(default) float32 fade = 0.01;
+    @field(default) int64 voiceLimit = 0;
+    @field(default) StealRule steal = StealRule::Quietest;
+    @field(default) PickRule pick = PickRule::RandomNoRepeat;
+    @field(default) float32 randomPitch = 0;
+    @field(default) float32 randomVolume = 0;
+    @field(default) bool placed = false;
+    @field(default) DistanceModelType distanceModel = DistanceModelType::Inverse;
+    @field(default) float64 refDistance = 1;
+    @field(default) float64 maxDistance = 10000;
+    @field(default) float64 rolloffFactor = 1;
+    @field(default) bool loop = false;
+    @field(default) float64 loopStart = 0;
+    @field(default) float64 loopEnd = 0;
+    @field(default) VirtualReturn virtualReturn = VirtualReturn::Elapsed;
+    @field(default) float64 cooldown = 0;
+    @field(name: "bus", default) string busName = "";
+    @field(name: "variations", default) DynamicArray<VariationRecord> listed = DynamicArray.withCapacity(capacity: 0);
+
+    // A record of `SoundOptions`' defaults, playing on the master, with no variations.
+    public ctor make() {}
+
+    // A record of `options`, playing on the bus named `bus`, "" for the master, with no variations.
+    public ctor of(SoundOptions options, string bus) {
+        this.gain = options.gain;
+        this.priority = options.priority;
+        this.fade = options.fade;
+        this.voiceLimit = cast<int64>(options.voiceLimit);
+        this.steal = options.steal;
+        this.pick = options.pick;
+        this.randomPitch = options.randomPitch;
+        this.randomVolume = options.randomVolume;
+        this.placed = options.placed;
+        this.distanceModel = options.distanceModel;
+        this.refDistance = options.refDistance;
+        this.maxDistance = options.maxDistance;
+        this.rolloffFactor = options.rolloffFactor;
+        this.loop = options.loop;
+        this.loopStart = options.loopStart;
+        this.loopEnd = options.loopEnd;
+        this.virtualReturn = options.virtualReturn;
+        this.cooldown = options.cooldown;
+        this.busName = give bus;
+    }
+
+    // Its variations gain the buffer named `name`, weighted `weight`, after the rest.
+    public fn void addVariation(string name, float32 weight) {
+        this.listed.add(item: VariationRecord.of(name: give name, weight: weight));
+    }
+
+    // Its options; `Range` for a voice limit `isize` cannot hold. Every other value is checked as `Sound.make` checks
+    // it, where a sound is made from it.
+    public const fn Result<SoundOptions, AudioError> options() {
+        Optional<isize> limit = try cast<isize>(this.voiceLimit);
+        SoundOptions o = SoundOptions.make();
+        match (limit) {
+            case Some(value: n): { o.voiceLimit = n; }
+            case None: { return Result::Err(error: AudioError::Range); }
+        };
+        o.gain = this.gain;
+        o.priority = this.priority;
+        o.fade = this.fade;
+        o.steal = this.steal;
+        o.pick = this.pick;
+        o.randomPitch = this.randomPitch;
+        o.randomVolume = this.randomVolume;
+        o.placed = this.placed;
+        o.distanceModel = this.distanceModel;
+        o.refDistance = this.refDistance;
+        o.maxDistance = this.maxDistance;
+        o.rolloffFactor = this.rolloffFactor;
+        o.loop = this.loop;
+        o.loopStart = this.loopStart;
+        o.loopEnd = this.loopEnd;
+        o.virtualReturn = this.virtualReturn;
+        o.cooldown = this.cooldown;
+        return Result::Ok(value: o);
+    }
+
+    // The name of the bus its plays go to, "" for the master.
+    public const fn string bus() { return copy this.busName; }
+
+    // How many variations it lists.
+    public const fn isize variations() { return this.listed.length(); }
+
+    // The name of the buffer of its variation at `index`.
+    public const fn string variationName(isize index) { return this.listed[index].name(); }
+
+    // The weight of its variation at `index`.
+    public const fn float32 variationWeight(isize index) { return this.listed[index].weight(); }
+}

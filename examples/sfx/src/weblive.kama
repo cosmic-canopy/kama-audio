@@ -26,7 +26,7 @@ import {
     audio::AudioContext, audio::AudioContextOptions, audio::AudioError, audio::AudioBuffer, audio::AudioDevice,
     audio::AudioMemory, audio::AudioContextState, audio::boxDevice, audio::WebAudioDevice, audio::WebAudioDeviceOptions,
     audio::DeviceError, audio::AudioBufferOptions, audio::sound::Mixer, audio::sound::Refusal,
-    SCENE_FRAMES, Scene, mixerOptions, soundsDecoded, hitchCrafted, replayScene, LiveRun,
+    SCENE_FRAMES, Scene, SceneFiles, mixerOptions, soundsDecoded, hitchCrafted, replayScene, LiveRun,
     nowNs, onPage, instancePath, instanceModule,
 };
 
@@ -43,7 +43,7 @@ comptime int64 TAIL = 4096;                 // the frames the tape holds past th
 comptime int64 PATIENCE_NS = 20000000000;   // the most the run waits for the scene, about 7 times its length
 
 type resource LiveWeb implements App {
-    DynamicArray<AudioBuffer> sounds;
+    SceneFiles sounds;
     Optional<Scene<AudioContext>> scene = Optional::None;
     FixedArray<float32> seenLeft;   // the newest run read, a channel each
     FixedArray<float32> seenRight;
@@ -62,7 +62,7 @@ type resource LiveWeb implements App {
     DynamicArray<int64> acted;      // each such tick's, from the recorder's first quantum on, when its cues could be made
     string fault = "";
 
-    public ctor make(DynamicArray<AudioBuffer> sounds, int32 hitch) {
+    public ctor make(SceneFiles sounds, int32 hitch) {
         this.sounds = give sounds;
         this.hitch = cast<int64>(hitch) * 1000000;
         this.seenLeft = FixedArray.make(size: cast<isize>(RUN));
@@ -522,8 +522,8 @@ unsafe fn uint8 live(int32 hitch) {
     println(s: "sfx: live, web, on the ${route} route");
     if (hitch > 0) { println(s: "sfx: live, hitched: its frames ${hitch} ms apart"); }
     string why = "";
-    Optional<DynamicArray<AudioBuffer>> decodedSounds = soundsDecoded(why: why);
-    DynamicArray<AudioBuffer> sounds = match (give decodedSounds) {
+    Optional<SceneFiles> decodedSounds = soundsDecoded(why: why);
+    SceneFiles sounds = match (give decodedSounds) {
         case Some(value: s): give s;
         case None: {
             println(s: "FAIL sfx, live, web: " + why);

@@ -45,7 +45,9 @@
 //   -60 dB and is displaced at the count only by one 3 dB louder or of a higher priority. A paused voice is not heard,
 //   and goes virtual once its pause has been heard. A voice going virtual fades out on its node over its sound's fade,
 //   as a steal's does, and its clock goes on from where the node read, through its loop, so a one-shot that ends while
-//   virtual is freed; one coming back starts on a node where its clock is, fading in on its voice's gain over the same.
+//   virtual is freed; one whose start no update has read yet, landed after the frame it was started at as a live run's
+//   play does, stays real until an update has, so its clock is always set from a playhead read. One coming back starts
+//   on a node where its clock is, fading in on its voice's gain over the same.
 //   A play weighed short of the real ones is virtual from its first frame, its clock running from there; one weighed in
 //   with no node free waits, its clock held at its first frame, so that it is heard whole once a node is free. Where a
 //   voice comes back is its sound's `VirtualReturn`: by default where it would be, as above; `FromStart` from its
@@ -1216,7 +1218,10 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
         while (j < this.live.count()) {
             this.workedCount = this.workedCount + 1;
             isize slot = this.live.at(index: j);
-            // A voice not chosen and not paused whose sound's rule is `Kill` is ended, a real one as a steal ends it.
+            // A voice not chosen and not paused whose sound's rule is `Kill` is ended, a real one as a steal ends
+            // it. A real one goes virtual once an update has read where its playback is, so its clock is counted
+            // from there: one whose start no update has read, landed after the frame it was started at, stays real
+            // until one has.
             int64 kill = 0;
             bool goes = false;
             match (this.voices[slot]) {
@@ -1226,7 +1231,7 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
                         if (kills) {
                             kill = v.id();
                         } else if (v.real()) {
-                            goes = true;
+                            goes = v.position().isSome();
                         } else {
                             v.idle(frame: now);
                         }

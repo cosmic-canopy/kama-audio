@@ -2783,7 +2783,10 @@ voice too quiet to hear and a paused voice cost no render, and none is lost at t
 - **A real voice not chosen goes virtual:** its node fades out over its sound's fade from the quantum the update lands
   in, as a steal's fade does, and plays it out, free once an update reads its end (decision 121). The voice keeps its
   slot and its row, and its clock is set from its node's playhead as that update read it. A fade the graph refuses,
-  with the backlog full, leaves it real, to go at the next update.
+  with the backlog full, leaves it real, to go at the next update. A voice whose start no update has read yet stays
+  real, its start landing after the frame it was started at, as a live run's play lands after its update's playhead:
+  it goes at the first update that has read its playhead, so its clock is always set from a playhead read and counts
+  from where its start landed.
 - **A virtual voice's clock** counts where its playhead would be: its buffer's frame when it went virtual, moved on by
   its step a frame of the context's, two to the detune over 1,200 times its buffer's rate over the context's, as the
   engine's playhead steps at a playback rate of 1, clamped to 1,024; looping, wrapped into its loop as the engine wraps
@@ -2822,13 +2825,13 @@ voice too quiet to hear and a paused voice cost no render, and none is lost at t
     places, 760 B natively, and the ranking's heap a pointer's width a real voice; so `examples/sfx`'s default mixer
     draws 407,696 B natively and 291,512 B on wasm32, where it drew 57,472 and 39,848 keeping 64, 16 B of it its two
     sounds' return rules;
-  - **work** (`.scratch/aud30-step3b/cost/`: a mixer of 64 real voices playing one looping sound at one level, counted
-    under cachegrind at 200 and 400 updates of 128 frames offline, the difference over 200, natively at `--release` on
-    Linux aarch64): with 64 voices, all real, an update executes 1,280,060 instructions, render and mixer, 12,602 more
-    than before the virtual voices, the weighing's 197 a voice; with 512, 448 of them virtual, 1,756,584, each
-    virtual voice 1,064, 26 of them its sound's return rule read, about a nineteenth of what a real one costs, in the
-    heap's worst case, every voice weighed taking the place of the least chosen.
-- **Tested** with the twenty-eight `virtual-voices` cases (`tests/src/virtual_tests.kama`). Of the nineteen of the
+  - **work** (on 2026-12-23, `.scratch/aud30-step3b/cost/`: a mixer of 64 real voices playing one looping sound at
+    one level, counted under cachegrind at 200 and 400 updates of 128 frames offline, the difference over 200,
+    natively at `--release` on Linux aarch64): with 64 voices, all real, an update executes 1,280,124 instructions,
+    render and mixer, 12,666 more than before the virtual voices, the weighing's 198 a voice; with 512, 448 of them
+    virtual, 1,757,096, each virtual voice 1,065, 26 of them its sound's return rule read, about a nineteenth of what
+    a real one costs, in the heap's worst case, every voice weighed taking the place of the least chosen.
+- **Tested** with the twenty-nine `virtual-voices` cases (`tests/src/virtual_tests.kama`). Of the nineteen of the
   voices themselves, ten were seen red against a stub that kept the count and answered no voice virtual, and nine
   written green and proved by mutation (§ Proved by mutation, The virtual voices): the heap's order, the clock's step,
   a fade out refused, a node's level after a fade in, a waiting play outranked, a comeback waiting for a node, a paused
@@ -2837,7 +2840,8 @@ voice too quiet to hear and a paused voice cost no render, and none is lost at t
   return rules, six were seen red against a stub whose every sound answered `Elapsed`, two, a play of `Kill` waiting
   for a node and a paused voice whatever its rule, written green and proved by mutation, and one, a voice of
   `FromStart` back at the very next update, written for a mutation the first run did not catch (§ Proved by
-  mutation, Each sound's return):
+  mutation, Each sound's return). One more was seen red against the code before it: a voice outranked before an
+  update has read its start, which went virtual counting its clock from the frame it was started at:
   - a mixer keeps 512 voices by default, a `virtualCapacity` of `voiceCapacity` taken and one below it `NotSupported`;
   - in a mixer of 2 real voices a third play as loud is virtual, at 128 frames after its play, with no start; once a
     real voice is stopped it comes back at frame 512 at its buffer's frame 384, its first start then, heard so;
@@ -2852,6 +2856,9 @@ voice too quiet to hear and a paused voice cost no render, and none is lost at t
     frames beside the play, and once that play is stopped fades back in over the same to its level, sample for sample;
   - a voice whose bus drops below −60 dB with the backlog full, so its fade out is refused, stays real at that update
     and goes virtual at the next;
+  - a ramp whose play's calls are held to frame 256, outranked by a play of a higher priority at the next update,
+    before any update has read its start, stays real at that update, and by frame 1,024 is virtual at its frame 768,
+    its clock counted from where its start landed, its start read as 256;
   - a voice that came back fading in leaves its node set to its level: a play of its sound again on that node, played
     out, is started with room for three commands, its level not set again;
   - a voice of a ramp looping its frames 750 to 1,500, made virtual at frame 256, answers its frame 1,298 at frame

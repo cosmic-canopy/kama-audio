@@ -28,7 +28,9 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   - Each update weighs every voice once, as a steal weighs it, a real voice 3 dB louder than it is heard, and renders
     the `voiceCapacity` most important weighed at −57 dB or more. A voice going virtual fades out over its sound's
     fade; one coming back starts where its clock says, through its loop, its rate and its detune, and fades in over
-    the same. A one-shot whose end passes while it is virtual ends.
+    the same. A one-shot whose end passes while it is virtual ends. A voice whose start no update has read yet stays
+    real until one has, so its clock always counts from where its start landed, which in a live run is after the
+    frame it was started at.
   - A paused voice goes virtual once its pause is heard, keeping its place, and comes back on its resume from where it
     held, fading in on its gain: it reads on a frame further than a voice resumed on its node did.
   - `Mixer.isVirtual(voice:)`, new. `position(voice:)` answers a virtual voice's clock, and 0 s for a play waiting for

@@ -7436,6 +7436,12 @@ Those questions stay in kyoten's `audio.md`.
          fade;
        - a fade out the graph refuses, with the backlog full, leaves the voice real on its node, to go virtual at the
          next update, as a move the graph refuses is tried again;
+       - a real voice not chosen whose start no update has read yet stays real on its node until an update has read
+         its playhead, so its clock is always set from a playhead read and counts from where its start landed. In a
+         live run a play lands after its update's playhead, by a whole update in a hitch, and a voice outranked at the
+         update after its start counted its clock from the frame it was started at, ahead by that much: sfx's bed
+         found it in its replay of a run hitched by 610 ms, its clock 29,440 frames ahead. Re-basing the clock once the
+         start's frame is read was turned down: it must undo each hold and run made on the clock before that read;
        - `FromStart` comes back with no fade in, as a play starts, its clock still counted while it is virtual, so a
          one-shot of it ends as one of `Elapsed` does;
        - `Resume` is held where its fade out leaves its playhead, as a pause is, so nothing is heard twice, and comes

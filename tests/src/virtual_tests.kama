@@ -233,10 +233,13 @@ unsafe fn string pastTheRealVoices() {
 // ---- the threshold and the margin -------------------------------------------------------------------------------------
 
 // A voice heard below −60 dB goes virtual at any count, one at −59.2 dB staying real; it comes back only above −57 dB,
-// not at −57.7; and a play heard at −57.7 dB starts virtual.
+// not at −57.7; and a play heard at −57.7 dB starts virtual. Rendered, as a voice goes virtual only once an update
+// has read its playhead.
 unsafe fn string belowTheThreshold() {
     Optional<Mixer<OfflineAudioContext>> rm = keptMixer(voices: 4, spares: 2, kept: 8, length: 2048);
     Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    match (give started) { case Ok(value: q): {} case Err(error: e): { return "the render was refused"; } };
     Bus master = m.master();
     BusOptions bo = BusOptions.make();
     bo.gain = 1;
@@ -282,10 +285,12 @@ unsafe fn string belowTheThreshold() {
 
 // In a mixer of one real voice, a play heard 2.9 dB louder than the voice playing stays virtual; one 3.05 dB louder
 // takes its place; and one quieter of a higher priority takes that one's. Two voice nodes spare, so each voice chosen
-// finds one at rest at its update.
+// finds one at rest at its update. Rendered, as a voice goes virtual only once an update has read its playhead.
 unsafe fn string marginAtTheCount() {
     Optional<Mixer<OfflineAudioContext>> rm = keptMixer(voices: 1, spares: 2, kept: 8, length: 2048);
     Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    match (give started) { case Ok(value: q): {} case Err(error: e): { return "the render was refused"; } };
     Result<Sound, AudioError> ma = keptSound(mixer: m, frames: 100, value: 0.5, ramp: false, options: heardAs(gain: 0.5, priority: 128, loop: true, fade: 0));
     Sound a = match (give ma) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the first sound was ${n}"; } };
     Result<Sound, AudioError> mb = keptSound(mixer: m, frames: 100, value: 0.5, ramp: false, options: heardAs(gain: 0.7, priority: 128, loop: true, fade: 0));
@@ -1168,6 +1173,41 @@ unsafe fn string comesBackBy(VirtualReturn rule, int64 virtualAt, int64 backFrom
 // fade in, as a play starts.
 unsafe fn string fromStartComesBack() { return comesBackBy(rule: VirtualReturn::FromStart, virtualAt: 896, backFrom: 0, fades: false); }
 
+// A ramp whose play's calls are held to frame 256, so its start lands two quanta after the update that started it, as a
+// live run's play lands after its update's playhead, outranked by a play of a higher priority at the next update,
+// before any update has read its start: "" when it stays real at that update, goes virtual only once an update has
+// read its playhead, and its clock then counts from where its start landed, its frame 768 at frame 1,024.
+unsafe fn string leavesOnceRead() {
+    Optional<Mixer<OfflineAudioContext>> rm = keptMixer(voices: 1, spares: 1, kept: 4, length: 2048);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    Result<Sound, AudioError> ma = keptSound(mixer: m, frames: 4000, value: 0, ramp: true, options: heardAs(gain: 1, priority: 128, loop: false, fade: 0.0078125));
+    Sound a = match (give ma) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the ramp was ${n}"; } };
+    Result<Sound, AudioError> mb = keptSound(mixer: m, frames: 100, value: 0.25, ramp: false, options: heardAs(gain: 1, priority: 64, loop: true, fade: 0));
+    Sound b = match (give mb) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the higher sound was ${n}"; } };
+    string why = "";
+    Result<Unit, AudioError> held = m.context().holdUntil(time: cast<float64>(256) / 48000);
+    match (held) {
+        case Ok(value: u): {}
+        case Err(error: e): { string n = named(e: e); return "the hold was ${n}"; }
+    };
+    Voice va = keptVoice(r: m.play(sound: a), why: why, what: "the ramp's play");
+    m.update();
+    Voice vb = keptVoice(r: m.play(sound: b), why: why, what: "the higher play");
+    m.update();
+    if (why.isEmpty()) { why = virtualAs(mixer: m, voice: va, want: false, what: "the ramp's voice, its start not yet read, beside a higher priority"); }
+    if (!why.isEmpty()) { return why; }
+    updated(mixer: m, n: 6);
+    why = virtualAs(mixer: m, voice: va, want: true, what: "the ramp's voice at frame 1,024, beside the higher priority");
+    if (why.isEmpty()) { why = positionAs(mixer: m, voice: va, frames: 768, what: "the virtual ramp at frame 1,024"); }
+    if (!why.isEmpty()) { return why; }
+    Optional<int64> first = m.startFrame(voice: va);
+    int64 landed = match (first) { case Some(value: f): f; case None: -1; };
+    if (landed != 256) { return "the ramp's start was read as frame ${landed}, where its calls were held to 256"; }
+    return "";
+}
+
 // A voice of `FromStart` made virtual at frame 256, the play that outranked it stopped before the next update, comes
 // back at that update, frame 384, a spare voice node free, from its buffer's start with no fade in: marked so as it went
 // virtual, with no update between to mark it, sample for sample.
@@ -1547,6 +1587,8 @@ unsafe fn void virtualTests(ref Tally t) {
               why: fromStartComesBack());
     t.verdict(name: "virtual-voices: a voice of FromStart outranked comes back from its start at the very next update, with no fade in",
               why: fromStartAtTheNextUpdate());
+    t.verdict(name: "virtual-voices: a voice outranked before an update has read its start stays real, and goes virtual counted from where its start landed",
+              why: leavesOnceRead());
     t.verdict(name: "virtual-voices: a voice of Resume is held where its fade out left it, and comes back from there, fading in",
               why: resumeComesBack());
     t.verdict(name: "virtual-voices: past the real voices one-shots of Elapsed and FromStart end, one of Resume is held, and both come back from their start",

@@ -533,6 +533,20 @@
           33533084
         ],
         "why": "the cooldown (decision 127, AUD-30's step 4a, bbf749a): a play's one comparison of its sound's frames since its last play taken against its cooldown, 121 instructions a second of audio more than 9e6f084's count of 33,532,963 (0.00036 %), counted by CI's Linux job on bbf749a (run 51397953627), the median its annotation names; a count under Valgrind is exact, as each entry's three runs have been alike; sfx's records (AUD-30's step 4b) read before its render, which the count leaves out"
+      },
+      {
+        "date": "2026-12-24",
+        "kama": "0.9.1136+g856223c0",
+        "arch": "x86_64",
+        "cc": "clang 21.1.8",
+        "libc": "glibc 2.43",
+        "valgrind": "valgrind-3.26.0",
+        "runs": [
+          33533338,
+          33533338,
+          33533338
+        ],
+        "why": "sfx's records (decision 127, AUD-30's step 4b, 918e297), which change no line its render runs: 254 instructions a second of audio more than bbf749a's count of 33,533,084 (0.00076 %), counted by CI's Linux job on 918e297 (run 51410344463), its three runs alike. Both commits counted in kama-dev's Ubuntu 24.04 on aarch64 (clang 18.1.3, glibc 2.39, Valgrind 3.22.0), each built at --release with its symbols kept (.scratch/ci918/), differ only where clang compiled unchanged code otherwise: at 918e297 it inlines kama's access check (kama_access_scan) into the engine's Samples.writeRuns, whose out-of-line calls, 2,250 a pass of the scene, were 14,463 instructions a second, writeRuns itself 5,625 fewer, ContextState.flush 1,500 more and the scene's update 375 more, glibc's allocator a few dozen either way: 18,296 a second fewer there, where CI's x86_64 counts 254 more; the program laid out anew, no work added"
       }
     ]
   }

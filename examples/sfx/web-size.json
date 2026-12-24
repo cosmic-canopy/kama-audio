@@ -375,6 +375,18 @@
           },
           "code": 196671,
           "why": "The makes' options not finite refused as Range (2026-12-24), as Web Audio's IDL refuses them: a voice's make checks its source's playbackRate and detune, its gain and its spatialBlend, its loop points' check now the buffer source's, shared through audio::graph's playbackFinite. Here 41 B less, the wasm alone, the worklet's instance unchanged. The loop's builds are unchanged to the byte: its options are the defaults, so its release build folds the checks away."
+        },
+        {
+          "date": "2026-12-24",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 131458,
+            "sfx.js": 13942,
+            "sfx-worklet.js": 51067
+          },
+          "code": 196467,
+          "why": "The stereo panner's frame written in each of its two render loops again (the panner's and the voice's place, and the stereo panner's), the law still Pan's alone (leftOf, rightOf): placeFrame, a method of the engine's called by both, was compiled out of line, its pan copied and the block's place read again at every frame, 3.03 % of sfx's render instructions on CI's Linux job on 6842cad (run 51652008020); with it the loop's web code is 183 B less after brotli on its page build, 192 without WAV and 171 isolated, and sfx's 204 less on its page build and 40 more isolated."
         }
       ]
     },
@@ -721,6 +733,17 @@
           },
           "code": 145296,
           "why": "The makes' options not finite refused as Range (2026-12-24), as Web Audio's IDL refuses them: a voice's make checks its source's playbackRate and detune, its gain and its spatialBlend, its loop points' check now the buffer source's, shared through audio::graph's playbackFinite. Here 45 B less, all in the wasm."
+        },
+        {
+          "date": "2026-12-24",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 131618,
+            "sfx.js": 13718
+          },
+          "code": 145336,
+          "why": "The stereo panner's frame written in each of its two render loops again (the panner's and the voice's place, and the stereo panner's), the law still Pan's alone (leftOf, rightOf): placeFrame, a method of the engine's called by both, was compiled out of line, its pan copied and the block's place read again at every frame, 3.03 % of sfx's render instructions on CI's Linux job on 6842cad (run 51652008020); with it the loop's web code is 183 B less after brotli on its page build, 192 without WAV and 171 isolated, and sfx's 204 less on its page build and 40 more isolated."
         }
       ]
     }

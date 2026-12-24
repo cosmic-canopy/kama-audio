@@ -1221,6 +1221,10 @@ type resource Engine {
     //   places it; and otherwise it is heard as the speakers hear it, each of the destination's channels the unpanned
     //   and the placed, each mixed to the destination's channels by the speaker rules, blended in gain, `(1 - blend)`
     //   and `blend`, its value clamped at each frame, worked in float64 and rounded once.
+    // - **Each frame's reads and writes are written in its loop,** here and in `renderStereoPanner`, the law itself
+    //   `Pan`'s (`leftOf`, `rightOf`), which clang inlines: kama has no inline attribute, and a method of `this` taking
+    //   the frame, called from both loops, is compiled out of line, its pan copied and the block's place read again at
+    //   every frame, 3 % of sfx's render (CI's Linux count on 6842cad, 2026-12-24).
     @noheap fn void pan(int64 slot, ref InlineArray<int64>#(20) ps, Cursor bc, int64 blend, bool blendSteady,
                         float64 level) {
         // Positions 0 to 2, then the listener's nine, 11 to 19.
@@ -1265,27 +1269,20 @@ type resource Engine {
                 }
                 pan = panOf(values: values, stereo: stereo, model: model, near: near, most: most, rolloff: rolloff);
             }
-            this.placeFrame(left: left + i, right: right + i, stereo: stereo, folded: folded, pan: pan);
+            float64 inL = cast<float64>(this.blocks[left + i]);
+            float64 inR = stereo ? cast<float64>(this.blocks[right + i]) : 0;
+            float64 outL = pan.leftOf(l: inL, r: inR, stereo: stereo);
+            float64 outR = pan.rightOf(l: inL, r: inR, stereo: stereo);
+            if (folded) {
+                this.blocks[left + i] = cast<float32>(0.5 * (outL + outR) * pan.gain);
+            } else {
+                this.blocks[left + i] = cast<float32>(outL * pan.gain);
+                this.blocks[right + i] = cast<float32>(outR * pan.gain);
+            }
             i = i + 1;
         }
         this.outputs[slot].channels = folded ? 1 : 2;
         if (folded) { this.downMixedCount = this.downMixedCount + 1; }
-    }
-
-    // One frame of a block panned in place, its left sample at `left` and its right at `right` (read only for a `stereo`
-    // block, written only when not `folded`): its pan's outputs (`Pan`), times its gain, worked in float64 and rounded
-    // once; `folded`, in nodes of one channel, their down-mix, half of each.
-    @noheap fn void placeFrame(int64 left, int64 right, bool stereo, bool folded, Pan pan) {
-        float64 inL = cast<float64>(this.blocks[left]);
-        float64 inR = stereo ? cast<float64>(this.blocks[right]) : 0;
-        float64 outL = pan.leftOf(l: inL, r: inR, stereo: stereo);
-        float64 outR = pan.rightOf(l: inL, r: inR, stereo: stereo);
-        if (folded) {
-            this.blocks[left] = cast<float32>(0.5 * (outL + outR) * pan.gain);
-        } else {
-            this.blocks[left] = cast<float32>(outL * pan.gain);
-            this.blocks[right] = cast<float32>(outR * pan.gain);
-        }
     }
 
     // A stereo panner (AUD-30's second part, step 5a; Web Audio's § StereoPannerNode): its input, at most two channels
@@ -1308,7 +1305,16 @@ type resource Engine {
                 this.automation.advance(c: c, parameter: p, frame: frame);
                 pan = stereoPanOf(pan: cast<float32>(this.automation.valueOf(c: c, parameter: p, frame: frame)), stereo: stereo);
             }
-            this.placeFrame(left: left + i, right: right + i, stereo: stereo, folded: folded, pan: pan);
+            float64 inL = cast<float64>(this.blocks[left + i]);
+            float64 inR = stereo ? cast<float64>(this.blocks[right + i]) : 0;
+            float64 outL = pan.leftOf(l: inL, r: inR, stereo: stereo);
+            float64 outR = pan.rightOf(l: inL, r: inR, stereo: stereo);
+            if (folded) {
+                this.blocks[left + i] = cast<float32>(0.5 * (outL + outR) * pan.gain);
+            } else {
+                this.blocks[left + i] = cast<float32>(outL * pan.gain);
+                this.blocks[right + i] = cast<float32>(outR * pan.gain);
+            }
             i = i + 1;
         }
         this.outputs[slot].channels = folded ? 1 : 2;

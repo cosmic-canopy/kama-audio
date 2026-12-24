@@ -519,6 +519,18 @@
           },
           "code": 160869,
           "why": "AUD-30's step 5a, StereoPannerNode (decision 128): the engine's render carries the stereo panner whatever a program makes, as it does each node. Measured on the loop's isolated build with each part taken out: of its 570 B, the stereo panner's render 313, the equal-power law written once for the panner, the voice and it, Pan's own and called, 87 (decision 119), and its kind's arms in the engine's and the commands' matches the rest, about 170; the program side's StereoPannerNode is not linked, since the example makes none. The page build counts the engine twice, in the program's wasm and the worklet's instance. Here +1,235 B: the wasm +591, the worklet +655, the JS -11."
+        },
+        {
+          "date": "2026-12-24",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 95836,
+            "loop.js": 13812,
+            "loop-worklet.js": 51038
+          },
+          "code": 160686,
+          "why": "The stereo panner's frame written in each of its two render loops again (the panner's and the voice's place, and the stereo panner's), the law still Pan's alone (leftOf, rightOf): placeFrame, a method of the engine's called by both, was compiled out of line, its pan copied and the block's place read again at every frame, 3.03 % of sfx's render instructions on CI's Linux job on 6842cad (run 51652008020); with it the loop's web code is 183 B less after brotli on its page build, 192 without WAV and 171 isolated, and sfx's 204 less on its page build and 40 more isolated."
         }
       ]
     },
@@ -997,6 +1009,17 @@
           },
           "code": 109554,
           "why": "AUD-30's step 5a, StereoPannerNode (decision 128): the engine's render carries the stereo panner whatever a program makes, as it does each node. Measured on the loop's isolated build with each part taken out: of its 570 B, the stereo panner's render 313, the equal-power law written once for the panner, the voice and it, Pan's own and called, 87 (decision 119), and its kind's arms in the engine's and the commands' matches the rest, about 170; the program side's StereoPannerNode is not linked, since the example makes none. Here +570 B, all in the wasm."
+        },
+        {
+          "date": "2026-12-24",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 95723,
+            "loop.js": 13660
+          },
+          "code": 109383,
+          "why": "The stereo panner's frame written in each of its two render loops again (the panner's and the voice's place, and the stereo panner's), the law still Pan's alone (leftOf, rightOf): placeFrame, a method of the engine's called by both, was compiled out of line, its pan copied and the block's place read again at every frame, 3.03 % of sfx's render instructions on CI's Linux job on 6842cad (run 51652008020); with it the loop's web code is 183 B less after brotli on its page build, 192 without WAV and 171 isolated, and sfx's 204 less on its page build and 40 more isolated."
         }
       ]
     },
@@ -1506,6 +1529,18 @@
           },
           "code": 159248,
           "why": "AUD-30's step 5a, StereoPannerNode (decision 128): the engine's render carries the stereo panner whatever a program makes, as it does each node. Measured on the loop's isolated build with each part taken out: of its 570 B, the stereo panner's render 313, the equal-power law written once for the panner, the voice and it, Pan's own and called, 87 (decision 119), and its kind's arms in the engine's and the commands' matches the rest, about 170; the program side's StereoPannerNode is not linked, since the example makes none. The page build counts the engine twice, in the program's wasm and the worklet's instance. Here +1,023 B: the wasm +355, the worklet +655, the JS +13."
+        },
+        {
+          "date": "2026-12-24",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 94190,
+            "loop.js": 13828,
+            "loop-worklet.js": 51038
+          },
+          "code": 159056,
+          "why": "The stereo panner's frame written in each of its two render loops again (the panner's and the voice's place, and the stereo panner's), the law still Pan's alone (leftOf, rightOf): placeFrame, a method of the engine's called by both, was compiled out of line, its pan copied and the block's place read again at every frame, 3.03 % of sfx's render instructions on CI's Linux job on 6842cad (run 51652008020); with it the loop's web code is 183 B less after brotli on its page build, 192 without WAV and 171 isolated, and sfx's 204 less on its page build and 40 more isolated."
         }
       ]
     }

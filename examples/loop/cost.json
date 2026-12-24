@@ -567,6 +567,20 @@
           15435631
         ],
         "why": "the held flush (decision 124): the engine's drain reads each command's hold and compares the quantum's clock with the frame a hold keeps the ring back until, 1,500 instructions a second of audio, counted by CI's Linux job on ee8154e (run 50964225355)"
+      },
+      {
+        "date": "2026-12-24",
+        "kama": "0.9.1136+g856223c0",
+        "arch": "x86_64",
+        "cc": "clang 21.1.8",
+        "libc": "glibc 2.43",
+        "valgrind": "valgrind-3.26.0",
+        "runs": [
+          15436381,
+          15436381,
+          15436381
+        ],
+        "why": "the stereo panner's arm in the engine's render (AUD-30's second part, step 5a, 6842cad), which the loop never makes: 750 instructions a second of audio more than its record's 15,435,631 (0.0049 %), counted by CI's Linux job on 6842cad (run 51652008020), its three runs alike, 2 a quantum. Both commits counted in kama-dev's Ubuntu 24.04 on aarch64 (clang 18.1.3, glibc 2.39, Valgrind 3.22.0), each built at --release with its symbols kept (.scratch/ci684/), differ only in Engine.render, 2,250 a pass of 750 quanta fewer there, 3 a quantum: clang compiles the render's match on a node's kind otherwise with its new arm, no work added to the loop; the panner's frame written in its loops again, in the commit recording this, changes not one of the loop's counts there"
       }
     ]
   }

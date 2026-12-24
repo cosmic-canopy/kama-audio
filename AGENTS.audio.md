@@ -1299,16 +1299,31 @@ natively. What it built is SPEC.md; how, session by session, follows.
          `TypeError`): `ConstantSourceOptions.offset`, `AudioBufferSourceOptions`' `playbackRate` and `detune`, and
          `VoiceOptions`' `gain` and `spatialBlend` with its source's two, where the panner's and the stereo panner's
          refuse theirs as `Range`.
+       - **The makes' options not finite refused, test-first** (`467b76c`): each `Range` before anything is taken, the
+         check written once in `audio::graph`'s `finite.kama` (`finite`, and `playbackFinite` for a buffer's playback).
+         Three cases red first, each at its first refusal; 10 mutations, all caught. sfx's web code 41 B less on its page
+         build and 45 isolated. The gate green in 48 min: 869 cases native and 848 on wasm, 0 failed.
+       - **CI's red on `6842cad`** (run 51652008020), Linux alone, Windows green and macOS's job never acquired by
+         GitHub's hosted runners: sfx's render 1,015,923 instructions a second over its record (3.03 %), the loop's 750
+         (0.0049 %). Counted in the container on aarch64 (`.scratch/ci684/`): `6842cad` moved a frame's reads and
+         writes into `placeFrame`, a method of the engine's called from both panning loops, which clang compiled out of
+         line, its `Pan` copied and the block's place read again at every frame, 4,137,877 a pass more, all in the
+         panning loop. Fixed in `9592a4c`, each loop writing its frame again, the law still `Pan`'s alone (`leftOf`,
+         `rightOf`, inlined), and the reason in `pan`'s comment, kama having no inline attribute: sfx 34,321 a pass under
+         `9e73965` there, the goldens unchanged. The loop's moved only in `Engine.render`'s match on a node's kind, its
+         new arm compiled otherwise (2,250 a pass fewer on aarch64), no work added: its record raised from CI's count
+         with that reason. The web code 183 B less on the loop's page build, 192 without WAV and 171 isolated, sfx's 204
+         less and 40 more isolated.
+       - **The times still owed:** the load read 4 to 24, kama's own session building and testing in the Mac's
+         container.
        - **Next:**
-         1. **CI on `6842cad`:** the stereo panner's first run on every job; sfx's and the loop's instruction records
-            (the panner's law now called through `Pan`), read on the Linux job and recorded with their reason if they
-            moved.
-         2. **The makes' options not finite, test-first:** each refused as `Range`, changing nothing, as the panner's
-            are, a case each red first.
-         3. **The loop's times and sfx's on a quiet machine,** with the reasons since their last records: the kept
+         1. **CI on `9592a4c`** (run 51664189306): sfx's count on the Linux job should be at or under its record, and
+            the loop's at its new one; if under, lower sfx's from CI's count, as the check says. macOS's job runs the
+            stereo panner for the first time there.
+         2. **The loop's times and sfx's on a quiet machine,** with the reasons since their last records: the kept
             order, the voice node, the work that follows what changed, the pool, AUD-53, the virtual voices, the bed,
-            the cooldown, sfx's records and the stereo panner.
-         4. **AUD-30's second part, step 5b** (ROADMAP_DETAIL.md § AUD-30): a node's state drawn at its make, then
+            the cooldown, sfx's records, the stereo panner and the makes' checks.
+         3. **AUD-30's second part, step 5b** (ROADMAP_DETAIL.md § AUD-30): a node's state drawn at its make, then
             `BiquadFilterNode` and its tail, decision 128's rules: the state's address crossing in the `Made` command,
             the page route's far side drawing its own at the flush's arrival as it draws an install's samples
             (`Far.arrive`, kept by node slot as its blocks are by buffer slot), given back once the node is freed; the

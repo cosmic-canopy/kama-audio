@@ -507,6 +507,18 @@
           },
           "code": 159634,
           "why": "AUD-30's step 4b, sound definitions as data (decision 127): AudioError's NotFound and its message, which the loop carries as every program that names an AudioError's message does, its worklet's instance too"
+        },
+        {
+          "date": "2026-12-24",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 95927,
+            "loop.js": 13801,
+            "loop-worklet.js": 51141
+          },
+          "code": 160869,
+          "why": "AUD-30's step 5a, StereoPannerNode (decision 128): the engine's render carries the stereo panner whatever a program makes, as it does each node. Measured on the loop's isolated build with each part taken out: of its 570 B, the stereo panner's render 313, the equal-power law written once for the panner, the voice and it, Pan's own and called, 87 (decision 119), and its kind's arms in the engine's and the commands' matches the rest, about 170; the program side's StereoPannerNode is not linked, since the example makes none. The page build counts the engine twice, in the program's wasm and the worklet's instance. Here +1,235 B: the wasm +591, the worklet +655, the JS -11."
         }
       ]
     },
@@ -974,6 +986,17 @@
           },
           "code": 108984,
           "why": "AUD-30's step 4b, sound definitions as data (decision 127): AudioError's NotFound and its message, which the loop carries as every program that names an AudioError's message does, its worklet's instance too"
+        },
+        {
+          "date": "2026-12-24",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 95894,
+            "loop.js": 13660
+          },
+          "code": 109554,
+          "why": "AUD-30's step 5a, StereoPannerNode (decision 128): the engine's render carries the stereo panner whatever a program makes, as it does each node. Measured on the loop's isolated build with each part taken out: of its 570 B, the stereo panner's render 313, the equal-power law written once for the panner, the voice and it, Pan's own and called, 87 (decision 119), and its kind's arms in the engine's and the commands' matches the rest, about 170; the program side's StereoPannerNode is not linked, since the example makes none. Here +570 B, all in the wasm."
         }
       ]
     },
@@ -1471,6 +1494,18 @@
           },
           "code": 158225,
           "why": "AUD-30's step 4b, sound definitions as data (decision 127): AudioError's NotFound and its message, which the loop carries as every program that names an AudioError's message does, its worklet's instance too"
+        },
+        {
+          "date": "2026-12-24",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 94280,
+            "loop.js": 13827,
+            "loop-worklet.js": 51141
+          },
+          "code": 159248,
+          "why": "AUD-30's step 5a, StereoPannerNode (decision 128): the engine's render carries the stereo panner whatever a program makes, as it does each node. Measured on the loop's isolated build with each part taken out: of its 570 B, the stereo panner's render 313, the equal-power law written once for the panner, the voice and it, Pan's own and called, 87 (decision 119), and its kind's arms in the engine's and the commands' matches the rest, about 170; the program side's StereoPannerNode is not linked, since the example makes none. The page build counts the engine twice, in the program's wasm and the worklet's instance. Here +1,023 B: the wasm +355, the worklet +655, the JS +13."
         }
       ]
     }

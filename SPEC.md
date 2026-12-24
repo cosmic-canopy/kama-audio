@@ -20,7 +20,7 @@ Decision 31 sets the first cut:
 
 | Module | What it holds |
 |---|---|
-| `audio` | the lower tier, Web Audio's graph under Web Audio's names, Web Audio the model and never the limit (decision 3): `AudioMemory`, with the callbacks a program's allocator is handed over as (`AllocateFn`, `ReallocateFn`, `DeallocateFn`), `BaseAudioContext`, `OfflineAudioContext`, `OfflineAudioContextOptions`, `AudioError`, `AudioNode`, `AudioDestinationNode`, `AudioParam`, `GainNode`, `ConstantSourceNode`, `ConstantSourceOptions`, `AudioBufferSourceNode`, `AudioBufferSourceOptions`, `PannerNode`, `PannerOptions`, `PanningModelType`, `DistanceModelType`, `distanceGain`, `AudioListener`, `AudioBuffer`, `AudioBufferOptions`, its write window (`SamplesWritable`, `ChannelsMut`), `RenderRequest`, `RenderStatus`; the decode, `decodeAudioData`, `DecodeRequest`, `DecodeStatus` and `DecodeOptions`; the real-time context, `AudioContext`, `AudioContextOptions`, `AudioContextState`, `AudioTimestamp` and `AudioPlaybackStats`; and the device it is handed (decisions 53 and 56), `AudioDevice`, `boxDevice`, `DeviceRender`, `DeviceRequest`, `LatencyHint`, `DeviceFormat`, `DeviceError`, `DeviceState`, `DeviceTimestamp`, `DeviceUnderruns`, `DeviceEvent`, `DeviceEventKind`, `ManualDevice`, `ManualDeviceOptions`, the page route's port (`PagePort`, `PageSegment`, `PagePostFn`, `PageReceiveFn`), natively `MiniaudioDevice` and `MiniaudioDeviceOptions`, and on the web `WebAudioDevice` and `WebAudioDeviceOptions` |
+| `audio` | the lower tier, Web Audio's graph under Web Audio's names, Web Audio the model and never the limit (decision 3): `AudioMemory`, with the callbacks a program's allocator is handed over as (`AllocateFn`, `ReallocateFn`, `DeallocateFn`), `BaseAudioContext`, `OfflineAudioContext`, `OfflineAudioContextOptions`, `AudioError`, `AudioNode`, `AudioDestinationNode`, `AudioParam`, `GainNode`, `ConstantSourceNode`, `ConstantSourceOptions`, `AudioBufferSourceNode`, `AudioBufferSourceOptions`, `PannerNode`, `PannerOptions`, `PanningModelType`, `DistanceModelType`, `distanceGain`, `AudioListener`, `StereoPannerNode`, `StereoPannerOptions`, `AudioBuffer`, `AudioBufferOptions`, its write window (`SamplesWritable`, `ChannelsMut`), `RenderRequest`, `RenderStatus`; the decode, `decodeAudioData`, `DecodeRequest`, `DecodeStatus` and `DecodeOptions`; the real-time context, `AudioContext`, `AudioContextOptions`, `AudioContextState`, `AudioTimestamp` and `AudioPlaybackStats`; and the device it is handed (decisions 53 and 56), `AudioDevice`, `boxDevice`, `DeviceRender`, `DeviceRequest`, `LatencyHint`, `DeviceFormat`, `DeviceError`, `DeviceState`, `DeviceTimestamp`, `DeviceUnderruns`, `DeviceEvent`, `DeviceEventKind`, `ManualDevice`, `ManualDeviceOptions`, the page route's port (`PagePort`, `PageSegment`, `PagePostFn`, `PageReceiveFn`), natively `MiniaudioDevice` and `MiniaudioDeviceOptions`, and on the web `WebAudioDevice` and `WebAudioDeviceOptions` |
 | `audio::sound` | the upper tier (decisions 103 and 104), on the lower tier's public API alone (decision 2): `Mixer`, `MixerOptions`, `Refusal`, `Voice`, `SoundMixer`, `Sound`, `SoundOptions`, `StealRule`, `PickRule`, `VirtualReturn`, `Variation`, `SoundRecord`, `VariationRecord`, `SoundAssets`, `Bus`, `BusOptions`, `Emitter`, `EmitterOptions`, `gainOf` and `decibelsOf` |
 | `audio::mix` | **internal**: what a mixer and the sounds, buses and emitters made from it share, `MixerState`; where an emitter is, `EmitterPlace`, which its voices share past it; `MixerKey`, which `SoundMixer`'s members ask for, so only the package reaches that state; and the upper tier's range checks, `inRange` and `MOST_FLOAT`, `finite` and `countable` |
 | `audio::rt` | the real-time primitives that the engine and a program's own DSP share: `Ring`, `Backlog`, `SlotTable`, `SlotArray`, `TripleBuffer`, `OutputClock`, `CapacityError`, `slotOf`, `generationOf` |
@@ -2313,6 +2313,71 @@ panner's render):
   standing at (2, 1, −4) by the "linear" one, the listener rising 1.5 m and, over the second half, turning from −z to
   +x. Its error's power is 1.6e-15 of the reference's (−148.0 dB), the float32 samples' own rounding, held within
   2e-15, then to `tests/goldens/panning.hash`, the same on every leg under `reproducible-float`.
+
+## The lower tier's effects
+
+**Web Audio's effect nodes, a bus's effects to come** (AUD-30's second part, step 5; decisions 3, 118 and 128; Web
+Audio's § StereoPannerNode, read from its editor's draft of 21 December 2026): the stereo panner first. The biquad
+filter, the compressor and the meters come in that order, each with its state drawn at its make and its tail
+(decision 128).
+
+### `audio::StereoPannerNode`
+
+- **Made like every node** (decisions 4, 34 and 35), with `StereoPannerNode.make(context:, options:)`, a counted
+  resource with a bare hand-off that moves. `StereoPannerOptions.make()` takes Web Audio's default, a `pan` of 0
+  (`float32`). It holds no state and has no tail, so its make draws nothing.
+- **Its make sends its kind with its pan,** one command, as text `made stereo panner 0:1 at pan -0.5`. Its one
+  parameter is in its row (§ Parameters, The pool of a node's parameters), so it takes nothing from the pool.
+- **`pan()` is its `AudioParam`,** its parameter 0: a-rate, 0 by default, its `minValue()` −1 and its `maxValue()` 1,
+  automated as any parameter. The render clamps the value it uses to [−1, 1] at every frame; the timeline itself is
+  never clamped, so a value outside it is taken and heard at the bound.
+- **Its refusals change nothing,** in this order: `Range` for a `pan` not finite at the make, Web Audio's IDL's
+  `TypeError` for a float not finite; then the make's own, `TooManyCommands` with the backlog full, then
+  `TooManyNodes`.
+- **Its input takes at most two channels,** Web Audio's `channelCount` of 2 at `clamped-max`, a wider sum down-mixed
+  to stereo by the speaker rules (§ The render), and **its output is stereo,** in nodes of one channel its down-mix,
+  half of each, counted as a buffer's is. One input and one output.
+
+### The stereo panner's render
+
+Web Audio's § StereoPannerNode, in `audio::graph`'s `spatial.kama` (`stereoPanOf`) and the engine's
+`renderStereoPanner`:
+- **The law is the panner's equal power, written once** (`Pan`, which both renders use, and a voice's place with them,
+  decision 119): a mono input at a pan of p is at x = (p + 1) / 2, a stereo one at x = p + 1 at or below 0 and at x = p
+  above it, each times cos(x π/2) on the left and sin(x π/2) on the right; a stereo input keeps the channel on the side
+  it is panned to and adds the other times that side's gain, the other channel times its own. At 0, a stereo input
+  passes whole.
+- **The pan is a-rate:** computed once for a quantum in which it does not move, and at every frame otherwise, its value
+  clamped where it is used. Each sample is computed in float64 and rounded once to a float32, where both browsers work
+  in float32 (decision 118).
+- **A stereo panner nothing feeds sounds nothing.**
+
+### Tested
+
+`tests/src/stereo_panner_tests.kama`, the `stereo-panner` cases, ten of them, and the `stereo-panner` golden, each
+held to a reference written in the test from the spec's formulas in float64, apart from the engine's code. Seven were
+seen red against a stub that passed its input through. The make's refusal, green with the stub's own check, the silent
+node, and the forged start, written once a mutation went unseen, are proved by mutation (§ Proved by mutation, The
+stereo panner):
+- a mono constant panned at −1, −0.5, 0, 0.5 and 1, a quantum each;
+- a stereo source of 0.5 and 0.25 at −0.6 and at 0.4, by the stereo rule on each side, and whole at 0;
+- a pan ramped from −1 to 1 inside a quantum, every frame panned by its own value;
+- the pan's range [−1, 1] and default 0; a pan set to 3, then to −2, heard at 1 and −1, then ramped from −3 to 3 over
+  two quanta, each frame heard at its value clamped;
+- a make at −0.5 sends it, answers it from `value()`, and renders at it from its first frame; the default is 0, with
+  one input and one output;
+- in a quad context, a quad source down-mixed to stereo before it is panned, the output's two surrounds silent;
+- in nodes of one channel, the stereo output carried down-mixed and counted once a quantum;
+- a pan of NaN, infinity or −infinity at the make is `Range`, no row held and nothing sent;
+- a stereo panner nothing feeds is silent;
+- a start no call sends it, forged, is refused and counted, as a gain's: it is no source;
+- the golden: a second of a mono wave swept left, right, left and back to a quarter right, a ramp every quarter
+  second, and a stereo wave swept from 1.5 to −1.5, held at each bound past it. Its error's power is 1.3e-15 of the
+  reference's (−148.7 dB), the float32 samples' own rounding, held within 2e-15, then to
+  `tests/goldens/stereo-panner.hash`, the same on every leg under `reproducible-float`.
+
+The rest oracle's random graphs (`tests/src/rest_tests.kama`) hold up to two stereo panners, each fed by a constant at
+random, their pans scheduled at random.
 
 ## A voice in one node
 
@@ -7659,3 +7724,28 @@ byte).
 - **The refusals** (6): a buffer not found answered as another error, and a bus not found; another mixer's bus taken;
   the values checked after the names; a variation's weight not checked; no variations taken, through the check `make`
   and `fromRecord` share.
+
+### The stereo panner (AUD-30's second part, step 5a, decision 128, 2026-12-24)
+
+Seven of the nine `stereo-panner` cases first written (`tests/src/stereo_panner_tests.kama`) were red against a stub
+that made the node and passed its input through. Two were green with it: a pan not finite refused, which the stub
+already checked, and a stereo panner nothing feeds, silent.
+
+**31 mutations of the node, its kind, the law and the render: 30 caught, one shown equivalent**
+(`.scratch/aud30-step5/mutate.py a`, on a copy of the tree with the golden all four legs printed, the tests natively in
+debug, three copies at once, its baseline passed first, each file restored byte for byte).
+- **The make** (2): a pan not finite taken; an infinite one taken.
+- **The parameter** (4): its range from 0; its default 1; the make sending a pan of 0; its value at the make 0.
+- **The kind** (5): its input unbounded; no parameter; its make described without its pan; named a panner; and a
+  source, which no case saw at first, since a stereo panner renders the same either way, and the forged start, refused
+  and counted, now sees.
+- **The law** (12): no clamp above 1, or below −1; a mono input at the stereo left's x; a stereo left at the mono x; a
+  stereo right at the left's x; a pan of 0 on the right; the stereo rule's sides reversed; sine and cosine swapped; a
+  mono left at the right's gain; either stereo side dropping its own input; the gains rounded to float32, which the
+  panner's golden catches first. The law's four shared with the panner were each first caught by the panner's cases.
+- **The render** (7): the input passed through; every quantum steady; the cursor never advanced, which the golden's
+  reference catches; a stereo input as mono; never folded; the fold not counted; the output keeping its input's
+  channels.
+- **One is equivalent:** a NaN pan kept, not taken as 0. No parameter computes a NaN: each value a call sets or
+  schedules is finite, or refused, and the automation's formulas from finite values give none, as a voice's
+  `spatialBlend` relies on.

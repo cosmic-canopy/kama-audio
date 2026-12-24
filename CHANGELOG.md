@@ -5,6 +5,20 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- Web Audio's `StereoPannerNode` (AUD-30's second part, step 5a, decision 128, 2026-12-24): `StereoPannerNode` and
+  `StereoPannerOptions`, new, the first of the lower tier's effects.
+  - `StereoPannerNode.make(context:, options:)`, its `pan` 0 by default, `Range` for one not finite. `pan()` is an
+    a-rate `AudioParam` of range [−1, 1], which the render clamps the value it uses to, at every frame.
+  - Its input takes at most two channels, a wider one down-mixed to stereo first; its output is stereo, by the spec's
+    equal-power law worked in float64 and rounded once, the panner's law written once for both. It holds no state and
+    has no tail.
+  - Held by ten cases and the `stereo-panner` golden, each against a float64 reference of the spec's formulas.
+  - The engine's render carries it whatever a program makes. `examples/loop`'s web code is 160,869 bytes after brotli on
+    its page build, 159,248 without the WAV decoder and 109,554 isolated, 1,235, 1,023 and 570 more; `examples/sfx`'s is
+    196,712 on its page build and 145,341 isolated, 1,273 and 351 more. Of the loop's isolated 570, the render is 313,
+    the pan law written once 87, and the new kind's arms the rest. What the WAV decoder adds measures 1.6 KB, 212 bytes
+    more with the decoder unchanged, since the page build's wasm grew 591 bytes with it and 355 without.
+
 - A sound's definition as data (AUD-30's second part, step 4b, decision 127, 2026-12-23): `audio::sound::SoundRecord`,
   new, a sound's options, the name of its bus and its variations, each a `VariationRecord`, new, of a buffer's name
   and its weight, read and written by any std backend through `@generate`. The package names no format and reads no

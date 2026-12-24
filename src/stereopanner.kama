@@ -1,0 +1,76 @@
+// audio::StereoPannerNode, Web Audio's `StereoPannerNode` (AUD-30's second part, step 5a; decisions 3 and 128): an input
+// panned left or right by its `pan`, by the equal-power law, with no place in the listener's space.
+//
+// - **Made like every node** (decisions 4, 34 and 35): `StereoPannerNode.make(context:, options:)` takes a row and sends
+//   its make, with its `pan` from `StereoPannerOptions`, 0 by default as Web Audio's. It holds no state and has no tail,
+//   so it draws nothing at its make, and a node with no input sounds nothing.
+// - **`pan()` is its parameter:** a-rate, its nominal range [-1, 1], 0 by default, automated as any `AudioParam`. The
+//   render clamps the value it uses to the range; the timeline itself is never clamped.
+// - **Its input takes at most two channels,** Web Audio's "clamped-max" at a `channelCount` of 2, a wider one down-mixed
+//   to stereo by the speaker rules first, and its output is stereo. A mono input at a pan of `p` goes out at
+//   `x = (p + 1) / 2`; a stereo one keeps its left and adds its right on the left (`p` at or below 0, `x = p + 1`), or
+//   the other way round on the right (`x = p`); each times `cos(x π/2)` and `sin(x π/2)`, the panner's law, written
+//   once (`audio::graph`'s `Pan`). Each sample is worked in float64 and rounded once (decision 118). In nodes of one
+//   channel, its output is carried down-mixed, half of each, and counted as any down-mix to the capacity (decision 38).
+// - **What it refuses, changing nothing:** a `pan` not finite is `Range` (Web Audio's IDL's `TypeError` for a float not
+//   finite), then the make's own, as every node's.
+
+import { audio::graph::NodeHold, audio::graph::NodeKind, audio::graph::NodeLink, audio::graph::ContextKey, AudioNode,
+         BaseAudioContext, AudioError, AudioParam };
+
+export { StereoPannerNode, StereoPannerOptions };
+
+// The largest finite float32: a pan past it, or NaN, is not a float Web Audio's IDL takes.
+comptime float32 MOST_FLOAT = 3.4028234663852886e38;
+
+// Web Audio's `StereoPannerOptions`.
+type value StereoPannerOptions {
+    public float32 pan = 0;
+
+    public ctor make() { this.pan = 0; }
+}
+
+type resource StereoPannerNode implements AudioNode, Copyable<This>(bare: give) {
+    NodeHold hold;
+
+    private ctor adopt(NodeHold hold) { this.hold = give hold; }
+
+    // A stereo panner in `context`, its make sent with its pan. `Range` for a pan not finite, then `TooManyCommands`
+    // when the context's backlog is full, or `TooManyNodes` when every node row it declared is held, and then nothing
+    // changes.
+    public ctor Result<StereoPannerNode, AudioError> make(BaseAudioContext context, StereoPannerOptions options) {
+        if (!(options.pan >= -MOST_FLOAT && options.pan <= MOST_FLOAT)) { return Result::Err(error: AudioError::Range); }
+        Result<NodeHold, AudioError> taken = NodeHold.take(context: context, kind: NodeKind::StereoPanner(pan: options.pan),
+                                                           more: 0);
+        return match (give taken) {
+            case Ok(value: h): Result::Ok(value: StereoPannerNode.adopt(hold: give h));
+            case Err(error: e): Result::Err(error: e);
+        };
+    }
+
+    public ctor copy(ref StereoPannerNode source) { this.hold = copy source.hold; }
+
+    // Web Audio's `pan`: an a-rate parameter, 0 by default, its nominal range [-1, 1], its value at the make the
+    // options' `pan`.
+    public fn AudioParam pan() {
+        NodeHold h = copy this.hold;
+        return AudioParam.ranged(hold: give h, index: 0, defaultValue: 0, minValue: -1, maxValue: 1);
+    }
+
+    // Connects this node's output to `destination`'s input (`AudioNode`'s contract).
+    public fn Result<Unit, AudioError> connect(AudioNode destination) { return this.hold.connect(destination: destination); }
+
+    // Disconnects every connection out of this node, and the one to `destination` (`AudioNode`'s contract).
+    public fn Result<Unit, AudioError> disconnect() { return this.hold.disconnect(); }
+
+    public fn Result<Unit, AudioError> disconnectFrom(AudioNode destination) {
+        return this.hold.disconnectFrom(destination: destination);
+    }
+
+    // Web Audio's `numberOfInputs` and `numberOfOutputs`: one each.
+    public const fn int32 numberOfInputs() { return 1; }
+
+    public const fn int32 numberOfOutputs() { return 1; }
+
+    public unsafe const fn NodeLink linkFor(ContextKey key) { return this.hold.link(); }
+}

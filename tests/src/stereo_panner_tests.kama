@@ -1,0 +1,455 @@
+// stereo-panner: Web Audio's `StereoPannerNode` (AUD-30's second part, step 5a; AGENTS.audio.md decisions 3, 118 and
+// 128; Web Audio's § The StereoPannerNode Interface, read from its editor's draft of 21 December 2026).
+// - Its `pan` is an a-rate parameter, 0 by default, its nominal range [-1, 1], its value at the make the options'; the
+//   render clamps the value it uses to the range, at every frame.
+// - A mono input at a pan of p is panned at x = (p + 1) / 2, a stereo one at x = p + 1 at or below 0 and x = p above
+//   it, each times cos(x pi/2) and sin(x pi/2), a stereo one keeping the side it is panned to and adding the other's.
+// - Its input takes at most two channels, a wider one down-mixed to stereo first, and its output is stereo; in nodes of
+//   one channel its output is carried down-mixed, half of each, and counted.
+// - A pan not finite at the make is Range, changing nothing.
+// Each is held to a reference written here from the spec's formulas in float64, apart from the engine's code.
+
+import { Tally, takes, timeOf, rendered, golden, named, rowsHeldIn, flushSends, expectSent, downMixedIn, heldOf, sampleIn,
+         holdsNear, idAt, refusedIn, forgeStartIn, waveOf, waveAt, rampThrough, rampedAt, audio::OfflineAudioContext, audio::OfflineAudioContextOptions,
+         audio::AudioError, audio::AudioBuffer, audio::AudioDestinationNode, audio::ConstantSourceNode,
+         audio::ConstantSourceOptions, audio::AudioBufferSourceNode, audio::StereoPannerNode, audio::StereoPannerOptions,
+         audio::AudioParam, std::collections::ConstView, std::math::cos, std::math::sin };
+
+export { stereoPannerTests };
+
+comptime float64 PI = 3.141592653589793;
+
+// ---- the reference, from the spec's formulas in float64 ---------------------------------------------------------------
+
+// The spec's stereo panning of one frame at `pan`, clamped to [-1, 1]: `l` and `r` the input (`r` unused for mono), the
+// output into `out`.
+fn void stereoPanFrame(float64 pan, bool stereo, float64 l, float64 r, ref InlineArray<float64>#(2) out) {
+    float64 p = pan < -1 ? -1 : (pan > 1 ? 1 : pan);
+    float64 x = 0;
+    if (!stereo) { x = (p + 1) / 2; } else if (p <= 0) { x = p + 1; } else { x = p; }
+    float64 gl = cos(x: x * PI / 2);
+    float64 gr = sin(x: x * PI / 2);
+    if (!stereo) {
+        out[0] = l * gl;
+        out[1] = l * gr;
+    } else if (p <= 0) {
+        out[0] = l + r * gl;
+        out[1] = r * gr;
+    } else {
+        out[0] = l * gl;
+        out[1] = r + l * gr;
+    }
+}
+
+// ---- helpers ----------------------------------------------------------------------------------------------------------
+
+// A context of `channels` channels and `length` frames at 48 kHz that renders its whole length in one update, its nodes
+// carrying at most `capacity` channels.
+fn Optional<OfflineAudioContext> stereoSpaceOf(int32 channels, int32 capacity, int64 length) {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: length, sampleRate: 48000);
+    o.numberOfChannels = channels;
+    o.channelCapacity = capacity;
+    o.framesPerUpdate = length;
+    o.nodeCapacity = 8;
+    o.ringCapacity = 256;
+    o.backlogCapacity = 256;
+    o.connectionCapacity = 16;
+    o.eventCapacity = 64;
+    o.bufferCapacity = 8;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    return match (give made) {
+        case Ok(value: c): Optional::Some(value: give c);
+        case Err(error: e): Optional::None;
+    };
+}
+
+// A stereo panner at `pan` connected to the destination, or `None` when a step was refused.
+fn Optional<StereoPannerNode> stereoPannerTo(ref OfflineAudioContext context, float32 pan) {
+    StereoPannerOptions o = StereoPannerOptions.make();
+    o.pan = pan;
+    Result<StereoPannerNode, AudioError> made = StereoPannerNode.make(context: context, options: o);
+    StereoPannerNode p = match (give made) { case Ok(value: n): give n; case Err(error: e): { return Optional::None; } };
+    AudioDestinationNode d = context.destination();
+    Result<Unit, AudioError> linked = p.connect(destination: d);
+    bool joined = match (linked) { case Ok(value: u): true; case Err(error: e): false; };
+    if (!joined) { return Optional::None; }
+    return Optional::Some(value: give p);
+}
+
+// A constant of `offset` started at frame 0 and connected to `p`, or `None` when a step was refused.
+fn Optional<ConstantSourceNode> constantPanned(ref OfflineAudioContext context, ref StereoPannerNode p, float32 offset) {
+    ConstantSourceOptions o = ConstantSourceOptions.make();
+    o.offset = offset;
+    Result<ConstantSourceNode, AudioError> made = ConstantSourceNode.make(context: context, options: o);
+    ConstantSourceNode c = match (give made) { case Ok(value: n): give n; case Err(error: e): { return Optional::None; } };
+    Result<Unit, AudioError> linked = c.connect(destination: p);
+    Result<Unit, AudioError> begun = c.start(when: 0.0);
+    bool ok = match (linked) { case Ok(value: u): true; case Err(error: e): false; };
+    bool started = match (begun) { case Ok(value: u): true; case Err(error: e): false; };
+    if (!ok || !started) { return Optional::None; }
+    return Optional::Some(value: give c);
+}
+
+// A source looping a buffer whose channel k holds `values[k]` throughout, started at frame 0 and connected to `p`.
+unsafe fn Optional<AudioBufferSourceNode> heldPanned(ref OfflineAudioContext context, ref StereoPannerNode p,
+                                                     ConstView<float32> values) {
+    Optional<AudioBufferSourceNode> made = heldOf(context: context, values: values);
+    AudioBufferSourceNode s = match (give made) { case Some(value: n): give n; case None: { return Optional::None; } };
+    Result<Unit, AudioError> linked = s.connect(destination: p);
+    bool joined = match (linked) { case Ok(value: u): true; case Err(error: e): false; };
+    if (!joined) { return Optional::None; }
+    return Optional::Some(value: give s);
+}
+
+// spatial_tests' wave (`waveOf`), connected to `p`.
+unsafe fn Optional<AudioBufferSourceNode> wavePanned(ref OfflineAudioContext context, ref StereoPannerNode p, int32 channels,
+                                                     int64 frames, float64 amplitude) {
+    Optional<AudioBufferSourceNode> made = waveOf(context: context, channels: channels, frames: frames, amplitude: amplitude);
+    AudioBufferSourceNode s = match (give made) { case Some(value: n): give n; case None: { return Optional::None; } };
+    Result<Unit, AudioError> linked = s.connect(destination: p);
+    bool joined = match (linked) { case Ok(value: u): true; case Err(error: e): false; };
+    if (!joined) { return Optional::None; }
+    return Optional::Some(value: give s);
+}
+
+// "" when frame `frame` holds the reference's panning at `pan` of a mono `l` or a stereo `l`, `r`.
+unsafe fn string stereoPannedAt(ref AudioBuffer b, int64 frame, float64 pan, bool stereo, float64 l, float64 r,
+                                const ref string what) {
+    InlineArray<float64>#(2) want = [0.0; (2)];
+    stereoPanFrame(pan: pan, stereo: stereo, l: l, r: r, out: want);
+    string why = holdsNear(b: b, channel: 0, frame: frame, want: want[0], what: what);
+    if (!why.isEmpty()) { return why; }
+    return holdsNear(b: b, channel: 1, frame: frame, want: want[1], what: what);
+}
+
+// Sets `p`'s pan to `value` at `frame`.
+fn string panAt(ref StereoPannerNode p, float64 value, int64 frame) {
+    AudioParam pan = p.pan();
+    return takes(r: pan.setValueAtTime(value: cast<float32>(value), startTime: timeOf(frame: frame)), what: "the pan");
+}
+
+// "" when the make with a pan of `pan` was refused as Range, or what it answered instead.
+fn string panRefused(ref OfflineAudioContext context, float32 pan, const ref string what) {
+    StereoPannerOptions o = StereoPannerOptions.make();
+    o.pan = pan;
+    Result<StereoPannerNode, AudioError> made = StereoPannerNode.make(context: context, options: o);
+    return match (give made) {
+        case Ok(value: n): "${what} was made where Range was due";
+        case Err(error: e): {
+            string n = named(e: e);
+            return n == "Range" ? "" : "${what} answered ${n} where Range was due";
+        }
+    };
+}
+
+// ---- cases ------------------------------------------------------------------------------------------------------------
+
+// A mono constant of 1 panned at -1, -0.5, 0, 0.5 and 1, a quantum each.
+unsafe fn string monoAcross() {
+    Optional<OfflineAudioContext> got = stereoSpaceOf(channels: 2, capacity: 32, length: 640);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<StereoPannerNode> rp = stereoPannerTo(context: context, pan: 0);
+    StereoPannerNode p = match (give rp) { case Some(value: n): give n; case None: { return "the stereo panner was refused"; } };
+    Optional<ConstantSourceNode> c = constantPanned(context: context, p: p, offset: 1);
+    if (c.isNone()) { return "the constant was refused"; }
+    InlineArray<float64>#(5) pans = [-1.0, -0.5, 0.0, 0.5, 1.0];
+    string why = "";
+    isize k = 0;
+    while (why.isEmpty() && k < 5) {
+        why = panAt(p: p, value: pans[k], frame: 128 * cast<int64>(k));
+        k = k + 1;
+    }
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> rb = rendered(context: context);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    k = 0;
+    while (why.isEmpty() && k < 5) {
+        float64 at = pans[k];
+        why = stereoPannedAt(b: b, frame: 64 + 128 * cast<int64>(k), pan: at, stereo: false, l: 1, r: 0, what: "a mono 1 at ${at}");
+        k = k + 1;
+    }
+    return why;
+}
+
+// A stereo source of 0.5 and 0.25 panned at -0.6, 0 and 0.4, a quantum each: at 0 it passes whole.
+unsafe fn string stereoEitherSide() {
+    Optional<OfflineAudioContext> got = stereoSpaceOf(channels: 2, capacity: 32, length: 384);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<StereoPannerNode> rp = stereoPannerTo(context: context, pan: 0);
+    StereoPannerNode p = match (give rp) { case Some(value: n): give n; case None: { return "the stereo panner was refused"; } };
+    InlineArray<float32>#(2) values = [0.5, 0.25];
+    bool made = false;
+    borrow values.view() as v { made = heldPanned(context: context, p: p, values: v).isSome(); }
+    if (!made) { return "the stereo source was refused"; }
+    string why = panAt(p: p, value: -0.6, frame: 0);
+    if (why.isEmpty()) { why = panAt(p: p, value: 0, frame: 128); }
+    if (why.isEmpty()) { why = panAt(p: p, value: 0.4, frame: 256); }
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> rb = rendered(context: context);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = stereoPannedAt(b: b, frame: 64, pan: cast<float64>(cast<float32>(-0.6)), stereo: true, l: 0.5, r: 0.25, what: "at -0.6");
+    if (why.isEmpty()) { why = holdsNear(b: b, channel: 0, frame: 192, want: 0.5, what: "at 0, whole"); }
+    if (why.isEmpty()) { why = holdsNear(b: b, channel: 1, frame: 192, want: 0.25, what: "at 0, whole"); }
+    if (why.isEmpty()) {
+        why = stereoPannedAt(b: b, frame: 320, pan: cast<float64>(cast<float32>(0.4)), stereo: true, l: 0.5, r: 0.25, what: "at 0.4");
+    }
+    return why;
+}
+
+// A mono constant of 1 whose pan ramps from -1 to 1 over a quantum: panned at every frame, then held at 1.
+unsafe fn string everyFrame() {
+    Optional<OfflineAudioContext> got = stereoSpaceOf(channels: 2, capacity: 32, length: 256);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<StereoPannerNode> rp = stereoPannerTo(context: context, pan: 0);
+    StereoPannerNode p = match (give rp) { case Some(value: n): give n; case None: { return "the stereo panner was refused"; } };
+    Optional<ConstantSourceNode> c = constantPanned(context: context, p: p, offset: 1);
+    if (c.isNone()) { return "the constant was refused"; }
+    InlineArray<float64>#(2) ramp = [-1.0, 1.0];
+    string why = "";
+    borrow ramp.view() as v { why = rampThrough(param: p.pan(), points: v, step: 128, from: 0, what: "the pan"); }
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> rb = rendered(context: context);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    int64 f = 0;
+    while (why.isEmpty() && f < 256) {
+        float64 at = 0;
+        borrow ramp.view() as v { at = rampedAt(points: v, step: 128, frame: f); }
+        why = stereoPannedAt(b: b, frame: f, pan: at, stereo: false, l: 1, r: 0, what: "the ramp at frame ${f}");
+        f = f + 1;
+    }
+    return why;
+}
+
+// A pan set to 3, then -2, then ramped from -3 to 3 over two quanta: heard at 1, -1, then at each frame's value clamped
+// to [-1, 1], a stereo input's on either side; and its range answered as [-1, 1], 0 by default.
+unsafe fn string clampedWhereUsed() {
+    Optional<OfflineAudioContext> got = stereoSpaceOf(channels: 2, capacity: 32, length: 512);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<StereoPannerNode> rp = stereoPannerTo(context: context, pan: 0);
+    StereoPannerNode p = match (give rp) { case Some(value: n): give n; case None: { return "the stereo panner was refused"; } };
+    AudioParam pan = p.pan();
+    float32 least = pan.minValue();
+    float32 most = pan.maxValue();
+    float32 fallback = pan.defaultValue();
+    if (least != -1 || most != 1 || fallback != 0) {
+        return "the pan's range was [${least}, ${most}] and its default ${fallback}, where [-1, 1] and 0 were due";
+    }
+    InlineArray<float32>#(2) values = [0.5, 0.25];
+    bool made = false;
+    borrow values.view() as v { made = heldPanned(context: context, p: p, values: v).isSome(); }
+    if (!made) { return "the stereo source was refused"; }
+    string why = panAt(p: p, value: 3, frame: 0);
+    if (why.isEmpty()) { why = panAt(p: p, value: -2, frame: 128); }
+    InlineArray<float64>#(2) ramp = [-3.0, 3.0];
+    if (why.isEmpty()) { borrow ramp.view() as v { why = rampThrough(param: p.pan(), points: v, step: 256, from: 256, what: "the pan"); } }
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> rb = rendered(context: context);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = stereoPannedAt(b: b, frame: 64, pan: 1, stereo: true, l: 0.5, r: 0.25, what: "a pan of 3");
+    if (why.isEmpty()) { why = stereoPannedAt(b: b, frame: 192, pan: -1, stereo: true, l: 0.5, r: 0.25, what: "a pan of -2"); }
+    int64 f = 256;
+    while (why.isEmpty() && f < 512) {
+        float64 at = 0;
+        borrow ramp.view() as v { at = rampedAt(points: v, step: 256, frame: f - 256); }
+        why = stereoPannedAt(b: b, frame: f, pan: at, stereo: true, l: 0.5, r: 0.25, what: "the ramp at frame ${f}");
+        f = f + 1;
+    }
+    return why;
+}
+
+// A stereo panner made at a pan of -0.5 sends it in its make, answers it, and renders at it from its first frame; one
+// made with the default options is at 0; each has one input and one output.
+unsafe fn string atItsMake() {
+    Optional<OfflineAudioContext> sent = stereoSpaceOf(channels: 2, capacity: 32, length: 128);
+    OfflineAudioContext first = match (give sent) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    StereoPannerOptions o = StereoPannerOptions.make();
+    if (o.pan != 0) { return "the options' pan was ${o.pan} where 0 was due"; }
+    o.pan = -0.5;
+    {
+        Result<StereoPannerNode, AudioError> made = StereoPannerNode.make(context: first, options: o);
+        StereoPannerNode p = match (give made) { case Ok(value: n): give n; case Err(error: e): { return "the stereo panner was refused"; } };
+        string why = flushSends(context: first, want: 1);
+        if (why.isEmpty()) { why = expectSent(context: first, want: "made stereo panner 0:1 at pan -0.5"); }
+        if (!why.isEmpty()) { return why; }
+        int32 ins = p.numberOfInputs();
+        int32 outs = p.numberOfOutputs();
+        if (ins != 1 || outs != 1) { return "it answered ${ins} inputs and ${outs} outputs where one each was due"; }
+    }
+    Optional<OfflineAudioContext> got = stereoSpaceOf(channels: 2, capacity: 32, length: 128);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<StereoPannerNode> rp = stereoPannerTo(context: context, pan: -0.5);
+    StereoPannerNode p = match (give rp) { case Some(value: n): give n; case None: { return "the stereo panner was refused"; } };
+    AudioParam pan = p.pan();
+    float32 v = pan.value();
+    if (v != -0.5) { return "the pan's value() answered ${v} where -0.5 was due"; }
+    Optional<StereoPannerNode> rq = stereoPannerTo(context: context, pan: 0);
+    StereoPannerNode q = match (give rq) { case Some(value: n): give n; case None: { return "the second stereo panner was refused"; } };
+    AudioParam qpan = q.pan();
+    float32 w = qpan.value();
+    if (w != 0) { return "the default pan's value() answered ${w} where 0 was due"; }
+    Optional<ConstantSourceNode> c = constantPanned(context: context, p: p, offset: 1);
+    if (c.isNone()) { return "the constant was refused"; }
+    Optional<AudioBuffer> rb = rendered(context: context);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    return stereoPannedAt(b: b, frame: 0, pan: -0.5, stereo: false, l: 1, r: 0, what: "a make at -0.5, its first frame");
+}
+
+// In a context of four channels, whose nodes carry four, a quad source of 0.8, 0.4, 0.2 and 0.1 down-mixed to stereo,
+// 0.5 and 0.25, before it is panned at -0.3: the output's fronts the pan's and its surrounds silent.
+unsafe fn string twoChannelsAtMost() {
+    Optional<OfflineAudioContext> got = stereoSpaceOf(channels: 4, capacity: 32, length: 128);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<StereoPannerNode> rp = stereoPannerTo(context: context, pan: -0.3);
+    StereoPannerNode p = match (give rp) { case Some(value: n): give n; case None: { return "the stereo panner was refused"; } };
+    InlineArray<float32>#(4) quad = [0.8, 0.4, 0.2, 0.1];
+    bool made = false;
+    borrow quad.view() as v { made = heldPanned(context: context, p: p, values: v).isSome(); }
+    if (!made) { return "the quad source was refused"; }
+    Optional<AudioBuffer> rb = rendered(context: context);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    string why = stereoPannedAt(b: b, frame: 64, pan: cast<float64>(cast<float32>(-0.3)), stereo: true, l: 0.5, r: 0.25,
+                                what: "a quad input");
+    if (why.isEmpty()) { why = holdsNear(b: b, channel: 2, frame: 64, want: 0, what: "a quad input's surround"); }
+    if (why.isEmpty()) { why = holdsNear(b: b, channel: 3, frame: 64, want: 0, what: "a quad input's surround"); }
+    return why;
+}
+
+// In nodes of one channel, a mono constant of 1 panned at 0.5: its stereo output carried down-mixed, half of each, and
+// counted once a quantum.
+unsafe fn string foldedToOne() {
+    Optional<OfflineAudioContext> got = stereoSpaceOf(channels: 1, capacity: 1, length: 256);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<StereoPannerNode> rp = stereoPannerTo(context: context, pan: 0.5);
+    StereoPannerNode p = match (give rp) { case Some(value: n): give n; case None: { return "the stereo panner was refused"; } };
+    Optional<ConstantSourceNode> c = constantPanned(context: context, p: p, offset: 1);
+    if (c.isNone()) { return "the constant was refused"; }
+    Optional<AudioBuffer> rb = rendered(context: context);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    InlineArray<float64>#(2) want = [0.0; (2)];
+    stereoPanFrame(pan: 0.5, stereo: false, l: 1, r: 0, out: want);
+    string why = holdsNear(b: b, channel: 0, frame: 64, want: 0.5 * (want[0] + want[1]), what: "the down-mix");
+    if (!why.isEmpty()) { return why; }
+    int64 counted = downMixedIn(context: context);
+    return counted == 2 ? "" : "the stereo panner's down-mix was counted ${counted} times where twice, a quantum each, was due";
+}
+
+// A pan not finite at the make is Range, changing nothing.
+fn string notFinite() {
+    Optional<OfflineAudioContext> got = stereoSpaceOf(channels: 2, capacity: 32, length: 128);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    float64 zero = 0.0;
+    string why = panRefused(context: context, pan: cast<float32>(zero / zero), what: "a pan of NaN");
+    if (why.isEmpty()) { why = panRefused(context: context, pan: cast<float32>(1.0 / zero), what: "an infinite pan"); }
+    if (why.isEmpty()) { why = panRefused(context: context, pan: cast<float32>(-1.0 / zero), what: "a pan of -infinity"); }
+    if (!why.isEmpty()) { return why; }
+    isize rows = rowsHeldIn(context: context);
+    if (rows != 0) { return "the refused makes left ${rows} rows held"; }
+    return flushSends(context: context, want: 0);
+}
+
+// A stereo panner nothing feeds sounds nothing.
+unsafe fn string silentWithoutInput() {
+    Optional<OfflineAudioContext> got = stereoSpaceOf(channels: 2, capacity: 32, length: 128);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<StereoPannerNode> rp = stereoPannerTo(context: context, pan: -0.7);
+    StereoPannerNode p = match (give rp) { case Some(value: n): give n; case None: { return "the stereo panner was refused"; } };
+    Optional<AudioBuffer> rb = rendered(context: context);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    string why = holdsNear(b: b, channel: 0, frame: 64, want: 0, what: "no input");
+    if (why.isEmpty()) { why = holdsNear(b: b, channel: 1, frame: 64, want: 0, what: "no input"); }
+    return why;
+}
+
+// A start no call sends a stereo panner, forged, is refused and counted, as a gain's: it is no source.
+unsafe fn string noSource() {
+    Optional<OfflineAudioContext> got = stereoSpaceOf(channels: 2, capacity: 32, length: 128);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<StereoPannerNode> rp = stereoPannerTo(context: context, pan: 0);
+    StereoPannerNode p = match (give rp) { case Some(value: n): give n; case None: { return "the stereo panner was refused"; } };
+    if (!forgeStartIn(context: context, node: idAt(slot: 0, generation: 1), frame: 0)) { return "the forged start found no room"; }
+    Optional<AudioBuffer> rb = rendered(context: context);
+    if (rb.isNone()) { return "the render was not ready"; }
+    int64 refused = refusedIn(context: context);
+    return refused == 1 ? "" : "the audio side refused ${refused} commands where the forged start alone was due";
+}
+
+// ---- the golden -------------------------------------------------------------------------------------------------------
+
+// The stereo panner's golden: a second of two waves, each through a stereo panner whose pan is automated. A mono wave
+// sweeps left to right, back to the left, then to a quarter right, a ramp every quarter second; a stereo wave sweeps
+// from 1.5 to -1.5 over the second, clamped to [-1, 1] where it is used, so it holds at the right for its first sixth
+// and at the left for its last. Held to a float64 reference of the spec's formulas, then to its golden. Measured, the
+// error's power is 1.3e-15 of the reference's (-148.7 dB), the float32 samples' own rounding; held within 2e-15.
+unsafe fn void stereoPanningGolden(ref Tally t) {
+    string name = "stereo-panner: a scene of two swept waves is a float64 reference's within the stated level";
+    Optional<OfflineAudioContext> got = stereoSpaceOf(channels: 2, capacity: 32, length: 48000);
+    OfflineAudioContext context = match (give got) {
+        case Some(value: c): give c;
+        case None: { t.verdict(name: name, why: "the context was refused"); return; }
+    };
+    Optional<StereoPannerNode> r1 = stereoPannerTo(context: context, pan: 0);
+    StereoPannerNode p1 = match (give r1) { case Some(value: n): give n; case None: { t.verdict(name: name, why: "the first stereo panner was refused"); return; } };
+    Optional<StereoPannerNode> r2 = stereoPannerTo(context: context, pan: 0);
+    StereoPannerNode p2 = match (give r2) { case Some(value: n): give n; case None: { t.verdict(name: name, why: "the second stereo panner was refused"); return; } };
+    Optional<AudioBufferSourceNode> s1 = wavePanned(context: context, p: p1, channels: 1, frames: 480, amplitude: 0.8);
+    Optional<AudioBufferSourceNode> s2 = wavePanned(context: context, p: p2, channels: 2, frames: 320, amplitude: 0.6);
+    if (s1.isNone() || s2.isNone()) { t.verdict(name: name, why: "a wave was refused"); return; }
+    string why = "";
+    InlineArray<float64>#(5) sweep = [-1.0, 1.0, -0.2, -1.0, 0.25];
+    InlineArray<float64>#(2) across = [1.5, -1.5];
+    if (why.isEmpty()) { borrow sweep.view() as v { why = rampThrough(param: p1.pan(), points: v, step: 12000, from: 0, what: "the sweep"); } }
+    if (why.isEmpty()) { borrow across.view() as v { why = rampThrough(param: p2.pan(), points: v, step: 48000, from: 0, what: "the pass"); } }
+    if (!why.isEmpty()) { t.verdict(name: name, why: why); return; }
+    Optional<AudioBuffer> rb = rendered(context: context);
+    AudioBuffer b = match (give rb) {
+        case Some(value: x): give x;
+        case None: { t.verdict(name: name, why: "the render was not ready"); return; }
+    };
+    float64 error = 0;
+    float64 power = 0;
+    InlineArray<float64>#(2) one = [0.0; (2)];
+    InlineArray<float64>#(2) two = [0.0; (2)];
+    int64 f = 0;
+    while (f < 48000) {
+        float64 a1 = 0;
+        float64 a2 = 0;
+        borrow sweep.view() as v { a1 = rampedAt(points: v, step: 12000, frame: f); }
+        borrow across.view() as v { a2 = rampedAt(points: v, step: 48000, frame: f); }
+        stereoPanFrame(pan: a1, stereo: false,
+                       l: cast<float64>(waveAt(channel: 0, channels: 1, frame: f % 480, frames: 480, amplitude: 0.8)), r: 0, out: one);
+        stereoPanFrame(pan: a2, stereo: true,
+                       l: cast<float64>(waveAt(channel: 0, channels: 2, frame: f % 320, frames: 320, amplitude: 0.6)),
+                       r: cast<float64>(waveAt(channel: 1, channels: 2, frame: f % 320, frames: 320, amplitude: 0.6)), out: two);
+        int32 ch = 0;
+        while (ch < 2) {
+            float64 want = one[cast<isize>(ch)] + two[cast<isize>(ch)];
+            float64 off = cast<float64>(sampleIn(b: b, channel: ch, frame: f)) - want;
+            error = error + off * off;
+            power = power + want * want;
+            ch = ch + 1;
+        }
+        f = f + 1;
+    }
+    float64 ratio = error / power;
+    t.verdict(name: name, why: ratio <= 0.000000000000002 ? "" : "the error's power over the reference's is ${ratio}, above 2e-15");
+    golden(t: t, test: "stereo-panner", buffer: b);
+}
+
+unsafe fn void stereoPannerTests(ref Tally t) {
+    t.verdict(name: "stereo-panner: a mono input is panned equal-power at x = (pan + 1) / 2, from -1 to 1", why: monoAcross());
+    t.verdict(name: "stereo-panner: a stereo input keeps the side it is panned to and adds the other's, and passes whole at 0",
+              why: stereoEitherSide());
+    t.verdict(name: "stereo-panner: pan is a-rate: a ramp inside a quantum pans every frame", why: everyFrame());
+    t.verdict(name: "stereo-panner: pan's range is [-1, 1], 0 by default, and the render clamps the value it uses at every frame",
+              why: clampedWhereUsed());
+    t.verdict(name: "stereo-panner: its pan is the options' from its make, sent in it, 0 by default; one input, one output",
+              why: atItsMake());
+    t.verdict(name: "stereo-panner: the input takes at most two channels, a wider one down-mixed first, and the output is stereo",
+              why: twoChannelsAtMost());
+    t.verdict(name: "stereo-panner: in nodes of one channel, its stereo output is carried down-mixed, half of each, and counted",
+              why: foldedToOne());
+    t.verdict(name: "stereo-panner: a pan not finite at the make is Range, changing nothing", why: notFinite());
+    t.verdict(name: "stereo-panner: a stereo panner nothing feeds sounds nothing", why: silentWithoutInput());
+    t.verdict(name: "stereo-panner: a start no call sends it, forged, is refused and counted: it is no source", why: noSource());
+    stereoPanningGolden(t: t);
+}

@@ -19,7 +19,7 @@ import { Tally, takes, timeOf, rendered, golden, idAt, refusedIn, downMixedIn, f
          audio::AudioListener, audio::AudioParam, std::collections::ConstView, std::math::cos, std::math::sin,
          std::math::acos, std::math::sqrt, std::math::pow };
 
-export { spatialTests };
+export { spatialTests, heldOf, sampleIn, holdsNear, waveOf, waveAt, rampThrough, rampedAt };
 
 // ---- the reference, from the spec's formulas in float64 ---------------------------------------------------------------
 
@@ -724,6 +724,17 @@ unsafe fn string silentWithoutInput() {
 // cycles over it, started at frame 0 and connected to `p`; or `None` when a step was refused.
 unsafe fn Optional<AudioBufferSourceNode> waveInto(ref OfflineAudioContext context, ref PannerNode p, int32 channels,
                                                    int64 frames, float64 amplitude) {
+    Optional<AudioBufferSourceNode> made = waveOf(context: context, channels: channels, frames: frames, amplitude: amplitude);
+    AudioBufferSourceNode s = match (give made) { case Some(value: n): give n; case None: { return Optional::None; } };
+    Result<Unit, AudioError> linked = s.connect(destination: p);
+    bool joined = match (linked) { case Ok(value: u): true; case Err(error: e): false; };
+    if (!joined) { return Optional::None; }
+    return Optional::Some(value: give s);
+}
+
+// The same source, connected to nothing yet.
+unsafe fn Optional<AudioBufferSourceNode> waveOf(ref OfflineAudioContext context, int32 channels, int64 frames,
+                                                 float64 amplitude) {
     AudioBufferOptions bo = AudioBufferOptions.make(length: frames, sampleRate: 48000);
     bo.numberOfChannels = channels;
     Result<AudioBuffer, AudioError> rb = AudioBuffer.make(options: bo);
@@ -748,12 +759,10 @@ unsafe fn Optional<AudioBufferSourceNode> waveInto(ref OfflineAudioContext conte
     Result<AudioBufferSourceNode, AudioError> made = AudioBufferSourceNode.make(context: context, options: so);
     AudioBufferSourceNode s = match (give made) { case Ok(value: n): give n; case Err(error: e): { return Optional::None; } };
     Result<Unit, AudioError> set = s.setBuffer(buffer: give b);
-    Result<Unit, AudioError> linked = s.connect(destination: p);
     Result<Unit, AudioError> begun = s.start(when: 0.0, offset: 0.0, duration: Optional::None);
     bool ok = match (set) { case Ok(value: u): true; case Err(error: e): false; };
-    bool joined = match (linked) { case Ok(value: u): true; case Err(error: e): false; };
     bool started = match (begun) { case Ok(value: u): true; case Err(error: e): false; };
-    if (!ok || !joined || !started) { return Optional::None; }
+    if (!ok || !started) { return Optional::None; }
     return Optional::Some(value: give s);
 }
 

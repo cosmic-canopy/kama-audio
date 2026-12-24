@@ -32,12 +32,12 @@ export { ContextState, NodeHold, ContextKey, NodeLink, Command, NodeKind, Curren
          FIRST_GENERATION_ID, PANNER_PARAMETERS, PANNING_MODEL, DISTANCE_MODEL, REF_DISTANCE, MAX_DISTANCE, ROLLOFF_FACTOR,
          LISTENER_PARAMETERS, listenerInitial, VOICE_PARAMETERS, VOICE_GAIN, VOICE_BLEND, VOICE_PLACE };
 
-// The kind of node a `Made` command makes, with what its make sets: a constant source's offset (decision 39), and a
-// buffer source's and a voice's `playbackRate` and `detune`. A panner's options that are not its defaults follow its
+// The kind of node a `Made` command makes, with what its make sets: a constant source's offset (decision 39), a buffer
+// source's and a voice's `playbackRate` and `detune`, and a stereo panner's `pan`. A panner's options that are not its defaults follow its
 // make as `Assign` commands, since eleven do not fit a command, and so do a voice's.
 type enum NodeKind {
     Gain, Destination, Constant(float32 offset), BufferSource(float32 playbackRate, float32 detune), Panner,
-    Voice(float32 playbackRate, float32 detune);
+    Voice(float32 playbackRate, float32 detune), StereoPanner(float32 pan);
 
     public const fn string name() {
         return match (this) {
@@ -47,6 +47,7 @@ type enum NodeKind {
             case BufferSource(playbackRate: r, detune: d): "buffer source";
             case Panner: "panner";
             case Voice(playbackRate: r, detune: d): "voice";
+            case StereoPanner(pan: p): "stereo panner";
         };
     }
 
@@ -59,6 +60,7 @@ type enum NodeKind {
             case BufferSource(playbackRate: r, detune: d): true;
             case Panner: false;
             case Voice(playbackRate: r, detune: d): true;
+            case StereoPanner(pan: p): false;
         };
     }
 
@@ -71,12 +73,14 @@ type enum NodeKind {
             case BufferSource(playbackRate: r, detune: d): true;
             case Panner: false;
             case Voice(playbackRate: r, detune: d): true;
+            case StereoPanner(pan: p): false;
         };
     }
 
     // How many parameters the node has (a gain's `gain`, a constant's `offset`, a buffer source's `playbackRate` and
-    // `detune`, a panner's six and its five attributes, decision 106, and a voice's fifteen, `VOICE_PARAMETERS`), and
-    // parameter `index`'s value at its make: a gain's 1, the options' values for the sources, and a panner's defaults.
+    // `detune`, a panner's six and its five attributes, decision 106, a voice's fifteen, `VOICE_PARAMETERS`, and a stereo
+    // panner's `pan`), and parameter `index`'s value at its make: a gain's 1, the options' values for the sources and a
+    // stereo panner, and a panner's defaults.
     @noheap public const fn int64 parameters() {
         return match (this) {
             case Gain: 1;
@@ -85,6 +89,7 @@ type enum NodeKind {
             case BufferSource(playbackRate: r, detune: d): 2;
             case Panner: PANNER_PARAMETERS;
             case Voice(playbackRate: r, detune: d): VOICE_PARAMETERS;
+            case StereoPanner(pan: p): 1;
         };
     }
 
@@ -96,11 +101,12 @@ type enum NodeKind {
             case BufferSource(playbackRate: r, detune: d): index == 0 ? r : d;
             case Panner: pannerInitial(index: index);
             case Voice(playbackRate: r, detune: d): voiceInitial(index: index, playbackRate: r, detune: d);
+            case StereoPanner(pan: p): p;
         };
     }
 
-    // The most channels the node's input takes when it is not fixed: Web Audio's "clamped-max" at a panner's
-    // `channelCount` of 2, and 0 for every other's "max", the most of its inputs'.
+    // The most channels the node's input takes when it is not fixed: Web Audio's "clamped-max" at a panner's and a
+    // stereo panner's `channelCount` of 2, and 0 for every other's "max", the most of its inputs'.
     @noheap public const fn uint8 mostInputs() {
         return match (this) {
             case Gain: 0;
@@ -109,6 +115,7 @@ type enum NodeKind {
             case BufferSource(playbackRate: r, detune: d): 0;
             case Panner: 2;
             case Voice(playbackRate: r, detune: d): 0;
+            case StereoPanner(pan: p): 2;
         };
     }
 }
@@ -273,6 +280,7 @@ type enum Command {
                     case Constant(offset: o): "made ${what} ${slot}:${generation}";
                     case Panner: "made ${what} ${slot}:${generation}";
                     case Voice(playbackRate: r, detune: d): "made ${what} ${slot}:${generation} at rate ${r} detune ${d}";
+                    case StereoPanner(pan: p): "made ${what} ${slot}:${generation} at pan ${p}";
                 };
             }
             case Connect(from: f, to: t): {

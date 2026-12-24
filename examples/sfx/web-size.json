@@ -351,6 +351,18 @@
           },
           "code": 195439,
           "why": "AUD-30's step 4b, sound definitions as data (decision 127): sfx's three sounds read from assets/sounds.json by std's JSON reader, strictly, and made by Sound.fromRecord through the scene's shelf, AudioError's NotFound and its message beside"
+        },
+        {
+          "date": "2026-12-24",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 131532,
+            "sfx.js": 13909,
+            "sfx-worklet.js": 51271
+          },
+          "code": 196712,
+          "why": "AUD-30's step 5a, StereoPannerNode (decision 128): the engine's render carries the stereo panner whatever a program makes, as it does each node. Measured on the loop's isolated build with each part taken out: of its 570 B, the stereo panner's render 313, the equal-power law written once for the panner, the voice and it, Pan's own and called, 87 (decision 119), and its kind's arms in the engine's and the commands' matches the rest, about 170; the program side's StereoPannerNode is not linked, since the example makes none. The page build counts the engine twice, in the program's wasm and the worklet's instance. Here +1,273 B: the wasm +510, the worklet +767, the JS -4."
         }
       ]
     },
@@ -675,6 +687,17 @@
           },
           "code": 144990,
           "why": "AUD-30's step 4b, sound definitions as data (decision 127): sfx's three sounds read from assets/sounds.json by std's JSON reader, strictly, and made by Sound.fromRecord through the scene's shelf, AudioError's NotFound and its message beside"
+        },
+        {
+          "date": "2026-12-24",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 131623,
+            "sfx.js": 13718
+          },
+          "code": 145341,
+          "why": "AUD-30's step 5a, StereoPannerNode (decision 128): the engine's render carries the stereo panner whatever a program makes, as it does each node. Measured on the loop's isolated build with each part taken out: of its 570 B, the stereo panner's render 313, the equal-power law written once for the panner, the voice and it, Pan's own and called, 87 (decision 119), and its kind's arms in the engine's and the commands' matches the rest, about 170; the program side's StereoPannerNode is not linked, since the example makes none. Here +351 B, all in the wasm."
         }
       ]
     }

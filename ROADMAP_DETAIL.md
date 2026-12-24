@@ -248,6 +248,22 @@ kyoten's fps example (KYR-65).
   5. **The lower tier's effects in Web Audio's names,** each held by goldens checked against the spec's formulas in
      float64: `BiquadFilterNode`'s eight types, `StereoPannerNode` and `DynamicsCompressorNode`; and meters, peak and RMS
      as snapshots. FEATURES: Biquad filters, Stereo panner, Compressor, Meters.
+     Laid out and decided on 2026-12-23 and 24 (decision 128; RESEARCH.md § 24.6), in five parts, each test-first and
+     proved by mutation:
+     - **5a. `StereoPannerNode`:** `pan` a-rate in [−1, 1], 0 by default; at most two channels in, stereo out; the
+       spec's law in float64, the panner's equal power written once; no state and no tail. *Built 2026-12-24: held to
+       its golden on every leg (SPEC.md § The lower tier's effects).*
+     - **5b. a node's state, then `BiquadFilterNode` and its tail:** a stateful node's state drawn from the program's
+       memory at its make, its address crossing in its command, the page route's far side drawing its own, given back
+       once the node is freed; the filter's eight types, its four a-rate parameters and `getFrequencyResponse`, direct
+       form I in float64, coefficients recomputed only on a change; its tail rendered while its state is not silent,
+       denormals flushed at each quantum's end, the lifetime walk freeing it once it ends.
+     - **5c. a bus's effect chain, and sfx's use:** `audio::sound::Bus` carries an ordered chain of lower-tier nodes
+       between its level and its parent, its names asked first; `examples/sfx`'s buses use the stereo panner and the
+       filter. FEATURES: Biquad filters and Stereo panner built, with sfx's budget.
+     - **5d. `DynamicsCompressorNode`:** the spec's look-ahead and parameters; the kernel asked once a textbook design
+       is read and measured beside WebKit's, which both browsers carry.
+     - **5e. meters, peak and RMS as snapshots:** the API asked once the peers' meters are read.
   6. **The mix:** sends and returns, before the fader and after it; ducking, a snapshot on an event and a sidechain
      compressor on a bus; game parameters and built-in parameters (distance, direction, elevation, speed). FEATURES:
      Sends and returns, Ducking, Game parameters, Built-in parameters.

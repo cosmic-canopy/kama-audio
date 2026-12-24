@@ -16,7 +16,8 @@ import { Tally, named, quantumIn, flushIn, pollIn, gainIn, bufferOf, countedIn, 
          audio::OfflineAudioContextOptions, audio::AudioError, audio::GainNode, audio::AudioParam, audio::VoiceNode,
          audio::VoiceOptions, audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, audio::AudioBuffer,
          audio::AudioBufferOptions, audio::AudioDestinationNode, audio::ConstantSourceNode, audio::ConstantSourceOptions,
-         audio::PannerNode, audio::PannerOptions, audio::AudioListener, audio::RenderRequest,
+         audio::PannerNode, audio::PannerOptions, audio::StereoPannerNode, audio::StereoPannerOptions,
+         audio::AudioListener, audio::RenderRequest,
          std::collections::DynamicArray, std::random::Rng };
 
 export { restTests, workedIn, settledIn, restBrokenIn };
@@ -661,7 +662,7 @@ fn string staleCopiesCatchUp() {
 
 // ---- at random --------------------------------------------------------------------------------------------------------
 
-// The nodes a random case holds: up to three gains and two of each other kind, eleven of the context's twelve rows.
+// The nodes a random case holds: up to three gains and two of each other kind, thirteen of the context's fourteen rows.
 comptime isize GAINS = 3;
 comptime isize OTHERS = 2;
 
@@ -701,19 +702,20 @@ unsafe fn void scheduleAtRandom(ref Rng rng, ref AudioParam p, int64 frame) {
 
 // One change at random to what a case holds, the context at `frame`:
 // - most often a call on a parameter at random: a gain's, a voice's level, blend, rate or place, a buffer source's rate,
-//   a constant's offset, a panner's place, the listener's; or an attribute of a voice's or a panner's set, its
-//   reference distance, its rolloff or its farthest distance;
+//   a constant's offset, a panner's place, the listener's, a stereo panner's pan; or an attribute of a voice's or a
+//   panner's set, its reference distance, its rolloff or its farthest distance;
 // - a node made and connected to the destination, while its kind has fewer than it may hold, a voice and a buffer
-//   source with a buffer of a few quanta;
+//   source with a buffer of a few quanta, and a stereo panner fed by a constant at random when there is one;
 // - a source started, stopped, with a fade or none, paused, resumed or looped, a refusal passed;
 // - a node let go, the last made of a kind at random, which the audio side frees once it can sound no more, its row
 //   and its chunks taken again by a node made after.
 unsafe fn void changeAtRandom(ref Rng rng, ref OfflineAudioContext context, int64 frame, ref DynamicArray<GainNode> gains,
                               ref DynamicArray<VoiceNode> voices, ref DynamicArray<AudioBufferSourceNode> sources,
-                              ref DynamicArray<ConstantSourceNode> constants, ref DynamicArray<PannerNode> panners) {
+                              ref DynamicArray<ConstantSourceNode> constants, ref DynamicArray<PannerNode> panners,
+                              ref DynamicArray<StereoPannerNode> stereos) {
     AudioDestinationNode d = context.destination();
     Result<Unit, AudioError> r = Result::Ok(value: Unit::Unit);
-    isize kind = rng.below(n: 6);
+    isize kind = rng.below(n: 7);
     isize which = rng.below(n: 6);
     float64 at = timeFrom(rng: rng, frame: frame, ahead: 512);
     float64 fade = cast<float64>(rng.below(n: 300)) / 48000.0;
@@ -762,6 +764,10 @@ unsafe fn void changeAtRandom(ref Rng rng, ref OfflineAudioContext context, int6
             AudioParam p = which < 2 ? l.positionX() : (which < 4 ? l.forwardZ() : l.upZ());
             scheduleAtRandom(rng: rng, p: p, frame: frame);
         }
+        if (kind == 6 && stereos.length() > 0) {
+            AudioParam p = stereos[rng.below(n: stereos.length())].pan();
+            scheduleAtRandom(rng: rng, p: p, frame: frame);
+        }
         return;
     }
     if (rng.chance(p: 0.3)) {
@@ -802,6 +808,17 @@ unsafe fn void changeAtRandom(ref Rng rng, ref OfflineAudioContext context, int6
             Result<PannerNode, AudioError> made = PannerNode.make(context: context, options: PannerOptions.make());
             match (give made) { case Ok(value: n): { r = n.connect(destination: d); panners.add(item: give n); } case Err(error: e): { } };
         }
+        if (kind == 6 && stereos.length() < OTHERS) {
+            Result<StereoPannerNode, AudioError> made = StereoPannerNode.make(context: context, options: StereoPannerOptions.make());
+            match (give made) {
+                case Ok(value: n): {
+                    r = n.connect(destination: d);
+                    if (constants.length() > 0) { r = constants[rng.below(n: constants.length())].connect(destination: n); }
+                    stereos.add(item: give n);
+                }
+                case Err(error: e): { }
+            };
+        }
         return;
     }
     if (rng.chance(p: 0.25)) {
@@ -811,6 +828,7 @@ unsafe fn void changeAtRandom(ref Rng rng, ref OfflineAudioContext context, int6
         if (kind == 2) { Optional<AudioBufferSourceNode> gone = sources.pop(); }
         if (kind == 3) { Optional<ConstantSourceNode> gone = constants.pop(); }
         if (kind == 4) { Optional<PannerNode> gone = panners.pop(); }
+        if (kind == 6) { Optional<StereoPannerNode> gone = stereos.pop(); }
         return;
     }
     // A source's playback.
@@ -862,7 +880,7 @@ unsafe fn string atRandomFrom(uint64 seed, bool started) {
     string why = "";
     {
         OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 128 * 4096, sampleRate: 48000);
-        o.nodeCapacity = 12;
+        o.nodeCapacity = 14;
         o.ringCapacity = 128;
         o.backlogCapacity = 256;
         o.eventCapacity = 96;
@@ -880,6 +898,7 @@ unsafe fn string atRandomFrom(uint64 seed, bool started) {
         DynamicArray<AudioBufferSourceNode> sources = DynamicArray::<AudioBufferSourceNode>.empty();
         DynamicArray<ConstantSourceNode> constants = DynamicArray::<ConstantSourceNode>.empty();
         DynamicArray<PannerNode> panners = DynamicArray::<PannerNode>.empty();
+        DynamicArray<StereoPannerNode> stereos = DynamicArray::<StereoPannerNode>.empty();
         if (started) {
             Result<RenderRequest, AudioError> began = context.startRendering();
             match (began) { case Ok(value: r): { } case Err(error: e): { return "the render's start was refused"; } };
@@ -892,7 +911,7 @@ unsafe fn string atRandomFrom(uint64 seed, bool started) {
             isize k = 0;
             while (k < changes) {
                 changeAtRandom(rng: rng, context: context, frame: frame, gains: gains, voices: voices, sources: sources,
-                               constants: constants, panners: panners);
+                               constants: constants, panners: panners, stereos: stereos);
                 k = k + 1;
             }
             int64 quanta = 1;

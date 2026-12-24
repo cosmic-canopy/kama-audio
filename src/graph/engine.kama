@@ -94,7 +94,7 @@ import { audio::AudioMemory, audio::AudioError, audio::rt::Ring, audio::rt::Slot
          audio::rt::slotOf, audio::store::Slots, Command, NodeKind, Connections, NO_CONNECTION, Automation, Cursor,
          Chains, NO_CHUNK, CHUNK, chunksFor, rowsFor, FIRST_GENERATION_ID, LISTENER_PARAMETERS, listenerInitial,
          SET_VALUE, LINEAR_RAMP, EXPONENTIAL_RAMP, SET_TARGET, CURVE_END, PANNER_PARAMETERS, VOICE_GAIN, VOICE_BLEND,
-         VOICE_PLACE, Pan, panOf, walkBefore, walkAfter, walkOracleBuilt, std::math::floor, std::math::fmod,
+         VOICE_PLACE, Pan, panOf, stereoPanOf, walkBefore, walkAfter, walkOracleBuilt, std::math::floor, std::math::fmod,
          std::math::pow };
 
 export { Engine, Event, EngineNode, Output, Mark, Change, BufferView, Player, engineFrom, positionAt, reportsFor, QUANTUM };
@@ -819,6 +819,9 @@ type resource Engine {
                             plays = true;
                             levels = true;
                         }
+                        case StereoPanner(pan: p): {
+                            if (!this.outputs[slot].silent) { this.renderStereoPanner(slot: slot); }
+                        }
                     };
                     // A buffer's playback (decision 119): its render, then its end, reported once it has played what it
                     // will, been stopped, or, released, been held by its pause for good (decision 113). Ended, it is
@@ -1262,26 +1265,50 @@ type resource Engine {
                 }
                 pan = panOf(values: values, stereo: stereo, model: model, near: near, most: most, rolloff: rolloff);
             }
-            float64 inL = cast<float64>(this.blocks[left + i]);
-            float64 inR = stereo ? cast<float64>(this.blocks[right + i]) : 0;
-            float64 outL = 0;
-            float64 outR = 0;
-            if (!stereo) {
-                outL = inL * pan.left;
-                outR = inL * pan.right;
-            } else if (pan.leftSide) {
-                outL = inL + inR * pan.left;
-                outR = inR * pan.right;
-            } else {
-                outL = inL * pan.left;
-                outR = inR + inL * pan.right;
+            this.placeFrame(left: left + i, right: right + i, stereo: stereo, folded: folded, pan: pan);
+            i = i + 1;
+        }
+        this.outputs[slot].channels = folded ? 1 : 2;
+        if (folded) { this.downMixedCount = this.downMixedCount + 1; }
+    }
+
+    // One frame of a block panned in place, its left sample at `left` and its right at `right` (read only for a `stereo`
+    // block, written only when not `folded`): its pan's outputs (`Pan`), times its gain, worked in float64 and rounded
+    // once; `folded`, in nodes of one channel, their down-mix, half of each.
+    @noheap fn void placeFrame(int64 left, int64 right, bool stereo, bool folded, Pan pan) {
+        float64 inL = cast<float64>(this.blocks[left]);
+        float64 inR = stereo ? cast<float64>(this.blocks[right]) : 0;
+        float64 outL = pan.leftOf(l: inL, r: inR, stereo: stereo);
+        float64 outR = pan.rightOf(l: inL, r: inR, stereo: stereo);
+        if (folded) {
+            this.blocks[left] = cast<float32>(0.5 * (outL + outR) * pan.gain);
+        } else {
+            this.blocks[left] = cast<float32>(outL * pan.gain);
+            this.blocks[right] = cast<float32>(outR * pan.gain);
+        }
+    }
+
+    // A stereo panner (AUD-30's second part, step 5a; Web Audio's § StereoPannerNode): its input, at most two channels
+    // (its `most`), panned to stereo at each frame by its `pan`, clamped where it is used (`stereoPanOf`); computed once
+    // for the quantum when its pan does not move inside it. Its output is stereo, and in nodes of one channel its
+    // down-mix, half of each, counted as any down-mix to the capacity (decision 38).
+    @noheap fn void renderStereoPanner(int64 slot) {
+        int64 p = this.automation.parameterOf(slot: slot, index: 0);
+        Cursor c = this.automation.cursorAt(parameter: p, frame: this.clock);
+        bool steady = this.automation.steady(c: c, frame: this.clock, frames: QUANTUM);
+        bool stereo = this.outputs[slot].channels > 1;
+        bool folded = this.capacity < 2;
+        int64 left = this.sampleAt(slot: slot, channel: 0);
+        int64 right = this.sampleAt(slot: slot, channel: 1);
+        Pan pan = stereoPanOf(pan: cast<float32>(this.automation.valueOf(c: c, parameter: p, frame: this.clock)), stereo: stereo);
+        int64 i = 0;
+        while (i < QUANTUM) {
+            if (!steady) {
+                int64 frame = this.clock + i;
+                this.automation.advance(c: c, parameter: p, frame: frame);
+                pan = stereoPanOf(pan: cast<float32>(this.automation.valueOf(c: c, parameter: p, frame: frame)), stereo: stereo);
             }
-            if (folded) {
-                this.blocks[left + i] = cast<float32>(0.5 * (outL + outR) * pan.gain);
-            } else {
-                this.blocks[left + i] = cast<float32>(outL * pan.gain);
-                this.blocks[right + i] = cast<float32>(outR * pan.gain);
-            }
+            this.placeFrame(left: left + i, right: right + i, stereo: stereo, folded: folded, pan: pan);
             i = i + 1;
         }
         this.outputs[slot].channels = folded ? 1 : 2;
@@ -1333,18 +1360,8 @@ type resource Engine {
                 inL = cast<float64>(this.mixedTo(x: x, inputs: inputs, target: 0));
                 inR = cast<float64>(this.mixedTo(x: x, inputs: inputs, target: 1));
             }
-            float64 outL = 0;
-            float64 outR = 0;
-            if (!stereo) {
-                outL = inL * p.left;
-                outR = inL * p.right;
-            } else if (p.leftSide) {
-                outL = inL + inR * p.left;
-                outR = inR * p.right;
-            } else {
-                outL = inL * p.left;
-                outR = inR + inL * p.right;
-            }
+            float64 outL = p.leftOf(l: inL, r: inR, stereo: stereo);
+            float64 outR = p.rightOf(l: inL, r: inR, stereo: stereo);
             if (folded) {
                 y[0] = 0.5 * (outL + outR) * p.gain;
             } else {

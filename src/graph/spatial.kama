@@ -1,6 +1,7 @@
 // audio::graph's space (AUD-30's first part; Web Audio's § Spatialization/Panning, read at its editor's draft
 // `afa7542e`): where a panner's source is around the listener, and what the "equalpower" model and the three distance
-// models make of it. The engine's `renderPanner` applies them.
+// models make of it, and a stereo panner's pan by the same law. The engine's `renderPanner` and `renderStereoPanner`
+// apply them.
 //
 // - **The geometry is float64,** from the parameters' float32 values: Chromium's azimuth is double and Gecko's whole
 //   computation is, so a source a few metres off a long way from the origin still pans where it is.
@@ -16,7 +17,7 @@
 
 import { std::math::sqrt, std::math::acos, std::math::cos, std::math::sin, std::math::pow };
 
-export { Vec3, Pan, panOf, distanceGain };
+export { Vec3, Pan, panOf, stereoPanOf, distanceGain };
 
 comptime float64 PI = 3.141592653589793;
 
@@ -89,10 +90,10 @@ type value Vec3 {
     return pow(x: d / near, y: -rolloff);
 }
 
-// One frame's pan (Web Audio's § Equal-power Panning, then § Distance Effects): a mono input `x` goes out as
-// `x * left * gain` and `x * right * gain`. A stereo one, with the source on the left (`leftSide`, an azimuth at or
-// below 0), keeps its left and adds its right times `left`, and its right is times `right`; on the right, the other way
-// round. Both are then times `gain`, the distance gain.
+// One frame's pan (Web Audio's § Equal-power Panning, then § Distance Effects, and its StereoPannerNode's own, the same
+// law): a mono input `x` goes out as `x * left` and `x * right`. A stereo one, panned to the left (`leftSide`, an
+// azimuth or a pan at or below 0), keeps its left and adds its right times `left`, and its right is times `right`; on
+// the right, the other way round. A panner's are then times `gain`, the distance gain, and a stereo panner's is 1.
 type value Pan {
     public float64 left = 0;
     public float64 right = 0;
@@ -100,6 +101,24 @@ type value Pan {
     public bool leftSide = true;
 
     public ctor make() { }
+
+    // The equal-power gains at `x` in [0, 1] along the pan, on the left at or below its middle (`leftSide`).
+    @noheap public ctor at(float64 x, bool leftSide) {
+        this.left = cos(x: x * PI / 2);
+        this.right = sin(x: x * PI / 2);
+        this.leftSide = leftSide;
+    }
+
+    // A frame's left output and its right, of a `stereo` input `l`, `r`, or a mono one `l`, before `gain`.
+    @noheap public const fn float64 leftOf(float64 l, float64 r, bool stereo) {
+        if (!stereo) { return l * this.left; }
+        return this.leftSide ? l + r * this.left : l * this.left;
+    }
+
+    @noheap public const fn float64 rightOf(float64 l, float64 r, bool stereo) {
+        if (!stereo) { return l * this.right; }
+        return this.leftSide ? r * this.right : r + l * this.right;
+    }
 }
 
 // The pan of the source at `values` 0 to 2 for the listener at 3 to 5, facing 6 to 8 with up 9 to 11, of a `stereo`
@@ -121,11 +140,25 @@ type value Pan {
     } else {
         x = azimuth / 90;
     }
-    Pan pan = Pan.make();
-    pan.left = cos(x: x * PI / 2);
-    pan.right = sin(x: x * PI / 2);
-    pan.leftSide = azimuth <= 0;
+    Pan pan = Pan.at(x: x, leftSide: azimuth <= 0);
     pan.gain = distanceGain(model: model, distance: magnitude(a: minus(a: source, b: listener)), near: near, most: most,
                             rolloff: rolloff);
     return pan;
+}
+
+// A stereo panner's pan at `pan` (Web Audio's § StereoPannerNode), clamped to [-1, 1] where it is used, a NaN, which no
+// parameter without an input computes, at its default of 0: a mono input's at `x = (pan + 1) / 2`, and a stereo one's
+// at `x = pan + 1` on the left and `x = pan` on the right, its gain 1.
+@noheap fn Pan stereoPanOf(float32 pan, bool stereo) {
+    float64 p = 0;
+    if (pan < -1) { p = -1; } else if (pan > 1) { p = 1; } else if (pan == pan) { p = cast<float64>(pan); }
+    float64 x = 0;
+    if (!stereo) {
+        x = (p + 1) / 2;
+    } else if (p <= 0) {
+        x = p + 1;
+    } else {
+        x = p;
+    }
+    return Pan.at(x: x, leftSide: p <= 0);
 }

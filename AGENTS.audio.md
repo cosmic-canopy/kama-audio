@@ -1248,9 +1248,9 @@ natively. What it built is SPEC.md; how, session by session, follows.
          (decision 61), and its browser leg, which runs the web device's cases and its gesture's headless in the pinned
          Firefox and Chrome for Testing. A failed browser run keeps its evidence in `tests/out/evidence/`, and a Firefox
          run that lost its first stream is named so (RESEARCH.md § 18.3): run the gate again;
-       - read kama's log on origin's `dev` since `e1768c89` (read at the session of 2026-12-23; the package's pin is
-         0.9.1136, `856223c0`, since `549ba00`, and kyoten's 0.9.1232, `94f35abb`):
-         `git -C ../kama fetch origin dev`, then `git log e1768c89..origin/dev`. Never read `../kama`'s own `dev`, which
+       - read kama's log on origin's `dev` since `b57009a6` (read at the session of 2026-12-23, its second; the package's
+         pin is 0.9.1136, `856223c0`, since `549ba00`, and kyoten's 0.9.1232, `94f35abb`):
+         `git -C ../kama fetch origin dev`, then `git log b57009a6..origin/dev`. Never read `../kama`'s own `dev`, which
          holds kama's Mac session's commits before it pushes them;
        - read this package's CI on `main`'s newest commit, and fix it first if red: GitHub's API is readable without
          signing in, and `gh` is not on the Mac (`curl -s https://api.github.com/repos/cosmic-canopy/kama-audio/actions/runs?per_page=3`,
@@ -1260,6 +1260,59 @@ natively. What it built is SPEC.md; how, session by session, follows.
          "the context was refused" lines are always there, green job or red;
        - kyoten records the sibling repositories' commits its gate builds in its `.siblings`
          (`tools/siblings.sh check`); fast-forward each clean checkout to its origin.
+
+       **At the session of 2026-12-23, its second, run on into 2026-12-24** (the owner: "lets start the next session";
+       asked step 5's three questions, the owner took the recommended answers, first asking of the state "is option 1
+       the production answer? what do peers do?", which a pool per kind was not):
+       - **Step 0:** kyoten pulled to `61c840b` and kama-graphics fast-forwarded to `fc8f303`; kama-window `1b1608a`,
+         kama-gpu `3699981`, kama-jolt `2326030`, fps `55cf5ab` and vr `d876083` even with their origins and clean; this
+         one's untracked `kama.lock` of 2026-12-15 left as it was. kama's `dev` on origin read from `e1768c89` to
+         `b57009a6`, 57 commits to 0.9.1323: KR-532 still open, claimed by kama's Linux box, so KAUD-22 stands and the
+         package stays on 0.9.1136; none touches an open KAUD entry. The native tests in debug the baseline, 855 cases,
+         none failed.
+       - **CI's red on `918e297`** (run 51410344463), Linux alone: sfx's render 33,533,338 instructions a second of
+         audio, 254 over its record (0.00076 %). Both commits were counted in a Linux container on aarch64 with their
+         symbols kept (`.scratch/ci918/`): at `918e297` clang inlines kama's access check into the engine's
+         `Samples.writeRuns`, 2,250 out-of-line calls a pass of the scene gone, and compiles `writeRuns`,
+         `ContextState.flush` and the scene's update otherwise, 18,296 a second fewer there; no work was added. CI's
+         count recorded with that reason (`e44b5ae`). CI on `9e73965` (run 51634245873) green on all three jobs, the
+         record holding.
+       - **The times not measured:** the load read 1.7 to 4 through the session, the mutations and the web builds
+         running; they stay owed.
+       - **Decision 128** (`9e73965`): the owner's three choices, a bus carrying an effect chain, a node's state drawn
+         at its make as a buffer's samples are, and a filter's tail until its state is silent. RESEARCH.md § 24.6 read
+         Web Audio's editor's draft of 21 December 2026, Chromium's and Firefox's biquad, stereo panner and compressor
+         at source, and miniaudio's and Godot's state; FMOD's, Wwise's and JUCE's pages refused the fetch, so theirs are
+         from their APIs.
+       - **Step 5a built, test-first: `StereoPannerNode`** (`6842cad`): `pan` a-rate in [−1, 1], clamped where it is used;
+         at most two channels in, stereo out; the spec's law in float64, rounded once. The equal-power law is now
+         `Pan`'s, written once for the panner, the voice's place and the stereo panner, the panner's and the voice's
+         goldens unchanged. 10 `stereo-panner` cases, 7 red against a stub that passed its input through, and the
+         `stereo-panner` golden, its error 1.3e-15 of the reference's power (−148.7 dB), held within 2e-15. The rest
+         oracle's random graphs hold stereo panners fed by constants. 31 mutations: 30 caught, the node made a source
+         only once a forged start was refused by a new case, and one equivalent, a NaN kept, which no parameter
+         computes. The engine's render carries it whatever a program makes: the loop's web code 1,235 B more on its
+         page build, 1,023 without WAV and 570 isolated, of which the render is 313, the law written once 87 and the
+         kind's arms about 170, each measured by taking it out; sfx's 1,273 and 351. FEATURES' Stereo panner row stays
+         planned until sfx uses it in 5c. The gate green in 53 min, sfx's times warning at a load of 8.8.
+       - **Found, older than this session:** the makes take an option Web Audio's IDL refuses as not finite (its
+         `TypeError`): `ConstantSourceOptions.offset`, `AudioBufferSourceOptions`' `playbackRate` and `detune`, and
+         `VoiceOptions`' `gain` and `spatialBlend` with its source's two, where the panner's and the stereo panner's
+         refuse theirs as `Range`.
+       - **Next:**
+         1. **CI on `6842cad`:** the stereo panner's first run on every job; sfx's and the loop's instruction records
+            (the panner's law now called through `Pan`), read on the Linux job and recorded with their reason if they
+            moved.
+         2. **The makes' options not finite, test-first:** each refused as `Range`, changing nothing, as the panner's
+            are, a case each red first.
+         3. **The loop's times and sfx's on a quiet machine,** with the reasons since their last records: the kept
+            order, the voice node, the work that follows what changed, the pool, AUD-53, the virtual voices, the bed,
+            the cooldown, sfx's records and the stereo panner.
+         4. **AUD-30's second part, step 5b** (ROADMAP_DETAIL.md § AUD-30): a node's state drawn at its make, then
+            `BiquadFilterNode` and its tail, decision 128's rules: the state's address crossing in the `Made` command,
+            the page route's far side drawing its own at the flush's arrival as it draws an install's samples
+            (`Far.arrive`, kept by node slot as its blocks are by buffer slot), given back once the node is freed; the
+            eight types, `getFrequencyResponse`, and the tail joining `canSound` and the walk.
 
        **At the session of 2026-12-23** (the owner: "lets start the next session", and a summary of what remains for
        audio in kyoten, with an estimate of sessions; asked step 4's three questions, the owner took the recommended

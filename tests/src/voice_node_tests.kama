@@ -747,14 +747,26 @@ unsafe fn string madeRefused(VoiceOptions o, isize pool, const ref string want, 
     return taken ? "" : "${what}: a voice was refused after the refusal, which changed something";
 }
 
-// A make refuses before it takes anything: a loop point not finite and a panner's value out of range are `Range`,
-// "HRTF" is `NotSupported`; then a pool with fewer than seven chunks free is `TooManyParameters`, and one with seven
-// takes it.
+// A make refuses before it takes anything: a loop point, a playback rate, a detune, a level or a blend not finite, as
+// Web Audio's IDL refuses a float, and a panner's value out of range are `Range`, "HRTF" is `NotSupported`; then a pool
+// with fewer than seven chunks free is `TooManyParameters`, and one with seven takes it.
 unsafe fn string makeRefuses() {
     float64 zero = 0;
     VoiceOptions nan = VoiceOptions.make();
     nan.source.loopStart = zero / zero;
     string why = madeRefused(o: nan, pool: 14, want: "Range", what: "a loopStart not a number");
+    VoiceOptions rate = VoiceOptions.make();
+    rate.source.playbackRate = cast<float32>(-1.0 / zero);
+    if (why.isEmpty()) { why = madeRefused(o: rate, pool: 14, want: "Range", what: "a playbackRate of -infinity"); }
+    VoiceOptions cents = VoiceOptions.make();
+    cents.source.detune = cast<float32>(zero / zero);
+    if (why.isEmpty()) { why = madeRefused(o: cents, pool: 14, want: "Range", what: "a detune not a number"); }
+    VoiceOptions level = VoiceOptions.make();
+    level.gain = cast<float32>(zero / zero);
+    if (why.isEmpty()) { why = madeRefused(o: level, pool: 14, want: "Range", what: "a gain not a number"); }
+    VoiceOptions blend = VoiceOptions.make();
+    blend.spatialBlend = cast<float32>(1.0 / zero);
+    if (why.isEmpty()) { why = madeRefused(o: blend, pool: 14, want: "Range", what: "an infinite spatialBlend"); }
     VoiceOptions near = VoiceOptions.make();
     near.panner.refDistance = -1;
     if (why.isEmpty()) { why = madeRefused(o: near, pool: 14, want: "Range", what: "a refDistance of -1"); }

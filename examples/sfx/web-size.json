@@ -363,6 +363,18 @@
           },
           "code": 196712,
           "why": "AUD-30's step 5a, StereoPannerNode (decision 128): the engine's render carries the stereo panner whatever a program makes, as it does each node. Measured on the loop's isolated build with each part taken out: of its 570 B, the stereo panner's render 313, the equal-power law written once for the panner, the voice and it, Pan's own and called, 87 (decision 119), and its kind's arms in the engine's and the commands' matches the rest, about 170; the program side's StereoPannerNode is not linked, since the example makes none. The page build counts the engine twice, in the program's wasm and the worklet's instance. Here +1,273 B: the wasm +510, the worklet +767, the JS -4."
+        },
+        {
+          "date": "2026-12-24",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 131491,
+            "sfx.js": 13909,
+            "sfx-worklet.js": 51271
+          },
+          "code": 196671,
+          "why": "The makes' options not finite refused as Range (2026-12-24), as Web Audio's IDL refuses them: a voice's make checks its source's playbackRate and detune, its gain and its spatialBlend, its loop points' check now the buffer source's, shared through audio::graph's playbackFinite. Here 41 B less, the wasm alone, the worklet's instance unchanged. The loop's builds are unchanged to the byte: its options are the defaults, so its release build folds the checks away."
         }
       ]
     },
@@ -698,6 +710,17 @@
           },
           "code": 145341,
           "why": "AUD-30's step 5a, StereoPannerNode (decision 128): the engine's render carries the stereo panner whatever a program makes, as it does each node. Measured on the loop's isolated build with each part taken out: of its 570 B, the stereo panner's render 313, the equal-power law written once for the panner, the voice and it, Pan's own and called, 87 (decision 119), and its kind's arms in the engine's and the commands' matches the rest, about 170; the program side's StereoPannerNode is not linked, since the example makes none. Here +351 B, all in the wasm."
+        },
+        {
+          "date": "2026-12-24",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 131578,
+            "sfx.js": 13718
+          },
+          "code": 145296,
+          "why": "The makes' options not finite refused as Range (2026-12-24), as Web Audio's IDL refuses them: a voice's make checks its source's playbackRate and detune, its gain and its spatialBlend, its loop points' check now the buffer source's, shared through audio::graph's playbackFinite. Here 45 B less, all in the wasm."
         }
       ]
     }

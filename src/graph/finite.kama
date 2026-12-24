@@ -1,0 +1,20 @@
+// audio::graph's finite values: what a node's make refuses of its options, written once for every node. Web Audio's IDL
+// refuses a `float` or a `double` that is not finite with a `TypeError`; the package answers `Range`, as for any value
+// out of its range (decision 3's errors), and the make changes nothing.
+
+import { audio::AudioBufferSourceOptions };
+
+export { finite, playbackFinite };
+
+// The largest finite float32: a value past it, or NaN, is not a float Web Audio's IDL takes.
+comptime float32 MOST_FLOAT = 3.4028234663852886e38;
+
+// Whether `value` is finite.
+fn bool finite(float32 value) { return value >= -MOST_FLOAT && value <= MOST_FLOAT; }
+
+// Whether a buffer source's options are values Web Audio's IDL takes, as its make and a voice's ask: its loop points
+// and its two parameters, `playbackRate` and `detune`, each finite.
+fn bool playbackFinite(AudioBufferSourceOptions options) {
+    return options.loopStart - options.loopStart == 0 && options.loopEnd - options.loopEnd == 0
+        && finite(value: options.playbackRate) && finite(value: options.detune);
+}

@@ -19,7 +19,8 @@
 //   the first source's start, and let go once the last of them has ended or been freed, its samples freed at the
 //   buffer's own last drop, never before the audio side is done with them.
 
-import { Tally, named, letGo, countedIn, drawnFor, flushSends, expectSent, sentIn, takes, refuses, audio::OfflineAudioContext,
+import { Tally, named, letGo, countedIn, drawnFor, flushSends, expectSent, sentIn, takes, refuses, rowsHeldIn,
+         audio::OfflineAudioContext,
          audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer, audio::AudioBufferOptions,
          audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, audio::AudioParam, audio::RenderRequest,
          audio::RenderStatus, audio::AudioDestinationNode, std::collections::DynamicArray, std::collections::View };
@@ -966,6 +967,36 @@ fn string loopAttributes() {
     return !after && start == 0.25 && end == 0.5 ? "" : "the setters through a copy did not change the node's attributes";
 }
 
+// "" when a make with `options` was refused as Range, or what it answered instead.
+fn string rateRefused(ref OfflineAudioContext context, AudioBufferSourceOptions options, const ref string what) {
+    Result<AudioBufferSourceNode, AudioError> made = AudioBufferSourceNode.make(context: context, options: options);
+    string got = match (made) { case Ok(value: n): "made"; case Err(error: e): named(e: e); };
+    return got == "Range" ? "" : "a make with ${what} answered ${got} where Range was due";
+}
+
+// A playbackRate or a detune not finite at the make is Range, as Web Audio's IDL refuses a float, changing nothing.
+fn string ratesNotFinite() {
+    Optional<OfflineAudioContext> got = contextFor(length: 256, perUpdate: 256, buffers: 4, backlog: 32);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    float64 zero = 0.0;
+    AudioBufferSourceOptions o = AudioBufferSourceOptions.make();
+    o.playbackRate = cast<float32>(zero / zero);
+    string why = rateRefused(context: context, options: o, what: "a playbackRate of NaN");
+    o = AudioBufferSourceOptions.make();
+    o.playbackRate = cast<float32>(1.0 / zero);
+    if (why.isEmpty()) { why = rateRefused(context: context, options: o, what: "an infinite playbackRate"); }
+    o = AudioBufferSourceOptions.make();
+    o.detune = cast<float32>(-1.0 / zero);
+    if (why.isEmpty()) { why = rateRefused(context: context, options: o, what: "a detune of -infinity"); }
+    o = AudioBufferSourceOptions.make();
+    o.detune = cast<float32>(zero / zero);
+    if (why.isEmpty()) { why = rateRefused(context: context, options: o, what: "a detune of NaN"); }
+    if (!why.isEmpty()) { return why; }
+    isize rows = rowsHeldIn(context: context);
+    if (rows != 0) { return "the refused makes left ${rows} rows held"; }
+    return flushSends(context: context, want: 0);
+}
+
 // Turning the loop off while it plays plays on to the buffer's end, then it ends; a loop's points moved while it plays
 // take effect from the quantum they land in.
 unsafe fn string loopChanges() {
@@ -1510,6 +1541,8 @@ unsafe fn void bufferSourceTests(ref Tally t) {
     t.verdict(name: "buffer-source: a make sends its parameters' values, and the source has no input and one output",
               why: makes());
     t.verdict(name: "buffer-source: its two parameters are its own and apart", why: parametersApart());
+    t.verdict(name: "buffer-source: a playbackRate or a detune not finite at the make is Range, changing nothing",
+              why: ratesNotFinite());
     t.verdict(name: "buffer-source: its buffer is one on every copy, set again while not playing, InvalidState while it plays with one", why: setOnce());
     t.verdict(name: "buffer-source: the row lets its buffer go once the audio side frees it", why: letsGo());
     Optional<float64> none = Optional::None;

@@ -1338,7 +1338,8 @@ Audio's `AudioDestinationNode`, its `destination` attribute, and its rendering a
 - **Web Audio's `ConstantSourceNode`,** made like every node (decisions 4, 34 and 35):
   `ConstantSourceNode.make(context:, options:)`, with `ConstantSourceOptions.make()`, whose `offset` is 1 by default.
   The offset travels in the make's command (`NodeKind::Constant(offset)`) as its `offset()` parameter's value at the
-  make (§ Parameters). It connects as every node does.
+  make (§ Parameters). An offset not finite is `Range`, Web Audio's IDL's `TypeError` for a float not finite, before
+  anything is taken, changing nothing. It connects as every node does.
 - **Its output is one channel of its offset's value at each frame, from its start's frame;** before it, and never
   started, silence.
 - **`start(when:)` is Web Audio's `start(when)`:** seconds on the context's clock, made a frame once by decision 3's rule
@@ -1390,10 +1391,12 @@ Audio's `AudioDestinationNode`, its `destination` attribute, and its rendering a
 - **The way back holds three reports a row,** three times `nodeCapacity` (and one a buffer, § Parameters): a node
   reports its start at most once, its end at most once and its freeing at most once before the program reads them, and
   an update may render many quanta before it does, or the far side hold its posts through several (decision 81).
-- **Tested** (`tests/src/constant_tests.kama`, the `constant` cases, 14 of them, each seen red against a stub first,
+- **Tested** (`tests/src/constant_tests.kama`, the `constant` cases, 15 of them, each seen red against a stub first,
   or, for the last three, against the mutations they were written for, and the start at 0 against the rule before it,
-  which counted it late):
+  which counted it late; then an offset not finite, seen red first, 2026-12-24):
   - the offset is 1 by default;
+  - an offset of NaN, infinity or −infinity at the make is `Range`, no row held and nothing sent, and the largest
+    finite float32 is taken;
   - a started constant renders its offset into the destination through every quantum and the last partial one;
   - inputs sum, at the destination and at a gain that passes them (0.25 + 0.5 + 2 + 4);
   - one channel reaches the destination's by the speaker rules: stereo both, quad left and right, 5.1 its centre, and
@@ -1861,7 +1864,8 @@ Web Audio's § AudioBufferSourceNode).
 - **Made like every node** with `AudioBufferSourceNode.make(context:, options:)`, a counted resource with a bare
   hand-off that moves. `AudioBufferSourceOptions.make()` takes Web Audio's defaults: `loop` false, `loopStart` and
   `loopEnd` 0 (seconds, `float64`), `playbackRate` 1 and `detune` 0 (cents, `float32`). The options are a value, which
-  cannot hold a counted resource, so they carry no buffer: `setBuffer(buffer:)` sets it.
+  cannot hold a counted resource, so they carry no buffer: `setBuffer(buffer:)` sets it. Any of the four not finite is
+  `Range` at the make, Web Audio's IDL `TypeError`, before anything is taken.
 - **Its make sends its kind with its two parameters' values,** `NodeKind::BufferSource(playbackRate, detune)`, as text
   `made buffer source 0:1 at rate 2 detune -300`. A kind's parameters each take their make's value: a gain's 1, a
   constant's offset, and a buffer source's `playbackRate` then `detune`.
@@ -2106,15 +2110,17 @@ Web Audio's § AudioBufferSourceNode).
   `cue 0:1 on buffer 0:1 from 0.125 for 0.5`; and `Attach(node, buffer)`, `attach buffer 0:1 to 2:1`. The audio side
   refuses and counts an install at a held id, a forget of none, a cue to a node that is not a buffer source or has
   started and not ended, or naming a buffer it does not hold, and an attach to a source that has one.
-- **Tested** (`tests/src/buffer_source_tests.kama`, the `buffer source` cases, 67 of them: the first 41 each seen red
+- **Tested** (`tests/src/buffer_source_tests.kama`, the `buffer source` cases, 68 of them: the first 41 each seen red
   against a stub first, the defaults' against options stubbed wrong, but the last two, which mutations proved: a wrong
   frame count in the install and a cue without its duration, each caught; then the cases the mutation pass wrote,
   § Proved by mutation, the buffer player; then the loop's edges, each seen red first or proved by mutation; then an
-  ended source's silence, seen red first):
+  ended source's silence, seen red first; then a rate or a detune not finite, seen red first, 2026-12-24):
   - the options take Web Audio's defaults;
   - a make sends `made buffer source 0:1 at rate 2 detune -300`, its parameters start at 2 and −300, their defaults
     are 1 and 0, and it has no input and one output;
   - a value set on one source's `playbackRate` and `detune` is neither the other's nor another source's;
+  - a `playbackRate` of NaN or infinity, or a `detune` of −infinity or NaN, at the make is `Range`, no row held and
+    nothing sent;
   - `buffer()` answers none, then the first set through any copy of the node; a second set before the start, through
     a copy, is taken, and a set once it plays `InvalidState`, the buffer the second, 2 channels by 10 frames: seen red
     first, the second set refused (decision 115);
@@ -2426,7 +2432,8 @@ three nodes stay, for a program that builds its own graph.
   do. It is a-rate, 0 by default, with a `minValue()` of 0 and a `maxValue()` of 1. A value outside them is taken, as
   Web Audio takes any value, and the render clamps the value it uses.
 - **A make's refusals change nothing.** In order:
-  1. `Range` for a loop point that is not finite;
+  1. `Range` for a loop point, a `playbackRate`, a `detune`, a `gain` or a `spatialBlend` that is not finite, Web
+     Audio's IDL `TypeError`, checked as a buffer source's;
   2. the panner's `Range` and `NotSupported`;
   3. `TooManyCommands` with no room in the backlog for its make, its seven chunks and the values it sets;
   4. `TooManyParameters` with the pool short of seven chunks;
@@ -2492,8 +2499,8 @@ of its make and calls, green on their first run, and the sharpenings the mutatio
   `gain()` 1, unbounded;
 - `voice-node`: its options arrive, a buffer source's, a gain's and a panner's, Web Audio's defaults when not set, and
   its setters refuse as the panner's;
-- `voice-node`: a make refuses a loop point not finite, the panner's settings out of range, HRTF, and a pool short of
-  seven chunks, changing nothing, and a pool of seven chunks takes it;
+- `voice-node`: a make refuses a loop point, a playback rate, a detune, a level or a blend not finite, the panner's
+  settings out of range, HRTF, and a pool short of seven chunks, changing nothing, and a pool of seven chunks takes it;
 - `voice-node`: a make needs room in the backlog for its make, its seven chunks and each value it sets;
 - `voice-node`: started again at its end, placed and unplaced, as the chain started again, to the bit.
 
@@ -7749,3 +7756,15 @@ debug, three copies at once, its baseline passed first, each file restored byte 
 - **One is equivalent:** a NaN pan kept, not taken as 0. No parameter computes a NaN: each value a call sets or
   schedules is finite, or refused, and the automation's formulas from finite values give none, as a voice's
   `spatialBlend` relies on.
+
+### A make's options not finite (2026-12-24)
+
+The three cases (`constant-source`, `buffer-source` and `voice-node`'s make) were red first against the makes as they
+were, each failing at its first refusal, a NaN offset, a NaN playback rate and an infinite one. The rest of each case's
+refusals, and the largest finite offset taken, are proved here.
+
+**10 mutations of the checks: all 10 caught** (`.scratch/aud30-step5/mutate-b.py a`, on a copy of the tree, the tests
+natively in debug, four copies at once, its baseline passed first, each file restored byte for byte).
+- **What each make checks** (7): the constant taking any offset; a buffer source's playback rate, detune or loop start
+  not checked, the last by the loop attributes' case; a voice's level, blend or playback not checked.
+- **What finite is** (3): an infinity taken; a NaN taken; the largest finite float32 refused.

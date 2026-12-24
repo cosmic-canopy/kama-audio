@@ -11,14 +11,11 @@
 //   its getter answers the exact value set, which every copy of the node sees (decision 106).
 
 import { audio::PannerOptions, audio::PanningModelType, audio::DistanceModelType, audio::AudioError, NodeHold,
-         PANNING_MODEL, DISTANCE_MODEL, REF_DISTANCE, MAX_DISTANCE, ROLLOFF_FACTOR };
+         PANNING_MODEL, DISTANCE_MODEL, REF_DISTANCE, MAX_DISTANCE, ROLLOFF_FACTOR, finite };
 
 export { placeRefusal, placeAssigns, assignPlace, modelValue, panningModelOf, setPanningModelOf, distanceModelOf,
          setDistanceModelOf, refDistanceOf, setRefDistanceOf, maxDistanceOf, setMaxDistanceOf, rolloffFactorOf,
          setRolloffFactorOf };
-
-// The largest finite float32: a position or orientation past it, or NaN, is not a float Web Audio's IDL takes.
-comptime float32 MOST_FLOAT = 3.4028234663852886e38;
 
 // A distance model's value as a parameter holds it (decision 106), and back.
 fn float64 modelValue(DistanceModelType model) {
@@ -37,8 +34,6 @@ fn bool refInRange(float64 value) { return value >= 0 && value - value == 0; }
 fn bool maxInRange(float64 value) { return value > 0 && value - value == 0; }
 
 fn bool rolloffInRange(float64 value) { return value >= 0 && value - value == 0; }
-
-fn bool finite(float32 value) { return value >= -MOST_FLOAT && value <= MOST_FLOAT; }
 
 fn bool hrtf(PanningModelType model) { return match (model) { case EqualPower: false; case HRTF: true; }; }
 

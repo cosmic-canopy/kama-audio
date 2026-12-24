@@ -15,13 +15,10 @@
 // - **What it refuses, changing nothing:** a `pan` not finite is `Range` (Web Audio's IDL's `TypeError` for a float not
 //   finite), then the make's own, as every node's.
 
-import { audio::graph::NodeHold, audio::graph::NodeKind, audio::graph::NodeLink, audio::graph::ContextKey, AudioNode,
-         BaseAudioContext, AudioError, AudioParam };
+import { audio::graph::NodeHold, audio::graph::NodeKind, audio::graph::NodeLink, audio::graph::ContextKey,
+         audio::graph::finite, AudioNode, BaseAudioContext, AudioError, AudioParam };
 
 export { StereoPannerNode, StereoPannerOptions };
-
-// The largest finite float32: a pan past it, or NaN, is not a float Web Audio's IDL takes.
-comptime float32 MOST_FLOAT = 3.4028234663852886e38;
 
 // Web Audio's `StereoPannerOptions`.
 type value StereoPannerOptions {
@@ -39,7 +36,7 @@ type resource StereoPannerNode implements AudioNode, Copyable<This>(bare: give) 
     // when the context's backlog is full, or `TooManyNodes` when every node row it declared is held, and then nothing
     // changes.
     public ctor Result<StereoPannerNode, AudioError> make(BaseAudioContext context, StereoPannerOptions options) {
-        if (!(options.pan >= -MOST_FLOAT && options.pan <= MOST_FLOAT)) { return Result::Err(error: AudioError::Range); }
+        if (!finite(value: options.pan)) { return Result::Err(error: AudioError::Range); }
         Result<NodeHold, AudioError> taken = NodeHold.take(context: context, kind: NodeKind::StereoPanner(pan: options.pan),
                                                            more: 0);
         return match (give taken) {

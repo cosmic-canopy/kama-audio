@@ -2,8 +2,8 @@
 // channel of a constant, from its start.
 //
 // - **Made like every node** (decisions 4, 34 and 35): `ConstantSourceNode.make(context:, options:)` takes a row and
-//   sends its make, with its `offset` from `ConstantSourceOptions`, 1 by default as Web Audio's. The `AudioParam` that
-//   makes the offset a parameter comes with parameters.
+//   sends its make, with its `offset` from `ConstantSourceOptions`, 1 by default as Web Audio's, `Range` for one not
+//   finite (Web Audio's IDL's `TypeError` for a float not finite), changing nothing.
 // - **`start(when:)`, Web Audio's `start(when)`:** the time, in seconds on the context's clock, becomes a frame by
 //   decision 3's one rule once, here, and travels in its command (decision 32); the source keeps it, and its output
 //   begins at that frame, inside a quantum or at its edge. A time already past when the command lands starts it at
@@ -16,8 +16,8 @@
 //   end on the way back, and `ended()` answers true once an `update()` has read it. With no stop, it never ends.
 // - **A started source can sound until it ends** (decision 4): released, it is kept while it plays, then freed.
 
-import { audio::graph::NodeHold, audio::graph::NodeKind, audio::graph::NodeLink, audio::graph::ContextKey, AudioNode,
-         BaseAudioContext, AudioError, AudioParam };
+import { audio::graph::NodeHold, audio::graph::NodeKind, audio::graph::NodeLink, audio::graph::ContextKey,
+         audio::graph::finite, AudioNode, BaseAudioContext, AudioError, AudioParam };
 
 export { ConstantSourceNode, ConstantSourceOptions };
 
@@ -33,9 +33,11 @@ type resource ConstantSourceNode implements AudioNode, Copyable<This>(bare: give
 
     private ctor adopt(NodeHold hold) { this.hold = give hold; }
 
-    // A constant source in `context`, its make sent with its offset. `TooManyCommands` when the context's backlog is
-    // full, or `TooManyNodes` when every node row it declared is held, and then nothing changes.
+    // A constant source in `context`, its make sent with its offset. `Range` for an offset not finite, then
+    // `TooManyCommands` when the context's backlog is full, or `TooManyNodes` when every node row it declared is held,
+    // and then nothing changes.
     public ctor Result<ConstantSourceNode, AudioError> make(BaseAudioContext context, ConstantSourceOptions options) {
+        if (!finite(value: options.offset)) { return Result::Err(error: AudioError::Range); }
         Result<NodeHold, AudioError> taken = NodeHold.take(context: context, kind: NodeKind::Constant(offset: options.offset), more: 0);
         return match (give taken) {
             case Ok(value: h): Result::Ok(value: ConstantSourceNode.adopt(hold: give h));

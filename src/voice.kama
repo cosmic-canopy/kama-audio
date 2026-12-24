@@ -22,6 +22,7 @@
 
 import { audio::graph::NodeHold, audio::graph::NodeKind, audio::graph::NodeLink, audio::graph::ContextKey,
          audio::graph::Looping, audio::graph::VOICE_GAIN, audio::graph::VOICE_BLEND, audio::graph::VOICE_PLACE,
+         audio::graph::finite, audio::graph::playbackFinite,
          audio::graph::placeRefusal, audio::graph::placeAssigns, audio::graph::assignPlace, audio::graph::panningModelOf,
          audio::graph::setPanningModelOf, audio::graph::distanceModelOf, audio::graph::setDistanceModelOf,
          audio::graph::refDistanceOf, audio::graph::setRefDistanceOf, audio::graph::maxDistanceOf,
@@ -56,12 +57,13 @@ type resource VoiceNode implements AudioNode, Copyable<This>(bare: give) {
     private ctor adopt(NodeHold hold) { this.hold = give hold; }
 
     // A voice in `context`, its make sent with its playback's values, then each of its level's, its blend's and its
-    // panner's that is not its default. `Range` for a loop point not finite or a panner's value out of its range, then
+    // panner's that is not its default. `Range` for a loop point, a playback rate, a detune, a level or a blend not
+    // finite (Web Audio's IDL's `TypeError`) or a panner's value out of its range, then
     // `NotSupported` for "HRTF", before anything is taken; then the make's own (`NodeHold.take`), `TooManyParameters`
     // among them when the pool has fewer than its seven chunks free; and a refusal changes nothing.
     public ctor Result<VoiceNode, AudioError> make(BaseAudioContext context, VoiceOptions options) {
         AudioBufferSourceOptions so = options.source;
-        if (!(so.loopStart - so.loopStart == 0) || !(so.loopEnd - so.loopEnd == 0)) {
+        if (!playbackFinite(options: so) || !finite(value: options.gain) || !finite(value: options.spatialBlend)) {
             return Result::Err(error: AudioError::Range);
         }
         Optional<AudioError> refused = placeRefusal(options: options.panner);

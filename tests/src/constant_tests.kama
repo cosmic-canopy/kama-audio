@@ -12,7 +12,7 @@
 // - A start already past when its command lands begins at once, counted late (decision 32).
 // - A started source can sound (decision 4): released, it is kept and goes on sounding; one never started is freed.
 
-import { Tally, named, letGo, audioHeldIn, flushSends, expectSent, expectNothingSent, audio::OfflineAudioContext, audio::OfflineAudioContextOptions,
+import { Tally, named, letGo, rowsHeldIn, audioHeldIn, flushSends, expectSent, expectNothingSent, audio::OfflineAudioContext, audio::OfflineAudioContextOptions,
          audio::AudioError, audio::AudioBuffer, audio::RenderRequest, audio::RenderStatus, audio::GainNode,
          audio::ConstantSourceNode, audio::ConstantSourceOptions, audio::AudioDestinationNode, audio::AudioEngineStats };
 
@@ -548,8 +548,38 @@ fn string sendsItsFrame() {
     return expectNothingSent(context: context);
 }
 
+// An offset not finite at the make is Range, as Web Audio's IDL refuses a float, changing nothing; the largest finite
+// float32 is taken.
+fn string offsetNotFinite() {
+    Optional<OfflineAudioContext> got = contextOf(channels: 1, length: 128);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    float64 zero = 0.0;
+    InlineArray<float64>#(3) bad = [zero / zero, 1.0 / zero, -1.0 / zero];
+    isize k = 0;
+    while (k < 3) {
+        ConstantSourceOptions o = ConstantSourceOptions.make();
+        o.offset = cast<float32>(bad[k]);
+        Result<ConstantSourceNode, AudioError> made = ConstantSourceNode.make(context: context, options: o);
+        string answered = match (made) { case Ok(value: n): "made"; case Err(error: e): named(e: e); };
+        float32 offset = o.offset;
+        if (answered != "Range") { return "a make with an offset of ${offset} answered ${answered} where Range was due"; }
+        k = k + 1;
+    }
+    isize rows = rowsHeldIn(context: context);
+    if (rows != 0) { return "the refused makes left ${rows} rows held"; }
+    string why = flushSends(context: context, want: 0);
+    if (!why.isEmpty()) { return why; }
+    ConstantSourceOptions most = ConstantSourceOptions.make();
+    most.offset = 3.4028234663852886e38;
+    Result<ConstantSourceNode, AudioError> taken = ConstantSourceNode.make(context: context, options: most);
+    string answered = match (taken) { case Ok(value: n): "made"; case Err(error: e): named(e: e); };
+    return answered == "made" ? "" : "a make with the largest finite offset answered ${answered} where it was due to be taken";
+}
+
 unsafe fn void constantTests(ref Tally t) {
     t.verdict(name: "constant-source: the offset is 1 by default", why: defaults());
+    t.verdict(name: "constant-source: an offset not finite at the make is Range, changing nothing, and the largest finite taken",
+              why: offsetNotFinite());
     t.verdict(name: "constant-source: a started constant renders its offset into the destination, through every quantum", why: renders());
     t.verdict(name: "constant-source: inputs sum, at the destination and at a gain that passes them", why: sums());
     t.verdict(name: "constant-source: one channel reaches the destination's by Web Audio's speaker rules", why: upMixed());

@@ -16,7 +16,7 @@
 // - **A source has no input and one output.**
 
 import { audio::graph::NodeHold, audio::graph::NodeKind, audio::graph::NodeLink, audio::graph::ContextKey,
-         audio::graph::Looping, AudioNode,
+         audio::graph::Looping, audio::graph::playbackFinite, AudioNode,
          BaseAudioContext, AudioError, AudioParam, AudioBuffer };
 
 export { AudioBufferSourceNode, AudioBufferSourceOptions };
@@ -45,11 +45,10 @@ type resource AudioBufferSourceNode implements AudioNode, Copyable<This>(bare: g
 
     // A buffer source in `context`, its make sent with its parameters' values. `TooManyCommands` when the context's
     // backlog is full, or `TooManyNodes` when every node row it declared is held, and then nothing changes.
-    // `Range` for a loop point not finite, before anything is taken.
+    // `Range` for a loop point, a `playbackRate` or a `detune` not finite (Web Audio's IDL's `TypeError`), before
+    // anything is taken.
     public ctor Result<AudioBufferSourceNode, AudioError> make(BaseAudioContext context, AudioBufferSourceOptions options) {
-        if (!(options.loopStart - options.loopStart == 0) || !(options.loopEnd - options.loopEnd == 0)) {
-            return Result::Err(error: AudioError::Range);
-        }
+        if (!playbackFinite(options: options)) { return Result::Err(error: AudioError::Range); }
         Result<NodeHold, AudioError> taken =
             NodeHold.take(context: context,
                           kind: NodeKind::BufferSource(playbackRate: options.playbackRate, detune: options.detune),

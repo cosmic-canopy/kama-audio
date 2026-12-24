@@ -5,6 +5,13 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- A make's options not finite are refused (2026-12-24), as Web Audio's IDL refuses a `float` with a `TypeError`:
+  `ConstantSourceNode.make`'s `offset`, `AudioBufferSourceNode.make`'s `playbackRate` and `detune`, and
+  `VoiceNode.make`'s source's two, its `gain` and its `spatialBlend` are each `Range` when not finite, before anything
+  is taken, as the panner's and the stereo panner's options already were; until now they were taken.
+  `examples/sfx`'s web code is 41 bytes less after brotli on its page build and 45 isolated; the loop's is
+  unchanged to the byte.
+
 - Web Audio's `StereoPannerNode` (AUD-30's second part, step 5a, decision 128, 2026-12-24): `StereoPannerNode` and
   `StereoPannerOptions`, new, the first of the lower tier's effects.
   - `StereoPannerNode.make(context:, options:)`, its `pan` 0 by default, `Range` for one not finite. `pan()` is an

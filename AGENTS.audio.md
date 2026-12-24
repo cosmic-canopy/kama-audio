@@ -7641,6 +7641,56 @@ Those questions stay in kyoten's `audio.md`.
        plays a hit's sound after the hit; `SoundOptions` itself serializable, which changes `voiceLimit`'s type in the
        API and leaves the variations and the bus in code; the package reading a JSON file of its own, which imposes a
        format on every program; and no record in the package, which leaves every program to write the same mapping.
+128. **Decided on 2026-12-23 and 24: a bus carries an effect chain, a node's DSP state is drawn at its make from the
+     program's memory, and a filter's tail runs until its state is silent** (AUD-30's step 5; decisions 2, 4, 6, 36, 44,
+     73, 104, 105 and 120; RESEARCH.md § 24.6). The owner took the first and third recommendations as asked. Of the
+     second, a pool declared for each kind, the owner asked "is option 1 the production answer? what do peers do?": it
+     was not, and the answer drawn at the make, offered next with the peers read, was taken.
+     - **The problem.** Step 5's nodes are FEATURES rows whose example is `examples/sfx`, and a built row takes its
+       example's measured costs, but sfx plays only through the upper tier, its voices into a bus and a bus a `GainNode`
+       into its parent's, with no place for a lower-tier node on that path. A biquad keeps 4 float64 a channel between
+       quanta and a compressor a 6 ms delay line a channel, where a node's make drew nothing and its slot held no state of
+       its kind. And a filter rings after its input stops, where the render passed a node with silent input and the
+       lifetime walk freed a released node nothing fed, so its ring-out would be cut.
+     - **A bus's effect chain:** `audio::sound::Bus` holds an ordered chain of lower-tier nodes the program makes on the
+       mixer's context, wired between the bus's level and its parent, the bus rewiring its neighbours as one is added or
+       removed, so the mixer still knows its whole path. It is the peers' shape: FMOD's `ChannelGroup::addDSP`, Godot's
+       `AudioServer.add_bus_effect`, and Wwise's and Unity's effects on a bus. Its names are asked when its part comes.
+       Step 6's sends and its sidechain compressor build on it.
+     - **A node's state drawn at its make, as a buffer's samples are (decision 44):** a node of a kind with state draws
+       it at its make through its context's `AudioMemory`, sized by its kind, its options and the context's declared
+       channels, so a change of the input's channels never draws again; with no room the make is `OutOfMemory` and
+       nothing changes. Its address crosses to the audio side in the command, as an `Install`'s samples do; on the page
+       route the far side draws its own block for it as the flush arrives, as it draws an install's (decision 73), a
+       make whose block could not be drawn refused and counted at its landing. The program side gives the state back
+       once the way back reports the node freed, never the audio thread. A context declares its node slots, and the
+       bytes are the allocator's, as kyoten's Budget sizes an `Arena`. A node of a kind with no state still draws
+       nothing. Every peer read draws a node's state when the node is made, from the allocator it was handed:
+       miniaudio's `ma_biquad_node_init` and `ma_delay_init` through the program's callbacks, a delay's buffer sized by
+       its config; Chromium's handler and Firefox's engine with the node, and again on the audio thread when the input's
+       channels change (`CheckNumberOfChannelsForInput`, `mBiquads.SetLength`), which sizing at the context's channels
+       avoids; Godot's `AudioEffect.instantiate()`; and, from their APIs, unread at source, FMOD's DSPs from the memory
+       `Memory_Initialize` was handed, a Wwise plug-in's `Init` through the allocator it is given, and JUCE's
+       `prepareToPlay`.
+     - **A filter's tail runs until its state is silent, Firefox's rule (`Biquad::hasTail`):** a node with a tail
+       renders on silent input while any of its state is not 0, its block cleared first, and is kept by the lifetime walk
+       while it does (decision 4's "a tail not yet silent"); its state below float32's least normal is flushed to 0 at
+       each quantum's end, as both browsers flush, so its tail ends exactly where its output would be all zeros: nothing
+       is cut, nothing is computed, and the render is the same bits as a filter that never stops. A compressor's tail is
+       its delay line's, until every sample in it is 0.
+     - **Turned down:**
+       - for the effects, the program wiring a bus's `GainNode` itself, raw Web Audio, which a bus's drop or a voice
+         node's rewiring (decision 119) can cut; and the lower tier alone until step 6, which leaves built nodes in
+         FEATURES rows marked planned with no budget;
+       - for the state, a pool declared for each kind (`filterCapacity`, `compressorCapacity`), which no peer has, which
+         refuses a filter while compressor slots sit idle, and which every later kind sized by its options (a
+         `DelayNode` by its `maxDelayTime`, an `AnalyserNode` by its `fftSize`, a `ConvolverNode` by its impulse
+         response) would either hold at its largest or build on a sub-allocator; one pool shared by every kind, whose
+         chunks fit a biquad's 8 doubles or a delay line, not both; and every slot paying for the widest state, about
+         2.4 MB a context for the compressor's delay lines alone, which decision 105 turned down for parameters;
+       - for the tail, Chromium's tail time, computed from the coefficients at each change (the impulse response below
+         1/32768, a root finder for a repeated pole), capped at 30 s, after which the state is cleared: it frees a filter
+         sooner, but cuts its ring below 16-bit resolution rather than at silence, and costs a computation at each change.
 
 ## Where the truth is
 

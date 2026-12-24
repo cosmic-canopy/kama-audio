@@ -3515,3 +3515,101 @@ every page again (403), so Wwise has nothing here.
   with every field, the enum by its name, and `mergeJsonBuffer` writes one layer's fields into it, leaving the rest. A
   record holding a `string` is a `type resource`, so its fields are private behind readers, and an `isize` has no wire
   form (kama's SPEC), so `voiceLimit` crosses as an `int64`.
+
+### 24.6 The lower tier's effects, a node's state and its tail (read on 2026-12-23; AUD-30's second part, step 5, decision 128)
+
+What step 5 read first: Web Audio's formulas for `BiquadFilterNode`, `StereoPannerNode` and `DynamicsCompressorNode`,
+how Chromium and Firefox build them, how long a node with a tail renders, and where the peers keep a node's state. Read
+at Web Audio's editor's draft of 21 December 2026 (`WebAudio/web-audio-api`'s `index.bs` on `main`, whose change log
+says "Last updated: 2026-08-27"), Chromium's `main` (`third_party/blink/renderer/platform/audio/biquad.cc`, `biquad.h`,
+`dynamics_compressor.cc`, `stereo_panner.cc`; `modules/webaudio/audio_handler.cc`, `biquad_filter_handler.cc`),
+Firefox's `main` (`dom/media/webaudio/BiquadFilterNode.cpp`, `StereoPannerNode.cpp`, `DynamicsCompressorNode.cpp`,
+`PanningUtils.h`, `blink/Biquad.cpp`, `blink/Biquad.h`, `blink/DynamicsCompressor.cpp`,
+`blink/DynamicsCompressorKernel.cpp`), Godot's `master` (`servers/audio/audio_effect.h`) and this repository's miniaudio
+(`third_party/miniaudio/miniaudio.h`). FMOD's API pages gave the fetch no text, audiokinetic.com's SDK page was gone
+(404), and JUCE's header moved, so those three are named from their APIs alone.
+
+- **Tail-time (§ 1.5.2):** a node with internal state "can have a tail-time": fed silence, its output can stay
+  non-silent for "the calculated tail-time", which the spec never defines. `BiquadFilterNode`: yes; `DynamicsCompressorNode`:
+  yes, "due to the look-ahead delay"; `DelayNode`: yes, up to its `maxDelayTime`; `StereoPannerNode` and `GainNode`: no.
+  - **Chromium computes a biquad's tail from its coefficients:** `Biquad::TailFrame` finds the frame where the impulse
+    response falls below `kMaxTailAmplitude = 1 / 32768.0` ("less than 1 bit of a 16-bit PCM value"), a repeated pole by
+    a root finder of at most 10 iterations; the handler clamps it to `kMaxTailTime = 30.0` s, recomputed when the
+    coefficients change. `AudioHandler` renders silent input until `last_non_silent_time_ + LatencyTime() + TailTime()`
+    has passed. Its compressor's `TailTime()` is `5 * kMeteringReleaseTimeConstant`, 1.625 s.
+  - **Firefox computes nothing:** `Biquad::hasTail()` is `m_y1 || m_y2 || m_x1 || m_x2`, "true iff the next output block
+    will contain sound even with silent input". On a null input with no biquad holding a tail, the engine clears them
+    and lets its track go inactive. `Biquad::process` snaps its state to 0 when its input is silent and both outputs are
+    below `FLT_MIN`. Its compressor passes a null input straight through (`*aOutput = aInput`), so its 6 ms delay line
+    is never played out.
+- **`BiquadFilterNode`:** "All attributes of the BiquadFilterNode are a-rate AudioParams": `frequency` 350 Hz, from 0
+  to the Nyquist frequency; `detune` 0 cents, about ±153,600; `Q` 1, any float; `gain` 0 dB, up to about 1,541. Its
+  `type` is one of "lowpass" (the default), "highpass", "bandpass", "lowshelf", "highshelf", "peaking", "notch" and
+  "allpass". Two channels, `"max"`, `"speakers"`, as many channels out as in.
+  - **The formulas** a conforming implementation "MUST implement": the computed frequency `f0 = frequency · 2^(detune /
+    1200)`, clamped to its nominal range [0, Nyquist]; `A = 10^(G/40)`, `ω0 = 2π f0 / Fs`, `αQ = sin ω0 / 2Q`,
+    `αQdB = sin ω0 / (2 · 10^(Q/20))`, `S = 1`, `αS = (sin ω0 / 2) · √((A + 1/A)(1/S − 1) + 2)`; the difference
+    equation `a0 y(n) + a1 y(n−1) + a2 y(n−2) = b0 x(n) + b1 x(n−1) + b2 x(n−2)`, from a state of 0; and Robert
+    Bristow-Johnson's cookbook for each type, lowpass and highpass on `αQdB` (Q a resonance in dB), bandpass, notch,
+    allpass and peaking on `αQ` (Q linear), the shelves on `αS` (Q unused). Gain is used by peaking and the shelves
+    alone.
+  - **Both browsers compute the spec's lowpass and highpass:** Chromium's `pow10(resonance / 20)` and
+    `alpha = sin(theta) / (2 * resonance)`, Firefox's `pow(10.0, -0.05 * resonance)` and `alpha = 0.5 * sin(w0) * g`,
+    the same; the normalized frequency clamped to [0, 1]. At the edges: a lowpass at 1 and a highpass at 0 pass their
+    input, a lowpass at 0 and a highpass at 1 make silence; the other six clamp Q to at least 0, a peaking filter at Q 0
+    being a gain of A², an allpass −1, a notch 0 and a bandpass 1; and peaking, allpass and notch at 0 or Nyquist pass
+    their input.
+  - **Coefficients in time:** Chromium computes them each frame where a parameter has sample-accurate values and is
+    a-rate (once where they are constant across the quantum), else once a quantum, and only when a value changed since
+    the last. Firefox computes them once a block, every block, for every channel. Neither smooths.
+  - **The kernel is direct form I in both.** Chromium's coefficients and state are `double`, but each output is a
+    `float` before it feeds back, and it flushes denormals once a block (`DenormalDisabler::FlushDenormalFloatToZero`);
+    on macOS `vDSP_deq22D` runs in double. Firefox's is `double` throughout: "Double precision for the output values is
+    valuable because errors can accumulate."
+  - **`getFrequencyResponse`:** three `Float32Array`s of one length, or `InvalidAccessError`; a frequency outside
+    [0, sampleRate/2] answers NaN in both outputs; the magnitude linear and the phase in radians, from the parameters
+    "sampled for the current processing block".
+- **`StereoPannerNode`:** `pan` a-rate, −1 to 1, 0 by default; at most two channels, `"clamped-max"`, a `"max"` mode or a
+  count above 2 refused; always two out; no tail. Its algorithm, which "MUST be implemented": `pan` clamped to
+  [−1, 1]; for a mono input `x = (pan + 1) / 2`, for a stereo one `x = pan + 1` at `pan ≤ 0`, else `x = pan`;
+  `gainL = cos(x π / 2)`, `gainR = sin(x π / 2)`; mono, `outL = in · gainL`, `outR = in · gainR`; stereo at `pan ≤ 0`,
+  `outL = inL + inR · gainL`, `outR = inR · gainR`, else `outL = inL · gainL`, `outR = inR + inL · gainR`. Both browsers
+  do exactly this in double (Chromium's `pan_radian`, Firefox's `GetGainValuesForPanning`), each frame where `pan` is
+  automated and once a block where it is not, and neither smooths: § 2.3 measured them equal to 7 digits.
+- **`DynamicsCompressorNode`:** `threshold` −24 dB (−100 to 0), `knee` 30 dB (0 to 40), `ratio` 12 (1 to 20), `attack`
+  0.003 s and `release` 0.25 s (0 to 1), and the editor's draft's `makeupGain`, automatic by default, each k-rate and
+  refused as a-rate; `reduction`, the gain reduction in dB, set once a block; at most two channels, `"clamped-max"`.
+  - **What the spec fixes:** a 6 ms look-ahead (its internal graph is a `DelayNode` of 0.006 s into a `GainNode` whose
+    gain an envelope follower drives); the follower's two slots, `[[detector average]]` from 0 and `[[compressor gain]]`
+    from 1; its steps each frame (an input below 0.0001 attenuated by 1, else the curve's output over the input; a
+    detector average moving toward the attenuation at the detector curve's rate and held at most 1; the compressor gain
+    multiplied by the envelope's rate as it releases, else moved toward the detector average; the reduction gain the
+    compressor gain times the makeup gain); a curve that is the identity to the threshold, `x / ratio` past the knee and
+    "continuous and piece-wise differentiable" between; and a makeup gain of `(1 / curve(1))^0.6`.
+  - **What it leaves to the implementation:** the knee's shape ("User-Agents can choose the curve shape"), the
+    envelope's rate (attack "a continuous, monotonically increasing function in the range [0, 1]", release "a
+    continuous, monotonically decreasing function that is always greater than 1", their shapes something attack and
+    release "MAY" control), and the detector's curve (monotonic, continuous, into [0, 1]).
+  - **Both browsers carry WebKit's kernel:** `kPreDelay = 0.006f`; a knee `linear_threshold + (1 − exp(−k (x −
+    linear_threshold))) / k`, its k found by `KAtSlope`'s bisection of 15 steps; an adaptive release from a polynomial
+    over release zones (`kA` to `kE`) in 5 dB steps, an attack of `1 − x^(1 / attackFrames)`; a detector's release of
+    `kSatReleaseTime = 0.0025f`; a makeup gain of `powf(1 / Saturate(1, k), 0.6f)`; a meter smoothed over 0.325 s; blocks
+    of 32 frames; one detector on the louder channel. Firefox wraps the kernel in pre-emphasis and de-emphasis filters
+    (`ParamFilterStageGain` 4.4 dB, `ParamFilterStageRatio` 2, an anchor at 15,000 Hz over Nyquist), which Chromium's
+    has dropped; it is the likeliest cause, in the code, of § 2.3's RMS of 0.43 against 0.11, not yet measured.
+- **Where a node's state lives:**
+  - **miniaudio** draws it at the node's init through the program's callbacks: `ma_biquad_node_init(pNodeGraph,
+    pConfig, pAllocationCallbacks, pNode)` and `ma_delay_init(pConfig, pAllocationCallbacks, pDelay)`, a delay's buffer
+    `ma_malloc(bufferSizeInFrames * ma_get_bytes_per_frame(…))` (line 50600); `ma_biquad_get_heap_size` and
+    `ma_biquad_init_preallocated` (lines 47407 and 47428) take a heap the program drew itself.
+  - **Chromium** makes a biquad's kernels in its handler's `Initialize()`, "one per channel" (`biquads_.push_back(
+    std::make_unique<Biquad>())`), from its constructor, and again from `CheckNumberOfChannelsForInput`
+    (`DCHECK(Context()->IsAudioThread())`) once the input's channels change: `Uninitialize()`, the new count, then
+    `Initialize()`, on the audio thread.
+  - **Firefox** sizes its engine's `mBiquads` in `BiquadFilterNodeEngine::ProcessBlock`, on the graph's thread: "Adjust
+    the number of biquads based on the number of channels", `mBiquads.SetLength(aInput.ChannelCount())`.
+  - **Godot:** an `AudioEffect` resource makes each bus's state through `virtual Ref<AudioEffectInstance> instantiate()`,
+    an `AudioEffectInstance` being `RefCounted`.
+  - **From their APIs, unread here:** FMOD's DSPs come from the memory `Memory_Initialize` was handed, a pool or
+    callbacks; a Wwise effect allocates in its `Init` through the `IAkPluginMemAlloc` it is handed; JUCE's processor
+    sizes its state in `prepareToPlay` before playback.

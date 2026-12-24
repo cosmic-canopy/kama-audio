@@ -547,6 +547,20 @@
           33533338
         ],
         "why": "sfx's records (decision 127, AUD-30's step 4b, 918e297), which change no line its render runs: 254 instructions a second of audio more than bbf749a's count of 33,533,084 (0.00076 %), counted by CI's Linux job on 918e297 (run 51410344463), its three runs alike. Both commits counted in kama-dev's Ubuntu 24.04 on aarch64 (clang 18.1.3, glibc 2.39, Valgrind 3.22.0), each built at --release with its symbols kept (.scratch/ci918/), differ only where clang compiled unchanged code otherwise: at 918e297 it inlines kama's access check (kama_access_scan) into the engine's Samples.writeRuns, whose out-of-line calls, 2,250 a pass of the scene, were 14,463 instructions a second, writeRuns itself 5,625 fewer, ContextState.flush 1,500 more and the scene's update 375 more, glibc's allocator a few dozen either way: 18,296 a second fewer there, where CI's x86_64 counts 254 more; the program laid out anew, no work added"
+      },
+      {
+        "date": "2026-12-24",
+        "kama": "0.9.1136+g856223c0",
+        "arch": "x86_64",
+        "cc": "clang 21.1.8",
+        "libc": "glibc 2.43",
+        "valgrind": "valgrind-3.26.0",
+        "runs": [
+          33533730,
+          33533730,
+          33533730
+        ],
+        "why": "CI's Linux job on 9592a4c (run 51664189306): 392 a second over 918e297's count (0.0012 %), the same work compiled otherwise. Counted in kama-dev's Ubuntu 24.04 on aarch64 with symbols kept (.scratch/ci684/), 9592a4c is 34,392 instructions a pass of the scene fewer than 9e73965, every function that moved in the render's panning loops (Engine.render 29,389 fewer, panOf 9,398 fewer, levelAndPlace 3,675 more), none of a play or a make, so 467b76c's refusals of a make's options not finite cost nothing a play; x86_64's clang 21.1.8 compiles the frame written in each loop again 1,176 a pass more."
       }
     ]
   }

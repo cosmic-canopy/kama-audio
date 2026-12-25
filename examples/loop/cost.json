@@ -672,6 +672,20 @@
           15436006
         ],
         "why": "CI's Linux job on 6f95ad0 (run 51693961535): 375 a second under 9592a4c's count (0.0024 %), lowered as the check asks, AUD-30's step 5b adding no work to a loop that makes no filter; its runs recorded as the median the job's notice gives, its log needing a sign-in, as CI's runs have been alike. Counted in kama-dev's Ubuntu 24.04 on aarch64 with symbols kept (.scratch/ci6f9/), 6f95ad0 is 12,750 instructions a pass more than 9592a4c, all in Engine.render, whose match on a node's kind gained the filter's arm, compiled otherwise; x86_64's clang 21.1.8 compiles it to 375 a second fewer."
+      },
+      {
+        "date": "2026-12-25",
+        "kama": "0.9.1136+g856223c0",
+        "arch": "x86_64",
+        "cc": "clang 21.1.8",
+        "libc": "glibc 2.43",
+        "valgrind": "valgrind-3.26.0",
+        "runs": [
+          15437506,
+          15437506,
+          15437506
+        ],
+        "why": "CI's Linux job on d07dafd (run 51822498551), its code 90e9b1d's: 1,500 a second over 6f95ad0's count (0.0097 %), 4 instructions a quantum. A gain held at exactly 1 through a quantum now leaves its block as it is (90e9b1d), and that test, made wherever the loop applies a gain, none of its gains at 1, is the loop's whole change: CI's run on be1534d held the loop's count, the loop making no bus. Its runs recorded as the median the job's notice gives."
       }
     ]
   }

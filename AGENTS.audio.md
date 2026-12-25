@@ -8107,10 +8107,11 @@ Those questions stay in kyoten's `audio.md`.
        It is the same on every platform: the package never uses the browser's node, its one engine running the kernel
        natively and in its Wasm Audio Worklet in every browser (decision 1). `reproducible-float` gives every `sin`,
        `exp`, `pow`, `log10` and `asin` from musl compiled into the program, so the node's golden is one hash on every
-       leg. Chrome, linking each OS's libm, may itself differ by OS at a setting like that one. Production DSP runs in
-       float32, as Godot's and both browsers' compressors do. Decision 118's float64 serves DSP whose reference is a
-       formula, and this kernel's reference is its own float code. Turned down: float64 rounded once, a node unlike the
-       one Web Audio's programs are written against.
+       leg. Chromium calls its bundled fdlibm's `powf`, `asinf` and `exp` but the platform's `powf`, `log10f`, `exp` and
+       `sin`, the knee's bisection among them, so Chrome itself may differ by OS at a setting like that one. Production
+       DSP runs in float32, as Godot's and both browsers' compressors do. Decision 118's float64 serves DSP whose
+       reference is a formula, and this kernel's reference is its own float code. Turned down: float64 rounded once,
+       a node unlike the one Web Audio's programs are written against.
      - **The channels: every channel of its input, up to the most a node carries, one gain for all, set by the loudest**
        (WebKit's detection over any count, as Firefox runs it on its input's). Its output has its input's channels, so
        mono stays mono. This grows past Web Audio's cap of two, whose `NotSupported` the package does not raise, since

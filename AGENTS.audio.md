@@ -1353,11 +1353,16 @@ natively. What it built is SPEC.md; how, session by session, follows.
          at 5.4 to 7.5, read 0.592, 0.73 and 3.109; sfx's 1.027, 1.440 and 5.218, where its first, at about 3, read
          2.994, 3.197 and 6.307. The gap is the load and the changes since, which each record's reason lists; what each took
          of it was not measured.
+       - **CI on `6f95ad0`** (run 51693961535): Linux red on sfx's instruction record alone, 285 a second over it
+         (0.00085 %), the loop's 375 under, Windows green, macOS's job never given a runner.
+         Counted in the container on aarch64 (`.scratch/ci6f9/`), `6f95ad0` is 244,037 a pass of sfx's scene more than
+         `9592a4c`, all where clang compiled the code otherwise: kama's access check out of line again in the engine's
+         unchanged `Samples.writeRuns`, 2,250 calls a pass, as before `918e297`; `Engine.render`, its match on a node's
+         kind gaining the filter's arm; and five of the context's functions a quantum, 4 to 7 more each; none of a play
+         or a make. Both records written from CI's counts with that reason, beside the times.
        - **Next:**
-         1. **CI on `6f95ad0`:** the Linux job's instruction counts may move, the render's match on a node's kind
-            gaining an arm: explain any move in the container, as for `6842cad`, then record CI's count with its
-            reason. If GitHub's hosted runners take macOS's job, it runs the stereo panner and the filter there for
-            the first time.
+         1. **CI on the records' commit:** both counts at their records on the Linux job; if GitHub's hosted runners
+            take macOS's job, it runs the stereo panner and the filter there for the first time.
          2. **AUD-30's second part, step 5c** (ROADMAP_DETAIL.md § AUD-30): a bus's effect chain, its names asked
             first, FMOD's `addDSP`/`removeDSP` and Godot's `add_bus_effect`/`remove_bus_effect` read before the
             question; then sfx's buses use the stereo panner and the filter, its golden and its records raised with

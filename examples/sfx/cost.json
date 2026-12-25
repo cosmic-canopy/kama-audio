@@ -633,6 +633,20 @@
           33533730
         ],
         "why": "CI's Linux job on 9592a4c (run 51664189306): 392 a second over 918e297's count (0.0012 %), the same work compiled otherwise. Counted in kama-dev's Ubuntu 24.04 on aarch64 with symbols kept (.scratch/ci684/), 9592a4c is 34,392 instructions a pass of the scene fewer than 9e73965, every function that moved in the render's panning loops (Engine.render 29,389 fewer, panOf 9,398 fewer, levelAndPlace 3,675 more), none of a play or a make, so 467b76c's refusals of a make's options not finite cost nothing a play; x86_64's clang 21.1.8 compiles the frame written in each loop again 1,176 a pass more."
+      },
+      {
+        "date": "2026-12-24",
+        "kama": "0.9.1136+g856223c0",
+        "arch": "x86_64",
+        "cc": "clang 21.1.8",
+        "libc": "glibc 2.43",
+        "valgrind": "valgrind-3.26.0",
+        "runs": [
+          33534015,
+          33534015,
+          33534015
+        ],
+        "why": "CI's Linux job on 6f95ad0 (run 51693961535): 285 a second over 9592a4c's count (0.00085 %), AUD-30's step 5b adding no work to a scene that makes no filter; its runs recorded as the median the job's notice gives, its log needing a sign-in, as CI's runs have been alike. Counted in kama-dev's Ubuntu 24.04 on aarch64 with symbols kept (.scratch/ci6f9/), 6f95ad0 is 244,037 instructions a pass of the scene more than 9592a4c, where clang compiled the code otherwise: kama's access check (kama_access_scan) out of line again in the engine's Samples.writeRuns, whose code is unchanged, 2,250 calls a pass, 77,450 with writeRuns itself 33,750 more, as before 918e297; Engine.render, whose match on a node's kind gained the filter's arm, 70,725 more; and the context's poll, settle, renderQuantum, flush and copyBlockInto 4 to 7 a quantum more each; none of a play or a make. x86_64's clang 21.1.8 compiles it to 285 a second more."
       }
     ]
   }

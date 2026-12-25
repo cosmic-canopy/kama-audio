@@ -1408,7 +1408,7 @@ natively. What it built is SPEC.md; how, session by session, follows.
          each input multiplying its block by 1, then added into its level; 195,922,037 at `be1534d`, the steps' two
          effects 3.9 million in the stereo panner, 5.8 million in the filter and 6.2 million in `mixInto`. The input
          was 18 % of a pass for no change to a sample.
-       - **A gain held at 1 skips its multiply, test-first** (uncommitted at this writing): `Engine.applyGain` returns
+       - **A gain held at 1 skips its multiply, test-first** (`90e9b1d`): `Engine.applyGain` returns
          at once for a gain held at exactly 1 through the quantum, the bits its multiply would write, so every bus's
          input, and a level or a voice at 1, cost none. Two passes 26,523,157 fewer at `be1534d` with the old scene,
          `applyGain` 26,645,787 fewer, so the input now costs 1,033,564 over `3f9f236` (0.7 %), and 169,348,364 with the
@@ -1422,15 +1422,22 @@ natively. What it built is SPEC.md; how, session by session, follows.
          (`.scratch/aud30-step5d/`): Chromium's `dynamics_compressor.cc` ported to C held Chrome 157's own samples to
          −146 dB and their timing to 0.01 ms; the textbook design, measured beside it, was on its curve exactly at
          about half the cost but 16 dB from either browser's node.
+       - **Decision 131, the rest of step 5d's layout:** the owner's three choices, each asked first ("is option 1
+         the production answer?"; "is this ONLY when runing on web in chrome? is that the production answer? is it
+         cross platform?"; "what is the production answer? what do others do?"), answered with Godot's and JUCE's
+         sources read and the port measured again (RESEARCH.md § 24.8). A compressor with silent input is rendered until
+         its whole state rests, 5 to 8 s. It runs in the kernel's own float on musl's libm, the same on every leg, which
+         departs from decision 118 for this kernel. It takes every channel of its input up to the most a node carries,
+         one gain for all, past Web Audio's cap of two.
        - **Next:**
-         0. **The skip's commit, then CI on it:** sfx's instruction record rises on Linux by about 12 %, the steps' two
+         0. **CI on `90e9b1d`:** sfx's instruction record rises on Linux by about 12 %, the steps' two
             effects, recorded from CI's count with that reason (`node tools/loop-cost.mjs instructions record
             --example sfx …`, as for `e44b5ae`); the loop's, the send's check and the skip, likewise if it moves. The
             times are owed: the gate read sfx's render at 1.423 ms of one core a second of audio natively and 1.911 on
             wasm, over its record's 1.088 and 1.576, at a load of 3.4, before the skip.
-         1. **AUD-30's second part, step 5d, `DynamicsCompressorNode`,** built on decision 130 (ROADMAP_DETAIL.md
-            § AUD-30), laid out first: its tail, its arithmetic, float as Chromium has it or float64 rounded once, each
-            measured against Chrome's samples; `makeupGain`, `reduction` and the channels; the package's first
+         1. **AUD-30's second part, step 5d, `DynamicsCompressorNode`,** built test-first on decisions 130 and 131
+            (ROADMAP_DETAIL.md § AUD-30): the kernel in float, its tail until its state rests, every channel of its
+            input, `makeupGain` and `reduction`, its cases held to Chrome 157's samples, and the package's first
             `THIRD-PARTY-NOTICES.md`, Google's BSD notice.
 
        **At the session of 2026-12-23** (the owner: "lets start the next session", and a summary of what remains for
@@ -8051,6 +8058,74 @@ Those questions stay in kyoten's `audio.md`.
          Chrome's samples in the build before one is taken.
        - The rest of the node's shape is laid out in that build too, each part as Web Audio's draft and Chromium have
          it: `makeupGain` and its automatic value, `reduction`'s metering, and its channels.
+131. **Decided on 2026-12-25: the compressor runs until its state rests, in float, on all its input's channels**
+     (AUD-30's step 5d; decisions 1, 38, 118, 120, 128 and 130; RESEARCH.md § 24.8). These are the three parts decision
+     130 left to the build. The owner took each recommendation. First the owner asked of the tail "is option 1 the
+     production answer?", of the arithmetic "is this ONLY when runing on web in chrome? is that the production answer?
+     is it cross platform?", and of the channels "what is the production answer? what do others do?". Each was
+     answered with the measurements and sources below.
+     - **The tail: a compressor whose input is silent is rendered until a quantum leaves its whole state as it found
+       it, bit for bit.** That state is its delay line, detector, compressor gain, the largest attack difference and
+       its meter. Its output is silent 6 ms after its input is, but WebKit's gain goes on releasing, and a node the
+       render stops keeps its state frozen, so the next sound would start from it. Measured in the port:
+       - the gain settles 0.13 to 2.4 s into the silence, and the meter after 5 to 8 s;
+       - every case at a release up to 0.5 s, and at 1 up to 47.5 dB of reduction, has its gain settled by
+         Chromium's 1.625 s, so its samples are Chrome's;
+       - at a release of 1 from 76 to 95 dB of reduction, the next sound after a pause is 43 to 50 dB from Chrome's,
+         since Chrome freezes a gain still releasing and ducks that sound by 0.3 to 0.4 dB in its first 10 ms;
+       - `reduction` reads its rest, −0.00013 dB, where Chrome's freezes at −0.04 to −22 dB.
+
+       It is decision 120's rule for any skipped work, held by the rest oracle bit for bit. It is also decision 128's
+       for the filter in one form: a tail ends once silence no longer changes the node's state, which for a filter is
+       its state at zero. A node never fed keeps its make's state, as both browsers' do, so its first sound starts from
+       the spec's `[[detector average]]` of 0. Its cost is the kernel's 0.70 ms of a core a second of audio for those
+       5 to 8 s, then nothing.
+
+       Every peer stops a silent effect after a fixed time, because none sees inside the effect:
+       - Chromium at 1.625 s, five of its meter's release constants, which its comment calls "a tradeoff";
+       - Godot once a bus has stayed under −60 dB for 2 s (its project's `audio/buses/channel_disable_threshold_db`
+         and `channel_disable_time`), unless the effect's `process_silence()` says otherwise, and its compressor's
+         does not;
+       - plug-in hosts at the tail length a plug-in reports (VST3's `getTailSamples`, Audio Units' `TailTime`, JUCE's
+         `getTailLengthSeconds`);
+       - Firefox at once, when nothing plays into it, cutting even its delay line's 6 ms.
+
+       Here the engine runs the kernel itself, so it can stop exactly where stopping changes nothing. Turned down:
+       - Chromium's 1.625 s: Chrome's `reduction` too, but a gain still releasing is frozen, a meter is stuck while
+         nothing plays, and the rest oracle would need an exception;
+       - the draft's 6 ms, its look-ahead alone: a quiet sound after a pause starts ducked by the frozen gain, up to
+         2.8 dB in its first 10 ms at the defaults and up to 28 dB at deep settings.
+     - **The arithmetic: the kernel's own float, as WebKit wrote it and Chromium runs it,** departing from decision
+       118's float64 rounded once for this kernel alone. Float's rounding is part of how the kernel sounds:
+       - its detector stalls 260 ulps under 1, where a release step falls under half an ulp, and the asin warp makes
+         that a resting gain of 0.99646, −0.00013 dB, where in float64 it climbs to 0.9999998;
+       - in float64 the kernel is −50 dB of Chrome's samples at worst, its largest difference 0.05, on slow attacks;
+       - on musl's libm it is −128 dB or better in 28 of the 29 cases, and −77 dB at a threshold of −60 (2.6e-5),
+         where the knee's 15 steps of bisection turn on `log10f`'s last bit: its constant is 122.197 on Apple's libm
+         and 122.253 on musl's, the knee's end 0.003 dB apart.
+
+       It is the same on every platform: the package never uses the browser's node, its one engine running the kernel
+       natively and in its Wasm Audio Worklet in every browser (decision 1). `reproducible-float` gives every `sin`,
+       `exp`, `pow`, `log10` and `asin` from musl compiled into the program, so the node's golden is one hash on every
+       leg. Chrome, linking each OS's libm, may itself differ by OS at a setting like that one. Production DSP runs in
+       float32, as Godot's and both browsers' compressors do. Decision 118's float64 serves DSP whose reference is a
+       formula, and this kernel's reference is its own float code. Turned down: float64 rounded once, a node unlike the
+       one Web Audio's programs are written against.
+     - **The channels: every channel of its input, up to the most a node carries, one gain for all, set by the loudest**
+       (WebKit's detection over any count, as Firefox runs it on its input's). Its output has its input's channels, so
+       mono stays mono. This grows past Web Audio's cap of two, whose `NotSupported` the package does not raise, since
+       a context carries 1 to 32 channels and a capped compressor would down-mix a 5.1 bus. The peers:
+       - Chromium always outputs two, a mono input copied into both;
+       - Firefox keeps its input's channels, at most two by the node's cap, the loudest driving one gain;
+       - Godot compresses a bus's stereo pairs apart, each its own effect instance, so a surround bus's image can move;
+       - JUCE's `dsp::Compressor` gives each channel its own envelope.
+
+       FMOD's and Wwise's pages refused the fetch again. Turned down: at most two, the draft's, and always stereo,
+       Chromium's, each down-mixing a wider bus.
+     - **Applied, not asked:** `makeupGain` is the draft's k-rate `AudioParam` with its `"automatic"` default, which is
+       (1 / curve(1))^0.6 on WebKit's curve, as Chromium's post gain is, and is refused as `InvalidState` while
+       automatic. `reduction` is Chromium's meter, read on the program side as a parameter's value is (decision 3).
+       The package's first `THIRD-PARTY-NOTICES.md` carries WebKit's notice (decision 130).
 
 ## Where the truth is
 

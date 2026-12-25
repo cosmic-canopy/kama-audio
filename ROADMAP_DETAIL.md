@@ -272,9 +272,14 @@ kyoten's fps example (KYR-65).
        § Buses).*
      - **5d. `DynamicsCompressorNode`:** the spec's look-ahead and parameters, on WebKit's kernel as Chromium has it
        (decision 130, 2026-12-25; RESEARCH.md § 24.7): a program written for Web Audio's node hears what Chrome renders,
-       held to Chrome's samples. Laid out first in its build: where its tail ends, its gain releasing on silent input
-       after its delay line empties; its arithmetic, Chromium's float or float64 rounded once, each measured against
-       Chrome's samples; `makeupGain` and its automatic value; `reduction`'s metering; its channels. The package's first
+       held to Chrome's samples. Its layout is decision 131's (RESEARCH.md § 24.8):
+       - its tail ends once a quantum of silence leaves its whole state as it found it;
+       - the kernel runs in its own float, on musl's libm;
+       - it takes every channel of its input up to the most a node carries, one gain for all set by the loudest;
+       - `makeupGain` is the draft's, `"automatic"` by default;
+       - `reduction` is Chromium's meter, read as a parameter's value is.
+
+       Its cases are held to Chrome 157's own samples, and its golden is one hash on every leg. The package's first
        `THIRD-PARTY-NOTICES.md` comes with it, WebKit's notice.
      - **5e. meters, peak and RMS as snapshots:** the API asked once the peers' meters are read.
   6. **The mix:** sends and returns, before the fader and after it; ducking, a snapshot on an event and a sidechain

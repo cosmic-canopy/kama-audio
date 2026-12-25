@@ -3703,3 +3703,71 @@ them, whose comments name the paper.
   - **The cost,** the best of five runs of 60 s of noise on the M4, `cc -O2`: webkit 0.70 ms of one core a second of
     audio, textbook 0.38, slew 0.38. Neither is tuned: webkit computes a `log10f` and a `powf` a frame in its curve and a
     `sin` in double, and the other two a `log10` and a `pow` in double.
+
+### 24.8 The compressor's tail, arithmetic and channels, measured (2026-12-25; AUD-30's second part, step 5d, decision 131)
+
+What step 5d's build measured before its three questions. The probes are in `.scratch/aud30-step5d/`.
+`webkit_t.h` is § 24.7's port written once over a type, built three ways and run on § 24.7's 29 cases:
+- in float on Apple's libm, the same bits as `kernels.c`'s port in every case;
+- in float on musl's, from the pinned kama's `include/kama_libm.h`, as `reproducible-float` builds it;
+- in float64, its output rounded once.
+
+`probe2.c` holds them to Chrome 157's samples and times the tail. `probe3.c` measures the rest points and the deeper
+reductions, `probe4.c` the freezes, and `probe5.c` the knee's constant on each libm. Read at source as well: Godot's
+`master` (`servers/audio/audio_server.cpp`, `audio_effect.h`, `effects/audio_effect_compressor.cpp`) and JUCE's
+`master` (`juce_dsp/widgets/juce_Compressor.cpp`, `processors/juce_BallisticsFilter.cpp`), beside § 24.7's
+Chromium and Firefox. FMOD's page served 453 bytes and Wwise's refused the fetch.
+
+- **The arithmetic,** against Chrome's samples:
+  - in float on Apple's libm: −145 dB of their power at worst, as in § 24.7;
+  - in float on musl's: −128 dB or better in 28 of the 29 cases. At a threshold of −60 it is −77 dB, the largest
+    difference 2.6e-5: there `KAtSlope`'s 15 steps of bisection compare a slope taken from two `log10f`s 0.0087 dB
+    apart, and one comparison turns on the last bit. The knee's constant is 122.197 on Apple's libm and 122.253 on
+    musl's, the knee's end 0.003 dB apart. The thresholds of −50, −40, −24 and −12 give the same constant on both.
+  - in float64 rounded once: −50 dB at worst, the largest difference 0.05, on the attacks of 0.01 to 1; −71 to −115 dB
+    elsewhere.
+
+  The cause is the rest point. From a make, on silence, the float kernel's detector stalls at 0.999984503, 260 ulps
+  under 1, where its release step `(1 − d) · 0.00192` falls under half an ulp. The asin warp, steep there, makes that
+  a compressor gain of 0.9964619, and so an output gain of −0.00013 dB. In float64 the detector climbs to
+  1 − 3e-14 and the gain to 0.9999998, so every compression in float64 starts from a gain the float kernel never
+  holds.
+- **The tail,** from a second of DC at 1, then silence, the float kernel:
+
+  | settings | reduction at the silence | gain still | meter still | Chrome's gain at 1.631 s | Chrome's `reduction` then |
+  |---|---|---|---|---|---|
+  | defaults, release 0 to 0.25 | −6.4 to −6.5 dB | 0.13 to 0.25 s | 5.8 s | at rest | −0.04 to −0.05 dB |
+  | defaults, release 1 | −6.9 dB | 0.82 s | 6.0 s | at rest | −0.09 dB |
+  | threshold −50, knee 0, ratio 20, release 0 to 0.25 | −47.5 dB | 0.15 to 0.41 s | 6.4 to 6.5 s | at rest | −0.32 to −0.45 dB |
+  | the same, release 1 | −47.5 dB | 1.57 s | 7.0 s | at rest | −1.90 dB |
+  | threshold −80, knee 0, ratio 20, release 1 | −76.0 dB | 2.09 s | 7.5 s | 0.712 | −9.14 dB |
+  | threshold −100, knee 0, ratio 20, release 0.5 | −95.0 dB | 1.22 s | 7.2 s | at rest | −3.22 dB |
+  | threshold −100, knee 0, ratio 20, release 1 | −95.0 dB | 2.43 s | 7.9 s | 0.363 | −22.4 dB |
+
+  The output is silent from the 288th frame; the delay line's whole ring of 1,024 frames is zeros after 21.3 ms. "At
+  rest" is the compressor gain of 0.9964619 every case reaches. The rest is a fixed point, the same in every row to the
+  bit, but not one point everywhere: after 3 s at an attack of 1 it is 0.9965628. A node never fed reaches the same
+  rest after 6.09 s of silence from its make, its detector rising from the spec's 0.
+- **The freezes,** each against a render that runs on, a second of a 220 Hz sine at 0.5, a pause, then a second:
+  - frozen at Chromium's 1.631 s, the same samples, bit for bit, in every case whose gain is at rest by then;
+  - frozen at Chromium's 1.631 s, at threshold −100 and a release of 1: the next second −47.0 dB at a pause of 2 s
+    and −43.2 dB at 3 and 10 s, its first 10 ms 0.38 dB low, and −50.4 dB with the next sound at 0.02, 0.30 dB low;
+  - frozen at the draft's 6 ms, the same sine next: −61 to −106 dB at the defaults, −39 to −50 dB at threshold −50,
+    and −30 to −47 dB at −100;
+  - frozen at the draft's 6 ms, a quiet sine at 0.02 next: −21 to −29 dB at the defaults, its first 10 ms 0.9 to 2.8
+    dB low; at threshold −50, −12 to −14 dB, its first 10 ms 19.5 to 23.4 dB low; at −100, −6 to −17 dB, its first
+    10 ms 5 to 28 dB low.
+- **The peers, on silence:** Godot runs a bus's effects while the bus is active. A bus goes inactive once its peak
+  has stayed under `audio/buses/channel_disable_threshold_db` (−60 dB) for `audio/buses/channel_disable_time` (2 s),
+  unless an effect's `process_silence()` answers true, and its compressor does not define it. Chromium's
+  `TailTime()` is `5 · kMeteringReleaseTimeConstant`, 1.625 s, "a tradeoff between how long we keep the node alive and
+  how close we approach the final value". Firefox's `ProcessBlock` returns silence at once on a null input, before
+  its kernel runs.
+- **The peers, on channels:**
+  - Chromium's kernel holds two, a mono input copied into both;
+  - Firefox's kernel is made for its input's channel count, at most two by the node, and detects on the largest
+    `abs` across them;
+  - Godot's instance processes a stereo `AudioFrame`, detecting on `MAX(left, right)`, and a surround bus is several
+    such pairs, each its own effect instance;
+  - JUCE's `Compressor::processSample(channel, …)` runs a `BallisticsFilter` whose `yold` is per channel, so each
+    channel has its own envelope.

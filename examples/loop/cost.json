@@ -435,6 +435,62 @@
             }
           },
           "why": "AUD-44: the offline render copies each quantum's block into its output a channel at a time, one memcpy a channel through copyElements, where a sample at a time went through two checked calls. Measured against the build before it, five runs each alternating under the same load (5.4 to 7.5, kama's own suite running beside): natively 1.034 ms to 0.627, 39 % less. Recorded under that load."
+        },
+        {
+          "date": "2026-12-24",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "legs": {
+            "native": {
+              "render": [
+                0.532,
+                0.436,
+                0.406,
+                0.411,
+                0.409
+              ],
+              "decode": [
+                0.03,
+                0.022,
+                0.022,
+                0.022,
+                0.022
+              ]
+            },
+            "wasm": {
+              "render": [
+                0.617,
+                0.634,
+                0.621,
+                0.61,
+                0.614
+              ],
+              "decode": [
+                0.027,
+                0.025,
+                0.027,
+                0.027,
+                0.027
+              ]
+            },
+            "wasm-oz": {
+              "render": [
+                2.371,
+                2.433,
+                2.39,
+                2.396,
+                2.383
+              ],
+              "decode": [
+                0.029,
+                0.033,
+                0.029,
+                0.029,
+                0.031
+              ]
+            }
+          },
+          "why": "The times again at the quietest load yet on this Mac, about 1.6 (its floor at rest: its moving wallpaper's decoder and podman's idle machine), nothing else of the package's running, 5 runs a leg, where the last record (AUD-44, 2026-12-16) ran at 5.4 to 7.5 beside kama's own suite. The changes since: a node's parameters past two from the pool and its attributes among them (decisions 105 and 106), the order kept and a change paid where it lands (decision 117), the voice node, the work that follows what changed (decision 120), AUD-53, the held flush (decision 124), the stereo panner's and the filter's arms in the render's match, a node's state, and the makes' checks."
         }
       ]
     }

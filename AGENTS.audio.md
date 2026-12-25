@@ -1347,15 +1347,18 @@ natively. What it built is SPEC.md; how, session by session, follows.
            2,859,592 on wasm32. The engine's render carries the filter whatever a program makes: the loop's web code
            5,895 B more on its page build, 5,926 without WAV and 2,879 isolated, of which the filter's render is 1,736
            and the program side's draw 81; sfx's 6,152 and 3,252. The gate green in 39 min.
+       - **The times measured at last,** at a load of about 1.6, this Mac's floor at rest (its moving
+         wallpaper's decoder and podman's idle machine), nothing else of the package's running: the loop's render's
+         medians 0.411 ms of one core a second of audio natively, 0.617 on wasm and 2.390 at `-Oz`, where its last record,
+         at 5.4 to 7.5, read 0.592, 0.73 and 3.109; sfx's 1.027, 1.440 and 5.218, where its first, at about 3, read
+         2.994, 3.197 and 6.307. The gap is the load and the changes since, which each record's reason lists; what each took
+         of it was not measured.
        - **Next:**
          1. **CI on `6f95ad0`:** the Linux job's instruction counts may move, the render's match on a node's kind
             gaining an arm: explain any move in the container, as for `6842cad`, then record CI's count with its
             reason. If GitHub's hosted runners take macOS's job, it runs the stereo panner and the filter there for
             the first time.
-         2. **The loop's times and sfx's on a quiet machine,** with the reasons since their last records: the kept
-            order, the voice node, the work that follows what changed, the pool, AUD-53, the virtual voices, the bed,
-            the cooldown, sfx's records, the stereo panner, the makes' checks and the filter.
-         3. **AUD-30's second part, step 5c** (ROADMAP_DETAIL.md § AUD-30): a bus's effect chain, its names asked
+         2. **AUD-30's second part, step 5c** (ROADMAP_DETAIL.md § AUD-30): a bus's effect chain, its names asked
             first, FMOD's `addDSP`/`removeDSP` and Godot's `add_bus_effect`/`remove_bus_effect` read before the
             question; then sfx's buses use the stereo panner and the filter, its golden and its records raised with
             their reasons, and FEATURES' Biquad filters and Stereo panner rows built with sfx's budget.

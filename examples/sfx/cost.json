@@ -375,6 +375,62 @@
             }
           },
           "why": "The first times (decision 98; AUD-30's step 7), 5 runs a leg on this Mac at a load average of about 3, a podman machine busy on two of its ten cores, the loop's render reading 0.653 ms of one core a second of audio beside them, steady to the microsecond over three runs: the scene played 8 times over, its 104 plays and 9,000 updates of 128 frames, the cues made and the updates timed together; and its six sounds' decodes, mono, so a decode is a conversion with no channels to split."
+        },
+        {
+          "date": "2026-12-24",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "legs": {
+            "native": {
+              "render": [
+                1.023,
+                1.02,
+                1.04,
+                1.027,
+                1.031
+              ],
+              "decode": [
+                0.002,
+                0.002,
+                0.002,
+                0.002,
+                0.002
+              ]
+            },
+            "wasm": {
+              "render": [
+                1.468,
+                1.442,
+                1.432,
+                1.423,
+                1.44
+              ],
+              "decode": [
+                0.011,
+                0.011,
+                0.01,
+                0.011,
+                0.011
+              ]
+            },
+            "wasm-oz": {
+              "render": [
+                5.283,
+                5.188,
+                5.218,
+                5.209,
+                5.288
+              ],
+              "decode": [
+                0.015,
+                0.015,
+                0.015,
+                0.015,
+                0.015
+              ]
+            }
+          },
+          "why": "The times again at the quietest load yet on this Mac, about 1.6 (its floor at rest: its moving wallpaper's decoder and podman's idle machine), nothing else of the package's running, 5 runs a leg, where the first (2026-12-19) ran at about 3. The changes since: the kept order, the voice node, the work that follows what changed (decision 120), the pool, AUD-53, the virtual voices, the bed, the cooldown, sfx's records, the stereo panner's and the filter's arms in the render's match, a node's state, and the makes' checks."
         }
       ]
     }

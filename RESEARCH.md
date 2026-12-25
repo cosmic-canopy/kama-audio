@@ -3771,3 +3771,63 @@ Chromium and Firefox. FMOD's page served 453 bytes and Wwise's refused the fetch
     such pairs, each its own effect instance;
   - JUCE's `Compressor::processSample(channel, …)` runs a `BallisticsFilter` whose `yold` is per channel, so each
     channel has its own envelope.
+
+### 24.9 The peers' meters, read at source (2026-12-25; AUD-30's second part, step 5e, decision 132)
+
+Read from each engine's own reference, and Godot's at source (`master` `1d0a6fe`, 2026-12-22,
+`servers/audio/audio_server.cpp`, `editor/audio/editor_audio_buses.cpp`); copies of the pages in
+`.scratch/aud30-step5e/peers/`. fmod.com serves its pages from `d1s9dnlmdewoh1.cloudfront.net/2.03/api/`,
+audiokinetic.com answers a browser's user agent alone, and Unreal's source is private, so its reference gives no
+defaults.
+
+- **FMOD 2.03:** `DSP::setMeteringEnabled(inputEnabled, outputEnabled)`, both off by default, input "pre processing"
+  and output "post processing", or `FMOD_INIT_PROFILE_METER_ALL` ("Slower… every single DSP unit"); then the polled
+  `DSP::getMeteringInfo(&input, &output)`, `FMOD_ERR_BADCOMMAND` when not enabled. `FMOD_DSP_METERING_INFO` is
+  `{ int numsamples; float peaklevel[32]; float rmslevel[32]; short numchannels; }`, linear, per channel up to
+  `FMOD_MAX_CHANNEL_WIDTH`, 32. What `numsamples` spans is not written, the mix running in blocks of 512 or 1,024. No
+  ballistics. A Studio bus has no meter of its own: `Studio::Bus::getChannelGroup`, which exists only while needed
+  unless `lockChannelGroup` keeps it, then its head DSP's; a VCA has none. Its loudness meter effect,
+  `FMOD_DSP_TYPE_LOUDNESS_METER`, gives BS.1770's momentary, short-term and integrated loudness and the true peak.
+- **Wwise 2026.1.5:** `AK::SoundEngine::RegisterBusMeteringCallback(busID, callback, AkMeteringFlags, cookie)` on a
+  mixing bus, "called… at every audio frame… just after metering has been computed", after the bus's inputs are mixed
+  and its effects run; the flags `AK_EnableBusMeter_Peak`, `_TruePeak` ("most CPU and memory intensive"), `_RMS`,
+  `_KPower` and `_3DMeter`, "a significant cost to registering". `AK::AkMetering` holds `peak`, `truePeak` and `rms`,
+  linear, a value a channel of the bus's configuration, of one audio frame (1,024 samples on many platforms), and
+  `fMeanPowerK` summed. Its Meter effect "measures the level of a signal without modifying it", inserted on a bus or
+  any object, and outputs it as a game parameter: `Mode` Peak or RMS (RMS by default), `Attack` "for the output value
+  to rise by 10 decibels" (0 s), `Hold` (0 s) and `Infinite Hold`, `Release` "to fall by 10 decibels" (0.1 s), each
+  0 to 10 s, and `Min` −48 and `Max` 0. A game reads that parameter with `Query::GetRTPCValue`, which "might stall for
+  several milliseconds" and is meant for development builds.
+- **Godot 4:** `AudioServer.get_bus_peak_volume_left_db(bus_idx, channel)` and `_right_db`, polled, a value a stereo
+  pair, at most four pairs. `_mix_step` takes, a bus and a pair, after its effects and its volume (0 when muted or
+  another is soloed), before its send, the largest `abs` of one 512-frame step, and stores
+  `linear_to_db(peak + 1e-10)`, read with no lock: each step overwrites the last, with no decay and no hold, so at
+  60 frames a second (800 frames at 48 kHz) a peak in a step not read is lost. Silence reads −200 dB, an inactive
+  channel too. Always on, every bus. Its editor's meter falls 60 dB a second on the main thread
+  (`peak -= delta * 60`) over the loudest pair.
+- **Unity 6000.7:** no meter at run time. `AudioMixerGroup` and `AudioMixer` have none, the mixer window's VU meter
+  being the editor's. `AudioSource.GetOutputData` and `AudioListener.GetOutputData` copy the last N samples of one
+  channel, N a power of two, recorded from the first call; its page says it "isn't suited for… real-time data
+  analysis". `OnAudioFilterRead` runs on the audio thread, about every 20 ms, and not on the web.
+- **Unreal Engine 5:** `USoundSubmix::StartEnvelopeFollowing` and `AddEnvelopeFollowerDelegate`, an envelope a channel
+  with `EnvelopeFollowerAttackTime` and `EnvelopeFollowerReleaseTime` in ms, broadcast on the game thread. Audio
+  Synesthesia's `UMeterAnalyzer` analyzes a `UAudioBus` on an async task: `UMeterSettings` has `AnalysisPeriod` (0.01
+  to 0.25 s), `PeakMode` (`MeanSquared`, `RootMeanSquared`, `Peak`, `TruePeak`), `MeterAttackTime`,
+  `MeterReleaseTime` and `PeakHoldTime` in ms, `bIsAnalog` ("covers about 63% of a level change in the attack or
+  release time") and `ClippingThreshold`. `FMeterResults` holds `MeterValue`, the envelope, and `PeakValue`, the
+  peak held, in dB, `ClippingValue` and `NumSamplesClipping`, a channel each or "overall", the average of the
+  channels' linear values; `OnOverallMeterResults` hands every result since the last call, and
+  `OnLatestOverallMeterResults` the latest.
+- **Web Audio's `AnalyserNode`:** passes its input through, and `getFloatTimeDomainData` copies the latest `fftSize`
+  frames (32 to 32,768, 2,048 by default) of a mono down-mix, whatever its channels, at the call. Its
+  `smoothingTimeConstant` (0.8) smooths the frequency data alone. No peak, no RMS and no ballistics.
+
+| | a reading covers | between two reads | ballistics | channels | where | enabled |
+|---|---|---|---|---|---|---|
+| FMOD | `numsamples`, unwritten | unwritten | none | each, 32 | any DSP, its input or output | each DSP, off |
+| Wwise, callback | one audio frame | every frame to the callback | none | each | a mixing bus | each bus, by flags |
+| Wwise, Meter | its envelope | held by its release | attack, hold, release | one | where it is inserted | inserted |
+| Godot | one 512-frame step | lost | none (its editor's 60 dB/s) | each pair, 4 | every bus, after its fader | always |
+| Unity | the last N samples | lost | none | one a call | a source, the listener | at the first call |
+| Unreal, Synesthesia | an analysis period | every result to the delegate | attack, release, hold | each, or averaged | an audio bus | started |
+| `AnalyserNode` | the last `fftSize` frames | lost | none | a mono down-mix | where it is connected | made |

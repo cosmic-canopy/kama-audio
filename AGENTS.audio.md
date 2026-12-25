@@ -8177,6 +8177,48 @@ Those questions stay in kyoten's `audio.md`.
        frame, and the C reference costs as much on the same toolchain. Turned down: one on the shots' bus alone, which
        costs the same, since a compressor runs while its bus sounds and for its 5 to 8 s settle after; and none until
        step 6's ducking, which would leave the node built and no example to hold its budget.
+132. **Decided on 2026-12-25: a meter is a node that passes its input through, its ballistics run on the audio side,
+     and it gives a peak and an RMS a channel and the loudest across them** (AUD-30's step 5e; decisions 3, 9, 120 and
+     129; RESEARCH.md § 24.9). Three questions, asked once FMOD's, Wwise's, Godot's, Unity's and Unreal's meters and
+     Web Audio's `AnalyserNode` were read. The owner took the second and third recommendations, and of the first asked
+     "I'm not sure what the issue and solution is... I assume option 1 is the production grade solution and the one
+     chosen by some of th peers?". It was answered as below, and the owner took it: "I will take your rec".
+     - **A reading is the meter's ballistics, run on the audio side over every sample.** The program reads once a
+       frame, in `update()` (decision 9), and about six quanta pass between two reads at 60 frames a second. A meter
+       that kept the last quantum alone would let a sound shorter than a frame come and go unseen, a shot's crack
+       never moving a level bar, and no smoothing on the program side recovers what it never received. So the peak
+       rises at once to the loudest sample and then falls at a release, with a hold, and the RMS is the square root of
+       an exponential average of the squares over a time constant. The snapshot carries the values each quantum's end
+       leaves, so a read sees a shot fired since the last one, fallen at most one frame's release. A release of 0 is
+       the raw quantum. This is Wwise's Meter effect (attack 0 s, hold 0 s, a release of 10 dB in 0.1 s by default)
+       and Unreal's Synesthesia meter (attack, release and peak hold), as a desk's peak meter moves.
+       Turned down:
+       - the last quantum, raw, which Godot's bus peak and FMOD's metering give. A peak in a step not read is lost,
+         and Godot's own editor adds a fall of 60 dB a second on the main thread over what it happened to read;
+       - everything since the last read, accumulated until `update()` takes the snapshot. No peer does it with a
+         polled read: Wwise hands every frame to a callback and Unreal queues every result. Here
+         `TripleBuffer.publish()` learns whether the last copy was taken only from its swap, after the next copy is
+         staged, so a quantum could fall in two readings.
+     - **Where: a lower-tier node that passes its input through unchanged and meters it,** as Web Audio's
+       `AnalyserNode` passes its input through, and Wwise's Meter effect measures "without modifying it". It goes
+       anywhere in a graph, in a bus's effect chain before its level (decision 129) or between any two nodes. The upper
+       tier's `Bus` takes one after its level when its options ask for it, after the fader and before its parent, where
+       Godot and Wwise meter a bus. Only what is metered pays. Turned down:
+       - a switch on every node, FMOD's `DSP::setMeteringEnabled(input, output)`: every kind's render gains the check,
+         and every node's row the room, whether it meters or not;
+       - every bus, always, Godot's: every bus pays whether read or not, and a program on the lower tier alone has no
+         meter.
+     - **Its values: a peak and an RMS a channel, up to the 32 a node carries, and the loudest across them a reading of
+       its own,** for one bar or for a game's own use. FMOD (32), Wwise, Godot (a stereo pair each) and Unreal give a
+       value a channel. Turned down: a channel each alone, the program taking the loudest itself; and one value of a
+       mono down-mix, `AnalyserNode`'s, where a sound panned hard left reads lower than one in the middle and a surround
+       mix's channels cannot be told apart.
+     - **Applied, not asked:**
+       - readings are linear, 0 for silence, as Web Audio's gains and FMOD's and Wwise's meters are, never −200 dB;
+       - they cross as values the render sets, as the compressor's `reduction` does (decision 131), each staged only
+         where it changed (decision 120);
+       - the node's names, its defaults, its tail once its input is silent and a bus's option are laid out in the
+         build, the RMS's time constant read from the meters' standards first.
 
 ## Where the truth is
 

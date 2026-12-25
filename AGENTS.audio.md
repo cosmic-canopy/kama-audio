@@ -1376,7 +1376,7 @@ natively. What it built is SPEC.md; how, session by session, follows.
            end. The pool's `droppedBusComesBack` found a fade through a dropped bus cut mid-fade. Asked "is option 1 the
            production answer?", I answered with FMOD Studio's bus held while an instance routes into it and Godot's
            fallback to Master; the owner said "yes, record option 1 and build it".
-       - **Step 5c built, test-first: a bus's effects** (SPEC.md § `audio::EffectChain`, § Buses):
+       - **Step 5c built, test-first: a bus's effects** (`be1534d`; SPEC.md § `audio::EffectChain`, § Buses):
          - every bus is its input into its level;
          - the chain holds N + 1 commands back for N effects and cuts its whole path at its drop;
          - each effect's place is drawn from the context's memory;
@@ -1399,10 +1399,14 @@ natively. What it built is SPEC.md; how, session by session, follows.
            98 bytes more on its page build, 200 without WAV and 345 isolated, the context's send checking the room the
            chains hold back at each of its 33 sites, measured by taking it out. sfx's 3,361 and 3,462, of which every
            bus's chain is 1,706 and the steps' two effects 1,655. sfx's golden recorded again.
+         - *the gate* green on this Mac: 906 cases natively in debug and release, 885 on wasm, debug and release, every
+           golden matched on all four legs, and the real-output and browser legs passed.
        - **Next:**
-         0. **CI on step 5c's commit:** sfx's instruction record is expected to rise on Linux, its steps now filtered and
+         0. **CI on `be1534d`:** sfx's instruction record is expected to rise on Linux, its steps now filtered and
             panned, and is recorded from CI's count with that reason (`node tools/loop-cost.mjs instructions record
-            --example sfx …`, as for `e44b5ae`); the loop's, the send's check its only change. The times are still owed.
+            --example sfx …`, as for `e44b5ae`); the loop's, the send's check its only change. The times are owed: the
+            gate read sfx's render at 1.423 ms of one core a second of audio natively and 1.911 on wasm, over its
+            record's 1.088 and 1.576, at a load of 3.4, so how much is the two effects is not known until a quiet run.
          1. **AUD-30's second part, step 5d, `DynamicsCompressorNode`,** laid out first (ROADMAP_DETAIL.md § AUD-30):
             which kernel is asked once a textbook design (a feed-forward compressor in the log domain) is read and
             measured beside WebKit's, which Chromium and Firefox share.

@@ -11,7 +11,8 @@
 import { Tally, named, quantumIn, flushIn, pollIn, gainIn, constantIn, takes, workedIn, audioHeldIn, bufferOf,
          audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::GainNode,
          audio::AudioBuffer, audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, audio::AudioDestinationNode,
-         audio::ConstantSourceNode, std::collections::DynamicArray, std::random::Rng };
+         audio::ConstantSourceNode, audio::AudioNode, audio::BiquadFilterNode, audio::BiquadFilterOptions,
+         audio::BiquadFilterType, std::collections::DynamicArray, std::random::Rng };
 
 export { walkTests, checkWalksIn, walkMismatchesIn };
 
@@ -219,6 +220,7 @@ comptime int64 SIDE = 11;            // PLACES and the destination, a side of th
 comptime int32 EMPTY = 0;
 comptime int32 GAIN = 1;
 comptime int32 CONSTANT = 2;
+comptime int32 FILTER = 3;           // a filter, whose tail keeps it while its state rings (decision 128)
 comptime int32 LINK = 0;             // a change: a connect,
 comptime int32 CUT = 1;              //   a cut of one connection,
 comptime int32 CUT_ALL = 2;          //   a cut from all
@@ -228,18 +230,21 @@ type resource Held {
     DynamicArray<int32> kinds;
     DynamicArray<Optional<GainNode>> gains;
     DynamicArray<Optional<ConstantSourceNode>> constants;
+    DynamicArray<Optional<BiquadFilterNode>> filters;
     DynamicArray<bool> links;   // [u * SIDE + v]: u connected to v
 
     public ctor make() {
         this.kinds = DynamicArray::<int32>.empty();
         this.gains = DynamicArray::<Optional<GainNode>>.empty();
         this.constants = DynamicArray::<Optional<ConstantSourceNode>>.empty();
+        this.filters = DynamicArray::<Optional<BiquadFilterNode>>.empty();
         this.links = DynamicArray::<bool>.empty();
         int64 p = 0;
         while (p < PLACES) {
             this.kinds.add(item: EMPTY);
             this.gains.add(item: Optional::None);
             this.constants.add(item: Optional::None);
+            this.filters.add(item: Optional::None);
             p = p + 1;
         }
         int64 i = 0;
@@ -262,6 +267,11 @@ type resource Held {
         return give c;
     }
 
+    public fn Optional<BiquadFilterNode> filter(int64 p) {
+        Optional<BiquadFilterNode> f = copy this.filters[cast<isize>(p)];
+        return give f;
+    }
+
     // A node made in place `p`.
     public fn void putGain(int64 p, GainNode g) {
         Optional<GainNode> held = Optional::Some(value: give g);
@@ -273,6 +283,12 @@ type resource Held {
         Optional<ConstantSourceNode> held = Optional::Some(value: give c);
         this.constants[cast<isize>(p)] = give held;
         this.kinds[cast<isize>(p)] = CONSTANT;
+    }
+
+    public fn void putFilter(int64 p, BiquadFilterNode f) {
+        Optional<BiquadFilterNode> held = Optional::Some(value: give f);
+        this.filters[cast<isize>(p)] = give held;
+        this.kinds[cast<isize>(p)] = FILTER;
     }
 
     // Whether `u` is connected to `v`, as the case sees it; the connection made or cut; and every one from `u` cut.
@@ -289,8 +305,10 @@ type resource Held {
     public fn void release(int64 p) {
         Optional<GainNode> noGain = Optional::None;
         Optional<ConstantSourceNode> noConstant = Optional::None;
+        Optional<BiquadFilterNode> noFilter = Optional::None;
         this.gains[cast<isize>(p)] = give noGain;
         this.constants[cast<isize>(p)] = give noConstant;
+        this.filters[cast<isize>(p)] = give noFilter;
         this.kinds[cast<isize>(p)] = EMPTY;
         int64 q = 0;
         while (q < SIDE) {
@@ -301,8 +319,26 @@ type resource Held {
     }
 }
 
-// The change `op` of the connection from the node in place `u`, the destination at DEST, to the gain or the
-// destination at `v`, through the handles: a connect, a cut of it, or a cut of `u` from all.
+// The change `op` of the connection from `from` to the gain or the filter in place `v`, or the destination at DEST:
+// a connect, a cut of it, or a cut of `from` from all.
+fn Result<Unit, AudioError> fromTo(AudioNode from, ref Held h, ref AudioDestinationNode d, int64 v, int32 op) {
+    if (op == CUT_ALL) { return from.disconnect(); }
+    if (v == DEST) {
+        AudioDestinationNode to = copy d;
+        return op == LINK ? from.connect(destination: to) : from.disconnectFrom(destination: to);
+    }
+    if (h.kind(p: v) == FILTER) {
+        Optional<BiquadFilterNode> fv = h.filter(p: v);
+        BiquadFilterNode to = match (give fv) { case Some(value: x): give x; case None: { return Result::Err(error: AudioError::InvalidState); } };
+        return op == LINK ? from.connect(destination: to) : from.disconnectFrom(destination: to);
+    }
+    Optional<GainNode> gv = h.gain(p: v);
+    GainNode to = match (give gv) { case Some(value: x): give x; case None: { return Result::Err(error: AudioError::InvalidState); } };
+    return op == LINK ? from.connect(destination: to) : from.disconnectFrom(destination: to);
+}
+
+// The change `op` of the connection from the node in place `u`, the destination at DEST, to the gain, the filter or
+// the destination at `v`, through the handles: a connect, a cut of it, or a cut of `u` from all.
 fn Result<Unit, AudioError> changeOf(ref Held h, ref AudioDestinationNode d, int64 u, int64 v, int32 op) {
     if (u == DEST) {
         if (op == CUT_ALL) { return d.disconnect(); }
@@ -310,32 +346,29 @@ fn Result<Unit, AudioError> changeOf(ref Held h, ref AudioDestinationNode d, int
             AudioDestinationNode itself = copy d;
             return op == LINK ? d.connect(destination: itself) : d.disconnectFrom(destination: itself);
         }
+        if (h.kind(p: v) == FILTER) {
+            Optional<BiquadFilterNode> fv = h.filter(p: v);
+            BiquadFilterNode to = match (give fv) { case Some(value: x): give x; case None: { return Result::Err(error: AudioError::InvalidState); } };
+            return op == LINK ? d.connect(destination: to) : d.disconnectFrom(destination: to);
+        }
         Optional<GainNode> gv = h.gain(p: v);
         GainNode to = match (give gv) { case Some(value: x): give x; case None: { return Result::Err(error: AudioError::InvalidState); } };
         return op == LINK ? d.connect(destination: to) : d.disconnectFrom(destination: to);
     }
-    if (h.kind(p: u) == GAIN) {
+    int32 kind = h.kind(p: u);
+    if (kind == GAIN) {
         Optional<GainNode> gu = h.gain(p: u);
         GainNode from = match (give gu) { case Some(value: x): give x; case None: { return Result::Err(error: AudioError::InvalidState); } };
-        if (op == CUT_ALL) { return from.disconnect(); }
-        if (v == DEST) {
-            AudioDestinationNode to = copy d;
-            return op == LINK ? from.connect(destination: to) : from.disconnectFrom(destination: to);
-        }
-        Optional<GainNode> gv = h.gain(p: v);
-        GainNode to = match (give gv) { case Some(value: x): give x; case None: { return Result::Err(error: AudioError::InvalidState); } };
-        return op == LINK ? from.connect(destination: to) : from.disconnectFrom(destination: to);
+        return fromTo(from: from, h: h, d: d, v: v, op: op);
+    }
+    if (kind == FILTER) {
+        Optional<BiquadFilterNode> fu = h.filter(p: u);
+        BiquadFilterNode from = match (give fu) { case Some(value: x): give x; case None: { return Result::Err(error: AudioError::InvalidState); } };
+        return fromTo(from: from, h: h, d: d, v: v, op: op);
     }
     Optional<ConstantSourceNode> cu = h.constant(p: u);
     ConstantSourceNode from = match (give cu) { case Some(value: x): give x; case None: { return Result::Err(error: AudioError::InvalidState); } };
-    if (op == CUT_ALL) { return from.disconnect(); }
-    if (v == DEST) {
-        AudioDestinationNode to = copy d;
-        return op == LINK ? from.connect(destination: to) : from.disconnectFrom(destination: to);
-    }
-    Optional<GainNode> gv = h.gain(p: v);
-    GainNode to = match (give gv) { case Some(value: x): give x; case None: { return Result::Err(error: AudioError::InvalidState); } };
-    return op == LINK ? from.connect(destination: to) : from.disconnectFrom(destination: to);
+    return fromTo(from: from, h: h, d: d, v: v, op: op);
 }
 
 // "" for a call taken, or one the context declared no room for, which changes nothing; else why.
@@ -358,18 +391,32 @@ fn int64 placeAtRandom(ref Rng rng, ref Held h, bool sources) {
     return p;
 }
 
-// One change at random at frame `frame`: a gain or a constant made in an empty place, the constant started soon and
-// stopped later; a connect, a cut of one connection or a cut from all; or a node released. Answers "" or why not.
+// One change at random at frame `frame`: a gain, a filter or a constant made in an empty place, the filter's type, its
+// frequency and its Q at random, so its tail rings for up to about 40 quanta, the constant started soon and stopped
+// later; a connect, a cut of one connection or a cut from all; or a node released. Answers "" or why not.
 fn string changeAtRandom(ref Rng rng, ref OfflineAudioContext context, ref Held h, ref AudioDestinationNode d, int64 frame) {
     isize which = rng.below(n: 10);
     if (which < 2) {
         int64 p = cast<int64>(rng.below(n: cast<isize>(PLACES)));
         if (h.kind(p: p) != EMPTY) { return ""; }
-        if (rng.chance(p: 0.6)) {
+        if (rng.chance(p: 0.4)) {
             Optional<GainNode> g = gainIn(context: context);
             match (give g) {
                 case Some(value: n): { h.putGain(p: p, g: give n); }
                 case None: {}
+            };
+            return "";
+        }
+        if (rng.chance(p: 0.4)) {
+            BiquadFilterOptions fo = BiquadFilterOptions.make();
+            fo.type = rng.chance(p: 0.5) ? BiquadFilterType::Lowpass : (rng.chance(p: 0.5) ? BiquadFilterType::Highpass : BiquadFilterType::Peaking);
+            fo.frequency = cast<float32>(500 + rng.below(n: 7500));
+            fo.Q = cast<float32>(rng.below(n: 11)) - 5;
+            fo.gain = 6;
+            Result<BiquadFilterNode, AudioError> mf = BiquadFilterNode.make(context: context, options: fo);
+            match (give mf) {
+                case Ok(value: n): { h.putFilter(p: p, f: give n); }
+                case Err(error: e): { string why = tookOrFull(r: Result::Err(error: e), what: "a filter's make"); return why; }
             };
             return "";
         }
@@ -416,12 +463,12 @@ fn string agrees(ref OfflineAudioContext context, const ref string moment) {
     return n == 0 ? "" : "${moment}: the walk and the walk over every row disagreed at ${n} slots";
 }
 
-// Gains and constants made, connected, cut and released at random, a few changes a quantum for 120 quanta, the
-// destination's own connections among them, and each constant started and stopped at random; then the destination
-// cut from all and every node let go. The walk frees in each quantum exactly what the walk over every row frees, and,
-// once every constant has ended, everything.
+// Gains, filters and constants made, connected, cut and released at random, a few changes a quantum for 120 quanta,
+// the destination's own connections among them, and each constant started and stopped at random; then the destination
+// cut from all and every node let go. The walk frees in each quantum exactly what the walk over every row frees, a
+// filter's tail's end making it due, and, once every constant has ended and every tail with it, everything.
 fn string atRandomFrom(uint64 seed) {
-    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 128 * 256, sampleRate: 48000);
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 128 * 512, sampleRate: 48000);
     o.nodeCapacity = 48;
     o.connectionCapacity = 48 * 48;
     o.ringCapacity = 64;
@@ -463,9 +510,11 @@ fn string atRandomFrom(uint64 seed) {
     while (p < PLACES) { h.release(p: p); p = p + 1; }
     isize sent = flushIn(context: context);
     int64 q = 0;
-    while (q < 40) {
+    while (q < 120) {
         isize applied = quantumIn(context: context);
         isize back = pollIn(context: context);
+        why = agrees(context: context, moment: "${q} quanta after every node was let go");
+        if (!why.isEmpty()) { return why; }
         q = q + 1;
     }
     why = agrees(context: context, moment: "once every node was let go");

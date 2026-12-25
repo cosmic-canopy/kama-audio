@@ -420,7 +420,7 @@ made:
     count, taken two at a time (§ Parameters, The pool of a node's parameters; decisions 105 and 106): a panner's nine
     for each of 128 panners;
   - `memory`, `AudioMemory.global()` by default.
-- **What a make takes:** forty-seven parts, drawn from `options.memory` once each and in this order: the slot table,
+- **What a make takes:** forty-eight parts, drawn from `options.memory` once each and in this order: the slot table,
   the command ring, the backlog, the way back, the program side's connections (the connections, and a list head and a
   count of inputs for each slot, three allocations, AUD-53), the audio side (the chains of the pool, a head for each
   owner and a link for each chunk, two allocations, decision 105, its array of nodes, its connections, three
@@ -436,12 +436,13 @@ made:
   row's source plays, the rows' loop attributes, the buffers' table and their samples' holds (decision 44), their
   index (decision 123), the
   program side's copy of the
-  timelines (two allocations), the parameters' current values and its own chains of the pool (two), then the state;
+  timelines (two allocations), the parameters' current values and its own chains of the pool (two), the nodes' states
+  it holds until the audio side frees each node (decision 128), then the state;
   then the offline render's own
   (`audio::graph::OfflineRender`): its output (its samples, the box that counts them and the box its handles share),
   its suspends, then the block that holds them. The way back has three places a
-  row and one a buffer (decision 111); the source states, their start frames, the rows' buffers and the buffer each
-  plays have `nodeCapacity` places, and
+  row and one a buffer (decision 111); the source states, their start frames, the rows' buffers, the buffer each
+  plays and the nodes' states have `nodeCapacity` places, and
   the buffers' parts and the curves `bufferCapacity`; the array, the list heads, the marks, the order, the states and
   the blocks have one more, the destination's slot. The parameters' parts and the snapshot's rows have a row for each
   slot, the destination's, the listener's, then one for each chunk of the pool and the listener's four (decision 105),
@@ -460,19 +461,19 @@ made:
 
   | Capacity | Default | A row | wasm32 | At the default | wasm32 | Share |
   |---|---:|---:|---:|---:|---:|---:|
-  | `nodeCapacity` | 1,024 | 1,805 | 1,777 | 1,848,320 | 1,819,648 | 64.5 % |
-  | `eventCapacity` | 4,096 | 72 | 72 | 294,912 | 294,912 | 10.3 % |
-  | `bufferCapacity` | 1,024 | 216 | 192 | 221,184 | 196,608 | 7.7 % |
-  | `backlogCapacity` | 4,096 | 40 | 40 | 163,840 | 163,840 | 5.7 % |
-  | `parameterCapacity` | 1,280 | 122 | 122 | 156,160 | 156,160 | 5.5 % |
-  | `connectionCapacity` | 4,096 | 32 | 32 | 131,072 | 131,072 | 4.6 % |
+  | `nodeCapacity` | 1,024 | 1,869 | 1,825 | 1,913,856 | 1,868,800 | 65.3 % |
+  | `eventCapacity` | 4,096 | 72 | 72 | 294,912 | 294,912 | 10.1 % |
+  | `bufferCapacity` | 1,024 | 216 | 192 | 221,184 | 196,608 | 7.5 % |
+  | `backlogCapacity` | 4,096 | 40 | 40 | 163,840 | 163,840 | 5.6 % |
+  | `parameterCapacity` | 1,280 | 122 | 122 | 156,160 | 156,160 | 5.3 % |
+  | `connectionCapacity` | 4,096 | 32 | 32 | 131,072 | 131,072 | 4.5 % |
   | `ringCapacity` | 1,024 | 40 | 40 | 40,960 | 40,960 | 1.4 % |
   | `suspendCapacity` | 64 | 8 | 8 | 512 | 512 | 0.02 % |
-  | the rest | | | | 7,532 | 6,688 | 0.3 % |
-  | **the context** | | | | **2,864,492** | **2,810,400** | |
+  | the rest | | | | 7,596 | 6,728 | 0.3 % |
+  | **the context** | | | | **2,930,092** | **2,859,592** | |
 
   - **A node row** is its slot in every part sized for the nodes (§ Parameters, Tested): its blocks, a quantum of
-    float32s for each channel a node carries, 1,024 of its bytes in stereo and 36.6 % of the context, then its
+    float32s for each channel a node carries, 1,024 of its bytes in stereo and 35.8 % of the context, then its
     parameters, the way back's three reports, 24 bytes each since a start's carries its frame, and the frame its source
     started on with the count of its starts sent, 16 (decisions 111 and 115), its snapshot's three copies, 96 bytes with
     a buffer source's playhead and the start it belongs to (decisions 113 and 115),
@@ -481,7 +482,11 @@ made:
     chain of the pool's chunks on each side (decision 105), its record on the audio side, 56 bytes with a source's
     fade (decision 107), a buffer source's playback, 88 bytes with its pause's ramp and its count of starts placed
     (decisions 113 and 115), and the lifetime walk's, 40 bytes (AUD-53): its place among the released nodes, the slot
-    at that place in their list and its count of inputs from them, 24, and its count of inputs on each side, 16.
+    at that place in their list and its count of inputs from them, 24, and its count of inputs on each side, 16; and
+    its node's state, 64 bytes, 48 on wasm32 (decision 128): the program side's hold of a filter's state until the
+    audio side frees the node, an `Optional<Slots<float64, AudioMemory>>` of 56 (40), and the audio side's pointer to
+    it in its record, 8 with its padding. The rest took 64 more for it (40): the destination's record's pointer, the
+    array of the states' own fields and the most channels a node carries, which sizes a state.
   - **`parameterCapacity`** is counted in parameters, two a chunk, so a chunk's 244 bytes are 122 a parameter: on each
     side its two parameters' list heads and their states or current values and its link in its chain, its owner on
     the audio side, 4 bytes (decision 120), and its snapshot's row, whose playhead and its start a chunk's row holds
@@ -1739,8 +1744,8 @@ The pool adds two (decisions 105 and 106): `Chain(node, chunk)`, a chunk of the 
   - a freed node's events come back, one at frame 0 too;
   - a node the render does not run passes its events all the same;
   - each call sends its frame, a ramp with nothing before it its anchor first, naming the ramp's frame;
-  - an event takes 72 bytes (64 until the curve), and a node row 1,805 in stereo on a 64-bit target and 1,777 on wasm32,
-    the lifetime walk's 40 of them (1,765 and 1,737 until the walk passed over the released nodes alone, AUD-53), its
+  - an event takes 72 bytes (64 until the curve), and a node row 1,869 in stereo on a 64-bit target and 1,825 on wasm32,
+    its node's state 64 and 48 of them (1,805 and 1,777 until a node's state, decision 128), the lifetime walk's 40 of them (1,765 and 1,737 until the walk passed over the released nodes alone, AUD-53), its
     place among the owners by when their rows last changed 16 (1,749 and 1,721 until the work followed what changed,
     decision 120),
     its place in the render's order 8 (1,741 and 1,713 until the order was kept between quanta, decision 117),
@@ -2323,9 +2328,9 @@ panner's render):
 ## The lower tier's effects
 
 **Web Audio's effect nodes, a bus's effects to come** (AUD-30's second part, step 5; decisions 3, 118 and 128; Web
-Audio's § StereoPannerNode, read from its editor's draft of 21 December 2026): the stereo panner first. The biquad
-filter, the compressor and the meters come in that order, each with its state drawn at its make and its tail
-(decision 128).
+Audio's § StereoPannerNode and § BiquadFilterNode, read from its editor's draft of 21 December 2026): the stereo
+panner, then the biquad filter, the first node with state and a tail. The compressor and the meters come next, each
+with its state drawn at its make as the filter's is, and its tail (decision 128).
 
 ### `audio::StereoPannerNode`
 
@@ -2384,6 +2389,113 @@ stereo panner):
 
 The rest oracle's random graphs (`tests/src/rest_tests.kama`) hold up to two stereo panners, each fed by a constant at
 random, their pans scheduled at random.
+
+### A node's state
+
+A node whose render keeps something from one quantum to the next has state of its own (decision 128), as both browsers
+and every peer engine draw it at a node's creation:
+- **Drawn at its make,** from the context's `memory`, one block sized by its kind and the most channels a node in its
+  context carries (`channelCapacity`, or `numberOfChannels` when more), so a change of its input's channels never
+  draws again. With no room the make is `OutOfMemory`, after the make's other refusals and before its row is taken, so
+  a refusal changes nothing. A node with no state draws nothing.
+- **Its address crosses in its make's command,** `Command::Made`'s third field, as an install's samples' does (decision
+  44); the audio side clears it and works in it, and refuses a make of a kind with state that comes without one.
+- **The program side holds it until the audio side is done:** given back at the update that reads the node `Freed`,
+  never at the program's drop, since a released node may still render.
+- **On the page route the far side draws its own** where the make lands (decision 73), from its own memory, and gives it
+  back in the quantum whose post reports the node freed; the program side draws none. With no room there, the make is
+  refused at landing and counted with the refusals, and so is every command naming that node but its release, which the
+  far side answers by reporting the node freed at its next post, so the program side has its row back as it would.
+
+### `audio::BiquadFilterNode`
+
+- **Made like every node** (decisions 4, 34 and 35), with `BiquadFilterNode.make(context:, options:)`, a counted
+  resource with a bare hand-off that moves. `BiquadFilterOptions.make()` takes Web Audio's defaults: `type` "lowpass",
+  `frequency` 350, `detune` 0, `Q` 1 and `gain` 0 (`float32` each). Its state is 10 floats and 4 for each channel a
+  node carries, in float64: 144 bytes in stereo.
+- **Its make sends its kind, then its two chunks,** its parameters past its row's two from the pool (§ Parameters, The
+  pool of a node's parameters; decision 105), then an `Assign` for each option not its default, `made biquad filter
+  0:1` as text.
+- **`frequency()`, `detune()`, `Q()` and `gain()` are its `AudioParam`s,** its parameters 0 to 3, a-rate, each
+  automated as any parameter: `frequency` of range [0, Nyquist], `detune` ±1,200 × log2(float32's most) (±153,600),
+  `Q` the float32s, `gain` up to 40 × log10(float32's most) (1,541.27). The render clamps each value it uses to its
+  range. **`type()` and `setType(type:)`** are its attribute, parameter 4 (decision 106), set from the next quantum.
+- **`getFrequencyResponse(frequencyHz:, magResponse:, phaseResponse:)`** writes each frequency's magnitude and phase
+  in radians from the parameters' current values and the type, by the render's own coefficients, NaN for one outside
+  [0, Nyquist]; three views of unequal lengths are `InvalidAccess`, writing nothing.
+- **Its refusals change nothing,** in this order: `Range` for an option not finite at the make, Web Audio's IDL's
+  `TypeError` for a float not finite; then the make's own, `TooManyCommands` with the backlog full, then
+  `TooManyParameters` with the pool's two chunks not free, `OutOfMemory` with no room for its state, then
+  `TooManyNodes`.
+- **As many channels out as in,** at most the node's channels, one input and one output.
+
+### The filter's render
+
+Web Audio's § BiquadFilterNode, in `audio::graph`'s `biquad.kama` (`coefficientsOf`, `responseOf`, `biquadStep`) and
+the engine's `renderBiquad`:
+- **The coefficients are the spec's,** Robert Bristow-Johnson's cookbook's, worked in float64 from the computed
+  frequency, `frequency · 2^(detune / 1200)` clamped to [0, Nyquist], its Q and its gain, each a float32's value as a
+  parameter's computed value is, normalized by a0. The lowpass and the highpass take their Q in dB, the shelves a slope
+  of 1 and no Q, the rest their Q linear and at least 0. At 0, at Nyquist and at a Q of 0 each type is the gain both
+  browsers give it: a lowpass passes at Nyquist and silences at 0, a highpass the other way round, a bandpass silences
+  at either and passes at a Q of 0, a notch, an allpass and a peaking filter pass at either, and at a Q of 0 a notch
+  silences, an allpass inverts and a peaking filter is A²; a shelf is A² past its edge.
+- **Computed when they change,** as Chromium computes them: once for a quantum in which no parameter moves, at every
+  frame otherwise, and only when the computed frequency, Q, gain or type differs from those the last were computed from,
+  which its state keeps with them.
+- **Direct form I in float64,** each channel's two inputs and two outputs in its state, each output rounded once to a
+  float32, where both browsers work in float32 or keep float64 state (decision 118).
+- **Its tail runs until its state is silent** (decision 128, Firefox's rule): with its input silent, a filter whose
+  state is not all 0 renders on as if fed zeros, over the channels it last rendered. At each quantum's end its state
+  below float32's least normal is flushed to 0, so a tail ends in exact zeros, and a channel it did not render is
+  cleared. A filter whose state is silent and whose input is silent sounds nothing and does no work.
+- **The lifetime walk keeps a released filter while its tail rings** (§ Connections, The lifetime rule; decision 4),
+  and the quantum its tail ends makes the walk due, as a released source's end does. A filter muted in a cycle sounds
+  nothing and is passed over, so its tail ends there: its state is cleared, and, released, the walk is due.
+
+### Tested
+
+`tests/src/biquad_tests.kama`, the `biquad` cases, eighteen of them, the golden's reference among them, and the
+`biquad` golden, each held to a reference written in the test from the spec's formulas in float64, apart from the
+engine's code:
+- each of the eight types at a frequency, a Q and a gain of its own, a stereo wave's two channels each the reference's
+  within 1e-15 of its power, the worst of the sixteen 8.1e-16;
+- at 0, at Nyquist and at a Q of 0, each type the gain both browsers give it from its first frame;
+- a frequency ramped from 300 to 3,000 Hz inside a quantum, the coefficients following it at every frame, then held;
+  and each of the four parameters ramped alone, then all four, an event of each ending inside a quantum;
+- a value past its range heard as the range's end: a gain of 2,000 dB as its most, a frequency of 30 kHz detuned an
+  octave down as Nyquist's, and a detune of 200,000 cents as its most;
+- the Q, the gain, the frequency and the type each changed alone between quanta, heard from the next;
+- the options' defaults, a make's values read back, its five assigns sent behind its make and its two chunks, its type
+  set from the next quantum; one input and one output;
+- an option not finite at the make is `Range`, nothing changed;
+- its state, 144 bytes, drawn at its make where a gain draws none, `OutOfMemory` with no room, nothing changed, and
+  given back at the update that reads it freed;
+- a mono wave out mono, each of the destination's two channels its filtering, and a stereo one's two each on its own
+  state; a stereo input, then a mono one, then a stereo one again, the second channel's state starting again from 0;
+- a make forged without its state refused and counted, nothing held;
+- its tail: a constant of 1 for 200 frames into a lowpass at 200 Hz, the reference's ring after it, sounding still at
+  frame 1,023; and a highpass's tail ending in exact zeros;
+- released, kept while its tail rings and freed by the walk at the quantum after its last frame that sounds, every
+  frame the held filter's, and the walk as it was agreeing at every quantum;
+- muted in a cycle and let go in the same update, the walk its releases make due running before the cycle is found, its
+  tail ended there makes the walk due again, which frees it with the gain of its cycle;
+- `getFrequencyResponse`: lengths of 6, 6 and 5 `InvalidAccess`, writing nothing; each frequency the reference's at
+  the current values, NaN outside [0, Nyquist];
+- the golden: a second of a stereo wave through a lowpass at a Q of 6 dB swept from 200 Hz to 8 kHz and back twice, a
+  quarter second each, into a peaking filter at 2 kHz, 9 dB and a Q of 2. Its error's power is 5.8e-16 of the
+  reference's (−152.3 dB), the float32 samples' own rounding, held within 1e-15, then to `tests/goldens/biquad.hash`,
+  the same on every leg under `reproducible-float`.
+
+On the page route (`tests/src/bymessage_tests.kama`): the far side draws a filter's 144 bytes where its make lands and
+gives them back in the quantum that frees it; with no room there, the make, its two chunks and its connect are refused
+and counted, and its release is answered there, so its row comes back; and a filter plays by message what it plays in
+place, bit for bit.
+
+The rest oracle's random graphs (`tests/src/rest_tests.kama`) hold up to two filters, each fed by a voice at random,
+their four parameters scheduled and their types set at random; the lifetime walk's (`tests/src/walk_tests.kama`)
+filters of three types made, connected, cut and released at random, the walk as it was agreeing at every quantum, and
+every node freed once every constant has ended and every tail with it.
 
 ## A voice in one node
 
@@ -4295,9 +4407,9 @@ front of it, the converter when the rates differ, and the snapshot the program r
   then. The state is drawn at the rate asked, or the device's, and, when the device gave another, a converter
   (`RateConverter`, its rates whole, pulled at most the device's period at a time) boxed in a block of the memory; the
   feed is filled in, and the device started.
-- **What a make takes:** the feed's block, the block the device's events are read into, the state's forty-two parts
-  (the offline context's, less the offline render's), and with a converter its three parts and its block: forty-four
-  or forty-eight allocations.
+- **What a make takes:** the feed's block, the block the device's events are read into, the state's forty-three parts
+  (the offline context's, less the offline render's), and with a converter its three parts and its block: forty-five
+  or forty-nine allocations.
 - **What a make answers instead:** `NotSupported` for channels outside 1 to 32, a node's channels outside 1 to 32, a
   capacity below one, a `parameterCapacity` below zero or odd, a rate outside 3,000 to 768,000 Hz or not whole, a `latencyHint` in seconds that is not finite (Web
   Audio's IDL `TypeError`, folded in as for a rate; a negative one is handed on, the user agent's to clamp), a request
@@ -4474,9 +4586,9 @@ front of it, the converter when the rates differ, and the snapshot the program r
     `InvalidState`, and the playhead stays where the device left it;
   - a suspend a scripted device refuses answers `OutOfMemory`, its refusal, and the context stays running; a resume it
     refuses answers `InvalidState`, and the context stays suspended;
-  - memory with no room is `OutOfMemory` at every budget short of the context, each of its forty-four parts in turn
-    the one refused, leaving nothing out; and so with a converter's, forty-eight (forty-three and forty-seven until
-    decision 123's index, and forty-one and forty-five until AUD-53's counts of inputs on each side; thirty-nine and
+  - memory with no room is `OutOfMemory` at every budget short of the context, each of its forty-five parts in turn
+    the one refused, leaving nothing out; and so with a converter's, forty-nine (forty-four and forty-eight until
+    decision 128's nodes' states, forty-three and forty-seven until decision 123's index, and forty-one and forty-five until AUD-53's counts of inputs on each side; thirty-nine and
     forty-three until the work followed what changed, decision 120; thirty-four and thirty-eight until the pool,
     decision 105); the drop closes the device and gives back every block;
   - while another thread renders the device, a call at a time of 441, 1, 128 or 300 frames, every update reads one
@@ -7768,3 +7880,51 @@ natively in debug, four copies at once, its baseline passed first, each file res
 - **What each make checks** (7): the constant taking any offset; a buffer source's playback rate, detune or loop start
   not checked, the last by the loop attributes' case; a voice's level, blend or playback not checked.
 - **What finite is** (3): an infinity taken; a NaN taken; the largest finite float32 refused.
+
+### The biquad filter, a node's state and its tail (AUD-30's second part, step 5b, decision 128, 2026-12-24)
+
+Seven of the thirteen `biquad` cases first written (`tests/src/biquad_tests.kama`) were red against a stub that made the
+node and passed its input through, and so was the golden. Six were green with it, each proved below: its options, an
+option not finite, its state drawn and given back, and `getFrequencyResponse`, which the stub kept as built; a tail
+ending in exact zeros, which a filter passing a one-frame impulse ends sooner; and a filter muted in a cycle and let go,
+freed, which one passing its input never keeps. Of the five cases added for mutations not caught at first, four were red
+against the stub; the forged make, refused at the audio side's apply, was green with it.
+
+**68 mutations of the filter's math, its render, its state and the far side's: 66 caught, two shown equivalent**
+(`.scratch/aud30-step5b/mutate.py a`, on copies of the tree, the tests natively in debug, four copies at once, its
+baseline passed first, each file restored byte for byte). The first 60 caught 50. Of the ten missed, two were
+equivalent; one changed a line no case could notice, a negative Q held as 0 where a Q at or below 0 already takes its
+limit, so the line was taken out; and seven were caught once the cases were sharpened, five added and one changed, with
+nine more mutations to prove them.
+- **The coefficients** (14): the detune ignored; a lowpass's Q taken linear; a lowpass at Nyquist silent, a highpass at
+  0 silent; a highpass's b1 positive; a lowshelf at Nyquist 1; a shelf's slope 2; a highshelf as the lowshelf; a
+  peaking filter's alpha and A swapped; a notch, an allpass or a peaking filter at a Q of 0 passing; a bandpass at its
+  edges passing; A at the gain over 20, not 40.
+- **The ranges** (4): a gain, a frequency before its detune, or a detune unclamped, each caught by a value past its
+  range, which no case set at first; and the computed frequency past Nyquist, equivalent (below).
+- **The step and the response** (4): the step adding a1; the coefficients not normalized by a0; the phase reversed; a
+  response past Nyquist computed.
+- **The filter not run** (1): its input passed through, the stub above.
+- **When the coefficients are computed** (9): every quantum steady; the detune, the Q or the gain steady whatever it
+  does, caught once each parameter moves alone; the cache blind to the type, the Q, the gain or the frequency, the first
+  three caught once each changes alone between quanta; the frequency not a float32's.
+- **The cursors** (4): the frequency's, the detune's, the Q's or the gain's never advanced, the last three caught once
+  an event of each ends inside a quantum.
+- **The state in the render** (6): no denormal flush; a channel not rendered kept, caught once a stereo input shrinks
+  to mono and grows again; a silent input read from its block; the steady quantum's state not kept; the state not
+  cleared at the make; a make with no state taken, caught by a forged one.
+- **The tail and the walk** (6): no tail; a tail never ringing; a tail's end making no walk due; a ringing tail unable to
+  sound; a muted tail ringing on; a muted tail making no walk due, caught once the cycle's connects and the releases
+  land in one update, where the walk runs before the cycle is found.
+- **The channels out** (2): the channels rendered not kept; and the output keeping its input's channels, equivalent
+  (below).
+- **The state drawn** (6): none for a filter; a node's channels the declared alone; a state kept past its freeing; no
+  room taken; drawn on the page route as well; sent without its state.
+- **The far side** (6): drawing nothing; keeping a freed state; a refused make forgotten; its release staged as well;
+  its freeing never posted; its state sized by one channel.
+- **The node** (6): its Q never assigned; a gain not finite taken; its frequency's range unbounded; unequal lengths
+  taken; a notch read as an allpass; the type set ignored.
+- **Two are equivalent.** The computed frequency let past Nyquist: each type tests its edge at Nyquist before it uses
+  the frequency, and answers the same past it. The output's channels left as the input's, not written: while the input
+  sounds they are what the render read, and while it is silent nothing writes the block's channels, so they are still
+  the last mix's, the channels the filter last rendered.

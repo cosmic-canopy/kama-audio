@@ -122,6 +122,13 @@
           "context": 2864492,
           "buffer": 384200,
           "why": "the held flush (decision 124): the engine's frame a hold keeps the ring's commands back until, 8 bytes a context"
+        },
+        {
+          "date": "2026-12-24",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2930092,
+          "buffer": 384200,
+          "why": "AUD-30's second part, step 5b (decision 128): a node's state, 64 bytes a node row natively and 48 on wasm32 over the context's 1,024 rows, and 64 (40) besides, the array of them and the channels a node carries: the program side's hold of a filter's state until the audio side frees it, an Optional<Slots<float64, AudioMemory>> of 56 (40), and the engine's pointer to it in its node's record, 8 with its padding, the flag that its tail rings beside its other two. The loop makes no filter, so it draws no state."
         }
       ]
     },
@@ -246,6 +253,13 @@
           "context": 2810400,
           "buffer": 384124,
           "why": "the held flush (decision 124): the engine's frame a hold keeps the ring's commands back until, 8 bytes a context"
+        },
+        {
+          "date": "2026-12-24",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2859592,
+          "buffer": 384124,
+          "why": "AUD-30's second part, step 5b (decision 128): a node's state, 64 bytes a node row natively and 48 on wasm32 over the context's 1,024 rows, and 64 (40) besides, the array of them and the channels a node carries: the program side's hold of a filter's state until the audio side frees it, an Optional<Slots<float64, AudioMemory>> of 56 (40), and the engine's pointer to it in its node's record, 8 with its padding, the flag that its tail rings beside its other two. The loop makes no filter, so it draws no state."
         }
       ]
     }

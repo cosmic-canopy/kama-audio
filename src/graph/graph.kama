@@ -26,18 +26,19 @@ import { audio::AudioMemory, audio::AudioError, audio::AudioEngineStats, audio::
          audio::store::Slots, std::memory::Shared, Engine, Event, reportsFor, AudioSide, Link, Posted, Snapshot, SnapshotRow, Landings, noPlayhead, audio::rt::TripleBuffer, Connections, engineFrom, Samples, SampleData,
          samplesFrom, blockFrom, QUANTUM, frameAt, positionAt, Timelines, NO_EVENT, SET_VALUE, LINEAR_RAMP,
          EXPONENTIAL_RAMP, SET_TARGET, CURVE, CURVE_END, isRamp, Chains, NO_CHUNK, CHUNK, chunksFor, rowsFor,
-         std::collections::ConstView, std::math::ceil };
+         std::collections::ConstView, std::math::ceil, BIQUAD_PARAMETERS, biquadInitial, biquadFloats };
 
 export { ContextState, NodeHold, ContextKey, NodeLink, Command, NodeKind, Current, HeldBuffer, Looping, SourceStart, stateFrom,
          FIRST_GENERATION_ID, PANNER_PARAMETERS, PANNING_MODEL, DISTANCE_MODEL, REF_DISTANCE, MAX_DISTANCE, ROLLOFF_FACTOR,
          LISTENER_PARAMETERS, listenerInitial, VOICE_PARAMETERS, VOICE_GAIN, VOICE_BLEND, VOICE_PLACE };
 
 // The kind of node a `Made` command makes, with what its make sets: a constant source's offset (decision 39), a buffer
-// source's and a voice's `playbackRate` and `detune`, and a stereo panner's `pan`. A panner's options that are not its defaults follow its
-// make as `Assign` commands, since eleven do not fit a command, and so do a voice's.
+// source's and a voice's `playbackRate` and `detune`, and a stereo panner's `pan`; a biquad filter's state, drawn at its
+// make (decision 128), crosses in the `Made` command beside it. A panner's options that are not its defaults follow its
+// make as `Assign` commands, since eleven do not fit a command, and so do a voice's and a filter's.
 type enum NodeKind {
     Gain, Destination, Constant(float32 offset), BufferSource(float32 playbackRate, float32 detune), Panner,
-    Voice(float32 playbackRate, float32 detune), StereoPanner(float32 pan);
+    Voice(float32 playbackRate, float32 detune), StereoPanner(float32 pan), BiquadFilter;
 
     public const fn string name() {
         return match (this) {
@@ -48,6 +49,7 @@ type enum NodeKind {
             case Panner: "panner";
             case Voice(playbackRate: r, detune: d): "voice";
             case StereoPanner(pan: p): "stereo panner";
+            case BiquadFilter: "biquad filter";
         };
     }
 
@@ -61,6 +63,7 @@ type enum NodeKind {
             case Panner: false;
             case Voice(playbackRate: r, detune: d): true;
             case StereoPanner(pan: p): false;
+            case BiquadFilter: false;
         };
     }
 
@@ -74,6 +77,7 @@ type enum NodeKind {
             case Panner: false;
             case Voice(playbackRate: r, detune: d): true;
             case StereoPanner(pan: p): false;
+            case BiquadFilter: false;
         };
     }
 
@@ -90,6 +94,7 @@ type enum NodeKind {
             case Panner: PANNER_PARAMETERS;
             case Voice(playbackRate: r, detune: d): VOICE_PARAMETERS;
             case StereoPanner(pan: p): 1;
+            case BiquadFilter: BIQUAD_PARAMETERS;
         };
     }
 
@@ -102,6 +107,7 @@ type enum NodeKind {
             case Panner: pannerInitial(index: index);
             case Voice(playbackRate: r, detune: d): voiceInitial(index: index, playbackRate: r, detune: d);
             case StereoPanner(pan: p): p;
+            case BiquadFilter: biquadInitial(index: index);
         };
     }
 
@@ -116,6 +122,16 @@ type enum NodeKind {
             case Panner: 2;
             case Voice(playbackRate: r, detune: d): 0;
             case StereoPanner(pan: p): 2;
+            case BiquadFilter: 0;
+        };
+    }
+
+    // The float64 the node's state holds in a context whose nodes carry at most `capacity` channels (decision 128): a
+    // filter's (`biquadFloats`), and none for a kind with no state.
+    @noheap public const fn int64 stateFloats(int32 capacity) {
+        return match (this) {
+            case BiquadFilter: biquadFloats(capacity: capacity);
+            case _: 0;
         };
     }
 }
@@ -235,7 +251,7 @@ comptime uint8 WAITING_TARGET_NOW = 12;
 // A `LandAt` is an offline render's hold (decision 124): the audio side takes nothing behind it until the quantum at its
 // frame, so the calls made after `holdUntil` land there together, as a live run's landed where the device next rendered.
 type enum Command {
-    Made(int64 node, NodeKind kind),
+    Made(int64 node, NodeKind kind, UnsafePtr<float64> state),
     Connect(int64 from, int64 to),
     Disconnect(int64 from, int64 to),
     DisconnectAll(int64 from),
@@ -269,7 +285,7 @@ type enum Command {
     // `stop 0:1 at 300`, `release 0:1`, each node as its slot and generation.
     public unsafe const fn string describe() {
         return match (this) {
-            case Made(node: n, kind: k): {
+            case Made(node: n, kind: k, state: st): {
                 string what = k.name();
                 int64 slot = slotOf(id: n);
                 int64 generation = generationOf(id: n);
@@ -281,6 +297,7 @@ type enum Command {
                     case Panner: "made ${what} ${slot}:${generation}";
                     case Voice(playbackRate: r, detune: d): "made ${what} ${slot}:${generation} at rate ${r} detune ${d}";
                     case StereoPanner(pan: p): "made ${what} ${slot}:${generation} at pan ${p}";
+                    case BiquadFilter: "made ${what} ${slot}:${generation}";
                 };
             }
             case Connect(from: f, to: t): {
@@ -507,6 +524,7 @@ type resource ContextState {
     Slots<uint8, AudioMemory> sources;        // by row: STARTED once a source's start is sent, ENDED once its end is read
     Slots<SourceStart, AudioMemory> starts;   // by row: a source's start, its frame once its report is read, and its count
     FixedArray<Optional<AudioBuffer>, AudioMemory> buffers;   // by row: a buffer source's buffer, once set
+    FixedArray<Optional<Slots<float64, AudioMemory>>, AudioMemory> states;   // by row: a node's state (decision 128)
     Slots<int64, AudioMemory> playing;        // by row: the id of the buffer its source took to the audio side, or 0
     Slots<Looping, AudioMemory> loops;        // by row: a buffer source's loop attributes
     SlotTable<AudioMemory> bufferIds;         // the buffers held for the audio side, each counted by its sources (decision 44)
@@ -522,6 +540,7 @@ type resource ContextState {
     AudioMemory memory;                       // the context's, which a curve's values are drawn from (decision 44)
     float32 rate = 0;
     int32 channelCount = 1;                   // the context's channels, its destination's
+    int32 nodeChannels = 1;                   // the most channels a node carries, the audio side's (decision 38)
     int64 destinationId = 0;                  // the context's own node, at the slot past the table's rows
     int64 renderedSoFar = 0;                  // the playhead: the frames rendered, as the last update settled it
     // The changes from now (decision 108), each numbered from 1 in the order sent: how many were sent, how many a flush
@@ -534,12 +553,13 @@ type resource ContextState {
 
     public ctor make(SlotTable<AudioMemory> nodes, Backlog<Command, AudioMemory> waiting, Connections links, Link link,
                      Slots<uint8, AudioMemory> sources, Slots<SourceStart, AudioMemory> starts,
-                     FixedArray<Optional<AudioBuffer>, AudioMemory> buffers, Slots<int64, AudioMemory> playing, Slots<Looping, AudioMemory> loops,
-                     SlotTable<AudioMemory> bufferIds,
+                     FixedArray<Optional<AudioBuffer>, AudioMemory> buffers,
+                     FixedArray<Optional<Slots<float64, AudioMemory>>, AudioMemory> states, Slots<int64, AudioMemory> playing,
+                     Slots<Looping, AudioMemory> loops, SlotTable<AudioMemory> bufferIds,
                      FixedArray<Optional<HeldBuffer>, AudioMemory> held, Slots<int64, AudioMemory> index, int32 indexBits,
                      Timelines timelines,
                      Slots<Current, AudioMemory> currents, Chains chains, AudioMemory memory,
-                     int64 destination, int32 channels, float32 sampleRate) {
+                     int64 destination, int32 channels, int32 nodeChannels, float32 sampleRate) {
         this.nodes = give nodes;
         this.waiting = give waiting;
         this.links = give links;
@@ -547,6 +567,7 @@ type resource ContextState {
         this.sources = give sources;
         this.starts = give starts;
         this.buffers = give buffers;
+        this.states = give states;
         this.playing = give playing;
         this.loops = give loops;
         this.bufferIds = give bufferIds;
@@ -565,6 +586,7 @@ type resource ContextState {
         this.memory = memory;
         this.destinationId = destination;
         this.channelCount = channels;
+        this.nodeChannels = nodeChannels;
         this.renderedSoFar = 0;
         this.rate = sampleRate;
         // Every parameter's state as no call has set it, with no call waiting; the slots come uninitialized.
@@ -819,6 +841,34 @@ type resource ContextState {
         };
         return taken;
     }
+
+    // A node's state of `floats` float64 for its make (decision 128), drawn from the context's memory, or none on the page
+    // route, whose far side draws its own as the make arrives (decision 73); `OutOfMemory` with no room.
+    public fn Result<Optional<Slots<float64, AudioMemory>>, AudioError> drawState(int64 floats) {
+        bool far = match (this.link) { case InPlace(side: s): false; case ByMessage(posted: p): true; };
+        if (far) { return Result::Ok(value: Optional::None); }
+        Result<Slots<float64, AudioMemory>, CapacityError> taken =
+            Slots::<float64, AudioMemory>.take(allocator: this.memory, capacity: cast<isize>(floats));
+        return match (give taken) {
+            case Ok(value: block): Result::Ok(value: Optional::Some(value: give block));
+            case Err(error: e): Result::Err(error: AudioError::OutOfMemory);
+        };
+    }
+
+    // A node's `Made`, sent with its state's address when `state` holds one, as an `Install` carries its samples'
+    // (decision 128), and null otherwise: a kind with none, and a filter's on the page route, whose far side draws it.
+    public unsafe fn bool sendMade(int64 node, NodeKind kind, ref Optional<Slots<float64, AudioMemory>> state) {
+        UnsafePtr<float64> at = match (state) { case Some(value: block): block.firstMut(); case None: null; };
+        return this.send(command: Command::Made(node: node, kind: kind, state: at));
+    }
+
+    // Row `node`'s state, held until the way back reports the node freed (decision 128).
+    public fn void keepState(int64 node, Optional<Slots<float64, AudioMemory>> state) {
+        this.states[slotOf(id: node)] = give state;
+    }
+
+    // The most channels a node carries, which sizes its state (decision 128).
+    public const fn int32 nodeChannelCount() { return this.nodeChannels; }
 
     // Starts the source in row `node` at `when`, in seconds (Web Audio's `start(when)`): the time's frame by decision
     // 3's rule, sent in its command (decision 32). `InvalidState` when it has started already, `Range` for a time
@@ -1292,6 +1342,8 @@ type resource ContextState {
                             this.letGoOf(slot: slotOf(id: id));
                             Optional<AudioBuffer> none = Optional::None;
                             this.buffers[slotOf(id: id)] = give none;
+                            Optional<Slots<float64, AudioMemory>> stateless = Optional::None;
+                            this.states[slotOf(id: id)] = give stateless;   // the audio side is done with it
                             this.clearParameters(owner: slotOf(id: id));
                             if (this.nodes.free(id: id)) { freed = freed + 1; }
                         }
@@ -1917,6 +1969,13 @@ fn Result<Shared<ContextState, AudioMemory>, AudioError> stateFrom(AudioMemory m
         case Ok(value: b): give b;
         case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
     };
+    // A node's state, by row (decision 128), each element none until a node of a kind with state is made in it.
+    Result<FixedArray<Optional<Slots<float64, AudioMemory>>, AudioMemory>, AllocError> stated =
+        FixedArray::<Optional<Slots<float64, AudioMemory>>, AudioMemory>.tryWithAllocator(allocator: memory, size: nodeCapacity);
+    FixedArray<Optional<Slots<float64, AudioMemory>>, AudioMemory> states = match (give stated) {
+        case Ok(value: x): give x;
+        case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
+    };
     // The buffers held for the audio side (decision 44): the buffer each row's source took, the table of
     // `bufferCapacity` ids counted by their sources, and each id's samples.
     Result<Slots<int64, AudioMemory>, CapacityError> took = Slots::<int64, AudioMemory>.take(allocator: memory, capacity: nodeCapacity);
@@ -1980,13 +2039,14 @@ fn Result<Shared<ContextState, AudioMemory>, AudioError> stateFrom(AudioMemory m
     Optional<Shared<ContextState, AudioMemory>> state =
         try new(allocator: memory) ContextState.make(nodes: give nodes, waiting: give waiting, links: give links,
                                                      link: give link, sources: give sources, starts: give starts,
-                                                     buffers: give buffers,
+                                                     buffers: give buffers, states: give states,
                                                      playing: give playing, loops: give loops, bufferIds: give bufferIds,
                                                      held: give bufferHolds, index: give bufferIndex, indexBits: indexBits,
                                                      timelines: give timelines,
                                                      currents: give currents, chains: give chains, memory: memory,
-                                                     destination: destination,
-                                                     channels: channels, sampleRate: sampleRate);
+                                                     destination: destination, channels: channels,
+                                                     nodeChannels: channelCapacity > channels ? channelCapacity : channels,
+                                                     sampleRate: sampleRate);
     return match (give state) {
         case Some(value: s): Result::Ok(value: give s);
         case None: Result::Err(error: AudioError::OutOfMemory);
@@ -2100,10 +2160,22 @@ type resource NodeHold implements Copyable<This>(bare: give) {
         int64 chunks = chunksFor(parameters: kind.parameters());
         if (!state.canSendAll(count: 1 + cast<isize>(chunks) + more)) { return Result::Err(error: AudioError::TooManyCommands); }
         if (!state.hasChunks(count: chunks)) { return Result::Err(error: AudioError::TooManyParameters); }
+        // Its state, drawn before its row (decision 128): with no room, `OutOfMemory`, the table as it was; and a row
+        // refused after gives the state back as this returns.
+        Optional<Slots<float64, AudioMemory>> held = Optional::None;
+        int64 floats = kind.stateFloats(capacity: state.nodeChannelCount());
+        if (floats > 0) {
+            Result<Optional<Slots<float64, AudioMemory>>, AudioError> drawn = state.drawState(floats: floats);
+            held = match (give drawn) {
+                case Ok(value: d): give d;
+                case Err(error: e): { return Result::Err(error: e); }
+            };
+        }
         Optional<int64> taken = state.takeRow();
         int64 id = match (taken) { case Some(value: v): v; case None: 0; };
         if (id == 0) { return Result::Err(error: AudioError::TooManyNodes); }   // no live id is 0 (decision 34)
-        bool sent = state.send(command: Command::Made(node: id, kind: kind));
+        bool sent = state.sendMade(node: id, kind: kind, state: held);
+        state.keepState(node: id, state: give held);
         state.chainChunks(node: id, count: chunks);
         state.resetParameters(node: id, kind: kind);
         return Result::Ok(value: NodeHold.adopt(state: give state, row: id));
@@ -2192,6 +2264,9 @@ type resource NodeHold implements Copyable<This>(bare: give) {
 
     // The node's attribute `index`, and its set (decision 106: `ContextState.attributeOf` and `assign`).
     public const fn float64 attribute(int32 index) { return this.state.attributeOf(node: this.row, index: index); }
+
+    // Its context's sample rate, in Hz.
+    public const fn float32 sampleRate() { return this.state.sampleRate(); }
 
     public fn Result<Unit, AudioError> assign(int32 index, float64 value) {
         return this.state.assign(node: this.row, index: index, value: value);

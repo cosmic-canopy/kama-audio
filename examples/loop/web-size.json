@@ -531,6 +531,18 @@
           },
           "code": 160686,
           "why": "The stereo panner's frame written in each of its two render loops again (the panner's and the voice's place, and the stereo panner's), the law still Pan's alone (leftOf, rightOf): placeFrame, a method of the engine's called by both, was compiled out of line, its pan copied and the block's place read again at every frame, 3.03 % of sfx's render instructions on CI's Linux job on 6842cad (run 51652008020); with it the loop's web code is 183 B less after brotli on its page build, 192 without WAV and 171 isolated, and sfx's 204 less on its page build and 40 more isolated."
+        },
+        {
+          "date": "2026-12-24",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 98915,
+            "loop.js": 13798,
+            "loop-worklet.js": 53868
+          },
+          "code": 166581,
+          "why": "AUD-30's second part, step 5b (decision 128): Web Audio's BiquadFilterNode, a node's state and its tail, which the engine's render carries it whatever a program makes, as it does the stereo panner. On the loop's isolated build the filter's render is 1,736 B of the 2,878 (its two loops, a steady quantum's and one at every frame, and its coefficients) and the program side's draw of a node's state 81 B, each measured by taking it out; the rest, about 1,060 B, is the kind's arms, the engine's handling of a node's state and its tail, and the context's blocks by node row. Here the page's wasm is 3,079 B more and its worklet's instance 2,830, each holding the engine, the worklet's with the far side's state, and the JS 14 B less."
         }
       ]
     },
@@ -1020,6 +1032,17 @@
           },
           "code": 109383,
           "why": "The stereo panner's frame written in each of its two render loops again (the panner's and the voice's place, and the stereo panner's), the law still Pan's alone (leftOf, rightOf): placeFrame, a method of the engine's called by both, was compiled out of line, its pan copied and the block's place read again at every frame, 3.03 % of sfx's render instructions on CI's Linux job on 6842cad (run 51652008020); with it the loop's web code is 183 B less after brotli on its page build, 192 without WAV and 171 isolated, and sfx's 204 less on its page build and 40 more isolated."
+        },
+        {
+          "date": "2026-12-24",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 98601,
+            "loop.js": 13661
+          },
+          "code": 112262,
+          "why": "AUD-30's second part, step 5b (decision 128): Web Audio's BiquadFilterNode, a node's state and its tail, which the engine's render carries it whatever a program makes, as it does the stereo panner. On the loop's isolated build the filter's render is 1,736 B of the 2,878 (its two loops, a steady quantum's and one at every frame, and its coefficients) and the program side's draw of a node's state 81 B, each measured by taking it out; the rest, about 1,060 B, is the kind's arms, the engine's handling of a node's state and its tail, and the context's blocks by node row. Here the wasm is 2,878 B more and the JS 1 B."
         }
       ]
     },
@@ -1541,6 +1564,18 @@
           },
           "code": 159056,
           "why": "The stereo panner's frame written in each of its two render loops again (the panner's and the voice's place, and the stereo panner's), the law still Pan's alone (leftOf, rightOf): placeFrame, a method of the engine's called by both, was compiled out of line, its pan copied and the block's place read again at every frame, 3.03 % of sfx's render instructions on CI's Linux job on 6842cad (run 51652008020); with it the loop's web code is 183 B less after brotli on its page build, 192 without WAV and 171 isolated, and sfx's 204 less on its page build and 40 more isolated."
+        },
+        {
+          "date": "2026-12-24",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 97291,
+            "loop.js": 13823,
+            "loop-worklet.js": 53868
+          },
+          "code": 164982,
+          "why": "AUD-30's second part, step 5b (decision 128): Web Audio's BiquadFilterNode, a node's state and its tail, which the engine's render carries it whatever a program makes, as it does the stereo panner. On the loop's isolated build the filter's render is 1,736 B of the 2,878 (its two loops, a steady quantum's and one at every frame, and its coefficients) and the program side's draw of a node's state 81 B, each measured by taking it out; the rest, about 1,060 B, is the kind's arms, the engine's handling of a node's state and its tail, and the context's blocks by node row. Here the page's wasm is 3,101 B more and its worklet's instance 2,830, each holding the engine, the worklet's with the far side's state, and the JS 5 B less."
         }
       ]
     }

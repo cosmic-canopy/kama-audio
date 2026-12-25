@@ -20,7 +20,8 @@ import { Tally, named, takes, framed, unframed, placed, unplaced, countedIn, rou
          audio::DeviceError, audio::DeviceState, audio::AudioBuffer, audio::AudioBufferSourceNode,
          audio::AudioBufferSourceOptions, audio::ConstantSourceNode, audio::ConstantSourceOptions,
          audio::AudioDestinationNode, audio::GainNode, audio::AudioParam, std::collections::FixedArray, samplesOf, holding,
-         loopOf, framesOf, wholeLoop, timeOf, LOOP_FRAMES, START, RENDER_FRAMES, RAMP_FRAMES, RAMP_FROM };
+         loopOf, framesOf, wholeLoop, timeOf, LOOP_FRAMES, START, RENDER_FRAMES, RAMP_FRAMES, RAMP_FROM,
+         audio::BiquadFilterNode, audio::BiquadFilterOptions };
 
 export { byMessageTests };
 
@@ -625,6 +626,133 @@ unsafe fn string blockFreed() {
     return after == withBlock - 1024 ? "" : "the quantum that applied the buffer's forgetting left the far side ${after} bytes, not ${withBlock} less its 1,024";
 }
 
+// A node's state on the page route is the far side's (decision 128): a filter's, 144 bytes, its ten floats and four for
+// each of the two channels a node carries, drawn there where its make lands, where a gain draws none, and given back in
+// the quantum whose post reports it freed. With no room there, its make is refused at landing and counted, and so are
+// its two chunks and its connect, which name a node the audio side does not hold; its release is answered there, not
+// refused, so its row comes back at the update after, as a freed node's does.
+unsafe fn string farState() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    Optional<ManualDevice> md = pagedIn(far: countedIn(cells: addr(of: cells[0])));
+    ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    InlineArray<int64>#(4) own = [0; (4)];
+    own[3] = -1;
+    AudioContextOptions o = optionsAt(rate: 0, memory: countedIn(cells: addr(of: own[0])));
+    o.parameterCapacity = 8;
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: o);
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    string route = routeIs(context: context, byMessage: true);
+    if (!route.isEmpty()) { return route; }
+    AudioDestinationNode d = context.destination();
+    Result<GainNode, AudioError> mg = GainNode.make(context: context);
+    GainNode g = match (give mg) { case Ok(value: n): give n; case Err(error: e): { return "the gain was refused"; } };
+    context.update();
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+    int64 blocks = cells[0];
+    int64 bytes = cells[1];
+    int64 ownBlocks = own[0];
+    {
+        Result<BiquadFilterNode, AudioError> mf = BiquadFilterNode.make(context: context, options: BiquadFilterOptions.make());
+        BiquadFilterNode f = match (give mf) { case Ok(value: n): give n; case Err(error: e): { return "the filter was refused"; } };
+        context.update();
+        if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+        int64 drawn = cells[0] - blocks;
+        int64 more = cells[1] - bytes;
+        if (drawn != 1 || more != 144) { return "the filter's landing drew ${drawn} blocks of ${more} bytes on the far side where one of 144 was due"; }
+        if (own[0] != ownBlocks) { int64 n = own[0] - ownBlocks; return "the program side drew ${n} blocks for the filter, whose state is the far side's"; }
+    }
+    context.update();
+    if (cells[1] != bytes + 144) { return "the far side gave the filter's state back before its release landed"; }
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+    int64 left = cells[1] - bytes;
+    if (left != 0) { return "the quantum that freed the filter left ${left} bytes of its state on the far side"; }
+    context.update();
+    isize rows = realtimeRowsHeldIn(context: context);
+    if (rows != 1) { return "after the filter's freeing, ${rows} rows were held where the gain's one was"; }
+    int64 refusedBefore = realtimeRefusedIn(context: context);
+    cells[3] = cells[1] + 143;
+    {
+        Result<BiquadFilterNode, AudioError> mf = BiquadFilterNode.make(context: context, options: BiquadFilterOptions.make());
+        BiquadFilterNode f = match (give mf) { case Ok(value: n): give n; case Err(error: e): { return "the second filter was refused at its make"; } };
+        string why = takes(r: f.connect(destination: d), what: "the second filter's connect");
+        if (!why.isEmpty()) { return why; }
+        context.update();
+        if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+        if (cells[1] != bytes) { int64 n = cells[1] - bytes; return "the refused landing left ${n} bytes drawn on the far side"; }
+        context.update();
+        int64 refused = realtimeRefusedIn(context: context) - refusedBefore;
+        if (refused != 4) { return "the landing with no room refused ${refused} commands where its make, its two chunks and its connect were due"; }
+    }
+    cells[3] = -1;
+    context.update();
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+    context.update();
+    rows = realtimeRowsHeldIn(context: context);
+    if (rows != 1) { return "after the refused filter's release, ${rows} rows were held where the gain's one was"; }
+    int64 refused = realtimeRefusedIn(context: context) - refusedBefore;
+    return refused == 4 ? "" : "its release was refused as well: ${refused} refusals where the landing's 4 were due";
+}
+
+// The first `quanta` quanta a lowpass at 1 kHz plays of a constant of 1 started at 0, by message when `byMessage` and in
+// place otherwise, the left channel's frames into `out`; or why not.
+unsafe fn string filteredOn(bool byMessage, int64 quanta, ref DynamicArray<float32> out) {
+    Optional<ManualDevice> md = routedOf(interleaved: false, byMessage: byMessage);
+    ManualDevice device = match (give md) { case Some(value: x): give x; case None: { return "the device was refused"; } };
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: optionsAt(rate: 0, memory: AudioMemory.global()));
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    string why = routeIs(context: context, byMessage: byMessage);
+    if (!why.isEmpty()) { return why; }
+    BiquadFilterOptions fo = BiquadFilterOptions.make();
+    fo.frequency = 1000;
+    Result<BiquadFilterNode, AudioError> mf = BiquadFilterNode.make(context: context, options: fo);
+    BiquadFilterNode f = match (give mf) { case Ok(value: n): give n; case Err(error: e): { return "the filter was refused"; } };
+    Result<ConstantSourceNode, AudioError> mc = ConstantSourceNode.make(context: context, options: ConstantSourceOptions.make());
+    ConstantSourceNode c = match (give mc) { case Ok(value: n): give n; case Err(error: e): { return "the constant was refused"; } };
+    AudioDestinationNode d = context.destination();
+    why = takes(r: c.connect(destination: f), what: "the constant's connect");
+    if (why.isEmpty()) { why = takes(r: f.connect(destination: d), what: "the filter's connect"); }
+    if (why.isEmpty()) { why = takes(r: c.start(when: 0), what: "the start"); }
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    int64 q = 0;
+    while (q < quanta) {
+        if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+        int64 k = 0;
+        while (k < 128) {
+            Optional<float32> v = device.sampleAt(channel: 0, frame: k);
+            out.add(item: match (v) { case Some(value: x): x; case None: -7; });
+            k = k + 1;
+        }
+        q = q + 1;
+    }
+    return "";
+}
+
+// A filter plays by message what it plays in place, bit for bit: its state the far side's, its step the audio side's.
+unsafe fn string filteredAlike() {
+    DynamicArray<float32> here = DynamicArray::<float32>.withCapacity(capacity: 384);
+    DynamicArray<float32> there = DynamicArray::<float32>.withCapacity(capacity: 384);
+    string why = filteredOn(byMessage: false, quanta: 3, out: here);
+    if (why.isEmpty()) { why = filteredOn(byMessage: true, quanta: 3, out: there); }
+    if (!why.isEmpty()) { return why; }
+    isize k = 0;
+    while (k < 384) {
+        float32 a = here[k];
+        float32 b = there[k];
+        if (bitcast<uint32>(a) != bitcast<uint32>(b)) { return "frame ${k} played ${b} by message where ${a} was played in place"; }
+        k = k + 1;
+    }
+    float32 last = here[383];
+    return last > 0.5 ? "" : "the lowpass passed ${last} of its constant by frame 383, where nearly all of it was due";
+}
+
 // The listener's rows, its own and its four chunks' (decision 105), which a context's first post carries as a node's
 // make posts its row, and later posts only when they change.
 comptime int64 LISTENER_ROWS = 5;
@@ -1051,4 +1179,7 @@ unsafe fn void byMessageTests(ref Tally t) {
               why: farSideLost());
     t.verdict(name: "web-routes: a message before the far side's open, or an open too short for its options, is dropped, and the open after them makes it",
               why: unreadableDropped());
+    t.verdict(name: "web-routes: a node's state is the far side's, drawn at its landing, given back once freed, refused and counted with no room, its release answered there",
+              why: farState());
+    t.verdict(name: "web-routes: a filter plays by message what it plays in place, bit for bit", why: filteredAlike());
 }

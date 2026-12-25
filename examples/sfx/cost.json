@@ -147,6 +147,14 @@
           "mixer": 408360,
           "buffers": 381560,
           "why": "AUD-30's step 4a, the cooldown (decision 127): each sound's state keeps whether a play of it was taken and that play's frame, and sfx's bed is played twice with the first step, its cooldown refusing the second, AudioError's TooSoon and its message beside"
+        },
+        {
+          "date": "2026-12-24",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2930092,
+          "mixer": 408360,
+          "buffers": 381560,
+          "why": "AUD-30's second part, step 5b (decision 128): the context draws a node's state, 64 bytes a node row natively and 48 on wasm32 over its 1,024 rows, and 64 (40) besides, as the loop's does; sfx makes no filter until step 5c, so its mixer and its buffers are as they were."
         }
       ]
     },
@@ -296,6 +304,14 @@
           "mixer": 291936,
           "buffers": 381028,
           "why": "AUD-30's step 4a, the cooldown (decision 127): each sound's state keeps whether a play of it was taken and that play's frame, and sfx's bed is played twice with the first step, its cooldown refusing the second, AudioError's TooSoon and its message beside"
+        },
+        {
+          "date": "2026-12-24",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2859592,
+          "mixer": 291936,
+          "buffers": 381028,
+          "why": "AUD-30's second part, step 5b (decision 128): the context draws a node's state, 64 bytes a node row natively and 48 on wasm32 over its 1,024 rows, and 64 (40) besides, as the loop's does; sfx makes no filter until step 5c, so its mixer and its buffers are as they were."
         }
       ]
     }

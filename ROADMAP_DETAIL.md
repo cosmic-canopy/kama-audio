@@ -257,7 +257,9 @@ kyoten's fps example (KYR-65).
        memory at its make, its address crossing in its command, the page route's far side drawing its own, given back
        once the node is freed; the filter's eight types, its four a-rate parameters and `getFrequencyResponse`, direct
        form I in float64, coefficients recomputed only on a change; its tail rendered while its state is not silent,
-       denormals flushed at each quantum's end, the lifetime walk freeing it once it ends.
+       denormals flushed at each quantum's end, the lifetime walk freeing it once it ends. *Built 2026-12-24: held to
+       its golden on every leg, the far side answering a make it refuses for its state's room, a muted filter's tail
+       ended (SPEC.md § A node's state, § `audio::BiquadFilterNode`, § The filter's render).*
      - **5c. a bus's effect chain, and sfx's use:** `audio::sound::Bus` carries an ordered chain of lower-tier nodes
        between its level and its parent, its names asked first; `examples/sfx`'s buses use the stereo panner and the
        filter. FEATURES: Biquad filters and Stereo panner built, with sfx's budget.

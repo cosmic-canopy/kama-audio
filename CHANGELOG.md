@@ -5,6 +5,30 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- Web Audio's `BiquadFilterNode`, and a node's state and tail (AUD-30's second part, step 5b, decision 128,
+  2026-12-24): `BiquadFilterNode`, `BiquadFilterOptions` and `BiquadFilterType`, new.
+  - `BiquadFilterNode.make(context:, options:)`, Web Audio's defaults, `Range` for an option not finite;
+    `frequency()`, `detune()`, `Q()` and `gain()` a-rate `AudioParam`s at the spec's ranges, `type()` and
+    `setType(type:)` its attribute, and `getFrequencyResponse(frequencyHz:, magResponse:, phaseResponse:)`,
+    `InvalidAccess` for views of unequal lengths.
+  - The eight types by the spec's coefficients in float64, with both browsers' limits at 0, at Nyquist and at a Q of
+    0, computed once a quantum when no parameter moves and at every frame otherwise, only on a change; direct form I in
+    float64, each output rounded once; as many channels out as in.
+  - A node's state is drawn from the context's memory at its make, 144 bytes for a filter in stereo, `OutOfMemory` with
+    no room, and given back at the update that reads the node freed; on the page route the far side draws its own
+    where the make lands, a make it has no room for refused and counted there and its release answered, so its row
+    comes back. A node with no state draws nothing.
+  - Its tail renders while its state is not silent, denormals flushed at each quantum's end, and the lifetime walk keeps
+    a released filter until its tail ends; a filter muted in a cycle ends its tail there.
+  - A context costs 64 bytes more a node row natively, 48 on wasm32, and 64 (40) besides: 2,930,604 bytes at the
+    defaults, 2,860,104 on wasm32, and one more part, forty-eight offline and forty-five or forty-nine real-time.
+  - The engine's render carries the filter whatever a program makes, as it does the stereo panner: the loop's web code
+    is 5,895 bytes more after brotli on its page build, 5,926 without WAV and 2,879 isolated, of which the filter's
+    render is 1,736 and the program side's draw of a node's state 81, each measured by taking it out; sfx's 6,152 and
+    3,252.
+  - Held by eighteen cases and the `biquad` golden, each against a float64 reference of the spec's formulas, the
+    page route's two, and the random graphs of the rest oracle and the lifetime walk.
+
 - A make's options not finite are refused (2026-12-24), as Web Audio's IDL refuses a `float` with a `TypeError`:
   `ConstantSourceNode.make`'s `offset`, `AudioBufferSourceNode.make`'s `playbackRate` and `detune`, and
   `VoiceNode.make`'s source's two, its `gain` and its `spatialBlend` are each `Range` when not finite, before anything

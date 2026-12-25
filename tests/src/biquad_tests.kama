@@ -1,0 +1,1090 @@
+// biquad: Web Audio's `BiquadFilterNode` (AUD-30's second part, step 5b; AGENTS.audio.md decisions 3, 105, 106 and 128;
+// Web Audio's § The BiquadFilterNode Interface, read from its editor's draft of 21 December 2026).
+// - Its eight types are the cookbook's, from the computed frequency, frequency · 2^(detune / 1200) clamped to [0,
+//   Nyquist], its Q and its gain, with both browsers' limits at 0, at Nyquist and at a Q of 0; direct form I in float64,
+//   each output rounded once; as many channels out as in.
+// - Its four parameters are a-rate, 350 Hz, 0 cents, 1 and 0 dB by default; its type an attribute, "lowpass".
+// - Its state is drawn at its make from the context's memory, the floats for the channels a node carries, and given
+//   back once the node is freed; with no room the make is OutOfMemory and nothing changes.
+// - Its tail runs while its state is not silent; getFrequencyResponse answers from the parameters' current values.
+// Each is held to a reference written here from the spec's formulas in float64, apart from the engine's code.
+
+import { Tally, takes, timeOf, rendered, golden, named, rowsHeldIn, flushSends, expectSent, sampleIn, holdsNear,
+         waveOf, waveAt, rampThrough, rampedAt, countedIn, audio::OfflineAudioContext, audio::OfflineAudioContextOptions,
+         audio::AudioError, audio::AudioBuffer, audio::AudioDestinationNode, audio::ConstantSourceNode,
+         audio::ConstantSourceOptions, audio::AudioBufferSourceNode, audio::BiquadFilterNode, audio::BiquadFilterOptions,
+         audio::BiquadFilterType, audio::GainNode, audio::AudioParam, std::collections::ConstView, std::math::cos,
+         std::math::sin, std::math::pow, std::math::sqrt, std::math::atan2, std::math::hypot, audioHeldIn, checkWalksIn,
+         walkMismatchesIn, audio::RenderRequest, audio::RenderStatus, flushIn, quantumIn, pollIn, gainIn, idAt, refusedIn };
+
+export { biquadTests };
+
+comptime float64 PI = 3.141592653589793;
+comptime float64 RATE = 48000;
+
+// ---- the reference, from the spec's formulas in float64 ---------------------------------------------------------------
+
+// The spec's coefficients of type `type` (0 "lowpass" to 7 "allpass") at `frequency`, `detune`, `q` and `gain`, at 48
+// kHz, normalized by a0, into `c` as b0, b1, b2, a1, a2; at 0, Nyquist and a Q of 0 the limits both browsers take.
+fn void referenceOf(int32 type, float64 frequency, float64 detune, float64 q, float64 gain, ref InlineArray<float64>#(5) c) {
+    float64 nyquist = RATE / 2;
+    float64 f = frequency < 0 ? 0 : (frequency > nyquist ? nyquist : frequency);
+    float64 f0 = f * pow(x: 2.0, y: detune / 1200);
+    if (f0 > nyquist) { f0 = nyquist; }
+    if (f0 < 0) { f0 = 0; }
+    float64 a = pow(x: 10.0, y: gain / 40);
+    float64 w0 = 2 * PI * f0 / RATE;
+    float64 alphaQ = sin(x: w0) / (2 * q);
+    float64 alphaQdB = sin(x: w0) / (2 * pow(x: 10.0, y: q / 20));
+    float64 alphaS = sin(x: w0) / 2 * sqrt(x: (a + 1 / a) * (1 / 1.0 - 1) + 2);
+    float64 cw = cos(x: w0);
+    InlineArray<float64>#(6) k = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];   // b0, b1, b2, a0, a1, a2
+    bool edge = f0 <= 0 || f0 >= nyquist;
+    if (type == 0) {
+        if (f0 >= nyquist) { k = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]; } else if (f0 <= 0) { k = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0]; }
+        else { k = [(1 - cw) / 2, 1 - cw, (1 - cw) / 2, 1 + alphaQdB, -2 * cw, 1 - alphaQdB]; }
+    } else if (type == 1) {
+        if (f0 >= nyquist) { k = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0]; } else if (f0 <= 0) { k = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]; }
+        else { k = [(1 + cw) / 2, -(1 + cw), (1 + cw) / 2, 1 + alphaQdB, -2 * cw, 1 - alphaQdB]; }
+    } else if (type == 3) {
+        float64 r = 2 * sqrt(x: a) * alphaS;
+        if (f0 >= nyquist) { k = [a * a, 0.0, 0.0, 1.0, 0.0, 0.0]; } else if (f0 <= 0) { k = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]; }
+        else {
+            k = [a * ((a + 1) - (a - 1) * cw + r), 2 * a * ((a - 1) - (a + 1) * cw), a * ((a + 1) - (a - 1) * cw - r),
+                 (a + 1) + (a - 1) * cw + r, -2 * ((a - 1) + (a + 1) * cw), (a + 1) + (a - 1) * cw - r];
+        }
+    } else if (type == 4) {
+        float64 r = 2 * sqrt(x: a) * alphaS;
+        if (f0 >= nyquist) { k = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]; } else if (f0 <= 0) { k = [a * a, 0.0, 0.0, 1.0, 0.0, 0.0]; }
+        else {
+            k = [a * ((a + 1) + (a - 1) * cw + r), -2 * a * ((a - 1) + (a + 1) * cw), a * ((a + 1) + (a - 1) * cw - r),
+                 (a + 1) - (a - 1) * cw + r, 2 * ((a - 1) - (a + 1) * cw), (a + 1) - (a - 1) * cw - r];
+        }
+    } else if (edge) {
+        k = type == 2 ? [0.0, 0.0, 0.0, 1.0, 0.0, 0.0] : [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    } else if (q <= 0) {
+        float64 flat = type == 2 ? 1 : (type == 5 ? a * a : (type == 6 ? 0 : -1));
+        k = [flat, 0.0, 0.0, 1.0, 0.0, 0.0];
+    } else if (type == 2) {
+        k = [alphaQ, 0.0, -alphaQ, 1 + alphaQ, -2 * cw, 1 - alphaQ];
+    } else if (type == 5) {
+        k = [1 + alphaQ * a, -2 * cw, 1 - alphaQ * a, 1 + alphaQ / a, -2 * cw, 1 - alphaQ / a];
+    } else if (type == 6) {
+        k = [1.0, -2 * cw, 1.0, 1 + alphaQ, -2 * cw, 1 - alphaQ];
+    } else {
+        k = [1 - alphaQ, -2 * cw, 1 + alphaQ, 1 + alphaQ, -2 * cw, 1 - alphaQ];
+    }
+    c[0] = k[0] / k[3];
+    c[1] = k[1] / k[3];
+    c[2] = k[2] / k[3];
+    c[3] = k[4] / k[3];
+    c[4] = k[5] / k[3];
+}
+
+// One channel's filter in float64, its state from 0: `step` takes x(n) and answers y(n).
+type value Reference {
+    public float64 x1 = 0;
+    public float64 x2 = 0;
+    public float64 y1 = 0;
+    public float64 y2 = 0;
+
+    public ctor make() { }
+
+    public fn float64 step(const ref InlineArray<float64>#(5) c, float64 x) {
+        float64 y = c[0] * x + c[1] * this.x1 + c[2] * this.x2 - c[3] * this.y1 - c[4] * this.y2;
+        this.x2 = this.x1;
+        this.x1 = x;
+        this.y2 = this.y1;
+        this.y1 = y;
+        // The engine flushes its state below float32's least normal at each quantum's end, which only a tail long past
+        // its sound reaches; the cases here end before.
+        return y;
+    }
+}
+
+// ---- helpers ----------------------------------------------------------------------------------------------------------
+
+// A context of `channels` channels and `length` frames at 48 kHz that renders its whole length in one update, its nodes
+// carrying at most `capacity` channels.
+fn Optional<OfflineAudioContext> filterSpaceOf(int32 channels, int32 capacity, int64 length) {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: length, sampleRate: 48000);
+    o.numberOfChannels = channels;
+    o.channelCapacity = capacity;
+    o.framesPerUpdate = length;
+    o.nodeCapacity = 8;
+    o.ringCapacity = 256;
+    o.backlogCapacity = 256;
+    o.connectionCapacity = 16;
+    o.eventCapacity = 64;
+    o.bufferCapacity = 8;
+    o.parameterCapacity = 16;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    return match (give made) {
+        case Ok(value: c): Optional::Some(value: give c);
+        case Err(error: e): Optional::None;
+    };
+}
+
+fn BiquadFilterType typeAt(int32 type) {
+    if (type == 1) { return BiquadFilterType::Highpass; }
+    if (type == 2) { return BiquadFilterType::Bandpass; }
+    if (type == 3) { return BiquadFilterType::Lowshelf; }
+    if (type == 4) { return BiquadFilterType::Highshelf; }
+    if (type == 5) { return BiquadFilterType::Peaking; }
+    if (type == 6) { return BiquadFilterType::Notch; }
+    if (type == 7) { return BiquadFilterType::Allpass; }
+    return BiquadFilterType::Lowpass;
+}
+
+// A filter of `options` connected to the destination, or `None` when a step was refused.
+fn Optional<BiquadFilterNode> filterTo(ref OfflineAudioContext context, BiquadFilterOptions options) {
+    Result<BiquadFilterNode, AudioError> made = BiquadFilterNode.make(context: context, options: options);
+    BiquadFilterNode f = match (give made) { case Ok(value: n): give n; case Err(error: e): { return Optional::None; } };
+    AudioDestinationNode d = context.destination();
+    Result<Unit, AudioError> linked = f.connect(destination: d);
+    bool joined = match (linked) { case Ok(value: u): true; case Err(error: e): false; };
+    if (!joined) { return Optional::None; }
+    return Optional::Some(value: give f);
+}
+
+fn BiquadFilterOptions optionsOf(int32 type, float32 frequency, float32 q, float32 gain) {
+    BiquadFilterOptions o = BiquadFilterOptions.make();
+    o.type = typeAt(type: type);
+    o.frequency = frequency;
+    o.Q = q;
+    o.gain = gain;
+    return o;
+}
+
+// A constant of `offset` started at frame 0, stopped at `stop` when it is at or above 0, connected to `f`.
+fn Optional<ConstantSourceNode> constantInto(ref OfflineAudioContext context, ref BiquadFilterNode f, float32 offset, int64 stop) {
+    ConstantSourceOptions o = ConstantSourceOptions.make();
+    o.offset = offset;
+    Result<ConstantSourceNode, AudioError> made = ConstantSourceNode.make(context: context, options: o);
+    ConstantSourceNode c = match (give made) { case Ok(value: n): give n; case Err(error: e): { return Optional::None; } };
+    string why = takes(r: c.connect(destination: f), what: "the connect");
+    if (why.isEmpty()) { why = takes(r: c.start(when: 0.0), what: "the start"); }
+    if (why.isEmpty() && stop >= 0) { why = takes(r: c.stop(when: timeOf(frame: stop)), what: "the stop"); }
+    if (!why.isEmpty()) { return Optional::None; }
+    return Optional::Some(value: give c);
+}
+
+// spatial_tests' wave (`waveOf`), connected to `f`.
+unsafe fn Optional<AudioBufferSourceNode> waveInto(ref OfflineAudioContext context, ref BiquadFilterNode f, int32 channels,
+                                                   int64 frames, float64 amplitude) {
+    Optional<AudioBufferSourceNode> made = waveOf(context: context, channels: channels, frames: frames, amplitude: amplitude);
+    AudioBufferSourceNode s = match (give made) { case Some(value: n): give n; case None: { return Optional::None; } };
+    Result<Unit, AudioError> linked = s.connect(destination: f);
+    bool joined = match (linked) { case Ok(value: u): true; case Err(error: e): false; };
+    if (!joined) { return Optional::None; }
+    return Optional::Some(value: give s);
+}
+
+// "" when the make with `options` was refused as `want`, or what it answered instead.
+fn string makeRefused(ref OfflineAudioContext context, BiquadFilterOptions options, const ref string want, const ref string what) {
+    Result<BiquadFilterNode, AudioError> made = BiquadFilterNode.make(context: context, options: options);
+    return match (give made) {
+        case Ok(value: n): "${what} was made where ${want} was due";
+        case Err(error: e): {
+            string n = named(e: e);
+            return n == want ? "" : "${what} answered ${n} where ${want} was due";
+        }
+    };
+}
+
+// The error's power over the reference's, over `frames` frames of channel `channel` of `b`, the reference fed by
+// spatial_tests' wave of `channels` channels and `period` frames at `amplitude`, through the filter of `type` at
+// fixed values.
+unsafe fn float64 errorOfWave(ref AudioBuffer b, int32 channel, int32 channels, int64 period, float64 amplitude, int64 frames,
+                              int32 type, float64 frequency, float64 detune, float64 q, float64 gain) {
+    InlineArray<float64>#(5) c = [0.0; (5)];
+    referenceOf(type: type, frequency: cast<float64>(cast<float32>(frequency)), detune: cast<float64>(cast<float32>(detune)),
+                q: cast<float64>(cast<float32>(q)), gain: cast<float64>(cast<float32>(gain)), c: c);
+    Reference r = Reference.make();
+    float64 error = 0;
+    float64 power = 0;
+    int64 f = 0;
+    while (f < frames) {
+        float64 x = cast<float64>(waveAt(channel: channel, channels: channels, frame: f % period, frames: period, amplitude: amplitude));
+        float64 want = r.step(c: c, x: x);
+        float64 off = cast<float64>(sampleIn(b: b, channel: channel, frame: f)) - want;
+        error = error + off * off;
+        power = power + want * want;
+        f = f + 1;
+    }
+    return power > 0 ? error / power : error;
+}
+
+// ---- cases ------------------------------------------------------------------------------------------------------------
+
+// Each of the eight types, a stereo wave through it for 1,024 frames at a frequency, a Q and a gain of its own: each
+// channel the reference's within 1e-15 of its power, as many channels out as in.
+unsafe fn string eightTypes() {
+    InlineArray<float32>#(8) frequencies = [1200.0, 900.0, 2500.0, 600.0, 5000.0, 3000.0, 1800.0, 700.0];
+    InlineArray<float32>#(8) qs = [6.0, -3.0, 2.5, 1.0, 1.0, 4.0, 0.7, 1.5];
+    InlineArray<float32>#(8) gains = [0.0, 0.0, 0.0, 9.0, -6.0, 12.0, 0.0, 0.0];
+    int32 type = 0;
+    while (type < 8) {
+        Optional<OfflineAudioContext> got = filterSpaceOf(channels: 2, capacity: 2, length: 1024);
+        OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+        isize k = cast<isize>(type);
+        Optional<BiquadFilterNode> rf = filterTo(context: context, options: optionsOf(type: type, frequency: frequencies[k],
+                                                                                      q: qs[k], gain: gains[k]));
+        BiquadFilterNode f = match (give rf) { case Some(value: n): give n; case None: { return "type ${type}'s filter was refused"; } };
+        Optional<AudioBufferSourceNode> s = waveInto(context: context, f: f, channels: 2, frames: 96, amplitude: 0.7);
+        if (s.isNone()) { return "type ${type}'s wave was refused"; }
+        Optional<AudioBuffer> rb = rendered(context: context);
+        AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+        int32 ch = 0;
+        while (ch < 2) {
+            float64 ratio = errorOfWave(b: b, channel: ch, channels: 2, period: 96, amplitude: 0.7, frames: 1024, type: type,
+                                        frequency: cast<float64>(frequencies[k]), detune: 0, q: cast<float64>(qs[k]),
+                                        gain: cast<float64>(gains[k]));
+            // The worst of the sixteen measured 8.1e-16 (-150.9 dB).
+            if (!(ratio <= 0.000000000000001)) { return "type ${type}, channel ${ch}: the error's power over the reference's is ${ratio}"; }
+            ch = ch + 1;
+        }
+        type = type + 1;
+    }
+    return "";
+}
+
+// At the limits, each filter a gain at every frequency from its first frame, a constant of 0.5 through it: a lowpass
+// at Nyquist passes and at 0 silences, a highpass the other way round; at 0 a bandpass silences and a notch, an allpass
+// and a peaking filter pass; at a Q of 0 a bandpass passes, a notch silences, an allpass inverts and a peaking filter
+// is A²; a lowshelf at Nyquist is A² and a highshelf at 0.
+unsafe fn string atTheLimits() {
+    InlineArray<int32>#(12) types = [0, 0, 1, 1, 2, 6, 7, 5, 2, 6, 7, 5];
+    InlineArray<float32>#(12) frequencies = [24000.0, 0.0, 0.0, 24000.0, 0.0, 0.0, 0.0, 0.0, 1000.0, 1000.0, 1000.0, 1000.0];
+    InlineArray<float32>#(12) qs = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0];
+    float64 a2 = pow(x: 10.0, y: 6.0 / 20);   // A² at a gain of 6 dB
+    InlineArray<float64>#(12) gains = [1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.0, -1.0, 0.0];
+    gains[11] = a2;
+    isize k = 0;
+    while (k < 14) {
+        Optional<OfflineAudioContext> got = filterSpaceOf(channels: 1, capacity: 1, length: 128);
+        OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+        int32 type = 0;
+        float32 frequency = 0;
+        float32 q = 1;
+        float64 want = 0;
+        if (k < 12) {
+            type = types[k];
+            frequency = frequencies[k];
+            q = qs[k];
+            want = gains[k];
+        } else if (k == 12) {
+            type = 3;
+            frequency = 24000;
+            want = a2;
+        } else {
+            type = 4;
+            frequency = 0;
+            want = a2;
+        }
+        Optional<BiquadFilterNode> rf = filterTo(context: context, options: optionsOf(type: type, frequency: frequency, q: q, gain: 6));
+        BiquadFilterNode f = match (give rf) { case Some(value: n): give n; case None: { return "the filter was refused"; } };
+        Optional<ConstantSourceNode> c = constantInto(context: context, f: f, offset: 0.5, stop: -1);
+        if (c.isNone()) { return "the constant was refused"; }
+        Optional<AudioBuffer> rb = rendered(context: context);
+        AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+        float64 g = want * 0.5;
+        string why = holdsNear(b: b, channel: 0, frame: 0, want: g, what: "type ${type} at ${frequency} Hz and a Q of ${q}");
+        if (why.isEmpty()) { why = holdsNear(b: b, channel: 0, frame: 127, want: g, what: "type ${type} at ${frequency} Hz and a Q of ${q}"); }
+        if (!why.isEmpty()) { return why; }
+        k = k + 1;
+    }
+    return "";
+}
+
+// Its frequency a-rate: ramped from 300 to 3,000 Hz across a quantum, a lowpass's coefficients follow it at every
+// frame, the reference's computed at every frame from the ramp's float32 values; then held, once a quantum.
+unsafe fn string everyFrame() {
+    Optional<OfflineAudioContext> got = filterSpaceOf(channels: 1, capacity: 1, length: 384);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<BiquadFilterNode> rf = filterTo(context: context, options: optionsOf(type: 0, frequency: 300, q: 3, gain: 0));
+    BiquadFilterNode f = match (give rf) { case Some(value: n): give n; case None: { return "the filter was refused"; } };
+    Optional<AudioBufferSourceNode> s = waveInto(context: context, f: f, channels: 1, frames: 48, amplitude: 0.9);
+    if (s.isNone()) { return "the wave was refused"; }
+    InlineArray<float64>#(2) ramp = [300.0, 3000.0];
+    string why = "";
+    borrow ramp.view() as v { why = rampThrough(param: f.frequency(), points: v, step: 128, from: 128, what: "the ramp"); }
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> rb = rendered(context: context);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    Reference r = Reference.make();
+    InlineArray<float64>#(5) c = [0.0; (5)];
+    float64 error = 0;
+    float64 power = 0;
+    int64 frame = 0;
+    while (frame < 384) {
+        float64 hz = 300;
+        if (frame >= 128) { borrow ramp.view() as v { hz = rampedAt(points: v, step: 128, frame: frame - 128); } }
+        referenceOf(type: 0, frequency: cast<float64>(cast<float32>(hz)), detune: 0, q: 3, gain: 0, c: c);
+        float64 want = r.step(c: c, x: cast<float64>(waveAt(channel: 0, channels: 1, frame: frame % 48, frames: 48, amplitude: 0.9)));
+        float64 off = cast<float64>(sampleIn(b: b, channel: 0, frame: frame)) - want;
+        error = error + off * off;
+        power = power + want * want;
+        frame = frame + 1;
+    }
+    float64 ratio = error / power;
+    return ratio <= 0.00000000000001 ? "" : "the error's power over the reference's is ${ratio}";
+}
+
+// "" when frame `frame` of channel 0 of `b` is `want` within a millionth of its size, or of 1 below it.
+unsafe fn string holdsWithin(ref AudioBuffer b, int64 frame, float64 want, const ref string what) {
+    float32 x = sampleIn(b: b, channel: 0, frame: frame);
+    float64 off = cast<float64>(x) - want;
+    if (off < 0) { off = -off; }
+    float64 size = want < 0 ? -want : want;
+    float64 bound = size > 1 ? 0.000001 * size : 0.000001;
+    if (off <= bound) { return ""; }
+    return "${what}: frame ${frame} held ${x} where ${want} was due";
+}
+
+// A value past its parameter's range is heard as the range's end, as the spec clamps each computed value: a peaking
+// filter's gain of 2,000 dB as its most, 40 log10 of float32's most, a constant of 1e-37 through it, so its ringing
+// stays finite; a lowpass's frequency of 30 kHz, detuned an octave down, as Nyquist's, 12 kHz; and a detune of 200,000
+// cents, on a frequency of 2e-38 Hz, as its most, 153,600, about 6.8 Hz. Each is the reference's at the range's end.
+unsafe fn string valuesPastRange() {
+    {
+        Optional<OfflineAudioContext> got = filterSpaceOf(channels: 1, capacity: 1, length: 128);
+        OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+        Optional<BiquadFilterNode> rf = filterTo(context: context, options: optionsOf(type: 5, frequency: 1000, q: 1, gain: 2000));
+        BiquadFilterNode f = match (give rf) { case Some(value: n): give n; case None: { return "the peaking filter was refused"; } };
+        float64 most = cast<float64>(f.gain().maxValue());
+        float32 tiny = 1e-37;
+        Optional<ConstantSourceNode> c = constantInto(context: context, f: f, offset: tiny, stop: -1);
+        if (c.isNone()) { return "the constant was refused"; }
+        Optional<AudioBuffer> rb = rendered(context: context);
+        AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+        InlineArray<float64>#(5) k = [0.0; (5)];
+        referenceOf(type: 5, frequency: 1000, detune: 0, q: 1, gain: most, c: k);
+        Reference r = Reference.make();
+        int64 frame = 0;
+        while (frame < 128) {
+            float64 want = r.step(c: k, x: cast<float64>(tiny));
+            string why = holdsWithin(b: b, frame: frame, want: want, what: "a gain of 2,000 dB");
+            if (!why.isEmpty()) { return why; }
+            frame = frame + 1;
+        }
+    }
+    InlineArray<float32>#(2) frequencies = [30000.0, 2e-38];
+    InlineArray<float32>#(2) detunes = [-1200.0, 200000.0];
+    InlineArray<float64>#(2) heard = [-1200.0, 153600.0];
+    isize k = 0;
+    while (k < 2) {
+        Optional<OfflineAudioContext> got = filterSpaceOf(channels: 1, capacity: 1, length: 1024);
+        OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+        BiquadFilterOptions o = optionsOf(type: 0, frequency: frequencies[k], q: 1, gain: 0);
+        o.detune = detunes[k];
+        Optional<BiquadFilterNode> rf = filterTo(context: context, options: o);
+        BiquadFilterNode f = match (give rf) { case Some(value: n): give n; case None: { return "the lowpass was refused"; } };
+        Optional<AudioBufferSourceNode> s = waveInto(context: context, f: f, channels: 1, frames: 48, amplitude: 0.9);
+        if (s.isNone()) { return "the wave was refused"; }
+        Optional<AudioBuffer> rb = rendered(context: context);
+        AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+        float64 ratio = errorOfWave(b: b, channel: 0, channels: 1, period: 48, amplitude: 0.9, frames: 1024, type: 0,
+                                    frequency: cast<float64>(frequencies[k]), detune: heard[k], q: 1, gain: 0);
+        float32 hz = frequencies[k];
+        float32 cents = detunes[k];
+        if (!(ratio <= 0.00000000000001)) { return "at ${hz} Hz and ${cents} cents, the error's power over the reference's is ${ratio}"; }
+        k = k + 1;
+    }
+    return "";
+}
+
+// Every parameter a-rate: a peaking filter's frequency, detune, Q and gain each ramped linearly to a new point every 64
+// frames, so an event ends inside each of the first two quanta: each alone, the others held at their first point, then
+// all four; each frame the reference's at the ramps' float32 values; then held, once a quantum.
+unsafe fn string everyParameter() {
+    InlineArray<float64>#(5) hz = [500.0, 2000.0, 800.0, 3000.0, 1200.0];
+    InlineArray<float64>#(5) cents = [0.0, 600.0, -400.0, 300.0, 0.0];
+    InlineArray<float64>#(5) qs = [1.0, 6.0, 0.5, 3.0, 2.0];
+    InlineArray<float64>#(5) dbs = [6.0, 12.0, -6.0, 9.0, 3.0];   // never 0 dB held, where a peaking filter is flat
+    int32 moving = 0;
+    while (moving < 5) {
+        // 0 to 3 the frequency, the detune, the Q or the gain alone; 4 all four.
+        bool all = moving == 4;
+        Optional<OfflineAudioContext> got = filterSpaceOf(channels: 1, capacity: 1, length: 384);
+        OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+        Optional<BiquadFilterNode> rf = filterTo(context: context, options: optionsOf(type: 5, frequency: 500, q: 1, gain: 6));
+        BiquadFilterNode f = match (give rf) { case Some(value: n): give n; case None: { return "the filter was refused"; } };
+        Optional<AudioBufferSourceNode> s = waveInto(context: context, f: f, channels: 1, frames: 48, amplitude: 0.9);
+        if (s.isNone()) { return "the wave was refused"; }
+        string why = "";
+        if (all || moving == 0) { borrow hz.view() as v { why = rampThrough(param: f.frequency(), points: v, step: 64, from: 0, what: "the frequency's ramps"); } }
+        if (why.isEmpty() && (all || moving == 1)) { borrow cents.view() as v { why = rampThrough(param: f.detune(), points: v, step: 64, from: 0, what: "the detune's ramps"); } }
+        if (why.isEmpty() && (all || moving == 2)) { borrow qs.view() as v { why = rampThrough(param: f.Q(), points: v, step: 64, from: 0, what: "the Q's ramps"); } }
+        if (why.isEmpty() && (all || moving == 3)) { borrow dbs.view() as v { why = rampThrough(param: f.gain(), points: v, step: 64, from: 0, what: "the gain's ramps"); } }
+        if (!why.isEmpty()) { return why; }
+        Optional<AudioBuffer> rb = rendered(context: context);
+        AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+        Reference r = Reference.make();
+        InlineArray<float64>#(5) c = [0.0; (5)];
+        float64 error = 0;
+        float64 power = 0;
+        int64 frame = 0;
+        while (frame < 384) {
+            float64 fv = hz[0];
+            float64 dv = cents[0];
+            float64 qv = qs[0];
+            float64 gv = dbs[0];
+            if (all || moving == 0) { borrow hz.view() as v { fv = rampedAt(points: v, step: 64, frame: frame); } }
+            if (all || moving == 1) { borrow cents.view() as v { dv = rampedAt(points: v, step: 64, frame: frame); } }
+            if (all || moving == 2) { borrow qs.view() as v { qv = rampedAt(points: v, step: 64, frame: frame); } }
+            if (all || moving == 3) { borrow dbs.view() as v { gv = rampedAt(points: v, step: 64, frame: frame); } }
+            referenceOf(type: 5, frequency: fv, detune: dv, q: qv, gain: gv, c: c);
+            float64 want = r.step(c: c, x: cast<float64>(waveAt(channel: 0, channels: 1, frame: frame % 48, frames: 48, amplitude: 0.9)));
+            float64 off = cast<float64>(sampleIn(b: b, channel: 0, frame: frame)) - want;
+            error = error + off * off;
+            power = power + want * want;
+            frame = frame + 1;
+        }
+        float64 ratio = error / power;
+        if (!(ratio <= 0.00000000000001)) { return "with ${moving} moving (4 all), the error's power over the reference's is ${ratio}"; }
+        moving = moving + 1;
+    }
+    return "";
+}
+
+// Each value changed alone between quanta is heard from the next, its coefficients computed again: a peaking filter at
+// 1 kHz, a Q of 1 and 6 dB, a wave through it, its Q set to 4 at the second quantum, its gain to 12 dB at the third,
+// its frequency to 2 kHz at the fourth, and its type to "lowshelf" before the fifth; each quantum the reference's at its
+// values, its state running on.
+unsafe fn string changedAlone() {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 640, sampleRate: 48000);
+    o.numberOfChannels = 1;
+    o.channelCapacity = 1;
+    o.nodeCapacity = 8;
+    o.framesPerUpdate = 128;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) {
+        case Ok(value: x): give x;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    Optional<BiquadFilterNode> rf = filterTo(context: context, options: optionsOf(type: 5, frequency: 1000, q: 1, gain: 6));
+    BiquadFilterNode f = match (give rf) { case Some(value: n): give n; case None: { return "the filter was refused"; } };
+    Optional<AudioBufferSourceNode> s = waveInto(context: context, f: f, channels: 1, frames: 48, amplitude: 0.9);
+    if (s.isNone()) { return "the wave was refused"; }
+    string why = takes(r: f.Q().setValueAtTime(value: 4, startTime: timeOf(frame: 128)), what: "the Q's set");
+    if (why.isEmpty()) { why = takes(r: f.gain().setValueAtTime(value: 12, startTime: timeOf(frame: 256)), what: "the gain's set"); }
+    if (why.isEmpty()) { why = takes(r: f.frequency().setValueAtTime(value: 2000, startTime: timeOf(frame: 384)), what: "the frequency's set"); }
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest request = match (give started) { case Ok(value: x): give x; case Err(error: e): { return "the render was refused"; } };
+    int64 q = 0;
+    while (q < 4) {
+        context.update();
+        q = q + 1;
+    }
+    why = takes(r: f.setType(type: BiquadFilterType::Lowshelf), what: "the type's set");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    RenderStatus status = request.poll();
+    Optional<AudioBuffer> rb = match (give status) {
+        case Ready(buffer: x): Optional::Some(value: give x);
+        case Pending(framesRendered: n): Optional::None;
+        case Suspended(framesRendered: n): Optional::None;
+    };
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready after 5 updates"; } };
+    Reference r = Reference.make();
+    InlineArray<float64>#(5) c = [0.0; (5)];
+    int64 frame = 0;
+    while (frame < 640) {
+        int32 type = frame < 512 ? 5 : 3;
+        float64 qv = frame < 128 ? 1 : 4;
+        float64 gv = frame < 256 ? 6 : 12;
+        float64 fv = frame < 384 ? 1000 : 2000;
+        referenceOf(type: type, frequency: fv, detune: 0, q: qv, gain: gv, c: c);
+        float64 want = r.step(c: c, x: cast<float64>(waveAt(channel: 0, channels: 1, frame: frame % 48, frames: 48, amplitude: 0.9)));
+        string off = holdsWithin(b: b, frame: frame, want: want, what: "a value changed alone");
+        if (!off.isEmpty()) { return off; }
+        frame = frame + 1;
+    }
+    return "";
+}
+
+// Its options: Web Audio's defaults, its make's values its parameters' and its type's, each not a default sent as an
+// assign behind its make; its type an attribute, set from the next quantum; one input, one output.
+unsafe fn string itsOptions() {
+    BiquadFilterOptions o = BiquadFilterOptions.make();
+    bool lowpass = match (o.type) { case Lowpass: true; case _: false; };
+    if (!lowpass || o.frequency != 350 || o.detune != 0 || o.Q != 1 || o.gain != 0) { return "the options' defaults were not Web Audio's"; }
+    Optional<OfflineAudioContext> sent = filterSpaceOf(channels: 2, capacity: 2, length: 128);
+    OfflineAudioContext first = match (give sent) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    {
+        Result<BiquadFilterNode, AudioError> made = BiquadFilterNode.make(context: first, options: o);
+        BiquadFilterNode f = match (give made) { case Ok(value: n): give n; case Err(error: e): { return "the filter was refused"; } };
+        // Its make, then the two chunks of the pool its three parameters past a row's two take (decision 105).
+        string why = flushSends(context: first, want: 3);
+        if (why.isEmpty()) { why = expectSent(context: first, want: "made biquad filter 0:1"); }
+        if (!why.isEmpty()) { return why; }
+        int32 ins = f.numberOfInputs();
+        int32 outs = f.numberOfOutputs();
+        if (ins != 1 || outs != 1) { return "it answered ${ins} inputs and ${outs} outputs where one each was due"; }
+        float32 hz = f.frequency().value();
+        float32 cents = f.detune().value();
+        float32 q = f.Q().value();
+        float32 db = f.gain().value();
+        if (hz != 350 || cents != 0 || q != 1 || db != 0) { return "the defaults' values were ${hz}, ${cents}, ${q} and ${db}"; }
+        // Each parameter's nominal range, the spec's: frequency [0, Nyquist], detune ±1,200 log2 of float32's most,
+        // Q the float32s, gain up to 40 log10 of float32's most.
+        float32 fLow = f.frequency().minValue();
+        float32 fHigh = f.frequency().maxValue();
+        float32 dLow = f.detune().minValue();
+        float32 dHigh = f.detune().maxValue();
+        float32 qLow = f.Q().minValue();
+        float32 qHigh = f.Q().maxValue();
+        float32 gHigh = f.gain().maxValue();
+        if (fLow != 0 || fHigh != 24000) { return "the frequency's range was [${fLow}, ${fHigh}] where [0, 24000] was due"; }
+        if (dLow != -153600 || dHigh != 153600) { return "the detune's range was [${dLow}, ${dHigh}] where ±153600 was due"; }
+        if (qLow != -340282346638528859811704183484516925440.0 || qHigh != 340282346638528859811704183484516925440.0) {
+            return "the Q's range was [${qLow}, ${qHigh}] where the float32s were due";
+        }
+        if (gHigh != 1541.273681640625) { return "the gain's most was ${gHigh} where 1541.2737 was due"; }
+    }
+    Optional<OfflineAudioContext> got = filterSpaceOf(channels: 1, capacity: 1, length: 256);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    BiquadFilterOptions p = optionsOf(type: 6, frequency: 2000, q: 3, gain: -4);
+    p.detune = 100;
+    Result<BiquadFilterNode, AudioError> made = BiquadFilterNode.make(context: context, options: p);
+    BiquadFilterNode f = match (give made) { case Ok(value: n): give n; case Err(error: e): { return "the filter was refused"; } };
+    string why = flushSends(context: context, want: 8);   // its make, its two chunks and its five assigns
+    if (!why.isEmpty()) { return why; }
+    bool notch = match (f.type()) { case Notch: true; case _: false; };
+    if (!notch) { return "the type read was not the options' notch"; }
+    float32 hz = f.frequency().value();
+    float32 cents = f.detune().value();
+    float32 q = f.Q().value();
+    float32 db = f.gain().value();
+    if (hz != 2000 || cents != 100 || q != 3 || db != -4) { return "the options' values read ${hz}, ${cents}, ${q} and ${db}"; }
+    why = takes(r: f.setType(type: BiquadFilterType::Allpass), what: "the type's set");
+    if (!why.isEmpty()) { return why; }
+    bool allpass = match (f.type()) { case Allpass: true; case _: false; };
+    return allpass ? "" : "the type set was not read back";
+}
+
+// An option not finite at the make is Range, changing nothing.
+fn string notFinite() {
+    Optional<OfflineAudioContext> got = filterSpaceOf(channels: 2, capacity: 2, length: 128);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    float64 zero = 0.0;
+    float32 nan = cast<float32>(zero / zero);
+    float32 inf = cast<float32>(1.0 / zero);
+    BiquadFilterOptions o = BiquadFilterOptions.make();
+    o.frequency = nan;
+    string why = makeRefused(context: context, options: o, want: "Range", what: "a frequency of NaN");
+    o = BiquadFilterOptions.make();
+    o.detune = inf;
+    if (why.isEmpty()) { why = makeRefused(context: context, options: o, want: "Range", what: "an infinite detune"); }
+    o = BiquadFilterOptions.make();
+    o.Q = -inf;
+    if (why.isEmpty()) { why = makeRefused(context: context, options: o, want: "Range", what: "a Q of -infinity"); }
+    o = BiquadFilterOptions.make();
+    o.gain = nan;
+    if (why.isEmpty()) { why = makeRefused(context: context, options: o, want: "Range", what: "a gain of NaN"); }
+    if (!why.isEmpty()) { return why; }
+    isize rows = rowsHeldIn(context: context);
+    if (rows != 0) { return "the refused makes left ${rows} rows held"; }
+    return flushSends(context: context, want: 0);
+}
+
+// Its state drawn at its make from the context's memory: one block, of its ten floats and four for each of the two
+// channels a node carries, 144 bytes, where a gain draws none; with no room for it the make is OutOfMemory and nothing
+// changes; and given back at the update that reads the node freed.
+unsafe fn string stateDrawn() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    UnsafePtr<int64> c = addr(of: cells[0]);
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 1280, sampleRate: 48000);
+    o.memory = countedIn(cells: c);
+    o.nodeCapacity = 4;
+    o.channelCapacity = 2;
+    o.framesPerUpdate = 128;
+    o.parameterCapacity = 4;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) {
+        case Ok(value: x): give x;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    int64 blocks = c[0];
+    int64 bytes = c[1];
+    Result<GainNode, AudioError> g = GainNode.make(context: context);
+    if (c[0] != blocks) { return "a gain's make drew a block"; }
+    cells[3] = bytes + 143;
+    string why = makeRefused(context: context, options: BiquadFilterOptions.make(), want: "OutOfMemory", what: "a filter with no room");
+    if (!why.isEmpty()) { return why; }
+    if (c[0] != blocks || c[1] != bytes) { return "the refused make left memory drawn"; }
+    isize rows = rowsHeldIn(context: context);
+    if (rows != 1) { return "the refused make left ${rows} rows held where the gain's one was"; }
+    cells[3] = -1;
+    {
+        Result<BiquadFilterNode, AudioError> mf = BiquadFilterNode.make(context: context, options: BiquadFilterOptions.make());
+        BiquadFilterNode f = match (give mf) { case Ok(value: n): give n; case Err(error: e): { return "the filter was refused"; } };
+        int64 more = c[1] - bytes;
+        int64 drawn = c[0] - blocks;
+        if (drawn != 1 || more != 144) { return "the filter's make drew ${drawn} blocks of ${more} bytes where one of 144 was due"; }
+    }
+    if (c[1] != bytes + 144) { return "the filter's state went back before the audio side freed it"; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    int64 k = 0;
+    while (k < 4 && c[1] != bytes) {
+        context.update();
+        k = k + 1;
+    }
+    int64 left = c[1] - bytes;
+    if (left != 0) { return "the updates after its freeing left ${left} bytes of its state drawn"; }
+    // In a context of four channels whose nodes are declared to carry two, a node carries four, so its state is 208
+    // bytes, its ten floats and four for each of the four.
+    InlineArray<int64>#(4) wide = [0; (4)];
+    wide[3] = -1;
+    OfflineAudioContextOptions w = OfflineAudioContextOptions.make(length: 128, sampleRate: 48000);
+    w.memory = countedIn(cells: addr(of: wide[0]));
+    w.numberOfChannels = 4;
+    w.channelCapacity = 2;
+    w.nodeCapacity = 4;
+    w.parameterCapacity = 4;
+    Result<OfflineAudioContext, AudioError> mw = OfflineAudioContext.make(options: w);
+    OfflineAudioContext quad = match (give mw) {
+        case Ok(value: x): give x;
+        case Err(error: e): { string n = named(e: e); return "the quad context was refused: ${n}"; }
+    };
+    int64 before = wide[1];
+    Result<BiquadFilterNode, AudioError> mq = BiquadFilterNode.make(context: quad, options: BiquadFilterOptions.make());
+    if (mq.isErr()) { return "the quad context's filter was refused"; }
+    int64 drew = wide[1] - before;
+    return drew == 208 ? "" : "in a quad context of nodes declared stereo, the filter's make drew ${drew} bytes where 208 were due";
+}
+
+fn bool forgeFilterIn(ref OfflineAudioContext context, int64 node) { return context.forgeFilter(node: node); }
+
+// A filter's make that comes without its state, which no make sends, is refused and counted, and nothing is held: the
+// audio side never renders a filter with nowhere to keep its state (decision 128).
+fn string forgedWithoutState() {
+    Optional<OfflineAudioContext> got = filterSpaceOf(channels: 1, capacity: 1, length: 128);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    if (!forgeFilterIn(context: context, node: idAt(slot: 3, generation: 1))) { return "the backlog refused the forged filter"; }
+    Optional<AudioBuffer> rb = rendered(context: context);
+    if (rb.isNone()) { return "the render was not ready"; }
+    int64 refused = refusedIn(context: context);
+    isize held = audioHeldIn(context: context);
+    if (refused != 1 || held != 0) { return "the forged make was refused ${refused} times and ${held} nodes were held, where once and none were due"; }
+    return "";
+}
+
+// As many channels out as in: a mono wave out mono, the destination's two each its filtering, and a stereo one's two
+// channels each filtered on its own state.
+unsafe fn string channelsFollow() {
+    Optional<OfflineAudioContext> got = filterSpaceOf(channels: 2, capacity: 2, length: 512);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<BiquadFilterNode> rf = filterTo(context: context, options: optionsOf(type: 1, frequency: 2000, q: 0, gain: 0));
+    BiquadFilterNode f = match (give rf) { case Some(value: n): give n; case None: { return "the filter was refused"; } };
+    Optional<AudioBufferSourceNode> s = waveInto(context: context, f: f, channels: 1, frames: 64, amplitude: 0.8);
+    if (s.isNone()) { return "the wave was refused"; }
+    Optional<AudioBuffer> rb = rendered(context: context);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    int32 ch = 0;
+    while (ch < 2) {
+        // A mono output reaches both of the destination's channels whole (Web Audio's up-mix of one channel to two).
+        float64 ratio = errorOfMono(b: b, channel: ch);
+        if (!(ratio <= 0.00000000000001)) { return "the mono wave's channel ${ch}: the error's power over the reference's is ${ratio}"; }
+        ch = ch + 1;
+    }
+    return "";
+}
+
+unsafe fn float64 errorOfMono(ref AudioBuffer b, int32 channel) {
+    InlineArray<float64>#(5) c = [0.0; (5)];
+    referenceOf(type: 1, frequency: 2000, detune: 0, q: 0, gain: 0, c: c);
+    Reference r = Reference.make();
+    float64 error = 0;
+    float64 power = 0;
+    int64 f = 0;
+    while (f < 512) {
+        float64 want = r.step(c: c, x: cast<float64>(waveAt(channel: 0, channels: 1, frame: f % 64, frames: 64, amplitude: 0.8)));
+        float64 off = cast<float64>(sampleIn(b: b, channel: channel, frame: f)) - want;
+        error = error + off * off;
+        power = power + want * want;
+        f = f + 1;
+    }
+    return error / power;
+}
+
+// A channel its input no longer carries is cleared (decision 128, as Firefox's filters shrink and grow with their
+// input): a stereo wave into a lowpass for a quantum, then a mono constant for one, then a stereo wave again. The first
+// channel's state runs on through all three; the second's starts again from 0, the middle quantum's mono out reaching
+// both of the destination's channels.
+unsafe fn string channelsShrink() {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 384, sampleRate: 48000);
+    o.numberOfChannels = 2;
+    o.channelCapacity = 2;
+    o.nodeCapacity = 8;
+    o.framesPerUpdate = 128;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) {
+        case Ok(value: x): give x;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    Optional<BiquadFilterNode> rf = filterTo(context: context, options: optionsOf(type: 0, frequency: 1000, q: 3, gain: 0));
+    BiquadFilterNode f = match (give rf) { case Some(value: n): give n; case None: { return "the filter was refused"; } };
+    Optional<AudioBufferSourceNode> ra = waveInto(context: context, f: f, channels: 2, frames: 64, amplitude: 0.7);
+    AudioBufferSourceNode first = match (give ra) { case Some(value: n): give n; case None: { return "the first wave was refused"; } };
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest request = match (give started) { case Ok(value: x): give x; case Err(error: e): { return "the render was refused"; } };
+    context.update();
+    string why = takes(r: first.disconnect(), what: "the first wave's disconnect");
+    if (!why.isEmpty()) { return why; }
+    Optional<ConstantSourceNode> rc = constantInto(context: context, f: f, offset: 0.5, stop: -1);
+    ConstantSourceNode middle = match (give rc) { case Some(value: n): give n; case None: { return "the constant was refused"; } };
+    context.update();
+    why = takes(r: middle.disconnect(), what: "the constant's disconnect");
+    if (!why.isEmpty()) { return why; }
+    // Started at 0, now past, it starts at once; its loop of 64 frames is at the same place either way.
+    Optional<AudioBufferSourceNode> rl = waveInto(context: context, f: f, channels: 2, frames: 64, amplitude: 0.7);
+    if (rl.isNone()) { return "the last wave was refused"; }
+    context.update();
+    RenderStatus status = request.poll();
+    Optional<AudioBuffer> rb = match (give status) {
+        case Ready(buffer: x): Optional::Some(value: give x);
+        case Pending(framesRendered: n): Optional::None;
+        case Suspended(framesRendered: n): Optional::None;
+    };
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready after 3 updates"; } };
+    InlineArray<float64>#(5) k = [0.0; (5)];
+    referenceOf(type: 0, frequency: 1000, detune: 0, q: 3, gain: 0, c: k);
+    Reference left = Reference.make();
+    Reference right = Reference.make();
+    float64 error = 0;
+    float64 power = 0;
+    int64 frame = 0;
+    while (frame < 384) {
+        if (frame == 256) { right = Reference.make(); }   // the second channel's state from 0 again
+        bool mono = frame >= 128 && frame < 256;
+        float64 xl = mono ? 0.5 : cast<float64>(waveAt(channel: 0, channels: 2, frame: frame % 64, frames: 64, amplitude: 0.7));
+        float64 wl = left.step(c: k, x: xl);
+        float64 wr = wl;
+        if (!mono) { wr = right.step(c: k, x: cast<float64>(waveAt(channel: 1, channels: 2, frame: frame % 64, frames: 64, amplitude: 0.7))); }
+        float64 offLeft = cast<float64>(sampleIn(b: b, channel: 0, frame: frame)) - wl;
+        float64 offRight = cast<float64>(sampleIn(b: b, channel: 1, frame: frame)) - wr;
+        error = error + offLeft * offLeft + offRight * offRight;
+        power = power + wl * wl + wr * wr;
+        frame = frame + 1;
+    }
+    float64 ratio = error / power;
+    return ratio <= 0.00000000000001 ? "" : "the error's power over the reference's is ${ratio}";
+}
+
+// Its tail: a constant of 1 for 200 frames into a lowpass at 200 Hz, then stopped, rings on its state for the
+// quanta after, the reference's with silence in, where a filter whose input ends renders on; and long after, its state
+// silent, it sounds nothing.
+unsafe fn string tailRings() {
+    Optional<OfflineAudioContext> got = filterSpaceOf(channels: 1, capacity: 1, length: 1024);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<BiquadFilterNode> rf = filterTo(context: context, options: optionsOf(type: 0, frequency: 200, q: 10, gain: 0));
+    BiquadFilterNode f = match (give rf) { case Some(value: n): give n; case None: { return "the filter was refused"; } };
+    Optional<ConstantSourceNode> c = constantInto(context: context, f: f, offset: 1, stop: 200);
+    if (c.isNone()) { return "the constant was refused"; }
+    Optional<AudioBuffer> rb = rendered(context: context);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    InlineArray<float64>#(5) k = [0.0; (5)];
+    referenceOf(type: 0, frequency: 200, detune: 0, q: 10, gain: 0, c: k);
+    Reference r = Reference.make();
+    int64 frame = 0;
+    while (frame < 1024) {
+        float64 want = r.step(c: k, x: frame < 200 ? 1 : 0);
+        string why = holdsNear(b: b, channel: 0, frame: frame, want: want, what: "the tail at frame ${frame}");
+        if (!why.isEmpty()) { return why; }
+        frame = frame + 1;
+    }
+    float32 last = sampleIn(b: b, channel: 0, frame: 1023);
+    return last != 0 ? "" : "the tail had ended by frame 1,023, where a filter at a Q of 10 dB rings on";
+}
+
+// Its tail ends: a highpass at 12 kHz, its constant of 1 for one frame, flushed below float32's least normal at a
+// quantum's end, sounds nothing once its state is silent, every frame exactly 0.
+unsafe fn string tailEnds() {
+    Optional<OfflineAudioContext> got = filterSpaceOf(channels: 1, capacity: 1, length: 48000);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<BiquadFilterNode> rf = filterTo(context: context, options: optionsOf(type: 1, frequency: 12000, q: 0, gain: 0));
+    BiquadFilterNode f = match (give rf) { case Some(value: n): give n; case None: { return "the filter was refused"; } };
+    Optional<ConstantSourceNode> c = constantInto(context: context, f: f, offset: 1, stop: 1);
+    if (c.isNone()) { return "the constant was refused"; }
+    Optional<AudioBuffer> rb = rendered(context: context);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    float32 first = sampleIn(b: b, channel: 0, frame: 0);
+    if (first == 0) { return "the impulse was not filtered"; }
+    int64 frame = 47872;
+    while (frame < 48000) {
+        float32 v = sampleIn(b: b, channel: 0, frame: frame);
+        if (bitcast<uint32>(v) != 0) { return "frame ${frame} sounded ${v} where the tail, long silent, was 0"; }
+        frame = frame + 1;
+    }
+    return "";
+}
+
+// A released filter is kept while its tail rings, and no longer (decision 128): a constant of 1 for 200 frames into a
+// lowpass at 2 kHz, both released before the first update. The constant's end in the second quantum frees it at the
+// third and keeps the filter, ringing; the quantum holding the tail's last frame that sounds makes the walk due, which
+// frees the filter at the next; every frame is the held filter's; and the walk as it was agrees at every quantum.
+unsafe fn string releasedRings() {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 4096, sampleRate: 48000);
+    o.numberOfChannels = 1;
+    o.channelCapacity = 1;
+    o.nodeCapacity = 8;
+    o.framesPerUpdate = 128;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) {
+        case Ok(value: x): give x;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    checkWalksIn(context: context);
+    {
+        Optional<BiquadFilterNode> rf = filterTo(context: context, options: optionsOf(type: 0, frequency: 2000, q: 0, gain: 0));
+        BiquadFilterNode f = match (give rf) { case Some(value: n): give n; case None: { return "the filter was refused"; } };
+        Optional<ConstantSourceNode> c = constantInto(context: context, f: f, offset: 1, stop: 200);
+        if (c.isNone()) { return "the constant was refused"; }
+    }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest request = match (give started) { case Ok(value: x): give x; case Err(error: e): { return "the render was refused"; } };
+    InlineArray<int64>#(32) heldAt = [0; (32)];
+    isize q = 0;
+    while (q < 32) {
+        context.update();
+        heldAt[q] = cast<int64>(audioHeldIn(context: context));
+        q = q + 1;
+    }
+    RenderStatus status = request.poll();
+    Optional<AudioBuffer> rb = match (give status) {
+        case Ready(buffer: x): Optional::Some(value: give x);
+        case Pending(framesRendered: n): Optional::None;
+        case Suspended(framesRendered: n): Optional::None;
+    };
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready after 32 updates"; } };
+    InlineArray<float64>#(5) k = [0.0; (5)];
+    referenceOf(type: 0, frequency: 2000, detune: 0, q: 0, gain: 0, c: k);
+    Reference r = Reference.make();
+    int64 last = -1;
+    int64 frame = 0;
+    while (frame < 4096) {
+        float64 want = r.step(c: k, x: frame < 200 ? 1 : 0);
+        string why = holdsNear(b: b, channel: 0, frame: frame, want: want, what: "the released filter's tail at frame ${frame}");
+        if (!why.isEmpty()) { return why; }
+        float32 v = sampleIn(b: b, channel: 0, frame: frame);
+        if (bitcast<uint32>(v) != 0) { last = frame; }
+        frame = frame + 1;
+    }
+    int64 ends = last / 128;
+    if (ends < 3 || ends > 29) { return "the tail's last frame that sounds was ${last}, where one in the fourth to the thirtieth quantum was due"; }
+    q = 0;
+    while (q < 32) {
+        int64 want = q < 2 ? 2 : (cast<int64>(q) <= ends ? 1 : 0);
+        int64 held = heldAt[q];
+        if (held != want) { return "after quantum ${q}, its tail's last ending in ${ends}, the audio side held ${held} nodes where ${want} were due"; }
+        q = q + 1;
+    }
+    Optional<int64> wrong = walkMismatchesIn(context: context);
+    int64 w = match (wrong) { case Some(value: n): n; case None: -2; };
+    return w == 0 ? "" : "the walk as it was disagreed with the lifetime walk at ${w} slots";
+}
+
+// A filter muted in a cycle sounds nothing, so its tail ends there: a lowpass at 200 Hz and a Q of 10 dB, ringing two
+// quanta after a constant of 1 into it stopped at frame 128, is put in a cycle with no delay in it through a gain it
+// feeds and that feeds it, which mutes both, and both are let go in the same update. The walk their releases make due
+// runs first and keeps both, the filter ringing; the tail ended where the filter is muted makes the walk due again,
+// which frees both, its state, which would have rung on for a few hundred quanta, cleared; and the walk as it was
+// agrees at every quantum.
+fn string mutedEndsTail() {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 4096, sampleRate: 48000);
+    o.numberOfChannels = 1;
+    o.channelCapacity = 1;
+    o.nodeCapacity = 8;
+    o.framesPerUpdate = 128;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) {
+        case Ok(value: x): give x;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    checkWalksIn(context: context);
+    {
+        Optional<BiquadFilterNode> rf = filterTo(context: context, options: optionsOf(type: 0, frequency: 200, q: 10, gain: 0));
+        BiquadFilterNode f = match (give rf) { case Some(value: n): give n; case None: { return "the filter was refused"; } };
+        {
+            Optional<ConstantSourceNode> c = constantInto(context: context, f: f, offset: 1, stop: 128);
+            if (c.isNone()) { return "the constant was refused"; }
+        }
+        isize sent = flushIn(context: context);
+        int64 q = 0;
+        while (q < 4) {
+            isize applied = quantumIn(context: context);
+            isize back = pollIn(context: context);
+            q = q + 1;
+        }
+        isize ringing = audioHeldIn(context: context);
+        if (ringing != 1) { return "with its constant freed, the audio side held ${ringing} nodes where the filter ringing was due"; }
+        Optional<GainNode> gg = gainIn(context: context);
+        GainNode g = match (give gg) { case Some(value: n): give n; case None: { return "the gain was refused"; } };
+        string why = takes(r: f.connect(destination: g), what: "the filter's connect");
+        if (why.isEmpty()) { why = takes(r: g.connect(destination: f), what: "the gain's connect"); }
+        if (!why.isEmpty()) { return why; }
+    }
+    // The connects and both releases land in one quantum, whose walk runs before its sort finds the cycle.
+    isize sent = flushIn(context: context);
+    int64 q = 0;
+    while (q < 4) {
+        isize applied = quantumIn(context: context);
+        isize back = pollIn(context: context);
+        q = q + 1;
+    }
+    isize held = audioHeldIn(context: context);
+    if (held != 0) { return "the muted filter and its gain, let go, left ${held} nodes held where none were due"; }
+    Optional<int64> wrong = walkMismatchesIn(context: context);
+    int64 w = match (wrong) { case Some(value: n): n; case None: -2; };
+    return w == 0 ? "" : "the walk as it was disagreed with the lifetime walk at ${w} slots";
+}
+
+// getFrequencyResponse: three of one length or InvalidAccess, writing nothing; each frequency's magnitude and phase
+// the reference's at the parameters' current values; NaN outside [0, Nyquist].
+unsafe fn string frequencyResponse() {
+    Optional<OfflineAudioContext> got = filterSpaceOf(channels: 1, capacity: 1, length: 128);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    BiquadFilterOptions o = optionsOf(type: 5, frequency: 1000, q: 2, gain: 8);
+    o.detune = 50;
+    Optional<BiquadFilterNode> rf = filterTo(context: context, options: o);
+    BiquadFilterNode f = match (give rf) { case Some(value: n): give n; case None: { return "the filter was refused"; } };
+    InlineArray<float32>#(6) hz = [0.0, 500.0, 1030.0, 9000.0, 24000.0, 30000.0];
+    InlineArray<float32>#(6) mag = [7.0; (6)];
+    InlineArray<float32>#(6) phase = [7.0; (6)];
+    InlineArray<float32>#(5) fewer = [7.0; (5)];
+    string why = "";
+    borrow hz.view() as h {
+        borrow mag.viewMut() as m {
+            borrow fewer.viewMut() as s {
+                Result<Unit, AudioError> r = f.getFrequencyResponse(frequencyHz: h, magResponse: m, phaseResponse: s);
+                string n = match (r) { case Ok(value: u): "Ok"; case Err(error: e): named(e: e); };
+                why = n == "InvalidAccess" ? "" : "lengths of 6, 6 and 5 answered ${n}";
+            }
+        }
+    }
+    if (!why.isEmpty()) { return why; }
+    if (mag[0] != 7) { return "the refused call wrote its magnitudes"; }
+    borrow hz.view() as h {
+        borrow mag.viewMut() as m {
+            borrow phase.viewMut() as p { why = takes(r: f.getFrequencyResponse(frequencyHz: h, magResponse: m, phaseResponse: p), what: "the response"); }
+        }
+    }
+    if (!why.isEmpty()) { return why; }
+    InlineArray<float64>#(5) c = [0.0; (5)];
+    referenceOf(type: 5, frequency: 1000, detune: 50, q: 2, gain: 8, c: c);
+    isize k = 0;
+    while (k < 5) {
+        float64 w = PI * cast<float64>(hz[k]) / (RATE / 2);
+        float64 w2 = w + w;
+        float64 nr = c[0] + c[1] * cos(x: w) + c[2] * cos(x: w2);
+        float64 ni = -(c[1] * sin(x: w) + c[2] * sin(x: w2));
+        float64 dr = 1 + c[3] * cos(x: w) + c[4] * cos(x: w2);
+        float64 di = -(c[3] * sin(x: w) + c[4] * sin(x: w2));
+        float64 d = dr * dr + di * di;
+        float64 hr = (nr * dr + ni * di) / d;
+        float64 hi = (ni * dr - nr * di) / d;
+        float32 wantMag = cast<float32>(hypot(x: hr, y: hi));
+        float32 wantPhase = cast<float32>(atan2(y: hi, x: hr));
+        float32 gotMag = mag[k];
+        float32 gotPhase = phase[k];
+        float32 dm = gotMag - wantMag;
+        float32 dp = gotPhase - wantPhase;
+        if (dm > 0.000001 || dm < -0.000001 || dp > 0.000001 || dp < -0.000001) {
+            float32 at = hz[k];
+            return "at ${at} Hz it answered ${gotMag}, ${gotPhase} where ${wantMag}, ${wantPhase} was due";
+        }
+        k = k + 1;
+    }
+    float32 outside = mag[5];
+    float32 outsidePhase = phase[5];
+    return outside != outside && outsidePhase != outsidePhase ? "" : "at 30 kHz, past Nyquist, it answered ${outside}, ${outsidePhase} where NaN was due";
+}
+
+// ---- the golden -------------------------------------------------------------------------------------------------------
+
+// The filter's golden: a second of a stereo wave through a lowpass whose frequency sweeps from 200 Hz to 8 kHz and back
+// a quarter second each, its Q at 6 dB, then a peaking filter at 2 kHz, 9 dB and a Q of 2. Held to a float64 reference
+// of the spec's formulas, then to its golden.
+unsafe fn void filteringGolden(ref Tally t) {
+    string name = "biquad: a scene of a swept lowpass into a peaking filter is a float64 reference's within the stated level";
+    Optional<OfflineAudioContext> got = filterSpaceOf(channels: 2, capacity: 2, length: 48000);
+    OfflineAudioContext context = match (give got) {
+        case Some(value: c): give c;
+        case None: { t.verdict(name: name, why: "the context was refused"); return; }
+    };
+    Optional<BiquadFilterNode> r2 = filterTo(context: context, options: optionsOf(type: 5, frequency: 2000, q: 2, gain: 9));
+    BiquadFilterNode peak = match (give r2) { case Some(value: n): give n; case None: { t.verdict(name: name, why: "the peaking filter was refused"); return; } };
+    Result<BiquadFilterNode, AudioError> m1 = BiquadFilterNode.make(context: context, options: optionsOf(type: 0, frequency: 200, q: 6, gain: 0));
+    BiquadFilterNode low = match (give m1) { case Ok(value: n): give n; case Err(error: e): { t.verdict(name: name, why: "the lowpass was refused"); return; } };
+    string why = takes(r: low.connect(destination: peak), what: "the chain");
+    Optional<AudioBufferSourceNode> s = waveInto(context: context, f: low, channels: 2, frames: 300, amplitude: 0.8);
+    if (s.isNone()) { t.verdict(name: name, why: "the wave was refused"); return; }
+    InlineArray<float64>#(5) sweep = [200.0, 8000.0, 200.0, 8000.0, 200.0];
+    if (why.isEmpty()) { borrow sweep.view() as v { why = rampThrough(param: low.frequency(), points: v, step: 12000, from: 0, what: "the sweep"); } }
+    if (!why.isEmpty()) { t.verdict(name: name, why: why); return; }
+    Optional<AudioBuffer> rb = rendered(context: context);
+    AudioBuffer b = match (give rb) {
+        case Some(value: x): give x;
+        case None: { t.verdict(name: name, why: "the render was not ready"); return; }
+    };
+    float64 error = 0;
+    float64 power = 0;
+    InlineArray<float64>#(5) cl = [0.0; (5)];
+    InlineArray<float64>#(5) cp = [0.0; (5)];
+    referenceOf(type: 5, frequency: 2000, detune: 0, q: 2, gain: 9, c: cp);
+    InlineArray<Reference>#(2) lows = [Reference.make(); (2)];
+    InlineArray<Reference>#(2) peaks = [Reference.make(); (2)];
+    int64 f = 0;
+    while (f < 48000) {
+        float64 hz = 0;
+        borrow sweep.view() as v { hz = rampedAt(points: v, step: 12000, frame: f); }
+        referenceOf(type: 0, frequency: cast<float64>(cast<float32>(hz)), detune: 0, q: 6, gain: 0, c: cl);
+        int32 ch = 0;
+        while (ch < 2) {
+            isize k = cast<isize>(ch);
+            float64 x = cast<float64>(waveAt(channel: ch, channels: 2, frame: f % 300, frames: 300, amplitude: 0.8));
+            // The lowpass's output reaches the peaking filter as a float32 sample, as the engine's block carries it.
+            float64 y = cast<float64>(cast<float32>(lows[k].step(c: cl, x: x)));
+            float64 want = peaks[k].step(c: cp, x: y);
+            float64 off = cast<float64>(sampleIn(b: b, channel: ch, frame: f)) - want;
+            error = error + off * off;
+            power = power + want * want;
+            ch = ch + 1;
+        }
+        f = f + 1;
+    }
+    float64 ratio = error / power;
+    // Measured 5.8e-16 (-152.3 dB), the float32 samples' own rounding, on every leg alike under reproducible-float.
+    t.verdict(name: name, why: ratio <= 0.000000000000001 ? "" : "the error's power over the reference's is ${ratio}, above 1e-15");
+    golden(t: t, test: "biquad", buffer: b);
+}
+
+unsafe fn void biquadTests(ref Tally t) {
+    t.verdict(name: "biquad: each of the eight types is the spec's, a stereo wave's two channels each the reference's", why: eightTypes());
+    t.verdict(name: "biquad: at 0, at Nyquist and at a Q of 0, each type is the gain both browsers give it", why: atTheLimits());
+    t.verdict(name: "biquad: its frequency is a-rate: a ramp inside a quantum moves its coefficients at every frame", why: everyFrame());
+    t.verdict(name: "biquad: every parameter is a-rate, each alone and all four, an event of each ending inside a quantum",
+              why: everyParameter());
+    t.verdict(name: "biquad: a value past its parameter's range is heard as the range's end", why: valuesPastRange());
+    t.verdict(name: "biquad: each value changed alone between quanta is heard from the next", why: changedAlone());
+    t.verdict(name: "biquad: its options are Web Audio's, its parameters' and its type's from its make, its type an attribute",
+              why: itsOptions());
+    t.verdict(name: "biquad: an option not finite at the make is Range, changing nothing", why: notFinite());
+    t.verdict(name: "biquad: its state is drawn at its make, OutOfMemory with no room, and given back once it is freed",
+              why: stateDrawn());
+    t.verdict(name: "biquad: as many channels out as in, a mono input filtered once", why: channelsFollow());
+    t.verdict(name: "biquad: a channel its input no longer carries is cleared, and starts from 0 again", why: channelsShrink());
+    t.verdict(name: "biquad: a make forged without its state is refused and counted, nothing held", why: forgedWithoutState());
+    t.verdict(name: "biquad: its tail rings on its state after its input ends", why: tailRings());
+    t.verdict(name: "biquad: its tail ends, its state flushed, sounding exactly nothing", why: tailEnds());
+    t.verdict(name: "biquad: released, kept while its tail rings and freed at its end, the walk as it was agreeing", why: releasedRings());
+    t.verdict(name: "biquad: muted in a cycle, its tail ends there, and let go it is freed", why: mutedEndsTail());
+    t.verdict(name: "biquad: getFrequencyResponse answers the reference's at the current values, InvalidAccess for lengths unlike",
+              why: frequencyResponse());
+    filteringGolden(t: t);
+}

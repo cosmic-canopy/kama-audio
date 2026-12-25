@@ -1,0 +1,191 @@
+// audio::BiquadFilterNode, Web Audio's `BiquadFilterNode` (AUD-30's second part, step 5b; decisions 3, 105, 106 and
+// 128): a second-order filter of one of eight types, its four parameters, its response, and its state.
+//
+// - **Made like every node** (decisions 4, 34 and 35): `BiquadFilterNode.make(context:, options:)` takes a row, and from
+//   the context's pool two chunks, its parameters past its own two (decision 105), with `BiquadFilterOptions`' values,
+//   Web Audio's defaults when not set, sent as `Assign`s behind its make.
+// - **Its state is drawn at its make** (decision 128): its coefficients and each channel's two inputs and two outputs, in
+//   float64, for as many channels as a node in its context carries, from the context's memory, so a change of its
+//   input's channels never draws again; given back once the way back reports the node freed. On the page route the far
+//   side draws its own as the make arrives.
+// - **`frequency()`, `detune()`, `Q()` and `gain()` are its parameters,** a-rate, 350 Hz, 0 cents, 1 and 0 dB by default,
+//   each automated as any `AudioParam`, the render clamping the value it uses to its nominal range. Its `type` is an
+//   attribute (decision 106), "lowpass" by default.
+// - **Its render is the spec's** (`audio::graph`'s biquad): the cookbook's coefficients in float64 from the computed
+//   frequency, `frequency · 2^(detune / 1200)` clamped to [0, Nyquist], with both browsers' limits at 0, at Nyquist and
+//   at a Q of 0; direct form I in float64, each output rounded once; as many channels out as in. Its tail runs while its
+//   state is not silent (Firefox's rule), its state below float32's least normal flushed to 0 at each quantum's end.
+// - **`getFrequencyResponse` answers from the parameters' current values,** by the same coefficients.
+// - **What it refuses, changing nothing:** an option not finite is `Range` (Web Audio's IDL's `TypeError`), then the
+//   make's own, as every node's, and `OutOfMemory` when the context's memory has no room for its state.
+
+import { audio::graph::NodeHold, audio::graph::NodeKind, audio::graph::NodeLink, audio::graph::ContextKey,
+         audio::graph::finite, audio::graph::BIQUAD_FREQUENCY, audio::graph::BIQUAD_DETUNE, audio::graph::BIQUAD_Q,
+         audio::graph::BIQUAD_GAIN, audio::graph::BIQUAD_TYPE, audio::graph::MOST_DETUNE, audio::graph::MOST_GAIN,
+         audio::graph::computedFrequency, audio::graph::coefficientsOf, audio::graph::responseOf, audio::graph::Coefficients,
+         std::collections::ConstView, std::collections::View, AudioNode, BaseAudioContext, AudioError, AudioParam };
+
+export { BiquadFilterNode, BiquadFilterOptions, BiquadFilterType };
+
+// Web Audio's `BiquadFilterType`, in its order.
+type enum BiquadFilterType { Lowpass, Highpass, Bandpass, Lowshelf, Highshelf, Peaking, Notch, Allpass; }
+
+// A type's value as its attribute holds it (decision 106), and back.
+fn float64 typeValue(BiquadFilterType type) {
+    return match (type) {
+        case Lowpass: 0;
+        case Highpass: 1;
+        case Bandpass: 2;
+        case Lowshelf: 3;
+        case Highshelf: 4;
+        case Peaking: 5;
+        case Notch: 6;
+        case Allpass: 7;
+    };
+}
+
+fn BiquadFilterType typeOf(float64 value) {
+    if (value == 1) { return BiquadFilterType::Highpass; }
+    if (value == 2) { return BiquadFilterType::Bandpass; }
+    if (value == 3) { return BiquadFilterType::Lowshelf; }
+    if (value == 4) { return BiquadFilterType::Highshelf; }
+    if (value == 5) { return BiquadFilterType::Peaking; }
+    if (value == 6) { return BiquadFilterType::Notch; }
+    if (value == 7) { return BiquadFilterType::Allpass; }
+    return BiquadFilterType::Lowpass;
+}
+
+// Web Audio's `BiquadFilterOptions`.
+type value BiquadFilterOptions {
+    public BiquadFilterType type = BiquadFilterType::Lowpass;
+    public float32 Q = 1;
+    public float32 detune = 0;
+    public float32 frequency = 350;
+    public float32 gain = 0;
+
+    public ctor make() { }
+}
+
+type resource BiquadFilterNode implements AudioNode, Copyable<This>(bare: give) {
+    NodeHold hold;
+
+    private ctor adopt(NodeHold hold) { this.hold = give hold; }
+
+    // A biquad filter in `context`, its state drawn and its make sent, then each of `options`' values that is not Web
+    // Audio's default. `Range` for an option not finite, then the make's own refusals (`NodeHold.take`), `OutOfMemory`
+    // among them for its state, and a refusal changes nothing.
+    public ctor Result<BiquadFilterNode, AudioError> make(BaseAudioContext context, BiquadFilterOptions options) {
+        if (!finite(value: options.Q) || !finite(value: options.detune) || !finite(value: options.frequency)
+            || !finite(value: options.gain)) {
+            return Result::Err(error: AudioError::Range);
+        }
+        isize more = 0;
+        if (typeValue(type: options.type) != 0) { more = more + 1; }
+        if (options.frequency != 350) { more = more + 1; }
+        if (options.detune != 0) { more = more + 1; }
+        if (options.Q != 1) { more = more + 1; }
+        if (options.gain != 0) { more = more + 1; }
+        Result<NodeHold, AudioError> taken = NodeHold.take(context: context, kind: NodeKind::BiquadFilter, more: more);
+        NodeHold h = match (give taken) {
+            case Ok(value: x): give x;
+            case Err(error: e): { return Result::Err(error: e); }
+        };
+        // The backlog's room for each was checked at the take, so none is refused.
+        float64 type = typeValue(type: options.type);
+        if (type != 0) { Result<Unit, AudioError> a = h.assign(index: cast<int32>(BIQUAD_TYPE), value: type); }
+        if (options.frequency != 350) {
+            Result<Unit, AudioError> a = h.assign(index: cast<int32>(BIQUAD_FREQUENCY), value: cast<float64>(options.frequency));
+        }
+        if (options.detune != 0) {
+            Result<Unit, AudioError> a = h.assign(index: cast<int32>(BIQUAD_DETUNE), value: cast<float64>(options.detune));
+        }
+        if (options.Q != 1) { Result<Unit, AudioError> a = h.assign(index: cast<int32>(BIQUAD_Q), value: cast<float64>(options.Q)); }
+        if (options.gain != 0) {
+            Result<Unit, AudioError> a = h.assign(index: cast<int32>(BIQUAD_GAIN), value: cast<float64>(options.gain));
+        }
+        return Result::Ok(value: BiquadFilterNode.adopt(hold: give h));
+    }
+
+    public ctor copy(ref BiquadFilterNode source) { this.hold = copy source.hold; }
+
+    // Web Audio's `type`, "lowpass" by default: an attribute, never automated, which every copy of the node sees.
+    public const fn BiquadFilterType type() { return typeOf(value: this.hold.attribute(index: cast<int32>(BIQUAD_TYPE))); }
+
+    // Sets its `type` from the next quantum on: `TooManyCommands` with the backlog full, changing nothing.
+    public fn Result<Unit, AudioError> setType(BiquadFilterType type) {
+        return this.hold.assign(index: cast<int32>(BIQUAD_TYPE), value: typeValue(type: type));
+    }
+
+    // Web Audio's `frequency`: a-rate, 350 Hz by default, its nominal range [0, Nyquist].
+    public fn AudioParam frequency() {
+        NodeHold h = copy this.hold;
+        float32 nyquist = this.hold.sampleRate() / 2;
+        return AudioParam.ranged(hold: give h, index: cast<int32>(BIQUAD_FREQUENCY), defaultValue: 350, minValue: 0,
+                                 maxValue: nyquist);
+    }
+
+    // Web Audio's `detune`: a-rate, 0 cents by default, its nominal range ±1200 · log2(FLT_MAX).
+    public fn AudioParam detune() {
+        NodeHold h = copy this.hold;
+        return AudioParam.ranged(hold: give h, index: cast<int32>(BIQUAD_DETUNE), defaultValue: 0,
+                                 minValue: cast<float32>(-MOST_DETUNE), maxValue: cast<float32>(MOST_DETUNE));
+    }
+
+    // Web Audio's `Q`: a-rate, 1 by default, any float; a resonance in dB for "lowpass" and "highpass", linear for
+    // "bandpass", "peaking", "notch" and "allpass", unused by the shelves.
+    public fn AudioParam Q() {
+        NodeHold h = copy this.hold;
+        return AudioParam.of(hold: give h, index: cast<int32>(BIQUAD_Q), defaultValue: 1);
+    }
+
+    // Web Audio's `gain`: a-rate, 0 dB by default, at most 40 · log10(FLT_MAX); used by "lowshelf", "highshelf" and
+    // "peaking" alone.
+    public fn AudioParam gain() {
+        NodeHold h = copy this.hold;
+        float32 least = -3.4028234663852886e38;
+        return AudioParam.ranged(hold: give h, index: cast<int32>(BIQUAD_GAIN), defaultValue: 0, minValue: least,
+                                 maxValue: cast<float32>(MOST_GAIN));
+    }
+
+    // Web Audio's `getFrequencyResponse(frequencyHz, magResponse, phaseResponse)`: at each of `frequencyHz`'s
+    // frequencies, its magnitude, linear, into `magResponse`, and its phase in radians into `phaseResponse`, from the
+    // parameters' current values and its type, by the render's coefficients; NaN in both at a frequency outside
+    // [0, Nyquist]. `InvalidAccess` when the three are not of one length, writing nothing.
+    public unsafe fn Result<Unit, AudioError> getFrequencyResponse(ConstView<float32> frequencyHz, View<float32> magResponse,
+                                                                   View<float32> phaseResponse) {
+        isize n = frequencyHz.length();
+        if (magResponse.length() != n || phaseResponse.length() != n) { return Result::Err(error: AudioError::InvalidAccess); }
+        float64 rate = cast<float64>(this.hold.sampleRate());
+        float64 f0 = computedFrequency(frequency: cast<float64>(this.hold.paramValue(index: cast<int32>(BIQUAD_FREQUENCY))),
+                                       detune: cast<float64>(this.hold.paramValue(index: cast<int32>(BIQUAD_DETUNE))),
+                                       nyquist: rate / 2);
+        Coefficients c = coefficientsOf(type: this.hold.attribute(index: cast<int32>(BIQUAD_TYPE)), f0: f0,
+                                        q: cast<float64>(this.hold.paramValue(index: cast<int32>(BIQUAD_Q))),
+                                        gain: cast<float64>(this.hold.paramValue(index: cast<int32>(BIQUAD_GAIN))), rate: rate);
+        isize i = 0;
+        while (i < n) {
+            float64 f = cast<float64>(frequencyHz[i]);
+            magResponse[i] = cast<float32>(responseOf(c: c, frequency: f, rate: rate, phase: false));
+            phaseResponse[i] = cast<float32>(responseOf(c: c, frequency: f, rate: rate, phase: true));
+            i = i + 1;
+        }
+        return Result::Ok(value: Unit::Unit);
+    }
+
+    // Connects this node's output to `destination`'s input (`AudioNode`'s contract).
+    public fn Result<Unit, AudioError> connect(AudioNode destination) { return this.hold.connect(destination: destination); }
+
+    // Disconnects every connection out of this node, and the one to `destination` (`AudioNode`'s contract).
+    public fn Result<Unit, AudioError> disconnect() { return this.hold.disconnect(); }
+
+    public fn Result<Unit, AudioError> disconnectFrom(AudioNode destination) {
+        return this.hold.disconnectFrom(destination: destination);
+    }
+
+    // Web Audio's `numberOfInputs` and `numberOfOutputs`: one each.
+    public const fn int32 numberOfInputs() { return 1; }
+
+    public const fn int32 numberOfOutputs() { return 1; }
+
+    public unsafe const fn NodeLink linkFor(ContextKey key) { return this.hold.link(); }
+}

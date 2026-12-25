@@ -117,6 +117,12 @@ type resource Far {
     FixedArray<Optional<Slots<float32, AudioMemory>>, AudioMemory> live;      // a landed buffer's block, by its slot
     Slots<int64, AudioMemory> liveIds;    // the buffer each slot's block is, or 0
     FixedArray<Optional<Slots<float32, AudioMemory>>, AudioMemory> retiring;  // blocks forgotten this quantum
+    FixedArray<Optional<Slots<float64, AudioMemory>>, AudioMemory> states;    // a node's state, by its slot (decision 128)
+    Slots<int64, AudioMemory> unmade;     // by slot: a make refused here for its state's room, until its release lands,
+                                          // then its id negated, until a post reports it freed; else 0
+    int64 unmadeFreed = 0;   // how many of them a post is to report freed
+    int64 nodeSlots = 1;     // the program's rows, each a node's slot
+    int32 widest = 1;        // the most channels a node carries, which sizes a node's state
     int64 retired = 0;
     Slots<SnapshotRow, AudioMemory> posted;   // the rows as the last post left them
     Slots<int64, AudioMemory> outgoing;       // a post's bytes
@@ -135,7 +141,8 @@ type resource Far {
                        FixedArray<Optional<Slots<float32, AudioMemory>>, AudioMemory> live,
                        Slots<int64, AudioMemory> liveIds,
                        FixedArray<Optional<Slots<float32, AudioMemory>>, AudioMemory> retiring,
-                       Slots<SnapshotRow, AudioMemory> posted, Slots<int64, AudioMemory> outgoing, int64 rows) {
+                       FixedArray<Optional<Slots<float64, AudioMemory>>, AudioMemory> states,
+                       Slots<int64, AudioMemory> unmade, Slots<SnapshotRow, AudioMemory> posted, Slots<int64, AudioMemory> outgoing, int64 rows, int32 widest) {
         this.side = give side;
         this.memory = memory;
         this.nodes = rows;
@@ -150,6 +157,11 @@ type resource Far {
         this.live = give live;
         this.liveIds = give liveIds;
         this.retiring = give retiring;
+        this.states = give states;
+        this.unmade = give unmade;
+        this.unmadeFreed = 0;
+        this.nodeSlots = options.nodeCapacity;
+        this.widest = widest;
         this.posted = give posted;
         this.outgoing = give outgoing;
         this.drained = 0;
@@ -167,6 +179,11 @@ type resource Far {
         slot = 0;
         while (slot < this.bufferSlots) {
             this.liveIds[slot] = 0;
+            slot = slot + 1;
+        }
+        slot = 0;
+        while (slot < this.nodeSlots) {
+            this.unmade[slot] = 0;
             slot = slot + 1;
         }
     }
@@ -268,6 +285,17 @@ type resource Far {
             case Ok(value: b): give b;
             case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
         };
+        Result<FixedArray<Optional<Slots<float64, AudioMemory>>, AudioMemory>, AllocError> stated =
+            FixedArray::<Optional<Slots<float64, AudioMemory>>, AudioMemory>.tryWithAllocator(allocator: memory, size: nodes);
+        FixedArray<Optional<Slots<float64, AudioMemory>>, AudioMemory> states = match (give stated) {
+            case Ok(value: x): give x;
+            case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
+        };
+        Result<Slots<int64, AudioMemory>, CapacityError> refusedIds = Slots::<int64, AudioMemory>.take(allocator: memory, capacity: nodes);
+        Slots<int64, AudioMemory> unmade = match (give refusedIds) {
+            case Ok(value: x): give x;
+            case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
+        };
         Result<Slots<SnapshotRow, AudioMemory>, CapacityError> last = Slots::<SnapshotRow, AudioMemory>.take(allocator: memory, capacity: rows);
         Slots<SnapshotRow, AudioMemory> posted = match (give last) {
             case Ok(value: s): give s;
@@ -283,8 +311,8 @@ type resource Far {
         return Result::Ok(value: Far.adopt(side: give side, memory: memory, options: options, arrival: give arrival,
                                            pending: give pending, flushes: give flushes, copies: give copies,
                                            copying: give copying, live: give live, liveIds: give liveIds,
-                                           retiring: give retiring, posted: give posted, outgoing: give outgoing,
-                                           rows: cast<int64>(rows)));
+                                           retiring: give retiring, states: give states, unmade: give unmade, posted: give posted,
+                                           outgoing: give outgoing, rows: cast<int64>(rows), widest: widest));
     }
 
     // Where its port copies a flush's bytes, and how many it has room for, before `arrive`.
@@ -426,10 +454,15 @@ type resource Far {
         this.post(port: port);
     }
 
-    // Lands one command into the audio side's ring: an install pointed at its block, a forgetting retiring its block.
+    // Lands one command into the audio side's ring: an install pointed at its block, a forgetting retiring its block, and
+    // a node of a kind with state made with its own (decision 128), drawn here, where its flush lands, since a state
+    // has nothing to copy. One whose state has no room is refused, and so is every later command naming it, as a node
+    // the engine does not hold, but its release: that is answered here, the node reported freed at the next post, so
+    // the program side has its row back as it would from the audio side.
     unsafe fn void land(Command command) {
         Command staged = command;
         bool refused = false;
+        bool answered = false;
         match (command) {
             case Install(buffer: id, samples: p, frames: f, channels: n, rate: r): {
                 isize place = cast<isize>(this.copyFront % this.capacity);
@@ -448,6 +481,35 @@ type resource Far {
                     staged = Command::Install(buffer: id, samples: first, frames: f, channels: n, rate: r);
                 }
             }
+            case Made(node: id, kind: k, state: st): {
+                int64 floats = k.stateFloats(capacity: this.widest);
+                int64 slot = slotOf(id: id);
+                if (floats > 0) {
+                    Result<Slots<float64, AudioMemory>, CapacityError> drawn =
+                        Slots::<float64, AudioMemory>.take(allocator: this.memory, capacity: cast<isize>(floats));
+                    Optional<Slots<float64, AudioMemory>> block = match (give drawn) {
+                        case Ok(value: x): Optional::Some(value: give x);
+                        case Err(error: e): Optional::None;
+                    };
+                    if (!block.isSome() || slot < 0 || slot >= this.nodeSlots) {
+                        refused = true;
+                        if (slot >= 0 && slot < this.nodeSlots) { this.unmade[slot] = id; }
+                        Optional<Slots<float64, AudioMemory>> dropped = give block;
+                    } else {
+                        UnsafePtr<float64> at = match (block) { case Some(value: x): x.firstMut(); case None: null; };
+                        this.states[cast<isize>(slot)] = give block;
+                        staged = Command::Made(node: id, kind: k, state: at);
+                    }
+                }
+            }
+            case Release(node: id): {
+                int64 slot = slotOf(id: id);
+                if (slot >= 0 && slot < this.nodeSlots && this.unmade[slot] == id) {
+                    this.unmade[slot] = -id;
+                    this.unmadeFreed = this.unmadeFreed + 1;
+                    answered = true;
+                }
+            }
             case Forget(buffer: id): {
                 int64 slot = slotOf(id: id);
                 if (slot >= 0 && slot < this.bufferSlots && this.liveIds[slot] == id && this.retired < this.bufferSlots) {
@@ -460,7 +522,9 @@ type resource Far {
             }
             case _: { }
         };
-        if (refused || !this.side.stage(command: staged)) {
+        if (answered) {
+            this.drained = this.drained + 1;
+        } else if (refused || !this.side.stage(command: staged)) {
             this.refusedHere = this.refusedHere + 1;
             this.drained = this.drained + 1;
         }
@@ -473,11 +537,38 @@ type resource Far {
         UnsafePtr<uint8> out = cast<UnsafePtr<uint8>>(this.outgoing.firstMut());
         int64 at = POST_HEAD + cast<int64>(sizeof(Snapshot));
         int64 events = 0;
+        // The makes refused here whose releases have landed, reported freed as the audio side reports its own; each
+        // takes a row's room for its reports, which it never used.
+        if (this.unmadeFreed > 0) {
+            int64 slot = 0;
+            while (slot < this.nodeSlots) {
+                int64 v = this.unmade[slot];
+                if (v < 0) {
+                    putAt::<Event>(bytes: out, at: at, item: Event::Freed(node: -v));
+                    at = at + cast<int64>(sizeof(Event));
+                    events = events + 1;
+                    this.unmade[slot] = 0;
+                }
+                slot = slot + 1;
+            }
+            this.unmadeFreed = 0;
+        }
         bool more = true;
         while (more) {
             Optional<Event> e = this.side.nextEvent();
             match (e) {
                 case Some(value: v): {
+                    // A node freed: the audio side is done with its state, given back as its report leaves (decision 128).
+                    match (v) {
+                        case Freed(node: id): {
+                            int64 slot = slotOf(id: id);
+                            if (slot >= 0 && slot < this.nodeSlots) {
+                                Optional<Slots<float64, AudioMemory>> none = Optional::None;
+                                this.states[cast<isize>(slot)] = give none;
+                            }
+                        }
+                        case _: { }
+                    };
                     putAt::<Event>(bytes: out, at: at, item: v);
                     at = at + cast<int64>(sizeof(Event));
                     events = events + 1;

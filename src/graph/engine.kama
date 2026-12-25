@@ -13,8 +13,9 @@
 //   and the count is how it is seen.
 // - **A release follows Web Audio's lifetime rule** (decision 4): the audio side keeps a node while it can still sound,
 //   and frees it once it cannot. A released node can sound while a node that can feeds it, through any chain of
-//   connections; a node the program holds can, and so, when they come, can a playing source and a tail still ringing.
-//   So in a quantum that applied a release, the walk marks every node reached from those along their outputs, and frees
+//   connections; a node the program holds can, and so can a playing source and a filter whose tail still rings
+//   (decision 128), whose end makes the walk due as a released source's does. So in a quantum that applied a release, the
+//   walk marks every node reached from those along their outputs, and frees
 //   every released node it did not reach, a cycle that nothing feeds included. A node's own outputs keep nothing alive.
 //   It reports each node freed on the way back (decision 9), and the program side's read gives the row back
 //   (decision 35).
@@ -95,13 +96,18 @@ import { audio::AudioMemory, audio::AudioError, audio::rt::Ring, audio::rt::Slot
          Chains, NO_CHUNK, CHUNK, chunksFor, rowsFor, FIRST_GENERATION_ID, LISTENER_PARAMETERS, listenerInitial,
          SET_VALUE, LINEAR_RAMP, EXPONENTIAL_RAMP, SET_TARGET, CURVE_END, PANNER_PARAMETERS, VOICE_GAIN, VOICE_BLEND,
          VOICE_PLACE, Pan, panOf, stereoPanOf, walkBefore, walkAfter, walkOracleBuilt, std::math::floor, std::math::fmod,
-         std::math::pow };
+         std::math::pow, BIQUAD_FREQUENCY, BIQUAD_DETUNE, BIQUAD_Q, BIQUAD_GAIN, BIQUAD_TYPE, BIQUAD_HEAD, BIQUAD_CHANNELS,
+         BIQUAD_COMPUTED, Coefficients, computedFrequency, coefficientsOf, biquadStep };
 
 export { Engine, Event, EngineNode, Output, Mark, Change, BufferView, Player, engineFrom, positionAt, reportsFor, QUANTUM };
 
 // The frames of one render quantum: Web Audio's 128, until the engine's declared block (decision 15, AUD-9) makes it the
 // program's setting.
 comptime int64 QUANTUM = 128;
+
+// float32's least normal: a filter's state nearer 0 is flushed to it at each quantum's end (decision 128), as both
+// browsers flush their biquads' denormals.
+comptime float64 LEAST_NORMAL = 1.1754943508222875e-38;
 
 // A value clamped to [0, 1], as a voice's `spatialBlend` is where it is used (decision 118); a NaN, which no parameter
 // without an input computes, is 0.
@@ -130,11 +136,13 @@ type value EngineNode {
     public NodeKind kind = NodeKind::Gain;
     public bool released = false;    // the program holds it no more
     public bool ended = false;       // a source has rendered up to its stop and reported its end
+    public bool ringing = false;     // a filter's tail still sounds: its state was not all 0 at its last quantum's end
     public int64 start = -1;         // a source's first frame, or -1 before its start
     public int64 stop = -1;          // the frame a source stops before, or -1 with no stop
     public int64 fadeFrom = -1;      // a source's fade's first frame, or -1 with no fade (decision 107)
     public int64 fadeFrames = 0;     // its frames, over which its output ramps to 0
     public float64 fadeLevel = 1;    // its output's level at its first frame: below 1 where it took over a fade under way
+    public UnsafePtr<float64> state = null;   // a filter's state, the program's or the far side's (decision 128)
 
     public ctor make(NodeKind kind) {
         this.kind = kind;
@@ -822,6 +830,17 @@ type resource Engine {
                         case StereoPanner(pan: p): {
                             if (!this.outputs[slot].silent) { this.renderStereoPanner(slot: slot); }
                         }
+                        case BiquadFilter: {
+                            bool rings = this.renderBiquad(slot: slot, n: n);
+                            if (rings != n.ringing) {
+                                EngineNode now = n;
+                                now.ringing = rings;
+                                this.keepNode(id: id, node: now);
+                                // Its tail ended, a released filter fed by nothing that can sound can sound no more,
+                                // so the walk is due (decision 128).
+                                if (n.released && !rings) { this.walkDue = true; }
+                            }
+                        }
                     };
                     // A buffer's playback (decision 119): its render, then its end, reported once it has played what it
                     // will, been stopped, or, released, been held by its pause for good (decision 113). Ended, it is
@@ -1321,6 +1340,194 @@ type resource Engine {
         if (folded) { this.downMixedCount = this.downMixedCount + 1; }
     }
 
+    // A node's state as its make leaves it (decision 128): every float 0, and a filter's type -1, so its first quantum
+    // computes its coefficients.
+    @noheap unsafe fn void clearState(UnsafePtr<float64> state, int64 floats) {
+        int64 i = 0;
+        while (i < floats) {
+            state[cast<isize>(i)] = 0;
+            i = i + 1;
+        }
+        state[cast<isize>(BIQUAD_COMPUTED + 3)] = -1;
+    }
+
+    // A biquad filter (AUD-30's second part, step 5b; Web Audio's § BiquadFilterNode): its input filtered in place, as
+    // many channels out as in, by the spec's coefficients (`coefficientsOf`) and direct form I in float64, each output
+    // rounded once, its state at `state` (decision 128).
+    // - **Its four a-rate parameters,** each a float32's value clamped to its nominal range: its coefficients computed
+    //   once for the quantum when none moves inside it, as Chromium computes them, at every frame otherwise, and only when
+    //   the computed frequency, Q, gain or type changed since the last. Its type is an attribute, held through a quantum.
+    // - **Its tail runs until its state is silent** (decision 128, Firefox's rule): a silent input with its state not all
+    //   0 is filtered as zeros over the channels it last rendered. At the quantum's end, its state below float32's least
+    //   normal is flushed to 0, and a channel it did not render is cleared, as Firefox's biquads shrink with its input.
+    //   It answers whether its state then still rings.
+    @noheap unsafe fn bool renderBiquad(int64 slot, EngineNode n) {
+        UnsafePtr<float64> state = n.state;
+        bool silent = this.outputs[slot].silent;
+        int64 last = cast<int64>(state[cast<isize>(BIQUAD_CHANNELS)]);
+        if (silent && !this.rings(state: state, channels: last)) { return false; }
+        int64 channels = silent ? last : cast<int64>(this.outputs[slot].channels);
+        int64 pf = this.automation.parameterOf(slot: slot, index: BIQUAD_FREQUENCY);
+        int64 pd = this.automation.parameterOf(slot: slot, index: BIQUAD_DETUNE);
+        int64 pq = this.chains.parameterOf(owner: slot, index: BIQUAD_Q);      // past the row's two: its chain's
+        int64 pg = this.chains.parameterOf(owner: slot, index: BIQUAD_GAIN);
+        Cursor cf = this.automation.cursorAt(parameter: pf, frame: this.clock);
+        Cursor cd = this.automation.cursorAt(parameter: pd, frame: this.clock);
+        Cursor cq = this.automation.cursorAt(parameter: pq, frame: this.clock);
+        Cursor cg = this.automation.cursorAt(parameter: pg, frame: this.clock);
+        bool steady = this.automation.steady(c: cf, frame: this.clock, frames: QUANTUM)
+            && this.automation.steady(c: cd, frame: this.clock, frames: QUANTUM)
+            && this.automation.steady(c: cq, frame: this.clock, frames: QUANTUM)
+            && this.automation.steady(c: cg, frame: this.clock, frames: QUANTUM);
+        float64 type = this.automation.valueAt(parameter: this.chains.parameterOf(owner: slot, index: BIQUAD_TYPE),
+                                               frame: this.clock);
+        float64 hz = cast<float64>(this.rate);
+        Coefficients c = this.coefficientsAt(state: state, type: type, rate: hz,
+                                             frequency: this.automation.valueOf(c: cf, parameter: pf, frame: this.clock),
+                                             detune: this.automation.valueOf(c: cd, parameter: pd, frame: this.clock),
+                                             q: this.automation.valueOf(c: cq, parameter: pq, frame: this.clock),
+                                             gain: this.automation.valueOf(c: cg, parameter: pg, frame: this.clock));
+        if (steady) {
+            // One set of coefficients for the quantum: each channel run whole, its state in locals.
+            int64 ch = 0;
+            while (ch < channels) {
+                isize at = cast<isize>(BIQUAD_HEAD + 4 * ch);
+                float64 x1 = state[at];
+                float64 x2 = state[at + 1];
+                float64 y1 = state[at + 2];
+                float64 y2 = state[at + 3];
+                int64 first = this.sampleAt(slot: slot, channel: ch);
+                int64 i = 0;
+                while (i < QUANTUM) {
+                    float64 x = silent ? 0 : cast<float64>(this.blocks[first + i]);
+                    float64 y = biquadStep(c: c, x: x, x1: x1, x2: x2, y1: y1, y2: y2);
+                    x2 = x1;
+                    x1 = x;
+                    y2 = y1;
+                    y1 = y;
+                    this.blocks[first + i] = cast<float32>(y);
+                    i = i + 1;
+                }
+                state[at] = x1;
+                state[at + 1] = x2;
+                state[at + 2] = y1;
+                state[at + 3] = y2;
+                ch = ch + 1;
+            }
+        } else {
+            int64 i = 0;
+            while (i < QUANTUM) {
+                if (i > 0) {
+                    int64 frame = this.clock + i;
+                    this.automation.advance(c: cf, parameter: pf, frame: frame);
+                    this.automation.advance(c: cd, parameter: pd, frame: frame);
+                    this.automation.advance(c: cq, parameter: pq, frame: frame);
+                    this.automation.advance(c: cg, parameter: pg, frame: frame);
+                    c = this.coefficientsAt(state: state, type: type, rate: hz,
+                                            frequency: this.automation.valueOf(c: cf, parameter: pf, frame: frame),
+                                            detune: this.automation.valueOf(c: cd, parameter: pd, frame: frame),
+                                            q: this.automation.valueOf(c: cq, parameter: pq, frame: frame),
+                                            gain: this.automation.valueOf(c: cg, parameter: pg, frame: frame));
+                }
+                int64 ch = 0;
+                while (ch < channels) {
+                    isize at = cast<isize>(BIQUAD_HEAD + 4 * ch);
+                    int64 where = this.sampleAt(slot: slot, channel: ch) + i;
+                    float64 x = silent ? 0 : cast<float64>(this.blocks[where]);
+                    float64 y = biquadStep(c: c, x: x, x1: state[at], x2: state[at + 1], y1: state[at + 2], y2: state[at + 3]);
+                    state[at + 1] = state[at];
+                    state[at] = x;
+                    state[at + 3] = state[at + 2];
+                    state[at + 2] = y;
+                    this.blocks[where] = cast<float32>(y);
+                    ch = ch + 1;
+                }
+                i = i + 1;
+            }
+        }
+        // Each channel's state below float32's least normal flushed, and each it did not render cleared.
+        isize k = cast<isize>(BIQUAD_HEAD);
+        isize end = cast<isize>(BIQUAD_HEAD + 4 * cast<int64>(this.capacity));
+        isize rendered = cast<isize>(BIQUAD_HEAD + 4 * channels);
+        bool rings = false;
+        while (k < end) {
+            float64 v = state[k];
+            if (k >= rendered || (v < LEAST_NORMAL && v > -LEAST_NORMAL)) {
+                state[k] = 0;
+            } else {
+                rings = true;
+            }
+            k = k + 1;
+        }
+        state[cast<isize>(BIQUAD_CHANNELS)] = cast<float64>(channels);
+        this.outputs[slot].channels = cast<int32>(channels);
+        this.outputs[slot].silent = false;
+        return rings;
+    }
+
+    // A filter's coefficients at a frame's values (each a float32's, as a parameter's computed value is), computed only
+    // when the computed frequency, Q, gain or type differs from those its state's last were computed from, which it
+    // keeps with them.
+    @noheap unsafe fn Coefficients coefficientsAt(UnsafePtr<float64> state, float64 type, float64 rate, float64 frequency,
+                                                  float64 detune, float64 q, float64 gain) {
+        float64 f0 = computedFrequency(frequency: cast<float64>(cast<float32>(frequency)),
+                                       detune: cast<float64>(cast<float32>(detune)), nyquist: rate / 2);
+        float64 qv = cast<float64>(cast<float32>(q));
+        float64 gv = cast<float64>(cast<float32>(gain));
+        isize at = cast<isize>(BIQUAD_COMPUTED);
+        if (state[at] == f0 && state[at + 1] == qv && state[at + 2] == gv && state[at + 3] == type) {
+            Coefficients kept = Coefficients.make();
+            kept.b0 = state[0];
+            kept.b1 = state[1];
+            kept.b2 = state[2];
+            kept.a1 = state[3];
+            kept.a2 = state[4];
+            return kept;
+        }
+        Coefficients c = coefficientsOf(type: type, f0: f0, q: qv, gain: gv, rate: rate);
+        state[0] = c.b0;
+        state[1] = c.b1;
+        state[2] = c.b2;
+        state[3] = c.a1;
+        state[4] = c.a2;
+        state[at] = f0;
+        state[at + 1] = qv;
+        state[at + 2] = gv;
+        state[at + 3] = type;
+        return c;
+    }
+
+    // A filter muted in a cycle sounds nothing, and the render passes over it, so its tail ends there (decision 128): its
+    // state cleared, so it starts from silence should the cycle open, and, released, it can sound no more, so the walk
+    // is due.
+    @noheap unsafe fn void endTail(int64 slot) {
+        int64 id = this.nodes.idAt(slot: slot);
+        Optional<EngineNode> held = this.nodes.at(id: id);
+        match (held) {
+            case Some(value: n): {
+                if (n.ringing) {
+                    this.clearState(state: n.state, floats: n.kind.stateFloats(capacity: this.capacity));
+                    EngineNode now = n;
+                    now.ringing = false;
+                    this.keepNode(id: id, node: now);
+                    if (n.released) { this.walkDue = true; }
+                }
+            }
+            case None: { }
+        };
+    }
+
+    // Whether a filter's state over its first `channels` holds anything not 0: its tail still sounds.
+    @noheap unsafe const fn bool rings(UnsafePtr<float64> state, int64 channels) {
+        isize k = cast<isize>(BIQUAD_HEAD);
+        isize end = cast<isize>(BIQUAD_HEAD + 4 * channels);
+        while (k < end) {
+            if (state[k] != 0) { return true; }
+            k = k + 1;
+        }
+        return false;
+    }
+
     // `pan`'s blended quantum (decision 118), each frame: the block's channels read whole, their stereo down-mix panned
     // as `pan` pans it, and each of the destination's channels written the unpanned and the placed, each mixed to them
     // by the speaker rules, blended in gain at the blend's value there. The block then carries the destination's
@@ -1602,9 +1809,15 @@ type resource Engine {
 
     @noheap unsafe fn void apply(Command command, ref Ring<Event, AudioMemory> events) {
         match (command) {
-            case Made(node: id, kind: k): {
+            case Made(node: id, kind: k, state: st): {
                 EngineNode made = EngineNode.make(kind: k);
-                if (this.nodes.put(id: id, value: made)) {
+                made.state = st;
+                // A kind with state comes with it (decision 128): one without is refused, as no make sends it.
+                int64 floats = k.stateFloats(capacity: this.capacity);
+                if (floats > 0 && st == null) {
+                    this.refusedCount = this.refusedCount + 1;
+                } else if (this.nodes.put(id: id, value: made)) {
+                    if (floats > 0) { this.clearState(state: st, floats: floats); }
                     this.outputs[slotOf(id: id)].most = k.mostInputs();
                     this.outputs[slotOf(id: id)].resting = made.rests();
                     // Its playback, so a slot taken again publishes no playhead of the node before (decision 113), and
@@ -2221,6 +2434,7 @@ type resource Engine {
         this.outputs[slot].muted = muted;
         if (muted) {
             this.mutedCount = this.mutedCount + 1;
+            this.endTail(slot: slot);
         } else {
             this.order[this.ordered] = this.nodes.idAt(slot: slot);
             this.ordered = this.ordered + 1;
@@ -2530,11 +2744,11 @@ type resource Engine {
     public const fn isize events() { return this.automation.length(); }
 
     // Whether the node `id` names can sound of itself: while the program holds it, or, released, while it is a source
-    // that has started and not ended. A tail still ringing joins it when it comes.
+    // that has started and not ended, or a filter whose tail still rings (decision 128).
     @noheap const fn bool canSound(int64 id) {
         Optional<EngineNode> held = this.nodes.at(id: id);
         return match (held) {
-            case Some(value: n): !n.released || (n.start >= 0 && !n.ended);
+            case Some(value: n): !n.released || (n.start >= 0 && !n.ended) || n.ringing;
             case None: false;
         };
     }

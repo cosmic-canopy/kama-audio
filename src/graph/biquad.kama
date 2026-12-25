@@ -1,0 +1,178 @@
+// audio::graph's biquad (AUD-30's second part, step 5b; Web Audio's § BiquadFilterNode, read at its editor's draft of
+// 21 December 2026, RESEARCH.md § 24.6): a filter's parameters, its coefficients and its response, written once for the
+// render and for `getFrequencyResponse` (decision 119), and where a filter keeps its state (decision 128).
+//
+// - **Its five parameters** (decisions 105 and 106): `frequency`, `detune`, `Q` and `gain`, a-rate, 0 to 3, then its
+//   `type`, an attribute, 4, each at Web Audio's default.
+// - **Its coefficients are the spec's,** Robert Bristow-Johnson's cookbook in float64 from each parameter's value clamped
+//   to its nominal range and the computed frequency, `frequency · 2^(detune / 1200)`, clamped to [0, Nyquist]; at a
+//   frequency of 0 or Nyquist, and at a Q of 0, the limits both browsers take (Chromium's `biquad.cc`, Firefox's
+//   `blink/Biquad.cpp`), each normalized by its `a0`.
+// - **Its state is drawn at its make** (decision 128), `stateFloats` of float64 for the context's channel capacity: its
+//   coefficients and the values they were computed from, the channels it last rendered, then each channel's two inputs
+//   and two outputs before the frame, direct form I's.
+
+import { std::math::sin, std::math::cos, std::math::pow, std::math::sqrt, std::math::atan2, std::math::hypot };
+
+export { BIQUAD_PARAMETERS, BIQUAD_FREQUENCY, BIQUAD_DETUNE, BIQUAD_Q, BIQUAD_GAIN, BIQUAD_TYPE, biquadInitial, Coefficients,
+         computedFrequency, coefficientsOf, responseOf, biquadStep, BIQUAD_HEAD, BIQUAD_CHANNELS, BIQUAD_COMPUTED, biquadFloats,
+         MOST_DETUNE, MOST_GAIN };
+
+comptime int64 BIQUAD_PARAMETERS = 5;
+comptime int64 BIQUAD_FREQUENCY = 0;
+comptime int64 BIQUAD_DETUNE = 1;
+comptime int64 BIQUAD_Q = 2;
+comptime int64 BIQUAD_GAIN = 3;
+comptime int64 BIQUAD_TYPE = 4;
+
+comptime float64 PI = 3.141592653589793;
+
+// The nominal ranges past the Nyquist frequency's (Web Audio's § BiquadFilterNode): `detune` ±1200 · log2(FLT_MAX) and
+// `gain` at most 40 · log10(FLT_MAX), each as the spec computes it, rounded to a float32 as an AudioParam's bounds are.
+comptime float64 MOST_DETUNE = 153600;
+comptime float64 MOST_GAIN = 1541.273681640625;
+comptime float64 MOST_FLOAT = 3.4028234663852886e38;
+
+// Parameter `index`'s value at its make: 350 Hz, 0 cents, a Q of 1, 0 dB, and "lowpass".
+@noheap fn float32 biquadInitial(int64 index) {
+    if (index == BIQUAD_FREQUENCY) { return 350; }
+    if (index == BIQUAD_Q) { return 1; }
+    return 0;
+}
+
+// A filter's state, in float64 (decision 128): its coefficients, `b0`, `b1`, `b2`, `a1` and `a2`, at 0 to 4; the values
+// they were computed from, its computed frequency, its Q, its gain and its type, at 5 to 8, a type of -1 before the first;
+// the channels it last rendered, at 9; then from `BIQUAD_HEAD` each channel's `x1`, `x2`, `y1` and `y2`.
+comptime int64 BIQUAD_HEAD = 10;
+comptime int64 BIQUAD_COMPUTED = 5;
+comptime int64 BIQUAD_CHANNELS = 9;
+
+// The floats a filter's state holds in a context whose nodes carry at most `capacity` channels.
+@noheap fn int64 biquadFloats(int32 capacity) { return BIQUAD_HEAD + 4 * cast<int64>(capacity); }
+
+// A filter's coefficients, normalized by its `a0`: `y(n) = b0 x(n) + b1 x(n-1) + b2 x(n-2) - a1 y(n-1) - a2 y(n-2)`.
+type value Coefficients {
+    public float64 b0 = 1;
+    public float64 b1 = 0;
+    public float64 b2 = 0;
+    public float64 a1 = 0;
+    public float64 a2 = 0;
+
+    public ctor make() { }
+
+    @noheap public ctor of(float64 b0, float64 b1, float64 b2, float64 a0, float64 a1, float64 a2) {
+        this.b0 = b0 / a0;
+        this.b1 = b1 / a0;
+        this.b2 = b2 / a0;
+        this.a1 = a1 / a0;
+        this.a2 = a2 / a0;
+    }
+
+    // A gain of `k` at every frequency: its z-transform is `k`.
+    @noheap public ctor flat(float64 k) {
+        this.b0 = k;
+        this.b1 = 0;
+        this.b2 = 0;
+        this.a1 = 0;
+        this.a2 = 0;
+    }
+}
+
+@noheap fn float64 clampTo(float64 value, float64 least, float64 most) {
+    if (value < least) { return least; }
+    if (value > most) { return most; }
+    return value;
+}
+
+// The computed frequency at `frequency` and `detune`, each clamped to its nominal range, then clamped to [0, `nyquist`].
+@noheap fn float64 computedFrequency(float64 frequency, float64 detune, float64 nyquist) {
+    float64 f = clampTo(value: frequency, least: 0, most: nyquist);
+    float64 d = clampTo(value: detune, least: -MOST_DETUNE, most: MOST_DETUNE);
+    return clampTo(value: f * pow(x: 2.0, y: d / 1200), least: 0, most: nyquist);
+}
+
+// The coefficients of type `type` (0 "lowpass" to 7 "allpass", in Web Audio's order) at the computed frequency `f0`
+// (`computedFrequency`), `q` and `gain`, and `rate`, the context's sample rate.
+@noheap fn Coefficients coefficientsOf(float64 type, float64 f0, float64 q, float64 gain, float64 rate) {
+    float64 nyquist = rate / 2;
+    float64 normal = nyquist > 0 ? f0 / nyquist : 0;   // the frequency over Nyquist, in [0, 1]
+    float64 g = clampTo(value: gain, least: -MOST_FLOAT, most: MOST_GAIN);
+    float64 qq = clampTo(value: q, least: -MOST_FLOAT, most: MOST_FLOAT);
+    float64 a = pow(x: 10.0, y: g / 40);
+    float64 w0 = PI * normal;
+    float64 cw = cos(x: w0);
+    float64 sw = sin(x: w0);
+    if (type == 0) {   // lowpass, its Q a resonance in dB
+        if (normal >= 1) { return Coefficients.flat(k: 1); }
+        if (normal <= 0) { return Coefficients.flat(k: 0); }
+        float64 alpha = sw / (2 * pow(x: 10.0, y: qq / 20));
+        return Coefficients.of(b0: (1 - cw) / 2, b1: 1 - cw, b2: (1 - cw) / 2, a0: 1 + alpha, a1: -2 * cw, a2: 1 - alpha);
+    }
+    if (type == 1) {   // highpass
+        if (normal >= 1) { return Coefficients.flat(k: 0); }
+        if (normal <= 0) { return Coefficients.flat(k: 1); }
+        float64 alpha = sw / (2 * pow(x: 10.0, y: qq / 20));
+        return Coefficients.of(b0: (1 + cw) / 2, b1: -(1 + cw), b2: (1 + cw) / 2, a0: 1 + alpha, a1: -2 * cw, a2: 1 - alpha);
+    }
+    if (type == 3 || type == 4) {   // the shelves, their slope 1, Q unused
+        bool low = type == 3;
+        if (normal >= 1) { return Coefficients.flat(k: low ? a * a : 1); }
+        if (normal <= 0) { return Coefficients.flat(k: low ? 1 : a * a); }
+        float64 alphaS = sw / 2 * sqrt(x: 2.0);
+        float64 k = 2 * sqrt(x: a) * alphaS;
+        if (low) {
+            return Coefficients.of(b0: a * ((a + 1) - (a - 1) * cw + k), b1: 2 * a * ((a - 1) - (a + 1) * cw),
+                                   b2: a * ((a + 1) - (a - 1) * cw - k), a0: (a + 1) + (a - 1) * cw + k,
+                                   a1: -2 * ((a - 1) + (a + 1) * cw), a2: (a + 1) + (a - 1) * cw - k);
+        }
+        return Coefficients.of(b0: a * ((a + 1) + (a - 1) * cw + k), b1: -2 * a * ((a - 1) + (a + 1) * cw),
+                               b2: a * ((a + 1) + (a - 1) * cw - k), a0: (a + 1) - (a - 1) * cw + k,
+                               a1: 2 * ((a - 1) - (a + 1) * cw), a2: (a + 1) - (a - 1) * cw - k);
+    }
+    // bandpass, peaking, notch and allpass: Q linear, each at a Q at or below 0 its limit there.
+    if (normal <= 0 || normal >= 1) { return Coefficients.flat(k: type == 2 ? 0 : 1); }
+    if (qq <= 0) {
+        if (type == 2) { return Coefficients.flat(k: 1); }
+        if (type == 5) { return Coefficients.flat(k: a * a); }
+        if (type == 6) { return Coefficients.flat(k: 0); }
+        return Coefficients.flat(k: -1);
+    }
+    float64 alpha = sw / (2 * qq);
+    if (type == 2) { return Coefficients.of(b0: alpha, b1: 0, b2: -alpha, a0: 1 + alpha, a1: -2 * cw, a2: 1 - alpha); }
+    if (type == 5) {
+        return Coefficients.of(b0: 1 + alpha * a, b1: -2 * cw, b2: 1 - alpha * a, a0: 1 + alpha / a, a1: -2 * cw,
+                               a2: 1 - alpha / a);
+    }
+    if (type == 6) { return Coefficients.of(b0: 1, b1: -2 * cw, b2: 1, a0: 1 + alpha, a1: -2 * cw, a2: 1 - alpha); }
+    return Coefficients.of(b0: 1 - alpha, b1: -2 * cw, b2: 1 + alpha, a0: 1 + alpha, a1: -2 * cw, a2: 1 - alpha);
+}
+
+// The response of `c` at `frequency` Hz and `rate` (Web Audio's `getFrequencyResponse`): its magnitude, linear, or with
+// `phase` its phase in radians, in (-π, π], of `H(e^jω) = (b0 + b1 e^-jω + b2 e^-2jω) / (1 + a1 e^-jω + a2 e^-2jω)` at
+// `ω = π · frequency / Nyquist`, the quotient taken whole before its angle, as Chromium's `std::complex` does. A
+// frequency outside [0, Nyquist] answers NaN, as both browsers do.
+@noheap fn float64 responseOf(Coefficients c, float64 frequency, float64 rate, bool phase) {
+    float64 nyquist = rate / 2;
+    float64 zero = 0;
+    if (!(frequency >= 0 && frequency <= nyquist)) { return zero / zero; }
+    float64 w = PI * frequency / nyquist;
+    float64 w2 = w + w;
+    float64 c1 = cos(x: w);
+    float64 c2 = cos(x: w2);
+    float64 s1 = sin(x: w);
+    float64 s2 = sin(x: w2);
+    float64 nr = c.b0 + c.b1 * c1 + c.b2 * c2;
+    float64 ni = -(c.b1 * s1 + c.b2 * s2);
+    float64 dr = 1 + c.a1 * c1 + c.a2 * c2;
+    float64 di = -(c.a1 * s1 + c.a2 * s2);
+    float64 d = dr * dr + di * di;
+    float64 hr = (nr * dr + ni * di) / d;
+    float64 hi = (ni * dr - nr * di) / d;
+    if (phase) { return atan2(y: hi, x: hr); }
+    return hypot(x: hr, y: hi);
+}
+
+// One frame of direct form I: `x` in, after inputs `x1`, `x2` and outputs `y1`, `y2`.
+@noheap fn float64 biquadStep(Coefficients c, float64 x, float64 x1, float64 x2, float64 y1, float64 y2) {
+    return c.b0 * x + c.b1 * x1 + c.b2 * x2 - c.a1 * y1 - c.a2 * y2;
+}

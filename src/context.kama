@@ -17,7 +17,7 @@
 // - **A context's listener is its own** (decision 105): Web Audio's `listener`, nine parameters past the pool, which
 //   every context has from its make.
 
-import { audio::graph::ContextState, audio::graph::ContextKey, audio::graph::Command, audio::graph::NodeKind,
+import { audio::graph::ContextState, audio::graph::ContextKey, audio::graph::Command, audio::graph::NodeKind, audio::store::Slots,
          audio::graph::stateFrom, audio::graph::OfflineRender, audio::graph::offlineFrom, audio::graph::shapeSupported, audio::graph::MOST_CHANNELS, AudioMemory, RenderRequest,
          AudioDestinationNode, AudioListener, AudioBuffer, std::memory::Shared };
 
@@ -138,6 +138,7 @@ type resource OfflineAudioContext implements BaseAudioContext {
     friend audiotests::refusedIn[refused];
     friend audiotests::forgeIn[forge];
     friend audiotests::forgePannerIn[forgePanner];
+    friend audiotests::forgeFilterIn[forgeFilter];
     friend audiotests::forgeChainIn[forgeChain];
     friend audiotests::forgeAssignIn[forgeAssign];
     friend audiotests::forgeConnectIn[forgeConnect];
@@ -291,13 +292,21 @@ type resource OfflineAudioContext implements BaseAudioContext {
 
     // A command no call would send, added to the backlog: a make (`made`) or a release of `node`, any id at all.
     private fn bool forge(bool made, int64 node) {
-        if (made) { return this.state.send(command: Command::Made(node: node, kind: NodeKind::Gain)); }
+        if (made) { return this.forgeMade(node: node, kind: NodeKind::Gain); }
         return this.state.send(command: Command::Release(node: node));
     }
 
     // Commands of the pool's no call would send (decision 105): a panner's make with no chunks after it, a chunk chained
     // to `node`, and a value assigned to its parameter `param`.
-    private fn bool forgePanner(int64 node) { return this.state.send(command: Command::Made(node: node, kind: NodeKind::Panner)); }
+    private fn bool forgePanner(int64 node) { return this.forgeMade(node: node, kind: NodeKind::Panner); }
+
+    // A biquad filter's make with no state, which no make sends (decision 128).
+    private fn bool forgeFilter(int64 node) { return this.forgeMade(node: node, kind: NodeKind::BiquadFilter); }
+
+    private fn bool forgeMade(int64 node, NodeKind kind) {
+        Optional<Slots<float64, AudioMemory>> none = Optional::None;
+        return this.state.sendMade(node: node, kind: kind, state: none);
+    }
 
     private fn bool forgeChain(int64 node, int64 chunk) { return this.state.send(command: Command::Chain(node: node, chunk: chunk)); }
 

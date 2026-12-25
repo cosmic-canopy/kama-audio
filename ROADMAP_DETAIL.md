@@ -260,9 +260,13 @@ kyoten's fps example (KYR-65).
        denormals flushed at each quantum's end, the lifetime walk freeing it once it ends. *Built 2026-12-24: held to
        its golden on every leg, the far side answering a make it refuses for its state's room, a muted filter's tail
        ended (SPEC.md § A node's state, § `audio::BiquadFilterNode`, § The filter's render).*
-     - **5c. a bus's effect chain, and sfx's use:** `audio::sound::Bus` carries an ordered chain of lower-tier nodes
-       between its level and its parent, its names asked first; `examples/sfx`'s buses use the stereo panner and the
-       filter. FEATURES: Biquad filters and Stereo panner built, with sfx's budget.
+     - **5c. a bus's effect chain, and sfx's use** (decision 129): every `audio::sound::Bus` made with an input, a
+       `GainNode` at 1 its children feed, and carrying an ordered chain of lower-tier nodes between its input and its
+       level, `addEffect(node:)`, `insertEffect(node:, at:)`, `removeEffect(node:)` and `effectCount()`; each place
+       drawn from the mixer's memory at its add; a node in one chain at most; the chain holding the backlog's room for
+       its cut, which its bus's drop sends. `examples/sfx`'s steps' bus carries a lowpass and the stereo panner, its
+       golden recorded again and its records raised, each with its reason. FEATURES: Effects on a bus, Biquad filters
+       and Stereo panner built, with sfx's budget.
      - **5d. `DynamicsCompressorNode`:** the spec's look-ahead and parameters; the kernel asked once a textbook design
        is read and measured beside WebKit's, which both browsers carry.
      - **5e. meters, peak and RMS as snapshots:** the API asked once the peers' meters are read.

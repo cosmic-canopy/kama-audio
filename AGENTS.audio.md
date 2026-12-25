@@ -1360,13 +1360,19 @@ natively. What it built is SPEC.md; how, session by session, follows.
          unchanged `Samples.writeRuns`, 2,250 calls a pass, as before `918e297`; `Engine.render`, its match on a node's
          kind gaining the filter's arm; and five of the context's functions a quantum, 4 to 7 more each; none of a play
          or a make. Both records written from CI's counts with that reason, beside the times.
+       - **CI on `8d1c9d9`** (run 51699718305) green on all three jobs, macOS's given a runner at last, so the stereo
+         panner and the filter ran there on GitHub's hosted runners for the first time, and both instruction counts
+         held their records on Linux.
+       - **Decision 129, step 5c's design:** the owner's five choices, asked with Godot's `audio_server.cpp` and
+         Tone.js's `Channel.ts` read at source, FMOD's pages refusing the fetch: a bus's effects before its level,
+         behind an input every bus is made with (of which the owner first asked "what is the production answer and
+         what do others do?"); named by node in Godot's word; no count of the chain's own; and a bus's drop cutting
+         its effects, the chain holding the backlog's room for that cut.
        - **Next:**
-         1. **CI on the records' commit:** both counts at their records on the Linux job; if GitHub's hosted runners
-            take macOS's job, it runs the stereo panner and the filter there for the first time.
-         2. **AUD-30's second part, step 5c** (ROADMAP_DETAIL.md § AUD-30): a bus's effect chain, its names asked
-            first, FMOD's `addDSP`/`removeDSP` and Godot's `add_bus_effect`/`remove_bus_effect` read before the
-            question; then sfx's buses use the stereo panner and the filter, its golden and its records raised with
-            their reasons, and FEATURES' Biquad filters and Stereo panner rows built with sfx's budget.
+         1. **AUD-30's second part, step 5c** (ROADMAP_DETAIL.md § AUD-30, decision 129), test-first: every bus's
+            input, then the chain and its refusals, then its cut at a bus's drop; sfx's steps' bus carrying a lowpass
+            and the stereo panner, its golden and its records raised with their reasons; FEATURES' Effects on a bus,
+            Biquad filters and Stereo panner rows built with sfx's budget.
 
        **At the session of 2026-12-23** (the owner: "lets start the next session", and a summary of what remains for
        audio in kyoten, with an estimate of sessions; asked step 4's three questions, the owner took the recommended
@@ -7808,6 +7814,82 @@ Those questions stay in kyoten's `audio.md`.
          mutes it, so it starts from silence should the cycle open, and the walk is due if it is released. The random
          graphs of the lifetime walk's oracle found it, a released filter still held 120 quanta after everything was
          let go.
+
+129. **Decided on 2026-12-24: a bus's effects sit before its level, behind an input every bus is made with; its chain
+     is changed by node, in Godot's word; it takes no count of its own; and a bus's drop cuts its effects from it**
+     (AUD-30's step 5c; decisions 6, 8, 44, 104, 119 and 128). The owner took each recommendation as asked, and of the
+     input first asked "what is the production answer and what do others do?": the input at every bus's make was, and
+     it was taken with the peers read.
+     - **The problem.** Decision 128 put a bus's chain between its level and its parent, so a compressor on a bus
+       would see it after its level, and turning a bus down would make it compress less. Before the level, whatever
+       feeds a bus must feed the chain's head, where every voice node and child bus connects into the level itself:
+       the master's 64 voice nodes wired at the mixer's make (decision 119), each seat keeping a copy of the level to be
+       cut from it later.
+     - **Before the level, reversing that part of decision 128:** a bus's children feed its input, then its effects in
+       order, then its level, then its parent. It is Godot's order (`audio_server.cpp`'s `_mix_step` runs a bus's
+       effects, then its `volume_db`, then adds it into its send bus) and a DAW insert's: a compressor sees the bus's
+       mix whatever its level. The option as asked said only a bus with effects would pay a node, which holds only for
+       an input made at the first effect; the next question weighed that.
+     - **An input made with every bus, the master too:** a `GainNode` at 1, which a voice node and a child bus feed and
+       a seat keeps a copy of, so an add or a remove rewires only that effect's two neighbours, three commands, and no
+       voice node is touched. Every peer read has a bus's entry from its make: Godot's bus is a buffer its children mix
+       into before its effects; Tone.js's `Channel` makes its `input` (a `Solo`) and its `output` (a `PanVol`) in its
+       constructor, and a `connect` into any of its composites lands on `.input`, Web Audio's idiom of a fixed entry
+       node (`Channel.ts`, `ToneAudioNode.ts`); and, from its API, FMOD's channel group's DSP chain always exists, its
+       fader one DSP in it. None moves a bus's children when an effect comes or goes. It costs each bus one of the
+       context's declared node rows and one connection (sfx: 3 rows), and a gain of 1 over its channels a quantum while
+       it sounds, which sfx's records measure.
+     - **Named by node, Godot's word:** `addEffect(node:)` appends; `insertEffect(node:, at:)` inserts at `at`, an
+       index at the end or past it appending, as Godot's `add_bus_effect` does at `p_at_pos >= size`;
+       `removeEffect(node:)` takes the node itself, as FMOD's `removeDSP` takes its DSP, so a removal never shifts what
+       another index means; `effectCount()`.
+     - **No count of its own:** an effect is a node, its row counted by the context's declared node slots (decision 6),
+       so a chain adds no limit. Each effect's place is drawn from the mixer's memory at its add, `OutOfMemory` with no
+       room and nothing changed, and given back at its removal, as a node's state is (decision 128) and a buffer's
+       samples (decision 44). Godot's bus effects are a `Vector` with no limit.
+     - **Cut at a bus's drop:** at its last copy's drop nothing can play into it (a voice holds its bus while it plays),
+       and it cuts the connections it made around each effect and drops its handles to them, so each is free for
+       another chain at once. A tail still ringing is cut there, as `removeEffect` cuts one. Godot's `remove_bus`
+       deletes its bus under its lock, the effects with it (read at source).
+     - **Applied, each forced by the above:**
+       - **A bus holds each of its effects,** a counted handle to the node, as Godot's `Bus::Effect` holds its
+         `Ref<AudioEffect>`, so a node the program drops stays in the chain until its removal or the bus's drop; the
+         program keeps its own handle to set its parameters.
+       - **A node is in one chain at most,** a second refusing it as `InvalidState`, as FMOD answers
+         `FMOD_ERR_DSP_INUSE` (from its API): a node is its own instance, where Godot's effect is a resource its bus
+         instantiates for each channel (`_update_bus_effects`). The context marks a node's row while a chain holds it.
+       - **A chain holds the backlog's room for its own cut:** a drop cannot be refused, and its cut is one command for
+         each connection the bus made around its effects, N + 1 for N effects, so the chain keeps that room back from
+         the context's declared commands (decision 8) while it holds them, and a drop sends its cut at once, behind
+         every command before it. A cut put off to the mixer's next update, as decision 119 cuts a voice node at rest,
+         would keep an effect in use until then; and one sent at a flush behind later commands, as a release is, would
+         cut a connection made again since.
+       - **Each refusal changes nothing:** a node of another context, and the destination, which ends every mix,
+         `InvalidAccess`; a node with no input, a source, `IndexSize`, as `connect` refuses one; `insertEffect` at an
+         index below 0, `IndexSize`; a node in a chain already, `InvalidState`; `removeEffect` of a node the bus's chain
+         does not hold, `InvalidAccess`, as `disconnectFrom` refuses a connection not held; then, each checked before
+         anything is sent, the backlog's room, `TooManyCommands`, a connection's, `TooManyConnections`, and the
+         mixer's memory, `OutOfMemory`.
+       - **An effect's other connections are the program's:** the bus makes and cuts only the connections around it in
+         its chain, so an effect may also feed a tap of the program's, and a program that cuts one of the chain's
+         connections itself breaks its bus's path.
+       - **Each effect keeps its state through its neighbours' changes,** where Godot's `_update_bus_effects`
+         instantiates every effect of a bus again at each add or remove, restarting their state.
+     - **Turned down:**
+       - for the placement, the chain after the level, as decided, where a bus's level moves what a compressor on it
+         sees, FMOD's `addDSP` at its head among them (from its API); and either side for each effect, FMOD's offsets
+         around its fader, the largest API, with both wirings to hold;
+       - for the input, one made at the first effect: that add moves every child wired into the level (on the master,
+         64 voice nodes and its child buses, about 130 commands at once, refused whole without room), the mixer
+         re-pointing each seat, and the last removal moves them back: two wirings to hold, and an add whose cost is the
+         bus's children's, which no peer has;
+       - for the names, Godot's by index (`remove_bus_effect(bus, index)`, `swap_bus_effects`), where a program tracks
+         how its indices shift, and FMOD's (`addDSP(index, dsp)`, `getNumDSPs`), "DSP" naming what the package calls a
+         node;
+       - for the count, a declared `effectCapacity` with `TooManyEffects`, a second limit on what the node slots
+         already limit;
+       - for the drop, the chain rung out first, which keeps an effect the program still holds in use for a time it
+         cannot know.
 
 ## Where the truth is
 

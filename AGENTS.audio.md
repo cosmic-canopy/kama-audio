@@ -7980,6 +7980,56 @@ Those questions stay in kyoten's `audio.md`.
          13,872 less on wasm32 than before the chain, the effects included. Its nodes are declared after its chain and
          its parent, so they drop in the order they did when the handle held them.
 
+130. **Decided on 2026-12-25: `DynamicsCompressorNode` runs WebKit's kernel, as Chromium has it** (AUD-30's step 5d;
+     decisions 3, 14, 118 and 128; RESEARCH.md § 24.7). The owner took the recommendation as asked, with the
+     measurements below.
+     - **The problem.** The spec fixes the compressor's frame: a 6 ms look-ahead, its `[[detector average]]` and
+       `[[compressor gain]]`, and a makeup gain of (1 / curve(1))^0.6. It leaves the knee's shape, the envelope's rate
+       and the detector's curve to the user agent. Its definitions of attack and release, "The amount of time (in
+       seconds) to reduce the gain by 10dB" and to increase it, are not what either browser does, and both browsers run
+       one kernel. So a kernel had to be chosen, and with it how the node sounds.
+     - **WebKit's kernel, as Chromium's `dynamics_compressor.cc` has it:** an exponential knee whose constant
+       `KAtSlope` finds in 15 steps of bisection; the detector's saturating release of 2.5 ms; the envelope's rate
+       computed once a division of 32 frames, an attack from the largest difference seen and a release from a
+       polynomial over the compression in 5 dB zones; the asin and sin warps; the makeup gain; and the louder channel
+       detecting for both, in float. Ported line for line into a C probe (`.scratch/aud30-step5d/kernels.c`), it holds
+       Chrome 157's own samples to −146 dB of their power, its largest difference 1.2e-7, and their timing to 0.01 ms.
+       So a program written for Web Audio's node hears on every platform what Chrome and Edge render. Firefox wraps the
+       same kernel in pre-emphasis and de-emphasis filters: the same on DC, and −2.7 dB of Chrome's power on noise.
+       Chromium dropped those filters, and they are not ported.
+     - **What it costs:**
+       - Its times are not the spec's definitions, as in both browsers. At an attack of 0.003 its gain falls 10 dB in
+         1.56 ms on a step of 47.5 dB, and at a release of 0.25 it rises 10 dB in 45.7 ms.
+       - Its knee bends a curve of ratio 1 by up to 0.4 dB, where the spec's third part, x / ratio, is the identity.
+       - It took 0.70 ms of an M4 core a second of audio in the probe, against the textbook's 0.38.
+       - It is code derived from WebKit's, under its BSD licence ("Copyright (C) 2011 Google Inc."), whose second
+         clause has every program built with it reproduce the notice. That makes the package's first
+         `THIRD-PARTY-NOTICES.md`, and a line in every game's.
+     - **The peers:** both browsers run this kernel. Godot's compressor is a hard knee and a one-pole in dB on the
+       louder channel, its attack and release time constants (`exp(-1 / (t * sample_rate))`). JUCE's is a power law
+       above a hard threshold, after a one-pole on the linear level whose constant is `exp(-2π · 1000 / (fs · ms))`.
+       Faust's `compressors.lib` builds the design of Giannoulis, Massberg and Reiss (JAES 2012): a quadratic knee in
+       dB and a one-pole switching between attack and release. FMOD's, Wwise's and Unity's are closed.
+     - **Turned down:**
+       - the textbook design, the paper's as Wright and Välimäki restate it (DAFx 2022) and Faust builds it: a
+         quadratic knee placed from the threshold, as the spec places the knee, and a branching one-pole on the gain in
+         dB, its attack and release time constants, 63 % of a move in exactly each. It sits on its curve exactly and
+         cost about half, but sounds unlike either browser's node, −16 dB of Chrome's power on noise;
+       - the spec's definitions taken literally, the gain slewing 10 dB per attack or release. It is the only kernel
+         that meets them, but it is slow on deep moves, 63 % of a 47.5 dB attack in 9 ms at an attack of 3 ms, and it
+         distorts most: a 100 Hz sine's harmonics at −46.2 dB of its fundamental, against WebKit's −53.6 and the
+         textbook's −54.5.
+     - **What it leaves:**
+       - Step 6's sidechain compressor is the mix's own, since the spec's node has none ("Side-chaining is not
+         supported"). Its design is asked then, and the textbook's is the one measured here.
+       - The tail: decision 128 ends a compressor's with its delay line, but WebKit's gain goes on releasing on silent
+         input after that, which Chromium renders for 1.625 s. Where the tail ends is laid out first in 5d's build.
+       - Its arithmetic: Chromium's float, which the probe holds to Chrome's samples, or float64 rounded once, as the
+         package's other DSP is worked (decision 118's voice, step 5's filter and panner). Each is measured against
+         Chrome's samples in the build before one is taken.
+       - The rest of the node's shape is laid out in that build too, each part as Web Audio's draft and Chromium have
+         it: `makeupGain` and its automatic value, `reduction`'s metering, and its channels.
+
 ## Where the truth is
 
 - **This repository's documents, each to one purpose:**

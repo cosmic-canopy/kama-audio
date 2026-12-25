@@ -3613,3 +3613,93 @@ Firefox's `main` (`dom/media/webaudio/BiquadFilterNode.cpp`, `StereoPannerNode.c
   - **From their APIs, unread here:** FMOD's DSPs come from the memory `Memory_Initialize` was handed, a pool or
     callbacks; a Wwise effect allocates in its `Init` through the `IAkPluginMemAlloc` it is handed; JUCE's processor
     sizes its state in `prepareToPlay` before playback.
+
+### 24.7 The compressor's kernel, read and measured (2026-12-25; AUD-30's second part, step 5d, decision 130)
+
+What step 5d read and measured before its question. Read at source: Web Audio's editor's draft (`index.bs` on `main`,
+§ The DynamicsCompressorNode Interface), Chromium's `main` (`platform/audio/dynamics_compressor.cc` and `.h`,
+`audio_utilities.cc`, `modules/webaudio/dynamics_compressor_handler.cc`), Firefox's `main` (`blink/DynamicsCompressor.cpp`,
+`blink/DynamicsCompressorKernel.cpp`, `DynamicsCompressorNode.cpp`), Godot's `master`
+(`servers/audio/effects/audio_effect_compressor.cpp`), JUCE's `master` (`juce_dsp/widgets/juce_Compressor.cpp`,
+`processors/juce_BallisticsFilter.cpp`) and Faust's `compressors.lib`, the first 40 KB of its 107. The paper the textbook
+design comes from, D. Giannoulis, M. Massberg and J. D. Reiss, "Digital Dynamic Range Compressor Design — A Tutorial and
+Analysis" (JAES 60(6), 2012), was not reachable: its author's host reset every connection, and no copy authorized by its
+publisher is free. Its gain computer and level detector are read as A. Wright and V. Välimäki restate them, citing it
+equation by equation ("Grey-Box Modelling of Dynamic Range Compression", DAFx 2022, eqs. 1 to 6), and as Faust builds
+them, whose comments name the paper.
+
+- **What the spec fixes and leaves.** Its prose is WebKit's kernel's shape: an internal graph of a `DelayNode` of
+  0.006 s into a `GainNode` whose gain an `EnvelopeFollower` drives; the follower's `[[detector average]]` from 0 and
+  `[[compressor gain]]` from 1; a makeup gain of (1 / curve(1))^0.6; and `reduction` set once a block. Attack is "The
+  amount of time (in seconds) to reduce the gain by 10dB", release "to increase the gain by 10dB", both k-rate, from 0
+  to 1. The curve is the identity, then a soft knee that "MUST be a monotonically increasing function", then a slope of
+  1 / ratio, "continuous and piece-wise differentiable", the knee "the range above the threshold". The knee's shape, the
+  envelope's rate (a function of the ratio of the compressor gain and the detector average) and the detector's curve are
+  the user agent's. "Side-chaining is not supported."
+- **Chromium's kernel** (BSD, "Copyright (C) 2011 Google Inc.", Apple's clause): float throughout, `sin` and `exp` in
+  double. The knee `linear_threshold + (1 − exp(−k (x − linear_threshold))) / k`, k by `KAtSlope`'s 15 bisection steps to a
+  slope of 1 / ratio at the knee's end; the detector's release `kSatReleaseTime = 0.0025f` scaled by the attenuation's dB
+  (at least 2); the envelope's rate once a division of `kNumberOfDivisionFrames = 32`, from the detector average
+  pre-warped by `asinf(·) / (π/2)`: an attack of `1 − (0.25 / max(0.5, the largest difference in dB))^(1 / attack frames)`,
+  attack frames at least 0.001 s, and a release of 5 dB over a quartic in the compression, its zones `kReleaseZone1` to
+  `4` (0.09, 0.16, 0.42 and 0.98) times the release frames; the gain post-warped by `sin(π/2 · g)`; the louder channel's
+  absolute value detecting for both; a pre-delay of `(unsigned)(0.006f · rate)` frames, 288 at 48 kHz, set at the first
+  quantum; `TailTime()` `5 · kMeteringReleaseTimeConstant`, 1.625 s; two channels always (`CHECK_EQ`), a mono input
+  duplicated. Its handler sets no `makeupGain`. Firefox carries the same kernel inside pre-emphasis and de-emphasis
+  filters, as § 24.6 says.
+- **The peers' compressors:**
+  - **Godot**: a hard knee on the louder channel, `gr = −overdb · (ratio − 1) / ratio` in dB; its detector a one-pole on
+    the dB over the threshold, `exp(−1 / (t · rate))` for attack (in µs, 20 to 2,000) and release (in ms, 20 to 2,000);
+    a makeup gain in dB, a mix and a sidechain bus by name. Its threshold's dB is scaled by an uncommented 2.08136898.
+  - **JUCE**: `pow(env / threshold, 1 / ratio − 1)` above a hard threshold, after a one-pole on the linear peak or RMS
+    level, its constant `exp(−2π · 1000 / (rate · ms))`, so its time is the parameter over 2π; no knee, no look-ahead.
+  - **Faust** (the paper's): a quadratic knee centred on the threshold, `(level − thresh + knee/2)² / (2 · knee)`, times a
+    strength of 1 − 1 / ratio, and a one-pole switching between attack and release, placed before or after the gain
+    computer.
+  - **The paper as Wright and Välimäki restate it**: the hard knee (their eq. 1), the soft knee
+    `x + (1/R − 1)(x − T + W/2)² / (2W)` for 2|x − T| ≤ W (eq. 2), a one-pole level detector `α = e^(−1/(τ fs))`, τ the
+    time to 1 − 1/e (eqs. 3 to 5), and its branching form with αa on a rise and αr on a fall (eq. 6); their compressor
+    takes the absolute value to dB, the gain computer, the detector, then back to linear.
+- **Measured** (`.scratch/aud30-step5d/`): `page/` renders 29 cases offline through the pinned Chrome for Testing 157
+  and Firefox 160, 48 kHz stereo from a mono input, and posts each case's input and output; `kernels.c` runs three
+  kernels on the same inputs. *webkit* is Chromium's ported line for line in float. *textbook* is a quadratic knee placed
+  from the threshold to threshold + knee, as the spec places it, and a branching one-pole on the gain in dB, τ the
+  attack and the release, in float64. *slew* is the same knee, the gain moving at most 10 dB per attack or release, the
+  spec's definitions taken literally. Each applies its gain 288 frames late, with the spec's makeup gain.
+  - **The port is Chrome's:** −146.1 dB of Chrome's power on § 2.3's noise, its largest difference 1.2e-7, and −202 dB on
+    DC steps; the same to 0.01 ms in every timing below. Firefox against Chrome is −2.7 dB on noise and −24.7 on DC steps,
+    the same kernel timed alike, its emphasis the difference. textbook and slew are −16 dB of Chrome's on noise.
+  - **The times,** from a step of 0.001 (−60 dB) to 1, threshold −50, knee 0, ratio 20, a move of 47.5 dB, read from the
+    frame the detector sees the step. At the defaults the gain moves 6.1 dB, which no 10 dB time reaches:
+
+    | attack (s) | webkit: 10 dB down | 63 % of the move | textbook: 10 dB | 63 % | slew: 10 dB | 63 % |
+    |---|---|---|---|---|---|---|
+    | 0.003 | 1.56 ms | 2.94 ms | 0.71 ms | 2.98 ms | 2.98 ms | 9.00 ms |
+    | 0.01 | 3.65 | 8.25 | 2.35 | 9.98 | 9.98 | 30.0 |
+    | 0.1 | 30.6 | 76.6 | 23.6 | 100.0 | 100.0 | 300.2 |
+    | 1 | 299.8 | 624.2 | 236.4 | 510.0 | 1,000.0 | 632.0 |
+
+    | release (s) | webkit: 10 dB up | 63 % of the move | textbook: 10 dB | 63 % | slew: 10 dB | 63 % |
+    |---|---|---|---|---|---|---|
+    | 0.01 | 2.46 ms | 6.06 ms | 2.35 ms | 9.98 ms | 9.98 ms | 30.0 ms |
+    | 0.1 | 18.7 | 54.8 | 23.6 | 100.0 | 100.0 | 300.2 |
+    | 0.25 | 45.7 | 135.9 | 59.1 | 249.9 | 250.0 | 750.5 |
+    | 1 | 180.7 | 529.3 | 236.4 | 999.7 | 1,000.0 | never in 1.5 s |
+
+    At an attack of 1 the loud second is too short for a whole move, webkit's 38.5 dB, textbook's 30.0 and slew's 10.0,
+    so its 63 % is of those. WebKit's attack moves 10 dB in about half to a third of its parameter and its release in
+    about a fifth; the
+    textbook's parameters are its time constants exactly; slew's are the spec's 10 dB exactly, and slow on a deep move.
+    WebKit's attack and release of 0 are 0.96 and 0.67 ms, its floor of 0.001 s and its zones; the other two's are
+    instant.
+  - **The static curve,** a sweep of DC from −60 to 0 dB in 1 dB steps of 0.25 s, each read at the end of its own step:
+    textbook and slew sit on the quadratic knee with the spec's makeup to the hundredth of a dB at every setting. WebKit's
+    is its exponential knee, with its own makeup (+3.66 dB at the defaults, where the quadratic knee's is +5.28). At a
+    ratio of 1 it is not the identity the spec's third part makes it: +0.23 dB at −60 dB in, −0.15 dB at 0. With a hard
+    knee all three are the same curve.
+  - **Distortion,** harmonics 2 to 10 over the fundamental, the last second of a sine at 1 (0 dBFS), defaults: at 100 Hz
+    webkit −53.6 dB, textbook −54.5, slew −46.2 (Chrome −53.6, Firefox −54.3); at 1 kHz webkit −80.8, textbook −73.4,
+    slew −63.2.
+  - **The cost,** the best of five runs of 60 s of noise on the M4, `cc -O2`: webkit 0.70 ms of one core a second of
+    audio, textbook 0.38, slew 0.38. Neither is tuned: webkit computes a `log10f` and a `powf` a frame in its curve and a
+    `sin` in double, and the other two a `log10` and a `pow` in double.

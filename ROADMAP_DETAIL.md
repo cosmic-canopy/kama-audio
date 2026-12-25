@@ -270,8 +270,12 @@ kyoten's fps example (KYR-65).
        and its records raised, each with its reason. FEATURES: Effects on a bus, Biquad filters and Stereo panner
        built, with sfx's budget. *Built 2026-12-25: held to sfx's golden on every leg (SPEC.md § `audio::EffectChain`,
        § Buses).*
-     - **5d. `DynamicsCompressorNode`:** the spec's look-ahead and parameters; the kernel asked once a textbook design
-       is read and measured beside WebKit's, which both browsers carry.
+     - **5d. `DynamicsCompressorNode`:** the spec's look-ahead and parameters, on WebKit's kernel as Chromium has it
+       (decision 130, 2026-12-25; RESEARCH.md § 24.7): a program written for Web Audio's node hears what Chrome renders,
+       held to Chrome's samples. Laid out first in its build: where its tail ends, its gain releasing on silent input
+       after its delay line empties; its arithmetic, Chromium's float or float64 rounded once, each measured against
+       Chrome's samples; `makeupGain` and its automatic value; `reduction`'s metering; its channels. The package's first
+       `THIRD-PARTY-NOTICES.md` comes with it, WebKit's notice.
      - **5e. meters, peak and RMS as snapshots:** the API asked once the peers' meters are read.
   6. **The mix:** sends and returns, before the fader and after it; ducking, a snapshot on an event and a sidechain
      compressor on a bus; game parameters and built-in parameters (distance, direction, elevation, speed). FEATURES:

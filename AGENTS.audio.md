@@ -8219,6 +8219,22 @@ Those questions stay in kyoten's `audio.md`.
          where it changed (decision 120);
        - the node's names, its defaults, its tail once its input is silent and a bus's option are laid out in the
          build, the RMS's time constant read from the meters' standards first.
+     - **The names and the release, asked at the build's start** (the owner, 2026-12-25: "IEC's 20 dB in 1.7 s
+       (Recommended)" and "MeterNode, bus hands it out (Recommended)"; the standards in RESEARCH.md § 24.9):
+       - **`audio::MeterNode`,** made with `MeterOptions` and read directly: `peak(channel:)`, `rms(channel:)`,
+         `loudestPeak()`, `loudestRms()` and `channels()`, each from the snapshot the last `update()` took, so a frame's
+         readings are of one quantum. `attack`, `hold`, `release` and `rmsTime` are attributes set at any time
+         (decision 106). A metered bus hands out its node, `Bus.meter()`, as `inputCopy()` hands out its input, so a
+         meter is read one way. `BusOptions.meter` is an `Optional<MeterOptions>`, `None` by default. Turned down: the
+         readings copied out as one value, `MeterLevels`, one more type for what the snapshot already holds whole.
+       - **The release starts at IEC 60268-18's, 20 dB in 1.7 s,** the digital peak programme meter's, as IEC
+         60268-10's Type I's return is: 0.85 s for each 10 dB, the unit Web Audio's compressor gives its `release`
+         in. A bar reads as a desk's does, about 0.2 dB a frame at 60 frames a second. A game that drives gameplay from
+         a level sets a faster one. Turned down: Wwise's Meter default, 10 dB in 0.1 s, about 1.7 dB a frame, jumpy as
+         a bar. Its attack and hold start at 0, as Wwise's do, the digital meter's integration being under 5 ms.
+       - **The RMS reads 99 % of a steady level in its `rmsTime`, 0.3 s by default,** the VU meter's rise and fall
+         (ANSI C16.5, IEC 60268-17), the one standard read that times an average. BS.1770's 400 ms and 3 s windows are
+         the loudness meter's, FEATURES' Loudness row.
 
 ## Where the truth is
 

@@ -19,7 +19,7 @@
 //   it, so nothing is heard twice; and `Kill` never kept virtual, a real voice ended as a steal ends it, fading out, and
 //   a play past the real voices freed unheard. A paused voice keeps its place whatever its rule.
 
-import { Tally, named, bufferOf, roomFor, readyIn, sampleAt, heldFrom, mixerListsBrokenIn,
+import { Tally, named, bufferOf, roomFor, backlogRoomIn, readyIn, sampleAt, heldFrom, mixerListsBrokenIn,
          audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer,
          audio::RenderRequest, audio::GainNode, audio::AudioParam, audio::DistanceModelType,
          audio::sound::Mixer, audio::sound::MixerOptions, audio::sound::Refusal, audio::sound::Sound,
@@ -554,13 +554,12 @@ unsafe fn isize roomAfterAFadeIn() {
         Result<Unit, AudioError> sa = m.stop(voice: va);
         updated(mixer: m, n: 6);
         if (m.playing(voice: va)) { return -1; }
-        isize sets = 0;
-        while (sets < 64 - room) {
+        // Filled to `room`, past the command the master's chain holds back (decision 129).
+        while (backlogRoomIn(context: m.context()) > room) {
             AudioParam fp = filler.gain();
             Result<Unit, AudioError> f = fp.setValue(value: 0.5);
             bool sent = match (f) { case Ok(value: k): true; case Err(error: e): false; };
             if (!sent) { return -1; }
-            sets = sets + 1;
         }
         Voice again = keptVoice(r: m.play(sound: a), why: why, what: "the play again");
         if (!why.isEmpty()) { return -1; }

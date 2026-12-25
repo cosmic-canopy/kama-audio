@@ -187,10 +187,12 @@ comptime int64 FIRST_GENERATION_ID = 4294967296;
 // What a source's timed call does: stop it, pause it or resume it (decisions 107 and 113).
 type enum SourceCall { Stop, Pause, Resume; }
 
-// A row's source state: its start sent, its end read on the way back, and its buffer set (Web Audio's `[[buffer set]]`).
+// A row's state: a source's start sent, its end read on the way back, and its buffer set (Web Audio's `[[buffer set]]`);
+// and a node an effect chain holds (decision 129), which is never a source.
 comptime uint8 STARTED = 1;
 comptime uint8 ENDED = 2;
 comptime uint8 BUFFER_SET = 4;
+comptime uint8 IN_CHAIN = 8;
 
 // The largest finite float32: a parameter's value, target or time constant past it, or NaN, is Web Audio's RangeError
 // (its IDL's TypeError for a value not finite).
@@ -521,7 +523,8 @@ type resource ContextState {
     Backlog<Command, AudioMemory> waiting;
     Connections links;
     Link link;                                // how it reaches its audio side: in place, or by message (decision 71)
-    Slots<uint8, AudioMemory> sources;        // by row: STARTED once a source's start is sent, ENDED once its end is read
+    Slots<uint8, AudioMemory> sources;        // by row: STARTED once a source's start is sent, ENDED once its end is read,
+                                              // BUFFER_SET, and IN_CHAIN while an effect chain holds it (decision 129)
     Slots<SourceStart, AudioMemory> starts;   // by row: a source's start, its frame once its report is read, and its count
     FixedArray<Optional<AudioBuffer>, AudioMemory> buffers;   // by row: a buffer source's buffer, once set
     FixedArray<Optional<Slots<float64, AudioMemory>>, AudioMemory> states;   // by row: a node's state (decision 128)
@@ -531,6 +534,8 @@ type resource ContextState {
     FixedArray<Optional<HeldBuffer>, AudioMemory> held;   // by buffer slot: its samples, until its last source is done
     Slots<int64, AudioMemory> index;          // by the samples' address, hashed: the id they are held at, or 0 (decision 123)
     int32 indexShift = 63;                    // 64 less the index's bits: a hash's top bits are its place
+    isize heldBack = 0;                       // the backlog's room the effect chains hold for their cuts (decision 129),
+                                              // beside the shift so it takes its padding on wasm32
     int64 lookedCount = 0;                    // the places the last lookup of a buffer read (AUD-53)
     Timelines timelines;                      // the program side's copy of every parameter's timeline (decision 42)
     Slots<Current, AudioMemory> currents;     // by parameter: its `[[current value]]` as `setValue` set it
@@ -1212,8 +1217,16 @@ type resource ContextState {
         }
     }
 
-    // Whether the backlog has room for `count` more commands.
-    public const fn bool canSendAll(isize count) { return this.waiting.capacity() - this.waiting.length() >= count; }
+    // Whether the backlog has room for `count` more commands, past the room the effect chains hold for their cuts
+    // (decision 129).
+    public const fn bool canSendAll(isize count) { return this.backlogRoom() >= count; }
+
+    // The commands the backlog can take now: its declared room less the commands waiting and the room the effect chains
+    // hold for their cuts (decision 129).
+    public const fn isize backlogRoom() { return this.waiting.capacity() - this.waiting.length() - this.heldBack; }
+
+    // The connections the program side holds.
+    public const fn isize linksHeld() { return this.links.length(); }
 
     // How many buffers the context holds for its audio side, and how many the audio side holds.
     public const fn isize buffersHeld() { return this.bufferIds.length(); }
@@ -1241,11 +1254,147 @@ type resource ContextState {
     // The rows held: nodes the program holds, and nodes dropped whose rows the audio side has not freed.
     public const fn isize rowsHeld() { return this.nodes.length(); }
 
-    // Whether the backlog has room for one more command.
-    public const fn bool canSend() { return this.waiting.length() < this.waiting.capacity(); }
+    // Whether the backlog has room for one more command, past the room the effect chains hold (decision 129).
+    public const fn bool canSend() { return this.backlogRoom() > 0; }
 
-    // Adds `command` behind the backlog's. False when the backlog is full, and then nothing is added.
-    public fn bool send(Command command) { return this.waiting.add(item: command); }
+    // Adds `command` behind the backlog's. False when the backlog has no room past what the effect chains hold for their
+    // cuts (decision 129), and then nothing is added.
+    public fn bool send(Command command) {
+        if (!this.canSend()) { return false; }
+        return this.waiting.add(item: command);
+    }
+
+    // ---- an effect chain's work (`audio::EffectChain`, decision 129) -------------------------------------------------
+    // A chain opens its path between two nodes, puts a node into it and takes one out again, and at its drop cuts every
+    // connection along its path, with room it held back from the backlog for that cut, since a drop cannot be refused:
+    // one command a connection of its path, N + 1 for N effects. A node is in one chain at most, its row marked
+    // `IN_CHAIN` while it is.
+
+    // Opens a chain's path from `from` to `to`: `from` connected to `to`, one held already sending nothing, and one command
+    // of the backlog's room held back for its cut. `TooManyCommands` with too little room for its connect and that one,
+    // `TooManyConnections` with every declared connection held, and a refusal changes nothing.
+    public fn Result<Unit, AudioError> openChain(int64 from, int64 to) {
+        bool already = this.links.has(from: from, to: to);
+        isize sends = already ? 0 : 1;
+        if (!this.canSendAll(count: sends + 1)) { return Result::Err(error: AudioError::TooManyCommands); }
+        if (!already && this.links.length() >= this.links.capacity()) { return Result::Err(error: AudioError::TooManyConnections); }
+        if (!already) {
+            bool linked = this.links.add(from: from, to: to);
+            bool sent = this.send(command: Command::Connect(from: from, to: to));
+        }
+        this.heldBack = this.heldBack + 1;
+        return Result::Ok(value: Unit::Unit);
+    }
+
+    // Whether a chain holds the node `id` names, a row of the table's.
+    public const fn bool chained(int64 id) { return (this.sources[slotOf(id: id)] & IN_CHAIN) != 0; }
+
+    // The context's memory, which an effect's place in a chain is drawn from.
+    public const fn AudioMemory memoryOf() { return this.memory; }
+
+    // Why putting the node `node` names between `from` and `to` is refused, or none: a node a chain holds already,
+    // `InvalidState`; then too little room in the backlog for its commands and the `hold` more its chain keeps back for
+    // its cut, `TooManyCommands`; then too few connections free, `TooManyConnections`.
+    public const fn Optional<AudioError> insertRefused(int64 from, int64 node, int64 to, isize hold) {
+        if (this.chained(id: node)) { return Optional::Some(value: AudioError::InvalidState); }
+        isize sends = 0;
+        isize more = 0;
+        if (this.links.has(from: from, to: to)) {
+            sends = sends + 1;
+            more = more - 1;
+        }
+        if (!this.links.has(from: from, to: node)) {
+            sends = sends + 1;
+            more = more + 1;
+        }
+        if (!this.links.has(from: node, to: to)) {
+            sends = sends + 1;
+            more = more + 1;
+        }
+        if (!this.canSendAll(count: sends + hold)) { return Optional::Some(value: AudioError::TooManyCommands); }
+        if (this.links.length() + more > this.links.capacity()) { return Optional::Some(value: AudioError::TooManyConnections); }
+        return Optional::None;
+    }
+
+    // Puts the node `node` names between `from` and `to`, as `insertRefused` allowed: `from`'s connection to `to` cut, and
+    // `from` connected to it and it to `to`, each sent as the program side records it, a connection held already sending
+    // nothing; its row marked, and `hold` more of the backlog's room kept back for its chain's cut.
+    public fn void insertBetween(int64 from, int64 node, int64 to, isize hold) {
+        if (this.links.has(from: from, to: to)) {
+            bool cut = this.links.remove(from: from, to: to);
+            bool sent = this.send(command: Command::Disconnect(from: from, to: to));
+        }
+        if (!this.links.has(from: from, to: node)) {
+            bool linked = this.links.add(from: from, to: node);
+            bool sent = this.send(command: Command::Connect(from: from, to: node));
+        }
+        if (!this.links.has(from: node, to: to)) {
+            bool linked = this.links.add(from: node, to: to);
+            bool sent = this.send(command: Command::Connect(from: node, to: to));
+        }
+        isize slot = cast<isize>(slotOf(id: node));
+        this.sources[slot] = this.sources[slot] | IN_CHAIN;
+        this.heldBack = this.heldBack + hold;
+    }
+
+    // Takes the node `node` names out from between `from` and `to`: its connections from `from` and to `to` cut, and
+    // `from` connected to `to`, each sent as the program side records it, one it holds already sending nothing; its row's
+    // mark cleared, and the `held` its chain kept back for its cut let go first, so the take-out may use it.
+    // `TooManyCommands` with too little room, then `TooManyConnections` with too few free, and a refusal changes nothing.
+    public fn Result<Unit, AudioError> takeOut(int64 from, int64 node, int64 to, isize held) {
+        isize sends = 0;
+        isize more = 0;
+        bool into = this.links.has(from: from, to: node);
+        bool out = this.links.has(from: node, to: to);
+        bool across = this.links.has(from: from, to: to);
+        if (into) {
+            sends = sends + 1;
+            more = more - 1;
+        }
+        if (out) {
+            sends = sends + 1;
+            more = more - 1;
+        }
+        if (!across) {
+            sends = sends + 1;
+            more = more + 1;
+        }
+        if (this.backlogRoom() + held < sends) { return Result::Err(error: AudioError::TooManyCommands); }
+        if (this.links.length() + more > this.links.capacity()) { return Result::Err(error: AudioError::TooManyConnections); }
+        this.heldBack = this.heldBack - held;
+        if (into) {
+            bool cut = this.links.remove(from: from, to: node);
+            bool sent = this.send(command: Command::Disconnect(from: from, to: node));
+        }
+        if (out) {
+            bool cut = this.links.remove(from: node, to: to);
+            bool sent = this.send(command: Command::Disconnect(from: node, to: to));
+        }
+        if (!across) {
+            bool linked = this.links.add(from: from, to: to);
+            bool sent = this.send(command: Command::Connect(from: from, to: to));
+        }
+        isize slot = cast<isize>(slotOf(id: node));
+        this.sources[slot] = this.sources[slot] & ~IN_CHAIN;
+        return Result::Ok(value: Unit::Unit);
+    }
+
+    // Cuts the connection from `from` to `to` at a chain's drop, with one command of the room it held back for it,
+    // so it is sent at once, behind every command before it; a connection the program cut itself sends nothing, and its
+    // room is let go all the same.
+    public fn void cutHeld(int64 from, int64 to) {
+        this.heldBack = this.heldBack - 1;
+        if (this.links.has(from: from, to: to)) {
+            bool cut = this.links.remove(from: from, to: to);
+            bool sent = this.waiting.add(item: Command::Disconnect(from: from, to: to));
+        }
+    }
+
+    // The mark of a chain's node cleared at the chain's drop.
+    public fn void unchain(int64 id) {
+        isize slot = cast<isize>(slotOf(id: id));
+        this.sources[slot] = this.sources[slot] & ~IN_CHAIN;
+    }
 
     // The flush (decision 33): the backlog's commands moved into the ring, then, once the backlog has drained, the due
     // releases while the ring has room (decision 35), all published with one store. Answers how many it sent.
@@ -1553,7 +1702,7 @@ type resource ContextState {
         bool behind = this.currents[p].waits != NONE_WAITING;
         bool anchored = behind || this.timelines.bare(parameter: p, frame: this.renderedSoFar, ramp: frame);
         isize needed = anchored ? 2 : 1;
-        if (this.waiting.capacity() - this.waiting.length() < needed) { return Result::Err(error: AudioError::TooManyCommands); }
+        if (!this.canSendAll(count: needed)) { return Result::Err(error: AudioError::TooManyCommands); }
         if (this.timelines.room() < needed) { return Result::Err(error: AudioError::TooManyEvents); }
         uint8 param = truncate<uint8>(index);
         if (anchored) {
@@ -2195,8 +2344,56 @@ type resource NodeHold implements Copyable<This>(bare: give) {
         bool counted = this.state.countUp(id: this.row);
     }
 
+    // The destination's (decision 129): the context's own node, which no row of the table holds, so a copy or a drop
+    // counts nothing, as the listener's.
+    public ctor destinationOf(Shared<ContextState, AudioMemory> state) {
+        int64 id = state.destination();
+        this.state = give state;
+        this.row = id;
+    }
+
+    // A counted copy of `node`'s handle, as an effect chain holds its nodes (decision 129), the destination's counting
+    // nothing. Every node answers one; `InvalidAccess` all the same for a node that answers none.
+    public ctor Result<NodeHold, AudioError> of(AudioNode node) {
+        Optional<NodeHold> held = node.holdFor(key: ContextKey.mint());
+        return match (give held) {
+            case Some(value: h): Result::Ok(value: give h);
+            case None: Result::Err(error: AudioError::InvalidAccess);
+        };
+    }
+
     // The id of the node's row: its slot and generation (decision 34).
     public const fn int64 id() { return this.row; }
+
+    // Whether `other`'s node is of this one's context.
+    public unsafe const fn bool within(const ref NodeHold other) { return this.state.where() == other.state.where(); }
+
+    // Whether it is the destination's.
+    public const fn bool isDestination() { return this.row == this.state.destination(); }
+
+    // Its context's memory.
+    public const fn AudioMemory memory() { return this.state.memoryOf(); }
+
+    // An effect chain's work on this node's context, by id (`ContextState`'s, decision 129): its path opened from this
+    // node to `to`; why putting this node between `from` and `to` is refused, its putting there, its taking out; a cut
+    // at the chain's drop; and its mark cleared.
+    public fn Result<Unit, AudioError> openTo(int64 to) { return this.state.openChain(from: this.row, to: to); }
+
+    public const fn Optional<AudioError> insertRefused(int64 from, int64 to, isize hold) {
+        return this.state.insertRefused(from: from, node: this.row, to: to, hold: hold);
+    }
+
+    public fn void insertBetween(int64 from, int64 to, isize hold) {
+        this.state.insertBetween(from: from, node: this.row, to: to, hold: hold);
+    }
+
+    public fn Result<Unit, AudioError> takeOut(int64 from, int64 to, isize held) {
+        return this.state.takeOut(from: from, node: this.row, to: to, held: held);
+    }
+
+    public fn void cutHeld(int64 from, int64 to) { this.state.cutHeld(from: from, to: to); }
+
+    public fn void unchain() { this.state.unchain(id: this.row); }
 
     // The node's context and id, as `AudioNode.linkFor` answers them.
     public unsafe const fn NodeLink link() { return NodeLink.make(state: this.state.where(), id: this.row); }

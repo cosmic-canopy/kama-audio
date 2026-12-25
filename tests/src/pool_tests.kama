@@ -22,7 +22,7 @@
 // - `roomFor`, `roomOn` and `makeCommands` are what the sound tier's other cases size their contexts by: what a mixer's
 //   voice nodes take of a context at its make, added to what the case itself needs.
 
-import { Tally, named, takes, holds, fades, filledOf, readyIn, rowsHeldIn, searchedIn, countedIn, spreadFrom, levelAt,
+import { Tally, named, takes, holds, fades, filledOf, readyIn, rowsHeldIn, backlogRoomIn, searchedIn, countedIn, spreadFrom, levelAt,
          framed, unframed, placed,
          audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioContextOptions, audio::AudioError,
          audio::AudioBuffer, audio::RenderRequest, audio::AudioMemory, audio::GainNode, audio::AudioParam,
@@ -34,30 +34,37 @@ import { Tally, named, takes, holds, fades, filledOf, readyIn, rowsHeldIn, searc
          audio::sound::BusOptions, audio::sound::Emitter, audio::sound::EmitterOptions,
          std::collections::DynamicArray, std::random::Rng };
 
-export { poolTests, roomFor, roomOn, makeCommands, VOICE_PARAMETERS };
+export { poolTests, roomFor, roomOn, makeCommands, VOICE_PARAMETERS, MASTER_INPUT };
 
 // The parameters of the context's pool a voice node takes: its sixteen, past a node's own two.
 comptime isize VOICE_PARAMETERS = 14;
 
-// The room a mixer made with `mixer` takes of an offline context at its make, added to `o` (decisions 119 and 121): for
-// each of its voice nodes, `voiceCapacity + fadeCapacity` of them, a row, a connection and its parameters of the pool.
-// Its make's commands (`makeCommands`) wait in the backlog as `o` declares it.
+// The room a mixer made with `mixer` takes of an offline context at its make, added to `o` (decisions 119, 121 and
+// 129): for each of its voice nodes, `voiceCapacity + fadeCapacity` of them, a row, a connection and its parameters of
+// the pool; and its master's input, a row and a connection (`MASTER_INPUT`), the case counting the master's level as
+// its own. Its make's commands (`makeCommands`) wait in the backlog as `o` declares it.
 fn void roomFor(ref OfflineAudioContextOptions o, MixerOptions mixer) {
     isize seats = mixer.voiceCapacity + mixer.fadeCapacity;
-    o.nodeCapacity = o.nodeCapacity + seats;
-    o.connectionCapacity = o.connectionCapacity + seats;
+    o.nodeCapacity = o.nodeCapacity + seats + MASTER_INPUT;
+    o.connectionCapacity = o.connectionCapacity + seats + MASTER_INPUT;
     o.parameterCapacity = o.parameterCapacity + VOICE_PARAMETERS * seats;
 }
 
-// The commands a mixer made with `mixer` sends at its make, which wait in the backlog until an update: nine a voice
-// node, its row's, its seven chunks of parameters' and its connect's, and the master's two.
-fn isize makeCommands(MixerOptions mixer) { return 2 + 9 * (mixer.voiceCapacity + mixer.fadeCapacity); }
+// What a bus's input takes of a context past its level (decision 129), the master's among them: a row and a
+// connection.
+comptime isize MASTER_INPUT = 1;
+
+// The commands a mixer made with `mixer` sends at its make, which wait in the backlog until an update, and the room it
+// holds back after: nine a voice node, its row's, its seven chunks of parameters' and its connect's; the master's four,
+// its two nodes' makes and their connects; and the one its chain holds back for its cut (decision 129) for as long as
+// the mixer lives.
+fn isize makeCommands(MixerOptions mixer) { return 5 + 9 * (mixer.voiceCapacity + mixer.fadeCapacity); }
 
 // The same of a real-time context.
 fn void roomOn(ref AudioContextOptions o, MixerOptions mixer) {
     isize seats = mixer.voiceCapacity + mixer.fadeCapacity;
-    o.nodeCapacity = o.nodeCapacity + seats;
-    o.connectionCapacity = o.connectionCapacity + seats;
+    o.nodeCapacity = o.nodeCapacity + seats + MASTER_INPUT;
+    o.connectionCapacity = o.connectionCapacity + seats + MASTER_INPUT;
     o.parameterCapacity = o.parameterCapacity + VOICE_PARAMETERS * seats;
 }
 
@@ -270,25 +277,26 @@ unsafe fn Optional<AudioBuffer> pannedAlone(int64 frames, float32 value, PannerO
 
 // ---- the make --------------------------------------------------------------------------------------------------------
 
-// The mixer's make draws its voice nodes, and a play makes none (decisions 119 and 121): a default mixer, of 64 voices
-// and 16 voice nodes more, holds 81 rows, and its first update reads 81 rows, 81 connections and 1,120 parameters of
-// the pool held at most. Forty plays later, twenty unplaced into the master and twenty placed into a bus, each started
-// on time and ended, it holds those and the bus's row and connection alone, the audio side has run no whole search of
-// its order since the bus was made, and a node beside them is `TooManyNodes`.
+// The mixer's make draws its voice nodes, and a play makes none (decisions 119, 121 and 129): a default mixer, of 64
+// voices and 16 voice nodes more, holds 82 rows, its master's input and level among them, and its first update reads 82
+// rows, 82 connections and 1,120 parameters of the pool held at most. Forty plays later, twenty unplaced into the master
+// and twenty placed into a bus, each started on time and ended, it holds those and the bus's two rows and two
+// connections alone, the audio side has run no whole search of its order since the bus was made, and a node beside them
+// is `TooManyNodes`.
 unsafe fn string makeDrawsThePool() {
     MixerOptions mo = MixerOptions.make();
     if (mo.fadeCapacity != 16) { return "MixerOptions' fadeCapacity was ${mo.fadeCapacity}, not 16"; }
-    OfflineAudioContextOptions o = sizedFor(mixer: mo, channels: 2, length: 128 * 32, nodes: 2, connections: 2);
+    OfflineAudioContextOptions o = sizedFor(mixer: mo, channels: 2, length: 128 * 32, nodes: 3, connections: 3);
     Optional<Mixer<OfflineAudioContext>> rm = mixerOn(options: o, mixer: mo);
     Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
     isize rows = rowsHeldIn(context: m.context());
-    if (rows != 81) { return "a default mixer's make held ${rows} rows, where 81 were due: its master's and 80 voice nodes'"; }
+    if (rows != 82) { return "a default mixer's make held ${rows} rows, where 82 were due: its master's two and 80 voice nodes'"; }
     Result<RenderRequest, AudioError> started = m.context().startRendering();
     RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
     m.update();
     AudioEngineStats s = m.context().engineStats();
-    if (s.maximumNodes != 81 || s.maximumConnections != 81 || s.maximumParameters != 1120) {
-        return "after its make the context had held ${s.maximumNodes} rows, ${s.maximumConnections} connections and ${s.maximumParameters} parameters, where 81, 81 and 1120 were due";
+    if (s.maximumNodes != 82 || s.maximumConnections != 82 || s.maximumParameters != 1120) {
+        return "after its make the context had held ${s.maximumNodes} rows, ${s.maximumConnections} connections and ${s.maximumParameters} parameters, where 82, 82 and 1120 were due";
     }
     Bus master = m.master();
     Result<Bus, AudioError> rb = Bus.make(mixer: m, parent: master, options: BusOptions.make());
@@ -318,10 +326,10 @@ unsafe fn string makeDrawsThePool() {
         k = k + 1;
     }
     rows = rowsHeldIn(context: m.context());
-    if (rows != 82) { return "after forty plays the context held ${rows} rows, where 82 were due: the mixer's and the bus's"; }
+    if (rows != 84) { return "after forty plays the context held ${rows} rows, where 84 were due: the mixer's and the bus's"; }
     s = m.context().engineStats();
-    if (s.maximumNodes != 82 || s.maximumConnections != 82 || s.maximumParameters != 1120) {
-        return "after forty plays the context had held ${s.maximumNodes} rows, ${s.maximumConnections} connections and ${s.maximumParameters} parameters, where 82, 82 and 1120 were due";
+    if (s.maximumNodes != 84 || s.maximumConnections != 84 || s.maximumParameters != 1120) {
+        return "after forty plays the context had held ${s.maximumNodes} rows, ${s.maximumConnections} connections and ${s.maximumParameters} parameters, where 84, 84 and 1120 were due";
     }
     Optional<int64> after = searchedIn(context: m.context());
     int64 since = match (after) { case Some(value: n): n; case None: -1; };
@@ -372,7 +380,8 @@ fn string takenMake(OfflineAudioContextOptions options, MixerOptions mixer, cons
 // The make's refusals (decision 121), each handing the context back with nothing of the mixer's left in it: a
 // `fadeCapacity` below 0 is `NotSupported`; a context a chunk of parameters short of its voice nodes' is
 // `TooManyParameters`, a row short `TooManyNodes`, a connection short `TooManyConnections`, and with a backlog one
-// command short of its make's, nine a voice node and the master's two, `TooManyCommands`, for a mixer of one voice node
+// command short of its make's and what its master's chain holds back, nine a voice node, the master's four and that
+// one (decision 129), `TooManyCommands`, for a mixer of one voice node
 // and for one of five; each made in a context of exactly its own. More voice nodes than a context can name, 2^31 − 1
 // voices and one more, is `OutOfMemory` with nothing drawn.
 unsafe fn string makeRefusals() {
@@ -426,7 +435,8 @@ unsafe fn string makeRefusals() {
 // ---- a voice node played again -----------------------------------------------------------------------------------------
 
 // A voice node plays one voice after another, each with nothing of the last (decisions 118 and 119): a mixer of one
-// voice node, in a context of its master's, a bus's and that node's rows alone, plays
+// voice node, in a context of its master's, a bus's and that node's rows alone, two each for the master and the bus
+// (decision 129), plays
 // - a placed sound at a moving emitter, by a linear distance model, at half its level and off its pitch, into a bus at
 //   0.5, its place still gliding at its end;
 // - then an unplaced one into the master, heard at its own level in both channels for its own 256 frames;
@@ -438,7 +448,7 @@ unsafe fn string makeRefusals() {
 unsafe fn string reusedPlaysItsOwn() {
     MixerOptions mo = pooled(voices: 1, spares: 0);
     mo.seed = Optional::Some(value: 7);
-    OfflineAudioContextOptions o = sizedFor(mixer: mo, channels: 2, length: 128 * 24, nodes: 2, connections: 2);
+    OfflineAudioContextOptions o = sizedFor(mixer: mo, channels: 2, length: 128 * 24, nodes: 3, connections: 3);
     Optional<Mixer<OfflineAudioContext>> rm = mixerOn(options: o, mixer: mo);
     Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
     Bus master = m.master();
@@ -499,7 +509,7 @@ unsafe fn string reusedPlaysItsOwn() {
     why = framed(got: m.startFrame(voice: vf), want: 2048, what: "the voice by the linear model's default maximum");
     if (!why.isEmpty()) { return why; }
     isize rows = rowsHeldIn(context: m.context());
-    if (rows != 3) { return "the context held ${rows} rows after five plays, where the master's, the bus's and one voice node's were due"; }
+    if (rows != 5) { return "the context held ${rows} rows after five plays, where 5 were due: the master's two, the bus's two and one voice node's"; }
     Optional<AudioBuffer> ready = readyIn(r: r);
     AudioBuffer got = match (give ready) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
     why = holds(b: got, channel: 0, from: 512, to: 768, want: 0.25);
@@ -542,7 +552,7 @@ unsafe fn isize leastRoom(int32 kind, bool placedFirst) {
     isize room = 0;
     while (room <= 16) {
         MixerOptions mo = pooled(voices: 1, spares: 0);
-        OfflineAudioContextOptions o = sizedFor(mixer: mo, channels: 2, length: 128 * 16, nodes: 3, connections: 4);
+        OfflineAudioContextOptions o = sizedFor(mixer: mo, channels: 2, length: 128 * 16, nodes: 4, connections: 5);
         o.backlogCapacity = 64;
         Optional<Mixer<OfflineAudioContext>> rm = mixerOn(options: o, mixer: mo);
         Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return -1; } };
@@ -573,14 +583,7 @@ unsafe fn isize leastRoom(int32 kind, bool placedFirst) {
         if (!why.isEmpty()) { return -1; }
         updates(mixer: m, count: 6);
         if (m.playing(voice: one)) { return -1; }
-        isize sets = 0;
-        while (sets < 64 - room) {
-            AudioParam fp = filler.gain();
-            Result<Unit, AudioError> f = fp.setValue(value: 0.5);
-            bool sent = match (f) { case Ok(value: u): true; case Err(error: e): false; };
-            if (!sent) { return -1; }
-            sets = sets + 1;
-        }
+        if (!sendsTo(filler: filler, context: m.context(), room: room)) { return -1; }
         Voice two = Voice.none();
         if (kind == 0) { two = voiceOf(r: m.play(sound: plain), why: why, what: "the second play"); }
         if (kind == 1) { two = voiceOf(r: m.play(sound: quiet), why: why, what: "the second play"); }
@@ -868,12 +871,12 @@ unsafe fn string restTogether() {
 // ---- buses -----------------------------------------------------------------------------------------------------------
 
 // A voice node plays into the bus its voice's sound names (decision 119), cut from the one it fed and wired into this
-// one where they differ: a mixer of one voice node, in a context of four connections, the master's, two buses' and the
-// node's, plays a sound of 1 into a bus at 0.5, one into a bus at 0.25, the first again, then one into the master
+// one where they differ: a mixer of one voice node, in a context of seven connections, the master's two, two buses'
+// two each (decision 129) and the node's, plays a sound of 1 into a bus at 0.5, one into a bus at 0.25, the first again, then one into the master
 // twice, each heard at its bus's level alone, 64 frames from the frame its play's update starts.
 unsafe fn string rewiresToItsBus() {
     MixerOptions mo = pooled(voices: 1, spares: 0);
-    OfflineAudioContextOptions o = sizedFor(mixer: mo, channels: 1, length: 1280, nodes: 3, connections: 3);
+    OfflineAudioContextOptions o = sizedFor(mixer: mo, channels: 1, length: 1280, nodes: 5, connections: 5);
     Optional<Mixer<OfflineAudioContext>> rm = mixerOn(options: o, mixer: mo);
     Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
     Bus master = m.master();
@@ -915,19 +918,21 @@ unsafe fn string rewiresToItsBus() {
         k = k + 1;
     }
     AudioEngineStats s = m.context().engineStats();
-    if (s.maximumConnections != 4) { return "the context had held ${s.maximumConnections} connections, where 4 were due: the master's, two buses' and the voice node's"; }
+    if (s.maximumConnections != 7) { return "the context had held ${s.maximumConnections} connections, where 7 were due: the master's two, two buses' two each and the voice node's"; }
     return "";
 }
 
 // A bus dropped while a voice node is wired into it gives its row back once the node is at rest (decision 119), a fade
-// through it heard out first: in a context of rows for the master, one bus and one voice node, a voice of 0.5 plays
-// into a bus at 0.5, the program's bus and sound are dropped, and the voice is stopped at frame 128. Its fade is heard
-// through the bus, whole; a bus made while it fades is `TooManyNodes`; and one is made within six updates of the fade's
-// end, a sound into it then heard at its level.
+// through it heard out first, the node's seat holding the bus from the stop until its end is read (decision 129, as
+// amended on 2026-12-25): in a mixer of one bus, over a context of rows for the master, one bus and one voice node, two
+// each for the master and the bus (decision 129), a voice of 0.5 plays into a bus at 0.5, the program's bus and sound
+// are dropped, and the voice is stopped at frame 128. Its fade is heard through the bus, whole; a bus made while it
+// fades is `TooManyBuses`, its place still held; and one is made within six updates of the fade's end, a sound into it
+// then heard at its level.
 unsafe fn string droppedBusComesBack() {
     MixerOptions mo = pooled(voices: 1, spares: 0);
     mo.busCapacity = 1;
-    OfflineAudioContextOptions o = sizedFor(mixer: mo, channels: 1, length: 128 * 20, nodes: 2, connections: 2);
+    OfflineAudioContextOptions o = sizedFor(mixer: mo, channels: 1, length: 128 * 20, nodes: 3, connections: 3);
     Optional<Mixer<OfflineAudioContext>> rm = mixerOn(options: o, mixer: mo);
     Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
     Bus master = m.master();
@@ -951,7 +956,7 @@ unsafe fn string droppedBusComesBack() {
         updates(mixer: m, count: 1);
         Result<Bus, AudioError> early = Bus.make(mixer: m, parent: master, options: levelOf(gain: 0.25));
         string n = match (give early) { case Ok(value: b): "made"; case Err(error: e): named(e: e); };
-        if (n != "TooManyNodes") { return "a bus made while a fade played through the dropped one, ${k} updates in, was ${n}, not TooManyNodes"; }
+        if (n != "TooManyBuses") { return "a bus made while a fade played through the dropped one, ${k} updates in, was ${n}, not TooManyBuses: the fading voice holds its bus"; }
         k = k + 1;
     }
     // The fade ends at frame 608, in the fifth update's quantum.
@@ -987,17 +992,74 @@ unsafe fn string droppedBusComesBack() {
     return why;
 }
 
-// Sends `count` commands, each a set of `filler`'s gain, which wait in the backlog: false when one is refused.
-fn bool sends(ref GainNode filler, isize count) {
-    isize sets = 0;
-    while (sets < count) {
+// A voice the graph refuses at its start leaves its voice node holding no bus (decision 129, as amended on 2026-12-25):
+// a node at rest plays no fade out, so the bus goes with the voice. In a mixer of one bus and one voice node, over a
+// context whose backlog holds 64 commands, a play of 0.5 into a bus at 0.5, its bus and sound then dropped, is left
+// room for 0 commands, then 1, and so on, until its update starts it: each room short of what its connection, its
+// node's settings and its start take is refused on its way, those past its connection and settings at its start, on
+// the node it was given, and the voice is freed, unheard; each time a bus is made within three updates.
+unsafe fn string refusedStartHoldsNoBus() {
+    isize room = 0;
+    while (room < 8) {
+        string why = "";
+        bool started = startedWithRoom(room: room, why: why);
+        if (!why.isEmpty()) { return "with room for ${room} commands: ${why}"; }
+        if (started) { return ""; }
+        room = room + 1;
+    }
+    return "the play into the dropped bus was not started with room for 7 commands";
+}
+
+// With room for `room` commands in its context's backlog, a play into a bus at 0.5 in a mixer of one bus and one voice
+// node, its bus and sound dropped before its update: whether the update started it; and, when not, `why` says so if no
+// bus is made within three updates.
+unsafe fn bool startedWithRoom(isize room, ref string why) {
+    MixerOptions mo = pooled(voices: 1, spares: 0);
+    mo.busCapacity = 1;
+    OfflineAudioContextOptions o = sizedFor(mixer: mo, channels: 1, length: 128 * 8, nodes: 4, connections: 3);
+    o.backlogCapacity = 64;
+    Optional<Mixer<OfflineAudioContext>> rm = mixerOn(options: o, mixer: mo);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { why = "the mixer was refused"; return false; } };
+    Bus master = m.master();
+    Result<Bus, AudioError> rx = Bus.make(mixer: m, parent: master, options: levelOf(gain: 0.5));
+    Bus x = match (give rx) { case Ok(value: b): give b; case Err(error: e): { string n = named(e: e); why = "the bus was ${n}"; return false; } };
+    Result<GainNode, AudioError> rf = GainNode.make(context: m.context());
+    GainNode filler = match (give rf) { case Ok(value: g): give g; case Err(error: e): { why = "the filler was refused"; return false; } };
+    Result<Sound, AudioError> r1 = toneIn(mixer: m, frames: 2048, value: 0.5, options: SoundOptions.make());
+    Sound s = match (give r1) { case Ok(value: q): give q; case Err(error: e): { why = "the sound was refused"; return false; } };
+    why = takes(r: s.setBus(bus: x), what: "the sound's bus");
+    if (!why.isEmpty()) { return false; }
+    Result<RenderRequest, AudioError> began = m.context().startRendering();
+    RenderRequest r = match (give began) { case Ok(value: q): give q; case Err(error: e): { why = "the render was refused"; return false; } };
+    Voice v = voiceOf(r: m.play(sound: s), why: why, what: "the play into the bus");
+    if (!why.isEmpty()) { return false; }
+    letGoSound(sound: give s);
+    letGoBus(bus: give x);
+    if (!sendsTo(filler: filler, context: m.context(), room: room)) { why = "the backlog refused a set short of the room"; return false; }
+    updates(mixer: m, count: 1);
+    if (m.playing(voice: v)) { return true; }
+    int32 k = 0;
+    while (k < 3) {
+        updates(mixer: m, count: 1);
+        Result<Bus, AudioError> again = Bus.make(mixer: m, parent: master, options: levelOf(gain: 0.25));
+        bool made = match (give again) { case Ok(value: b): true; case Err(error: e): false; };
+        if (made) { return false; }
+        k = k + 1;
+    }
+    why = "no bus was made within three updates of the play's refusal: the voice node at rest held the dropped bus";
+    return false;
+}
+
+// Sends sets of `filler`'s gain, which wait in the backlog, until `context`'s backlog has room for `room` commands past
+// what its effect chains hold back (decision 129): false when one is refused.
+fn bool sendsTo(ref GainNode filler, ref OfflineAudioContext context, isize room) {
+    while (backlogRoomIn(context: context) > room) {
         AudioParam fp = filler.gain();
         Result<Unit, AudioError> f = fp.setValue(value: 0.5);
         bool sent = match (f) { case Ok(value: u): true; case Err(error: e): false; };
         if (!sent) { return false; }
-        sets = sets + 1;
     }
-    return true;
+    return backlogRoomIn(context: context) == room;
 }
 
 // A play takes a voice node already wired into its bus before any other, and one wired into a bus since dropped
@@ -1013,7 +1075,7 @@ fn bool sends(ref GainNode filler, isize count) {
 // Each play starts at its update, and is heard at its bus's level.
 unsafe fn string keepsItsWiring() {
     MixerOptions mo = pooled(voices: 2, spares: 0);
-    OfflineAudioContextOptions o = sizedFor(mixer: mo, channels: 1, length: 2048, nodes: 4, connections: 3);
+    OfflineAudioContextOptions o = sizedFor(mixer: mo, channels: 1, length: 2048, nodes: 6, connections: 5);
     o.backlogCapacity = 64;
     Optional<Mixer<OfflineAudioContext>> rm = mixerOn(options: o, mixer: mo);
     Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
@@ -1043,7 +1105,7 @@ unsafe fn string keepsItsWiring() {
     updates(mixer: m, count: 1);
     if (!m.playing(voice: vx) || !m.playing(voice: vy)) { return "the two plays into the buses were not both started at their update"; }
     updates(mixer: m, count: 3);
-    if (!sends(filler: filler, count: 64 - 3)) { return "the backlog refused a set short of its 61st"; }
+    if (!sendsTo(filler: filler, context: m.context(), room: 3)) { return "the backlog refused a set short of room for 3"; }
     Voice again = voiceOf(r: m.play(sound: sy), why: why, what: "the second play into the bus at 0.25");
     if (!why.isEmpty()) { return why; }
     updates(mixer: m, count: 1);
@@ -1053,13 +1115,13 @@ unsafe fn string keepsItsWiring() {
     updates(mixer: m, count: 3);
     letGoSound(sound: give sx);
     letGoBus(bus: give x);
-    if (!sends(filler: filler, count: 64 - 5)) { return "the backlog refused a set short of its 59th"; }
+    if (!sendsTo(filler: filler, context: m.context(), room: 5)) { return "the backlog refused a set short of room for 5"; }
     Voice top = voiceOf(r: m.play(sound: sm), why: why, what: "the play into the master");
     if (!why.isEmpty()) { return why; }
     updates(mixer: m, count: 1);
     if (!m.playing(voice: top)) { return "a play into the master was not started with room for five commands, a cut, a connection and its start"; }
     updates(mixer: m, count: 3);
-    if (!sends(filler: filler, count: 64 - 3)) { return "the backlog refused a set short of its 61st, the second time"; }
+    if (!sendsTo(filler: filler, context: m.context(), room: 3)) { return "the backlog refused a set short of room for 3, the second time"; }
     Voice last = voiceOf(r: m.play(sound: sy), why: why, what: "the third play into the bus at 0.25");
     if (!why.isEmpty()) { return why; }
     updates(mixer: m, count: 1);
@@ -1094,7 +1156,7 @@ unsafe fn string keepsItsWiring() {
 // - into the master, heard at 1.
 unsafe fn string refusedRewires() {
     MixerOptions mo = pooled(voices: 1, spares: 0);
-    OfflineAudioContextOptions o = sizedFor(mixer: mo, channels: 1, length: 3072, nodes: 3, connections: 2);
+    OfflineAudioContextOptions o = sizedFor(mixer: mo, channels: 1, length: 3072, nodes: 4, connections: 3);
     o.backlogCapacity = 64;
     Optional<Mixer<OfflineAudioContext>> rm = mixerOn(options: o, mixer: mo);
     Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
@@ -1120,7 +1182,7 @@ unsafe fn string refusedRewires() {
     InlineArray<float32>#(6) want = [1, 0, 0.5, 0, 0.5, 1];
     isize k = 0;
     while (k < 6) {
-        if (room[k] >= 0 && !sends(filler: filler, count: 64 - room[k])) { return "play ${k}: the backlog refused a set short of the room left"; }
+        if (room[k] >= 0 && !sendsTo(filler: filler, context: m.context(), room: room[k])) { return "play ${k}: the backlog refused a set short of the room left"; }
         Voice v = bused[k] ? voiceOf(r: m.play(sound: sx), why: why, what: "a play into the bus")
                            : voiceOf(r: m.play(sound: sm), why: why, what: "a play into the master");
         if (!why.isEmpty()) { return "play ${k}: ${why}"; }
@@ -1242,14 +1304,14 @@ fn float32 coordinate(ref Rng dice) { return cast<float32>(dice.nextFloat() * 10
 // master and two buses, each play at a place drawn for it, and a stop now and then. The two renders are one, every
 // frame of both channels to the bit: a voice node played again carries nothing of the voice before, and takes its
 // place in the order as the node made for the play does, so each bus and the master sum their voices as the graph made
-// by hand sums them. The mixer's context holds its nine rows throughout, and its audio side runs no whole search of
+// by hand sums them. The mixer's context holds its twelve rows throughout, and its audio side runs no whole search of
 // its order once the buses are made.
 unsafe fn string heldToTheLowerTier() {
     int64 quanta = 320;
     uint64 seed = 20261220;
     MixerOptions mo = pooled(voices: 3, spares: 3);
     mo.seed = Optional::Some(value: seed);
-    OfflineAudioContextOptions o = sizedFor(mixer: mo, channels: 2, length: quanta * 128, nodes: 3, connections: 3);
+    OfflineAudioContextOptions o = sizedFor(mixer: mo, channels: 2, length: quanta * 128, nodes: 5, connections: 5);
     Optional<Mixer<OfflineAudioContext>> rm = mixerOn(options: o, mixer: mo);
     Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
     OfflineAudioContextOptions ho = OfflineAudioContextOptions.make(length: quanta * 128, sampleRate: 48000);
@@ -1400,7 +1462,7 @@ unsafe fn string heldToTheLowerTier() {
     }
     if (plays < 100 || stops < 10) { return "the case made ${plays} plays and ${stops} stops, where at least 100 and 10 were due"; }
     isize rows = rowsHeldIn(context: m.context());
-    if (rows != 9) { return "the mixer's context held ${rows} rows after ${plays} plays, where 9 were due: the master's, two buses' and six voice nodes'"; }
+    if (rows != 12) { return "the mixer's context held ${rows} rows after ${plays} plays, where 12 were due: the master's two, two buses' two each and six voice nodes'"; }
     Optional<int64> after = searchedIn(context: m.context());
     int64 since = match (after) { case Some(value: n): n; case None: -2; };
     if (since != searched) { return "the audio side had searched its order ${since} times after ${plays} plays, where ${searched} were before them"; }
@@ -1432,6 +1494,8 @@ unsafe fn void poolTests(ref Tally t) {
               why: rewiresToItsBus());
     t.verdict(name: "pool: a bus dropped while a voice node fades through it is heard out, and its row comes back once the node is at rest",
               why: droppedBusComesBack());
+    t.verdict(name: "pool: a voice the graph refuses at its start leaves its voice node holding no bus, the bus dropped made again",
+              why: refusedStartHoldsNoBus());
     t.verdict(name: "pool: a play takes the voice node wired into its bus, then one wired into a dropped bus, before another bus's",
               why: keepsItsWiring());
     t.verdict(name: "pool: a play refused at its node's cut leaves the node wired where it was, and one refused at its connection wired into none, the next play wiring it",

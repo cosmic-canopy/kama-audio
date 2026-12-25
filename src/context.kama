@@ -32,13 +32,13 @@ type enum AudioError implements Error {
     public const fn string message() {
         return match (this) {
             case NotSupported: "an option is outside what Web Audio allows: 1 to 32 channels, a length of at least one frame, a sample rate from 3,000 to 768,000 Hz, 1 to 32 channels a node, at least one of each declared capacity but a mixer's buses and emitters, from 0, an even count of parameters from 0, a panner's equal-power panning, and a sound of at least one variation with a weight above 0";
-            case OutOfMemory: "the program's memory had no room: for a context's declared capacities, a buffer's samples, or a mixer's or a sound's state";
+            case OutOfMemory: "the program's memory had no room: for a context's declared capacities, a buffer's samples, a node's state, a mixer's or a sound's state, or an effect's place in an effect chain";
             case TooManyNodes: "every node row the context declared is held; a dropped node's row comes back once the audio side frees it";
-            case TooManyCommands: "the context's backlog is full: every command it declared is waiting for the next flush";
+            case TooManyCommands: "the context's backlog is full: every command it declared is waiting for the next flush, or held back for an effect chain's cut, one a connection of its path (decision 129)";
             case TooManyConnections: "every connection the context declared is held; a freed node's connections come back once the way back is read";
-            case InvalidAccess: "the node belongs to another context: nodes connect only within their own, as in Web Audio; or the sound, the bus or the emitter to another mixer, which plays only its own";
-            case InvalidState: "the render is not in a state for the call, as Web Audio's InvalidStateError: started already, not started, or a suspend's frame at or before the current time, at or past the end, or taken";
-            case IndexSize: "an index is out of bounds, as Web Audio's IndexSizeError: a channel a buffer does not have, a frame below 0, or the input of a node that has none";
+            case InvalidAccess: "the node belongs to another context: nodes connect only within their own, as in Web Audio; or the sound, the bus or the emitter to another mixer, which plays only its own; or an effect chain's effect is the destination, one of its own ends, or a node it does not hold to remove (decision 129)";
+            case InvalidState: "the render is not in a state for the call, as Web Audio's InvalidStateError: started already, not started, or a suspend's frame at or before the current time, at or past the end, or taken; or a node an effect chain holds already, for another chain or the same one (decision 129)";
+            case IndexSize: "an index is out of bounds, as Web Audio's IndexSizeError: a channel a buffer does not have, a frame below 0, or the input of a node that has none, an effect chain's effect or end among them, or an effect's index below 0 (decision 129)";
             case TooManySuspends: "every suspend the context declared is scheduled; one is free again once the render reaches it";
             case Range: "a value is outside its range, as Web Audio's RangeError: a time negative, not finite, or past 2^51 frames, a parameter's value not finite, an exponential ramp to 0, a time constant below 0, or a panner's refDistance or rolloffFactor below 0, its maxDistance not above 0, or any of them not finite, or a sound's weight, gain or fade below 0 or not finite or its priority outside 0 to 256, or a placed sound's distance settings as a panner's, or a bus's gain below 0 or not finite, or a bus's, an emitter's or the listener's smoothing time below 0, not finite or past 2^51 frames, or an emitter's, a play's or the listener's position or orientation not finite";
             case TooManyEvents: "every automation event the context declared is held; an event leaves once the render has passed it and the one after it has begun";
@@ -164,6 +164,8 @@ type resource OfflineAudioContext implements BaseAudioContext {
     friend audiotests::audioEventsIn[audioEvents];
     friend audiotests::buffersHeldIn[buffersHeld];
     friend audiotests::audioBuffersIn[audioBuffers];
+    friend audiotests::linksHeldIn[linksHeld];
+    friend audiotests::backlogRoomIn[backlogRoom];
 
     private ctor adopt(Shared<ContextState, AudioMemory> state, Shared<OfflineRender, AudioMemory> render, int32 channels,
                        int64 frames) {
@@ -359,6 +361,12 @@ type resource OfflineAudioContext implements BaseAudioContext {
     private unsafe const fn int64 homeOf(ref AudioBuffer buffer) { return this.state.homeOf(buffer: buffer); }
 
     private const fn int64 indexPlaces() { return this.state.indexPlaces(); }
+
+    // The connections the program side holds, and the commands its backlog can take past what the effect chains hold
+    // back for their cuts (decision 129).
+    private const fn isize linksHeld() { return this.state.linksHeld(); }
+
+    private const fn isize backlogRoom() { return this.state.backlogRoom(); }
 
     // The copies its render has made into its output so far (AUD-44): the tests' seam.
     private const fn int64 copiesMade() { return this.render.copies(); }

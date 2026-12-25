@@ -15,10 +15,11 @@
 //   of bounds); a full backlog, as `TooManyCommands`; and every declared connection held, as `TooManyConnections`
 //   (decision 6).
 // - **`numberOfInputs()` and `numberOfOutputs()`** are Web Audio's: a source has no input.
-// - **`linkFor(key:)`** is the node's context and id. Its key's type is in `audio::graph`, so only the package can
-//   call it.
+// - **`linkFor(key:)`** is the node's context and id, and **`holdFor(key:)`** a counted copy of its handle, the
+//   destination's counting nothing, as no row holds it: what an `EffectChain` holds of its nodes (decision 129). Their
+//   key's type is in `audio::graph`, so only the package can call them.
 
-import { audio::graph::NodeLink, audio::graph::ContextKey, AudioError };
+import { audio::graph::NodeLink, audio::graph::NodeHold, audio::graph::ContextKey, AudioError };
 
 export { AudioNode };
 
@@ -36,4 +37,6 @@ type contract AudioNode for resource {
     const fn int32 numberOfOutputs();
 
     const fn NodeLink linkFor(ContextKey key);
+
+    fn Optional<NodeHold> holdFor(ContextKey key);
 }

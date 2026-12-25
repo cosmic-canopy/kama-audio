@@ -543,6 +543,18 @@
           },
           "code": 166581,
           "why": "AUD-30's second part, step 5b (decision 128): Web Audio's BiquadFilterNode, a node's state and its tail, which the engine's render carries it whatever a program makes, as it does the stereo panner. On the loop's isolated build the filter's render is 1,736 B of the 2,878 (its two loops, a steady quantum's and one at every frame, and its coefficients) and the program side's draw of a node's state 81 B, each measured by taking it out; the rest, about 1,060 B, is the kind's arms, the engine's handling of a node's state and its tail, and the context's blocks by node row. Here the page's wasm is 3,079 B more and its worklet's instance 2,830, each holding the engine, the worklet's with the far side's state, and the JS 14 B less."
+        },
+        {
+          "date": "2026-12-25",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 98927,
+            "loop.js": 13810,
+            "loop-worklet.js": 53942
+          },
+          "code": 166679,
+          "why": "AUD-30's second part, step 5c (decision 129): the lower tier's EffectChain, which the loop does not use and does not carry; what it carries is the context's send checking the backlog's room less what effect chains hold back for their cuts itself, so no command can take that room, where its callers' own checks came before, at each of its 33 sites: 74 B of the worklet's instance after brotli, measured by taking it out; the wasm's 12 B and the JS's 12 more were not taken apart."
         }
       ]
     },
@@ -1043,6 +1055,17 @@
           },
           "code": 112262,
           "why": "AUD-30's second part, step 5b (decision 128): Web Audio's BiquadFilterNode, a node's state and its tail, which the engine's render carries it whatever a program makes, as it does the stereo panner. On the loop's isolated build the filter's render is 1,736 B of the 2,878 (its two loops, a steady quantum's and one at every frame, and its coefficients) and the program side's draw of a node's state 81 B, each measured by taking it out; the rest, about 1,060 B, is the kind's arms, the engine's handling of a node's state and its tail, and the context's blocks by node row. Here the wasm is 2,878 B more and the JS 1 B."
+        },
+        {
+          "date": "2026-12-25",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 98943,
+            "loop.js": 13664
+          },
+          "code": 112607,
+          "why": "AUD-30's second part, step 5c (decision 129): the context's send checking the backlog's room less what effect chains hold back for their cuts itself, so no command can take that room, at each of its 33 sites: 340 B of the 345 after brotli, measured by taking it out; the isolated build's one wasm carries the program side and the audio side together."
         }
       ]
     },
@@ -1576,6 +1599,18 @@
           },
           "code": 164982,
           "why": "AUD-30's second part, step 5b (decision 128): Web Audio's BiquadFilterNode, a node's state and its tail, which the engine's render carries it whatever a program makes, as it does the stereo panner. On the loop's isolated build the filter's render is 1,736 B of the 2,878 (its two loops, a steady quantum's and one at every frame, and its coefficients) and the program side's draw of a node's state 81 B, each measured by taking it out; the rest, about 1,060 B, is the kind's arms, the engine's handling of a node's state and its tail, and the context's blocks by node row. Here the page's wasm is 3,101 B more and its worklet's instance 2,830, each holding the engine, the worklet's with the far side's state, and the JS 5 B less."
+        },
+        {
+          "date": "2026-12-25",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 97430,
+            "loop.js": 13810,
+            "loop-worklet.js": 53942
+          },
+          "code": 165182,
+          "why": "AUD-30's second part, step 5c (decision 129): as the page build's, the context's send checking the backlog's room less what effect chains hold back itself, 74 B of the worklet's instance after brotli, measured by taking it out; the wasm's 139 B more were not taken apart, the check taken out leaving it 46 B more still, and the JS is 13 B less."
         }
       ]
     }

@@ -399,6 +399,18 @@
           },
           "code": 202619,
           "why": "AUD-30's second part, step 5b (decision 128): Web Audio's BiquadFilterNode, a node's state and its tail, which the engine's render carries it whatever a program makes, as it does the stereo panner. On the loop's isolated build the filter's render is 1,736 B of the 2,878 (its two loops, a steady quantum's and one at every frame, and its coefficients) and the program side's draw of a node's state 81 B, each measured by taking it out; the rest, about 1,060 B, is the kind's arms, the engine's handling of a node's state and its tail, and the context's blocks by node row. Here the page's wasm is 3,310 B more and its worklet's instance 2,847, each holding the engine, the worklet's with the far side's state, and the JS 5 B less; sfx makes no filter until step 5c."
+        },
+        {
+          "date": "2026-12-25",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 138148,
+            "sfx.js": 13913,
+            "sfx-worklet.js": 53919
+          },
+          "code": 205980,
+          "why": "AUD-30's second part, step 5c (decision 129): every bus is its input into its level through an EffectChain, whose make and drop each bus carries, a bus is one counted handle to its state, and the mixer's voice nodes hold the bus of a voice that left them fading (as amended on 2026-12-25): 1,706 B after brotli, measured with the scene's effects taken out; the steps' bus carrying a lowpass at 3 kHz and a stereo panner, their makes and the chain's add, 1,655 B more. The worklet's instance is 5 B more and the JS 24 B less."
         }
       ]
     },
@@ -767,6 +779,17 @@
           },
           "code": 148588,
           "why": "AUD-30's second part, step 5b (decision 128): Web Audio's BiquadFilterNode, a node's state and its tail, which the engine's render carries it whatever a program makes, as it does the stereo panner. On the loop's isolated build the filter's render is 1,736 B of the 2,878 (its two loops, a steady quantum's and one at every frame, and its coefficients) and the program side's draw of a node's state 81 B, each measured by taking it out; the rest, about 1,060 B, is the kind's arms, the engine's handling of a node's state and its tail, and the context's blocks by node row. Here the wasm is 3,242 B more and the JS 10 B; sfx makes no filter until step 5c."
+        },
+        {
+          "date": "2026-12-25",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 138304,
+            "sfx.js": 13746
+          },
+          "code": 152050,
+          "why": "AUD-30's second part, step 5c (decision 129): as the page build's, every bus's EffectChain, its handle and the voice nodes' hold of a fading voice's bus, and the steps' bus carrying a lowpass and a stereo panner, 3,444 B of the wasm after brotli and 18 of the JS, not taken apart here."
         }
       ]
     }

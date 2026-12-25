@@ -5,6 +5,40 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- A bus's effects, on the lower tier's effect chain (AUD-30's second part, step 5c, decision 129, 2026-12-24 and 25):
+  `audio::EffectChain`, new, and `Bus.addEffect(node:)`, `insertEffect(node:, at:)`, `removeEffect(node:)` and
+  `effectCount()`, new.
+  - `EffectChain.make(from:, to:)` connects `from` to `to` and holds both; `add(node:)`, `insert(node:, at:)`,
+    `remove(node:)` and `count()` put a node of the same context into the path or take it out, rewiring only its two
+    neighbours, so each effect keeps its state. It holds each of its nodes, and a node is in one chain at most. Its drop
+    cuts its whole path at once, with room in the backlog it held back for that cut, one command a connection. Each
+    effect's place is one block of the context's memory.
+  - Refused, changing nothing: the destination, a node of another context and one of the chain's own ends,
+    `InvalidAccess`; a source or an index below 0, `IndexSize`; a node a chain holds, `InvalidState`; a removal of a node
+    it does not hold, `InvalidAccess`; and the backlog's room, the connections' and the context's memory, as
+    `TooManyCommands`, `TooManyConnections` and `OutOfMemory`.
+  - Every bus, the master too, is now its input, a `GainNode` at 1, into its level, its effects between them: two node
+    rows and two connections, where it took one of each. A mixer at the defaults takes 82 rows and 82 connections. A
+    mixer's make sends 725 commands, and its master's chain holds one back. Voices play into a bus's input.
+  - The backlog's room a context reports, and the room `TooManyCommands` counts, is what its effect chains do not hold.
+  - A voice stopped, stolen or gone virtual leaves its bus held by the voice node it played on until an update reads
+    that node's end, so a fade through a bus the program dropped is heard out. Until then the bus keeps its place and
+    its effects: a bus made at a full `busCapacity` in that fade is `TooManyBuses`, and an effect it held is
+    `InvalidState` to another chain.
+  - A `Bus` is one counted handle to its state, which holds its two nodes: 8 bytes natively, 4 on wasm32.
+  - `examples/sfx`'s steps' bus carries a lowpass at 3 kHz and a stereo panner at -0.25, and its golden is recorded
+    again for that.
+  - Its costs:
+    - a context is 8 bytes more natively and the same on wasm32;
+    - sfx's mixer and scene draw 23,264 bytes less natively and 13,872 less on wasm32, since each voice's copy of its
+      bus is now one pointer;
+    - the loop's web code is 98 bytes more after brotli on its page build, 200 without WAV and 345 isolated, most of
+      it the context's send checking the room the chains hold back;
+    - sfx's web code is 3,361 bytes more on its page build, 1,706 of them every bus's chain and 1,655 its two
+      effects, and 3,462 more isolated.
+  - Held by fifteen `effects` cases, each render held to the bit against the lower tier wired by hand or the same mix
+    with the program's handles kept, and a `pool` case of a start the graph refuses, its voice node holding no bus.
+
 - Web Audio's `BiquadFilterNode`, and a node's state and tail (AUD-30's second part, step 5b, decision 128,
   2026-12-24): `BiquadFilterNode`, `BiquadFilterOptions` and `BiquadFilterType`, new.
   - `BiquadFilterNode.make(context:, options:)`, Web Audio's defaults, `Range` for an option not finite;

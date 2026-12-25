@@ -1,0 +1,1303 @@
+// effects: a bus's effects, audio::sound::Bus's `addEffect`, `insertEffect`, `removeEffect` and `effectCount`, on the
+// lower tier's audio::EffectChain (AUD-30's second part, step 5c; AGENTS.audio.md decision 129).
+// - Every bus, the master too, is two GainNodes of the mixer's context, its input at 1 into its level, its effects
+//   between them: two rows and two connections, and one command of the backlog's room held back for its chain's cut,
+//   one more for each effect.
+// - A bus's mix is heard through its effects in order, then its level, to the bit as the lower tier wired by hand hears
+//   it: an add appends, an insert at 0, in the middle or past the end puts each where its index says, and a removal
+//   takes the node itself out; a child bus's mix passes its parent's effects, and the master's carry every bus.
+// - Each effect keeps its state through its neighbours' changes: a filter rings on to the bit as gains at 1 come and go
+//   on each side of it.
+// - The chain holds its effects: an effect the program dropped is heard as one it kept. A bus's drop cuts its chain's
+//   whole path at once, with the room it held back, the backlog full or not, so each effect is free for another bus.
+//   A voice stopped after its bus was dropped holds the bus on its node until the node's end is read, as one gone
+//   virtual and then stopped does, so its fade is heard out through the bus's effects, which are free once it goes
+//   (decision 129, as amended on 2026-12-25).
+// - A refusal changes nothing: the destination, a node of another context, one of the same id there, InvalidAccess; a
+//   source or an index below 0, IndexSize; a node a chain holds, InvalidState; a removal of a node the chain does not
+//   hold, InvalidAccess; TooManyCommands and TooManyConnections at their exact boundaries; OutOfMemory with no room in
+//   the context's memory for an effect's place, which is drawn at its add, one block, and given back at its removal.
+// - The lower tier's EffectChain alone: a chain into the destination heard as the same nodes wired by hand, its own ends
+//   refused as effects, its make's refusals, and a connection held already taken as it is and cut at its drop.
+
+import { Tally, named, takes, refuses, holds, roomFor, readyIn, bufferOf, rendered, rowsHeldIn, linksHeldIn,
+         backlogRoomIn, countedIn, flushIn,
+         audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer,
+         audio::RenderRequest, audio::AudioMemory, audio::AudioParam, audio::GainNode, audio::BiquadFilterNode,
+         audio::BiquadFilterOptions, audio::BiquadFilterType, audio::StereoPannerNode, audio::StereoPannerOptions,
+         audio::ConstantSourceNode, audio::ConstantSourceOptions, audio::AudioBufferSourceNode,
+         audio::AudioBufferSourceOptions, audio::AudioDestinationNode, audio::EffectChain,
+         audio::sound::Mixer, audio::sound::MixerOptions, audio::sound::Refusal, audio::sound::Sound,
+         audio::sound::SoundOptions, audio::sound::Variation, audio::sound::Voice, audio::sound::Bus,
+         audio::sound::BusOptions, std::collections::DynamicArray, std::math::sin };
+
+export { busEffectsTests };
+
+comptime float64 PI = 3.141592653589793;
+comptime int64 LENGTH = 1024;   // the frames each render runs, 8 updates of 128
+comptime int64 PLAYED = 512;    // the frames its sound plays, so a filter rings on after it
+
+// ---- helpers ----------------------------------------------------------------------------------------------------------
+
+// A mixer of two voices, one voice node more for a fade, 8 sounds and 4 buses under its master, over an offline context
+// of `channels` channels and LENGTH frames at 48 kHz, 128 an update, of `nodes` rows and `connections` connections past
+// what the mixer takes, holding `backlog` commands waiting, the context's state drawn from `memory`; or none.
+fn Optional<Mixer<OfflineAudioContext>> mixerOf(int32 channels, isize nodes, isize connections, isize backlog,
+                                                AudioMemory memory) {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: LENGTH, sampleRate: 48000);
+    o.numberOfChannels = channels;
+    o.framesPerUpdate = 128;
+    o.nodeCapacity = nodes;
+    o.connectionCapacity = connections;
+    o.backlogCapacity = backlog;
+    o.bufferCapacity = 8;
+    o.memory = memory;
+    MixerOptions m = MixerOptions.make();
+    m.voiceCapacity = 2;
+    m.fadeCapacity = 1;
+    m.soundCapacity = 8;
+    m.busCapacity = 4;
+    roomFor(o: o, mixer: m);
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return Optional::None; } };
+    Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> rm = Mixer.make(context: give context, options: m);
+    return match (give rm) { case Ok(value: x): Optional::Some(value: give x); case Err(error: e): Optional::None; };
+}
+
+// The same, of 32 rows, 64 connections and 256 commands, room for the first update's whole flush, its state drawn from
+// the global heap.
+fn Optional<Mixer<OfflineAudioContext>> roomyOf(int32 channels) {
+    return mixerOf(channels: channels, nodes: 32, connections: 64, backlog: 256, memory: AudioMemory.global());
+}
+
+// A context of `channels` channels and LENGTH frames at 48 kHz, rendering them in one update, for the lower tier wired
+// by hand, of `nodes` rows and `connections` connections; or none.
+fn Optional<OfflineAudioContext> sizedOf(int32 channels, isize nodes, isize connections) {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: LENGTH, sampleRate: 48000);
+    o.numberOfChannels = channels;
+    o.framesPerUpdate = LENGTH;
+    o.nodeCapacity = nodes;
+    o.connectionCapacity = connections;
+    o.backlogCapacity = 64;
+    o.bufferCapacity = 4;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    return match (give made) { case Ok(value: c): Optional::Some(value: give c); case Err(error: e): Optional::None; };
+}
+
+// The same of 16 rows and 16 connections.
+fn Optional<OfflineAudioContext> byHandOf(int32 channels) { return sizedOf(channels: channels, nodes: 16, connections: 16); }
+
+// A bus's options at `gain`, gliding over 10 ms.
+fn BusOptions atLevel(float32 gain) {
+    BusOptions o = BusOptions.make();
+    o.gain = gain;
+    return o;
+}
+
+// A mono buffer of PLAYED frames at 48 kHz, two tones over an offset, so a filter's state shows in every frame: frame k
+// is 0.4 sin(2π 440 k / 48000) + 0.3 sin(2π 3100 k / 48000 + 1) + 0.1, rounded once; or none.
+unsafe fn Optional<AudioBuffer> waveBuffer() {
+    Optional<AudioBuffer> made = bufferOf(channels: 1, length: PLAYED, rate: 48000);
+    AudioBuffer b = match (give made) { case Some(value: x): give x; case None: { return Optional::None; } };
+    DynamicArray<float32> values = DynamicArray::<float32>.withCapacity(capacity: cast<isize>(PLAYED));
+    int64 k = 0;
+    while (k < PLAYED) {
+        float64 t = cast<float64>(k) / 48000.0;
+        float64 v = 0.4 * sin(x: 2.0 * PI * 440.0 * t) + 0.3 * sin(x: 2.0 * PI * 3100.0 * t + 1.0) + 0.1;
+        values.add(item: cast<float32>(v));
+        k = k + 1;
+    }
+    Result<Unit, AudioError> r = b.copyToChannel(source: values.view(), channelNumber: 0, bufferOffset: 0);
+    bool copied = match (r) { case Ok(value: u): true; case Err(error: e): false; };
+    if (!copied) { return Optional::None; }
+    return Optional::Some(value: give b);
+}
+
+// A sound in `mixer` of the one variation `buffer`, at a gain of 1.
+unsafe fn Result<Sound, AudioError> soundOf(ref Mixer<OfflineAudioContext> mixer, ref AudioBuffer buffer) {
+    DynamicArray<Variation> list = DynamicArray::<Variation>.empty();
+    list.add(item: Variation.make(buffer: copy buffer, weight: 1));
+    return Sound.make(mixer: mixer, variations: list.view(), options: SoundOptions.make());
+}
+
+// A gain at `value` in `context`, or none.
+fn Optional<GainNode> gainOf(ref OfflineAudioContext context, float32 value) {
+    Result<GainNode, AudioError> made = GainNode.make(context: context);
+    GainNode g = match (give made) { case Ok(value: x): give x; case Err(error: e): { return Optional::None; } };
+    AudioParam p = g.gain();
+    Result<Unit, AudioError> set = p.setValue(value: value);
+    bool taken = match (set) { case Ok(value: u): true; case Err(error: e): false; };
+    if (!taken) { return Optional::None; }
+    return Optional::Some(value: give g);
+}
+
+// A filter of `shape` at `frequency`, `q` and `gain` in `context`, or none.
+fn Optional<BiquadFilterNode> filterOf(ref OfflineAudioContext context, BiquadFilterType shape, float32 frequency, float32 q,
+                                       float32 gain) {
+    BiquadFilterOptions o = BiquadFilterOptions.make();
+    o.type = shape;
+    o.frequency = frequency;
+    o.Q = q;
+    o.gain = gain;
+    Result<BiquadFilterNode, AudioError> made = BiquadFilterNode.make(context: context, options: o);
+    return match (give made) { case Ok(value: x): Optional::Some(value: give x); case Err(error: e): Optional::None; };
+}
+
+// A stereo panner at `pan` in `context`, or none.
+fn Optional<StereoPannerNode> pannerOf(ref OfflineAudioContext context, float32 pan) {
+    StereoPannerOptions o = StereoPannerOptions.make();
+    o.pan = pan;
+    Result<StereoPannerNode, AudioError> made = StereoPannerNode.make(context: context, options: o);
+    return match (give made) { case Ok(value: x): Optional::Some(value: give x); case Err(error: e): Optional::None; };
+}
+
+// A constant of 0.5 in `context`, not started, or none.
+fn Optional<ConstantSourceNode> constantOf(ref OfflineAudioContext context) {
+    ConstantSourceOptions o = ConstantSourceOptions.make();
+    o.offset = 0.5;
+    Result<ConstantSourceNode, AudioError> made = ConstantSourceNode.make(context: context, options: o);
+    return match (give made) { case Ok(value: x): Optional::Some(value: give x); case Err(error: e): Optional::None; };
+}
+
+// A source in `context` playing `buffer` from frame 0, connected to nothing yet; or none.
+unsafe fn Optional<AudioBufferSourceNode> sourceOf(ref OfflineAudioContext context, ref AudioBuffer buffer) {
+    Result<AudioBufferSourceNode, AudioError> made = AudioBufferSourceNode.make(context: context, options: AudioBufferSourceOptions.make());
+    AudioBufferSourceNode s = match (give made) { case Ok(value: n): give n; case Err(error: e): { return Optional::None; } };
+    Result<Unit, AudioError> set = s.setBuffer(buffer: copy buffer);
+    Result<Unit, AudioError> begun = s.start(when: 0.0, offset: 0.0, duration: Optional::None);
+    bool ok = match (set) { case Ok(value: u): true; case Err(error: e): false; };
+    bool started = match (begun) { case Ok(value: u): true; case Err(error: e): false; };
+    if (!ok || !started) { return Optional::None; }
+    return Optional::Some(value: give s);
+}
+
+// `why` set to what a call answered, when it was refused and `why` was empty.
+fn void noted(ref string why, Result<Unit, AudioError> r, const ref string what) {
+    if (!why.isEmpty()) { return; }
+    why = takes(r: r, what: what);
+}
+
+// `why` set to how many effects `bus` counted, when it was empty and they were not `want`.
+fn void counted(ref string why, ref Bus bus, isize want, const ref string what) {
+    if (!why.isEmpty()) { return; }
+    isize n = bus.effectCount();
+    if (n != want) { why = "the bus counted ${n} effects ${what}, where ${want} were due"; }
+}
+
+// "" when a chain's make was refused with the error named `want`, or why not; a chain made dropped.
+fn string chainRefused(Result<EffectChain, AudioError> r, const ref string want, const ref string what) {
+    return match (give r) {
+        case Ok(value: x): "${what} was made where ${want} was due";
+        case Err(error: e): { string n = named(e: e); if (n == want) { return ""; } return "${what} was ${n}, not ${want}"; }
+    };
+}
+
+// Runs `count` updates of `mixer`.
+fn void updates(ref Mixer<OfflineAudioContext> mixer, int64 count) {
+    int64 k = 0;
+    while (k < count) {
+        mixer.update();
+        k = k + 1;
+    }
+}
+
+// The end of a handle: it is moved in, and dropped when this returns.
+fn void letGoBus(Bus bus) { }
+
+fn void letGoChain(EffectChain chain) { }
+
+// The voice a play answered, or none, `why` saying what it answered instead.
+fn Voice playedFrom(Result<Voice, AudioError> r, ref string why) {
+    return match (r) {
+        case Ok(value: v): v;
+        case Err(error: e): { string n = named(e: e); why = "the play was ${n}"; return Voice.none(); }
+    };
+}
+
+// "" when `voice` started at frame 0, as a later update read it, or where it did: a start the graph refused at its
+// update, with no room, frees the voice unheard, and its render would be silence.
+fn string startedAtZero(ref Mixer<OfflineAudioContext> mixer, Voice voice) {
+    Optional<int64> began = mixer.startFrame(voice: voice);
+    int64 at = match (began) { case Some(value: f): f; case None: -1; };
+    if (at != 0) { return "the play started at frame ${at}, where 0 was due"; }
+    return "";
+}
+
+// The render of `mixer` once `sound` has played on `bus` from frame 0, LENGTH frames; or none, `why` saying why.
+unsafe fn Optional<AudioBuffer> heardOn(ref Mixer<OfflineAudioContext> mixer, ref Sound sound, ref Bus bus, ref string why) {
+    Result<RenderRequest, AudioError> started = mixer.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { why = "the render was refused"; return Optional::None; } };
+    why = takes(r: sound.setBus(bus: bus), what: "the sound's bus");
+    if (!why.isEmpty()) { return Optional::None; }
+    Voice v = playedFrom(r: mixer.play(sound: sound), why: why);
+    if (!why.isEmpty()) { return Optional::None; }
+    updates(mixer: mixer, count: LENGTH / 128);
+    why = startedAtZero(mixer: mixer, voice: v);
+    if (!why.isEmpty()) { return Optional::None; }
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    if (ready.isNone()) { why = "the render was not ready"; }
+    return ready;
+}
+
+// Frames `at` to `at` + 256 of `channel` of `b` into `into`: false when the buffer refused the copy.
+unsafe fn bool sliceOf(ref AudioBuffer b, int32 channel, int64 at, ref InlineArray<float32>#(256) into) {
+    bool copied = false;
+    borrow into.viewMut() as v {
+        Result<Unit, AudioError> r = b.copyFromChannel(destination: v, channelNumber: channel, bufferOffset: at);
+        copied = match (r) { case Ok(value: u): true; case Err(error: e): false; };
+    }
+    return copied;
+}
+
+// Channel 0 of `b`'s LENGTH frames as a mono buffer, or none.
+unsafe fn Optional<AudioBuffer> monoOf(ref AudioBuffer b) {
+    Optional<AudioBuffer> made = bufferOf(channels: 1, length: LENGTH, rate: 48000);
+    AudioBuffer mono = match (give made) { case Some(value: x): give x; case None: { return Optional::None; } };
+    DynamicArray<float32> values = DynamicArray::<float32>.withCapacity(capacity: cast<isize>(LENGTH));
+    int64 at = 0;
+    while (at < LENGTH) {
+        InlineArray<float32>#(256) slice = [0.0; (256)];
+        if (!sliceOf(b: b, channel: 0, at: at, into: slice)) { return Optional::None; }
+        isize i = 0;
+        while (i < 256) {
+            values.add(item: slice[i]);
+            i = i + 1;
+        }
+        at = at + 256;
+    }
+    Result<Unit, AudioError> r = mono.copyToChannel(source: values.view(), channelNumber: 0, bufferOffset: 0);
+    bool copied = match (r) { case Ok(value: u): true; case Err(error: e): false; };
+    if (!copied) { return Optional::None; }
+    return Optional::Some(value: give mono);
+}
+
+// What a bus's input hears in a mixer of `channels` channels: the wave played once from frame 0 on a bus at 1 with no
+// effects, rendered, channel 0 alone, as the voices' mix is mono; or none, `why` saying why.
+unsafe fn Optional<AudioBuffer> busInputOf(int32 channels, ref string why) {
+    Optional<Mixer<OfflineAudioContext>> rm = roomyOf(channels: channels);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { why = "the plain mixer was refused"; return Optional::None; } };
+    Bus master = m.master();
+    Result<Bus, AudioError> rb = Bus.make(mixer: m, parent: master, options: atLevel(gain: 1));
+    Bus bus = match (give rb) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); why = "the plain bus was ${n}"; return Optional::None; } };
+    Optional<AudioBuffer> rw = waveBuffer();
+    AudioBuffer w = match (give rw) { case Some(value: x): give x; case None: { why = "the wave was refused"; return Optional::None; } };
+    Result<Sound, AudioError> rs = soundOf(mixer: m, buffer: w);
+    Sound s = match (give rs) { case Ok(value: x): give x; case Err(error: e): { why = "the plain sound was refused"; return Optional::None; } };
+    Optional<AudioBuffer> heard = heardOn(mixer: m, sound: s, bus: bus, why: why);
+    AudioBuffer got = match (give heard) { case Some(value: x): give x; case None: { return Optional::None; } };
+    Optional<AudioBuffer> mono = monoOf(b: got);
+    if (mono.isNone()) { why = "the plain render's channel 0 was refused"; }
+    return mono;
+}
+
+// The largest magnitude among `channel`'s LENGTH frames of `b`, or -1 when the buffer refused a copy.
+unsafe fn float32 peakOf(ref AudioBuffer b, int32 channel) {
+    float32 most = 0;
+    int64 at = 0;
+    while (at < LENGTH) {
+        InlineArray<float32>#(256) slice = [0.0; (256)];
+        if (!sliceOf(b: b, channel: channel, at: at, into: slice)) { return -1; }
+        isize i = 0;
+        while (i < 256) {
+            float32 v = slice[i] < 0 ? -slice[i] : slice[i];
+            if (v > most) { most = v; }
+            i = i + 1;
+        }
+        at = at + 256;
+    }
+    return most;
+}
+
+// "" when `got` holds `want`'s every sample of its first `channels` channels over LENGTH frames to the bit, each channel
+// heard, or the first that differs; `want` is the reference, such as the lower tier wired by hand.
+unsafe fn string sameBits(ref AudioBuffer want, ref AudioBuffer got, int32 channels, const ref string what) {
+    int32 ch = 0;
+    while (ch < channels) {
+        float32 peak = peakOf(b: want, channel: ch);
+        if (!(peak > 0.01)) { return "${what}: the reference peaked at ${peak} in channel ${ch}, where a sound was due"; }
+        int64 at = 0;
+        while (at < LENGTH) {
+            InlineArray<float32>#(256) a = [0.0; (256)];
+            InlineArray<float32>#(256) b = [0.0; (256)];
+            if (!sliceOf(b: want, channel: ch, at: at, into: a) || !sliceOf(b: got, channel: ch, at: at, into: b)) {
+                return "${what}: a render refused a copy at frame ${at}";
+            }
+            isize i = 0;
+            while (i < 256) {
+                if (bitcast<uint32>(a[i]) != bitcast<uint32>(b[i])) {
+                    int64 frame = at + cast<int64>(i);
+                    float32 x = a[i];
+                    float32 y = b[i];
+                    return "${what}: channel ${ch} at frame ${frame} held ${y} where the reference held ${x}";
+                }
+                i = i + 1;
+            }
+            at = at + 256;
+        }
+        ch = ch + 1;
+    }
+    return "";
+}
+
+// What a refusal leaves as it was: the context's rows, connections and backlog room, and the bus's effects.
+type value Held {
+    public isize rows = 0;
+    public isize links = 0;
+    public isize room = 0;
+    public isize effects = 0;
+
+    public ctor make() {}
+}
+
+fn Held heldIn(ref OfflineAudioContext context, ref Bus bus) {
+    Held h = Held.make();
+    h.rows = rowsHeldIn(context: context);
+    h.links = linksHeldIn(context: context);
+    h.room = backlogRoomIn(context: context);
+    h.effects = bus.effectCount();
+    return h;
+}
+
+// "" when `after` is `before`, or what moved.
+fn string unchanged(Held before, Held after, const ref string what) {
+    if (after.rows != before.rows) { return "${what} moved the rows held from ${before.rows} to ${after.rows}"; }
+    if (after.links != before.links) { return "${what} moved the connections held from ${before.links} to ${after.links}"; }
+    if (after.room != before.room) { return "${what} moved the backlog's room from ${before.room} to ${after.room}"; }
+    if (after.effects != before.effects) { return "${what} moved the bus's effects from ${before.effects} to ${after.effects}"; }
+    return "";
+}
+
+// "" when a call was refused with the error named `want`, changing nothing of `context`'s or `bus`'s, or why not.
+fn string refusedAs(Result<Unit, AudioError> r, const ref string want, ref OfflineAudioContext context, ref Bus bus,
+                    Held before, const ref string what) {
+    string why = refuses(r: r, want: want, what: what);
+    if (!why.isEmpty()) { return why; }
+    return unchanged(before: before, after: heldIn(context: context, bus: bus), what: what);
+}
+
+// Sets `filler`'s gain, each a command left waiting, until `context`'s backlog has room for `room` commands: false when
+// one is refused short of it.
+fn bool filledTo(ref GainNode filler, ref OfflineAudioContext context, isize room) {
+    while (backlogRoomIn(context: context) > room) {
+        AudioParam p = filler.gain();
+        Result<Unit, AudioError> f = p.setValue(value: 0.5);
+        bool sent = match (f) { case Ok(value: u): true; case Err(error: e): false; };
+        if (!sent) { return false; }
+    }
+    return backlogRoomIn(context: context) == room;
+}
+
+// ---- every bus's input ------------------------------------------------------------------------------------------------
+
+// Every bus, the master too, is its input at 1 into its level (decision 129): a mixer's make holds back one command of
+// the backlog's 256 for the master's chain, and a bus takes two rows and two connections, its input into its level and its
+// level into its parent's input, and holds back one more, with no effects. Its drop cuts its input from its level at
+// once, with that command, so the room is back once flushed, and its level's connection into the master is held until
+// its row is freed.
+unsafe fn string everyBusHasAnInput() {
+    Optional<Mixer<OfflineAudioContext>> rm = roomyOf(channels: 1);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    isize sent = flushIn(context: m.context());
+    isize room = backlogRoomIn(context: m.context());
+    if (room != 255) { return "a mixer's backlog of 256 had room for ${room} once flushed, where 255 were due: one held back for the master's chain"; }
+    Bus master = m.master();
+    isize none = master.effectCount();
+    if (none != 0) { return "the master was made with ${none} effects"; }
+    isize rows = rowsHeldIn(context: m.context());
+    isize links = linksHeldIn(context: m.context());
+    Result<Bus, AudioError> rb = Bus.make(mixer: m, parent: master, options: BusOptions.make());
+    Bus bus = match (give rb) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the bus was ${n}"; } };
+    sent = flushIn(context: m.context());
+    isize r1 = rowsHeldIn(context: m.context()) - rows;
+    isize l1 = linksHeldIn(context: m.context()) - links;
+    isize held = room - backlogRoomIn(context: m.context());
+    if (r1 != 2 || l1 != 2) { return "a bus took ${r1} rows and ${l1} connections, where 2 and 2 were due: its input's and its level's"; }
+    if (held != 1) { return "a bus held back ${held} commands once flushed, where 1 was due: its chain's cut"; }
+    isize count = bus.effectCount();
+    if (count != 0) { return "a bus was made with ${count} effects"; }
+    letGoBus(bus: give bus);
+    isize l2 = linksHeldIn(context: m.context()) - links;
+    if (l2 != 1) { return "a bus dropped held ${l2} connections at once, where 1 was due: its level's into the master's input, until its row is freed"; }
+    sent = flushIn(context: m.context());
+    isize back = backlogRoomIn(context: m.context());
+    if (back != room) { return "the backlog had room for ${back} once a dropped bus's cut was flushed, where ${room} were due"; }
+    return "";
+}
+
+// ---- heard through its effects ----------------------------------------------------------------------------------------
+
+// A bus's mix is heard through its effects in order, then its level (decision 129), to the bit as the lower tier wired
+// by hand hears it: in a mixer of two channels, a bus at 0.5 given a gain at 0.7 (A) and a stereo panner at 0.25 (C)
+// by `addEffect`, then a highpass at 300 Hz (B) inserted at 1, a lowpass at 2 kHz, Q 2 (D) at 0, and a peaking filter
+// at 1 kHz, 6 dB (E) at 99, past the end, holds D A B C E, counted 1 to 5 as each comes, five connections and five
+// commands held back more. The wave played on it renders as its bus's input heard through D, A, B, C, E and a gain at
+// 0.5 made by hand, both channels to the bit, the filters' tails included.
+unsafe fn string heardThroughItsEffects() {
+    string why = "";
+    Optional<AudioBuffer> rx = busInputOf(channels: 2, why: why);
+    AudioBuffer x = match (give rx) { case Some(value: b): give b; case None: { return why; } };
+    Optional<Mixer<OfflineAudioContext>> rm = roomyOf(channels: 2);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Bus master = m.master();
+    Result<Bus, AudioError> rb = Bus.make(mixer: m, parent: master, options: atLevel(gain: 0.5));
+    Bus bus = match (give rb) { case Ok(value: v): give v; case Err(error: e): { string n = named(e: e); return "the bus was ${n}"; } };
+    Optional<GainNode> ra = gainOf(context: m.context(), value: 0.7);
+    GainNode a = match (give ra) { case Some(value: v): give v; case None: { return "the gain was refused"; } };
+    Optional<BiquadFilterNode> rbq = filterOf(context: m.context(), shape: BiquadFilterType::Highpass, frequency: 300, q: 1, gain: 0);
+    BiquadFilterNode b = match (give rbq) { case Some(value: v): give v; case None: { return "the highpass was refused"; } };
+    Optional<StereoPannerNode> rc = pannerOf(context: m.context(), pan: 0.25);
+    StereoPannerNode c = match (give rc) { case Some(value: v): give v; case None: { return "the panner was refused"; } };
+    Optional<BiquadFilterNode> rd = filterOf(context: m.context(), shape: BiquadFilterType::Lowpass, frequency: 2000, q: 2, gain: 0);
+    BiquadFilterNode d = match (give rd) { case Some(value: v): give v; case None: { return "the lowpass was refused"; } };
+    Optional<BiquadFilterNode> re = filterOf(context: m.context(), shape: BiquadFilterType::Peaking, frequency: 1000, q: 1, gain: 6);
+    BiquadFilterNode e = match (give re) { case Some(value: v): give v; case None: { return "the peaking filter was refused"; } };
+    isize sent = flushIn(context: m.context());
+    isize links = linksHeldIn(context: m.context());
+    isize room = backlogRoomIn(context: m.context());
+    noted(why: why, r: bus.addEffect(node: a), what: "the gain's add");
+    counted(why: why, bus: bus, want: 1, what: "after one add");
+    noted(why: why, r: bus.addEffect(node: c), what: "the panner's add");
+    counted(why: why, bus: bus, want: 2, what: "after two");
+    noted(why: why, r: bus.insertEffect(node: b, at: 1), what: "the highpass's insert at 1");
+    counted(why: why, bus: bus, want: 3, what: "after three");
+    noted(why: why, r: bus.insertEffect(node: d, at: 0), what: "the lowpass's insert at 0");
+    counted(why: why, bus: bus, want: 4, what: "after four");
+    noted(why: why, r: bus.insertEffect(node: e, at: 99), what: "the peaking filter's insert at 99");
+    counted(why: why, bus: bus, want: 5, what: "after five");
+    if (!why.isEmpty()) { return why; }
+    sent = flushIn(context: m.context());
+    isize more = linksHeldIn(context: m.context()) - links;
+    isize held = room - backlogRoomIn(context: m.context());
+    if (more != 5 || held != 5) { return "five effects took ${more} connections and held back ${held} commands more, where 5 and 5 were due"; }
+    Optional<AudioBuffer> rw = waveBuffer();
+    AudioBuffer w = match (give rw) { case Some(value: v): give v; case None: { return "the wave was refused"; } };
+    Result<Sound, AudioError> rs = soundOf(mixer: m, buffer: w);
+    Sound s = match (give rs) { case Ok(value: v): give v; case Err(error: f): { return "the sound was refused"; } };
+    Optional<AudioBuffer> heard = heardOn(mixer: m, sound: s, bus: bus, why: why);
+    AudioBuffer got = match (give heard) { case Some(value: v): give v; case None: { return why; } };
+    Optional<OfflineAudioContext> rh = byHandOf(channels: 2);
+    OfflineAudioContext h = match (give rh) { case Some(value: v): give v; case None: { return "the context by hand was refused"; } };
+    Optional<AudioBufferSourceNode> rsrc = sourceOf(context: h, buffer: x);
+    AudioBufferSourceNode src = match (give rsrc) { case Some(value: v): give v; case None: { return "the source by hand was refused"; } };
+    Optional<BiquadFilterNode> hd = filterOf(context: h, shape: BiquadFilterType::Lowpass, frequency: 2000, q: 2, gain: 0);
+    BiquadFilterNode d2 = match (give hd) { case Some(value: v): give v; case None: { return "the lowpass by hand was refused"; } };
+    Optional<GainNode> ha = gainOf(context: h, value: 0.7);
+    GainNode a2 = match (give ha) { case Some(value: v): give v; case None: { return "the gain by hand was refused"; } };
+    Optional<BiquadFilterNode> hb = filterOf(context: h, shape: BiquadFilterType::Highpass, frequency: 300, q: 1, gain: 0);
+    BiquadFilterNode b2 = match (give hb) { case Some(value: v): give v; case None: { return "the highpass by hand was refused"; } };
+    Optional<StereoPannerNode> hc = pannerOf(context: h, pan: 0.25);
+    StereoPannerNode c2 = match (give hc) { case Some(value: v): give v; case None: { return "the panner by hand was refused"; } };
+    Optional<BiquadFilterNode> he = filterOf(context: h, shape: BiquadFilterType::Peaking, frequency: 1000, q: 1, gain: 6);
+    BiquadFilterNode e2 = match (give he) { case Some(value: v): give v; case None: { return "the peaking filter by hand was refused"; } };
+    Optional<GainNode> hg = gainOf(context: h, value: 0.5);
+    GainNode level = match (give hg) { case Some(value: v): give v; case None: { return "the level by hand was refused"; } };
+    AudioDestinationNode dest = h.destination();
+    noted(why: why, r: src.connect(destination: d2), what: "the source into the lowpass by hand");
+    noted(why: why, r: d2.connect(destination: a2), what: "the lowpass into the gain by hand");
+    noted(why: why, r: a2.connect(destination: b2), what: "the gain into the highpass by hand");
+    noted(why: why, r: b2.connect(destination: c2), what: "the highpass into the panner by hand");
+    noted(why: why, r: c2.connect(destination: e2), what: "the panner into the peaking filter by hand");
+    noted(why: why, r: e2.connect(destination: level), what: "the peaking filter into the level by hand");
+    noted(why: why, r: level.connect(destination: dest), what: "the level into the destination by hand");
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> rwant = rendered(context: h);
+    AudioBuffer want = match (give rwant) { case Some(value: v): give v; case None: { return "the render by hand was not ready"; } };
+    return sameBits(want: want, got: got, channels: 2, what: "the bus through D A B C E");
+}
+
+// A removal takes the node itself out (decision 129), its neighbours wired to each other: of D A B C E as
+// `heardThroughItsEffects` makes them, the middle B, then the first D and the last E removed leaves A C, counted 4, 3
+// and 2, two connections and two commands held back past the bus's own, and the wave is heard through A, C and a gain
+// at 0.5 made by hand to the bit. Each node removed is free: B added to the master is taken.
+unsafe fn string removesTheNode() {
+    string why = "";
+    Optional<AudioBuffer> rx = busInputOf(channels: 2, why: why);
+    AudioBuffer x = match (give rx) { case Some(value: b): give b; case None: { return why; } };
+    Optional<Mixer<OfflineAudioContext>> rm = roomyOf(channels: 2);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Bus master = m.master();
+    isize sent = flushIn(context: m.context());
+    isize links = linksHeldIn(context: m.context());
+    isize room = backlogRoomIn(context: m.context());
+    Result<Bus, AudioError> rb = Bus.make(mixer: m, parent: master, options: atLevel(gain: 0.5));
+    Bus bus = match (give rb) { case Ok(value: v): give v; case Err(error: e): { string n = named(e: e); return "the bus was ${n}"; } };
+    Optional<GainNode> ra = gainOf(context: m.context(), value: 0.7);
+    GainNode a = match (give ra) { case Some(value: v): give v; case None: { return "the gain was refused"; } };
+    Optional<BiquadFilterNode> rbq = filterOf(context: m.context(), shape: BiquadFilterType::Highpass, frequency: 300, q: 1, gain: 0);
+    BiquadFilterNode b = match (give rbq) { case Some(value: v): give v; case None: { return "the highpass was refused"; } };
+    Optional<StereoPannerNode> rc = pannerOf(context: m.context(), pan: 0.25);
+    StereoPannerNode c = match (give rc) { case Some(value: v): give v; case None: { return "the panner was refused"; } };
+    Optional<BiquadFilterNode> rd = filterOf(context: m.context(), shape: BiquadFilterType::Lowpass, frequency: 2000, q: 2, gain: 0);
+    BiquadFilterNode d = match (give rd) { case Some(value: v): give v; case None: { return "the lowpass was refused"; } };
+    Optional<BiquadFilterNode> re = filterOf(context: m.context(), shape: BiquadFilterType::Peaking, frequency: 1000, q: 1, gain: 6);
+    BiquadFilterNode e = match (give re) { case Some(value: v): give v; case None: { return "the peaking filter was refused"; } };
+    noted(why: why, r: bus.addEffect(node: d), what: "the lowpass's add");
+    noted(why: why, r: bus.addEffect(node: a), what: "the gain's add");
+    noted(why: why, r: bus.addEffect(node: b), what: "the highpass's add");
+    noted(why: why, r: bus.addEffect(node: c), what: "the panner's add");
+    noted(why: why, r: bus.addEffect(node: e), what: "the peaking filter's add");
+    noted(why: why, r: bus.removeEffect(node: b), what: "the highpass's removal");
+    counted(why: why, bus: bus, want: 4, what: "after a removal of five");
+    noted(why: why, r: bus.removeEffect(node: d), what: "the lowpass's removal");
+    counted(why: why, bus: bus, want: 3, what: "after two removals");
+    noted(why: why, r: bus.removeEffect(node: e), what: "the peaking filter's removal");
+    counted(why: why, bus: bus, want: 2, what: "after three removals");
+    if (!why.isEmpty()) { return why; }
+    sent = flushIn(context: m.context());
+    isize more = linksHeldIn(context: m.context()) - links;
+    isize held = room - backlogRoomIn(context: m.context());
+    if (more != 4 || held != 3) { return "a bus of two effects held ${more} connections and ${held} commands back past the master's, where 4 and 3 were due"; }
+    noted(why: why, r: master.addEffect(node: b), what: "the highpass removed, added to the master");
+    noted(why: why, r: master.removeEffect(node: b), what: "the highpass's removal from the master");
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> rw = waveBuffer();
+    AudioBuffer w = match (give rw) { case Some(value: v): give v; case None: { return "the wave was refused"; } };
+    Result<Sound, AudioError> rs = soundOf(mixer: m, buffer: w);
+    Sound s = match (give rs) { case Ok(value: v): give v; case Err(error: f): { return "the sound was refused"; } };
+    Optional<AudioBuffer> heard = heardOn(mixer: m, sound: s, bus: bus, why: why);
+    AudioBuffer got = match (give heard) { case Some(value: v): give v; case None: { return why; } };
+    Optional<OfflineAudioContext> rh = byHandOf(channels: 2);
+    OfflineAudioContext h = match (give rh) { case Some(value: v): give v; case None: { return "the context by hand was refused"; } };
+    Optional<AudioBufferSourceNode> rsrc = sourceOf(context: h, buffer: x);
+    AudioBufferSourceNode src = match (give rsrc) { case Some(value: v): give v; case None: { return "the source by hand was refused"; } };
+    Optional<GainNode> ha = gainOf(context: h, value: 0.7);
+    GainNode a2 = match (give ha) { case Some(value: v): give v; case None: { return "the gain by hand was refused"; } };
+    Optional<StereoPannerNode> hc = pannerOf(context: h, pan: 0.25);
+    StereoPannerNode c2 = match (give hc) { case Some(value: v): give v; case None: { return "the panner by hand was refused"; } };
+    Optional<GainNode> hg = gainOf(context: h, value: 0.5);
+    GainNode level = match (give hg) { case Some(value: v): give v; case None: { return "the level by hand was refused"; } };
+    AudioDestinationNode dest = h.destination();
+    noted(why: why, r: src.connect(destination: a2), what: "the source into the gain by hand");
+    noted(why: why, r: a2.connect(destination: c2), what: "the gain into the panner by hand");
+    noted(why: why, r: c2.connect(destination: level), what: "the panner into the level by hand");
+    noted(why: why, r: level.connect(destination: dest), what: "the level into the destination by hand");
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> rwant = rendered(context: h);
+    AudioBuffer want = match (give rwant) { case Some(value: v): give v; case None: { return "the render by hand was not ready"; } };
+    return sameBits(want: want, got: got, channels: 2, what: "the bus through A C");
+}
+
+// A child bus's mix passes its parent's effects, and the master's carry every bus (decision 129): the wave on a bus at
+// 0.5 under a bus at 0.25 holding a highpass at 500 Hz, the master holding a lowpass at 3 kHz, is heard as the bus's
+// input through a gain at 0.5, the highpass, a gain at 0.25 and the lowpass made by hand, to the bit.
+unsafe fn string throughEachParent() {
+    string why = "";
+    Optional<AudioBuffer> rx = busInputOf(channels: 1, why: why);
+    AudioBuffer x = match (give rx) { case Some(value: b): give b; case None: { return why; } };
+    Optional<Mixer<OfflineAudioContext>> rm = roomyOf(channels: 1);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Bus master = m.master();
+    Result<Bus, AudioError> rp = Bus.make(mixer: m, parent: master, options: atLevel(gain: 0.25));
+    Bus parent = match (give rp) { case Ok(value: v): give v; case Err(error: e): { string n = named(e: e); return "the parent bus was ${n}"; } };
+    Result<Bus, AudioError> rk = Bus.make(mixer: m, parent: parent, options: atLevel(gain: 0.5));
+    Bus child = match (give rk) { case Ok(value: v): give v; case Err(error: e): { string n = named(e: e); return "the child bus was ${n}"; } };
+    Optional<BiquadFilterNode> rhp = filterOf(context: m.context(), shape: BiquadFilterType::Highpass, frequency: 500, q: 1, gain: 0);
+    BiquadFilterNode hp = match (give rhp) { case Some(value: v): give v; case None: { return "the highpass was refused"; } };
+    Optional<BiquadFilterNode> rlp = filterOf(context: m.context(), shape: BiquadFilterType::Lowpass, frequency: 3000, q: 1, gain: 0);
+    BiquadFilterNode lp = match (give rlp) { case Some(value: v): give v; case None: { return "the lowpass was refused"; } };
+    noted(why: why, r: parent.addEffect(node: hp), what: "the parent's highpass");
+    noted(why: why, r: master.addEffect(node: lp), what: "the master's lowpass");
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> rw = waveBuffer();
+    AudioBuffer w = match (give rw) { case Some(value: v): give v; case None: { return "the wave was refused"; } };
+    Result<Sound, AudioError> rs = soundOf(mixer: m, buffer: w);
+    Sound s = match (give rs) { case Ok(value: v): give v; case Err(error: f): { return "the sound was refused"; } };
+    Optional<AudioBuffer> heard = heardOn(mixer: m, sound: s, bus: child, why: why);
+    AudioBuffer got = match (give heard) { case Some(value: v): give v; case None: { return why; } };
+    Optional<OfflineAudioContext> rh = byHandOf(channels: 1);
+    OfflineAudioContext h = match (give rh) { case Some(value: v): give v; case None: { return "the context by hand was refused"; } };
+    Optional<AudioBufferSourceNode> rsrc = sourceOf(context: h, buffer: x);
+    AudioBufferSourceNode src = match (give rsrc) { case Some(value: v): give v; case None: { return "the source by hand was refused"; } };
+    Optional<GainNode> hk = gainOf(context: h, value: 0.5);
+    GainNode childLevel = match (give hk) { case Some(value: v): give v; case None: { return "the child's level by hand was refused"; } };
+    Optional<BiquadFilterNode> hhp = filterOf(context: h, shape: BiquadFilterType::Highpass, frequency: 500, q: 1, gain: 0);
+    BiquadFilterNode hp2 = match (give hhp) { case Some(value: v): give v; case None: { return "the highpass by hand was refused"; } };
+    Optional<GainNode> hpl = gainOf(context: h, value: 0.25);
+    GainNode parentLevel = match (give hpl) { case Some(value: v): give v; case None: { return "the parent's level by hand was refused"; } };
+    Optional<BiquadFilterNode> hlp = filterOf(context: h, shape: BiquadFilterType::Lowpass, frequency: 3000, q: 1, gain: 0);
+    BiquadFilterNode lp2 = match (give hlp) { case Some(value: v): give v; case None: { return "the lowpass by hand was refused"; } };
+    AudioDestinationNode dest = h.destination();
+    noted(why: why, r: src.connect(destination: childLevel), what: "the source into the child's level by hand");
+    noted(why: why, r: childLevel.connect(destination: hp2), what: "the child's level into the highpass by hand");
+    noted(why: why, r: hp2.connect(destination: parentLevel), what: "the highpass into the parent's level by hand");
+    noted(why: why, r: parentLevel.connect(destination: lp2), what: "the parent's level into the lowpass by hand");
+    noted(why: why, r: lp2.connect(destination: dest), what: "the lowpass into the destination by hand");
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> rwant = rendered(context: h);
+    AudioBuffer want = match (give rwant) { case Some(value: v): give v; case None: { return "the render by hand was not ready"; } };
+    return sameBits(want: want, got: got, channels: 1, what: "the child through its parent's and the master's effects");
+}
+
+// ---- the state kept ---------------------------------------------------------------------------------------------------
+
+// The render of the wave on a bus at 1 holding a lowpass at 500 Hz, Q 4, which rings past the sound's end; with
+// `changing`, gains at 1 coming and going on each side of it as it plays and rings: one inserted at 0 and one added after
+// the second update, the first removed after the fourth, at the sound's end, and the second removed and a third added
+// after the fifth. Or none, `why` saying why.
+unsafe fn Optional<AudioBuffer> ringingOf(bool changing, ref string why) {
+    Optional<Mixer<OfflineAudioContext>> rm = roomyOf(channels: 1);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { why = "the mixer was refused"; return Optional::None; } };
+    Bus master = m.master();
+    Result<Bus, AudioError> rb = Bus.make(mixer: m, parent: master, options: atLevel(gain: 1));
+    Bus bus = match (give rb) { case Ok(value: v): give v; case Err(error: e): { string n = named(e: e); why = "the bus was ${n}"; return Optional::None; } };
+    Optional<BiquadFilterNode> rl = filterOf(context: m.context(), shape: BiquadFilterType::Lowpass, frequency: 500, q: 4, gain: 0);
+    BiquadFilterNode low = match (give rl) { case Some(value: v): give v; case None: { why = "the lowpass was refused"; return Optional::None; } };
+    Optional<GainNode> r1 = gainOf(context: m.context(), value: 1);
+    GainNode g1 = match (give r1) { case Some(value: v): give v; case None: { why = "the first gain was refused"; return Optional::None; } };
+    Optional<GainNode> r2 = gainOf(context: m.context(), value: 1);
+    GainNode g2 = match (give r2) { case Some(value: v): give v; case None: { why = "the second gain was refused"; return Optional::None; } };
+    Optional<GainNode> r3 = gainOf(context: m.context(), value: 1);
+    GainNode g3 = match (give r3) { case Some(value: v): give v; case None: { why = "the third gain was refused"; return Optional::None; } };
+    noted(why: why, r: bus.addEffect(node: low), what: "the lowpass's add");
+    if (!why.isEmpty()) { return Optional::None; }
+    Optional<AudioBuffer> rw = waveBuffer();
+    AudioBuffer w = match (give rw) { case Some(value: v): give v; case None: { why = "the wave was refused"; return Optional::None; } };
+    Result<Sound, AudioError> rs = soundOf(mixer: m, buffer: w);
+    Sound s = match (give rs) { case Ok(value: v): give v; case Err(error: f): { why = "the sound was refused"; return Optional::None; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { why = "the render was refused"; return Optional::None; } };
+    noted(why: why, r: s.setBus(bus: bus), what: "the sound's bus");
+    Voice v = playedFrom(r: m.play(sound: s), why: why);
+    if (!why.isEmpty()) { return Optional::None; }
+    updates(mixer: m, count: 2);
+    if (changing) {
+        noted(why: why, r: bus.insertEffect(node: g1, at: 0), what: "the first gain's insert at 0");
+        noted(why: why, r: bus.addEffect(node: g2), what: "the second gain's add");
+    }
+    updates(mixer: m, count: 2);
+    if (changing) { noted(why: why, r: bus.removeEffect(node: g1), what: "the first gain's removal"); }
+    updates(mixer: m, count: 1);
+    if (changing) {
+        noted(why: why, r: bus.removeEffect(node: g2), what: "the second gain's removal");
+        noted(why: why, r: bus.addEffect(node: g3), what: "the third gain's add");
+    }
+    if (!why.isEmpty()) { return Optional::None; }
+    updates(mixer: m, count: 3);
+    why = startedAtZero(mixer: m, voice: v);
+    if (!why.isEmpty()) { return Optional::None; }
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    if (ready.isNone()) { why = "the render was not ready"; }
+    return ready;
+}
+
+// Each effect keeps its state through its neighbours' changes (decision 129): a lowpass ringing on a bus, gains at 1
+// inserted, added and removed on each side of it as it plays and rings, renders to the bit as the same lowpass left
+// alone, so no change re-made or reset it, and no change dropped a quantum of it.
+unsafe fn string keepsItsState() {
+    string why = "";
+    Optional<AudioBuffer> ra = ringingOf(changing: false, why: why);
+    AudioBuffer alone = match (give ra) { case Some(value: v): give v; case None: { return "left alone, ${why}"; } };
+    Optional<AudioBuffer> rc = ringingOf(changing: true, why: why);
+    AudioBuffer changed = match (give rc) { case Some(value: v): give v; case None: { return "with its neighbours changing, ${why}"; } };
+    return sameBits(want: alone, got: changed, channels: 1, what: "the lowpass with its neighbours changing");
+}
+
+// ---- holding ----------------------------------------------------------------------------------------------------------
+
+// The render of the wave on a bus at 0.5 holding a lowpass at 1 kHz, the program's handle to it dropped after its add
+// when `dropped`; the rows held after the next update in `rows`. Or none, `why` saying why.
+unsafe fn Optional<AudioBuffer> heldOf(bool dropped, ref isize rows, ref string why) {
+    Optional<Mixer<OfflineAudioContext>> rm = roomyOf(channels: 1);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { why = "the mixer was refused"; return Optional::None; } };
+    Bus master = m.master();
+    Result<Bus, AudioError> rb = Bus.make(mixer: m, parent: master, options: atLevel(gain: 0.5));
+    Bus bus = match (give rb) { case Ok(value: v): give v; case Err(error: e): { string n = named(e: e); why = "the bus was ${n}"; return Optional::None; } };
+    Optional<BiquadFilterNode> rl = filterOf(context: m.context(), shape: BiquadFilterType::Lowpass, frequency: 1000, q: 1, gain: 0);
+    BiquadFilterNode low = match (give rl) { case Some(value: v): give v; case None: { why = "the lowpass was refused"; return Optional::None; } };
+    noted(why: why, r: bus.addEffect(node: low), what: "the lowpass's add");
+    if (!why.isEmpty()) { return Optional::None; }
+    // The program's handle, dropped here when `dropped`, kept to the render's end otherwise.
+    Optional<BiquadFilterNode> handle = Optional::Some(value: give low);
+    if (dropped) {
+        Optional<BiquadFilterNode> none = Optional::None;
+        handle = give none;
+    }
+    Optional<AudioBuffer> rw = waveBuffer();
+    AudioBuffer w = match (give rw) { case Some(value: v): give v; case None: { why = "the wave was refused"; return Optional::None; } };
+    Result<Sound, AudioError> rs = soundOf(mixer: m, buffer: w);
+    Sound s = match (give rs) { case Ok(value: v): give v; case Err(error: f): { why = "the sound was refused"; return Optional::None; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { why = "the render was refused"; return Optional::None; } };
+    noted(why: why, r: s.setBus(bus: bus), what: "the sound's bus");
+    Voice v = playedFrom(r: m.play(sound: s), why: why);
+    if (!why.isEmpty()) { return Optional::None; }
+    m.update();
+    rows = rowsHeldIn(context: m.context());
+    updates(mixer: m, count: LENGTH / 128 - 1);
+    why = startedAtZero(mixer: m, voice: v);
+    if (!why.isEmpty()) { return Optional::None; }
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    if (ready.isNone()) { why = "the render was not ready"; }
+    return ready;
+}
+
+// A bus holds each of its effects (decision 129): a lowpass whose handle the program dropped after its add is heard to
+// the bit as one it kept, and its row is held as the kept one's is.
+unsafe fn string holdsItsEffects() {
+    string why = "";
+    isize keptRows = 0;
+    isize droppedRows = 0;
+    Optional<AudioBuffer> rk = heldOf(dropped: false, rows: keptRows, why: why);
+    AudioBuffer kept = match (give rk) { case Some(value: v): give v; case None: { return "kept, ${why}"; } };
+    Optional<AudioBuffer> rd = heldOf(dropped: true, rows: droppedRows, why: why);
+    AudioBuffer dropped = match (give rd) { case Some(value: v): give v; case None: { return "dropped, ${why}"; } };
+    if (droppedRows != keptRows) { return "the context held ${droppedRows} rows with the lowpass's handle dropped, where ${keptRows} were due, as with it kept"; }
+    return sameBits(want: kept, got: dropped, channels: 1, what: "the lowpass whose handle was dropped");
+}
+
+// The render of the wave on a bus at 0.5 holding a gain at 0.7, its voice stopped after the first update, so its fade
+// runs from frame 128 to the wave's end. With `dropped`, the program's bus and sound are dropped before the stop, and
+// the gain, which the program keeps, is added to the master before each update after it until one is taken, `free`
+// set to the updates run when it was, or -1. Or none, `why` saying why.
+unsafe fn Optional<AudioBuffer> fadedOf(bool dropped, ref int64 free, ref string why) {
+    Optional<Mixer<OfflineAudioContext>> rm = roomyOf(channels: 1);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { why = "the mixer was refused"; return Optional::None; } };
+    Bus master = m.master();
+    Result<Bus, AudioError> rb = Bus.make(mixer: m, parent: master, options: atLevel(gain: 0.5));
+    Bus bus = match (give rb) { case Ok(value: v): give v; case Err(error: e): { string n = named(e: e); why = "the bus was ${n}"; return Optional::None; } };
+    Optional<GainNode> rg = gainOf(context: m.context(), value: 0.7);
+    GainNode g = match (give rg) { case Some(value: v): give v; case None: { why = "the gain was refused"; return Optional::None; } };
+    noted(why: why, r: bus.addEffect(node: g), what: "the gain's add");
+    if (!why.isEmpty()) { return Optional::None; }
+    Optional<AudioBuffer> rw = waveBuffer();
+    AudioBuffer w = match (give rw) { case Some(value: v): give v; case None: { why = "the wave was refused"; return Optional::None; } };
+    Result<Sound, AudioError> rs = soundOf(mixer: m, buffer: w);
+    Sound s = match (give rs) { case Ok(value: v): give v; case Err(error: f): { why = "the sound was refused"; return Optional::None; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { why = "the render was refused"; return Optional::None; } };
+    noted(why: why, r: s.setBus(bus: bus), what: "the sound's bus");
+    Voice v = playedFrom(r: m.play(sound: s), why: why);
+    if (!why.isEmpty()) { return Optional::None; }
+    m.update();
+    // The program's bus and sound, dropped here when `dropped`, kept to the render's end otherwise.
+    Optional<Bus> keptBus = Optional::Some(value: give bus);
+    Optional<Sound> keptSound = Optional::Some(value: give s);
+    if (dropped) {
+        Optional<Bus> noBus = Optional::None;
+        keptBus = give noBus;
+        Optional<Sound> noSound = Optional::None;
+        keptSound = give noSound;
+    }
+    noted(why: why, r: m.stop(voice: v), what: "the stop");
+    if (!why.isEmpty()) { return Optional::None; }
+    free = -1;
+    int64 k = 1;
+    while (k < LENGTH / 128) {
+        if (dropped && free < 0) {
+            Result<Unit, AudioError> added = master.addEffect(node: g);
+            string n = match (added) { case Ok(value: u): ""; case Err(error: e): named(e: e); };
+            if (n.isEmpty()) {
+                free = k;
+            } else if (n != "InvalidState") {
+                why = "the gain added to the master ${k} updates in was ${n}, where InvalidState or taken was due";
+                return Optional::None;
+            }
+        }
+        m.update();
+        k = k + 1;
+    }
+    why = startedAtZero(mixer: m, voice: v);
+    if (!why.isEmpty()) { return Optional::None; }
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    if (ready.isNone()) { why = "the render was not ready"; }
+    return ready;
+}
+
+// A fade through a bus the program dropped is heard out through its effects (decision 129, as amended on
+// 2026-12-25): the stopped voice's node holds its bus until an update reads its end, so the wave on a bus at 0.5 holding
+// a gain at 0.7, its bus and sound dropped and its voice stopped at frame 128, renders to the bit as with both kept,
+// its fade whole; its gain is InvalidState to the master at the first update after the stop, still in the dropped
+// bus's chain, and is taken before the render's end, free once the bus goes.
+unsafe fn string heardOutThroughItsEffects() {
+    string why = "";
+    int64 keptFree = -1;
+    int64 droppedFree = -1;
+    Optional<AudioBuffer> rk = fadedOf(dropped: false, free: keptFree, why: why);
+    AudioBuffer kept = match (give rk) { case Some(value: v): give v; case None: { return "kept, ${why}"; } };
+    Optional<AudioBuffer> rd = fadedOf(dropped: true, free: droppedFree, why: why);
+    AudioBuffer dropped = match (give rd) { case Some(value: v): give v; case None: { return "dropped, ${why}"; } };
+    why = sameBits(want: kept, got: dropped, channels: 1, what: "the fade through the dropped bus");
+    if (!why.isEmpty()) { return why; }
+    if (droppedFree == 1) { return "the gain was taken by the master at the first update after the stop, where the fading voice holds its bus and its chain"; }
+    if (droppedFree < 0) { return "the gain was never taken by the master: the dropped bus was held past its fade"; }
+    return "";
+}
+
+// The render of the wave on a bus at 0.5 holding a gain at 0.7, played first, then twice on the master, so the next
+// update chooses the two on the master, heard louder, and the first goes virtual, its node fading out from frame 256.
+// With `dropped`, the program's bus and its sound are dropped after that update; then the virtual voice is stopped,
+// freed while its node still fades. Or none, `why` saying why.
+unsafe fn Optional<AudioBuffer> virtualFadeOf(bool dropped, ref string why) {
+    Optional<Mixer<OfflineAudioContext>> rm = roomyOf(channels: 1);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { why = "the mixer was refused"; return Optional::None; } };
+    Bus master = m.master();
+    Result<Bus, AudioError> rb = Bus.make(mixer: m, parent: master, options: atLevel(gain: 0.5));
+    Bus bus = match (give rb) { case Ok(value: v): give v; case Err(error: e): { string n = named(e: e); why = "the bus was ${n}"; return Optional::None; } };
+    Optional<GainNode> rg = gainOf(context: m.context(), value: 0.7);
+    GainNode g = match (give rg) { case Some(value: v): give v; case None: { why = "the gain was refused"; return Optional::None; } };
+    noted(why: why, r: bus.addEffect(node: g), what: "the gain's add");
+    if (!why.isEmpty()) { return Optional::None; }
+    Optional<AudioBuffer> rw = waveBuffer();
+    AudioBuffer w = match (give rw) { case Some(value: v): give v; case None: { why = "the wave was refused"; return Optional::None; } };
+    Result<Sound, AudioError> ra = soundOf(mixer: m, buffer: w);
+    Sound sa = match (give ra) { case Ok(value: v): give v; case Err(error: f): { why = "the bus's sound was refused"; return Optional::None; } };
+    Result<Sound, AudioError> rb1 = soundOf(mixer: m, buffer: w);
+    Sound sb = match (give rb1) { case Ok(value: v): give v; case Err(error: f): { why = "the first master's sound was refused"; return Optional::None; } };
+    Result<Sound, AudioError> rc = soundOf(mixer: m, buffer: w);
+    Sound sc = match (give rc) { case Ok(value: v): give v; case Err(error: f): { why = "the second master's sound was refused"; return Optional::None; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { why = "the render was refused"; return Optional::None; } };
+    noted(why: why, r: sa.setBus(bus: bus), what: "the sound's bus");
+    Voice a = playedFrom(r: m.play(sound: sa), why: why);
+    if (!why.isEmpty()) { return Optional::None; }
+    m.update();
+    Voice b = playedFrom(r: m.play(sound: sb), why: why);
+    if (!why.isEmpty()) { return Optional::None; }
+    Voice c = playedFrom(r: m.play(sound: sc), why: why);
+    if (!why.isEmpty()) { return Optional::None; }
+    m.update();
+    if (!m.isVirtual(voice: a)) { why = "the voice on the bus was not virtual after the plays on the master"; return Optional::None; }
+    // The program's bus and its sound, dropped here when `dropped`, kept to the render's end otherwise.
+    Optional<Bus> keptBus = Optional::Some(value: give bus);
+    Optional<Sound> keptSound = Optional::Some(value: give sa);
+    if (dropped) {
+        Optional<Bus> noBus = Optional::None;
+        keptBus = give noBus;
+        Optional<Sound> noSound = Optional::None;
+        keptSound = give noSound;
+    }
+    noted(why: why, r: m.stop(voice: a), what: "the virtual voice's stop");
+    if (!why.isEmpty()) { return Optional::None; }
+    updates(mixer: m, count: LENGTH / 128 - 2);
+    why = startedAtZero(mixer: m, voice: a);
+    if (!why.isEmpty()) { return Optional::None; }
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    if (ready.isNone()) { why = "the render was not ready"; }
+    return ready;
+}
+
+// A voice gone virtual holds its bus on the node it left until an update reads that node's end, as a stopped one does
+// (decision 129, as amended on 2026-12-25): the wave on a bus at 0.5 holding a gain at 0.7, sent virtual by two louder
+// plays on the master, its bus and sound dropped and the virtual voice stopped while its node fades, renders to the bit
+// as with both kept, its node's fade heard out through the gain.
+unsafe fn string virtualHeardOut() {
+    string why = "";
+    Optional<AudioBuffer> rk = virtualFadeOf(dropped: false, why: why);
+    AudioBuffer kept = match (give rk) { case Some(value: v): give v; case None: { return "kept, ${why}"; } };
+    Optional<AudioBuffer> rd = virtualFadeOf(dropped: true, why: why);
+    AudioBuffer dropped = match (give rd) { case Some(value: v): give v; case None: { return "dropped, ${why}"; } };
+    return sameBits(want: kept, got: dropped, channels: 1, what: "the virtual voice's fade through the dropped bus");
+}
+
+// A bus's drop cuts its chain's whole path at once (decision 129), with the room it held back: a bus holding two gains
+// dropped holds three connections fewer at once, its input's, the first gain's and the second's, the backlog's room as it
+// was until a flush gives the three back, and the first gain is taken by another bus at once. With the backlog full,
+// another bus holding the second gain is dropped all the same, two connections fewer at once and the room still none,
+// and once flushed the second gain is taken by the first bus too.
+unsafe fn string dropCutsItsPath() {
+    Optional<Mixer<OfflineAudioContext>> rm = roomyOf(channels: 1);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Bus master = m.master();
+    Result<Bus, AudioError> rb = Bus.make(mixer: m, parent: master, options: atLevel(gain: 0.5));
+    Bus gone = match (give rb) { case Ok(value: v): give v; case Err(error: e): { string n = named(e: e); return "the bus to drop was ${n}"; } };
+    Result<Bus, AudioError> rk = Bus.make(mixer: m, parent: master, options: atLevel(gain: 0.5));
+    Bus kept = match (give rk) { case Ok(value: v): give v; case Err(error: e): { string n = named(e: e); return "the bus kept was ${n}"; } };
+    Optional<GainNode> r1 = gainOf(context: m.context(), value: 0.5);
+    GainNode e1 = match (give r1) { case Some(value: v): give v; case None: { return "the first gain was refused"; } };
+    Optional<GainNode> r2 = gainOf(context: m.context(), value: 1);
+    GainNode e2 = match (give r2) { case Some(value: v): give v; case None: { return "the second gain was refused"; } };
+    Optional<GainNode> rf = gainOf(context: m.context(), value: 1);
+    GainNode filler = match (give rf) { case Some(value: v): give v; case None: { return "the filler was refused"; } };
+    string why = "";
+    noted(why: why, r: gone.addEffect(node: e1), what: "the first gain's add");
+    noted(why: why, r: gone.addEffect(node: e2), what: "the second gain's add");
+    if (!why.isEmpty()) { return why; }
+    isize sent = flushIn(context: m.context());
+    isize links = linksHeldIn(context: m.context());
+    isize room = backlogRoomIn(context: m.context());
+    letGoBus(bus: give gone);
+    isize cut = links - linksHeldIn(context: m.context());
+    isize after = backlogRoomIn(context: m.context());
+    if (cut != 3) { return "a bus of two effects dropped held ${cut} connections fewer at once, where 3 were due: its chain's"; }
+    if (after != room) { return "a bus's drop left room for ${after} commands at once, where ${room} were due: its cut sent with the room its chain held back"; }
+    sent = flushIn(context: m.context());
+    isize flushed = backlogRoomIn(context: m.context()) - room;
+    if (flushed != 3) { return "the drop's cut flushed gave ${flushed} commands of room back, where 3 were due"; }
+    noted(why: why, r: kept.addEffect(node: e1), what: "the first gain, its bus dropped, added to another bus");
+    if (!why.isEmpty()) { return why; }
+    Result<Bus, AudioError> rf2 = Bus.make(mixer: m, parent: master, options: atLevel(gain: 0.5));
+    Bus full = match (give rf2) { case Ok(value: v): give v; case Err(error: e): { string n = named(e: e); return "the bus dropped full was ${n}"; } };
+    noted(why: why, r: full.addEffect(node: e2), what: "the second gain added to the bus dropped full");
+    if (!why.isEmpty()) { return why; }
+    sent = flushIn(context: m.context());
+    if (!filledTo(filler: filler, context: m.context(), room: 0)) { return "the backlog refused a set short of full"; }
+    links = linksHeldIn(context: m.context());
+    letGoBus(bus: give full);
+    cut = links - linksHeldIn(context: m.context());
+    after = backlogRoomIn(context: m.context());
+    if (cut != 2) { return "a bus of one effect dropped with the backlog full held ${cut} connections fewer at once, where 2 were due"; }
+    if (after != 0) { return "a bus dropped with the backlog full left room for ${after} commands, where none was due"; }
+    sent = flushIn(context: m.context());
+    noted(why: why, r: kept.addEffect(node: e2), what: "the second gain, its bus dropped full, added to another bus");
+    if (why.isEmpty()) { why = refuses(r: kept.addEffect(node: e2), want: "InvalidState", what: "the second gain added again"); }
+    return why;
+}
+
+// ---- refusals ---------------------------------------------------------------------------------------------------------
+
+// A refusal changes nothing (decision 129): with a bus holding a gain at 0.5, an add of the destination, of a gain of
+// another mixer's context of the same id, made in the same order, of that context's destination and of a constant there
+// is InvalidAccess; of a constant here and an insert at -1, IndexSize; of the bus's own gain again and of it to another
+// bus, InvalidState; a removal of a gain the bus does not hold and of the other context's gain of the same id,
+// InvalidAccess; and each leaves the rows, the connections, the backlog's room and the bus's effects as they were. Once
+// removed, a removal of it again is InvalidAccess, and another bus takes it.
+unsafe fn string refusalsChangeNothing() {
+    Optional<Mixer<OfflineAudioContext>> rm = roomyOf(channels: 1);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Optional<Mixer<OfflineAudioContext>> ro = roomyOf(channels: 1);
+    Mixer<OfflineAudioContext> o = match (give ro) { case Some(value: v): give v; case None: { return "the other mixer was refused"; } };
+    Bus master = m.master();
+    Bus otherMaster = o.master();
+    Result<Bus, AudioError> rb = Bus.make(mixer: m, parent: master, options: atLevel(gain: 0.5));
+    Bus bus = match (give rb) { case Ok(value: v): give v; case Err(error: e): { string n = named(e: e); return "the bus was ${n}"; } };
+    Result<Bus, AudioError> ra = Bus.make(mixer: m, parent: master, options: atLevel(gain: 0.5));
+    Bus another = match (give ra) { case Ok(value: v): give v; case Err(error: e): { string n = named(e: e); return "the other bus was ${n}"; } };
+    Result<Bus, AudioError> rob = Bus.make(mixer: o, parent: otherMaster, options: atLevel(gain: 0.5));
+    Bus otherBus = match (give rob) { case Ok(value: v): give v; case Err(error: e): { string n = named(e: e); return "the other mixer's bus was ${n}"; } };
+    Result<Bus, AudioError> roa = Bus.make(mixer: o, parent: otherMaster, options: atLevel(gain: 0.5));
+    Bus otherAnother = match (give roa) { case Ok(value: v): give v; case Err(error: e): { string n = named(e: e); return "the other mixer's second bus was ${n}"; } };
+    Optional<GainNode> rg = gainOf(context: m.context(), value: 0.5);
+    GainNode g = match (give rg) { case Some(value: v): give v; case None: { return "the gain was refused"; } };
+    Optional<GainNode> rog = gainOf(context: o.context(), value: 0.5);
+    GainNode twin = match (give rog) { case Some(value: v): give v; case None: { return "the other context's gain was refused"; } };
+    Optional<GainNode> rs = gainOf(context: m.context(), value: 0.5);
+    GainNode spare = match (give rs) { case Some(value: v): give v; case None: { return "the spare gain was refused"; } };
+    Optional<ConstantSourceNode> rc = constantOf(context: m.context());
+    ConstantSourceNode source = match (give rc) { case Some(value: v): give v; case None: { return "the constant was refused"; } };
+    Optional<ConstantSourceNode> roc = constantOf(context: o.context());
+    ConstantSourceNode otherSource = match (give roc) { case Some(value: v): give v; case None: { return "the other context's constant was refused"; } };
+    string why = takes(r: bus.addEffect(node: g), what: "the gain's add");
+    if (!why.isEmpty()) { return why; }
+    isize sent = flushIn(context: m.context());
+    Held before = heldIn(context: m.context(), bus: bus);
+    AudioDestinationNode dest = m.context().destination();
+    AudioDestinationNode otherDest = o.context().destination();
+    why = refusedAs(r: bus.addEffect(node: dest), want: "InvalidAccess", context: m.context(), bus: bus, before: before,
+                    what: "the destination's add");
+    if (why.isEmpty()) {
+        why = refusedAs(r: bus.addEffect(node: twin), want: "InvalidAccess", context: m.context(), bus: bus, before: before,
+                        what: "the add of another context's gain of the same id");
+    }
+    if (why.isEmpty()) {
+        why = refusedAs(r: bus.addEffect(node: otherDest), want: "InvalidAccess", context: m.context(), bus: bus, before: before,
+                        what: "the add of another context's destination");
+    }
+    if (why.isEmpty()) {
+        why = refusedAs(r: bus.addEffect(node: otherSource), want: "InvalidAccess", context: m.context(), bus: bus, before: before,
+                        what: "the add of another context's constant");
+    }
+    if (why.isEmpty()) {
+        why = refusedAs(r: bus.addEffect(node: source), want: "IndexSize", context: m.context(), bus: bus, before: before,
+                        what: "a constant's add");
+    }
+    if (why.isEmpty()) {
+        why = refusedAs(r: bus.insertEffect(node: spare, at: -1), want: "IndexSize", context: m.context(), bus: bus, before: before,
+                        what: "an insert at -1");
+    }
+    if (why.isEmpty()) {
+        why = refusedAs(r: bus.addEffect(node: g), want: "InvalidState", context: m.context(), bus: bus, before: before,
+                        what: "the bus's own gain added again");
+    }
+    if (why.isEmpty()) {
+        why = refusedAs(r: another.addEffect(node: g), want: "InvalidState", context: m.context(), bus: bus, before: before,
+                        what: "the bus's gain added to another bus");
+    }
+    if (why.isEmpty()) {
+        why = refusedAs(r: bus.removeEffect(node: spare), want: "InvalidAccess", context: m.context(), bus: bus, before: before,
+                        what: "a removal of a gain the bus does not hold");
+    }
+    if (why.isEmpty()) {
+        why = refusedAs(r: bus.removeEffect(node: twin), want: "InvalidAccess", context: m.context(), bus: bus, before: before,
+                        what: "a removal of another context's gain of the same id");
+    }
+    if (!why.isEmpty()) { return why; }
+    // The other context's twin is free in its own: its bus takes it, and the bus here still holds its own.
+    why = takes(r: otherBus.addEffect(node: twin), what: "the twin's add to its own context's bus");
+    if (why.isEmpty()) { why = refuses(r: otherAnother.addEffect(node: twin), want: "InvalidState", what: "the twin added to its context's second bus"); }
+    if (why.isEmpty()) { why = takes(r: bus.removeEffect(node: g), what: "the gain's removal"); }
+    if (why.isEmpty()) { why = refuses(r: bus.removeEffect(node: g), want: "InvalidAccess", what: "the gain's removal again"); }
+    if (why.isEmpty()) { why = takes(r: another.addEffect(node: g), what: "the gain, removed, added to another bus"); }
+    return why;
+}
+
+// TooManyCommands at its exact boundary, changing nothing (decision 129): an add needs room for its three commands, a
+// cut and two connections, and the one more its chain holds back, so with room for three it is refused and with four
+// taken, leaving none, into an empty chain and onto one effect alike; a removal sends three and lets one go, so with
+// room for one it is refused and with two taken, leaving none. Its backlog holds 64, so the ring's 1,024 takes each of
+// its flushes whole.
+unsafe fn string commandsAtTheBoundary() {
+    Optional<Mixer<OfflineAudioContext>> rm = mixerOf(channels: 1, nodes: 32, connections: 64, backlog: 64, memory: AudioMemory.global());
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Bus master = m.master();
+    Result<Bus, AudioError> rb = Bus.make(mixer: m, parent: master, options: atLevel(gain: 0.5));
+    Bus bus = match (give rb) { case Ok(value: v): give v; case Err(error: e): { string n = named(e: e); return "the bus was ${n}"; } };
+    Optional<GainNode> r1 = gainOf(context: m.context(), value: 0.5);
+    GainNode e1 = match (give r1) { case Some(value: v): give v; case None: { return "the first gain was refused"; } };
+    Optional<GainNode> r2 = gainOf(context: m.context(), value: 0.5);
+    GainNode e2 = match (give r2) { case Some(value: v): give v; case None: { return "the second gain was refused"; } };
+    Optional<GainNode> rf = gainOf(context: m.context(), value: 1);
+    GainNode filler = match (give rf) { case Some(value: v): give v; case None: { return "the filler was refused"; } };
+    isize sent = flushIn(context: m.context());
+    if (!filledTo(filler: filler, context: m.context(), room: 3)) { return "the backlog refused a set short of room for 3"; }
+    Held before = heldIn(context: m.context(), bus: bus);
+    string why = refusedAs(r: bus.addEffect(node: e1), want: "TooManyCommands", context: m.context(), bus: bus, before: before,
+                           what: "an add into an empty chain with room for 3");
+    if (!why.isEmpty()) { return why; }
+    sent = flushIn(context: m.context());
+    if (!filledTo(filler: filler, context: m.context(), room: 4)) { return "the backlog refused a set short of room for 4"; }
+    why = takes(r: bus.addEffect(node: e1), what: "an add into an empty chain with room for 4");
+    if (!why.isEmpty()) { return why; }
+    isize left = backlogRoomIn(context: m.context());
+    if (left != 0) { return "an add with room for 4 left room for ${left}, where none was due"; }
+    sent = flushIn(context: m.context());
+    if (!filledTo(filler: filler, context: m.context(), room: 3)) { return "the backlog refused a set short of room for 3, the second time"; }
+    before = heldIn(context: m.context(), bus: bus);
+    why = refusedAs(r: bus.addEffect(node: e2), want: "TooManyCommands", context: m.context(), bus: bus, before: before,
+                    what: "an add onto one effect with room for 3");
+    if (!why.isEmpty()) { return why; }
+    sent = flushIn(context: m.context());
+    if (!filledTo(filler: filler, context: m.context(), room: 4)) { return "the backlog refused a set short of room for 4, the second time"; }
+    why = takes(r: bus.addEffect(node: e2), what: "an add onto one effect with room for 4");
+    if (!why.isEmpty()) { return why; }
+    sent = flushIn(context: m.context());
+    if (!filledTo(filler: filler, context: m.context(), room: 1)) { return "the backlog refused a set short of room for 1"; }
+    before = heldIn(context: m.context(), bus: bus);
+    why = refusedAs(r: bus.removeEffect(node: e1), want: "TooManyCommands", context: m.context(), bus: bus, before: before,
+                    what: "a removal with room for 1");
+    if (!why.isEmpty()) { return why; }
+    sent = flushIn(context: m.context());
+    if (!filledTo(filler: filler, context: m.context(), room: 2)) { return "the backlog refused a set short of room for 2"; }
+    why = takes(r: bus.removeEffect(node: e1), what: "a removal with room for 2");
+    if (!why.isEmpty()) { return why; }
+    left = backlogRoomIn(context: m.context());
+    if (left != 0) { return "a removal with room for 2 left room for ${left}, where none was due"; }
+    return "";
+}
+
+// TooManyConnections at its exact boundary, changing nothing (decision 129): an add holds one connection more, the cut
+// before its two, so with every declared connection held it is refused, and taken once the program frees one; a
+// removal holds one fewer, the two cut before its one, so with every connection held it is taken.
+unsafe fn string connectionsAtTheBoundary() {
+    Optional<Mixer<OfflineAudioContext>> rm = mixerOf(channels: 1, nodes: 32, connections: 4, backlog: 64, memory: AudioMemory.global());
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Bus master = m.master();
+    Result<Bus, AudioError> rb = Bus.make(mixer: m, parent: master, options: atLevel(gain: 0.5));
+    Bus bus = match (give rb) { case Ok(value: v): give v; case Err(error: e): { string n = named(e: e); return "the bus was ${n}"; } };
+    Optional<GainNode> r1 = gainOf(context: m.context(), value: 0.5);
+    GainNode e1 = match (give r1) { case Some(value: v): give v; case None: { return "the gain was refused"; } };
+    Optional<GainNode> r2 = gainOf(context: m.context(), value: 0.5);
+    GainNode taker = match (give r2) { case Some(value: v): give v; case None: { return "the gain holding the last connection was refused"; } };
+    AudioDestinationNode dest = m.context().destination();
+    string why = takes(r: taker.connect(destination: dest), what: "the last connection");
+    if (!why.isEmpty()) { return why; }
+    why = refuses(r: e1.connect(destination: dest), want: "TooManyConnections", what: "a connection past the last");
+    if (!why.isEmpty()) { return why; }
+    Held before = heldIn(context: m.context(), bus: bus);
+    why = refusedAs(r: bus.addEffect(node: e1), want: "TooManyConnections", context: m.context(), bus: bus, before: before,
+                    what: "an add with every connection held");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: taker.disconnect(), what: "the last connection's cut");
+    if (why.isEmpty()) { why = takes(r: bus.addEffect(node: e1), what: "an add with one connection free"); }
+    if (why.isEmpty()) { why = refuses(r: taker.connect(destination: dest), want: "TooManyConnections", what: "a connection once the add took the last"); }
+    if (why.isEmpty()) { why = takes(r: bus.removeEffect(node: e1), what: "a removal with every connection held"); }
+    if (why.isEmpty()) { why = takes(r: taker.connect(destination: dest), what: "a connection once the removal freed one"); }
+    return why;
+}
+
+// An effect's place is drawn from the context's memory at its add, one block, and given back at its removal (decision
+// 129), and with no room for it the add is OutOfMemory and changes nothing: of a context drawn from the tests' counted
+// allocator, a gain's add draws one block and its removal gives it back; with a budget of what is drawn already, its add
+// is OutOfMemory, no block more drawn and nothing else moved; and with the budget lifted it is taken.
+unsafe fn string placeFromMemory() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    UnsafePtr<int64> c = addr(of: cells[0]);
+    Optional<Mixer<OfflineAudioContext>> rm = mixerOf(channels: 1, nodes: 32, connections: 64, backlog: 64, memory: countedIn(cells: c));
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Bus master = m.master();
+    Result<Bus, AudioError> rb = Bus.make(mixer: m, parent: master, options: atLevel(gain: 0.5));
+    Bus bus = match (give rb) { case Ok(value: v): give v; case Err(error: e): { string n = named(e: e); return "the bus was ${n}"; } };
+    Optional<GainNode> rg = gainOf(context: m.context(), value: 0.5);
+    GainNode g = match (give rg) { case Some(value: v): give v; case None: { return "the gain was refused"; } };
+    int64 blocks = cells[0];
+    int64 draws = cells[2];
+    string why = takes(r: bus.addEffect(node: g), what: "the gain's add");
+    if (!why.isEmpty()) { return why; }
+    int64 drew = cells[2] - draws;
+    int64 outNow = cells[0] - blocks;
+    if (drew != 1 || outNow != 1) { return "an add drew ${drew} blocks, ${outNow} held, where 1 and 1 were due: its place"; }
+    why = takes(r: bus.removeEffect(node: g), what: "the gain's removal");
+    if (!why.isEmpty()) { return why; }
+    if (cells[0] != blocks) { return "a removal left ${cells[0]} blocks drawn, where ${blocks} were due: its place given back"; }
+    cells[3] = cells[1];
+    draws = cells[2];
+    Held before = heldIn(context: m.context(), bus: bus);
+    why = refusedAs(r: bus.addEffect(node: g), want: "OutOfMemory", context: m.context(), bus: bus, before: before,
+                    what: "an add with no room in the context's memory");
+    if (why.isEmpty() && cells[0] != blocks) { why = "an add refused OutOfMemory left ${cells[0]} blocks drawn, where ${blocks} were due"; }
+    cells[3] = -1;
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: bus.addEffect(node: g), what: "an add with the budget lifted");
+    counted(why: why, bus: bus, want: 1, what: "after the add with the budget lifted");
+    return why;
+}
+
+// ---- the lower tier's chain -------------------------------------------------------------------------------------------
+
+// The lower tier's EffectChain alone (decision 129): from a constant of 0.5 to the destination, a chain holding a lowpass
+// at 800 Hz is heard to the bit as the constant into the same lowpass into the destination wired by hand. Its make takes
+// one connection, sends its connect and holds one command back; its add one connection more; its own ends are refused
+// as effects, InvalidAccess; and its drop cuts both connections.
+unsafe fn string chainIntoTheDestination() {
+    Optional<OfflineAudioContext> rc = byHandOf(channels: 1);
+    OfflineAudioContext c = match (give rc) { case Some(value: v): give v; case None: { return "the context was refused"; } };
+    Optional<ConstantSourceNode> rk = constantOf(context: c);
+    ConstantSourceNode k = match (give rk) { case Some(value: v): give v; case None: { return "the constant was refused"; } };
+    Optional<BiquadFilterNode> rl = filterOf(context: c, shape: BiquadFilterType::Lowpass, frequency: 800, q: 1, gain: 0);
+    BiquadFilterNode low = match (give rl) { case Some(value: v): give v; case None: { return "the lowpass was refused"; } };
+    string why = takes(r: k.start(when: 0.0), what: "the constant's start");
+    if (!why.isEmpty()) { return why; }
+    AudioDestinationNode dest = c.destination();
+    isize sent = flushIn(context: c);
+    isize links = linksHeldIn(context: c);
+    isize room = backlogRoomIn(context: c);
+    Result<EffectChain, AudioError> made = EffectChain.make(from: k, to: dest);
+    EffectChain chain = match (give made) { case Ok(value: v): give v; case Err(error: e): { string n = named(e: e); return "the chain was ${n}"; } };
+    isize took = linksHeldIn(context: c) - links;
+    isize used = room - backlogRoomIn(context: c);
+    if (took != 1 || used != 2) { return "a chain's make took ${took} connections and ${used} commands of room, where 1 and 2 were due: its connect and its cut held back"; }
+    why = takes(r: chain.add(node: low), what: "the lowpass's add");
+    if (why.isEmpty() && chain.count() != 1) { isize n = chain.count(); why = "the chain counted ${n} effects after an add"; }
+    if (why.isEmpty()) { why = refuses(r: chain.add(node: k), want: "InvalidAccess", what: "the chain's own start as an effect"); }
+    if (why.isEmpty()) { why = refuses(r: chain.insert(node: dest, at: 0), want: "InvalidAccess", what: "the chain's own end as an effect"); }
+    if (!why.isEmpty()) { return why; }
+    took = linksHeldIn(context: c) - links;
+    if (took != 2) { return "a chain of one effect held ${took} connections, where 2 were due"; }
+    Optional<AudioBuffer> rgot = rendered(context: c);
+    AudioBuffer got = match (give rgot) { case Some(value: v): give v; case None: { return "the chain's render was not ready"; } };
+    letGoChain(chain: give chain);
+    took = linksHeldIn(context: c) - links;
+    if (took != 0) { return "a chain dropped left ${took} of its connections held"; }
+    Optional<OfflineAudioContext> rh = byHandOf(channels: 1);
+    OfflineAudioContext h = match (give rh) { case Some(value: v): give v; case None: { return "the context by hand was refused"; } };
+    Optional<ConstantSourceNode> hk = constantOf(context: h);
+    ConstantSourceNode k2 = match (give hk) { case Some(value: v): give v; case None: { return "the constant by hand was refused"; } };
+    Optional<BiquadFilterNode> hl = filterOf(context: h, shape: BiquadFilterType::Lowpass, frequency: 800, q: 1, gain: 0);
+    BiquadFilterNode low2 = match (give hl) { case Some(value: v): give v; case None: { return "the lowpass by hand was refused"; } };
+    AudioDestinationNode dest2 = h.destination();
+    noted(why: why, r: k2.start(when: 0.0), what: "the constant's start by hand");
+    noted(why: why, r: k2.connect(destination: low2), what: "the constant into the lowpass by hand");
+    noted(why: why, r: low2.connect(destination: dest2), what: "the lowpass into the destination by hand");
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> rwant = rendered(context: h);
+    AudioBuffer want = match (give rwant) { case Some(value: v): give v; case None: { return "the render by hand was not ready"; } };
+    return sameBits(want: want, got: got, channels: 1, what: "the chain into the destination");
+}
+
+// An EffectChain's make refuses and changes nothing (decision 129): ends of two contexts, InvalidAccess; a `to` with no
+// input, a constant, IndexSize; ends not connected with room for one command, TooManyCommands, and with every connection
+// held, TooManyConnections. Ends connected already are taken as they are with room for one command alone, no connection
+// more, and the chain's drop cuts that connection.
+unsafe fn string chainMakeRefusals() {
+    Optional<OfflineAudioContext> rc = sizedOf(channels: 1, nodes: 32, connections: 16);
+    OfflineAudioContext c = match (give rc) { case Some(value: v): give v; case None: { return "the context was refused"; } };
+    Optional<OfflineAudioContext> ro = byHandOf(channels: 1);
+    OfflineAudioContext o = match (give ro) { case Some(value: v): give v; case None: { return "the other context was refused"; } };
+    Optional<GainNode> ra = gainOf(context: c, value: 1);
+    GainNode a = match (give ra) { case Some(value: v): give v; case None: { return "the first gain was refused"; } };
+    Optional<GainNode> rb = gainOf(context: c, value: 1);
+    GainNode b = match (give rb) { case Some(value: v): give v; case None: { return "the second gain was refused"; } };
+    Optional<GainNode> rf = gainOf(context: c, value: 1);
+    GainNode filler = match (give rf) { case Some(value: v): give v; case None: { return "the filler was refused"; } };
+    Optional<GainNode> rog = gainOf(context: o, value: 1);
+    GainNode foreign = match (give rog) { case Some(value: v): give v; case None: { return "the other context's gain was refused"; } };
+    Optional<ConstantSourceNode> rk = constantOf(context: c);
+    ConstantSourceNode k = match (give rk) { case Some(value: v): give v; case None: { return "the constant was refused"; } };
+    isize sent = flushIn(context: c);
+    isize links = linksHeldIn(context: c);
+    isize room = backlogRoomIn(context: c);
+    Result<EffectChain, AudioError> m1 = EffectChain.make(from: a, to: foreign);
+    string why = chainRefused(r: give m1, want: "InvalidAccess", what: "a chain into another context's gain");
+    if (!why.isEmpty()) { return why; }
+    Result<EffectChain, AudioError> m2 = EffectChain.make(from: a, to: k);
+    why = chainRefused(r: give m2, want: "IndexSize", what: "a chain into a constant");
+    if (!why.isEmpty()) { return why; }
+    if (!filledTo(filler: filler, context: c, room: 1)) { return "the backlog refused a set short of room for 1"; }
+    Result<EffectChain, AudioError> m3 = EffectChain.make(from: a, to: b);
+    why = chainRefused(r: give m3, want: "TooManyCommands", what: "a chain of ends not connected with room for 1 command");
+    if (!why.isEmpty()) { return why; }
+    isize movedLinks = linksHeldIn(context: c) - links;
+    isize roomNow = backlogRoomIn(context: c);
+    if (movedLinks != 0 || roomNow != 1) { return "the refused makes left ${movedLinks} connections more and room for ${roomNow}, where none and 1 were due"; }
+    sent = flushIn(context: c);
+    why = takes(r: a.connect(destination: b), what: "the ends' own connection");
+    if (!why.isEmpty()) { return why; }
+    sent = flushIn(context: c);
+    if (!filledTo(filler: filler, context: c, room: 1)) { return "the backlog refused a set short of room for 1, the second time"; }
+    Result<EffectChain, AudioError> m4 = EffectChain.make(from: a, to: b);
+    EffectChain chain = match (give m4) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "a chain of ends connected with room for 1 command was ${n}"; } };
+    movedLinks = linksHeldIn(context: c) - links;
+    roomNow = backlogRoomIn(context: c);
+    if (movedLinks != 1 || roomNow != 0) { return "a chain of ends connected held ${movedLinks} connections past the case's and left room for ${roomNow}, where 1 and none were due"; }
+    letGoChain(chain: give chain);
+    movedLinks = linksHeldIn(context: c) - links;
+    if (movedLinks != 0) { return "a chain of ends connected, dropped, left ${movedLinks} connections held, where its drop cuts its path"; }
+    // Every connection held: 16, the context's, by gains into the destination.
+    sent = flushIn(context: c);
+    AudioDestinationNode dest = c.destination();
+    DynamicArray<GainNode> takers = DynamicArray::<GainNode>.empty();
+    while (linksHeldIn(context: c) < 16) {
+        if (takers.length() >= 16) { return "16 gains into the destination did not hold every connection"; }
+        Optional<GainNode> rt = gainOf(context: c, value: 1);
+        GainNode t = match (give rt) { case Some(value: v): give v; case None: { return "a gain holding a connection was refused"; } };
+        why = takes(r: t.connect(destination: dest), what: "a connection filling the context's");
+        if (!why.isEmpty()) { return why; }
+        takers.add(item: give t);
+    }
+    Result<EffectChain, AudioError> m5 = EffectChain.make(from: a, to: b);
+    why = chainRefused(r: give m5, want: "TooManyConnections", what: "a chain of ends not connected with every connection held");
+    return why;
+}
+
+// ---- the cases --------------------------------------------------------------------------------------------------------
+
+unsafe fn void busEffectsTests(ref Tally t) {
+    t.verdict(name: "effects: every bus, the master too, is its input into its level, two rows and two connections, one command held back for its cut",
+              why: everyBusHasAnInput());
+    t.verdict(name: "effects: a bus's mix is heard through its effects in order, then its level, to the bit as the lower tier wired by hand; an add appends and an insert goes where its index says",
+              why: heardThroughItsEffects());
+    t.verdict(name: "effects: a removal takes the node itself out, its neighbours wired to each other, the node free",
+              why: removesTheNode());
+    t.verdict(name: "effects: a child bus's mix passes its parent's effects, and the master's carry every bus",
+              why: throughEachParent());
+    t.verdict(name: "effects: each effect keeps its state through its neighbours' changes, to the bit", why: keepsItsState());
+    t.verdict(name: "effects: a bus holds its effects, one the program dropped heard as one it kept", why: holdsItsEffects());
+    t.verdict(name: "effects: a fade through a bus the program dropped is heard out through its effects, its stopped voice holding the bus until its end is read",
+              why: heardOutThroughItsEffects());
+    t.verdict(name: "effects: a voice gone virtual, then stopped, holds its bus on the node it left until its fade's end is read",
+              why: virtualHeardOut());
+    t.verdict(name: "effects: a bus's drop cuts its chain's path at once with the room it held back, the backlog full or not, each effect free",
+              why: dropCutsItsPath());
+    t.verdict(name: "effects: a refusal of the destination, another context's node, a source, an index below 0 or a node a chain holds changes nothing",
+              why: refusalsChangeNothing());
+    t.verdict(name: "effects: TooManyCommands at its exact boundary, an add needing four commands of room and a removal two, changes nothing",
+              why: commandsAtTheBoundary());
+    t.verdict(name: "effects: TooManyConnections at its exact boundary, an add needing one connection free and a removal none, changes nothing",
+              why: connectionsAtTheBoundary());
+    t.verdict(name: "effects: an effect's place is one block of the context's memory, drawn at its add and given back at its removal, OutOfMemory changing nothing",
+              why: placeFromMemory());
+    t.verdict(name: "effects: the lower tier's EffectChain into the destination is heard as its nodes wired by hand, its ends refused as effects, its drop cutting its path",
+              why: chainIntoTheDestination());
+    t.verdict(name: "effects: an EffectChain's make refuses ends of two contexts, a `to` with no input and too little room, changing nothing, and takes ends connected as they are",
+              why: chainMakeRefusals());
+}

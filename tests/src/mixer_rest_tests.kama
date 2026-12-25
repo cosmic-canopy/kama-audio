@@ -40,8 +40,8 @@ fn Optional<Mixer<OfflineAudioContext>> mixerOf(isize voices, isize kept, isize 
     OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 128 * quanta, sampleRate: 48000);
     o.numberOfChannels = 1;
     o.framesPerUpdate = 128;
-    o.nodeCapacity = 1 + seats;
-    o.connectionCapacity = 1 + seats;
+    o.nodeCapacity = 2 + seats;            // the master's input and level (decision 129), and its voice nodes
+    o.connectionCapacity = 2 + seats;
     o.bufferCapacity = 4;
     o.parameterCapacity = 14 * seats;
     o.backlogCapacity = 64 + 9 * seats;

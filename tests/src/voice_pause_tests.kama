@@ -57,15 +57,16 @@ unsafe fn Result<Sound, AudioError> steadyIn(ref Mixer<OfflineAudioContext> mixe
 }
 
 // A mixer of two voices, and one voice node more for one fading out, over an offline context of 128 rows past its voice
-// nodes' and 4,096 frames at 48 kHz, 128 an update, holding 32 commands waiting, which its make's 29 fit, so the backlog
-// fills twice before its rows run out; or none.
+// nodes' and 4,096 frames at 48 kHz, 128 an update, holding 35 commands waiting, which its make's 31 and the one its
+// master's chain holds back (decision 129) fit with room for 3, so the backlog fills twice before its rows run out; or
+// none.
 fn Optional<Mixer<OfflineAudioContext>> roomyIn() {
     OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 4096, sampleRate: 48000);
     o.framesPerUpdate = 128;
     o.nodeCapacity = 128;
     o.connectionCapacity = 256;
     o.bufferCapacity = 8;
-    o.backlogCapacity = 32;
+    o.backlogCapacity = 35;
     MixerOptions m = MixerOptions.make();
     m.voiceCapacity = 2;
     m.virtualCapacity = 2;   // none kept past them, so a play past them steals (decisions 103 and 116)
@@ -404,7 +405,7 @@ unsafe fn string refusedWeighsAsBefore() {
 // fade's end, then resumed at 1,152, back from virtual on a node started where its clock held, reads 736 at 1,280 and
 // 1,248 at 1,792 (decision 116: a voice back from virtual has no held frame, as one paused on its node had).
 unsafe fn string voicePauseRefusals() {
-    Optional<Mixer<OfflineAudioContext>> rm = voicedWith(voices: 3, backlog: 40, length: 4096);
+    Optional<Mixer<OfflineAudioContext>> rm = voicedWith(voices: 3, backlog: 43, length: 4096);
     Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
     Result<RenderRequest, AudioError> started = m.context().startRendering();
     RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };

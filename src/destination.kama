@@ -13,7 +13,7 @@
 //   offline context's destination cannot change. `channelCount()` and `maxChannelCount()` answer it; the mode and the
 //   interpretation come with the channel rules, and a setter with the real-time context's destination.
 
-import { audio::graph::ContextState, audio::graph::NodeLink, audio::graph::ContextKey, AudioNode, AudioError, AudioMemory,
+import { audio::graph::ContextState, audio::graph::NodeLink, audio::graph::NodeHold, audio::graph::ContextKey, AudioNode, AudioError, AudioMemory,
          std::memory::Shared };
 
 export { AudioDestinationNode };
@@ -53,4 +53,7 @@ type resource AudioDestinationNode implements AudioNode, Copyable<This>(bare: gi
     public unsafe const fn NodeLink linkFor(ContextKey key) {
         return NodeLink.make(state: this.state.where(), id: this.state.destination());
     }
+
+    // The destination's hold, which counts nothing, no row holding it (decision 129).
+    public fn Optional<NodeHold> holdFor(ContextKey key) { return Optional::Some(value: NodeHold.destinationOf(state: copy this.state)); }
 }

@@ -1368,11 +1368,44 @@ natively. What it built is SPEC.md; how, session by session, follows.
          behind an input every bus is made with (of which the owner first asked "what is the production answer and
          what do others do?"); named by node in Godot's word; no count of the chain's own; and a bus's drop cutting
          its effects, the chain holding the backlog's room for that cut.
+       - **Decision 129 amended twice in the build** (run on into 2026-12-25):
+         - the chain is the lower tier's public `audio::EffectChain`. Built as first recorded, it reached into the lower
+           tier's internals. The owner took a public chain over an internal one, with decision 2 amended, and the name
+           `EffectChain`;
+         - a voice stopped, stolen or gone virtual holds its bus on its voice node until an update reads that node's
+           end. The pool's `droppedBusComesBack` found a fade through a dropped bus cut mid-fade. Asked "is option 1 the
+           production answer?", I answered with FMOD Studio's bus held while an instance routes into it and Godot's
+           fallback to Master; the owner said "yes, record option 1 and build it".
+       - **Step 5c built, test-first: a bus's effects** (SPEC.md § `audio::EffectChain`, § Buses):
+         - every bus is its input into its level;
+         - the chain holds N + 1 commands back for N effects and cuts its whole path at its drop;
+         - each effect's place is drawn from the context's memory;
+         - a fading voice's node holds its bus;
+         - a bus is one counted handle to its state.
+         - *held by* 15 `effects` cases and a `pool` case. 12 of the first 13 were red against a stub whose add and
+           removal answered `Ok` and whose drop cut nothing; keepsItsState was green against it, since it compares two
+           mixer renders, and is proved by mutation, an engine resetting a node's state at a new connection. The two
+           fade cases were red before the hold. Every pinned count of rows, connections and commands moved for the
+           bus's input: 906 cases natively in debug, none failed.
+         - *proved by* 66 mutations, 65 caught and one shown equivalent (SPEC.md § Proved by mutation, A bus's
+           effects). A seat at rest keeping a bus given was missed at first, and the `pool` case of a start the graph
+           refuses was written for it: the room left for 0 commands, then 1, until the start is taken, a bus made again
+           each time, red with the mutation at room for 2.
+         - *found in the build:* `throughEachParent`, silent at first, had a backlog of 64 with no room for the
+           voice's start at the first update, so the start was refused and the voice freed unheard. Each render now
+           checks its voice started at frame 0.
+         - *its costs:* a context 8 bytes more natively. sfx's mixer and scene 23,264 bytes less natively and 13,872
+           less on wasm32: a whole bus handle held by each seat would have cost 13,440 and 7,680. The loop's web code
+           98 bytes more on its page build, 200 without WAV and 345 isolated, the context's send checking the room the
+           chains hold back at each of its 33 sites, measured by taking it out. sfx's 3,361 and 3,462, of which every
+           bus's chain is 1,706 and the steps' two effects 1,655. sfx's golden recorded again.
        - **Next:**
-         1. **AUD-30's second part, step 5c** (ROADMAP_DETAIL.md § AUD-30, decision 129), test-first: every bus's
-            input, then the chain and its refusals, then its cut at a bus's drop; sfx's steps' bus carrying a lowpass
-            and the stereo panner, its golden and its records raised with their reasons; FEATURES' Effects on a bus,
-            Biquad filters and Stereo panner rows built with sfx's budget.
+         0. **CI on step 5c's commit:** sfx's instruction record is expected to rise on Linux, its steps now filtered and
+            panned, and is recorded from CI's count with that reason (`node tools/loop-cost.mjs instructions record
+            --example sfx …`, as for `e44b5ae`); the loop's, the send's check its only change. The times are still owed.
+         1. **AUD-30's second part, step 5d, `DynamicsCompressorNode`,** laid out first (ROADMAP_DETAIL.md § AUD-30):
+            which kernel is asked once a textbook design (a feed-forward compressor in the log domain) is read and
+            measured beside WebKit's, which Chromium and Firefox share.
 
        **At the session of 2026-12-23** (the owner: "lets start the next session", and a summary of what remains for
        audio in kyoten, with an estimate of sessions; asked step 4's three questions, the owner took the recommended
@@ -7847,7 +7880,8 @@ Those questions stay in kyoten's `audio.md`.
        so a chain adds no limit. Each effect's place is drawn from the mixer's memory at its add, `OutOfMemory` with no
        room and nothing changed, and given back at its removal, as a node's state is (decision 128) and a buffer's
        samples (decision 44). Godot's bus effects are a `Vector` with no limit.
-     - **Cut at a bus's drop:** at its last copy's drop nothing can play into it (a voice holds its bus while it plays),
+     - **Cut at a bus's drop:** at its last copy's drop nothing can play into it (a voice holds its bus while it plays,
+       its fade included, as amended below),
        and it cuts the connections it made around each effect and drops its handles to them, so each is free for
        another chain at once. A tail still ringing is cut there, as `removeEffect` cuts one. Godot's `remove_bus`
        deletes its bus under its lock, the effects with it (read at source).
@@ -7890,6 +7924,57 @@ Those questions stay in kyoten's `audio.md`.
          already limit;
        - for the drop, the chain rung out first, which keeps an effect the program still holds in use for a time it
          cannot know.
+     - **Amended the same day: the chain is the lower tier's, a public `audio::EffectChain`,** which a bus holds from its
+       input to its level. Built as first recorded, the chain reached into the lower tier's internals (a node's handle
+       of any kind, a row's mark, the backlog's room held back), where decision 2 builds the upper tier on the lower
+       tier's public API alone, so that nothing it does is out of a graph program's reach. Found while building it and
+       asked, the owner took a public chain over keeping it internal with decision 2 amended, and its name `EffectChain`
+       over `InsertChain` and `NodeChain`. It is FMOD's shape, whose Core API carries `ChannelControl::addDSP` under
+       its Studio's buses, and a DAW track's inserts (decision 2) need the same chain.
+       - `EffectChain.make(from:, to:)` connects `from` to `to`, its path with no effects, and holds both ends;
+         `add(node:)`, `insert(node:, at:)`, `remove(node:)` and `count()` are the bus's words without "Effect", and a
+         bus's `addEffect`, `insertEffect`, `removeEffect` and `effectCount` pass through to it.
+       - Its drop cuts its whole path, from its make: with no effect, its ends' connection. So it holds back N + 1
+         commands for N effects from 0, one from its make, and a bus's input and level are cut apart at its drop, with
+         nothing left to play into it.
+       - Each effect's place is drawn from the context's memory, not the mixer's: the lower tier draws from its context's
+         (decision 36), the program's memory as a mixer's is.
+       - Its refusals gain one: one of its own ends as an effect, `InvalidAccess`. Of its make: ends of two contexts,
+         `InvalidAccess`; a `to` with no input, `IndexSize`; and the backlog's and the connections' room for its connect
+         and the command it holds back.
+       - The destination's handle answers a hold that counts nothing, as the listener's does, so a chain may end at
+         it, as a graph program's master chain would.
+     - **Amended on 2026-12-25: a voice stopped or stolen holds its bus until its fade's end is read,** which amends
+       decision 104's "a voice holds its bus while it plays" to count the fade as playing. Found while building the
+       chain: a stop frees its voice at once (decision 121), and the voice's row held its bus, so a bus the program had
+       dropped went with its last voice's stop, its chain cutting its input from its level mid-fade, a click where
+       decision 119 hears a fade through a dropped bus out; the pool's `droppedBusComesBack` caught it. The owner asked
+       whether keeping the bus for the fade was the production answer and what the peers do, then took it ("yes, record
+       option 1 and build it").
+       - **The rule:** the voice node's seat keeps a copy of its voice's bus from the stop or the steal that frees the
+         voice to the update that reads the node's end, which drops it. So a dropped bus's place, its effects and its
+         rows come back one fade later, a bus made in that fade at a full `busCapacity` refused as `TooManyBuses`, and an
+         effect it held refused by another chain as `InvalidState` until then, as decision 121 already gives a dropped
+         bus's rows back only once its voice nodes are at rest. A voice freed at its node's end holds nothing past that
+         update.
+       - **The peers:** FMOD Studio makes a bus's channel group on demand, and it "only exists if at least one event
+         instance routes into the bus" (its 1.05 notes; `Bus::lockChannelGroup` keeps one longer), while
+         `FMOD_STUDIO_STOP_ALLOWFADEOUT` "Allows AHDSR modulators to complete their release, and DSP effect tails to
+         play out" (its header, as the fmod-oxide binding quotes it): an instance fading holds its buses, this rule. Godot
+         sends a player whose bus is gone to Master (`AudioStreamPlayer.bus`), heard without that bus's effects and
+         level. FMOD's own pages gave no text to the fetch, so its stopping state and `ChannelGroup::release` are unread.
+       - **Turned down:** the mixer keeping a dropped bus's chain until nothing fades through it, which gives the bus's
+         place back at once but adds a second lifetime to the mixer beside the bus's own; and cutting at once, a click.
+       - **What it leaves:** an effect still ringing after the last fade through its bus is cut at the bus's drop, as a
+         removal cuts one, where FMOD lets a tail play out too. A biquad's tail is a few milliseconds; a long-tailed
+         effect (a delay, a reverb) would need the chain kept until its level is silent, proposed when one is built.
+       - **Settled in its build, for the owner to object to: a bus is one counted handle to its state,** which holds
+         its input and its level beside its chain, where a bus held its node beside that handle (step 5's first part).
+         Measured in sfx's record: a whole handle held by each seat, its two nodes' handles with it, cost 168 bytes a
+         seat natively and 96 on wasm32, 13,440 and 7,680 at the mixer's 80 voice nodes, and each voice's row had grown
+         by the input's handle. One pointer costs 8 and 4, and sfx's mixer and scene draw 23,264 bytes less natively and
+         13,872 less on wasm32 than before the chain, the effects included. Its nodes are declared after its chain and
+         its parent, so they drop in the order they did when the handle held them.
 
 ## Where the truth is
 

@@ -534,13 +534,13 @@ unsafe fn string refusals() {
     };
 }
 
-// The graph's refusals change nothing: in a context whose every row the mixer and the program's gain hold, a bus's own
-// refusals come first, a gain or a smoothing time out of range Range and a parent of another mixer InvalidAccess, and
-// then a bus is TooManyNodes and takes no place, a bus made once the gain's row is freed, and with that one held and
-// every row too, TooManyBuses; in one whose every connection is held, TooManyConnections; and a set with its backlog
+// The graph's refusals change nothing: in a context of one row past what the mixer and the program's gain hold, a bus's
+// own refusals come first, a gain or a smoothing time out of range Range and a parent of another mixer InvalidAccess,
+// and then a bus, its level and its input two rows (decision 129), is TooManyNodes and takes no place, its level's node
+// made and dropped, a bus made once the gain's row is freed, and with that one held and every row too, TooManyBuses; in one whose every connection is held, TooManyConnections; and a set with its backlog
 // full, TooManyCommands, the level kept, and taken once an update has flushed it.
 unsafe fn string graphRefusals() {
-    Optional<Mixer<OfflineAudioContext>> rm = busedIn(buses: 1, nodes: 2, connections: 64, length: 4096, memory: AudioMemory.global());
+    Optional<Mixer<OfflineAudioContext>> rm = busedIn(buses: 1, nodes: 3, connections: 64, length: 4096, memory: AudioMemory.global());
     Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
     Bus master = m.master();
     Result<RenderRequest, AudioError> started = m.context().startRendering();
@@ -550,20 +550,20 @@ unsafe fn string graphRefusals() {
     float32 zero = 0;
     float32 nan = zero / zero;
     string why = busRefused(r: Bus.make(mixer: m, parent: master, options: levelled(gain: -1, smoothing: 0.01)), want: "Range",
-                            what: "a bus at a gain of -1 with every row held");
+                            what: "a bus at a gain of -1 with too few rows");
     if (why.isEmpty()) {
         why = busRefused(r: Bus.make(mixer: m, parent: master, options: levelled(gain: 1, smoothing: nan)), want: "Range",
-                         what: "a bus at a smoothing time of NaN with every row held");
+                         what: "a bus at a smoothing time of NaN with too few rows");
     }
     if (!why.isEmpty()) { return why; }
     Optional<Mixer<OfflineAudioContext>> rm2 = plainMixer(buses: 2, length: 512);
     Mixer<OfflineAudioContext> other = match (give rm2) { case Some(value: x): give x; case None: { return "the other mixer was refused"; } };
     Bus otherMaster = other.master();
     why = busRefused(r: Bus.make(mixer: m, parent: otherMaster, options: BusOptions.make()), want: "InvalidAccess",
-                     what: "a bus under another mixer's master with every row held");
+                     what: "a bus under another mixer's master with too few rows");
     if (!why.isEmpty()) { return why; }
     why = busRefused(r: Bus.make(mixer: m, parent: master, options: BusOptions.make()), want: "TooManyNodes",
-                     what: "a bus with every row held");
+                     what: "a bus with one row free");
     if (!why.isEmpty()) { return why; }
     letGo(node: give g);
     updates(mixer: m, count: 2);
@@ -577,23 +577,24 @@ unsafe fn string graphRefusals() {
     OfflineAudioContextOptions fo = OfflineAudioContextOptions.make(length: 512, sampleRate: 48000);
     fo.framesPerUpdate = 128;
     fo.nodeCapacity = 64;
-    fo.ringCapacity = 16;
-    fo.backlogCapacity = 16;
-    // A mixer of one voice and no voice node more, so its make's 11 commands fit the backlog.
+    fo.ringCapacity = 24;
+    fo.backlogCapacity = 24;
+    // A mixer of one voice and no voice node more, so its make's 13 commands and the one its master's chain holds back
+    // (decision 129) fit the backlog, with room for the bus to set.
     MixerOptions fm = MixerOptions.make();
     fm.voiceCapacity = 1;
     fm.fadeCapacity = 0;
     roomFor(o: fo, mixer: fm);
     Result<OfflineAudioContext, AudioError> fmade = OfflineAudioContext.make(options: fo);
-    OfflineAudioContext fc = match (give fmade) { case Ok(value: x): give x; case Err(error: e): { return "the context of a backlog of 16 was refused"; } };
+    OfflineAudioContext fc = match (give fmade) { case Ok(value: x): give x; case Err(error: e): { return "the context of a backlog of 24 was refused"; } };
     Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> rf = Mixer.make(context: give fc, options: fm);
-    Mixer<OfflineAudioContext> mf = match (give rf) { case Ok(value: x): give x; case Err(error: e): { return "the mixer of a backlog of 16 was refused"; } };
+    Mixer<OfflineAudioContext> mf = match (give rf) { case Ok(value: x): give x; case Err(error: e): { return "the mixer of a backlog of 24 was refused"; } };
     Bus mfm = mf.master();
     Result<Bus, AudioError> rk = Bus.make(mixer: mf, parent: mfm, options: levelled(gain: 0.5, smoothing: 0.01));
     Bus kept = match (give rk) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the bus to set was ${n}"; } };
     bool full = false;
     while (!full) {
-        if (fill.length() >= 60) { return "60 gains never filled the backlog of 16"; }
+        if (fill.length() >= 60) { return "60 gains never filled the backlog of 24"; }
         Result<GainNode, AudioError> one = GainNode.make(context: mf.context());
         match (give one) {
             case Ok(value: x): fill.add(item: give x);
@@ -622,13 +623,13 @@ unsafe fn string graphRefusals() {
     return "";
 }
 
-// Every budget of the counted allocator at `cells` from 0 up to a mixer's of one bus, over a context of two rows past its
-// voice nodes': each make short of it OutOfMemory, leaving no block drawn and handing the context back, and the make
+// Every budget of the counted allocator at `cells` from 0 up to a mixer's of one bus, over a context of three rows past
+// its voice nodes', the master's level and a bus's two (decision 129): each make short of it OutOfMemory, leaving no block drawn and handing the context back, and the make
 // that fits drawing eleven blocks and kept in `held`; some refused after the ninth draw. "" or why not.
 unsafe fn string mixerSwept(UnsafePtr<int64> cells, ref Optional<Mixer<OfflineAudioContext>> held) {
     OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 512, sampleRate: 48000);
     o.framesPerUpdate = 128;
-    o.nodeCapacity = 2;
+    o.nodeCapacity = 3;
     MixerOptions sized = MixerOptions.make();
     sized.voiceCapacity = 8;
     roomFor(o: o, mixer: sized);

@@ -12,7 +12,7 @@
 // - A play sends nothing, its node set and started by the next update (decision 121), and a steal one command, the
 //   stolen voice's fade; with no room for it the play is `TooManyCommands` and changes nothing.
 
-import { Tally, named, holds, fades, voicedIn, voicedWith, filledOf, readyIn, playRefused, voicesSeededIn, spreadFrom,
+import { Tally, named, backlogRoomIn, holds, fades, voicedIn, voicedWith, filledOf, readyIn, playRefused, voicesSeededIn, spreadFrom,
          levelAt, std::random::Rng,
          audio::OfflineAudioContext, audio::AudioError, audio::AudioBuffer, audio::RenderRequest,
          audio::ConstantSourceNode, audio::ConstantSourceOptions,
@@ -503,7 +503,8 @@ unsafe fn string playWithRoom(isize voices, isize room) {
     m.update();
     DynamicArray<ConstantSourceNode> filler = DynamicArray::<ConstantSourceNode>.empty();
     isize made = 0;
-    while (made < 32 - room) {
+    // Filled to `room`, past the command the master's chain holds back (decision 129).
+    while (backlogRoomIn(context: m.context()) > room) {
         Result<ConstantSourceNode, AudioError> mc = ConstantSourceNode.make(context: m.context(), options: ConstantSourceOptions.make());
         match (give mc) {
             case Ok(value: c): { filler.add(item: give c); made = made + 1; }

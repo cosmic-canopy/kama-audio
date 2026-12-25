@@ -12,10 +12,16 @@ import { Tally, heapAllocations, heapBytesOut, indexBytes, audio::AudioMemory, a
          audio::GainNode, audio::rt::slotOf, audio::rt::generationOf, std::collections::Arena,
          std::collections::DynamicArray };
 
-export { nodesTests, rowsHeldIn, releaseDueIn, named, letGo, countedIn, drawnFor };
+export { nodesTests, rowsHeldIn, linksHeldIn, backlogRoomIn, releaseDueIn, named, letGo, countedIn, drawnFor };
 
 // The package's seam into a context (`friend` grants in `src/context.kama`): its rows held, and its next release due.
 fn isize rowsHeldIn(ref OfflineAudioContext context) { return context.rowsHeld(); }
+
+// The connections its program side holds, and the commands its backlog can take past what its effect chains hold back
+// for their cuts (decision 129).
+fn isize linksHeldIn(ref OfflineAudioContext context) { return context.linksHeld(); }
+
+fn isize backlogRoomIn(ref OfflineAudioContext context) { return context.backlogRoom(); }
 
 fn Optional<int64> releaseDueIn(ref OfflineAudioContext context) { return context.releaseDue(); }
 
@@ -814,7 +820,7 @@ unsafe fn string channelBytes() {
     return each == 3072 ? "" : "at 5 nodes, a channel more took ${each} bytes where 3,072 were due";
 }
 
-// A context draws each row's cost times its capacity, its buffers' index and 8,108 bytes besides on a 64-bit target,
+// A context draws each row's cost times its capacity, its buffers' index and 8,116 bytes besides on a 64-bit target,
 // 7,240 on wasm32: the destination's slot in each part sized for it, the listener's parameters, its own two and its
 // four chunks past the
 // pool (decision 105), the parts' and the state's own fields, and the output, 512 of them at 128 frames of one channel.
@@ -840,7 +846,9 @@ unsafe fn string channelBytes() {
 // flush took 8 more, the frame a hold keeps the ring's commands back until (decision 124). A node's state took 64
 // more, 40 on wasm32 (decision 128): the destination's record's pointer to one, 8 with its padding, the array of the
 // states the program side holds, its own fields, 48 (24), and the most channels a node carries, which sizes a state, 8
-// with its padding. So at the defaults it draws 2,930,604 bytes (2,860,104 on wasm32), the table SPEC.md keeps, and
+// with its padding. The room the effect chains hold back took 8 more natively, and none on wasm32, where it takes the
+// padding after the index's shift (decision 129). So at the defaults it draws 2,930,612 bytes (2,860,104 on wasm32),
+// the table SPEC.md keeps, and
 // nothing grows with two capacities at once but the channels with the node rows.
 unsafe fn string defaultsAddUp() {
     OfflineAudioContextOptions d = OfflineAudioContextOptions.make(length: 128, sampleRate: 48000);
@@ -863,13 +871,13 @@ unsafe fn string defaultsAddUp() {
     int64 smallRows = (node + ring + backlog + connection + event + buffer + suspend) * 4 + chunk * 2 + indexBytes(buffers: 4);
     int64 rest = small - smallRows;
     int64 pointer = cast<int64>(sizeof(UnsafePtr<uint8>));
-    int64 restDue = pointer == 8 ? 8108 : 7240;
+    int64 restDue = pointer == 8 ? 8116 : 7240;
     if (rest != restDue) { return "the small context drew ${rest} bytes besides its rows where ${restDue} were due"; }
     if (defaults != rows + rest) {
         int64 off = defaults - rows - rest;
         return "the defaults drew ${defaults} bytes, ${off} more than their rows and the rest";
     }
-    int64 due = pointer == 8 ? 2930604 : 2860104;
+    int64 due = pointer == 8 ? 2930612 : 2860104;
     return defaults == due ? "" : "the defaults drew ${defaults} bytes where ${due} were due";
 }
 
@@ -899,6 +907,6 @@ fn void nodesTests(ref Tally t) {
               why: chunkBytes());
     t.verdict(name: "capacities: a channel more takes 512 bytes in every node slot, the destination's among them",
               why: channelBytes());
-    t.verdict(name: "capacities: a context draws each row's cost times its capacity, its buffers' index and 8,108 bytes besides (7,240 on wasm32), 2,930,604 at the defaults (2,860,104)",
+    t.verdict(name: "capacities: a context draws each row's cost times its capacity, its buffers' index and 8,116 bytes besides (7,240 on wasm32), 2,930,612 at the defaults (2,860,104)",
               why: defaultsAddUp());
 }

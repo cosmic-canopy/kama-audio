@@ -1,16 +1,32 @@
-// audio::sound::Bus, a level a game's sounds are mixed through (AUD-30's first part; AGENTS.audio.md decisions 103, 104
-// and 109).
+// audio::sound::Bus, a level a game's sounds are mixed through, and the effects its mix passes on the way (AUD-30's first
+// part and its second's step 5c; AGENTS.audio.md decisions 103, 104, 109 and 129).
 //
-// - **A `Bus` is made from a mixer, under a parent,** `make(mixer:, parent:, options:)`: a `GainNode` of the mixer's
-//   context into its parent's, so a bus's level multiplies every voice and every bus under it. The master is the
-//   mixer's own bus, into the destination, which `Mixer.master()` reaches, and every other bus is under it or under
-//   another bus. A sound's voices play into its bus, the master until `Sound.setBus(bus:)` says another.
+// - **A `Bus` is made from a mixer, under a parent,** `make(mixer:, parent:, options:)`: two `GainNode`s of the mixer's
+//   context, its input at 1 and its level, the input into the level and the level into its parent's input, so a bus's
+//   level multiplies every voice and every bus under it. The master is the mixer's own bus, its level into the
+//   destination, which `Mixer.master()` reaches, and every other bus is under it or under another bus. A sound's voices
+//   play into its bus's input, the master's until `Sound.setBus(bus:)` says another.
+// - **Its effects sit between its input and its level** (decision 129), in order: lower-tier nodes the program makes on
+//   the mixer's context, such as a filter or a stereo panner, each hearing the bus's whole mix before its level, as a
+//   DAW's inserts do. `addEffect(node:)` appends one, `insertEffect(node:, at:)` puts one at `at`, an index at the end or
+//   past it appending, `removeEffect(node:)` takes the node itself out, and `effectCount()` counts them. The bus rewires
+//   only the effect's two neighbours, so its voices and the buses under it are never touched, and each effect keeps its
+//   state through its neighbours' changes. The bus holds each of its effects, so one the program drops stays until its
+//   removal or the bus's drop, and a node is in one chain at most. The program keeps its own handle to set an effect's
+//   parameters. An effect's other connections are the program's, and a program that cuts one of the chain's own
+//   connections cuts its bus's path.
 // - **It is a counted resource the program owns** (decision 104): copies share it, a voice holds its bus while it
-//   plays and a bus its parent, and the last drop gives its place back and drops its node. Its state is drawn from the
-//   mixer's memory (decision 36), and the mixer holds at most `busCapacity` buses under the master at once. A voice
-//   node of the mixer's that last played into it stays wired into it, at rest, for its next play (decision 119); once
-//   the bus is dropped the mixer's next update cuts each such node at rest from it, so its row comes back, and one
-//   still fading through it is heard out first.
+//   plays, its fade included, held by its voice node until an update reads its end (decision 129, as amended on
+//   2026-12-25), and a bus its parent, and the last drop gives its place back and drops its nodes. Its state is drawn from the
+//   mixer's memory (decision 36), and the mixer holds at most `busCapacity` buses under the master at once. Its effects
+//   are an `EffectChain` from its input to its level (decision 129), each effect's place drawn from the context's memory
+//   at its add and given back at its removal, the chain counting nothing of its own. A voice node of the mixer's that
+//   last played into it stays wired into it, at rest, for its next play (decision 119); once the bus is dropped the
+//   mixer's next update cuts each such node at rest from it, so its row comes back, and one still fading through it is
+//   heard out first.
+// - **Its drop cuts its effects** (decision 129): its chain's drop cuts every connection from its input to its level at
+//   once, with the room in the backlog the chain held back for that cut, one command a connection (N + 1 for N
+//   effects), so each effect is free for another chain. A tail still ringing is cut there, as a removal cuts one.
 // - **Its level is a linear gain** (decision 104), 1 by default, and a change of it glides over its smoothing time
 //   (decision 109): 10 ms by default, a straight line from where its level had reached when the change lands, so a
 //   level set while its voices play, or set each frame, never steps. A smoothing time of 0 steps, for a deliberate
@@ -19,12 +35,16 @@
 //   parent's up to the master's, as last set.
 // - **A refusal changes nothing:** a gain or a smoothing time below 0 or not finite, or a smoothing time the graph
 //   cannot count in frames, `Range`; a parent of another mixer, `InvalidAccess`; every bus the mixer declared held,
-//   `TooManyBuses`; no room in the mixer's memory, `OutOfMemory`, drawn before its node is made so the graph is left
-//   as it was; and no room in the context for its node, its connection or its set, as the graph answers, the node made
-//   for it dropped.
+//   `TooManyBuses`; no room in the mixer's memory, `OutOfMemory`, drawn before its nodes are made so the graph is left
+//   as it was; and no room in the context for its nodes, their connections or its set, as the graph answers, the nodes
+//   made for it dropped. Of an effect: the destination or a node of another context, `InvalidAccess`; a source, which
+//   has no input, or an index below 0, `IndexSize`; a node a chain holds already, `InvalidState`; a removal of a node its
+//   chain does not hold, `InvalidAccess`; then the backlog's room for its commands and what its chain holds back, as
+//   `TooManyCommands`, the connections', `TooManyConnections`, and the context's memory for its place, `OutOfMemory`.
 
 import { audio::AudioError, audio::AudioMemory, audio::GainNode, audio::AudioParam, audio::AudioNode, audio::BaseAudioContext,
-         audio::mix::MixerState, audio::mix::MixerKey, audio::mix::inRange, SoundMixer, std::memory::Shared };
+         audio::EffectChain, audio::mix::MixerState, audio::mix::MixerKey, audio::mix::inRange, SoundMixer,
+         std::memory::Shared };
 
 export { Bus, BusOptions };
 
@@ -41,8 +61,21 @@ fn Optional<AudioError> refused(Result<Unit, AudioError> r) {
     return match (r) { case Ok(value: u): Optional::None; case Err(error: e): Optional::Some(value: e); };
 }
 
-// What every copy of a bus shares, drawn from its mixer's memory: its parent, and its level and smoothing time as set. A
-// bus under the master holds the mixer's place from its make to its drop; the master holds none.
+// `level`'s gain set to `gain`, gliding over its smoothing time: the graph's refusal.
+fn Result<Unit, AudioError> levelTo(ref GainNode level, float32 gain) {
+    AudioParam p = level.gain();
+    return p.setValue(value: gain);
+}
+
+// `level`'s gain set to glide over `smoothingTime` from its next change on: the graph's refusal.
+fn Result<Unit, AudioError> glideOf(ref GainNode level, float32 smoothingTime) {
+    AudioParam p = level.gain();
+    return p.setSmoothingTime(smoothingTime: cast<float64>(smoothingTime));
+}
+
+// What every copy of a bus shares, drawn from its mixer's memory: its parent, its level and smoothing time as set, its
+// chain of effects, and its two nodes, so a copy of a bus is one counted handle to it. A bus under the master holds the
+// mixer's place from its make to its drop; the master holds none.
 type resource BusState {
     Shared<MixerState, AudioMemory> mixer;
     Optional<Bus> up;         // its parent, none for the master
@@ -50,6 +83,9 @@ type resource BusState {
     float32 glide = 0;        // its smoothing time as last set
     bool counted = false;     // whether it holds a place of the mixer's: every bus but the master
     int64 serial = 0;         // what the mixer's voice nodes name it by (decision 119)
+    Optional<EffectChain> chain;   // its effects, from its input to its level (decision 129), none until its nodes are made
+    Optional<GainNode> input;      // its input at 1, which its voices and the buses under it play into
+    Optional<GainNode> level;      // its level, into its parent's input or the destination
 
     public ctor make(Shared<MixerState, AudioMemory> mixer, Optional<Bus> parent, float32 gain, float32 smoothingTime,
                      bool counted) {
@@ -60,6 +96,9 @@ type resource BusState {
         this.set = gain;
         this.glide = smoothingTime;
         this.counted = counted;
+        this.chain = Optional::None;
+        this.input = Optional::None;
+        this.level = Optional::None;
     }
 
     // Whether the mixer whose state is at `mixer` made it.
@@ -80,16 +119,66 @@ type resource BusState {
         return h;
     }
 
-    // Its level was set to `gain`.
-    public fn void gainSet(float32 gain) { this.set = gain; }
+    // Its level set to `gain`, as `Bus.setGain` says: the graph's refusal, which changes nothing.
+    public fn Result<Unit, AudioError> setLevel(float32 gain) {
+        Result<Unit, AudioError> r = match (this.level) {
+            case Some(value: g): levelTo(level: g, gain: gain);
+            case None: Result::Err(error: AudioError::InvalidState);
+        };
+        match (r) {
+            case Ok(value: u): { this.set = gain; }
+            case Err(error: e): {}
+        };
+        return r;
+    }
 
-    // Its smoothing time was set to `smoothingTime`.
-    public fn void smoothingSet(float32 smoothingTime) { this.glide = smoothingTime; }
+    // Its smoothing time set to `smoothingTime`, as `Bus.setSmoothingTime` says: the graph's refusal, which changes
+    // nothing.
+    public fn Result<Unit, AudioError> setGlide(float32 smoothingTime) {
+        Result<Unit, AudioError> r = match (this.level) {
+            case Some(value: g): glideOf(level: g, smoothingTime: smoothingTime);
+            case None: Result::Err(error: AudioError::InvalidState);
+        };
+        match (r) {
+            case Ok(value: u): { this.glide = smoothingTime; }
+            case Err(error: e): {}
+        };
+        return r;
+    }
 
     public const fn int64 named() { return this.serial; }
 
-    // Its place given back, and each of the mixer's voice nodes still wired into it marked so (decision 119): no one
-    // can play into it again, so the mixer cuts them from it once they are at rest.
+    // Its nodes are made: `input` into `level` through `chain` (decision 129).
+    public fn void madeOf(GainNode input, GainNode level, EffectChain chain) {
+        this.chain = Optional::Some(value: give chain);
+        this.input = Optional::Some(value: give input);
+        this.level = Optional::Some(value: give level);
+    }
+
+    // `from`'s output connected into its input: the graph's refusal.
+    public fn Result<Unit, AudioError> feed(AudioNode from) {
+        return match (this.input) { case Some(value: i): from.connect(destination: i); case None: Result::Err(error: AudioError::InvalidState); };
+    }
+
+    // A copy of its input's node, or none before it is made.
+    public fn Optional<GainNode> inputCopy() {
+        return match (this.input) { case Some(value: i): Optional::Some(value: copy i); case None: Optional::None; };
+    }
+
+    public const fn isize effectCount() { return match (this.chain) { case Some(value: c): c.count(); case None: 0; }; }
+
+    // Its chain's `insert` and `remove` (decision 129).
+    public fn Result<Unit, AudioError> insert(AudioNode node, isize at) {
+        return match (this.chain) { case Some(value: c): c.insert(node: node, at: at); case None: Result::Err(error: AudioError::InvalidState); };
+    }
+
+    public fn Result<Unit, AudioError> remove(AudioNode node) {
+        return match (this.chain) { case Some(value: c): c.remove(node: node); case None: Result::Err(error: AudioError::InvalidAccess); };
+    }
+
+    // Its place given back, and each of the mixer's voice nodes still wired into it marked so (decision 119): no one can
+    // play into it again, so the mixer cuts them from it once they are at rest. Its chain's drop cuts its effects
+    // (decision 129).
     ~BusState() {
         if (this.counted) { this.mixer.giveBus(); }
         this.mixer.busGone(serial: this.serial);
@@ -98,19 +187,15 @@ type resource BusState {
 
 type resource Bus implements Copyable<This>(bare: give) {
     Shared<BusState, AudioMemory> state;
-    GainNode level;
 
-    private ctor adopt(Shared<BusState, AudioMemory> state, GainNode level) {
-        this.state = give state;
-        this.level = give level;
-    }
+    private ctor adopt(Shared<BusState, AudioMemory> state) { this.state = give state; }
 
     // A bus in `mixer` under `parent`, at `options`' gain from its first frame, its changes gliding over `options`'
-    // smoothing time. Its state is drawn before its node is made, so a refusal for memory leaves the graph as it was.
+    // smoothing time. Its state is drawn before its nodes are made, so a refusal for memory leaves the graph as it was.
     // `Range` for a gain or a smoothing time below 0 or not finite, or a smoothing time the graph cannot count in frames;
     // `InvalidAccess` for a parent of another mixer; `TooManyBuses` with every bus the mixer declared held; `OutOfMemory`
-    // with no room in the mixer's memory; or the graph's error with no room for its node, its connection or its set, the
-    // node made for it dropped; and then nothing changes.
+    // with no room in the mixer's memory; or the graph's error with no room for its nodes, their connections or its set,
+    // the nodes made for it dropped; and then nothing changes.
     public unsafe ctor Result<Bus, AudioError> make(SoundMixer mixer, ref Bus parent, BusOptions options) {
         if (!inRange(value: options.gain) || !inRange(value: options.smoothingTime)) { return Result::Err(error: AudioError::Range); }
         Shared<MixerState, AudioMemory> shared = mixer.stateFor(key: MixerKey.mint());
@@ -131,22 +216,38 @@ type resource Bus implements Copyable<This>(bare: give) {
             case Ok(value: x): give x;
             case Err(error: e): { return Result::Err(error: e); }
         };
+        Result<GainNode, AudioError> madeInput = mixer.gainFor(key: MixerKey.mint());
+        GainNode i = match (give madeInput) {
+            case Ok(value: x): give x;
+            case Err(error: e): { return Result::Err(error: e); }
+        };
         // Its level set before its smoothing time, so it is heard at it from its first frame, with no glide.
         AudioParam p = g.gain();
         Optional<AudioError> why = refused(r: p.setValue(value: options.gain));
         if (why.isNone()) { why = refused(r: p.setSmoothingTime(smoothingTime: cast<float64>(options.smoothingTime))); }
-        if (why.isNone()) { why = refused(r: parent.feed(key: MixerKey.mint(), from: g)); }
         match (why) {
             case Some(value: e): { return Result::Err(error: e); }
             case None: {}
         };
-        return Result::Ok(value: Bus.adopt(state: give state, level: give g));
+        // Its input into its level through its chain, which holds a command back for its cut (decision 129).
+        Result<EffectChain, AudioError> chained = EffectChain.make(from: i, to: g);
+        EffectChain c = match (give chained) {
+            case Ok(value: x): give x;
+            case Err(error: e): { return Result::Err(error: e); }
+        };
+        why = refused(r: parent.feed(key: MixerKey.mint(), from: g));
+        match (why) {
+            case Some(value: e): { return Result::Err(error: e); }
+            case None: {}
+        };
+        state.madeOf(input: give i, level: give g, chain: give c);
+        return Result::Ok(value: Bus.adopt(state: give state));
     }
 
-    // A mixer's master in `context`, reached with a key only the package mints: a gain of 1 into the destination, its
-    // changes gliding over 10 ms (decision 109), holding no place of the mixer's. Its state is drawn before its node is
-    // made: `OutOfMemory` with no room in the mixer's memory, or the graph's error with no room for its node or its
-    // connection, the node made for it dropped.
+    // A mixer's master in `context`, reached with a key only the package mints: an input into a gain of 1 into the
+    // destination, its changes gliding over 10 ms (decision 109), holding no place of the mixer's. Its state is drawn
+    // before its nodes are made: `OutOfMemory` with no room in the mixer's memory, or the graph's error with no room for
+    // its nodes or their connections, the nodes made for it dropped.
     public unsafe ctor Result<Bus, AudioError> masterOf(MixerKey key, Shared<MixerState, AudioMemory> mixer,
                                                        BaseAudioContext context) {
         BusOptions o = BusOptions.make();
@@ -164,20 +265,32 @@ type resource Bus implements Copyable<This>(bare: give) {
             case Ok(value: x): give x;
             case Err(error: e): { return Result::Err(error: e); }
         };
+        Result<GainNode, AudioError> madeInput = GainNode.make(context: context);
+        GainNode i = match (give madeInput) {
+            case Ok(value: x): give x;
+            case Err(error: e): { return Result::Err(error: e); }
+        };
         AudioParam p = g.gain();
         Optional<AudioError> why = refused(r: p.setSmoothingTime(smoothingTime: cast<float64>(o.smoothingTime)));
-        if (why.isNone()) { why = refused(r: g.connect(destination: context.destination())); }
         match (why) {
             case Some(value: e): { return Result::Err(error: e); }
             case None: {}
         };
-        return Result::Ok(value: Bus.adopt(state: give state, level: give g));
+        Result<EffectChain, AudioError> chained = EffectChain.make(from: i, to: g);
+        EffectChain c = match (give chained) {
+            case Ok(value: x): give x;
+            case Err(error: e): { return Result::Err(error: e); }
+        };
+        why = refused(r: g.connect(destination: context.destination()));
+        match (why) {
+            case Some(value: e): { return Result::Err(error: e); }
+            case None: {}
+        };
+        state.madeOf(input: give i, level: give g, chain: give c);
+        return Result::Ok(value: Bus.adopt(state: give state));
     }
 
-    public ctor copy(ref Bus source) {
-        this.state = copy source.state;
-        this.level = copy source.level;
-    }
+    public ctor copy(ref Bus source) { this.state = copy source.state; }
 
     // Its level as last set, a linear gain: what a change gliding is on its way to.
     public const fn float32 gain() { return this.state.gain(); }
@@ -187,13 +300,7 @@ type resource Bus implements Copyable<This>(bare: give) {
     // `TooManyEvents` with no room for the change; and then nothing changes.
     public fn Result<Unit, AudioError> setGain(float32 gain) {
         if (!inRange(value: gain)) { return Result::Err(error: AudioError::Range); }
-        AudioParam p = this.level.gain();
-        Result<Unit, AudioError> r = p.setValue(value: gain);
-        match (r) {
-            case Ok(value: u): { this.state.gainSet(gain: gain); }
-            case Err(error: e): {}
-        };
-        return r;
+        return this.state.setLevel(gain: gain);
     }
 
     // The seconds a change of its level glides over: 10 ms unless it was made or set otherwise.
@@ -202,14 +309,30 @@ type resource Bus implements Copyable<This>(bare: give) {
     // Sets the seconds a change of its level glides over, from its next change on, 0 a step: a glide under way keeps its
     // own. The graph's `Range` for one below 0, not finite, or past what it counts in frames; and then nothing changes.
     public fn Result<Unit, AudioError> setSmoothingTime(float32 smoothingTime) {
-        AudioParam p = this.level.gain();
-        Result<Unit, AudioError> r = p.setSmoothingTime(smoothingTime: cast<float64>(smoothingTime));
-        match (r) {
-            case Ok(value: u): { this.state.smoothingSet(smoothingTime: smoothingTime); }
-            case Err(error: e): {}
-        };
-        return r;
+        return this.state.setGlide(smoothingTime: smoothingTime);
     }
+
+    // Appends `node` to its effects, after its last and before its level (decision 129), with `insertEffect`'s
+    // refusals.
+    public fn Result<Unit, AudioError> addEffect(AudioNode node) {
+        return this.insertEffect(node: node, at: this.state.effectCount());
+    }
+
+    // Puts `node` among its effects at `at`, from 0, before the effect there, an index at its count or past it appending
+    // (decision 129): its whole mix heard through it before its level, the bus holding it until its removal or the bus's
+    // drop. Its `EffectChain`'s refusals: `InvalidAccess` for the destination or a node of another context; `IndexSize`
+    // for a source, which has no input, or an index below 0; `InvalidState` for a node a chain holds already;
+    // `TooManyCommands` with no room in the backlog for its commands and the one more its chain holds back for its cut;
+    // `TooManyConnections`; `OutOfMemory` with no room in the context's memory for its place; and then nothing changes.
+    public fn Result<Unit, AudioError> insertEffect(AudioNode node, isize at) { return this.state.insert(node: node, at: at); }
+
+    // Takes `node` out of its effects (decision 129): the effect before it, or its input, connected to the one after it,
+    // or its level, the node left wired to neither, and the bus's handle to it dropped. `InvalidAccess` for a node its
+    // chain does not hold; `TooManyCommands` or `TooManyConnections`; and then nothing changes.
+    public fn Result<Unit, AudioError> removeEffect(AudioNode node) { return this.state.remove(node: node); }
+
+    // How many effects its chain holds.
+    public const fn isize effectCount() { return this.state.effectCount(); }
 
     // Whether the mixer whose state is at `mixer` made it, reached with a key only the package mints.
     public unsafe const fn bool madeBy(MixerKey key, UnsafeConstPtr<MixerState> mixer) { return this.state.madeBy(mixer: mixer); }
@@ -218,15 +341,15 @@ type resource Bus implements Copyable<This>(bare: give) {
     // reached with a key only the package mints: what a voice's loudness is weighed by when a mixer steals.
     public const fn float32 heard(MixerKey key) { return this.state.heard(); }
 
-    // Connects `from`'s output into it, reached with a key only the package mints: how a voice's node, or a bus under
-    // it, plays into it.
-    public fn Result<Unit, AudioError> feed(MixerKey key, AudioNode from) { return from.connect(destination: this.level); }
+    // Connects `from`'s output into its input, reached with a key only the package mints: how a voice's node, or a bus
+    // under it, plays into it, ahead of its effects (decision 129).
+    public fn Result<Unit, AudioError> feed(MixerKey key, AudioNode from) { return this.state.feed(from: from); }
 
     // What the mixer's voice nodes name it by (decision 119), reached with a key only the package mints: its serial,
     // no other bus's of its mixer, held or dropped.
     public const fn int64 serialFor(MixerKey key) { return this.state.named(); }
 
-    // A copy of its level's node, reached with a key only the package mints: what a voice node wired into it holds, to
-    // be cut from it by name when it plays into another bus.
-    public fn GainNode levelFor(MixerKey key) { return copy this.level; }
+    // A copy of its input's node, reached with a key only the package mints: what a voice node wired into it holds, to
+    // be cut from it by name when it plays into another bus. A bus is made with its nodes, so a bus has one.
+    public fn Optional<GainNode> inputFor(MixerKey key) { return this.state.inputCopy(); }
 }

@@ -469,8 +469,8 @@ made:
   | `connectionCapacity` | 4,096 | 32 | 32 | 131,072 | 131,072 | 4.5 % |
   | `ringCapacity` | 1,024 | 40 | 40 | 40,960 | 40,960 | 1.4 % |
   | `suspendCapacity` | 64 | 8 | 8 | 512 | 512 | 0.02 % |
-  | the rest | | | | 7,596 | 6,728 | 0.3 % |
-  | **the context** | | | | **2,930,092** | **2,859,592** | |
+  | the rest | | | | 7,604 | 6,728 | 0.3 % |
+  | **the context** | | | | **2,930,100** | **2,859,592** | |
 
   - **A node row** is its slot in every part sized for the nodes (§ Parameters, Tested): its blocks, a quantum of
     float32s for each channel a node carries, 1,024 of its bytes in stereo and 35.8 % of the context, then its
@@ -506,7 +506,9 @@ made:
     copies among them (AUD-44), the audio side's counts of the order's whole searches and of the nodes muted
     (decision 117), and the heads and counts of the lists that follow change, each snapshot copy's quantum among
     them, with the two parts that hold the owners' order and the chunks' owners (decision 120), and the buffers'
-    index's own, its shift and the places its last lookup read (decision 123): 64 bytes, 48 on wasm32.
+    index's own, its shift and the places its last lookup read (decision 123): 64 bytes, 48 on wasm32; and the room its
+    effect chains hold back from the backlog for their cuts (decision 129), 8 bytes, none on wasm32, where it fills the
+    padding after the index's shift.
   - The context column is the loop's memory record (`examples/loop/cost.json`), to the byte.
 - **What a make answers instead** (`audio::AudioError`), with nothing left allocated:
   - `NotSupported` for an option outside Web Audio's ranges, as Web Audio's `NotSupportedError`: 1 to 32 channels, a
@@ -2327,10 +2329,11 @@ panner's render):
 
 ## The lower tier's effects
 
-**Web Audio's effect nodes, a bus's effects to come** (AUD-30's second part, step 5; decisions 3, 118 and 128; Web
-Audio's § StereoPannerNode and § BiquadFilterNode, read from its editor's draft of 21 December 2026): the stereo
-panner, then the biquad filter, the first node with state and a tail. The compressor and the meters come next, each
-with its state drawn at its make as the filter's is, and its tail (decision 128).
+**Web Audio's effect nodes, and the chain that holds them in order** (AUD-30's second part, step 5; decisions 3, 118,
+128 and 129; Web Audio's § StereoPannerNode and § BiquadFilterNode, read from its editor's draft of 21 December 2026):
+the stereo panner, then the biquad filter, the first node with state and a tail, then `EffectChain`, the effects
+between two nodes that a bus's are (§ Buses). The compressor and the meters come next, each with its state drawn at its
+make as the filter's is, and its tail (decision 128).
 
 ### `audio::StereoPannerNode`
 
@@ -2497,6 +2500,79 @@ their four parameters scheduled and their types set at random; the lifetime walk
 filters of three types made, connected, cut and released at random, the walk as it was agreeing at every quantum, and
 every node freed once every constant has ended and every tail with it.
 
+### `audio::EffectChain`
+
+**A chain of nodes between two connected nodes, each heard in order on the way from the first to the second**
+(decision 129). Web Audio has none, a program wiring its nodes itself there: it is what a bus's effects (§ Buses) and a
+DAW track's inserts need on top of that wiring, as FMOD's Core API carries `ChannelControl::addDSP` under its Studio's
+buses.
+- **`EffectChain.make(from:, to:)`** connects `from` to `to`, its path with no effects, and returns
+  `Result<EffectChain, AudioError>`. A connection held already is taken as it is. Both are nodes of one context, the
+  destination among them, and every effect it takes is a node of that context too.
+- **Its effects are changed by node:** `add(node:)` appends one before `to`; `insert(node:, at:)` puts one at `at`,
+  from 0, before the effect there, an index at its count or past it appending; `remove(node:)` takes the node itself
+  out, so a removal never shifts what another index means; `count()` counts them. A change rewires only the effect's two
+  neighbours, three commands at most, so nothing that feeds `from` is touched, and each effect keeps its state through
+  its neighbours' changes: an add cuts the connection between its neighbours and connects it between them, and a
+  removal cuts its two and connects its neighbours.
+- **It holds its nodes,** its ends and its effects, each a counted handle as a copy is, so a node the program drops
+  stays in it until its removal or the chain's drop, and a node is in one chain at most. The program keeps its own
+  handle to set an effect's parameters. An effect's other connections are the program's: a chain makes and cuts only
+  those along its path, and a program that cuts one of them itself cuts the chain's path.
+- **Its drop cuts its path,** every connection along it, at once. A drop cannot be refused, so the chain holds back
+  from the context's declared commands one for each connection of its path, N + 1 for N effects, one from its make, and
+  no other call can take that room: `TooManyCommands` answers past it. Its cut is sent behind every command before it,
+  so a connection made again since is never cut. A tail still ringing is cut there, as a removal cuts one.
+- **Each effect's place is drawn from the context's memory** (decision 36), one block, at its add and given back at its
+  removal: the chain counts nothing of its own, each effect a node the context's declared rows count (decision 6).
+- **Its refusals change nothing,** in this order. Of an effect: the destination, a node of another context or one of
+  its own ends, `InvalidAccess`; a source, which has no input, or an index below 0, `IndexSize`; a node a chain holds
+  already, `InvalidState`; then `TooManyCommands` with too little room in the backlog for its commands and the one more
+  it holds back, `TooManyConnections` with too few connections free for the one more it holds at once, and
+  `OutOfMemory` with no room in the context's memory for its place. Of a removal: a node of another context or one it
+  does not hold, `InvalidAccess`; then `TooManyCommands` with too little room for its three commands, less the one it
+  lets go. Of its make: ends of two contexts, `InvalidAccess`; a `to` with no input, `IndexSize`; then
+  `TooManyCommands` with too little room for its connect and the one it holds back, and `TooManyConnections` with every
+  connection held, its ends not connected.
+
+### Tested
+
+`tests/src/bus_effects_tests.kama`, the `effects` cases, fifteen of them, each render held to the bit to the lower
+tier wired by hand from the same nodes, or to the same mix with the program's handles kept:
+- every bus, the master too, is its input into its level, two rows and two connections, one command held back for its
+  cut, and its drop cuts its input from its level at once, its level's connection held until its row is freed;
+- a bus at 0.5 of two channels given a gain, a stereo panner, a highpass, a lowpass and a peaking filter by an add, an
+  insert at 1, at 0 and past its end holds them in that order, five connections and five commands held back more, and
+  its wave is heard through them and a gain at 0.5 wired by hand, both channels and the filters' tails;
+- three removals, the middle, the first and the last, leave the two between, heard through them alone, and a node
+  removed is taken by the master;
+- a child bus's mix passes its parent's effects, and the master's carry every bus;
+- a lowpass ringing, gains at 1 inserted, added and removed on each side of it as it plays and rings, is heard as the
+  same lowpass left alone;
+- a lowpass whose handle the program dropped is heard as one it kept, its row held;
+- a voice on a bus at 0.5 holding a gain at 0.7, its bus and sound dropped and the voice stopped at frame 128, is
+  heard as with both kept, its fade whole, its gain `InvalidState` to the master at the first update after the stop
+  and taken before the render's end;
+- a voice there sent virtual by two louder plays on the master, its bus and sound dropped and the virtual voice
+  stopped while its node fades, is heard as with both kept;
+- a bus's drop cuts its chain's three connections at once, the room as it was until a flush gives the three back, each
+  effect taken by another bus at once, and with the backlog full alike;
+- an add of the destination, a gain of another context of the same id, that context's destination and a constant there
+  is `InvalidAccess`; a constant here and an insert at -1, `IndexSize`; the bus's own gain again and to another bus,
+  `InvalidState`; a removal of a gain it does not hold and of the other context's of the same id, `InvalidAccess`; each
+  changing no row, connection, room or count;
+- `TooManyCommands` with room for three, an add taken with four, into an empty chain and onto one effect alike, and a
+  removal refused with room for one and taken with two, each leaving none;
+- `TooManyConnections` for an add with every connection held, taken once one is freed, and a removal with every
+  connection held taken;
+- an effect's place one block of the context's memory, drawn at its add and given back at its removal, `OutOfMemory`
+  with a budget of what is drawn, nothing changed, and taken once it is lifted;
+- a chain from a constant to the destination holding a lowpass heard as the same nodes wired by hand, its make taking a
+  connection and two commands of room, its own ends refused as effects, `InvalidAccess`, and its drop cutting both
+  connections;
+- its make's refusals, `InvalidAccess`, `IndexSize`, `TooManyCommands` with room for one and `TooManyConnections`, and
+  ends connected already taken as they are with room for one, its drop cutting their connection.
+
 ## A voice in one node
 
 **`audio::VoiceNode`, a node past Web Audio's: a buffer's playback, levelled and panned in one pass** (AUD-30's second
@@ -2653,16 +2729,18 @@ public API alone (decision 2), so a program could build it itself.
   the voices the ranking chose on no voice node, so an update with none to start visits no more for them.
 - **`context()` reaches the graph** as its own type, for a program that also wires nodes, starts an offline render or
   resumes a real-time context.
-- **Its master is a `Bus` of its own** (§ Buses): a `GainNode` into the destination, a node row and a connection of
-  the context's, which `master()` reaches.
+- **Its master is a `Bus` of its own** (§ Buses): its input into its level into the destination, two node rows and
+  two connections of the context's, and one command of the backlog's room its chain holds back (decision 129), which
+  `master()` reaches.
 - **Its voices play on voice nodes it makes once, at its make** (decisions 119 and 121; § A voice in one node):
   `voiceCapacity + fadeCapacity` of them, each a `VoiceNode` into the master. So a play makes no node and its end
   frees none, the graph's order is never searched for one, and no play is refused for a row, a connection or a
   parameter of the context's. What they take of the context, which its options must declare beside the program's own:
-  - a node row and a connection each, and the master's: 81 rows and 81 connections at the defaults;
+  - a node row and a connection each, and the master's two: 82 rows and 82 connections at the defaults;
   - seven chunks of the parameter pool each, fourteen parameters: 1,120 of the default 1,280 at the defaults;
-  - nine commands each at the make, its make's eight and its connection, and the master's two, all of which must fit
-    the backlog: 722 at the defaults, of the default 4,096. A ring smaller than that hands them over across more than
+  - nine commands each at the make, its make's eight and its connection, the master's four, its two nodes' makes and
+    their connects, and the one its chain holds back, all of which must fit the backlog: 725 at the defaults, of the
+    default 4,096. A ring smaller than that hands them over across more than
     one update, and a play waits behind them.
 - **`MixerOptions.make()`** declares what it holds (decision 6): `voiceCapacity`, the voices it renders at once, real,
   each on a voice node, 64 by default (decision 103), at least 1; `virtualCapacity`, the voices it keeps, real and
@@ -2688,7 +2766,7 @@ public API alone (decision 2), so a program could build it itself.
     `voiceCapacity` among them;
   - more voice nodes than a context can name, `voiceCapacity + fadeCapacity` past 2^31 − 1, or no room in its memory
     for its state, its voices' tables, its voice nodes' or its master's state, is `OutOfMemory`, checked before the
-    master's node is made;
+    master's nodes are made;
   - a context with no room for the master or a voice node answers as the graph does (`TooManyNodes`,
     `TooManyCommands`, `TooManyConnections`, and `TooManyParameters` with the pool short of a voice node's seven
     chunks). The master and the voice nodes made before the refusal are released, as any dropped node is, their rows
@@ -2921,7 +2999,8 @@ public API alone (decision 2), so a program could build it itself.
 - **`stop(voice:)` stops a voice with its sound's fade** (decisions 104, 107 and 121): its voice node's
   `stopWithFade(when: 0, fade:)`, so it fades from the quantum the stop lands in, then stops, a fade of 0 a cut. The
   voice is freed at once, its slot serving a new voice at its next generation, and its voice node plays out the fade,
-  free for a play once an update has read its end, so `fadeCapacity` is the voices fading at once past those playing.
+  holding the voice's bus, free for a play once an update has read its end, so `fadeCapacity` is the voices fading at
+  once past those playing.
   A voice not yet started, one waiting for a voice node among them, or virtual, is freed with no fade and no command. Its refusals change nothing: a voice that ended, was stopped or
   stolen, or names none is `VoiceGone`, never reaching a voice that took its slot; a full backlog is the graph's
   `TooManyCommands`.
@@ -3003,9 +3082,9 @@ for a lower, then the quietest (RESEARCH.md § 23.3). Each detail was settled in
 - **Each play evicts the least important of the voices held and itself,** so the voices left are the most important,
   whatever order the frame's plays came in.
 - **A stolen voice ends as a stop ends it:** one heard fades over its sound's fade from the quantum the steal lands in,
-  its voice node playing out the fade, the one command a play can send; one not yet started, or virtual, is dropped
-  unheard and takes none. A steal refused for its fade changes nothing. The play that stole it starts on another voice node, on
-  time, while one of the mixer's is free, and waits for one otherwise (§ Voices).
+  its voice node playing out the fade and holding its bus, the one command a play can send; one not yet started, or
+  virtual, is dropped unheard and takes none. A steal refused for its fade changes nothing. The play that stole it
+  starts on another voice node, on time, while one of the mixer's is free, and waits for one otherwise (§ Voices).
 - **The frame's starts go most important first,** so with room in the graph for fewer, the least important are those
   refused, and with voice nodes for fewer, those that wait (§ Voices).
 
@@ -3152,16 +3231,29 @@ voice too quiet to hear and a paused voice cost no render, and none is lost at t
 **A sound's voices are mixed through buses** (decisions 104 and 109), as FMOD's channel groups, Wwise's busses and
 Godot's and Unity's mixer groups mix theirs (RESEARCH.md § 23.6):
 - **`Bus.make(mixer:, parent:, options:)`** makes a bus under `parent`, the mixer's master or another bus of the
-  mixer's, and returns `Result<Bus, AudioError>`: a `GainNode` of the mixer's context into its parent's. A voice is
-  heard at its own level times its bus's, times each parent's up to the master's.
-- **The master is the mixer's own bus,** a `GainNode` into the destination made at the mixer's make, which `master()`
-  answers a copy of: every copy is the one master.
+  mixer's, and returns `Result<Bus, AudioError>`: two `GainNode`s of the mixer's context, its input at 1 into its
+  level, and its level into its parent's input (decision 129). A voice is heard at its own level times its bus's, times
+  each parent's up to the master's.
+- **The master is the mixer's own bus,** its input into its level into the destination, made at the mixer's make,
+  which `master()` answers a copy of: every copy is the one master.
 - **A bus is a counted resource** (decision 104): a copy shares it. A voice holds its bus while it plays, a bus its
-  parent and a sound its bus, so the last of them dropped gives the bus's place back and drops its node.
-- **A voice node wired into a bus does not hold it** (decision 119). A node stays wired into the bus its last voice
-  played into until a play into another bus takes it. Once that bus is dropped, the first update that finds the node
-  at rest cuts it from the bus, a fade through it heard out first, and the bus's node row comes back as any released
-  node's does; a cut the graph refuses, with the backlog full, is tried again at the next update.
+  parent and a sound its bus, so the last of them dropped gives the bus's place back and drops its nodes. A voice's
+  fade is playing: one stopped, stolen or gone virtual leaves its bus held by the voice node it played on until an
+  update reads that node's end (decision 129, as amended on 2026-12-25), so a fade through a bus the program dropped
+  is heard out through its effects, and the bus's place and effects come back then. A copy is one counted handle to
+  what every copy shares, its two nodes and its chain among it: 8 bytes natively and 4 on wasm32.
+- **Its effects sit between its input and its level** (decision 129), an `EffectChain` from one to the other: in order,
+  lower-tier nodes the program makes on the mixer's context, such as a filter or a stereo panner, each hearing the
+  bus's whole mix before its level, as a DAW's inserts do, so a child bus's mix passes each parent's effects and the
+  master's carry every bus. `addEffect(node:)`, `insertEffect(node:, at:)`, `removeEffect(node:)` and `effectCount()`
+  are the chain's `add`, `insert`, `remove` and `count`, with its refusals (§ `audio::EffectChain`). The bus rewires
+  only the effect's two neighbours, so its voices and the buses under it are never touched. A bus's drop is its chain's,
+  which cuts the path from its input to its level at once, so each effect is free for another bus; the chain holds back
+  one command of the backlog's room from the bus's make, and one more for each effect.
+- **A voice node wired into a bus does not hold it** (decision 119). A node stays wired into the bus's input its last
+  voice played into until a play into another bus takes it. Once that bus is dropped, the first update that finds the
+  node at rest cuts it from the bus, a fade through it heard out first, and the bus's node rows come back as any
+  released node's do; a cut the graph refuses, with the backlog full, is tried again at the next update.
 - **`BusOptions.make()`:** `gain`, a linear gain from 0, 1 by default; and `smoothingTime`, the seconds a change of its
   level glides over, 0.01 by default (decision 109). A bus made at a level is heard at it from its first frame, with no
   glide: its level is set before its smoothing time.
@@ -3175,7 +3267,7 @@ Godot's and Unity's mixer groups mix theirs (RESEARCH.md § 23.6):
 - **A voice is heard through its buses when a mixer steals** (decision 103; § Limits and stealing): its level times its
   bus's and each parent's up to the master's, as last set, multiplied from the master down in float32, and read at
   each steal.
-- **Its state is drawn from the mixer's memory** (decision 36), one block, before its node is made, so a refusal for
+- **Its state is drawn from the mixer's memory** (decision 36), one block, before its nodes are made, so a refusal for
   memory leaves the graph as it was; the master's is drawn at the mixer's make, with the mixer's own. The mixer holds
   at most `busCapacity` buses under the master at once; the master holds no place.
 - **Its refusals change nothing,** in this order:
@@ -3183,8 +3275,9 @@ Godot's and Unity's mixer groups mix theirs (RESEARCH.md § 23.6):
   - a parent of another mixer, `InvalidAccess`;
   - every bus the mixer declared held, `TooManyBuses`;
   - no room in the mixer's memory, `OutOfMemory`;
-  - then the graph's: no room for its node, its set or its connection (`TooManyNodes`, `TooManyCommands`,
-    `TooManyConnections`), and a smoothing time of more frames than it counts, `Range`, the node made for it dropped.
+  - then the graph's: no room for its nodes, its set, its connections or the command its chain holds back
+    (`TooManyNodes`, `TooManyCommands`, `TooManyConnections`), and a smoothing time of more frames than it counts,
+    `Range`, the nodes made for it dropped.
 - **A set's refusals leave its level and its smoothing time as they were:** a gain below 0 or not finite is `Range`,
   and the graph's `TooManyCommands` or `TooManyEvents` with no room for the change; a smoothing time below 0, not finite
   or of more frames than the graph counts is the graph's `Range`.
@@ -3257,14 +3350,15 @@ none of its behavior), then proved by mutation (§ Proved by mutation, The mixer
   0.1 −20, 10 20, 0.5 −6.0206, and 0 minus infinity; −9 dB there and back;
 - a mixer of one voice, the fewest, owns an offline context: one update moves its time by one update's frames, and a
   constant the program wires on its context renders through four of the mixer's updates;
-- a default mixer's master and its 80 voice nodes hold a context's 81 rows, a node beside them `TooManyNodes`, and
-  of a context of 82 rows its 81 connections, a connection beside them `TooManyConnections`;
+- a default mixer's master, its input and its level (decision 129), and its 80 voice nodes hold a context's 82 rows,
+  a node beside them `TooManyNodes`, and of a context of 83 rows its 82 connections, a connection beside them
+  `TooManyConnections`;
 - a `voiceCapacity` of 0 or −1 is `NotSupported`, the context handed back with its rows still free; with one of a
-  context's 81 rows held by the program's gain the make is `TooManyNodes`, the master and 79 voice nodes made before
-  it; and with one of its 81 connections held, `TooManyConnections`, its message the error's, each context handed
+  context's 82 rows held by the program's gain the make is `TooManyNodes`, the master's two nodes and 79 voice nodes
+  made before it; and with one of its 82 connections held, `TooManyConnections`, its message the error's, each context handed
   back where it was;
 - a mixer owns a real-time context too, one of four voices and two voice nodes more: its update moves the playhead to
-  the quanta the device rendered, and its master and its six voice nodes hold the context's seven rows.
+  the quanta the device rendered, and its master's two nodes and its six voice nodes hold the context's eight rows.
 
 The three of its rows were written again for the pool (decisions 119 and 121), each seen red against the mixer that
 made a play's nodes at the play.
@@ -3567,13 +3661,13 @@ buses' graph refusals and their memory, and the emitters' placed play. The sum's
 bit where it had been held within a rounding, were then seen red against the pool whose voice nodes kept their places
 in the render's order (§ The render's order): "held 1.0000001 at frame 384 where 1 was due", and the random case's
 frame 385. Each is proved by mutation (§ Proved by mutation, The mixer's pool):
-- a default mixer, of 64 voices and 16 voice nodes more, holds 81 rows, and its first update reads 81 rows, 81
+- a default mixer, of 64 voices and 16 voice nodes more, holds 82 rows, and its first update reads 82 rows, 82
   connections and 1,120 parameters of the pool held at most; forty plays later, twenty unplaced into the master and
-  twenty placed into a bus, each started on time and ended, it holds those and the bus's row and connection alone, the
+  twenty placed into a bus, each started on time and ended, it holds those and the bus's two rows and two connections alone, the
   audio side has run no whole search of its order since the bus was made, and a node beside them is `TooManyNodes`;
 - a `fadeCapacity` below 0 is `NotSupported`; a context a chunk of parameters short of its voice nodes' is
   `TooManyParameters`, a row short `TooManyNodes`, a connection short `TooManyConnections`, and with a backlog one
-  command short of its make's, nine a voice node and the master's two, `TooManyCommands`, for a mixer of one voice
+  command short of its make's, nine a voice node, the master's four and the one its chain holds back, `TooManyCommands`, for a mixer of one voice
   node and for one of five, each made in a context of exactly its own and each handing the context back with nothing
   of the mixer's left in it; 2^31 − 1 voices and one voice node more is `OutOfMemory` with nothing drawn;
 - a mixer of one voice node, in a context of its master's, a bus's and that node's rows alone, plays a placed sound
@@ -3610,10 +3704,14 @@ frame 385. Each is proved by mutation (§ Proved by mutation, The mixer's pool):
 - a mixer of one voice node, in a context of four connections, the master's, two buses' and the node's, plays a sound
   of 1 into a bus at 0.5, one into a bus at 0.25, the first again, then one into the master twice, each heard at its
   bus's level alone, 64 frames from the frame its play's update starts;
-- in a context of rows for the master, one bus and one voice node, a voice of 0.5 plays into a bus at 0.5, the
-  program's bus and sound are dropped, and the voice is stopped at frame 128: its fade is heard through the bus,
-  whole; a bus made while it fades is `TooManyNodes`; and one is made within six updates of the fade's end, a sound
-  into it then heard at its level;
+- in a mixer of one bus, over a context of rows for the master, one bus and one voice node, a voice of 0.5 plays into
+  a bus at 0.5, the program's bus and sound are dropped, and the voice is stopped at frame 128: its fade is heard
+  through the bus, whole; a bus made while it fades is `TooManyBuses`, the fading voice's node holding the dropped
+  one; and one is made within six updates of the fade's end, a sound into it then heard at its level;
+- in a mixer of one bus and one voice node, a play into a bus at 0.5, its bus and sound then dropped, is left room for
+  0 commands in the backlog, then 1, and so on until its update starts it: each one refused is freed unheard, the
+  rooms past its connection and its node's settings refused at its start, on the node it was given, and a bus is made
+  within three updates each time, the node at rest holding no bus (decision 129, as amended on 2026-12-25);
 - three voices played an update apart in a mixer of three voice nodes, one playing 1 and two 2^−24, half the step
   between 1 and the float32 above it, sum from the third's start to the float32 above 1 where the 1 is played last,
   and to 1 where it is played first: on a fresh mixer, each play on the next voice node, and after two voices of 200
@@ -7928,3 +8026,44 @@ nine more mutations to prove them.
   the frequency, and answers the same past it. The output's channels left as the input's, not written: while the input
   sounds they are what the render read, and while it is silent nothing writes the block's channels, so they are still
   the last mix's, the channels the filter last rendered.
+
+### A bus's effects (AUD-30's second part, step 5c, decision 129, 2026-12-24 and 25)
+
+Twelve of the first thirteen `effects` cases (`tests/src/bus_effects_tests.kama`) were red against a stub whose add and
+removal answered `Ok` and whose drop cut nothing. One was green with it: a filter's state kept through an add and a
+removal elsewhere in the chain, which compares two renders of the mixer, each through the stub; it is proved below, by
+an engine resetting a node's state at a new connection. The two fade cases were red before a voice's node held its bus.
+
+**66 mutations of the chain, the graph's held room, the bus, the fade's hold and the engine: 65 caught, one shown
+equivalent** (`.scratch/aud30-step5c/mutate.py a`, on copies of the tree, the tests natively in debug, four copies at
+once, its baseline passed first, each file restored byte for byte). The first 62 caught 60. Of the two missed, one is
+equivalent, and one was caught once a `pool` case was added, a start the graph refuses; ten were run again on the tree
+as it stands, after a bus became one counted handle, four of them new.
+- **The chain's refusals** (11): an index below 0, a source, the destination, its own start or end, another context's
+  node or a removal of one, a node with no room in memory, a make taking a source as its end or ends of two contexts,
+  and a node of no chain found at the end.
+- **The chain's order** (10): an insert always appending, from the start, to the end, after the first always, or at 0
+  after the first; a removal joining its `from` to the end or the start to its `to`, leaving its place, taking the
+  place after the one named, or keeping the first.
+- **The chain's counts and drop** (9): an insert or a removal not counted; the drop cutting nothing, with effects or
+  none; the last effect's cut to the end left; its effects left marked; an insert holding two back or asking for none;
+  a removal letting none go.
+- **The graph's held room** (8): a send using it, every count using it, the room read without it; a make holding none
+  back, asking room for its connect alone, past every connection, or connecting ends already connected; a send refused
+  one short.
+- **The graph's insert** (8): a node in a chain taken; no room asked for its cut; past every connection; no cut
+  counted; its neighbours left connected; no cut sent; its node not marked; none held back.
+- **The graph's removal** (5): no room asked; its hold not let go; its node left joined to its `to`; nothing joined;
+  its node left marked.
+- **The graph's drop** (4): no cut sent; its room kept held; its cut recorded as kept; and a cut sent as any command,
+  equivalent (below).
+- **The bus** (6): its voices fed into its level; an add at the start; a level or a smoothing time set and not kept;
+  its input named to no seat; its level set on its input.
+- **The fade's hold** (4): a stop, or a voice gone virtual, holding no bus; a seat keeping its bus at rest; a seat at
+  rest keeping a bus given, caught once the `pool` case of a start the graph refuses was added.
+- **The engine** (1): a connection resetting its node's state, caught by the chain's kept state and the biquad's
+  channel cleared.
+- **One is equivalent:** a drop's cut sent as any command, refused when the backlog is full. Every other command is sent
+  only with room past what the chains hold back, and a chain holds back its room only with room for it, so the backlog
+  never holds more than its capacity less what is held; the cut gives one of the held back before it is sent, so there
+  is always room for it.

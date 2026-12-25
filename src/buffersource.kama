@@ -175,4 +175,6 @@ type resource AudioBufferSourceNode implements AudioNode, Copyable<This>(bare: g
     public const fn int32 numberOfOutputs() { return 1; }
 
     public unsafe const fn NodeLink linkFor(ContextKey key) { return this.hold.link(); }
+
+    public fn Optional<NodeHold> holdFor(ContextKey key) { return Optional::Some(value: copy this.hold); }
 }

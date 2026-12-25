@@ -1,0 +1,246 @@
+// audio::EffectChain, a chain of nodes between two connected nodes, each heard in order on the way from the first to
+// the second (AUD-30's second part, step 5c; AGENTS.audio.md decision 129). Web Audio has no such type, a program
+// wiring its nodes itself there: this is what a bus's effects and a DAW track's inserts need on top of that wiring, as
+// FMOD's Core API carries `ChannelControl::addDSP` under its Studio's buses.
+//
+// - **`EffectChain.make(from:, to:)`** connects `from` to `to`, its path with no effects, a connection held already taken
+//   as it is. Both are nodes of one context, and every effect it takes is too.
+// - **Its effects are changed by node:** `add(node:)` appends one before `to`; `insert(node:, at:)` puts one at `at`,
+//   from 0, before the effect there, an index at the end or past it appending; `remove(node:)` takes the node itself out,
+//   so a removal never shifts what another index means; `count()` counts them. A change rewires only the effect's two
+//   neighbours, three commands at most, so nothing that feeds `from` is touched, and each effect keeps its state
+//   through its neighbours' changes.
+// - **It holds its nodes,** its ends and its effects, so a node the program drops stays in it until its removal or the
+//   chain's drop, and a node is in one chain at most. The program keeps its own handle to set an effect's parameters.
+//   An effect's other connections are the program's: a chain makes and cuts only those along its path, and a program
+//   that cuts one of them itself cuts the chain's path.
+// - **Its drop cuts its path,** every connection along it, at once: a drop cannot be refused, so the chain holds back
+//   from the context's declared commands one for each connection of its path, N + 1 for N effects, and its cut is sent
+//   behind every command before it. A tail still ringing is cut there, as a removal cuts one.
+// - **Each effect's place is drawn from the context's memory** at its add and given back at its removal: the chain
+//   counts nothing of its own, each effect a node the context's declared rows count (decision 6).
+// - **A refusal changes nothing:** of an effect, the destination, a node of another context or one of its own ends,
+//   `InvalidAccess`; a source, which has no input, or an index below 0, `IndexSize`; a node a chain holds already,
+//   `InvalidState`; a removal of a node it does not hold, `InvalidAccess`; then `TooManyCommands` with too little room in
+//   the backlog for its commands and the one more it holds back for its cut, `TooManyConnections` with too few
+//   connections free, and `OutOfMemory` with no room in the context's memory for its place. Of its make: ends of two
+//   contexts, `InvalidAccess`; a `to` with no input, `IndexSize`; and the backlog's and the connections' room for its
+//   connect and the command it holds back.
+
+import { audio::graph::NodeHold, AudioNode, AudioError, AudioMemory, std::memory::replace };
+
+export { EffectChain };
+
+// A place in a chain (decision 129), drawn from its context's memory at the effect's add and given back at its
+// removal: the effect's node, held, and the place after it.
+type resource EffectPlace {
+    NodeHold node;
+    Optional<Owned<EffectPlace, AudioMemory>> next;
+
+    public ctor make(NodeHold node) {
+        this.node = give node;
+        this.next = Optional::None;
+    }
+
+    // The id of the effect `at` places on from this one, or 0 past the chain's end.
+    public const fn int64 idAt(isize at) {
+        if (at <= 0) { return this.node.id(); }
+        return match (this.next) { case Some(value: p): p.idAt(at: at - 1); case None: 0; };
+    }
+
+    // Where the node `id` names is in the chain, this one counted `from`, or none.
+    public const fn Optional<isize> indexOf(int64 id, isize from) {
+        if (this.node.id() == id) { return Optional::Some(value: from); }
+        return match (this.next) { case Some(value: p): p.indexOf(id: id, from: from + 1); case None: Optional::None; };
+    }
+
+    // Its node put between `from` and `to` (`ContextState.insertBetween`), one more of the backlog's room held back.
+    public fn void insertBetween(int64 from, int64 to) { this.node.insertBetween(from: from, to: to, hold: 1); }
+
+    // The places after it become `rest`.
+    public fn void follows(Optional<Owned<EffectPlace, AudioMemory>> rest) { this.next = give rest; }
+
+    // The places after it, handed out, none left after it.
+    public fn Optional<Owned<EffectPlace, AudioMemory>> unfollow() {
+        Optional<Owned<EffectPlace, AudioMemory>> none = Optional::None;
+        return replace(place: this.next, with: give none);
+    }
+
+    // Puts `item` `at` places after this one, at the chain's end or past it appending.
+    public fn void insertAfter(isize at, Owned<EffectPlace, AudioMemory> item) {
+        bool here = match (this.next) { case Some(value: p): at <= 0; case None: true; };
+        if (here) {
+            Optional<Owned<EffectPlace, AudioMemory>> rest = this.unfollow();
+            item.follows(rest: give rest);
+            this.next = Optional::Some(value: give item);
+            return;
+        }
+        match (this.next) {
+            case Some(value: p): p.insertAfter(at: at - 1, item: give item);
+            case None: { Owned<EffectPlace, AudioMemory> unreached = give item; }
+        };
+    }
+
+    // Takes the place after this one whose node `id` names out of the chain, its block given back: whether it was there.
+    public fn bool removeAfter(int64 id) {
+        bool hit = match (this.next) { case Some(value: p): p.idAt(at: 0) == id; case None: false; };
+        if (hit) {
+            Optional<Owned<EffectPlace, AudioMemory>> taken = this.unfollow();
+            match (give taken) {
+                case Some(value: t): {
+                    Optional<Owned<EffectPlace, AudioMemory>> rest = t.unfollow();
+                    this.next = give rest;
+                }
+                case None: {}
+            };
+            return true;
+        }
+        return match (this.next) { case Some(value: p): p.removeAfter(id: id); case None: false; };
+    }
+
+    // At its chain's drop: its connection from `from` cut, and each after it, the last one's to `to`, each with a
+    // command of the room the chain held back (`ContextState.cutHeld`), and its mark cleared.
+    public fn void cut(int64 from, int64 to) {
+        int64 me = this.node.id();
+        this.node.cutHeld(from: from, to: me);
+        this.node.unchain();
+        match (this.next) {
+            case Some(value: p): p.cut(from: me, to: to);
+            case None: this.node.cutHeld(from: me, to: to);
+        };
+    }
+}
+
+type resource EffectChain {
+    NodeHold head;    // its `from`
+    NodeHold tail;    // its `to`
+    Optional<Owned<EffectPlace, AudioMemory>> first;   // its effects in order
+    isize effects = 0;
+
+    private ctor adopt(NodeHold head, NodeHold tail) {
+        this.head = give head;
+        this.tail = give tail;
+        this.first = Optional::None;
+    }
+
+    // A chain from `from` to `to`, `from` connected to `to`, one held already taken as it is, and one command of the
+    // backlog's room held back for its cut. `InvalidAccess` for nodes of two contexts; `IndexSize` for a `to` with no
+    // input, a source; `TooManyCommands` with too little room in the backlog for its connect and that command;
+    // `TooManyConnections` with every declared connection held; and then nothing changes.
+    public unsafe ctor Result<EffectChain, AudioError> make(AudioNode from, AudioNode to) {
+        Result<NodeHold, AudioError> heldFrom = NodeHold.of(node: from);
+        NodeHold h = match (give heldFrom) { case Ok(value: x): give x; case Err(error: e): { return Result::Err(error: e); } };
+        Result<NodeHold, AudioError> heldTo = NodeHold.of(node: to);
+        NodeHold t = match (give heldTo) { case Ok(value: x): give x; case Err(error: e): { return Result::Err(error: e); } };
+        if (!h.within(other: t)) { return Result::Err(error: AudioError::InvalidAccess); }
+        if (to.numberOfInputs() < 1) { return Result::Err(error: AudioError::IndexSize); }
+        Result<Unit, AudioError> opened = h.openTo(to: t.id());
+        match (opened) {
+            case Ok(value: u): {}
+            case Err(error: e): { return Result::Err(error: e); }
+        };
+        return Result::Ok(value: EffectChain.adopt(head: give h, tail: give t));
+    }
+
+    // Appends `node` to its effects, before `to`, with `insert`'s refusals.
+    public fn Result<Unit, AudioError> add(AudioNode node) { return this.insert(node: node, at: this.effects); }
+
+    // Puts `node` among its effects at `at`, from 0, before the effect there, an index at its count or past it
+    // appending: between the effect before it, or `from`, and the one after it, or `to`, the chain holding it until its
+    // removal or the chain's drop. `InvalidAccess` for the destination, a node of another context or one of its own ends;
+    // `IndexSize` for a source, which has no input, or an index below 0; `InvalidState` for a node a chain holds already;
+    // `TooManyCommands` with too little room in the backlog for its commands and the one more it holds back for its cut;
+    // `TooManyConnections` with too few connections free; `OutOfMemory` with no room in the context's memory for its
+    // place; and then nothing changes.
+    public unsafe fn Result<Unit, AudioError> insert(AudioNode node, isize at) {
+        Result<NodeHold, AudioError> held = NodeHold.of(node: node);
+        NodeHold e = match (give held) { case Ok(value: x): give x; case Err(error: x): { return Result::Err(error: x); } };
+        int64 id = e.id();
+        if (!e.within(other: this.head) || e.isDestination() || id == this.head.id() || id == this.tail.id()) {
+            return Result::Err(error: AudioError::InvalidAccess);
+        }
+        if (node.numberOfInputs() < 1 || at < 0) { return Result::Err(error: AudioError::IndexSize); }
+        isize place = at < this.effects ? at : this.effects;
+        int64 from = place == 0 ? this.head.id() : this.effectAt(at: place - 1);
+        int64 to = place == this.effects ? this.tail.id() : this.effectAt(at: place);
+        Optional<AudioError> why = e.insertRefused(from: from, to: to, hold: 1);
+        match (why) {
+            case Some(value: x): { return Result::Err(error: x); }
+            case None: {}
+        };
+        AudioMemory memory = e.memory();
+        // Built before its box is drawn, so a box with no room drops it, and the effect's count with it.
+        EffectPlace built = EffectPlace.make(node: give e);
+        Optional<Owned<EffectPlace, AudioMemory>> boxed = try new(allocator: memory) give built;
+        Owned<EffectPlace, AudioMemory> p = match (give boxed) {
+            case Some(value: b): give b;
+            case None: { return Result::Err(error: AudioError::OutOfMemory); }
+        };
+        p.insertBetween(from: from, to: to);
+        if (place == 0) {
+            Optional<Owned<EffectPlace, AudioMemory>> none = Optional::None;
+            Optional<Owned<EffectPlace, AudioMemory>> rest = replace(place: this.first, with: give none);
+            p.follows(rest: give rest);
+            this.first = Optional::Some(value: give p);
+        } else {
+            match (this.first) {
+                case Some(value: f): f.insertAfter(at: place - 1, item: give p);
+                case None: { Owned<EffectPlace, AudioMemory> unreached = give p; }
+            };
+        }
+        this.effects = this.effects + 1;
+        return Result::Ok(value: Unit::Unit);
+    }
+
+    // Takes `node` out of its effects: the effect before it, or `from`, connected to the one after it, or `to`, the node
+    // left wired to neither, the command held back for its cut let go, its place given back and the chain's handle to it
+    // dropped. `InvalidAccess` for a node it does not hold; `TooManyCommands` or `TooManyConnections` with too little
+    // room; and then nothing changes.
+    public unsafe fn Result<Unit, AudioError> remove(AudioNode node) {
+        Result<NodeHold, AudioError> held = NodeHold.of(node: node);
+        NodeHold e = match (give held) { case Ok(value: x): give x; case Err(error: x): { return Result::Err(error: x); } };
+        if (!e.within(other: this.head)) { return Result::Err(error: AudioError::InvalidAccess); }
+        int64 id = e.id();
+        Optional<isize> found = match (this.first) { case Some(value: p): p.indexOf(id: id, from: 0); case None: Optional::None; };
+        isize at = match (found) { case Some(value: i): i; case None: { return Result::Err(error: AudioError::InvalidAccess); } };
+        int64 from = at == 0 ? this.head.id() : this.effectAt(at: at - 1);
+        int64 to = at == this.effects - 1 ? this.tail.id() : this.effectAt(at: at + 1);
+        Result<Unit, AudioError> r = e.takeOut(from: from, to: to, held: 1);
+        match (r) {
+            case Ok(value: u): {}
+            case Err(error: x): { return r; }
+        };
+        if (at == 0) {
+            Optional<Owned<EffectPlace, AudioMemory>> none = Optional::None;
+            Optional<Owned<EffectPlace, AudioMemory>> taken = replace(place: this.first, with: give none);
+            match (give taken) {
+                case Some(value: t): {
+                    Optional<Owned<EffectPlace, AudioMemory>> rest = t.unfollow();
+                    this.first = give rest;
+                }
+                case None: {}
+            };
+        } else {
+            bool gone = match (this.first) { case Some(value: f): f.removeAfter(id: id); case None: false; };
+        }
+        this.effects = this.effects - 1;
+        return r;
+    }
+
+    // How many effects it holds.
+    public const fn isize count() { return this.effects; }
+
+    // The id of the effect at `at`, below its count.
+    const fn int64 effectAt(isize at) {
+        return match (this.first) { case Some(value: p): p.idAt(at: at); case None: 0; };
+    }
+
+    // Its path cut, every connection along it, with the room it held back for that cut, so the cut is sent at once and
+    // each effect is free for another chain.
+    ~EffectChain() {
+        match (this.first) {
+            case Some(value: p): p.cut(from: this.head.id(), to: this.tail.id());
+            case None: this.head.cutHeld(from: this.head.id(), to: this.tail.id());
+        };
+    }
+}

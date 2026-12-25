@@ -7,7 +7,10 @@
 //   strictly by std's JSON reader and made by Sound.fromRecord through the scene's shelf: the WAVs by their files' names
 //   and its two buses, "steps" and "shots".
 // - Its mixer: 64 voices, its picks drawn from a fixed seed, so one script picks, pitches and levels the same on every
-//   leg; two buses under its master, the steps' at 0.8 and the shots' at 0.5.
+//   leg; two buses under its master, the steps' at 0.8 and the shots' at 0.5. The steps' bus carries two effects
+//   (AUD-30's step 5c, decision 129), a lowpass at 3 kHz and a stereo panner at -0.25, a little to the left, so every
+//   step is heard through Web Audio's filter and its panner before the bus's level and its duck; the scene drops its
+//   handles to them once they are added, and the bus holds them.
 // - A step: the four footsteps as variations, never the last twice running, each play's pitch drawn within 50 cents
 //   and its level within 2 dB either way, placed, played at the walker, an emitter moved first to the step's place on
 //   a circle of 2 m around where the listener starts, a step every 0.4 s.
@@ -33,7 +36,8 @@ import {
     core::println, std::asset::read, std::asset::readText, std::io::IoError, std::collections::DynamicArray, std::math::floor,
     audio::decodeAudioData, audio::DecodeOptions, audio::DecodeRequest, audio::DecodeStatus, audio::AudioBuffer,
     audio::AudioError, audio::BaseAudioContext, audio::OfflineAudioContext, audio::OfflineAudioContextOptions,
-    audio::RenderRequest, audio::RenderStatus,
+    audio::RenderRequest, audio::RenderStatus, audio::BiquadFilterNode, audio::BiquadFilterOptions,
+    audio::StereoPannerNode, audio::StereoPannerOptions,
     audio::sound::Mixer, audio::sound::MixerOptions, audio::sound::Refusal, audio::sound::Sound,
     audio::sound::Voice, audio::sound::Emitter, audio::sound::EmitterOptions, audio::sound::Bus, audio::sound::BusOptions,
     audio::sound::SoundRecord, audio::sound::SoundAssets, audio::sound::SoundMixer, std::memory::Owned,
@@ -58,6 +62,8 @@ comptime uint64 SEED = 2026;            // what its mixer's picks draw from
 comptime float32 STEPS_GAIN = 0.8;
 comptime float32 STEPS_DUCKED = 0.3;
 comptime float32 SHOTS_GAIN = 0.5;
+comptime float32 STEPS_LOWPASS = 3000;  // the steps' bus's lowpass, in Hz, at Web Audio's default Q of 1
+comptime float32 STEPS_PAN = -0.25;     // and its stereo panner, a little to the left
 comptime float32 LISTENER_X = 1;        // where the listener moves, 1 m to the right
 comptime float32 DIAGONAL = 1.4142135;  // the circle's 45 degrees, 2 m out: 2 / √2
 comptime isize SOUND_FILES = 7;         // the four steps', the two shots' and the bed's
@@ -586,6 +592,19 @@ type resource Scene<C: BaseAudioContext> {
         stepsLevel.gain = STEPS_GAIN;
         Result<Bus, AudioError> madeSteps = Bus.make(mixer: m, parent: master, options: stepsLevel);
         Bus steps = match (give madeSteps) { case Ok(value: b): give b; case Err(error: e): { return Result::Err(error: e); } };
+        // The steps' effects, a lowpass then a stereo panner, the bus holding each once added (decision 129).
+        BiquadFilterOptions lowOptions = BiquadFilterOptions.make();
+        lowOptions.frequency = STEPS_LOWPASS;
+        Result<BiquadFilterNode, AudioError> madeLow = BiquadFilterNode.make(context: m.context(), options: lowOptions);
+        BiquadFilterNode low = match (give madeLow) { case Ok(value: n): give n; case Err(error: e): { return Result::Err(error: e); } };
+        StereoPannerOptions panOptions = StereoPannerOptions.make();
+        panOptions.pan = STEPS_PAN;
+        Result<StereoPannerNode, AudioError> madePan = StereoPannerNode.make(context: m.context(), options: panOptions);
+        StereoPannerNode pan = match (give madePan) { case Ok(value: n): give n; case Err(error: e): { return Result::Err(error: e); } };
+        Result<Unit, AudioError> addedLow = steps.addEffect(node: low);
+        match (addedLow) { case Ok(value: u): {} case Err(error: e): { return Result::Err(error: e); } };
+        Result<Unit, AudioError> addedPan = steps.addEffect(node: pan);
+        match (addedPan) { case Ok(value: u): {} case Err(error: e): { return Result::Err(error: e); } };
         BusOptions shotsLevel = BusOptions.make();
         shotsLevel.gain = SHOTS_GAIN;
         Result<Bus, AudioError> madeShots = Bus.make(mixer: m, parent: master, options: shotsLevel);

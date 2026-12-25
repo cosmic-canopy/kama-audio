@@ -158,6 +158,8 @@ type resource PannerNode implements AudioNode, Copyable<This>(bare: give) {
 
     public unsafe const fn NodeLink linkFor(ContextKey key) { return this.hold.link(); }
 
+    public fn Optional<NodeHold> holdFor(ContextKey key) { return Optional::Some(value: copy this.hold); }
+
     fn AudioParam param(int32 index, float32 fallback) {
         NodeHold h = copy this.hold;
         return AudioParam.of(hold: give h, index: index, defaultValue: fallback);

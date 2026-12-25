@@ -1567,7 +1567,8 @@ RESEARCH.md § 12).
 - **a-rate** (decision 41): a gain multiplies every channel of its input by its value at each frame, and a constant's
   output is its value at each frame it plays. A quantum the timeline does not change, with no event beginning inside
   it, no ramp or curve running through it and no target approaching, computes one value, as Chromium's
-  `HasSampleAccurateValues` does.
+  `HasSampleAccurateValues` does. A gain held at exactly 1 through a quantum leaves its block as it is, the bits its
+  multiply would write, so every bus's input (§ Buses) and a level or a voice at 1 cost no multiply.
 - **A command that lands after its frame keeps it,** counted late (decision 32): its event is in effect at once, and
   from the quantum it lands in the render is what it would have been had it landed in time. Chromium moves a late
   event to its landing time instead, which can reorder it after an event that began meanwhile.
@@ -1728,11 +1729,14 @@ The pool adds two (decisions 105 and 106): `Chain(node, chunk)`, a chunk of the 
 
 ### Tested
 
-- **`tests/src/param_tests.kama`, the `param` cases,** 14 of them, each seen red against a stub first, or, for the
-  unrendered node's, against the mutation it was written for, but the last, which pins measured bytes:
+- **`tests/src/param_tests.kama`, the `param` cases,** 15 of them, each seen red against a stub first, or, for the
+  unrendered node's and the gains held, against the mutations they were written for, but the last, which pins measured
+  bytes:
   - gain and offset default to 1 over the finite float32s, and a constant's value is its options' offset at the make;
   - a gain multiplies its input at every frame: 1, then 0.25 from frame 1,000, then a ramp from 0 at 1,024 to 1 at
     1,280;
+  - a constant of 1.5 through a gain held a quantum each at 0, at the float32 just below 1, at 1 and at the float32 just
+    above 1 is 1.5 times each in float32, to the bit: the skip at exactly 1 skips nothing near it, and no mute;
   - a constant's output is its offset: `setValue(4)` read back at once, then 3 from frame 300;
   - `value()` is the make's 0, then frame 128's 0.125 and frame 384's 0.375 on a ramp, `setValue(0.9)` at once, then
     frame 640's 0.925; and after a `setValue` and a later event at the same frame, that event's value once rendered;
@@ -8067,3 +8071,14 @@ as it stands, after a bus became one counted handle, four of them new.
   only with room past what the chains hold back, and a chain holds back its room only with room for it, so the backlog
   never holds more than its capacity less what is held; the cut gives one of the held back before it is sent, so there
   is always room for it.
+
+### A gain held at 1 (step 5c's cost, 2026-12-25)
+
+The gains were already held by the `param` cases, so the skip was proved against them: **4 mutations of
+`Engine.applyGain`, all caught** (`.scratch/aud30-unity/mutate.py a`, its baseline of 907 cases passed first, as step
+5c's). The first run caught 2 of the 4, a skip near 1 and one at 0 missed, which the `param` case of gains held either
+side of 1 was written for:
+- the skip taken at 1 while the gain moves through the quantum;
+- every steady gain skipped;
+- a steady gain within 0.01 of 1 skipped, caught by the gains held either side of 1;
+- the skip taken at 0, caught by the gain held at 0.

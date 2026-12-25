@@ -1152,7 +1152,8 @@ type resource Engine {
     }
 
     // A gain: every channel of its block, its input, multiplied by its gain's value at each frame, parameter `p`'s: a gain
-    // node's `gain`, and a voice's.
+    // node's `gain`, and a voice's. A gain held at exactly 1 through the quantum leaves the block as it is, the same bits
+    // its multiply would write: every bus's input is one (decision 129).
     @noheap fn void applyGain(int64 slot, int64 parameter) {
         int64 p = parameter;
         int64 channels = cast<int64>(this.outputs[slot].channels);
@@ -1160,6 +1161,7 @@ type resource Engine {
         Cursor c = this.automation.cursorAt(parameter: p, frame: this.clock);
         bool steady = this.automation.steady(c: c, frame: this.clock, frames: QUANTUM);
         float32 g = cast<float32>(this.automation.valueOf(c: c, parameter: p, frame: this.clock));
+        if (steady && g == 1) { return; }
         int64 i = 0;
         while (i < QUANTUM) {
             if (!steady) {

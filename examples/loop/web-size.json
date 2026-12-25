@@ -555,6 +555,18 @@
           },
           "code": 166679,
           "why": "AUD-30's second part, step 5c (decision 129): the lower tier's EffectChain, which the loop does not use and does not carry; what it carries is the context's send checking the backlog's room less what effect chains hold back for their cuts itself, so no command can take that room, where its callers' own checks came before, at each of its 33 sites: 74 B of the worklet's instance after brotli, measured by taking it out; the wasm's 12 B and the JS's 12 more were not taken apart."
+        },
+        {
+          "date": "2026-12-25",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 99040,
+            "loop.js": 13819,
+            "loop-worklet.js": 53988
+          },
+          "code": 166847,
+          "why": "The engine's applyGain returns at once for a gain held at exactly 1 through a quantum, the same bits its multiply would write: every bus's input since decision 129, and a level or a voice at 1. Measured in the Linux container, it takes back 26.5 million of the 178.8 million instructions two passes of sfx's scene took once every bus had its input. Its check is inlined at the gain's and the voice's calls: 168 B more after brotli than be1534d's page build, the wasm 113 B, the worklet 46 B and the JS 9 B, the page holding the engine twice."
         }
       ]
     },
@@ -1066,6 +1078,17 @@
           },
           "code": 112607,
           "why": "AUD-30's second part, step 5c (decision 129): the context's send checking the backlog's room less what effect chains hold back for their cuts itself, so no command can take that room, at each of its 33 sites: 340 B of the 345 after brotli, measured by taking it out; the isolated build's one wasm carries the program side and the audio side together."
+        },
+        {
+          "date": "2026-12-25",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 99021,
+            "loop.js": 13664
+          },
+          "code": 112685,
+          "why": "The engine's applyGain returns at once for a gain held at exactly 1 through a quantum, the same bits its multiply would write: every bus's input since decision 129, and a level or a voice at 1. Measured in the Linux container, it takes back 26.5 million of the 178.8 million instructions two passes of sfx's scene took once every bus had its input. Its check is inlined at the gain's and the voice's calls: 78 B more after brotli than be1534d's isolated build, all of it the wasm's."
         }
       ]
     },
@@ -1611,6 +1634,18 @@
           },
           "code": 165182,
           "why": "AUD-30's second part, step 5c (decision 129): as the page build's, the context's send checking the backlog's room less what effect chains hold back itself, 74 B of the worklet's instance after brotli, measured by taking it out; the wasm's 139 B more were not taken apart, the check taken out leaving it 46 B more still, and the JS is 13 B less."
+        },
+        {
+          "date": "2026-12-25",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 97450,
+            "loop.js": 13814,
+            "loop-worklet.js": 53988
+          },
+          "code": 165252,
+          "why": "The engine's applyGain returns at once for a gain held at exactly 1 through a quantum, the same bits its multiply would write: every bus's input since decision 129, and a level or a voice at 1. Measured in the Linux container, it takes back 26.5 million of the 178.8 million instructions two passes of sfx's scene took once every bus had its input. Its check is inlined at the gain's and the voice's calls: 70 B more after brotli than be1534d's page-no-wav build, the wasm 20 B, the worklet 46 B and the JS 4 B."
         }
       ]
     }

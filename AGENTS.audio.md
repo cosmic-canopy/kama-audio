@@ -1401,15 +1401,37 @@ natively. What it built is SPEC.md; how, session by session, follows.
            bus's chain is 1,706 and the steps' two effects 1,655. sfx's golden recorded again.
          - *the gate* green on this Mac: 906 cases natively in debug and release, 885 on wasm, debug and release, every
            golden matched on all four legs, and the real-output and browser legs passed.
+       - **CI on `be1534d`** (run 51762237724): Windows and macOS green, Linux red on sfx's instruction record alone,
+         42,941,888 a second of audio, 9,407,873 over it (28.05 %), the loop's holding. Counted in the container on
+         aarch64 (`.scratch/ci5c/`), two passes of the scene: 151,193,760 at `3f9f236`; 178,750,481 at `be1534d` with
+         `3f9f236`'s scene, every bus's input alone, of which `applyGain` 14.2 million more and `mixInto` 12.5 million,
+         each input multiplying its block by 1, then added into its level; 195,922,037 at `be1534d`, the steps' two
+         effects 3.9 million in the stereo panner, 5.8 million in the filter and 6.2 million in `mixInto`. The input
+         was 18 % of a pass for no change to a sample.
+       - **A gain held at 1 skips its multiply, test-first** (uncommitted at this writing): `Engine.applyGain` returns
+         at once for a gain held at exactly 1 through the quantum, the bits its multiply would write, so every bus's
+         input, and a level or a voice at 1, cost none. Two passes 26,523,157 fewer at `be1534d` with the old scene,
+         `applyGain` 26,645,787 fewer, so the input now costs 1,033,564 over `3f9f236` (0.7 %), and 169,348,364 with the
+         effects, 18,154,604 (12.0 %) over `3f9f236`, theirs. A `param` case holds a constant of 1.5 through a gain at
+         0, either side of 1 and at 1, to the bit: 907 cases natively in debug. *Proved by* 4 mutations, all caught
+         (SPEC.md § Proved by mutation, A gain held at 1); the first run caught 2, a skip near 1 and one at 0 missed,
+         which the case was written for. The web code 168 B more on the loop's page build, 70 without WAV and
+         78 isolated, the check inlined at the gain's and the voice's calls; sfx's 142 less and 48 more.
+       - **Decision 130, step 5d's kernel** (`c3a51c1`): `DynamicsCompressorNode` runs WebKit's kernel as Chromium has
+         it, the owner taking "WebKit's kernel (Recommended)". RESEARCH.md § 24.7 holds the probe
+         (`.scratch/aud30-step5d/`): Chromium's `dynamics_compressor.cc` ported to C held Chrome 157's own samples to
+         −146 dB and their timing to 0.01 ms; the textbook design, measured beside it, was on its curve exactly at
+         about half the cost but 16 dB from either browser's node.
        - **Next:**
-         0. **CI on `be1534d`:** sfx's instruction record is expected to rise on Linux, its steps now filtered and
-            panned, and is recorded from CI's count with that reason (`node tools/loop-cost.mjs instructions record
-            --example sfx …`, as for `e44b5ae`); the loop's, the send's check its only change. The times are owed: the
-            gate read sfx's render at 1.423 ms of one core a second of audio natively and 1.911 on wasm, over its
-            record's 1.088 and 1.576, at a load of 3.4, so how much is the two effects is not known until a quiet run.
-         1. **AUD-30's second part, step 5d, `DynamicsCompressorNode`,** laid out first (ROADMAP_DETAIL.md § AUD-30):
-            which kernel is asked once a textbook design (a feed-forward compressor in the log domain) is read and
-            measured beside WebKit's, which Chromium and Firefox share.
+         0. **The skip's commit, then CI on it:** sfx's instruction record rises on Linux by about 12 %, the steps' two
+            effects, recorded from CI's count with that reason (`node tools/loop-cost.mjs instructions record
+            --example sfx …`, as for `e44b5ae`); the loop's, the send's check and the skip, likewise if it moves. The
+            times are owed: the gate read sfx's render at 1.423 ms of one core a second of audio natively and 1.911 on
+            wasm, over its record's 1.088 and 1.576, at a load of 3.4, before the skip.
+         1. **AUD-30's second part, step 5d, `DynamicsCompressorNode`,** built on decision 130 (ROADMAP_DETAIL.md
+            § AUD-30), laid out first: its tail, its arithmetic, float as Chromium has it or float64 rounded once, each
+            measured against Chrome's samples; `makeupGain`, `reduction` and the channels; the package's first
+            `THIRD-PARTY-NOTICES.md`, Google's BSD notice.
 
        **At the session of 2026-12-23** (the owner: "lets start the next session", and a summary of what remains for
        audio in kyoten, with an estimate of sessions; asked step 4's three questions, the owner took the recommended

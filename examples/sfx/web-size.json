@@ -411,6 +411,18 @@
           },
           "code": 205980,
           "why": "AUD-30's second part, step 5c (decision 129): every bus is its input into its level through an EffectChain, whose make and drop each bus carries, a bus is one counted handle to its state, and the mixer's voice nodes hold the bus of a voice that left them fading (as amended on 2026-12-25): 1,706 B after brotli, measured with the scene's effects taken out; the steps' bus carrying a lowpass at 3 kHz and a stereo panner, their makes and the chain's add, 1,655 B more. The worklet's instance is 5 B more and the JS 24 B less."
+        },
+        {
+          "date": "2026-12-25",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 137998,
+            "sfx.js": 13944,
+            "sfx-worklet.js": 53896
+          },
+          "code": 205838,
+          "why": "The engine's applyGain returns at once for a gain held at exactly 1 through a quantum, the same bits its multiply would write: every bus's input since decision 129, and a level or a voice at 1. Measured in the Linux container, it takes back 26.5 million of the 178.8 million instructions two passes of sfx's scene took once every bus had its input. Its check is inlined at the gain's and the voice's calls; after brotli the page build is 142 B less than be1534d's, the wasm 150 B and the worklet 23 B less and the JS 31 B more: brotli's dictionary laid out otherwise, not code taken out."
         }
       ]
     },
@@ -790,6 +802,17 @@
           },
           "code": 152050,
           "why": "AUD-30's second part, step 5c (decision 129): as the page build's, every bus's EffectChain, its handle and the voice nodes' hold of a fading voice's bus, and the steps' bus carrying a lowpass and a stereo panner, 3,444 B of the wasm after brotli and 18 of the JS, not taken apart here."
+        },
+        {
+          "date": "2026-12-25",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 138352,
+            "sfx.js": 13746
+          },
+          "code": 152098,
+          "why": "The engine's applyGain returns at once for a gain held at exactly 1 through a quantum, the same bits its multiply would write: every bus's input since decision 129, and a level or a voice at 1. Measured in the Linux container, it takes back 26.5 million of the 178.8 million instructions two passes of sfx's scene took once every bus had its input. Its check is inlined at the gain's and the voice's calls: 48 B more after brotli than be1534d's isolated build, all of it the wasm's."
         }
       ]
     }

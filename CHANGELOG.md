@@ -5,6 +5,12 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- A gain held at exactly 1 through a quantum leaves its block as it is, the same bits its multiply would write (step
+  5c's cost): every bus's input, and a level or a voice at 1. It took back 26.5 million of the 178.8 million
+  instructions two passes of sfx's scene took once every bus had its input, counted in a Linux container, so the
+  input now costs 0.7 % of a pass where it cost 18 %. Held by a `param` case of gains held at 0, either side of 1 and
+  at 1, to the bit.
+
 - A bus's effects, on the lower tier's effect chain (AUD-30's second part, step 5c, decision 129, 2026-12-24 and 25):
   `audio::EffectChain`, new, and `Bus.addEffect(node:)`, `insertEffect(node:, at:)`, `removeEffect(node:)` and
   `effectCount()`, new.

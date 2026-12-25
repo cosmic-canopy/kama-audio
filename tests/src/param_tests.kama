@@ -168,6 +168,49 @@ unsafe fn string gainMultiplies() {
     return "";
 }
 
+// A gain held through a quantum multiplies every frame of it, whatever it is held at: a constant of 1.5 through a gain
+// held a quantum each at 0, at the float32 just below 1, at 1 and at the float32 just above 1, each quantum exactly 1.5
+// times its gain in float32, which near 1 is not 1.5: a gain held at exactly 1 alone leaves its block as it is (the
+// render's skip, AUD-30's step 5c), so nothing near it, and no mute, is skipped with it.
+unsafe fn string steadyGainsMultiply() {
+    Optional<OfflineAudioContext> got = contextWith(length: 512, perUpdate: 512, events: 16, ring: 32, backlog: 32);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<ConstantSourceNode> rc = constantIn(context: context, offset: 1.5);
+    ConstantSourceNode c = match (give rc) { case Some(value: n): give n; case None: { return "the constant was refused"; } };
+    Optional<GainNode> rg = gainIn(context: context);
+    GainNode g = match (give rg) { case Some(value: n): give n; case None: { return "the gain was refused"; } };
+    AudioDestinationNode d = context.destination();
+    string why = takes(r: c.connect(destination: g), what: "the constant's connect");
+    if (why.isEmpty()) { why = takes(r: g.connect(destination: d), what: "the gain's connect"); }
+    if (why.isEmpty()) { why = takes(r: c.start(when: 0.0), what: "the start"); }
+    if (!why.isEmpty()) { return why; }
+    InlineArray<float32>#(4) held = [0, 0.99999994, 1, 1.00000012];
+    if (held[1] >= 1 || held[3] <= 1) { return "the float32s either side of 1 were ${held[1]} and ${held[3]}"; }
+    AudioParam gp = g.gain();
+    isize k = 0;
+    while (k < 4) {
+        int64 at = cast<int64>(k) * 128;
+        float32 v = held[k];
+        why = takes(r: gp.setValueAtTime(value: v, startTime: timeOf(frame: at)), what: "the gain held from frame ${at}");
+        if (!why.isEmpty()) { return why; }
+        k = k + 1;
+    }
+    Optional<AudioBuffer> rb = rendered(context: context);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    k = 0;
+    while (k < 4) {
+        int64 at = cast<int64>(k) * 128;
+        float32 v = held[k];
+        float32 source = 1.5;
+        float32 want = source * v;
+        if (k != 2 && v != 0 && want == source) { return "1.5 times ${v} is 1.5 in float32: the case would not see it skipped"; }
+        why = holds(b: b, channel: 0, from: at, to: at + 128, want: want);
+        if (!why.isEmpty()) { return "with the gain held at ${v}: ${why}"; }
+        k = k + 1;
+    }
+    return "";
+}
+
 // A constant's output is its offset's value: setValue sets [[current value]] at once and holds from the current time,
 // and a setValueAtTime later takes over at its frame.
 unsafe fn string offsetIsAParameter() {
@@ -610,6 +653,8 @@ unsafe fn void paramTests(ref Tally t) {
     t.verdict(name: "param: gain and offset default to 1 over the finite float32s, and a constant's value is its offset at the make",
               why: defaults());
     t.verdict(name: "gain: a gain multiplies its input by its value at every frame", why: gainMultiplies());
+    t.verdict(name: "gain: a gain held through a quantum at 0, either side of 1 or at 1 is its input times it, every frame, to the bit",
+              why: steadyGainsMultiply());
     t.verdict(name: "param: a constant's output is its offset's value, set at once or at a frame", why: offsetIsAParameter());
     t.verdict(name: "param: value() is what setValue set, then the value at the last rendered quantum's first frame",
               why: valueFollowsTheRender());

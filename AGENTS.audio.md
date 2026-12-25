@@ -1429,16 +1429,58 @@ natively. What it built is SPEC.md; how, session by session, follows.
          its whole state rests, 5 to 8 s. It runs in the kernel's own float on musl's libm, the same on every leg, which
          departs from decision 118 for this kernel. It takes every channel of its input up to the most a node carries,
          one gain for all, past Web Audio's cap of two.
+       - **CI on `d07dafd`** (run 51822498551), its code `90e9b1d`'s: Linux red on the two instruction records alone,
+         sfx's 37,548,363 a second of audio, 11.97 % over it, the steps' two effects, and the loop's 1,500 over, `90e9b1d`'s
+         test of a gain held at 1, 4 instructions a quantum; Windows green; macOS's job never given a runner. Both
+         recorded from CI's counts (`262aaba`). CI on `262aaba` (run 51831087184): Linux and Windows green, the records
+         holding.
+       - **Step 5d built, test-first: `DynamicsCompressorNode`** (`3ec0dba`; SPEC.md § `audio::DynamicsCompressorNode`,
+         § The compressor's render), on decisions 130 and 131:
+         - WebKit's kernel as Chromium has it, in float on musl's libm, so one kernel on every leg;
+         - its six k-rate parameters, `makeupGain` the draft's and automatic by default, `reduction` Chromium's meter, set
+           by the render;
+         - every channel of its input up to the most a node carries, the loudest detecting for all;
+         - its state, 2,496 B in stereo at 48 kHz, drawn at its make as a filter's is, and its tail until a quantum of
+           silence leaves its whole state as it found it, then passed until it is fed or a parameter changes;
+         - a parameter its node sets refuses every change (`AudioParam`'s lock, 13 calls), and the package's first
+           `THIRD-PARTY-NOTICES.md`, WebKit's notice.
+         - *held by* 20 `compressor` cases, each render held bit for bit to a C port of Chromium's kernel compiled
+           beside the tests (`tests/csrc/compressor_ref.c`), the anchor to Chrome 157's own first 4,800 frames; 11 of the
+           17 first written red against a stub whose render left its input as it was; the `compressor` golden, one hash
+           on every leg; the page route's two, its render at 44.1 kHz; and compressors in the rest oracle's graphs.
+         - *proved by* 92 mutations, 89 caught and three shown equivalent (SPEC.md § Proved by mutation, The
+           compressor). The first 91 caught 84. Three cases were added and one changed for four of the seven missed:
+           a delay line heard out where the state rests already; the detector held at 1, which matters at a ratio of 1,
+           where the curve's rounding attenuates past 1 at about half the levels over the threshold and asin would take
+           the detector past 1; the knee's exponential in float64, Chromium's, where musl's `expf` differs at about one
+           argument in 11,500 and moves the automatic makeup at 218 of 162,405 settings; and a compressor muted with
+           its lines empty, its state still settling. The page route's render was moved to 44.1 kHz for a far side
+           rendering at 48 kHz, the 92nd. The runner stops at a mutant's first failure, so that case was seen red in a
+           run of every case (`MUTATE_FULL=1`).
+         - *found in the build:* KAUD-29: a literal past `int32`'s range beside a `uint32` operand is multiplied in
+           `int64` and traps, so the tests' noise hash keeps its three multipliers in `uint32` locals. Reproduced on
+           0.9.1136, 0.9.1232 and 0.9.1337.
+         - *its costs:* a context 8 B more natively and on wasm32, the count of the compressors whose kernel ran, which
+           the tests read. The engine's render carries the compressor whatever a program makes: the loop's web code
+           8,059 B more on its page build, 8,178 without WAV and 3,799 isolated, of which the render is 7,739 and 3,816,
+           about 3.8 KB in each copy of the engine, measured by taking it out; sfx's 8,524 and 4,127. FEATURES'
+           Compressor row stays planned until an example uses it.
+         - *the gate* green on this Mac in 41 min: 932 cases natively in debug and release, 911 on wasm, debug and
+           release, every golden matched on all four legs, and the real-output and browser legs passed. sfx's times
+           warned over their record, 1.256 ms of one core a second of audio natively and 1.707 on wasm at a load of 2.4
+           to 5.5, owed since step 5c's effects.
        - **Next:**
-         0. **CI on `90e9b1d`:** sfx's instruction record rises on Linux by about 12 %, the steps' two
-            effects, recorded from CI's count with that reason (`node tools/loop-cost.mjs instructions record
-            --example sfx …`, as for `e44b5ae`); the loop's, the send's check and the skip, likewise if it moves. The
-            times are owed: the gate read sfx's render at 1.423 ms of one core a second of audio natively and 1.911 on
-            wasm, over its record's 1.088 and 1.576, at a load of 3.4, before the skip.
-         1. **AUD-30's second part, step 5d, `DynamicsCompressorNode`,** built test-first on decisions 130 and 131
-            (ROADMAP_DETAIL.md § AUD-30): the kernel in float, its tail until its state rests, every channel of its
-            input, `makeupGain` and `reduction`, its cases held to Chrome 157's samples, and the package's first
-            `THIRD-PARTY-NOTICES.md`, Google's BSD notice.
+         0. **CI on `3ec0dba`:** the instruction records on Linux, which a compressor no example makes should leave
+            as they are, but for the code clang lays out otherwise, as on `918e297` and `6f95ad0`. The times are owed.
+         1. **sfx's use of the compressor,** asked with its cost measured: a master compressor at Web Audio's defaults
+            before the destination, as web games put one, or none until step 6's ducking, whose sidechain compressor is
+            this one's kernel. FEATURES' Compressor row turns built with the example that uses it. Measured in the Linux
+            container on aarch64 (`.scratch/ci5d/`): two passes of sfx's scene 290,652,898 instructions with one on its
+            master, 169,514,651 without, 121.1 million more (+71 %), about 20.2 million a second of audio, the kernel's
+            five libm calls a frame; the C reference on 6 s of stereo noise in its knee took 157.9 million, so kama's port
+            costs no more than the C.
+         2. **AUD-30's second part, step 5e: meters,** peak and RMS as snapshots, the API asked once FMOD's, Wwise's,
+            Godot's and Unity's meters are read.
 
        **At the session of 2026-12-23** (the owner: "lets start the next session", and a summary of what remains for
        audio in kyoten, with an estimate of sessions; asked step 4's three questions, the owner took the recommended

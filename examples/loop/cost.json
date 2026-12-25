@@ -700,6 +700,20 @@
           15437506
         ],
         "why": "CI's Linux job on d07dafd (run 51822498551), its code 90e9b1d's: 1,500 a second over 6f95ad0's count (0.0097 %), 4 instructions a quantum. A gain held at exactly 1 through a quantum now leaves its block as it is (90e9b1d), and that test, made wherever the loop applies a gain, none of its gains at 1, is the loop's whole change: CI's run on be1534d held the loop's count, the loop making no bus. Its runs recorded as the median the job's notice gives."
+      },
+      {
+        "date": "2026-12-25",
+        "kama": "0.9.1136+g856223c0",
+        "arch": "x86_64",
+        "cc": "clang 21.1.8",
+        "libc": "glibc 2.43",
+        "valgrind": "valgrind-3.26.0",
+        "runs": [
+          15437881,
+          15437881,
+          15437881
+        ],
+        "why": "CI's Linux job on 3ec0dba (run 51844732757), step 5d's DynamicsCompressorNode: 375 a second over 262aaba's count (0.0024 %), one instruction a quantum at 375 quanta a second, the engine's reset of its count of the compressors whose kernel ran at each quantum's start (decision 131), which the tests read. The loop makes no compressor. Its runs recorded as the median the job's notice gives."
       }
     ]
   }

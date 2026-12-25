@@ -33,7 +33,13 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     - the engine's render carries the compressor whatever a program makes: the loop's web code is 8,059 bytes more
       after brotli on its page build, 8,178 without WAV and 3,799 isolated, of which the render is 7,739 on the page
       build, about 3.8 KB in each of its two copies of the engine, and 3,816 isolated, measured by taking it out;
-      sfx's is 8,524 and 4,127 more.
+      sfx's is 8,524 and 4,127 more;
+    - the loop's render is one instruction a quantum more, the count's reset at each quantum's start.
+  - `examples/sfx`'s master carries a compressor at Web Audio's defaults, so its whole mix is heard through it, and its
+    golden is recorded again for that (decision 131, the owner's choice). Its mixer draws 2,600 bytes more natively and
+    2,552 on wasm32, the compressor's state among them; its web code is 503 bytes more on its page build and 775
+    isolated; and two passes of its scene take 71 % more instructions, counted in a Linux container, WebKit's kernel's
+    five libm calls a frame, no more than the C reference takes.
 
 - A gain held at exactly 1 through a quantum leaves its block as it is, the same bits its multiply would write (step
   5c's cost): every bus's input, and a level or a voice at 1. It took back 26.5 million of the 178.8 million

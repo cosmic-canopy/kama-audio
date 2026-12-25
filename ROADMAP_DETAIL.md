@@ -282,7 +282,8 @@ kyoten's fps example (KYR-65).
        Its cases are held to Chrome 157's own samples, and its golden is one hash on every leg. The package's first
        `THIRD-PARTY-NOTICES.md` comes with it, WebKit's notice. *Built 2026-12-25: held to Chrome 157's samples and its
        golden on every leg, a parameter its node sets refusing every change (SPEC.md § `audio::DynamicsCompressorNode`,
-       § The compressor's render). FEATURES' Compressor row stays planned until an example uses it.*
+       § The compressor's render). `examples/sfx`'s master carries one at Web Audio's defaults, the owner's choice
+       (decision 131), its golden recorded again; FEATURES' Compressor row partial, Web Audio's parameters built.*
      - **5e. meters, peak and RMS as snapshots:** the API asked once the peers' meters are read.
   6. **The mix:** sends and returns, before the fader and after it; ducking, a snapshot on an event and a sidechain
      compressor on a bus; game parameters and built-in parameters (distance, direction, elevation, speed). FEATURES:

@@ -10,7 +10,9 @@
 //   leg; two buses under its master, the steps' at 0.8 and the shots' at 0.5. The steps' bus carries two effects
 //   (AUD-30's step 5c, decision 129), a lowpass at 3 kHz and a stereo panner at -0.25, a little to the left, so every
 //   step is heard through Web Audio's filter and its panner before the bus's level and its duck; the scene drops its
-//   handles to them once they are added, and the bus holds them.
+//   handles to them once they are added, and the bus holds them. Its master carries a compressor at Web Audio's
+//   defaults (AUD-30's step 5d, decision 131), WebKit's kernel as Chromium has it, so the whole mix is heard through it
+//   before the destination, where a game puts its master compressor.
 // - A step: the four footsteps as variations, never the last twice running, each play's pitch drawn within 50 cents
 //   and its level within 2 dB either way, placed, played at the walker, an emitter moved first to the step's place on
 //   a circle of 2 m around where the listener starts, a step every 0.4 s.
@@ -37,7 +39,7 @@ import {
     audio::decodeAudioData, audio::DecodeOptions, audio::DecodeRequest, audio::DecodeStatus, audio::AudioBuffer,
     audio::AudioError, audio::BaseAudioContext, audio::OfflineAudioContext, audio::OfflineAudioContextOptions,
     audio::RenderRequest, audio::RenderStatus, audio::BiquadFilterNode, audio::BiquadFilterOptions,
-    audio::StereoPannerNode, audio::StereoPannerOptions,
+    audio::StereoPannerNode, audio::StereoPannerOptions, audio::DynamicsCompressorNode, audio::DynamicsCompressorOptions,
     audio::sound::Mixer, audio::sound::MixerOptions, audio::sound::Refusal, audio::sound::Sound,
     audio::sound::Voice, audio::sound::Emitter, audio::sound::EmitterOptions, audio::sound::Bus, audio::sound::BusOptions,
     audio::sound::SoundRecord, audio::sound::SoundAssets, audio::sound::SoundMixer, std::memory::Owned,
@@ -605,6 +607,12 @@ type resource Scene<C: BaseAudioContext> {
         match (addedLow) { case Ok(value: u): {} case Err(error: e): { return Result::Err(error: e); } };
         Result<Unit, AudioError> addedPan = steps.addEffect(node: pan);
         match (addedPan) { case Ok(value: u): {} case Err(error: e): { return Result::Err(error: e); } };
+        // The master's compressor, at Web Audio's defaults, the master holding it once added (decision 131).
+        Result<DynamicsCompressorNode, AudioError> madeCompressor = DynamicsCompressorNode.make(context: m.context(),
+                                                                                                options: DynamicsCompressorOptions.make());
+        DynamicsCompressorNode compressor = match (give madeCompressor) { case Ok(value: n): give n; case Err(error: e): { return Result::Err(error: e); } };
+        Result<Unit, AudioError> addedCompressor = master.addEffect(node: compressor);
+        match (addedCompressor) { case Ok(value: u): {} case Err(error: e): { return Result::Err(error: e); } };
         BusOptions shotsLevel = BusOptions.make();
         shotsLevel.gain = SHOTS_GAIN;
         Result<Bus, AudioError> madeShots = Bus.make(mixer: m, parent: master, options: shotsLevel);

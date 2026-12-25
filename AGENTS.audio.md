@@ -8169,6 +8169,14 @@ Those questions stay in kyoten's `audio.md`.
        (1 / curve(1))^0.6 on WebKit's curve, as Chromium's post gain is, and is refused as `InvalidState` while
        automatic. `reduction` is Chromium's meter, read on the program side as a parameter's value is (decision 3).
        The package's first `THIRD-PARTY-NOTICES.md` carries WebKit's notice (decision 130).
+     - **sfx's use, asked once it was built** (the owner, 2026-12-25: "On the master (Recommended)"): `examples/sfx`
+       puts one compressor at Web Audio's defaults on its master's effect chain, before the destination, where a game
+       puts its master compressor or limiter, as FMOD's and Wwise's master buses and Unity's mixer do. It was asked with
+       its cost: in the Linux container on aarch64, two passes of sfx's scene went from 169,514,651 instructions to
+       290,652,898, 71 % more, about 20.2 million a second of audio. That is WebKit's kernel itself, five libm calls a
+       frame, and the C reference costs as much on the same toolchain. Turned down: one on the shots' bus alone, which
+       costs the same, since a compressor runs while its bus sounds and for its 5 to 8 s settle after; and none until
+       step 6's ducking, which would leave the node built and no example to hold its budget.
 
 ## Where the truth is
 

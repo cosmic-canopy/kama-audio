@@ -67,7 +67,7 @@ is drawn from is [RESEARCH.md](RESEARCH.md) § 10.
     No loop can leave one of these rows out, and the compiler inlines them together, so a split between them would
     be false. The gate also holds what a threaded program ships instead (the `isolated` build), the native memory and
     each machine's times. `tools/check-features.sh` holds both numbers in each row to the records.
-  - **The sound tier's rows share sfx's,** `214.4 KB · 3.14 MB, the sfx's` (AUD-30's step 7), measured the same way:
+  - **The sound tier's rows share sfx's,** `214.9 KB · 3.14 MB, the sfx's` (AUD-30's step 7), measured the same way:
     - the KB is the page route's player, `examples/sfx/web-size.json`'s `page` build, the loop's lower tier and the
       sound tier together, 39.0 KB more than the loop's;
     - the MB is the offline context's memory at the scene's options, the loop's to the byte, and its mixer's with the
@@ -121,7 +121,7 @@ that kind needs.
 | Command capture and replay | — | a recorded stream rendered offline | planned | session | replay | — |
 | Nodes and buffers as counted resources | `AudioNode`, `AudioBuffer` | slots with generations, chosen on the program's side | built | loop | slots | 174.9 KB · 2.86 MB, the loop's |
 | A node kept while it can sound | Web Audio's lifetime rule | a playing source until it ends ✓ · a tail not yet silent ✓ · a live input | partial | loop | node-lifetime | 174.9 KB · 2.86 MB, the loop's |
-| Work that follows what changed | — | — | built | sfx | rest | 214.4 KB · 3.14 MB, the sfx's |
+| Work that follows what changed | — | — | built | sfx | rest | 214.9 KB · 3.14 MB, the sfx's |
 | The way back: events and levels | `onended` | an event ring · latest-value snapshots | built | loop | way-back | 174.9 KB · 2.86 MB, the loop's |
 | Declared capacities and the program's memory | — | the global heap · an std `Arena` · the program's own allocator, as callbacks (`AudioMemory`) | built | loop | capacities | 174.9 KB · 2.86 MB, the loop's; at the default capacities its node rows are 65.3 % of the context, each row's cost in SPEC.md's table, and the page route holds a buffer's samples twice |
 | The engine's declared block | `renderSizeHint`, `renderQuantumSize` (1.1) | several blocks a callback ✓ · a FIFO between the block and the device ✓ · its size the program's | partial | loop | block | 174.9 KB · 2.86 MB, the loop's |
@@ -143,7 +143,7 @@ that kind needs.
 |---|---|---|---|---|---|---|
 | Parameters | `AudioParam` | — | built | loop | param | 174.9 KB · 2.86 MB, the loop's |
 | The automation timeline | `setValueAtTime`, `linearRampToValueAtTime`, `exponentialRampToValueAtTime`, `setTargetAtTime`, `setValueCurveAtTime`, `cancelScheduledValues`, `cancelAndHoldAtTime` | — | built | loop | param-automation | 174.9 KB · 2.86 MB, the loop's |
-| A change from where it lands | — | a ramp or a target over a duration · a hold now · a smoothing time a parameter keeps | built | sfx | landing | 214.4 KB · 3.14 MB, the sfx's |
+| A change from where it lands | — | a ramp or a target over a duration · a hold now · a smoothing time a parameter keeps | built | sfx | landing | 214.9 KB · 3.14 MB, the sfx's |
 | a-rate and k-rate | `automationRate` | once a block · once a frame | planned | synth | automation-rate | — |
 | A parameter driven by a node | `connect(param)`, `computedValue` | — | planned | synth | param-modulation | — |
 | Modulators | — | an LFO · an envelope · an envelope follower · random | planned | synth | modulators | — |
@@ -155,11 +155,11 @@ that kind needs.
 | Buffer player | `AudioBufferSourceNode` | — | built | loop | buffer-source | 174.9 KB · 2.86 MB, the loop's; 28 % of the render |
 | Loop points, exact | `loop`, `loopStart`, `loopEnd` | — | built | loop | loop-exact | 174.9 KB · 2.86 MB, the loop's |
 | Sub-sample starts, offsets and durations | `start(when:, offset:, duration:)` | — | built | loop | sub-sample-start | 174.9 KB · 2.86 MB, the loop's |
-| A stop with a fade, from where it lands | — | — | built | sfx | stop-fade | 214.4 KB · 3.14 MB, the sfx's |
-| A source's playhead, and a pause | — | the frame it began · its playhead · a source's pause and resume · a voice's | built | sfx | playhead | 214.4 KB · 3.14 MB, the sfx's |
-| A source that starts again | — | after its end or its stop · a new buffer while stopped | built | sfx | source-restart | 214.4 KB · 3.14 MB, the sfx's |
-| A voice in one node | — | a buffer's playback levelled and panned in one pass | built | sfx | voice-node | 214.4 KB · 3.14 MB, the sfx's |
-| Playback rate and detune | `playbackRate`, `detune` | the resampling ladder's rungs: linear ✓ · cubic · band-limited | partial | sfx | playback-rate | 214.4 KB · 3.14 MB, the sfx's |
+| A stop with a fade, from where it lands | — | — | built | sfx | stop-fade | 214.9 KB · 3.14 MB, the sfx's |
+| A source's playhead, and a pause | — | the frame it began · its playhead · a source's pause and resume · a voice's | built | sfx | playhead | 214.9 KB · 3.14 MB, the sfx's |
+| A source that starts again | — | after its end or its stop · a new buffer while stopped | built | sfx | source-restart | 214.9 KB · 3.14 MB, the sfx's |
+| A voice in one node | — | a buffer's playback levelled and panned in one pass | built | sfx | voice-node | 214.9 KB · 3.14 MB, the sfx's |
+| Playback rate and detune | `playbackRate`, `detune` | the resampling ladder's rungs: linear ✓ · cubic · band-limited | partial | sfx | playback-rate | 214.9 KB · 3.14 MB, the sfx's |
 | Loop counts and bidirectional loops | — | — | planned | asked | loop-modes | — |
 | Oscillator | `OscillatorNode`, `PeriodicWave` | band-limited, as the spec asks · a `PeriodicWave`'s own harmonics | planned | synth | oscillator | — |
 | Constant source | `ConstantSourceNode` | — | built | loop | constant-source | 174.9 KB · 2.86 MB, the loop's |
@@ -180,11 +180,11 @@ that kind needs.
 |---|---|---|---|---|---|---|
 | Gain | `GainNode` | — | built | loop | gain | 174.9 KB · 2.86 MB, the loop's |
 | Delay | `DelayNode` | a whole frame · a fractional delay, interpolated | planned | session | delay | — |
-| Biquad filters | `BiquadFilterNode`'s eight types | — | built | sfx | biquad | 214.4 KB · 3.14 MB, the sfx's |
+| Biquad filters | `BiquadFilterNode`'s eight types | — | built | sfx | biquad | 214.9 KB · 3.14 MB, the sfx's |
 | IIR filter | `IIRFilterNode` | — | planned | asked | iir | — |
 | Parametric EQ | — | biquads in series · linear phase, with latency | planned | session | eq | — |
 | Waveshaper | `WaveShaperNode` | none · 2× · 4× oversampled | planned | synth | waveshaper | — |
-| Compressor | `DynamicsCompressorNode` | Web Audio's parameters · multiband | planned | sfx | compressor | — |
+| Compressor | `DynamicsCompressorNode` | Web Audio's parameters ✓ · multiband | partial | sfx | compressor | 214.9 KB · 3.14 MB, the sfx's |
 | Expander and gate | — | — | planned | voice | expander | — |
 | Limiter | — | lookahead, with latency · true peak, oversampled | planned | session | limiter | — |
 | Algorithmic reverb | — | a feedback delay network · with early reflections | planned | sfx | reverb | — |
@@ -192,7 +192,7 @@ that kind needs.
 | Chorus, flanger, phaser and tremolo | — | — | planned | synth | modulation-effects | — |
 | Pitch shift | — | granular · a phase vocoder | planned | asked | pitch-shift | — |
 | Time stretch | — | a phase vocoder · a kama rung later | planned | asked | time-stretch | — |
-| Stereo panner | `StereoPannerNode` | equal power | built | sfx | stereo-panner | 214.4 KB · 3.14 MB, the sfx's |
+| Stereo panner | `StereoPannerNode` | equal power | built | sfx | stereo-panner | 214.9 KB · 3.14 MB, the sfx's |
 | Channel splitter and merger | `ChannelSplitterNode`, `ChannelMergerNode` | — | planned | session | split-merge | — |
 | Stereo width | — | mid and side | planned | asked | stereo-width | — |
 | Bypass and wet and dry | — | — | planned | session | bypass | — |
@@ -203,17 +203,17 @@ that kind needs.
 
 | Feature | Web Audio's name | Rungs, cheap to best (needs) | Status | Example | Test | Budget |
 |---|---|---|---|---|---|---|
-| Listener | `AudioListener` | one ✓ · several, each sound heard by the nearest | partial | sfx | listener | 214.4 KB · 3.14 MB, the sfx's |
-| Emitter | `PannerNode`'s position and orientation | — | built | sfx | emitter | 214.4 KB · 3.14 MB, the sfx's |
-| Panning | `PannerNode`'s `"equalpower"` and `"HRTF"` | equal power ✓ · HRTF binaural, four HRIRs blended, minimum phase with onsets | partial | sfx | panning | 214.4 KB · 3.14 MB, the sfx's |
+| Listener | `AudioListener` | one ✓ · several, each sound heard by the nearest | partial | sfx | listener | 214.9 KB · 3.14 MB, the sfx's |
+| Emitter | `PannerNode`'s position and orientation | — | built | sfx | emitter | 214.9 KB · 3.14 MB, the sfx's |
+| Panning | `PannerNode`'s `"equalpower"` and `"HRTF"` | equal power ✓ · HRTF binaural, four HRIRs blended, minimum phase with onsets | partial | sfx | panning | 214.9 KB · 3.14 MB, the sfx's |
 | Ambisonics | — | first order · third order, rotated by the head and decoded binaurally once | planned | headset | ambisonics | — |
 | Head tracking | — | the pose turning the field (`xr`) | planned | headset | head-pose | — |
 | HRTF data | — | the default table (2°, 64 taps, float16) · any SOFA set converted at build · a set read at run time | planned | sfx | hrtf-data | — |
-| Distance attenuation | `distanceModel` | linear ✓ · inverse ✓ · exponential ✓ · inverse and exponential held at `maxDistance` · a curve | partial | sfx | distance | 214.4 KB · 3.14 MB, the sfx's |
+| Distance attenuation | `distanceModel` | linear ✓ · inverse ✓ · exponential ✓ · inverse and exponential held at `maxDistance` · a curve | partial | sfx | distance | 214.9 KB · 3.14 MB, the sfx's |
 | Cones | `coneInnerAngle`, `coneOuterAngle`, `coneOuterGain` | — | planned | sfx | cone | — |
 | Air absorption | — | a low-pass by distance | planned | sfx | air-absorption | — |
 | Doppler | — | the voice's read ratio per frame, `playbackRate` and `detune` a-rate | planned | sfx | doppler | — |
-| A 2D-to-3D blend | — | — | built | sfx | spatial-blend | 214.4 KB · 3.14 MB, the sfx's |
+| A 2D-to-3D blend | — | — | built | sfx | spatial-blend | 214.9 KB · 3.14 MB, the sfx's |
 | Head-relative sounds | — | — | planned | sfx | head-relative | — |
 | Spread and size | — | — | planned | asked | spread | — |
 | Occlusion and transmission | — | filters the program sets · ray casts from the geometric tier | planned | sfx | occlusion | — |
@@ -265,18 +265,18 @@ that kind needs.
 
 | Feature | Web Audio's name | Rungs, cheap to best (needs) | Status | Example | Test | Budget |
 |---|---|---|---|---|---|---|
-| Sounds and their variations | — | sequence · shuffle · random without repeats · weighted; random pitch and volume | built | sfx | variations | 214.4 KB · 3.14 MB, the sfx's |
-| Sound definitions as data | — | a sound's record, its options, its bus and its variations by name, any std backend's ✓, made into a sound through the program's assets ✓ (decision 127) | built | sfx | sound-data | 214.4 KB · 3.14 MB, the sfx's |
-| Looping sounds | `loop`, `loopStart`, `loopEnd` | the whole buffer ✓ · a region of it ✓ | built | sfx | sound-loop | 214.4 KB · 3.14 MB, the sfx's |
-| Voices | — | — | built | sfx | voices | 214.4 KB · 3.14 MB, the sfx's |
-| Voice nodes made once and played again | — | the voices' at the mixer's make · more for those fading out | built | sfx | pool | 214.4 KB · 3.14 MB, the sfx's |
-| Voice limits and stealing | — | none · oldest · furthest · quietest · lowest priority | built | sfx | voice-stealing | 214.4 KB · 3.14 MB, the sfx's |
-| Virtual voices | — | killed ✓ · back from its start ✓ · resumed where it went virtual ✓ · back from its elapsed time ✓ (decisions 116 and 126) | built | sfx | virtual-voices | 214.4 KB · 3.14 MB, the sfx's |
-| Priority | — | — | built | sfx | priority | 214.4 KB · 3.14 MB, the sfx's |
-| Cooldown | — | a sound's, from its last play taken ✓, a play inside it refused (decision 127) | built | sfx | cooldown | 214.4 KB · 3.14 MB, the sfx's |
-| Buses | — | — | built | sfx | buses | 214.4 KB · 3.14 MB, the sfx's |
-| Effects on a bus | — | — | built | sfx | effects | 214.4 KB · 3.14 MB, the sfx's |
-| Emitters and placed plays | — | a place followed · a fixed place | built | sfx | emitters | 214.4 KB · 3.14 MB, the sfx's |
+| Sounds and their variations | — | sequence · shuffle · random without repeats · weighted; random pitch and volume | built | sfx | variations | 214.9 KB · 3.14 MB, the sfx's |
+| Sound definitions as data | — | a sound's record, its options, its bus and its variations by name, any std backend's ✓, made into a sound through the program's assets ✓ (decision 127) | built | sfx | sound-data | 214.9 KB · 3.14 MB, the sfx's |
+| Looping sounds | `loop`, `loopStart`, `loopEnd` | the whole buffer ✓ · a region of it ✓ | built | sfx | sound-loop | 214.9 KB · 3.14 MB, the sfx's |
+| Voices | — | — | built | sfx | voices | 214.9 KB · 3.14 MB, the sfx's |
+| Voice nodes made once and played again | — | the voices' at the mixer's make · more for those fading out | built | sfx | pool | 214.9 KB · 3.14 MB, the sfx's |
+| Voice limits and stealing | — | none · oldest · furthest · quietest · lowest priority | built | sfx | voice-stealing | 214.9 KB · 3.14 MB, the sfx's |
+| Virtual voices | — | killed ✓ · back from its start ✓ · resumed where it went virtual ✓ · back from its elapsed time ✓ (decisions 116 and 126) | built | sfx | virtual-voices | 214.9 KB · 3.14 MB, the sfx's |
+| Priority | — | — | built | sfx | priority | 214.9 KB · 3.14 MB, the sfx's |
+| Cooldown | — | a sound's, from its last play taken ✓, a play inside it refused (decision 127) | built | sfx | cooldown | 214.9 KB · 3.14 MB, the sfx's |
+| Buses | — | — | built | sfx | buses | 214.9 KB · 3.14 MB, the sfx's |
+| Effects on a bus | — | — | built | sfx | effects | 214.9 KB · 3.14 MB, the sfx's |
+| Emitters and placed plays | — | a place followed · a fixed place | built | sfx | emitters | 214.9 KB · 3.14 MB, the sfx's |
 | Sends and returns | — | before the fader · after it | planned | sfx | sends | — |
 | Ducking | — | a snapshot on an event · a sidechain compressor on a bus | planned | sfx | ducking | — |
 | Game parameters | — | continuous · discrete · labelled; local · global | planned | sfx | game-params | — |

@@ -5445,7 +5445,9 @@ path, with `reproducible-float` and `AUDIO_WAV` on.
 - **Its scene** (`src/scene.kama`) is 13 cues over 144,000 frames, 1,125 quanta (3 s). A cue is a quantum and a play,
   with the changes made before it:
   - a mixer of 64 voices, and 16 voice nodes more for voices fading out, as its defaults are, its picks drawn from the
-    seed 2026, and two buses under its master, the steps' at 0.8 and the shots' at 0.5;
+    seed 2026, and two buses under its master, the steps' at 0.8 and the shots' at 0.5. The steps' bus carries a
+    lowpass at 3 kHz and a stereo panner at -0.25 (decision 129), and the master a compressor at Web Audio's defaults
+    (decision 131), so the whole mix is heard through it;
   - **a step:** the four footsteps as variations, `RandomNoRepeat`, each play's pitch drawn within 50 cents and its
     level within 2 dB either way, placed, played at the walker. The walker is an emitter moved first to the step's place
     on a circle of 2 m around where the listener starts, an eighth of a turn a step. There are 8 steps, every 150 quanta

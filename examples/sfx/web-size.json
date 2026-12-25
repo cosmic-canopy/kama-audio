@@ -435,6 +435,18 @@
           },
           "code": 214362,
           "why": "Web Audio's DynamicsCompressorNode (AUD-30's second part, step 5d, decisions 130 and 131): WebKit's kernel as Chromium has it, in float on musl's libm, which the engine's render carries whatever a program makes, and the automatic makeup gain its make computes on the curve. 8,524 B more after brotli than 90e9b1d's page build, the wasm 4,059 B, the worklet 4,500 B, and the JS 35 B less. sfx makes no compressor: this is the render the engine carries and the node's make, as the loop's page build measures them."
+        },
+        {
+          "date": "2026-12-25",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 142552,
+            "sfx.js": 13917,
+            "sfx-worklet.js": 58396
+          },
+          "code": 214865,
+          "why": "sfx's master carries a compressor at Web Audio's defaults (AUD-30's step 5d; decision 131, the owner's choice), so the whole mix is heard through WebKit's kernel before the destination. 503 B more after brotli than 3ec0dba's page build, the wasm 495 B and the JS 8 B, the worklet unchanged: the compressor's make and its add on the program side, its render in the engine since 3ec0dba."
         }
       ]
     },
@@ -836,6 +848,17 @@
           },
           "code": 156225,
           "why": "Web Audio's DynamicsCompressorNode (AUD-30's second part, step 5d, decisions 130 and 131): WebKit's kernel as Chromium has it, in float on musl's libm, which the engine's render carries whatever a program makes, and the automatic makeup gain its make computes on the curve. 4,127 B more after brotli than 90e9b1d's isolated build, the wasm 4,130 B and the JS 3 B less. sfx makes no compressor."
+        },
+        {
+          "date": "2026-12-25",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 143255,
+            "sfx.js": 13745
+          },
+          "code": 157000,
+          "why": "sfx's master carries a compressor at Web Audio's defaults (AUD-30's step 5d; decision 131, the owner's choice), so the whole mix is heard through WebKit's kernel before the destination. 775 B more after brotli than 3ec0dba's isolated build, the wasm 773 B and the JS 2 B: the compressor's make and its add, its render in the engine since 3ec0dba."
         }
       ]
     }

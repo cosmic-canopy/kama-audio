@@ -469,8 +469,8 @@ made:
   | `connectionCapacity` | 4,096 | 32 | 32 | 131,072 | 131,072 | 4.5 % |
   | `ringCapacity` | 1,024 | 40 | 40 | 40,960 | 40,960 | 1.4 % |
   | `suspendCapacity` | 64 | 8 | 8 | 512 | 512 | 0.02 % |
-  | the rest | | | | 7,604 | 6,728 | 0.3 % |
-  | **the context** | | | | **2,930,100** | **2,859,592** | |
+  | the rest | | | | 7,612 | 6,736 | 0.3 % |
+  | **the context** | | | | **2,930,108** | **2,859,600** | |
 
   - **A node row** is its slot in every part sized for the nodes (§ Parameters, Tested): its blocks, a quantum of
     float32s for each channel a node carries, 1,024 of its bytes in stereo and 35.8 % of the context, then its
@@ -508,7 +508,8 @@ made:
     them, with the two parts that hold the owners' order and the chunks' owners (decision 120), and the buffers'
     index's own, its shift and the places its last lookup read (decision 123): 64 bytes, 48 on wasm32; and the room its
     effect chains hold back from the backlog for their cuts (decision 129), 8 bytes, none on wasm32, where it fills the
-    padding after the index's shift.
+    padding after the index's shift; and the audio side's count of the compressors whose kernel ran in the last
+    quantum, which the tests read (decision 131), 8 bytes on both.
   - The context column is the loop's memory record (`examples/loop/cost.json`), to the byte.
 - **What a make answers instead** (`audio::AudioError`), with nothing left allocated:
   - `NotSupported` for an option outside Web Audio's ranges, as Web Audio's `NotSupportedError`: 1 to 32 channels, a
@@ -1534,6 +1535,10 @@ RESEARCH.md § 12).
     from now two, a smoothed `setValue` among them. A curve needs three commands, two
     events, a place among the context's buffers (`TooManyBuffers`) and a block of its memory (`OutOfMemory`), in that
     order.
+- **A parameter its node sets refuses every change** (decision 131): a compressor's automatic `makeupGain`. Each of the
+  thirteen calls above that would change it, `setSmoothingTime` among them, is `InvalidState` before any other refusal,
+  as Web Audio's draft's `makeupGain` throws an `InvalidStateError` while it is automatic, and sends nothing; a copy
+  refuses as it does. Its `value()` reads what its node set, as any parameter's does.
 
 ### The timeline and its value
 
@@ -2503,6 +2508,121 @@ The rest oracle's random graphs (`tests/src/rest_tests.kama`) hold up to two fil
 their four parameters scheduled and their types set at random; the lifetime walk's (`tests/src/walk_tests.kama`)
 filters of three types made, connected, cut and released at random, the walk as it was agreeing at every quantum, and
 every node freed once every constant has ended and every tail with it.
+
+### `audio::DynamicsCompressorNode`
+
+- **Made like every node** (decisions 4, 34 and 35), with `DynamicsCompressorNode.make(context:, options:)`, a counted
+  resource with a bare hand-off that moves. `DynamicsCompressorOptions.make()` takes Web Audio's defaults: `threshold`
+  -24, `knee` 30, `ratio` 12, `attack` 0.003 and `release` 0.25 (`float32` each), and `makeupGain`
+  `MakeupGainOptions::Automatic`, or `MakeupGainOptions::Value(decibels:)`. Its state is 24 floats in float64, then a
+  delay line of float32s for each channel a node carries, its look-ahead's frames long, `(int)(0.006 · rate)`: 2,496
+  bytes in stereo at 48 kHz, 2,304 at 44.1 kHz.
+- **Its make sends its kind, then its three chunks,** its parameters past its row's two from the pool (§ Parameters, The
+  pool of a node's parameters; decision 105), then an `Assign` for each of its five options other than `makeupGain` not
+  at its default. Its make's `makeupGain`, set or automatic, travels in its kind: `made dynamics compressor 0:1 at
+  makeup 3.6605177` as text.
+- **`threshold()`, `knee()`, `ratio()`, `attack()` and `release()` are its `AudioParam`s,** its parameters 0 to 4,
+  k-rate, each automated as any parameter, of nominal range [-100, 0] dB, [0, 40] dB, [1, 20], [0, 1] s and [0, 1] s.
+  The render reads each at its quantum's first frame and clamps it to its range, as Chromium's parameters clamp theirs.
+- **`makeupGain()` is Web Audio's draft's,** parameter 5, k-rate, in dB, its default 0 and its nominal range
+  [-FLT_MAX, 20 · log10(FLT_MAX)], 770.64. Set at the make, it is that value, automated as any parameter. Automatic, its
+  value is the makeup gain the curve gives, 0.6 · 20 · log10(1 / curve(1)): its make's from its options, 3.66 dB at the
+  defaults, then the one each quantum rendered with. It refuses every change as `InvalidState` (§ `audio::AudioParam`).
+- **`reduction()` is Chromium's meter,** in dB, parameter 6, which the render sets (decision 131). It is read as a
+  parameter's value is, so it is the meter at the end of the last quantum the update rendered, and 0 before its first
+  sound.
+- **Its refusals change nothing,** in this order: `Range` for an option not finite, a set `makeupGain` among them; then
+  the make's own, `TooManyCommands` with the backlog full, `TooManyParameters` with the pool's three chunks not free,
+  `OutOfMemory` with no room for its state, then `TooManyNodes`.
+- **Every channel of its input, and as many out,** at most the node's channels, past Web Audio's cap of two (decision
+  131); one input and one output.
+
+### The compressor's render
+
+WebKit's `DynamicsCompressorKernel` as Chromium's `dynamics_compressor.cc` has it (decision 130; THIRD-PARTY-NOTICES.md),
+in `audio::graph`'s `compressor.kama` (`compressQuantum`, `Knee`) and the engine's `renderCompressor`:
+- **Its kernel is WebKit's, line for line, in float** (decision 131):
+  - its curve: the identity to its threshold, then an exponential knee, `threshold + (1 - e^(-k (x - threshold))) / k`,
+    whose `k` 15 steps of bisection find so that its slope at the knee's end is `1 / ratio`, then the ratio's line in
+    dB;
+  - its detector: the curve's attenuation of the loudest input, released at a saturating rate over 2.5 ms of at least
+    2 dB;
+  - its envelope: its rate once a division of 32 frames, an attack from the largest difference the division's attack
+    has seen, at least 0.5 dB, over an attack of at least 1 ms, or a release from WebKit's polynomial over its 5 dB
+    zones;
+  - its gain, warped by asin and sin, then the makeup gain, linear;
+  - its meter, down at once and up at its 325 ms release constant;
+  - its look-ahead, 6 ms.
+
+  Its `exp`, `pow`, `log10`, `asin` and `sin` are `std::math`'s, musl's under `reproducible-float`, so it is one kernel
+  on every leg. Chrome links fdlibm's for some of them and the platform's libm for the rest, so Chrome itself may differ
+  in the last bits from one OS to another.
+- **The loudest channel detects for all** (decision 131): each frame's largest magnitude across its channels sets one
+  gain, applied to every channel.
+- **Its parameters are read once a quantum,** at its first frame, each clamped to its range, and its curve is computed
+  again only when the threshold, the knee or the ratio differs from those it was computed from, which its state keeps
+  with it.
+- **Its tail runs until its state rests** (decision 131). With its input silent, it renders zeros over the channels it
+  last rendered, until a quantum leaves its detector, its gain, its meter and its largest attack difference as it found
+  them, bit for bit, with its delay lines empty. Then the render passes it, its state as rendering on would leave it,
+  until it is fed or one of its five values differs from those it rested at. Its output sounds while its delay lines
+  hold its input's last sound. One never fed is passed and keeps its make's state, so its first sound starts from
+  WebKit's own start, wherever that sound falls.
+- **A channel its input no longer carries** has its delay line cleared, as a filter's state is (decision 128).
+- **The lifetime walk keeps a released compressor while its delay lines sound,** and the quantum they empty makes the
+  walk due. A compressor muted in a cycle sounds nothing, and once it has been fed it is put back as its make left it,
+  so it starts afresh should the cycle open.
+
+### Tested
+
+`tests/src/compressor_tests.kama`, the `compressor` cases, twenty of them, the golden's among them, and the
+`compressor` golden. Each render is held to the C reference, `tests/csrc/compressor_ref.c`, bit for bit, every sample
+and every reading of `reduction` and of `makeupGain`. The reference is WebKit's kernel as Chromium's C++ has it,
+compiled into the tests program apart from the engine's code, and it renders every quantum, its silent ones too. It is
+itself held to Chrome 157's own samples (RESEARCH.md § 24.7). The cases:
+- its parameters' defaults, ranges and values at the make, its automatic `makeupGain` the reference's, 3.66 dB, and
+  `reduction` 0; one input and one output;
+- its options read back, its automatic `makeupGain` computed from them, a set one that value and taking a call, as a
+  copy's does;
+- an option not finite at the make is `Range`, each of the six, nothing changed;
+- an automatic `makeupGain` refuses each of the thirteen calls as `InvalidState`, and so does a copy, its value and its
+  smoothing time unchanged;
+- the anchor: a second of Chrome's page's noise at its defaults into a stereo context, its first 4,800 frames Chrome
+  157's own, bit for bit;
+- the defaults and seven corners, each a stereo input of bursts at 0.9, 0.05 and 1 and one at 0.0002, below the
+  kernel's -80 dB floor at times: a hard knee at -50 dB and a ratio of 20; an attack of 0 and a release of 1; an attack
+  of 1 and a release of 0; a ratio of 1; the widest knee at -60 dB; a threshold of -100 dB; and a makeup gain of 6 dB
+  set;
+- every channel: a mono input in a mono context and in a stereo one, both its channels carrying it, and six channels in
+  a context of six;
+- a stereo input, then a mono one, then a stereo one again, the second channel's delay line starting again from 0;
+- k-rate: a threshold set at frame 200 heard from the third quantum; and the knee, the ratio, the attack, the release
+  and a set makeup gain each changed between quanta, heard from the next;
+- a value past its range heard as the range's end, in three runs of the five k-rate parameters;
+- at 44.1 kHz, its look-ahead 264 frames, its meter's constant and its envelope that rate's;
+- its rest: half a second of noise, ten seconds of silence and half a second again, its kernel resting within 9 s of the
+  silence's start and running in no quantum of it after, and the second burst the reference's after ten silent seconds;
+- its delay lines heard out where its state rests already: seven seconds of noise at 0.01, below its threshold, which
+  settle its whole state while it is fed, then silence, its kernel running through the third silent quantum, the first
+  its lines are empty at, and resting from the fourth;
+- one never fed: its kernel running in no quantum before its first sound, at frame 48,200, and its sound a reference's
+  made then;
+- a release changed while it rests wakes it;
+- its state, 2,496 bytes, drawn at its make, 2,304 at 44.1 kHz, `OutOfMemory` with no room, nothing changed, and given
+  back at the update that reads it freed;
+- released, kept while its delay lines sound and freed after, the walk as it was agreeing at every quantum;
+- muted in a cycle and opened again, once while its delay lines ring and once after they are empty, its state still
+  settling: its quanta before the mute the reference's, the muted quanta silent, its second burst a fresh reference's;
+- the golden: three seconds of stereo bursts at 0.9, 0.2, 1 and 0.5 through a compressor at -40 dB, a knee of 6, a
+  ratio of 8, an attack of 2 ms and a release of 150 ms, set to 0.4 s a second in, held to the reference bit for bit,
+  then to `tests/goldens/compressor.hash`, the same on every leg under `reproducible-float`.
+
+On the page route (`tests/src/bymessage_tests.kama`): the far side draws a compressor's state where its make lands,
+sized at the context's rate, 2,304 bytes at 44.1 kHz, and gives it back in the quantum that frees it; and a compressor
+plays by message what it plays in place at 44.1 kHz, bit for bit, its first 264 frames its look-ahead's silence.
+
+The rest oracle's random graphs (`tests/src/rest_tests.kama`) hold up to two compressors, each fed by a constant or a
+voice at random, their six parameters scheduled at random, the automatic `makeupGain`'s calls refused.
 
 ### `audio::EffectChain`
 
@@ -8082,3 +8202,73 @@ side of 1 was written for:
 - every steady gain skipped;
 - a steady gain within 0.01 of 1 skipped, caught by the gains held either side of 1;
 - the skip taken at 0, caught by the gain held at 0.
+
+### The compressor (AUD-30's second part, step 5d, decisions 130 and 131, 2026-12-25)
+
+Eleven of the seventeen `compressor` cases first written (`tests/src/compressor_tests.kama`) were red against a stub
+whose render left the node's input as it was, and so was the golden. Six were green with it, each proved below: its
+parameters, its options and an option not finite, which its make computes; the automatic `makeupGain`'s refusals; its
+state drawn and given back; and one released kept while its lines sound, which the stub kept as built, its render's
+tail untouched. The two written after, a value past its range and a rate of 44.1 kHz, and the page route's two were green on
+their first run, each proved below. Three were added for mutations not caught at first, and one changed.
+
+**92 mutations of the engine's render, the kernel, the node, the parameter's lock, the graph and the far side: 89
+caught, three shown equivalent** (`.scratch/aud30-step5d/mutate.py a`, on copies of the tree, the tests natively in
+debug, five copies at once, its baseline passed first, each file restored byte for byte). The first 91 caught 84. Of
+the seven missed, three are equivalent; four were caught once the cases were sharpened: three cases added, a delay
+line heard out where the state rests already, a detector held at 1, and the knee in float64, and the muted case run
+again once its lines are empty. The runner stops a run at its first failure, so the page route's render, which runs
+after the place route's cases, was proved by one more mutation run whole (`MUTATE_FULL=1`).
+- **The rest** (10): one never fed rendered; a rest ignoring its release or its meter; never passed at rest; its kernel
+  not counted; its release not kept; never marked fed; its quiet counted twice; a rest with its lines full, caught once
+  a quiet sound settled the state while it was fed; and a rest ignoring its gain, equivalent (below).
+- **Its channels** (4): no line cleared on a shrink; every line cleared on one; a silent quantum over the output's
+  channels and the output's channels not set, both equivalent (below).
+- **What the render sets** (2): `reduction` never set; the automatic makeup gain never set.
+- **The tail and the walk** (6): its tail not marked sounding; never ringing; always ringing; cleared as a filter; a
+  tail ended making no walk due; and one muted kept as it was, caught once it is muted with its lines empty, its state
+  still settling.
+- **Its parameters in the render** (5): read at the quantum's last frame; its kernel at 48 kHz; a set makeup gain
+  ignored; no automatic makeup; rendered automatic always.
+- **The kernel's envelope** (11): no asin warp; no sin warp; the release polynomial short a term; the attack
+  difference kept through a release; a division of 16; a release by approach; the gain uncapped; a gain made at 0.5;
+  no floor on the attack or on the attack difference; an attack of 4 ms at the make.
+- **The detector** (6): the channels summed; no saturating release; a saturating release twice as long; an
+  attenuation floor of 1 dB; no floor on a quiet level; and the detector uncapped, caught once a steady level the
+  curve's rounding attenuates past 1 was held at a ratio of 1.
+- **The curve** (10): 14 steps of bisection; the second point in float; a ratio changed keeping its curve; its slope
+  kept as 0; a makeup power of 0.5; the knee to its threshold alone; no identity below the threshold; dB to linear by a
+  division; linear to dB in float64; and the knee's exponential in float, caught once a setting whose makeup gain it
+  moves was rendered (below).
+- **The meter and the makeup** (4): the meter released at once or falling slowly; its constant from 0.325 in float64;
+  no makeup applied.
+- **The look-ahead** (5): none; 5 ms; the lines wrapped late; their place not kept; a silent block read.
+- **The ranges** (6): the threshold, the knee, the ratio, the attack or the release unclamped; the make's makeup
+  unclamped.
+- **The node** (9): a makeup or an attack not finite taken; no automatic makeup at the make; its release assigned to
+  its attack; a threshold's least of -90; an automatic makeup gain taking calls; its make or a copy forgetting a set
+  makeup; its reduction read as its makeup.
+- **The parameter's lock** (7): `setValue`, `setTargetAtTime`, `cancelAndHold` or `setSmoothingTime` unlocked;
+  `readOnly` not locking; a copy unlocked; a locked call refused as `Range`.
+- **The graph** (5): its state sized at 48 kHz, or its make's; its makeup made 0; its input capped at two; six
+  parameters.
+- **The far side** (2): its state sized at its default rate; and its engine rendering at 48 kHz, which only the page
+  route's render at 44.1 kHz notices.
+- **Three are equivalent.**
+  - A silent quantum's channels taken from the output, not its own record, and the output's channels left unset: a
+    silent input is never mixed, so nothing but this render writes the output's channels, and they are always the
+    channels its state records it last rendered, as the filter's are (§ The biquad filter, a node's state and its
+    tail).
+  - The rest ignoring its gain: in every one of 12,096 settings of the reference probed
+    (`.scratch/aud30-step5d/rest-probe/probe2.c`: six levels of noise, seven attacks, six releases, four thresholds,
+    three knees and four ratios), no silent quantum moved the gain while it left the detector, the meter and the
+    largest attack difference as they were. The meter follows the warped gain in dB at its 325 ms constant and settles
+    last, about 6 s into a silence, so the gain has always settled before it.
+- **The knee's exponential** is Chromium's `static_cast<float>(exp(static_cast<double>(…)))`. musl's `expf` differs
+  from it at 97,051 of the 1,120,927,745 floats from -104 to 0, about one in 11,500, and a one-ulp change in a frame's
+  attenuation is mostly overwritten by the next frame's, so no render noticed. It moves the automatic makeup gain at
+  218 of 162,405 settings searched; the case renders one of them, a threshold of -4 dB, a knee of 29 and a ratio of 12.
+- **The detector's cap at 1** is WebKit's `fminf`, and not equivalent: at a ratio of 1 the curve's attenuation rounds
+  above 1 at about half the levels just over the threshold, by up to 0.0094 % at -50 dB, and a level held there draws
+  the detector past 1, where asin is not a number. The case finds its level on the reference's own curve
+  (`audiotests_compressor_attenuation`), since the knee's constant differs from one libm to another.

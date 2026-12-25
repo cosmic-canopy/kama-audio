@@ -123,6 +123,7 @@ type resource Far {
     int64 unmadeFreed = 0;   // how many of them a post is to report freed
     int64 nodeSlots = 1;     // the program's rows, each a node's slot
     int32 widest = 1;        // the most channels a node carries, which sizes a node's state
+    float32 rate = 48000;    // the context's sample rate, which sizes a compressor's state
     int64 retired = 0;
     Slots<SnapshotRow, AudioMemory> posted;   // the rows as the last post left them
     Slots<int64, AudioMemory> outgoing;       // a post's bytes
@@ -162,6 +163,7 @@ type resource Far {
         this.unmadeFreed = 0;
         this.nodeSlots = options.nodeCapacity;
         this.widest = widest;
+        this.rate = options.sampleRate;
         this.posted = give posted;
         this.outgoing = give outgoing;
         this.drained = 0;
@@ -482,7 +484,7 @@ type resource Far {
                 }
             }
             case Made(node: id, kind: k, state: st): {
-                int64 floats = k.stateFloats(capacity: this.widest);
+                int64 floats = k.stateFloats(capacity: this.widest, rate: this.rate);
                 int64 slot = slotOf(id: id);
                 if (floats > 0) {
                     Result<Slots<float64, AudioMemory>, CapacityError> drawn =

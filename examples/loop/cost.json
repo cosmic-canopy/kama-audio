@@ -136,6 +136,13 @@
           "context": 2930100,
           "buffer": 384200,
           "why": "AUD-30's second part, step 5c (decision 129): the context keeps the room in the backlog its effect chains hold back for their cuts, 8 bytes natively and none on wasm32, where it fills the padding after the index's shift; the loop makes no bus, so nothing else moves."
+        },
+        {
+          "date": "2026-12-25",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2930108,
+          "buffer": 384200,
+          "why": "AUD-30's second part, step 5d (decision 131): the engine counts the compressors whose kernel ran in the last quantum, which the tests read, an int64 of 8 bytes natively and on wasm32; the loop makes no compressor, so it draws no state, and its buffer is unchanged."
         }
       ]
     },
@@ -267,6 +274,13 @@
           "context": 2859592,
           "buffer": 384124,
           "why": "AUD-30's second part, step 5b (decision 128): a node's state, 64 bytes a node row natively and 48 on wasm32 over the context's 1,024 rows, and 64 (40) besides, the array of them and the channels a node carries: the program side's hold of a filter's state until the audio side frees it, an Optional<Slots<float64, AudioMemory>> of 56 (40), and the engine's pointer to it in its node's record, 8 with its padding, the flag that its tail rings beside its other two. The loop makes no filter, so it draws no state."
+        },
+        {
+          "date": "2026-12-25",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2859600,
+          "buffer": 384124,
+          "why": "AUD-30's second part, step 5d (decision 131): the engine counts the compressors whose kernel ran in the last quantum, which the tests read, an int64 of 8 bytes natively and on wasm32; the loop makes no compressor, so it draws no state, and its buffer is unchanged."
         }
       ]
     }

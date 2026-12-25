@@ -5,6 +5,36 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- Web Audio's `DynamicsCompressorNode` (AUD-30's second part, step 5d, decisions 130 and 131, 2026-12-25):
+  `DynamicsCompressorNode`, `DynamicsCompressorOptions` and `MakeupGainOptions`, new.
+  - `DynamicsCompressorNode.make(context:, options:)`, Web Audio's defaults, `Range` for an option not finite;
+    `threshold()`, `knee()`, `ratio()`, `attack()` and `release()` k-rate `AudioParam`s at the spec's ranges;
+    `makeupGain()` the editor's draft's, k-rate in dB, `MakeupGainOptions::Automatic` by default, where it reads the
+    makeup gain the curve gives and refuses every change, or `Value(decibels:)`; and `reduction()`, Chromium's meter,
+    read as a parameter's value is.
+  - WebKit's kernel as Chromium's `dynamics_compressor.cc` has it, in float, on musl's libm under `reproducible-float`,
+    so it is one kernel on every leg: its exponential knee, its detector, its envelope's attack and release zones, its
+    6 ms look-ahead. Held to Chrome 157's own samples, bit for bit, for its first 100 ms of noise.
+  - Every channel of its input up to the most a node carries, past Web Audio's two, one gain for all set by the loudest,
+    as many channels out.
+  - Its state, 2,496 bytes in stereo at 48 kHz, drawn from the context's memory at its make, as a filter's is; its tail
+    rendered until a quantum of silence leaves its whole state as it found it, then passed until it is fed or a
+    parameter changes; one never fed passed from its make.
+  - A parameter its node sets refuses every change as `InvalidState`: each of the thirteen calls that set, schedule,
+    cancel or smooth it, the copies of the handle too.
+  - The package's first `THIRD-PARTY-NOTICES.md`: WebKit's BSD notice, which every program built on the package carries,
+    and miniaudio's licence, which asks for none.
+  - Held by twenty `compressor` cases, each render held to a C port of Chromium's kernel compiled beside the tests,
+    bit for bit, sample and meter, and the `compressor` golden; two on the page route; and compressors in the rest
+    oracle's random graphs.
+  - Its costs:
+    - a context is 8 bytes more natively and on wasm32, the count of the compressors whose kernel ran, which the tests
+      read;
+    - the engine's render carries the compressor whatever a program makes: the loop's web code is 8,059 bytes more
+      after brotli on its page build, 8,178 without WAV and 3,799 isolated, of which the render is 7,739 on the page
+      build, about 3.8 KB in each of its two copies of the engine, and 3,816 isolated, measured by taking it out;
+      sfx's is 8,524 and 4,127 more.
+
 - A gain held at exactly 1 through a quantum leaves its block as it is, the same bits its multiply would write (step
   5c's cost): every bus's input, and a level or a voice at 1. It took back 26.5 million of the 178.8 million
   instructions two passes of sfx's scene took once every bus had its input, counted in a Linux container, so the

@@ -97,7 +97,11 @@ import { audio::AudioMemory, audio::AudioError, audio::rt::Ring, audio::rt::Slot
          SET_VALUE, LINEAR_RAMP, EXPONENTIAL_RAMP, SET_TARGET, CURVE_END, PANNER_PARAMETERS, VOICE_GAIN, VOICE_BLEND,
          VOICE_PLACE, Pan, panOf, stereoPanOf, walkBefore, walkAfter, walkOracleBuilt, std::math::floor, std::math::fmod,
          std::math::pow, BIQUAD_FREQUENCY, BIQUAD_DETUNE, BIQUAD_Q, BIQUAD_GAIN, BIQUAD_TYPE, BIQUAD_HEAD, BIQUAD_CHANNELS,
-         BIQUAD_COMPUTED, Coefficients, computedFrequency, coefficientsOf, biquadStep };
+         BIQUAD_COMPUTED, Coefficients, computedFrequency, coefficientsOf, biquadStep, COMPRESSOR_THRESHOLD,
+         COMPRESSOR_KNEE, COMPRESSOR_RATIO, COMPRESSOR_ATTACK, COMPRESSOR_RELEASE, COMPRESSOR_MAKEUP, COMPRESSOR_REDUCTION,
+         COMPRESSOR_DETECTOR, COMPRESSOR_GAIN, COMPRESSOR_METER, COMPRESSOR_MOST_DIFF, COMPRESSOR_CHANNELS,
+         COMPRESSOR_QUIET, COMPRESSOR_USED, COMPRESSOR_RESTS, COMPRESSOR_FED, MOST_MAKEUP, Knee, kneeIn, automaticPost,
+         explicitPost, decibelsOf, compressQuantum, compressorClear, clearLines, preDelayFrames, clampedTo };
 
 export { Engine, Event, EngineNode, Output, Mark, Change, BufferView, Player, engineFrom, positionAt, reportsFor, QUANTUM };
 
@@ -116,6 +120,10 @@ comptime float64 LEAST_NORMAL = 1.1754943508222875e-38;
     if (value > 1) { return 1; }
     return cast<float64>(value);
 }
+
+// Whether `a`, a float64 holding a float32's value, is `b`, bit for bit, so -0 and 0 differ as the kernel tells them
+// apart.
+@noheap fn bool sameBits(float64 a, float32 b) { return bitcast<uint64>(a) == bitcast<uint64>(cast<float64>(b)); }
 
 // What the audio side reports on the way back (decision 9): a node freed, a source started, with the frame its start
 // takes effect on (decision 111), a source ended, and a curve whose event has left, whose values it reads no more
@@ -459,6 +467,7 @@ type resource Engine {
     int64 endedCount = 0;    // the parameters whose quantum the last quantum ended (decision 120)
     int64 stagedCount = 0;   // the owners whose rows the last stage wrote
     int64 renderedCount = 0; // the nodes the last quantum's render did not pass as at rest
+    int64 compressedCount = 0; // the compressors whose kernel the last quantum's render ran (decision 131)
     int64 walkedCount = 0;   // the rows the last quantum's lifetime walk passed over: each released node once, and
                              // each it reached along an output once more (AUD-53)
     int64 releasedCount = 0; // the released nodes held: the walk's list, in the marks' `listedSlot` (AUD-53)
@@ -505,6 +514,7 @@ type resource Engine {
         this.endedCount = 0;
         this.stagedCount = 0;
         this.renderedCount = 0;
+        this.compressedCount = 0;
         this.walkedCount = 0;
         this.releasedCount = 0;
         this.checkingWalks = false;
@@ -557,6 +567,7 @@ type resource Engine {
         this.quanta = this.quanta + 1;
         this.endedCount = 0;
         this.renderedCount = 0;
+        this.compressedCount = 0;
         this.walkedCount = 0;
         isize applied = 0;
         // A hold whose frame is past this quantum's keeps every command behind it in the ring until a quantum begins
@@ -830,16 +841,9 @@ type resource Engine {
                         case StereoPanner(pan: p): {
                             if (!this.outputs[slot].silent) { this.renderStereoPanner(slot: slot); }
                         }
-                        case BiquadFilter: {
-                            bool rings = this.renderBiquad(slot: slot, n: n);
-                            if (rings != n.ringing) {
-                                EngineNode now = n;
-                                now.ringing = rings;
-                                this.keepNode(id: id, node: now);
-                                // Its tail ended, a released filter fed by nothing that can sound can sound no more,
-                                // so the walk is due (decision 128).
-                                if (n.released && !rings) { this.walkDue = true; }
-                            }
+                        case BiquadFilter: { this.ringsAfter(id: id, n: n, rings: this.renderBiquad(slot: slot, n: n)); }
+                        case DynamicsCompressor(makeup: m, automatic: a): {
+                            this.ringsAfter(id: id, n: n, rings: this.renderCompressor(slot: slot, n: n, automatic: a));
                         }
                     };
                     // A buffer's playback (decision 119): its render, then its end, reported once it has played what it
@@ -1342,15 +1346,30 @@ type resource Engine {
         if (folded) { this.downMixedCount = this.downMixedCount + 1; }
     }
 
-    // A node's state as its make leaves it (decision 128): every float 0, and a filter's type -1, so its first quantum
-    // computes its coefficients.
-    @noheap unsafe fn void clearState(UnsafePtr<float64> state, int64 floats) {
-        int64 i = 0;
-        while (i < floats) {
-            state[cast<isize>(i)] = 0;
-            i = i + 1;
-        }
-        state[cast<isize>(BIQUAD_COMPUTED + 3)] = -1;
+    // A node's state as its make leaves it (decision 128): a compressor's WebKit's at its construction
+    // (`compressorClear`); a filter's every float 0, and its type -1, so its first quantum computes its coefficients.
+    @noheap unsafe fn void clearState(NodeKind kind, UnsafePtr<float64> state, int64 floats) {
+        match (kind) {
+            case DynamicsCompressor(makeup: m, automatic: a): { compressorClear(state: state, floats: floats, rate: this.rate); }
+            case _: {
+                int64 i = 0;
+                while (i < floats) {
+                    state[cast<isize>(i)] = 0;
+                    i = i + 1;
+                }
+                state[cast<isize>(BIQUAD_COMPUTED + 3)] = -1;
+            }
+        };
+    }
+
+    // A node with a tail after its quantum (decision 128): whether its tail `rings` kept, and, its tail ended, a released
+    // node fed by nothing that can sound can sound no more, so the walk is due.
+    @noheap fn void ringsAfter(int64 id, EngineNode n, bool rings) {
+        if (rings == n.ringing) { return; }
+        EngineNode now = n;
+        now.ringing = rings;
+        this.keepNode(id: id, node: now);
+        if (n.released && !rings) { this.walkDue = true; }
     }
 
     // A biquad filter (AUD-30's second part, step 5b; Web Audio's § BiquadFilterNode): its input filtered in place, as
@@ -1499,16 +1518,113 @@ type resource Engine {
         return c;
     }
 
+    // A dynamics compressor (AUD-30's second part, step 5d; Web Audio's § DynamicsCompressorNode; decisions 130 and 131):
+    // WebKit's kernel over its input in place (`compressQuantum`), every channel of it, its state at `state` (decision
+    // 128), at its parameters' values at the quantum's first frame, each k-rate.
+    // - **Its makeup gain** is (1 / curve(1))^0.6 when `automatic`, and that value in dB is `makeupGain`'s value, as the
+    //   draft has it; else `makeupGain`'s value, clamped to its range, in dB.
+    // - **Its meter** is `reduction`'s value, the render's own parameter, set where it moved (decision 131).
+    // - **It runs until its state rests** (decision 131): a silent input is rendered as zeros over the channels it last
+    //   rendered, until a quantum leaves its detector, gain, meter and largest attack difference as it found them, bit
+    //   for bit, its delay lines empty; then the render passes it, its state left as a quantum would leave it, until it
+    //   is fed or a parameter's value differs from those it rested at. One never fed is passed, keeping its make's state,
+    //   so its first sound starts from it. Its output is silent from the quantum its delay lines are empty at.
+    // - **A channel its input no longer carries** has its delay line cleared, as a filter's state is (decision 128).
+    // It answers whether its tail rings: its delay lines still hold sound.
+    @noheap unsafe fn bool renderCompressor(int64 slot, EngineNode n, bool automatic) {
+        UnsafePtr<float64> state = n.state;
+        bool silent = this.outputs[slot].silent;
+        if (silent && state[cast<isize>(COMPRESSOR_FED)] == 0) { return false; }
+        float32 threshold = this.kRateAt(slot: slot, index: COMPRESSOR_THRESHOLD);
+        float32 knee = this.kRateAt(slot: slot, index: COMPRESSOR_KNEE);
+        float32 ratio = this.kRateAt(slot: slot, index: COMPRESSOR_RATIO);
+        float32 attack = this.kRateAt(slot: slot, index: COMPRESSOR_ATTACK);
+        float32 release = this.kRateAt(slot: slot, index: COMPRESSOR_RELEASE);
+        isize used = cast<isize>(COMPRESSOR_USED);
+        if (silent && state[cast<isize>(COMPRESSOR_RESTS)] != 0 && sameBits(a: state[used], b: threshold)
+            && sameBits(a: state[used + 1], b: knee) && sameBits(a: state[used + 2], b: ratio)
+            && sameBits(a: state[used + 3], b: attack) && sameBits(a: state[used + 4], b: release)) {
+            return false;
+        }
+        int64 delay = preDelayFrames(rate: this.rate);
+        int64 last = cast<int64>(state[cast<isize>(COMPRESSOR_CHANNELS)]);
+        int64 channels = silent ? last : cast<int64>(this.outputs[slot].channels);
+        if (channels < last) { clearLines(state: state, from: channels, to: last, delay: delay); }
+        int64 quiet = cast<int64>(state[cast<isize>(COMPRESSOR_QUIET)]);
+        uint64 detector = bitcast<uint64>(state[cast<isize>(COMPRESSOR_DETECTOR)]);
+        uint64 gain = bitcast<uint64>(state[cast<isize>(COMPRESSOR_GAIN)]);
+        uint64 meter = bitcast<uint64>(state[cast<isize>(COMPRESSOR_METER)]);
+        uint64 mostDiff = bitcast<uint64>(state[cast<isize>(COMPRESSOR_MOST_DIFF)]);
+        Knee c = kneeIn(state: state, threshold: threshold, knee: knee, ratio: ratio);
+        float32 post = 1;
+        if (automatic) {
+            post = automaticPost(c: c);
+        } else {
+            float32 least = -3.4028234663852886e38;
+            post = explicitPost(decibels: clampedTo(value: this.kRateAt(slot: slot, index: COMPRESSOR_MAKEUP), least: least,
+                                                    most: MOST_MAKEUP));
+        }
+        UnsafePtr<float32> block = addr(of: this.blocks[this.sampleAt(slot: slot, channel: 0)]);
+        compressQuantum(state: state, c: c, block: block, frames: QUANTUM, channels: channels, silent: silent, rate: this.rate,
+                        attack: attack, release: release, post: post);
+        this.compressedCount = this.compressedCount + 1;
+        state[used] = cast<float64>(threshold);
+        state[used + 1] = cast<float64>(knee);
+        state[used + 2] = cast<float64>(ratio);
+        state[used + 3] = cast<float64>(attack);
+        state[used + 4] = cast<float64>(release);
+        state[cast<isize>(COMPRESSOR_CHANNELS)] = cast<float64>(channels);
+        if (!silent) { state[cast<isize>(COMPRESSOR_FED)] = 1; }
+        int64 quietNow = silent ? quiet + QUANTUM : 0;
+        state[cast<isize>(COMPRESSOR_QUIET)] = cast<float64>(quietNow < delay ? quietNow : delay);
+        bool rests = silent && quietNow >= delay && detector == bitcast<uint64>(state[cast<isize>(COMPRESSOR_DETECTOR)])
+            && gain == bitcast<uint64>(state[cast<isize>(COMPRESSOR_GAIN)])
+            && meter == bitcast<uint64>(state[cast<isize>(COMPRESSOR_METER)])
+            && mostDiff == bitcast<uint64>(state[cast<isize>(COMPRESSOR_MOST_DIFF)]);
+        state[cast<isize>(COMPRESSOR_RESTS)] = rests ? 1 : 0;
+        this.setByRender(slot: slot, index: COMPRESSOR_REDUCTION, value: cast<float32>(state[cast<isize>(COMPRESSOR_METER)]));
+        if (automatic) { this.setByRender(slot: slot, index: COMPRESSOR_MAKEUP, value: decibelsOf(linear: post)); }
+        if (!silent || quiet < delay) {
+            this.outputs[slot].channels = cast<int32>(channels);
+            this.outputs[slot].silent = false;
+        }
+        return quietNow < delay;
+    }
+
+    // A k-rate parameter's value (Web Audio's § AudioParam): `slot`'s parameter `index` at the quantum's first frame, a
+    // float32's, as a parameter's computed value is.
+    @noheap fn float32 kRateAt(int64 slot, int64 index) {
+        int64 p = this.chains.parameterOf(owner: slot, index: index);
+        return cast<float32>(this.automation.valueAt(parameter: p, frame: this.clock));
+    }
+
+    // `slot`'s parameter `index` set by the render to `value` where it differs from the value it reports, so the
+    // quantum's end makes it what the program side reads (a compressor's meter and its automatic makeup gain).
+    @noheap fn void setByRender(int64 slot, int64 index, float32 value) {
+        int64 p = this.chains.parameterOf(owner: slot, index: index);
+        if (bitcast<uint32>(this.automation.snapshot(parameter: p)) != bitcast<uint32>(value)) {
+            this.automation.assign(parameter: p, value: value);
+        }
+    }
+
     // A filter muted in a cycle sounds nothing, and the render passes over it, so its tail ends there (decision 128): its
     // state cleared, so it starts from silence should the cycle open, and, released, it can sound no more, so the walk
     // is due.
+    // A compressor muted the same way is put back as its make left it once it was ever fed, its tail ringing or its
+    // state still settling (decision 131), so it starts afresh should the cycle open, as a never-fed one does.
     @noheap unsafe fn void endTail(int64 slot) {
         int64 id = this.nodes.idAt(slot: slot);
         Optional<EngineNode> held = this.nodes.at(id: id);
         match (held) {
             case Some(value: n): {
+                bool settling = match (n.kind) {
+                    case DynamicsCompressor(makeup: m, automatic: a): n.state[cast<isize>(COMPRESSOR_FED)] != 0;
+                    case _: false;
+                };
+                if (n.ringing || settling) {
+                    this.clearState(kind: n.kind, state: n.state, floats: n.kind.stateFloats(capacity: this.capacity, rate: this.rate));
+                }
                 if (n.ringing) {
-                    this.clearState(state: n.state, floats: n.kind.stateFloats(capacity: this.capacity));
                     EngineNode now = n;
                     now.ringing = false;
                     this.keepNode(id: id, node: now);
@@ -1815,11 +1931,11 @@ type resource Engine {
                 EngineNode made = EngineNode.make(kind: k);
                 made.state = st;
                 // A kind with state comes with it (decision 128): one without is refused, as no make sends it.
-                int64 floats = k.stateFloats(capacity: this.capacity);
+                int64 floats = k.stateFloats(capacity: this.capacity, rate: this.rate);
                 if (floats > 0 && st == null) {
                     this.refusedCount = this.refusedCount + 1;
                 } else if (this.nodes.put(id: id, value: made)) {
-                    if (floats > 0) { this.clearState(state: st, floats: floats); }
+                    if (floats > 0) { this.clearState(kind: k, state: st, floats: floats); }
                     this.outputs[slotOf(id: id)].most = k.mostInputs();
                     this.outputs[slotOf(id: id)].resting = made.rests();
                     // Its playback, so a slot taken again publishes no playhead of the node before (decision 113), and
@@ -2639,8 +2755,10 @@ type resource Engine {
 
     // What the last quantum's work came to (decision 120), the tests' seam: 0, the parameters whose quantum it ended;
     // 1, the owners whose rows its stage wrote; 2, the nodes its render did not pass as at rest; 3, the rows its
-    // lifetime walk passed over, 0 when none was due (AUD-53).
+    // lifetime walk passed over, 0 when none was due (AUD-53); 4, the compressors whose kernel it ran, which a
+    // compressor at rest or never fed is not (decision 131).
     public const fn int64 worked(int32 what) {
+        if (what == 4) { return this.compressedCount; }
         return what == 0 ? this.endedCount : (what == 1 ? this.stagedCount : (what == 2 ? this.renderedCount : this.walkedCount));
     }
 

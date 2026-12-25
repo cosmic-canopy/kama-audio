@@ -1,0 +1,425 @@
+// audio::graph's compressor (AUD-30's second part, step 5d; decisions 128, 130 and 131; Web Audio's
+// § DynamicsCompressorNode, read at its editor's draft of 21 December 2026; RESEARCH.md §§ 24.7 and 24.8): WebKit's
+// kernel as Chromium's `dynamics_compressor.cc` has it, written once for the render and for the make's automatic makeup
+// gain (decision 119), and where a compressor keeps its state (decision 128).
+//
+// - **Its seven parameters** (decisions 105 and 106): `threshold`, `knee`, `ratio`, `attack`, `release` and
+//   `makeupGain`, k-rate, 0 to 5, each at Web Audio's default; then 6, its meter, which no program sets: the render
+//   writes `reduction` there, so the program side reads it as it reads a parameter's value (decision 131).
+// - **Its kernel is WebKit's, line for line, in float** (decisions 130 and 131): an exponential knee whose constant 15
+//   steps of bisection find; the detector's saturating release of 2.5 ms; the envelope's rate once a division of 32
+//   frames, an attack from the largest difference seen and a release from a polynomial over 5 dB zones; the asin and
+//   sin warps; the makeup gain, (1 / curve(1))^0.6 when automatic; and the loudest channel detecting for all. Each
+//   parameter's value is clamped to its nominal range first, as Chromium's parameters clamp it. Every `pow`, `log10`,
+//   `asin`, `exp` and `sin` is `std::math`'s, musl's under `reproducible-float`, so it is one kernel on every leg.
+// - **Its state is drawn at its make** (decision 128), `compressorFloats` of float64 for the context's channel capacity
+//   and rate: its detector, gain, meter and largest attack difference, its curve and what it was computed from, where
+//   its delay line is, the channels it last rendered, how long its input has been silent, the values it last rendered
+//   with, whether it rests, whether it was ever fed, its meter's constant, then one delay line a channel, in float32,
+//   of the look-ahead's frames, `(int)(0.006 * rate)`.
+//
+// Derived from WebKit's DynamicsCompressorKernel, as Chromium carries it, under its licence:
+//
+// Copyright (C) 2011 Google Inc. All rights reserved.
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions
+// are met:
+//
+// 1.  Redistributions of source code must retain the above copyright
+//     notice, this list of conditions and the following disclaimer.
+// 2.  Redistributions in binary form must reproduce the above copyright
+//     notice, this list of conditions and the following disclaimer in the
+//     documentation and/or other materials provided with the distribution.
+// 3.  Neither the name of Apple Computer, Inc. ("Apple") nor the names of
+//     its contributors may be used to endorse or promote products derived
+//     from this software without specific prior written permission.
+//
+// THIS SOFTWARE IS PROVIDED BY APPLE AND ITS CONTRIBUTORS "AS IS" AND ANY
+// EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+// WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+// DISCLAIMED. IN NO EVENT SHALL APPLE OR ITS CONTRIBUTORS BE LIABLE FOR ANY
+// DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+// (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+// LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+// ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+// (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+// THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+import { std::math::pow, std::math::log10, std::math::asin, std::math::sqrt, std::math::exp, std::math::sin,
+         std::math::floor };
+
+export { COMPRESSOR_PARAMETERS, COMPRESSOR_THRESHOLD, COMPRESSOR_KNEE, COMPRESSOR_RATIO, COMPRESSOR_ATTACK,
+         COMPRESSOR_RELEASE, COMPRESSOR_MAKEUP, COMPRESSOR_REDUCTION, MOST_MAKEUP, compressorInitial, compressorFloats,
+         compressorClear, preDelayFrames, Knee, kneeIn, automaticPost, automaticMakeup, explicitPost, decibelsOf,
+         compressQuantum, clearLines, COMPRESSOR_DETECTOR, COMPRESSOR_GAIN, COMPRESSOR_METER, COMPRESSOR_MOST_DIFF,
+         COMPRESSOR_CHANNELS, COMPRESSOR_QUIET, COMPRESSOR_USED, COMPRESSOR_RESTS, COMPRESSOR_FED, clampedTo };
+
+comptime int64 COMPRESSOR_PARAMETERS = 7;
+comptime int64 COMPRESSOR_THRESHOLD = 0;
+comptime int64 COMPRESSOR_KNEE = 1;
+comptime int64 COMPRESSOR_RATIO = 2;
+comptime int64 COMPRESSOR_ATTACK = 3;
+comptime int64 COMPRESSOR_RELEASE = 4;
+comptime int64 COMPRESSOR_MAKEUP = 5;
+comptime int64 COMPRESSOR_REDUCTION = 6;
+
+// `makeupGain`'s nominal maximum, 20 · log10(FLT_MAX) rounded to a float32, as Web Audio's draft gives it (≈ 771).
+comptime float32 MOST_MAKEUP = 770.63677978515625;
+comptime float32 MOST_FLOAT = 3.4028234663852886e38;
+comptime float32 LEAST_NORMAL = 1.1754943508222875e-38;
+
+// WebKit's constants, each the float32 its C computes: π/2, the meter's release time, the look-ahead, the detector's
+// saturating release, and the release polynomial's five coefficients, its four zones (0.09, 0.16, 0.42, 0.98) mixed.
+comptime float32 HALF_PI = 1.5707963705062866;
+comptime float32 METER_RELEASE = 0.32499998807907104;
+comptime float32 PRE_DELAY = 0.0060000000521540642;
+comptime float32 SAT_RELEASE = 0.0024999999441206455;
+comptime float32 ZONE_A = 0.090000003576278687;
+comptime float32 ZONE_B = 0.0059887468814849854;
+comptime float32 ZONE_C = 0.050409510731697083;
+comptime float32 ZONE_D = 0.012655416503548622;
+comptime float32 ZONE_E = 0.00094632059335708618;
+comptime int64 DIVISION = 32;
+
+// Parameter `index`'s value at its make: -24 dB, 30 dB, 12, 3 ms, 250 ms, `makeup` dB (its make's computed or set value),
+// and a meter of 0.
+@noheap fn float32 compressorInitial(int64 index, float32 makeup) {
+    if (index == COMPRESSOR_THRESHOLD) { return -24; }
+    if (index == COMPRESSOR_KNEE) { return 30; }
+    if (index == COMPRESSOR_RATIO) { return 12; }
+    if (index == COMPRESSOR_ATTACK) { return 0.003; }
+    if (index == COMPRESSOR_RELEASE) { return 0.25; }
+    if (index == COMPRESSOR_MAKEUP) { return makeup; }
+    return 0;
+}
+
+// A compressor's state, in float64 slots, each scalar a float32's value (decision 128): WebKit's detector average,
+// compressor gain, meter in dB and largest attack difference at 0 to 3; its curve, a `Knee`, at 4 to 12; the place in
+// its delay lines at 13; the channels it last rendered at 14; the frames its input has been silent since it was last fed,
+// at most its look-ahead's, at 15; the threshold, knee, ratio, attack and release it last rendered with at 16 to 20;
+// 1 at 21 once a silent quantum left it as it found it; 1 at 22 once it was fed; its meter's constant at 23; then from
+// `HEAD` its delay lines, float32, a channel's after the one before.
+comptime int64 COMPRESSOR_DETECTOR = 0;
+comptime int64 COMPRESSOR_GAIN = 1;
+comptime int64 COMPRESSOR_METER = 2;
+comptime int64 COMPRESSOR_MOST_DIFF = 3;
+comptime int64 CURVE = 4;
+comptime int64 AT = 13;
+comptime int64 COMPRESSOR_CHANNELS = 14;
+comptime int64 COMPRESSOR_QUIET = 15;
+comptime int64 COMPRESSOR_USED = 16;
+comptime int64 COMPRESSOR_RESTS = 21;
+comptime int64 COMPRESSOR_FED = 22;
+comptime int64 METER_K = 23;
+comptime int64 HEAD = 24;
+
+// The look-ahead's frames at `rate`: 6 ms, as WebKit's `(unsigned)(0.006f * rate)` takes them.
+@noheap fn int64 preDelayFrames(float32 rate) { return cast<int64>(floor(x: PRE_DELAY * rate)); }
+
+// The float64 slots a compressor's state takes in a context whose nodes carry at most `capacity` channels, at `rate`.
+@noheap fn int64 compressorFloats(int32 capacity, float32 rate) {
+    return HEAD + (cast<int64>(capacity) * preDelayFrames(rate: rate) + 1) / 2;
+}
+
+// The state as its make leaves it, WebKit's at its construction: every slot 0, then its compressor gain 1, its meter 1
+// dB (WebKit's own start), its largest attack difference and its curve -1, so its first quantum computes the curve, and
+// its meter's constant for `rate`.
+@noheap unsafe fn void compressorClear(UnsafePtr<float64> state, int64 floats, float32 rate) {
+    int64 i = 0;
+    while (i < floats) {
+        state[cast<isize>(i)] = 0;
+        i = i + 1;
+    }
+    state[cast<isize>(COMPRESSOR_GAIN)] = 1;
+    state[cast<isize>(COMPRESSOR_METER)] = 1;
+    state[cast<isize>(COMPRESSOR_MOST_DIFF)] = -1;
+    i = 0;
+    while (i < 9) {
+        state[cast<isize>(CURVE + i)] = -1;
+        i = i + 1;
+    }
+    // Chromium's `DiscreteTimeConstantForSampleRate`, in float64.
+    float64 constant = 1 - exp(x: -1 / (cast<float64>(rate) * cast<float64>(METER_RELEASE)));
+    state[cast<isize>(METER_K)] = cast<float64>(cast<float32>(constant));
+}
+
+// Its delay lines: float32, `HEAD` slots in.
+@noheap unsafe fn UnsafePtr<float32> linesOf(UnsafePtr<float64> state) {
+    return cast<UnsafePtr<float32>>(cast<UnsafePtr>(addr(of: state[cast<isize>(HEAD)])));
+}
+
+// The delay lines of channels `from` to `to`, each `delay` frames, cleared.
+@noheap unsafe fn void clearLines(UnsafePtr<float64> state, int64 from, int64 to, int64 delay) {
+    UnsafePtr<float32> lines = linesOf(state: state);
+    int64 i = from * delay;
+    int64 end = to * delay;
+    while (i < end) {
+        lines[cast<isize>(i)] = 0;
+        i = i + 1;
+    }
+}
+
+// WebKit's conversions, in float.
+@noheap fn float32 decibelsToLinear(float32 decibels) {
+    float32 ten = 10;
+    return pow(x: ten, y: 0.05 * decibels);
+}
+
+@noheap fn float32 linearToDecibels(float32 linear) { return 20 * log10(x: linear); }
+
+@noheap fn bool finite32(float32 x) { return x >= -MOST_FLOAT && x <= MOST_FLOAT; }
+
+@noheap fn float32 flushed(float32 x) { return x < LEAST_NORMAL && x > -LEAST_NORMAL ? 0 : x; }
+
+// `value` clamped to [`least`, `most`], as Chromium's parameters clamp it: a NaN stays NaN.
+@noheap fn float32 clampedTo(float32 value, float32 least, float32 most) {
+    if (value < least) { return least; }
+    if (value > most) { return most; }
+    return value;
+}
+
+// WebKit's static curve: the identity to its threshold, its exponential knee to the knee's end, and a ratio's line in dB
+// past it, with what it was computed from.
+type value Knee {
+    public float32 ratio = -1;
+    public float32 slope = -1;
+    public float32 linearThreshold = -1;
+    public float32 dbThreshold = -1;
+    public float32 dbKnee = -1;
+    public float32 kneeThreshold = -1;
+    public float32 dbKneeThreshold = -1;
+    public float32 dbYKneeThreshold = -1;
+    public float32 k = -1;
+
+    public ctor make() { }
+
+    // WebKit's `KneeCurve`: `x` to its threshold, then `threshold + (1 - e^(-k (x - threshold))) / k`.
+    @noheap public const fn float32 curve(float32 x, float32 k) {
+        if (x < this.linearThreshold) { return x; }
+        float32 e = cast<float32>(exp(x: cast<float64>((-k) * (x - this.linearThreshold))));
+        return this.linearThreshold + (1 - e) / k;
+    }
+
+    // WebKit's `Saturate`: the knee below its end, the ratio's line in dB past it.
+    @noheap public const fn float32 saturate(float32 x, float32 k) {
+        if (x < this.kneeThreshold) { return this.curve(x: x, k: k); }
+        float32 dbX = linearToDecibels(linear: x);
+        float32 dbY = this.dbYKneeThreshold + this.slope * (dbX - this.dbKneeThreshold);
+        return decibelsToLinear(decibels: dbY);
+    }
+
+    // WebKit's `KAtSlope`: the knee's constant whose slope in dB at the knee's end is `desiredSlope`, by 15 steps of
+    // bisection between 0.1 and 10,000.
+    @noheap public const fn float32 kAtSlope(float32 desiredSlope) {
+        float32 dbX = this.dbThreshold + this.dbKnee;
+        float32 x = decibelsToLinear(decibels: dbX);
+        bool above = !(x < this.linearThreshold);
+        float32 x2 = 1;
+        float32 dbX2 = 0;
+        if (above) {
+            x2 = cast<float32>(cast<float64>(x) * 1.001);
+            dbX2 = linearToDecibels(linear: x2);
+        }
+        float32 minK = 0.1;
+        float32 maxK = 10000;
+        float32 guess = 5;
+        float32 found = 1;
+        int32 i = 0;
+        while (i < 15) {
+            if (above) {
+                float32 dbY = linearToDecibels(linear: this.curve(x: x, k: guess));
+                float32 dbY2 = linearToDecibels(linear: this.curve(x: x2, k: guess));
+                found = (dbY2 - dbY) / (dbX2 - dbX);
+            }
+            if (found < desiredSlope) { maxK = guess; } else { minK = guess; }
+            guess = sqrt(x: minK * maxK);
+            i = i + 1;
+        }
+        return guess;
+    }
+
+    // WebKit's `UpdateStaticCurveParameters`: the curve computed again at `dbThreshold`, `dbKnee` and `ratio` when any
+    // differs from those it was computed from. Answers whether it was.
+    @noheap public fn bool update(float32 dbThreshold, float32 dbKnee, float32 ratio) {
+        if (dbThreshold == this.dbThreshold && dbKnee == this.dbKnee && ratio == this.ratio) { return false; }
+        this.dbThreshold = dbThreshold;
+        this.linearThreshold = decibelsToLinear(decibels: dbThreshold);
+        this.dbKnee = dbKnee;
+        this.ratio = ratio;
+        this.slope = 1 / this.ratio;
+        float32 constant = this.kAtSlope(desiredSlope: 1 / this.ratio);
+        this.dbKneeThreshold = dbThreshold + dbKnee;
+        this.kneeThreshold = decibelsToLinear(decibels: this.dbKneeThreshold);
+        this.dbYKneeThreshold = linearToDecibels(linear: this.curve(x: this.kneeThreshold, k: constant));
+        this.k = constant;
+        return true;
+    }
+}
+
+// The curve `state` keeps, brought to `threshold`, `knee` and `ratio`, each clamped to its nominal range, and kept
+// again when it changed.
+@noheap unsafe fn Knee kneeIn(UnsafePtr<float64> state, float32 threshold, float32 knee, float32 ratio) {
+    Knee c = Knee.make();
+    c.ratio = cast<float32>(state[cast<isize>(CURVE)]);
+    c.slope = cast<float32>(state[cast<isize>(CURVE + 1)]);
+    c.linearThreshold = cast<float32>(state[cast<isize>(CURVE + 2)]);
+    c.dbThreshold = cast<float32>(state[cast<isize>(CURVE + 3)]);
+    c.dbKnee = cast<float32>(state[cast<isize>(CURVE + 4)]);
+    c.kneeThreshold = cast<float32>(state[cast<isize>(CURVE + 5)]);
+    c.dbKneeThreshold = cast<float32>(state[cast<isize>(CURVE + 6)]);
+    c.dbYKneeThreshold = cast<float32>(state[cast<isize>(CURVE + 7)]);
+    c.k = cast<float32>(state[cast<isize>(CURVE + 8)]);
+    if (c.update(dbThreshold: clampedTo(value: threshold, least: -100, most: 0),
+                 dbKnee: clampedTo(value: knee, least: 0, most: 40), ratio: clampedTo(value: ratio, least: 1, most: 20))) {
+        state[cast<isize>(CURVE)] = cast<float64>(c.ratio);
+        state[cast<isize>(CURVE + 1)] = cast<float64>(c.slope);
+        state[cast<isize>(CURVE + 2)] = cast<float64>(c.linearThreshold);
+        state[cast<isize>(CURVE + 3)] = cast<float64>(c.dbThreshold);
+        state[cast<isize>(CURVE + 4)] = cast<float64>(c.dbKnee);
+        state[cast<isize>(CURVE + 5)] = cast<float64>(c.kneeThreshold);
+        state[cast<isize>(CURVE + 6)] = cast<float64>(c.dbKneeThreshold);
+        state[cast<isize>(CURVE + 7)] = cast<float64>(c.dbYKneeThreshold);
+        state[cast<isize>(CURVE + 8)] = cast<float64>(c.k);
+    }
+    return c;
+}
+
+// The automatic makeup gain on curve `c`, linear: Web Audio's (1 / curve(1))^0.6, as Chromium's post gain.
+@noheap fn float32 automaticPost(Knee c) {
+    float32 power = 0.6;
+    return pow(x: 1 / c.saturate(x: 1, k: c.k), y: power);
+}
+
+// A makeup gain of `decibels`, linear, at most the largest float, so a silent input stays silent at any setting.
+@noheap fn float32 explicitPost(float32 decibels) {
+    float32 linear = decibelsToLinear(decibels: decibels);
+    return linear <= MOST_FLOAT ? linear : MOST_FLOAT;
+}
+
+// A linear gain in dB, as WebKit converts it.
+@noheap fn float32 decibelsOf(float32 linear) { return linearToDecibels(linear: linear); }
+
+// The automatic makeup gain in dB at `threshold`, `knee` and `ratio`, each clamped to its nominal range: what a
+// compressor's `makeupGain` reads at its make when it is automatic.
+@noheap fn float32 automaticMakeup(float32 threshold, float32 knee, float32 ratio) {
+    Knee c = Knee.make();
+    bool computed = c.update(dbThreshold: clampedTo(value: threshold, least: -100, most: 0),
+                             dbKnee: clampedTo(value: knee, least: 0, most: 40),
+                             ratio: clampedTo(value: ratio, least: 1, most: 20));
+    return linearToDecibels(linear: automaticPost(c: c));
+}
+
+// One quantum of WebKit's kernel (`DynamicsCompressorKernel::Process`) over `channels` channels at `block`, each
+// `frames` after the one before, in place: each frame's input into its channel's delay line, the line's sample from the
+// look-ahead before out, times the gain the loudest input sets, times `post`, the linear makeup. A `silent` input is
+// read as zeros. `attack` and `release` are clamped to [0, 1]; `c` is the curve `kneeIn` brought to the quantum's values.
+@noheap unsafe fn void compressQuantum(UnsafePtr<float64> state, Knee c, UnsafePtr<float32> block, int64 frames,
+                                       int64 channels, bool silent, float32 rate, float32 attack, float32 release,
+                                       float32 post) {
+    UnsafePtr<float32> lines = linesOf(state: state);
+    int64 delay = preDelayFrames(rate: rate);
+    int64 at = cast<int64>(state[cast<isize>(AT)]);
+    float32 meterK = cast<float32>(state[cast<isize>(METER_K)]);
+    float32 detector = cast<float32>(state[cast<isize>(COMPRESSOR_DETECTOR)]);
+    float32 gain = cast<float32>(state[cast<isize>(COMPRESSOR_GAIN)]);
+    float32 meter = cast<float32>(state[cast<isize>(COMPRESSOR_METER)]);
+    float32 mostDiff = cast<float32>(state[cast<isize>(COMPRESSOR_MOST_DIFF)]);
+    float32 k = c.k;
+    float32 attackTime = clampedTo(value: attack, least: 0, most: 1);
+    float32 releaseTime = clampedTo(value: release, least: 0, most: 1);
+    float32 attackFrames = (attackTime > 0.001 ? attackTime : 0.001) * rate;
+    float32 releaseFrames = rate * releaseTime;
+    float32 satReleaseFrames = SAT_RELEASE * rate;
+    float32 za = releaseFrames * ZONE_A;
+    float32 zb = releaseFrames * ZONE_B;
+    float32 zc = releaseFrames * ZONE_C;
+    float32 zd = releaseFrames * ZONE_D;
+    float32 ze = releaseFrames * ZONE_E;
+    int64 frame = 0;
+    while (frame < frames) {
+        // The envelope's rate, once a division, from the gain the detector asks for and the gain there is.
+        if (!finite32(x: detector)) { detector = 1; }
+        float32 scaledDesired = asin(x: detector) / HALF_PI;
+        float32 envelopeRate = 0;
+        bool releasing = scaledDesired > gain;
+        float32 dbDiff = 0;
+        if (scaledDesired == 0) { dbDiff = releasing ? -1 : 1; } else { dbDiff = linearToDecibels(linear: gain / scaledDesired); }
+        if (releasing) {
+            mostDiff = -1;
+            if (!finite32(x: dbDiff)) { dbDiff = -1; }
+            float32 x = clampedTo(value: dbDiff, least: -12, most: 0);
+            x = 0.25 * (x + 12);
+            float32 x2 = x * x;
+            float32 x3 = x2 * x;
+            float32 x4 = x2 * x2;
+            float32 releaseZoned = za + zb * x + zc * x2 + zd * x3 + ze * x4;
+            float32 dbSpacing = 5;
+            envelopeRate = decibelsToLinear(decibels: dbSpacing / releaseZoned);
+        } else {
+            if (!finite32(x: dbDiff)) { dbDiff = 1; }
+            if (mostDiff == -1 || mostDiff < dbDiff) { mostDiff = dbDiff; }
+            float32 effective = mostDiff > 0.5 ? mostDiff : 0.5;
+            float32 x = 0.25 / effective;
+            envelopeRate = 1 - pow(x: x, y: 1 / attackFrames);
+        }
+        int64 n = frames - frame < DIVISION ? frames - frame : DIVISION;
+        int64 f = 0;
+        while (f < n) {
+            int64 i = frame + f;
+            // Each channel's input into its line, its line's sample from the look-ahead before into its place.
+            float32 loudest = 0;
+            int64 ch = 0;
+            while (ch < channels) {
+                isize line = cast<isize>(ch * delay + at);
+                isize where = cast<isize>(ch * frames + i);
+                float32 x = silent ? 0 : block[where];
+                block[where] = lines[line];
+                lines[line] = x;
+                float32 magnitude = x > 0 ? x : -x;
+                if (loudest < magnitude) { loudest = magnitude; }
+                ch = ch + 1;
+            }
+            at = at + 1;
+            if (at == delay) { at = 0; }
+            // The detector: its attenuation from the curve, released at the saturating rate.
+            float32 level = loudest > 0 ? loudest : -loudest;
+            float32 shaped = c.saturate(x: level, k: k);
+            float32 attenuation = level <= 0.0001 ? 1 : shaped / level;
+            float32 dbAttenuation = -linearToDecibels(linear: attenuation);
+            if (!(dbAttenuation > 2)) { dbAttenuation = 2; }
+            float32 satReleaseRate = decibelsToLinear(decibels: dbAttenuation / satReleaseFrames) - 1;
+            float32 rateNow = attenuation > detector ? satReleaseRate : 1;
+            detector = detector + (attenuation - detector) * rateNow;
+            if (!(detector < 1)) { detector = 1; }
+            if (!finite32(x: detector)) { detector = 1; }
+            // The gain toward it, then warped.
+            if (envelopeRate < 1) {
+                gain = gain + (scaledDesired - gain) * envelopeRate;
+            } else {
+                gain = gain * envelopeRate;
+                if (!(gain < 1)) { gain = 1; }
+            }
+            float32 warped = cast<float32>(sin(x: cast<float64>(HALF_PI * gain)));
+            float32 total = post * warped;
+            // The meter: down at once, up at its release constant.
+            float32 dbReal = linearToDecibels(linear: warped);
+            if (dbReal < meter) { meter = dbReal; } else { meter = meter + (dbReal - meter) * meterK; }
+            ch = 0;
+            while (ch < channels) {
+                isize where = cast<isize>(ch * frames + i);
+                block[where] = block[where] * total;
+                ch = ch + 1;
+            }
+            f = f + 1;
+        }
+        frame = frame + n;
+        detector = flushed(x: detector);
+        gain = flushed(x: gain);
+    }
+    state[cast<isize>(COMPRESSOR_DETECTOR)] = cast<float64>(detector);
+    state[cast<isize>(COMPRESSOR_GAIN)] = cast<float64>(gain);
+    state[cast<isize>(COMPRESSOR_METER)] = cast<float64>(meter);
+    state[cast<isize>(COMPRESSOR_MOST_DIFF)] = cast<float64>(mostDiff);
+    state[cast<isize>(AT)] = cast<float64>(at);
+}

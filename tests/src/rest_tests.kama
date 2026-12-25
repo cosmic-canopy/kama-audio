@@ -17,7 +17,8 @@ import { Tally, named, quantumIn, flushIn, pollIn, gainIn, bufferOf, countedIn, 
          audio::VoiceOptions, audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, audio::AudioBuffer,
          audio::AudioBufferOptions, audio::AudioDestinationNode, audio::ConstantSourceNode, audio::ConstantSourceOptions,
          audio::PannerNode, audio::PannerOptions, audio::StereoPannerNode, audio::StereoPannerOptions,
-         audio::BiquadFilterNode, audio::BiquadFilterOptions, audio::BiquadFilterType, audio::AudioListener, audio::RenderRequest,
+         audio::BiquadFilterNode, audio::BiquadFilterOptions, audio::BiquadFilterType, audio::DynamicsCompressorNode,
+         audio::DynamicsCompressorOptions, audio::AudioListener, audio::RenderRequest,
          std::collections::DynamicArray, std::random::Rng };
 
 export { restTests, workedIn, settledIn, restBrokenIn };
@@ -704,20 +705,21 @@ unsafe fn void scheduleAtRandom(ref Rng rng, ref AudioParam p, int64 frame) {
 // - most often a call on a parameter at random: a gain's, a voice's level, blend, rate or place, a buffer source's rate,
 //   a constant's offset, a panner's place, the listener's, a stereo panner's pan, a filter's frequency, detune, Q or
 //   gain; or an attribute of a voice's or a panner's set, its reference distance, its rolloff or its farthest distance,
-//   or a filter's type;
+//   or a filter's type; or a compressor's parameter, its automatic makeup gain's refused;
 // - a node made and connected to the destination, while its kind has fewer than it may hold, a voice and a buffer
 //   source with a buffer of a few quanta, and a stereo panner fed by a constant at random when there is one, and a
-//   filter by a voice;
+//   filter by a voice, and a compressor by a constant or a voice;
 // - a source started, stopped, with a fade or none, paused, resumed or looped, a refusal passed;
 // - a node let go, the last made of a kind at random, which the audio side frees once it can sound no more, its row
 //   and its chunks taken again by a node made after.
 unsafe fn void changeAtRandom(ref Rng rng, ref OfflineAudioContext context, int64 frame, ref DynamicArray<GainNode> gains,
                               ref DynamicArray<VoiceNode> voices, ref DynamicArray<AudioBufferSourceNode> sources,
                               ref DynamicArray<ConstantSourceNode> constants, ref DynamicArray<PannerNode> panners,
-                              ref DynamicArray<StereoPannerNode> stereos, ref DynamicArray<BiquadFilterNode> filters) {
+                              ref DynamicArray<StereoPannerNode> stereos, ref DynamicArray<BiquadFilterNode> filters,
+                              ref DynamicArray<DynamicsCompressorNode> compressors) {
     AudioDestinationNode d = context.destination();
     Result<Unit, AudioError> r = Result::Ok(value: Unit::Unit);
-    isize kind = rng.below(n: 8);
+    isize kind = rng.below(n: 9);
     isize which = rng.below(n: 6);
     float64 at = timeFrom(rng: rng, frame: frame, ahead: 512);
     float64 fade = cast<float64>(rng.below(n: 300)) / 48000.0;
@@ -777,6 +779,12 @@ unsafe fn void changeAtRandom(ref Rng rng, ref OfflineAudioContext context, int6
                 return;
             }
             AudioParam p = which < 2 ? filters[i].frequency() : (which == 2 ? filters[i].detune() : (which == 3 ? filters[i].Q() : filters[i].gain()));
+            scheduleAtRandom(rng: rng, p: p, frame: frame);
+        }
+        if (kind == 8 && compressors.length() > 0) {
+            isize i = rng.below(n: compressors.length());
+            AudioParam p = which == 0 ? compressors[i].threshold() : (which == 1 ? compressors[i].knee() : (which == 2 ? compressors[i].ratio()
+                           : (which == 3 ? compressors[i].attack() : (which == 4 ? compressors[i].release() : compressors[i].makeupGain()))));
             scheduleAtRandom(rng: rng, p: p, frame: frame);
         }
         return;
@@ -841,6 +849,18 @@ unsafe fn void changeAtRandom(ref Rng rng, ref OfflineAudioContext context, int6
                 case Err(error: e): { }
             };
         }
+        if (kind == 8 && compressors.length() < OTHERS) {
+            Result<DynamicsCompressorNode, AudioError> made = DynamicsCompressorNode.make(context: context, options: DynamicsCompressorOptions.make());
+            match (give made) {
+                case Ok(value: n): {
+                    r = n.connect(destination: d);
+                    if (constants.length() > 0 && rng.chance(p: 0.5)) { r = constants[rng.below(n: constants.length())].connect(destination: n); }
+                    else if (voices.length() > 0) { r = voices[rng.below(n: voices.length())].connect(destination: n); }
+                    compressors.add(item: give n);
+                }
+                case Err(error: e): { }
+            };
+        }
         return;
     }
     if (rng.chance(p: 0.25)) {
@@ -852,6 +872,7 @@ unsafe fn void changeAtRandom(ref Rng rng, ref OfflineAudioContext context, int6
         if (kind == 4) { Optional<PannerNode> gone = panners.pop(); }
         if (kind == 6) { Optional<StereoPannerNode> gone = stereos.pop(); }
         if (kind == 7) { Optional<BiquadFilterNode> gone = filters.pop(); }
+        if (kind == 8) { Optional<DynamicsCompressorNode> gone = compressors.pop(); }
         return;
     }
     // A source's playback.
@@ -923,6 +944,7 @@ unsafe fn string atRandomFrom(uint64 seed, bool started) {
         DynamicArray<PannerNode> panners = DynamicArray::<PannerNode>.empty();
         DynamicArray<StereoPannerNode> stereos = DynamicArray::<StereoPannerNode>.empty();
         DynamicArray<BiquadFilterNode> filters = DynamicArray::<BiquadFilterNode>.empty();
+        DynamicArray<DynamicsCompressorNode> compressors = DynamicArray::<DynamicsCompressorNode>.empty();
         if (started) {
             Result<RenderRequest, AudioError> began = context.startRendering();
             match (began) { case Ok(value: r): { } case Err(error: e): { return "the render's start was refused"; } };
@@ -935,7 +957,8 @@ unsafe fn string atRandomFrom(uint64 seed, bool started) {
             isize k = 0;
             while (k < changes) {
                 changeAtRandom(rng: rng, context: context, frame: frame, gains: gains, voices: voices, sources: sources,
-                               constants: constants, panners: panners, stereos: stereos, filters: filters);
+                               constants: constants, panners: panners, stereos: stereos, filters: filters,
+                               compressors: compressors);
                 k = k + 1;
             }
             int64 quanta = 1;

@@ -21,7 +21,8 @@ import { Tally, named, takes, framed, unframed, placed, unplaced, countedIn, rou
          audio::AudioBufferSourceOptions, audio::ConstantSourceNode, audio::ConstantSourceOptions,
          audio::AudioDestinationNode, audio::GainNode, audio::AudioParam, std::collections::FixedArray, samplesOf, holding,
          loopOf, framesOf, wholeLoop, timeOf, LOOP_FRAMES, START, RENDER_FRAMES, RAMP_FRAMES, RAMP_FROM,
-         audio::BiquadFilterNode, audio::BiquadFilterOptions };
+         audio::BiquadFilterNode, audio::BiquadFilterOptions, audio::DynamicsCompressorNode,
+         audio::DynamicsCompressorOptions };
 
 export { byMessageTests };
 
@@ -753,6 +754,111 @@ unsafe fn string filteredAlike() {
     return last > 0.5 ? "" : "the lowpass passed ${last} of its constant by frame 383, where nearly all of it was due";
 }
 
+// A compressor's state on the page route is the far side's (decision 128), sized at the context's rate as the program
+// side sizes it: at 44.1 kHz, 2,304 bytes, its 24 floats and its delay lines, 264 frames of float32 for each of the two
+// channels a node carries, where 48 kHz's would be 2,496; drawn there where its make lands, and given back in the
+// quantum whose post reports it freed.
+unsafe fn string farCompressorState() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    ManualDeviceOptions mo = ManualDeviceOptions.make();
+    mo.byMessage = true;
+    mo.farMemory = countedIn(cells: addr(of: cells[0]));
+    mo.sampleRate = 44100;
+    Result<ManualDevice, DeviceError> mdv = ManualDevice.make(options: mo);
+    ManualDevice device = match (give mdv) { case Ok(value: x): give x; case Err(error: e): { return "the device was refused"; } };
+    AudioContextOptions o = optionsAt(rate: 0, memory: AudioMemory.global());
+    o.parameterCapacity = 8;
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: o);
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    string route = routeIs(context: context, byMessage: true);
+    if (!route.isEmpty()) { return route; }
+    float32 rate = context.sampleRate();
+    if (rate != 44100) { return "the context ran at ${rate} Hz where the device's 44,100 was due"; }
+    context.update();
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+    int64 blocks = cells[0];
+    int64 bytes = cells[1];
+    {
+        Result<DynamicsCompressorNode, AudioError> mc = DynamicsCompressorNode.make(context: context, options: DynamicsCompressorOptions.make());
+        DynamicsCompressorNode c = match (give mc) { case Ok(value: n): give n; case Err(error: e): { return "the compressor was refused"; } };
+        context.update();
+        if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+        int64 drawn = cells[0] - blocks;
+        int64 more = cells[1] - bytes;
+        if (drawn != 1 || more != 2304) { return "the compressor's landing drew ${drawn} blocks of ${more} bytes on the far side where one of 2,304 was due"; }
+    }
+    context.update();
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+    int64 left = cells[1] - bytes;
+    return left == 0 ? "" : "the quantum that freed the compressor left ${left} bytes of its state on the far side";
+}
+
+// The first `quanta` quanta a compressor at its defaults plays of a constant of 1 started at 0, on a device at 44.1 kHz,
+// by message when `byMessage` and in place otherwise, the left channel's frames into `out`; or why not.
+unsafe fn string compressedOn(bool byMessage, int64 quanta, ref DynamicArray<float32> out) {
+    ManualDeviceOptions mo = ManualDeviceOptions.make();
+    mo.byMessage = byMessage;
+    mo.sampleRate = 44100;
+    Result<ManualDevice, DeviceError> mdv = ManualDevice.make(options: mo);
+    ManualDevice device = match (give mdv) { case Ok(value: x): give x; case Err(error: e): { return "the device was refused"; } };
+    AudioContextOptions o = optionsAt(rate: 0, memory: AudioMemory.global());
+    o.parameterCapacity = 8;
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: o);
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    string why = routeIs(context: context, byMessage: byMessage);
+    if (!why.isEmpty()) { return why; }
+    Result<DynamicsCompressorNode, AudioError> mk = DynamicsCompressorNode.make(context: context, options: DynamicsCompressorOptions.make());
+    DynamicsCompressorNode k = match (give mk) { case Ok(value: n): give n; case Err(error: e): { return "the compressor was refused"; } };
+    Result<ConstantSourceNode, AudioError> mc = ConstantSourceNode.make(context: context, options: ConstantSourceOptions.make());
+    ConstantSourceNode c = match (give mc) { case Ok(value: n): give n; case Err(error: e): { return "the constant was refused"; } };
+    AudioDestinationNode d = context.destination();
+    why = takes(r: c.connect(destination: k), what: "the constant's connect");
+    if (why.isEmpty()) { why = takes(r: k.connect(destination: d), what: "the compressor's connect"); }
+    if (why.isEmpty()) { why = takes(r: c.start(when: 0), what: "the start"); }
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    int64 q = 0;
+    while (q < quanta) {
+        if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+        int64 f = 0;
+        while (f < 128) {
+            Optional<float32> v = device.sampleAt(channel: 0, frame: f);
+            out.add(item: match (v) { case Some(value: x): x; case None: -7; });
+            f = f + 1;
+        }
+        q = q + 1;
+    }
+    return "";
+}
+
+// A compressor plays by message what it plays in place, bit for bit: its state the far side's, its kernel the audio
+// side's, at the context's rate; and its look-ahead holds its first 264 frames back, 6 ms at 44.1 kHz, where 48 kHz's
+// would hold 288.
+unsafe fn string compressedAlike() {
+    DynamicArray<float32> here = DynamicArray::<float32>.withCapacity(capacity: 512);
+    DynamicArray<float32> there = DynamicArray::<float32>.withCapacity(capacity: 512);
+    string why = compressedOn(byMessage: false, quanta: 4, out: here);
+    if (why.isEmpty()) { why = compressedOn(byMessage: true, quanta: 4, out: there); }
+    if (!why.isEmpty()) { return why; }
+    isize k = 0;
+    while (k < 512) {
+        float32 a = here[k];
+        float32 b = there[k];
+        if (bitcast<uint32>(a) != bitcast<uint32>(b)) { return "frame ${k} played ${b} by message where ${a} was played in place"; }
+        k = k + 1;
+    }
+    float32 held = here[263];
+    float32 first = here[264];
+    return held == 0 && first != 0 ? "" : "frames 263 and 264 played ${held} and ${first}, where its look-ahead's 0, then its constant, were due";
+}
+
 // The listener's rows, its own and its four chunks' (decision 105), which a context's first post carries as a node's
 // make posts its row, and later posts only when they change.
 comptime int64 LISTENER_ROWS = 5;
@@ -1182,4 +1288,6 @@ unsafe fn void byMessageTests(ref Tally t) {
     t.verdict(name: "web-routes: a node's state is the far side's, drawn at its landing, given back once freed, refused and counted with no room, its release answered there",
               why: farState());
     t.verdict(name: "web-routes: a filter plays by message what it plays in place, bit for bit", why: filteredAlike());
+    t.verdict(name: "web-routes: a compressor's state is the far side's, sized at the context's rate", why: farCompressorState());
+    t.verdict(name: "web-routes: a compressor plays by message what it plays in place, bit for bit", why: compressedAlike());
 }

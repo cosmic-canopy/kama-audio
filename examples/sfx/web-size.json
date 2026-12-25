@@ -423,6 +423,18 @@
           },
           "code": 205838,
           "why": "The engine's applyGain returns at once for a gain held at exactly 1 through a quantum, the same bits its multiply would write: every bus's input since decision 129, and a level or a voice at 1. Measured in the Linux container, it takes back 26.5 million of the 178.8 million instructions two passes of sfx's scene took once every bus had its input. Its check is inlined at the gain's and the voice's calls; after brotli the page build is 142 B less than be1534d's, the wasm 150 B and the worklet 23 B less and the JS 31 B more: brotli's dictionary laid out otherwise, not code taken out."
+        },
+        {
+          "date": "2026-12-25",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 142057,
+            "sfx.js": 13909,
+            "sfx-worklet.js": 58396
+          },
+          "code": 214362,
+          "why": "Web Audio's DynamicsCompressorNode (AUD-30's second part, step 5d, decisions 130 and 131): WebKit's kernel as Chromium has it, in float on musl's libm, which the engine's render carries whatever a program makes, and the automatic makeup gain its make computes on the curve. 8,524 B more after brotli than 90e9b1d's page build, the wasm 4,059 B, the worklet 4,500 B, and the JS 35 B less. sfx makes no compressor: this is the render the engine carries and the node's make, as the loop's page build measures them."
         }
       ]
     },
@@ -813,6 +825,17 @@
           },
           "code": 152098,
           "why": "The engine's applyGain returns at once for a gain held at exactly 1 through a quantum, the same bits its multiply would write: every bus's input since decision 129, and a level or a voice at 1. Measured in the Linux container, it takes back 26.5 million of the 178.8 million instructions two passes of sfx's scene took once every bus had its input. Its check is inlined at the gain's and the voice's calls: 48 B more after brotli than be1534d's isolated build, all of it the wasm's."
+        },
+        {
+          "date": "2026-12-25",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 142482,
+            "sfx.js": 13743
+          },
+          "code": 156225,
+          "why": "Web Audio's DynamicsCompressorNode (AUD-30's second part, step 5d, decisions 130 and 131): WebKit's kernel as Chromium has it, in float on musl's libm, which the engine's render carries whatever a program makes, and the automatic makeup gain its make computes on the curve. 4,127 B more after brotli than 90e9b1d's isolated build, the wasm 4,130 B and the JS 3 B less. sfx makes no compressor."
         }
       ]
     }

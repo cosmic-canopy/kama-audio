@@ -1,0 +1,179 @@
+// audio::DynamicsCompressorNode, Web Audio's `DynamicsCompressorNode` (AUD-30's second part, step 5d; decisions 3, 105,
+// 106, 128, 130 and 131): its input's loud parts lowered, by WebKit's kernel, six parameters, its meter and its state.
+//
+// - **Made like every node** (decisions 4, 34 and 35): `DynamicsCompressorNode.make(context:, options:)` takes a row,
+//   and from the context's pool three chunks, its parameters past its own two (decision 105), with
+//   `DynamicsCompressorOptions`' values, Web Audio's defaults when not set, sent as `Assign`s behind its make.
+// - **Its state is drawn at its make** (decision 128): WebKit's detector, gain and meter, its curve, and a delay line of
+//   its 6 ms look-ahead for each channel a node in its context carries, from the context's memory, so a change of its
+//   input's channels never draws again; given back once the way back reports the node freed. On the page route the far
+//   side draws its own as the make arrives.
+// - **`threshold()`, `knee()`, `ratio()`, `attack()` and `release()` are its parameters,** k-rate, -24 dB, 30 dB, 12,
+//   3 ms and 250 ms by default, each automated as any `AudioParam`, the render clamping the value it uses to its nominal
+//   range, as Web Audio's draft has them. **`makeupGain()`** is the draft's, k-rate, in dB: `"automatic"` by default,
+//   (1 / curve(1))^0.6 on WebKit's curve, as Chromium's post gain is, which its value reads, computed at the make and
+//   again by the render as the curve's parameters move; while automatic it refuses every change as `InvalidState`. Set
+//   as an option it is that value, automated as any parameter.
+// - **`reduction()` is its meter** (decision 131), Chromium's, in dB: 0 before its first sound, then down at once and
+//   back at its 325 ms release constant, read on the program side as a parameter's value is (decision 3).
+// - **Its render is WebKit's kernel in float** (`audio::graph`'s compressor; decisions 130 and 131): every channel of
+//   its input, up to the most a node carries, past Web Audio's cap of 2, one gain for all set by the loudest, as many
+//   channels out as in. It runs until its state rests, then costs nothing, and one never fed keeps its make's state.
+// - **What it refuses, changing nothing:** an option not finite is `Range` (Web Audio's IDL's `TypeError`), then the
+//   make's own, as every node's, and `OutOfMemory` when the context's memory has no room for its state.
+
+import { audio::graph::NodeHold, audio::graph::NodeKind, audio::graph::NodeLink, audio::graph::ContextKey,
+         audio::graph::finite, audio::graph::COMPRESSOR_THRESHOLD, audio::graph::COMPRESSOR_KNEE,
+         audio::graph::COMPRESSOR_RATIO, audio::graph::COMPRESSOR_ATTACK, audio::graph::COMPRESSOR_RELEASE,
+         audio::graph::COMPRESSOR_MAKEUP, audio::graph::COMPRESSOR_REDUCTION, audio::graph::MOST_MAKEUP,
+         audio::graph::automaticMakeup, AudioNode, BaseAudioContext, AudioError, AudioParam };
+
+export { DynamicsCompressorNode, DynamicsCompressorOptions, MakeupGainOptions };
+
+// Web Audio's `(float or MakeupGainOptions) makeupGain`: `"automatic"`, or a value in dB.
+type enum MakeupGainOptions { Automatic, Value(float32 decibels); }
+
+// Web Audio's `DynamicsCompressorOptions`.
+type value DynamicsCompressorOptions {
+    public float32 attack = 0.003;
+    public float32 knee = 30;
+    public MakeupGainOptions makeupGain = MakeupGainOptions::Automatic;
+    public float32 ratio = 12;
+    public float32 release = 0.25;
+    public float32 threshold = -24;
+
+    public ctor make() { }
+}
+
+type resource DynamicsCompressorNode implements AudioNode, Copyable<This>(bare: give) {
+    NodeHold hold;
+    bool automatic = true;
+
+    private ctor adopt(NodeHold hold, bool automatic) {
+        this.hold = give hold;
+        this.automatic = automatic;
+    }
+
+    // A compressor in `context`, its state drawn and its make sent, then each of `options`' values that is not Web
+    // Audio's default. `Range` for an option not finite, then the make's own refusals (`NodeHold.take`), `OutOfMemory`
+    // among them for its state, and a refusal changes nothing.
+    public ctor Result<DynamicsCompressorNode, AudioError> make(BaseAudioContext context, DynamicsCompressorOptions options) {
+        bool automatic = true;
+        float32 makeup = 0;
+        match (options.makeupGain) {
+            case Automatic: { }
+            case Value(decibels: v): {
+                automatic = false;
+                makeup = v;
+            }
+        };
+        if (!finite(value: options.attack) || !finite(value: options.knee) || !finite(value: options.ratio)
+            || !finite(value: options.release) || !finite(value: options.threshold) || !finite(value: makeup)) {
+            return Result::Err(error: AudioError::Range);
+        }
+        if (automatic) { makeup = automaticMakeup(threshold: options.threshold, knee: options.knee, ratio: options.ratio); }
+        isize more = 0;
+        if (options.threshold != -24) { more = more + 1; }
+        if (options.knee != 30) { more = more + 1; }
+        if (options.ratio != 12) { more = more + 1; }
+        if (options.attack != 0.003) { more = more + 1; }
+        if (options.release != 0.25) { more = more + 1; }
+        Result<NodeHold, AudioError> taken =
+            NodeHold.take(context: context, kind: NodeKind::DynamicsCompressor(makeup: makeup, automatic: automatic), more: more);
+        NodeHold h = match (give taken) {
+            case Ok(value: x): give x;
+            case Err(error: e): { return Result::Err(error: e); }
+        };
+        // The backlog's room for each was checked at the take, so none is refused.
+        if (options.threshold != -24) {
+            Result<Unit, AudioError> a = h.assign(index: cast<int32>(COMPRESSOR_THRESHOLD), value: cast<float64>(options.threshold));
+        }
+        if (options.knee != 30) {
+            Result<Unit, AudioError> a = h.assign(index: cast<int32>(COMPRESSOR_KNEE), value: cast<float64>(options.knee));
+        }
+        if (options.ratio != 12) {
+            Result<Unit, AudioError> a = h.assign(index: cast<int32>(COMPRESSOR_RATIO), value: cast<float64>(options.ratio));
+        }
+        if (options.attack != 0.003) {
+            Result<Unit, AudioError> a = h.assign(index: cast<int32>(COMPRESSOR_ATTACK), value: cast<float64>(options.attack));
+        }
+        if (options.release != 0.25) {
+            Result<Unit, AudioError> a = h.assign(index: cast<int32>(COMPRESSOR_RELEASE), value: cast<float64>(options.release));
+        }
+        return Result::Ok(value: DynamicsCompressorNode.adopt(hold: give h, automatic: automatic));
+    }
+
+    public ctor copy(ref DynamicsCompressorNode source) {
+        this.hold = copy source.hold;
+        this.automatic = source.automatic;
+    }
+
+    // Web Audio's `threshold`: k-rate, -24 dB by default, its nominal range [-100, 0].
+    public fn AudioParam threshold() {
+        NodeHold h = copy this.hold;
+        return AudioParam.ranged(hold: give h, index: cast<int32>(COMPRESSOR_THRESHOLD), defaultValue: -24, minValue: -100,
+                                 maxValue: 0);
+    }
+
+    // Web Audio's `knee`: k-rate, 30 dB by default, [0, 40].
+    public fn AudioParam knee() {
+        NodeHold h = copy this.hold;
+        return AudioParam.ranged(hold: give h, index: cast<int32>(COMPRESSOR_KNEE), defaultValue: 30, minValue: 0, maxValue: 40);
+    }
+
+    // Web Audio's `ratio`: k-rate, 12 by default, [1, 20].
+    public fn AudioParam ratio() {
+        NodeHold h = copy this.hold;
+        return AudioParam.ranged(hold: give h, index: cast<int32>(COMPRESSOR_RATIO), defaultValue: 12, minValue: 1, maxValue: 20);
+    }
+
+    // Web Audio's `attack`: k-rate, 0.003 s by default, [0, 1].
+    public fn AudioParam attack() {
+        NodeHold h = copy this.hold;
+        return AudioParam.ranged(hold: give h, index: cast<int32>(COMPRESSOR_ATTACK), defaultValue: 0.003, minValue: 0,
+                                 maxValue: 1);
+    }
+
+    // Web Audio's `release`: k-rate, 0.25 s by default, [0, 1].
+    public fn AudioParam release() {
+        NodeHold h = copy this.hold;
+        return AudioParam.ranged(hold: give h, index: cast<int32>(COMPRESSOR_RELEASE), defaultValue: 0.25, minValue: 0,
+                                 maxValue: 1);
+    }
+
+    // Web Audio's draft's `makeupGain`: k-rate, in dB, its default 0 and its nominal range [-FLT_MAX, 20 · log10(FLT_MAX)].
+    // Automatic, it reads the makeup gain the curve gives and refuses every change as `InvalidState`.
+    public fn AudioParam makeupGain() {
+        NodeHold h = copy this.hold;
+        float32 least = -3.4028234663852886e38;
+        if (this.automatic) {
+            return AudioParam.readOnly(hold: give h, index: cast<int32>(COMPRESSOR_MAKEUP), defaultValue: 0, minValue: least,
+                                       maxValue: MOST_MAKEUP);
+        }
+        return AudioParam.ranged(hold: give h, index: cast<int32>(COMPRESSOR_MAKEUP), defaultValue: 0, minValue: least,
+                                 maxValue: MOST_MAKEUP);
+    }
+
+    // Web Audio's `reduction`: the gain reduction the compressor applies, in dB, as its meter reads it at the end of the
+    // last quantum rendered; 0 before its first sound.
+    public const fn float32 reduction() { return this.hold.paramValue(index: cast<int32>(COMPRESSOR_REDUCTION)); }
+
+    // Connects this node's output to `destination`'s input (`AudioNode`'s contract).
+    public fn Result<Unit, AudioError> connect(AudioNode destination) { return this.hold.connect(destination: destination); }
+
+    // Disconnects every connection out of this node, and the one to `destination` (`AudioNode`'s contract).
+    public fn Result<Unit, AudioError> disconnect() { return this.hold.disconnect(); }
+
+    public fn Result<Unit, AudioError> disconnectFrom(AudioNode destination) {
+        return this.hold.disconnectFrom(destination: destination);
+    }
+
+    // Web Audio's `numberOfInputs` and `numberOfOutputs`: one each.
+    public const fn int32 numberOfInputs() { return 1; }
+
+    public const fn int32 numberOfOutputs() { return 1; }
+
+    public unsafe const fn NodeLink linkFor(ContextKey key) { return this.hold.link(); }
+
+    public fn Optional<NodeHold> holdFor(ContextKey key) { return Optional::Some(value: copy this.hold); }
+}

@@ -163,6 +163,14 @@
           "mixer": 385096,
           "buffers": 381560,
           "why": "AUD-30's second part, step 5c (decision 129): every bus is its input into its level, its effects between them in an effect chain its state holds; the steps' bus carries a lowpass at 3 kHz and a stereo panner at -0.25, the lowpass's state drawn at its make (decision 128) and each effect's place at its add, from the context's memory; a voice node holds the bus of a voice that left it playing out a fade until its end is read (decision 129, as amended on 2026-12-25); and a bus is now one counted handle to its state, which holds its two nodes, where it held its node beside that handle, so each copy of a bus, in each voice's row, each voice node's seat and each sound, is 8 bytes, 4 on wasm32: the mixer draws 23,264 B less natively and 13,872 less on wasm32. The context keeps the backlog's room the chains hold back, 8 bytes natively and none on wasm32."
+        },
+        {
+          "date": "2026-12-25",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2930108,
+          "mixer": 385096,
+          "buffers": 381560,
+          "why": "AUD-30's second part, step 5d (decision 131): the engine counts the compressors whose kernel ran in the last quantum, which the tests read, an int64 of 8 bytes natively and on wasm32; sfx makes no compressor, so its mixer and its buffers are unchanged."
         }
       ]
     },
@@ -328,6 +336,14 @@
           "mixer": 278064,
           "buffers": 381028,
           "why": "AUD-30's second part, step 5c (decision 129): every bus is its input into its level, its effects between them in an effect chain its state holds; the steps' bus carries a lowpass at 3 kHz and a stereo panner at -0.25, the lowpass's state drawn at its make (decision 128) and each effect's place at its add, from the context's memory; a voice node holds the bus of a voice that left it playing out a fade until its end is read (decision 129, as amended on 2026-12-25); and a bus is now one counted handle to its state, which holds its two nodes, where it held its node beside that handle, so each copy of a bus, in each voice's row, each voice node's seat and each sound, is 8 bytes, 4 on wasm32: the mixer draws 23,264 B less natively and 13,872 less on wasm32. The context keeps the backlog's room the chains hold back, 8 bytes natively and none on wasm32."
+        },
+        {
+          "date": "2026-12-25",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2859600,
+          "mixer": 278064,
+          "buffers": 381028,
+          "why": "AUD-30's second part, step 5d (decision 131): the engine counts the compressors whose kernel ran in the last quantum, which the tests read, an int64 of 8 bytes natively and on wasm32; sfx makes no compressor, so its mixer and its buffers are unchanged."
         }
       ]
     }

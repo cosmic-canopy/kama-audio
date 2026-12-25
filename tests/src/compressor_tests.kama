@@ -1,0 +1,1252 @@
+// compressor: Web Audio's `DynamicsCompressorNode` (AUD-30's second part, step 5d; AGENTS.audio.md decisions 3, 105, 106,
+// 128, 130 and 131; Web Audio's § The DynamicsCompressorNode Interface, read from its editor's draft of 21 December 2026).
+// - Its kernel is WebKit's as Chromium has it, in float: each case's render is the C reference's (tests/csrc/
+//   compressor_ref.c, apart from the engine's code), bit for bit, and its `reduction` after every update is the
+//   reference's meter. The reference renders every quantum, its silent ones too, so a case whose node rests holds the
+//   rest to what rendering on would have left: decision 120's rule for skipped work, held exactly.
+// - The reference holds Chrome 157's own samples (RESEARCH.md § 24.7), and the anchor holds the node to them directly.
+// - Its six parameters are k-rate at Web Audio's defaults and ranges; `makeupGain` automatic by default, refusing every
+//   change as InvalidState; `reduction` its meter, 0 before its first sound.
+// - Every channel of its input, one gain set by the loudest; its state drawn at its make; it runs until its state rests
+//   and its kernel runs no more after; one never fed keeps its make's state.
+
+import { Tally, takes, timeOf, golden, named, rowsHeldIn, countedIn, audioHeldIn, checkWalksIn, walkMismatchesIn,
+         flushIn, quantumIn, pollIn, gainIn, workedIn, audio::OfflineAudioContext, audio::OfflineAudioContextOptions,
+         audio::AudioError, audio::AudioBuffer, audio::AudioBufferOptions, audio::AudioDestinationNode,
+         audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, audio::DynamicsCompressorNode,
+         audio::DynamicsCompressorOptions, audio::MakeupGainOptions, audio::GainNode, audio::AudioParam,
+         audio::RenderRequest, audio::RenderStatus, std::collections::DynamicArray, std::collections::ConstView,
+         std::memory::replace };
+
+export { compressorTests };
+
+// The C reference (tests/csrc/compressor_ref.c) and Chrome's anchor (compressor_chrome.c).
+extern "compressor_ref.h";
+extern fn UnsafePtr audiotests_compressor_new(float32 rate, int32 channels);
+extern fn void audiotests_compressor_free(UnsafePtr c);
+extern fn void audiotests_compressor_process(UnsafePtr c, UnsafeConstPtr<float32> input, UnsafePtr<float32> output,
+                                             int32 channels, int32 frames, float32 threshold, float32 knee, float32 ratio,
+                                             float32 attack, float32 release, int32 automatic, float32 makeup);
+extern fn float32 audiotests_compressor_reduction(UnsafePtr c);
+extern fn void audiotests_compressor_clear_lines(UnsafePtr c, int32 from, int32 to);
+extern fn float32 audiotests_compressor_makeup(float32 threshold, float32 knee, float32 ratio);
+extern fn float32 audiotests_compressor_attenuation(float32 threshold, float32 knee, float32 ratio, float32 level);
+extern fn UnsafeConstPtr<float32> audiotests_chrome_noise(UnsafePtr<int32> frames);
+
+comptime int32 KERNELS = 4;   // the engine's seam: the compressors whose kernel the last quantum ran
+
+// ---- the reference ----------------------------------------------------------------------------------------------------
+
+// A compressor's settings: its five k-rate parameters, and its makeup gain, automatic or in dB.
+type value Settings {
+    public float32 threshold = -24;
+    public float32 knee = 30;
+    public float32 ratio = 12;
+    public float32 attack = 0.003;
+    public float32 release = 0.25;
+    public bool automatic = true;
+    public float32 makeup = 0;
+
+    public ctor make() { }
+}
+
+// The C reference for `channels` channels at `rate`, freed with it.
+type resource Reference {
+    UnsafePtr at;
+
+    public unsafe ctor make(int32 channels, float32 rate) { this.at = audiotests_compressor_new(rate: rate, channels: channels); }
+
+    // One quantum of 128 frames of `channels` channels from `input` into `output`, each channel 128 after the last.
+    public unsafe fn void quantum(UnsafeConstPtr<float32> input, UnsafePtr<float32> output, int32 channels, Settings s) {
+        audiotests_compressor_process(c: this.at, input: input, output: output, channels: channels, frames: 128,
+                                      threshold: s.threshold, knee: s.knee, ratio: s.ratio, attack: s.attack,
+                                      release: s.release, automatic: s.automatic ? 1 : 0, makeup: s.makeup);
+    }
+
+    public unsafe fn float32 reduction() { return audiotests_compressor_reduction(c: this.at); }
+
+    public unsafe fn void clearLines(int32 from, int32 to) { audiotests_compressor_clear_lines(c: this.at, from: from, to: to); }
+
+    unsafe ~Reference() { audiotests_compressor_free(c: this.at); }
+}
+
+// ---- the input --------------------------------------------------------------------------------------------------------
+
+// Noise in [-1, 1) for `channel` at `frame`, from a hash of the two: any frame alone, the same on every leg.
+fn float32 noiseAt(int32 channel, int64 frame) {
+    // Each constant past int32's range in a local of its own: written in the expression, kama 0.9.1136 multiplies it
+    // in int64, which traps (KAUD-29).
+    uint32 first = 2654435761;
+    uint32 second = 2246822519;
+    uint32 third = 3266489917;
+    uint32 h = truncate<uint32>(bitcast<uint64>(frame)) * first + bitcast<uint32>(channel) * 40503 + 12345;
+    h = h ^ (h >> 15);
+    h = h * second;
+    h = h ^ (h >> 13);
+    h = h * third;
+    h = h ^ (h >> 16);
+    return cast<float32>(cast<float64>(h) / 4294967296.0 * 2 - 1);
+}
+
+// One play of the input: `channels` channels of noise at `level` from frame `start` for `frames` frames, each odd
+// channel at 0.7 of it, so the loudest channel moves between them; or, `steady`, each channel that level at every
+// frame, so the loudest is channel 0 at `level` exactly.
+type value Play {
+    public int64 start = 0;
+    public int64 frames = 0;
+    public int32 channels = 1;
+    public float32 level = 0;
+    public bool steady = false;
+
+    public ctor make() { }
+
+    public ctor of(int64 start, int64 frames, int32 channels, float32 level) {
+        this.start = start;
+        this.frames = frames;
+        this.channels = channels;
+        this.level = level;
+    }
+}
+
+fn float32 sampleOf(Play p, int32 channel, int64 frame) {
+    float64 scale = channel % 2 == 0 ? 1 : 0.7;
+    if (p.steady) { return cast<float32>(cast<float64>(p.level) * scale); }
+    return cast<float32>(cast<float64>(p.level) * scale * cast<float64>(noiseAt(channel: channel, frame: frame)));
+}
+
+// A buffer source of `p`'s noise at `rate`, started at its frame and connected to `node`.
+unsafe fn Optional<AudioBufferSourceNode> playOf(ref OfflineAudioContext context, ref DynamicsCompressorNode node, Play p,
+                                                 float32 rate) {
+    AudioBufferOptions bo = AudioBufferOptions.make(length: p.frames, sampleRate: rate);
+    bo.numberOfChannels = p.channels;
+    Result<AudioBuffer, AudioError> rb = AudioBuffer.make(options: bo);
+    AudioBuffer b = match (give rb) { case Ok(value: x): give x; case Err(error: e): { return Optional::None; } };
+    int32 ch = 0;
+    while (ch < p.channels) {
+        DynamicArray<float32> values = DynamicArray::<float32>.withCapacity(capacity: cast<isize>(p.frames));
+        int64 f = 0;
+        while (f < p.frames) {
+            values.add(item: sampleOf(p: p, channel: ch, frame: p.start + f));
+            f = f + 1;
+        }
+        bool copied = false;
+        borrow values.view() as v {
+            Result<Unit, AudioError> w = b.copyToChannel(source: v, channelNumber: ch, bufferOffset: 0);
+            copied = match (w) { case Ok(value: u): true; case Err(error: e): false; };
+        }
+        if (!copied) { return Optional::None; }
+        ch = ch + 1;
+    }
+    Result<AudioBufferSourceNode, AudioError> made = AudioBufferSourceNode.make(context: context, options: AudioBufferSourceOptions.make());
+    AudioBufferSourceNode s = match (give made) { case Ok(value: n): give n; case Err(error: e): { return Optional::None; } };
+    Result<Unit, AudioError> set = s.setBuffer(buffer: give b);
+    float64 when = cast<float64>(p.start) / cast<float64>(rate);
+    Result<Unit, AudioError> begun = s.start(when: when, offset: 0.0, duration: Optional::None);
+    Result<Unit, AudioError> linked = s.connect(destination: node);
+    if (set.isErr() || begun.isErr() || linked.isErr()) { return Optional::None; }
+    return Optional::Some(value: give s);
+}
+
+fn DynamicsCompressorOptions optionsOf(Settings s) {
+    DynamicsCompressorOptions o = DynamicsCompressorOptions.make();
+    o.threshold = s.threshold;
+    o.knee = s.knee;
+    o.ratio = s.ratio;
+    o.attack = s.attack;
+    o.release = s.release;
+    if (!s.automatic) { o.makeupGain = MakeupGainOptions::Value(decibels: s.makeup); }
+    return o;
+}
+
+// ---- the runner -------------------------------------------------------------------------------------------------------
+
+// A case: its context's channels, which its nodes carry too, and its rate; its quanta; its plays, at most four, none
+// overlapping in a quantum; its settings, and when `heardOtherwise` those the reference renders with, `heard`; and a
+// parameter's change at frame `changeFrame`, or -1: 0 threshold, 1 knee, 2 ratio, 3 attack, 4 release, 5 makeup gain,
+// to `changedTo`.
+type value Case {
+    public int32 channels = 2;
+    public float32 rate = 48000;
+    public int64 quanta = 32;
+    public InlineArray<Play>#(4) plays = [Play.make(); (4)];
+    public isize count = 0;
+    public Settings settings = Settings.make();
+    public bool heardOtherwise = false;
+    public Settings heard = Settings.make();
+    public int64 changeFrame = -1;
+    public int32 changed = 0;
+    public float32 changedTo = 0;
+
+    public ctor make() { }
+
+    public fn void play(Play p) {
+        this.plays[this.count] = p;
+        this.count = this.count + 1;
+    }
+}
+
+fn Settings settingsChanged(Settings s, int32 which, float32 value) {
+    Settings c = s;
+    if (which == 0) { c.threshold = value; }
+    if (which == 1) { c.knee = value; }
+    if (which == 2) { c.ratio = value; }
+    if (which == 3) { c.attack = value; }
+    if (which == 4) { c.release = value; }
+    if (which == 5) { c.makeup = value; }
+    return c;
+}
+
+fn string changeOf(ref DynamicsCompressorNode node, int32 which, float32 value, int64 frame) {
+    float64 at = timeOf(frame: frame);
+    AudioParam p = which == 0 ? node.threshold() : (which == 1 ? node.knee() : (which == 2 ? node.ratio()
+                   : (which == 3 ? node.attack() : (which == 4 ? node.release() : node.makeupGain()))));
+    return takes(r: p.setValueAtTime(value: value, startTime: at), what: "parameter ${which}'s change");
+}
+
+// What a run saw: for each quantum, whether the node's kernel ran; and its render.
+type resource Run {
+    DynamicArray<bool> ran;
+    Optional<AudioBuffer> buffer;
+
+    public ctor make() {
+        this.ran = DynamicArray::<bool>.empty();
+        this.buffer = Optional::None;
+    }
+
+    public fn void noted(bool ran) { this.ran.add(item: ran); }
+
+    public const fn bool ranAt(isize quantum) { return this.ran[quantum]; }
+
+    public const fn isize quanta() { return this.ran.length(); }
+
+    public fn void keep(AudioBuffer b) { this.buffer = Optional::Some(value: give b); }
+
+    // The render, handed out, none left.
+    public fn Optional<AudioBuffer> taken() {
+        Optional<AudioBuffer> none = Optional::None;
+        return replace(place: this.buffer, with: give none);
+    }
+}
+
+fn int64 kernelsIn(ref OfflineAudioContext context) {
+    Optional<int64> got = workedIn(context: context, what: KERNELS);
+    return match (got) { case Some(value: n): n; case None: -1; };
+}
+
+// Renders `k` a quantum an update: its plays into a compressor of its settings, into the destination, its change sent
+// before the quantum its frame is in; and beside it the C reference from the first quantum any play reaches, every
+// quantum after it, silent ones too, a silent one over the channels it last rendered and a channel its input no longer
+// carries cleared. "" when every sample of every channel is the reference's, bit for bit, a mono output reaching both
+// of a stereo context's channels; `reduction()` after each update the reference's meter, 0 before; and `makeupGain`'s
+// value at its make and after each update from the first it is fed the one it rendered with, the reference's automatic
+// makeup gain at its values or the value set. `run` gets whether its kernel ran each quantum, and the render.
+unsafe fn string asReference(Case k, ref Run run) {
+    int64 length = k.quanta * 128;
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: length, sampleRate: k.rate);
+    o.numberOfChannels = k.channels;
+    o.channelCapacity = k.channels;
+    o.framesPerUpdate = 128;
+    o.nodeCapacity = 8;
+    o.ringCapacity = 256;
+    o.backlogCapacity = 256;
+    o.connectionCapacity = 16;
+    o.eventCapacity = 64;
+    o.bufferCapacity = 8;
+    o.parameterCapacity = 16;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    Result<DynamicsCompressorNode, AudioError> mc = DynamicsCompressorNode.make(context: context, options: optionsOf(s: k.settings));
+    DynamicsCompressorNode node = match (give mc) {
+        case Ok(value: n): give n;
+        case Err(error: e): { string n = named(e: e); return "the compressor was refused: ${n}"; }
+    };
+    AudioDestinationNode d = context.destination();
+    string why = takes(r: node.connect(destination: d), what: "the compressor's connect");
+    if (!why.isEmpty()) { return why; }
+    DynamicArray<AudioBufferSourceNode> sources = DynamicArray::<AudioBufferSourceNode>.empty();
+    isize i = 0;
+    while (i < k.count) {
+        Optional<AudioBufferSourceNode> s = playOf(context: context, node: node, p: k.plays[i], rate: k.rate);
+        match (give s) { case Some(value: x): { sources.add(item: give x); } case None: { return "play ${i} was refused"; } };
+        i = i + 1;
+    }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest request = match (give started) { case Ok(value: x): give x; case Err(error: e): { return "the render was refused"; } };
+    Reference reference = Reference.make(channels: k.channels, rate: k.rate);
+    InlineArray<float32>#(1024) input = [0.0; (1024)];
+    InlineArray<float32>#(1024) output = [0.0; (1024)];
+    DynamicArray<float32> want = DynamicArray::<float32>.withCapacity(capacity: cast<isize>(length) * cast<isize>(k.channels));
+    Settings s = k.heardOtherwise ? k.heard : k.settings;
+    int64 sendAt = k.changeFrame >= 0 ? k.changeFrame / 128 : -1;
+    int64 heardAt = k.changeFrame >= 0 ? (k.changeFrame + 127) / 128 : -1;
+    {
+        AudioParam mp = node.makeupGain();
+        float32 makeup = mp.value();
+        float32 wantMakeup = s.automatic ? audiotests_compressor_makeup(threshold: s.threshold, knee: s.knee, ratio: s.ratio)
+                             : s.makeup;
+        if (bitcast<uint32>(makeup) != bitcast<uint32>(wantMakeup)) {
+            return "at its make, makeupGain read ${makeup} where ${wantMakeup} was due";
+        }
+    }
+    int32 last = 0;
+    bool fed = false;
+    int64 q = 0;
+    while (q < k.quanta) {
+        if (q == sendAt) {
+            why = changeOf(node: node, which: k.changed, value: k.changedTo, frame: k.changeFrame);
+            if (!why.isEmpty()) { return why; }
+        }
+        if (q == heardAt) { s = settingsChanged(s: s, which: k.changed, value: k.changedTo); }
+        context.update();
+        // The reference's quantum: each play's frames in it, else silence over the channels it last rendered.
+        int64 first = q * 128;
+        int32 channels = 0;
+        int64 x = 0;
+        while (x < 1024) {
+            input[x] = 0;
+            x = x + 1;
+        }
+        i = 0;
+        while (i < k.count) {
+            Play p = k.plays[i];
+            if (p.start < first + 128 && first < p.start + p.frames) {
+                if (p.channels > channels) { channels = p.channels; }
+                int64 f = 0;
+                while (f < 128) {
+                    int64 frame = first + f;
+                    if (frame >= p.start && frame < p.start + p.frames) {
+                        int32 ch = 0;
+                        while (ch < p.channels) {
+                            input[cast<int64>(ch) * 128 + f] = sampleOf(p: p, channel: ch, frame: frame);
+                            ch = ch + 1;
+                        }
+                    }
+                    f = f + 1;
+                }
+            }
+            i = i + 1;
+        }
+        bool silent = channels == 0;
+        if (!silent) { fed = true; }
+        if (silent) { channels = last; }
+        if (fed) {
+            if (channels < last) { reference.clearLines(from: channels, to: last); }
+            reference.quantum(input: cast<UnsafeConstPtr<float32>>(addr(of: input[0])), output: addr(of: output[0]),
+                              channels: channels, s: s);
+            last = channels;
+        } else {
+            x = 0;
+            while (x < 1024) {
+                output[x] = 0;
+                x = x + 1;
+            }
+        }
+        int64 f = 0;
+        while (f < 128) {
+            int32 ch = 0;
+            while (ch < k.channels) {
+                int64 from = channels == 1 ? 0 : cast<int64>(ch);
+                want.add(item: fed ? output[from * 128 + f] : 0);
+                ch = ch + 1;
+            }
+            f = f + 1;
+        }
+        float32 r = node.reduction();
+        float32 wantReduction = reference.reduction();
+        if (bitcast<uint32>(r) != bitcast<uint32>(wantReduction)) {
+            return "after quantum ${q}, reduction() read ${r} where the reference's ${wantReduction} was due";
+        }
+        if (fed) {
+            AudioParam mp = node.makeupGain();
+            float32 makeup = mp.value();
+            float32 wantMakeup = s.automatic ? audiotests_compressor_makeup(threshold: s.threshold, knee: s.knee, ratio: s.ratio)
+                                 : s.makeup;
+            if (bitcast<uint32>(makeup) != bitcast<uint32>(wantMakeup)) {
+                return "after quantum ${q}, makeupGain read ${makeup} where ${wantMakeup} was due";
+            }
+        }
+        int64 ran = kernelsIn(context: context);
+        run.noted(ran: ran == 1);
+        q = q + 1;
+    }
+    RenderStatus status = request.poll();
+    Optional<AudioBuffer> rb = match (give status) {
+        case Ready(buffer: x): Optional::Some(value: give x);
+        case Pending(framesRendered: n): Optional::None;
+        case Suspended(framesRendered: n): Optional::None;
+    };
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    InlineArray<float32>#(128) got = [0.0; (128)];
+    int32 ch = 0;
+    while (ch < k.channels) {
+        q = 0;
+        while (q < k.quanta) {
+            borrow got.viewMut() as v {
+                Result<Unit, AudioError> c = b.copyFromChannel(destination: v, channelNumber: ch, bufferOffset: q * 128);
+            }
+            int64 f = 0;
+            while (f < 128) {
+                int64 frame = q * 128 + f;
+                float32 w = want[cast<isize>(frame * cast<int64>(k.channels) + cast<int64>(ch))];
+                float32 g = got[f];
+                if (bitcast<uint32>(g) != bitcast<uint32>(w)) {
+                    return "channel ${ch} at frame ${frame} held ${g} where the reference's ${w} was due";
+                }
+                f = f + 1;
+            }
+            q = q + 1;
+        }
+        ch = ch + 1;
+    }
+    run.keep(b: give b);
+    return "";
+}
+
+// The quanta from `from` on in which the kernel ran.
+fn int64 ranFrom(ref Run run, isize from) {
+    int64 n = 0;
+    isize q = from;
+    while (q < run.quanta()) {
+        if (run.ranAt(quantum: q)) { n = n + 1; }
+        q = q + 1;
+    }
+    return n;
+}
+
+// The first quantum from `from` on in which the kernel did not run, or -1.
+fn int64 restsFrom(ref Run run, isize from) {
+    isize q = from;
+    while (q < run.quanta()) {
+        if (!run.ranAt(quantum: q)) { return cast<int64>(q); }
+        q = q + 1;
+    }
+    return -1;
+}
+
+// ---- the cases --------------------------------------------------------------------------------------------------------
+
+// A context of `channels` channels, its nodes carrying as many, rendering 128 frames an update.
+fn Optional<OfflineAudioContext> compressorSpaceOf(int32 channels, int64 length) {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: length, sampleRate: 48000);
+    o.numberOfChannels = channels;
+    o.channelCapacity = channels;
+    o.framesPerUpdate = 128;
+    o.nodeCapacity = 8;
+    o.parameterCapacity = 16;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    return match (give made) {
+        case Ok(value: c): Optional::Some(value: give c);
+        case Err(error: e): Optional::None;
+    };
+}
+
+// "" when `p` reads `defaultValue`, `minValue` and `maxValue` as due, and `value()` as `value`.
+fn string rangeOf(ref AudioParam p, float32 fallback, float32 least, float32 most, float32 value, const ref string what) {
+    float32 d = p.defaultValue();
+    float32 lo = p.minValue();
+    float32 hi = p.maxValue();
+    float32 v = p.value();
+    if (bitcast<uint32>(d) != bitcast<uint32>(fallback) || bitcast<uint32>(lo) != bitcast<uint32>(least)
+        || bitcast<uint32>(hi) != bitcast<uint32>(most) || bitcast<uint32>(v) != bitcast<uint32>(value)) {
+        return "${what} read ${d}, ${lo}, ${hi} and ${v} where ${fallback}, ${least}, ${most} and ${value} were due";
+    }
+    return "";
+}
+
+// Its parameters are Web Audio's: each default, range and value at the make, `makeupGain`'s value the reference's
+// automatic makeup gain, 0.6 · 20 log10(1 / curve(1)), 3.66 dB at the defaults, and `reduction` 0 before any sound.
+unsafe fn string itsParameters() {
+    Optional<OfflineAudioContext> got = compressorSpaceOf(channels: 2, length: 128);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Result<DynamicsCompressorNode, AudioError> mc = DynamicsCompressorNode.make(context: context, options: DynamicsCompressorOptions.make());
+    DynamicsCompressorNode node = match (give mc) { case Ok(value: n): give n; case Err(error: e): { return "the compressor was refused"; } };
+    float32 least = -3.4028234663852886e38;
+    float32 automatic = audiotests_compressor_makeup(threshold: -24, knee: 30, ratio: 12);
+    AudioParam threshold = node.threshold();
+    string why = rangeOf(p: threshold, fallback: -24, least: -100, most: 0, value: -24, what: "threshold");
+    AudioParam knee = node.knee();
+    if (why.isEmpty()) { why = rangeOf(p: knee, fallback: 30, least: 0, most: 40, value: 30, what: "knee"); }
+    AudioParam ratio = node.ratio();
+    if (why.isEmpty()) { why = rangeOf(p: ratio, fallback: 12, least: 1, most: 20, value: 12, what: "ratio"); }
+    AudioParam attack = node.attack();
+    if (why.isEmpty()) { why = rangeOf(p: attack, fallback: 0.003, least: 0, most: 1, value: 0.003, what: "attack"); }
+    AudioParam release = node.release();
+    if (why.isEmpty()) { why = rangeOf(p: release, fallback: 0.25, least: 0, most: 1, value: 0.25, what: "release"); }
+    AudioParam makeup = node.makeupGain();
+    if (why.isEmpty()) {
+        why = rangeOf(p: makeup, fallback: 0, least: least, most: 770.63677978515625, value: automatic, what: "makeupGain");
+    }
+    if (!why.isEmpty()) { return why; }
+    if (!(automatic > 3.6 && automatic < 3.7)) { return "the reference's automatic makeup gain at the defaults was ${automatic} dB, not 3.66"; }
+    float32 r = node.reduction();
+    if (bitcast<uint32>(r) != 0) { return "reduction() read ${r} before any sound, where 0 was due"; }
+    int32 ins = node.numberOfInputs();
+    int32 outs = node.numberOfOutputs();
+    return ins == 1 && outs == 1 ? "" : "it had ${ins} inputs and ${outs} outputs where one of each was due";
+}
+
+// Its options set its parameters at the make, and an automatic makeup gain is computed from them; one set as a value
+// is that value, which a parameter's call changes.
+unsafe fn string itsOptions() {
+    Optional<OfflineAudioContext> got = compressorSpaceOf(channels: 2, length: 128);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Settings s = Settings.make();
+    s.threshold = -40;
+    s.knee = 10;
+    s.ratio = 4;
+    s.attack = 0.01;
+    s.release = 0.1;
+    Result<DynamicsCompressorNode, AudioError> ma = DynamicsCompressorNode.make(context: context, options: optionsOf(s: s));
+    DynamicsCompressorNode derived = match (give ma) { case Ok(value: n): give n; case Err(error: e): { return "the compressor was refused"; } };
+    float32 least = -3.4028234663852886e38;
+    AudioParam threshold = derived.threshold();
+    string why = rangeOf(p: threshold, fallback: -24, least: -100, most: 0, value: -40, what: "threshold");
+    AudioParam knee = derived.knee();
+    if (why.isEmpty()) { why = rangeOf(p: knee, fallback: 30, least: 0, most: 40, value: 10, what: "knee"); }
+    AudioParam ratio = derived.ratio();
+    if (why.isEmpty()) { why = rangeOf(p: ratio, fallback: 12, least: 1, most: 20, value: 4, what: "ratio"); }
+    AudioParam attack = derived.attack();
+    if (why.isEmpty()) { why = rangeOf(p: attack, fallback: 0.003, least: 0, most: 1, value: 0.01, what: "attack"); }
+    AudioParam release = derived.release();
+    if (why.isEmpty()) { why = rangeOf(p: release, fallback: 0.25, least: 0, most: 1, value: 0.1, what: "release"); }
+    float32 computed = audiotests_compressor_makeup(threshold: -40, knee: 10, ratio: 4);
+    AudioParam am = derived.makeupGain();
+    if (why.isEmpty()) { why = rangeOf(p: am, fallback: 0, least: least, most: 770.63677978515625, value: computed, what: "the automatic makeupGain"); }
+    if (!why.isEmpty()) { return why; }
+    s.automatic = false;
+    s.makeup = 3;
+    Result<DynamicsCompressorNode, AudioError> mv = DynamicsCompressorNode.make(context: context, options: optionsOf(s: s));
+    DynamicsCompressorNode set = match (give mv) { case Ok(value: n): give n; case Err(error: e): { return "the compressor of a set makeup gain was refused"; } };
+    AudioParam sm = set.makeupGain();
+    why = rangeOf(p: sm, fallback: 0, least: least, most: 770.63677978515625, value: 3, what: "the set makeupGain");
+    if (!why.isEmpty()) { return why; }
+    why = takes(r: sm.setValue(value: 5), what: "the set makeupGain's setValue");
+    if (!why.isEmpty()) { return why; }
+    float32 v = sm.value();
+    if (v != 5) { return "the set makeupGain read ${v} after its setValue(5)"; }
+    // A copy of each is what it copies: the set one's makeupGain takes a call, the automatic one's refuses it.
+    DynamicsCompressorNode setCopy = copy set;
+    AudioParam cm = setCopy.makeupGain();
+    why = takes(r: cm.setValue(value: 6), what: "a copy's set makeupGain's setValue");
+    if (!why.isEmpty()) { return why; }
+    DynamicsCompressorNode derivedCopy = copy derived;
+    AudioParam dm = derivedCopy.makeupGain();
+    Result<Unit, AudioError> refused = dm.setValue(value: 6);
+    string n = match (refused) { case Ok(value: u): "Ok"; case Err(error: e): named(e: e); };
+    return n == "InvalidState" ? "" : "a copy of the automatic compressor's makeupGain answered ${n} where InvalidState was due";
+}
+
+// "" when the make with `options` was refused as Range and changed nothing.
+fn string rangeRefused(ref OfflineAudioContext context, DynamicsCompressorOptions options, const ref string what) {
+    isize before = rowsHeldIn(context: context);
+    Result<DynamicsCompressorNode, AudioError> made = DynamicsCompressorNode.make(context: context, options: options);
+    string why = match (give made) {
+        case Ok(value: n): "${what} was made where Range was due";
+        case Err(error: e): {
+            string n = named(e: e);
+            return n == "Range" ? "" : "${what} answered ${n} where Range was due";
+        }
+    };
+    isize after = rowsHeldIn(context: context);
+    if (why.isEmpty() && after != before) { return "${what}'s refusal left ${after} rows held where ${before} were"; }
+    return why;
+}
+
+// An option not finite at the make is Range, changing nothing: each of the six, NaN or infinite.
+fn string notFinite() {
+    Optional<OfflineAudioContext> got = compressorSpaceOf(channels: 1, length: 128);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    float32 zero = 0;
+    float32 nan = zero / zero;
+    float32 infinite = 1 / zero;
+    int32 which = 0;
+    while (which < 6) {
+        Settings s = Settings.make();
+        float32 bad = which % 2 == 0 ? nan : infinite;
+        if (which == 5) { s.automatic = false; }
+        s = settingsChanged(s: s, which: which, value: bad);
+        string why = rangeRefused(context: context, options: optionsOf(s: s), what: "option ${which} not finite");
+        if (!why.isEmpty()) { return why; }
+        which = which + 1;
+    }
+    return "";
+}
+
+// An automatic makeupGain refuses every change as InvalidState, Web Audio's InvalidStateError, its value as it was.
+unsafe fn string automaticLocked() {
+    Optional<OfflineAudioContext> got = compressorSpaceOf(channels: 1, length: 128);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Result<DynamicsCompressorNode, AudioError> mc = DynamicsCompressorNode.make(context: context, options: DynamicsCompressorOptions.make());
+    DynamicsCompressorNode node = match (give mc) { case Ok(value: n): give n; case Err(error: e): { return "the compressor was refused"; } };
+    AudioParam p = node.makeupGain();
+    float32 before = p.value();
+    InlineArray<float32>#(2) curve = [1.0, 2.0];
+    int32 call = 0;
+    while (call < 13) {
+        Result<Unit, AudioError> r = Result::Ok(value: Unit::Unit);
+        if (call == 0) { r = p.setValue(value: 1); }
+        if (call == 1) { r = p.setValueAtTime(value: 1, startTime: 0); }
+        if (call == 2) { r = p.linearRampToValueAtTime(value: 1, endTime: 0.01); }
+        if (call == 3) { r = p.exponentialRampToValueAtTime(value: 1, endTime: 0.01); }
+        if (call == 4) { r = p.setTargetAtTime(target: 1, startTime: 0, timeConstant: 0.1); }
+        if (call == 5) { borrow curve.view() as v { r = p.setValueCurveAtTime(values: v, startTime: 0, duration: 0.01); } }
+        if (call == 6) { r = p.cancelScheduledValues(cancelTime: 0); }
+        if (call == 7) { r = p.cancelAndHoldAtTime(cancelTime: 0); }
+        if (call == 8) { r = p.cancelAndHold(); }
+        if (call == 9) { r = p.linearRampToValue(value: 1, duration: 0.01); }
+        if (call == 10) { r = p.exponentialRampToValue(value: 1, duration: 0.01); }
+        if (call == 11) { r = p.setTarget(target: 1, timeConstant: 0.1); }
+        if (call == 12) { r = p.setSmoothingTime(smoothingTime: 0.1); }
+        string n = match (r) { case Ok(value: u): "Ok"; case Err(error: e): named(e: e); };
+        if (n != "InvalidState") { return "call ${call} on an automatic makeupGain answered ${n} where InvalidState was due"; }
+        call = call + 1;
+    }
+    AudioParam again = copy p;
+    Result<Unit, AudioError> copied = again.setValue(value: 1);
+    string cn = match (copied) { case Ok(value: u): "Ok"; case Err(error: e): named(e: e); };
+    if (cn != "InvalidState") { return "a copy of the automatic makeupGain answered ${cn} where InvalidState was due"; }
+    float32 after = p.value();
+    float64 smoothing = p.smoothingTime();
+    if (bitcast<uint32>(after) != bitcast<uint32>(before) || smoothing != 0) {
+        return "the refused calls left its value ${after} and smoothing ${smoothing} where ${before} and 0 were due";
+    }
+    return "";
+}
+
+// The anchor: a second's noise at 48 kHz from Chrome's page, `s = s * 1103515245 + 12345` from 12345, each
+// `(s / 2^32) * 2 - 1` rounded to a float32, through a compressor at its defaults into a stereo context, as Chrome's page
+// rendered it: its first 4,800 frames are Chrome 157's own, bit for bit.
+unsafe fn string chromeAnchor() {
+    InlineArray<int32>#(1) count = [0; (1)];
+    UnsafeConstPtr<float32> chrome = audiotests_chrome_noise(frames: addr(of: count[0]));
+    int64 frames = cast<int64>(count[0]);
+    int64 length = 4864;
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: length, sampleRate: 48000);
+    o.numberOfChannels = 2;
+    o.channelCapacity = 2;
+    o.framesPerUpdate = length;
+    o.nodeCapacity = 4;
+    o.parameterCapacity = 16;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return "the context was refused"; } };
+    Result<DynamicsCompressorNode, AudioError> mc = DynamicsCompressorNode.make(context: context, options: DynamicsCompressorOptions.make());
+    DynamicsCompressorNode node = match (give mc) { case Ok(value: n): give n; case Err(error: e): { return "the compressor was refused"; } };
+    AudioDestinationNode d = context.destination();
+    string why = takes(r: node.connect(destination: d), what: "the compressor's connect");
+    if (!why.isEmpty()) { return why; }
+    AudioBufferOptions bo = AudioBufferOptions.make(length: length, sampleRate: 48000);
+    bo.numberOfChannels = 1;
+    Result<AudioBuffer, AudioError> rb = AudioBuffer.make(options: bo);
+    AudioBuffer noise = match (give rb) { case Ok(value: x): give x; case Err(error: e): { return "the noise's buffer was refused"; } };
+    DynamicArray<float32> values = DynamicArray::<float32>.withCapacity(capacity: cast<isize>(length));
+    uint32 s = 12345;
+    int64 f = 0;
+    while (f < length) {
+        s = s * 1103515245 + 12345;
+        values.add(item: cast<float32>(cast<float64>(s) / 4294967296.0 * 2 - 1));
+        f = f + 1;
+    }
+    borrow values.view() as v { why = takes(r: noise.copyToChannel(source: v, channelNumber: 0, bufferOffset: 0), what: "the noise's copy"); }
+    if (!why.isEmpty()) { return why; }
+    Result<AudioBufferSourceNode, AudioError> ms = AudioBufferSourceNode.make(context: context, options: AudioBufferSourceOptions.make());
+    AudioBufferSourceNode source = match (give ms) { case Ok(value: n): give n; case Err(error: e): { return "the source was refused"; } };
+    why = takes(r: source.setBuffer(buffer: give noise), what: "the source's buffer");
+    if (why.isEmpty()) { why = takes(r: source.connect(destination: node), what: "the source's connect"); }
+    if (why.isEmpty()) { why = takes(r: source.start(when: 0.0, offset: 0.0, duration: Optional::None), what: "the source's start"); }
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest request = match (give started) { case Ok(value: x): give x; case Err(error: e): { return "the render was refused"; } };
+    context.update();
+    RenderStatus status = request.poll();
+    Optional<AudioBuffer> got = match (give status) {
+        case Ready(buffer: x): Optional::Some(value: give x);
+        case Pending(framesRendered: n): Optional::None;
+        case Suspended(framesRendered: n): Optional::None;
+    };
+    AudioBuffer b = match (give got) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    DynamicArray<float32> out = DynamicArray::<float32>.withCapacity(capacity: cast<isize>(length));
+    f = 0;
+    while (f < length) {
+        out.add(item: 7);
+        f = f + 1;
+    }
+    borrow out.viewMut() as v { why = takes(r: b.copyFromChannel(destination: v, channelNumber: 0, bufferOffset: 0), what: "the render's copy"); }
+    if (!why.isEmpty()) { return why; }
+    if (frames != 4800) { return "Chrome's anchor holds ${frames} frames where 4,800 were due"; }
+    f = 0;
+    while (f < frames) {
+        float32 g = out[cast<isize>(f)];
+        float32 w = chrome[cast<isize>(f)];
+        if (bitcast<uint32>(g) != bitcast<uint32>(w)) { return "frame ${f} held ${g} where Chrome 157's ${w} was due"; }
+        f = f + 1;
+    }
+    return "";
+}
+
+// Its render is the reference's, bit for bit, at the defaults and at each corner of its parameters: a stereo input
+// of bursts at 0.9, 0.05 and 1, each a quarter second apart, then one at 0.0002, about -74 dB, where a frame is quieter
+// than the kernel's -80 dB floor at times, with a hard knee, the deepest ratio, the fastest and the slowest attack and
+// release, a ratio of 1, the widest knee, the lowest threshold, and a makeup gain set.
+unsafe fn string atTheCorners() {
+    InlineArray<Settings>#(8) corners = [Settings.make(); (8)];
+    corners[1].threshold = -50;
+    corners[1].knee = 0;
+    corners[1].ratio = 20;
+    corners[2].attack = 0;
+    corners[2].release = 1;
+    corners[3].attack = 1;
+    corners[3].release = 0;
+    corners[4].ratio = 1;
+    corners[5].knee = 40;
+    corners[5].threshold = -60;
+    corners[6].threshold = -100;
+    corners[6].ratio = 2;
+    corners[7].automatic = false;
+    corners[7].makeup = 6;
+    isize c = 0;
+    while (c < 8) {
+        Case k = Case.make();
+        k.quanta = 520;
+        k.settings = corners[c];
+        k.play(p: Play.of(start: 0, frames: 12032, channels: 2, level: 0.9));
+        k.play(p: Play.of(start: 24064, frames: 12032, channels: 2, level: 0.05));
+        k.play(p: Play.of(start: 48128, frames: 9984, channels: 2, level: 1));
+        k.play(p: Play.of(start: 58112, frames: 6144, channels: 2, level: 0.0002));
+        Run run = Run.make();
+        string why = asReference(k: k, run: run);
+        if (!why.isEmpty()) { return "corner ${c}: ${why}"; }
+        c = c + 1;
+    }
+    return "";
+}
+
+// Every channel of its input, one gain set by the loudest, as many channels out as in: a mono input in a mono context
+// and in a stereo one, whose two channels both carry it, and six channels in a context of six, past Web Audio's cap of
+// two.
+unsafe fn string everyChannel() {
+    InlineArray<int32>#(3) contexts = [1, 2, 6];
+    InlineArray<int32>#(3) inputs = [1, 1, 6];
+    isize c = 0;
+    while (c < 3) {
+        Case k = Case.make();
+        k.channels = contexts[c];
+        k.quanta = 160;
+        k.settings.threshold = -30;
+        k.play(p: Play.of(start: 0, frames: 12800, channels: inputs[c], level: 0.8));
+        Run run = Run.make();
+        string why = asReference(k: k, run: run);
+        if (!why.isEmpty()) {
+            int32 n = inputs[c];
+            int32 m = contexts[c];
+            return "${n} channels into a context of ${m}: ${why}";
+        }
+        c = c + 1;
+    }
+    return "";
+}
+
+// A channel its input no longer carries has its delay line cleared (decision 131, as a filter's state): stereo for 20
+// quanta, mono for 20, stereo again, the second channel's line from 0 after the mono part, its mono quanta reaching
+// both of the context's channels.
+unsafe fn string channelsShrink() {
+    Case k = Case.make();
+    k.quanta = 80;
+    k.play(p: Play.of(start: 0, frames: 2560, channels: 2, level: 0.9));
+    k.play(p: Play.of(start: 2560, frames: 2560, channels: 1, level: 0.9));
+    k.play(p: Play.of(start: 5120, frames: 2560, channels: 2, level: 0.9));
+    Run run = Run.make();
+    return asReference(k: k, run: run);
+}
+
+// Its parameters are k-rate: a threshold set at frame 200, inside the second quantum, is heard from the third, as the
+// reference's from its third quantum.
+unsafe fn string kRate() {
+    Case k = Case.make();
+    k.quanta = 64;
+    k.play(p: Play.of(start: 0, frames: 8192, channels: 2, level: 0.9));
+    k.changeFrame = 200;
+    k.changed = 0;
+    k.changedTo = -50;
+    Run run = Run.make();
+    return asReference(k: k, run: run);
+}
+
+// Each parameter set between quanta is heard from the next: the knee, the ratio, the attack and the release, each in
+// its own run, and a set makeup gain, while a burst plays.
+unsafe fn string eachChanged() {
+    InlineArray<float32>#(6) to = [0.0, 0.0, 20.0, 0.05, 0.02, -6.0];
+    int32 which = 1;
+    while (which < 6) {
+        Case k = Case.make();
+        k.quanta = 96;
+        k.play(p: Play.of(start: 0, frames: 12288, channels: 2, level: 0.9));
+        if (which == 5) {
+            k.settings.automatic = false;
+            k.settings.makeup = 4;
+        }
+        k.changeFrame = 4096;
+        k.changed = which;
+        k.changedTo = to[cast<isize>(which)];
+        Run run = Run.make();
+        string why = asReference(k: k, run: run);
+        if (!why.isEmpty()) { return "parameter ${which}: ${why}"; }
+        which = which + 1;
+    }
+    return "";
+}
+
+// Its tail runs until its state rests, then its kernel runs no more: half a second of noise at 0.9, ten seconds of
+// silence, and half a second again. Every sample and every reading of `reduction` is the reference's, which renders
+// every quantum of the silence, so the rest leaves nothing out: the second burst starts from the state the reference's
+// ten seconds reached. Its kernel runs through its tail, rests within 9 seconds of the silence's start and runs in no
+// quantum of the silence after, and runs again from the second burst's first quantum.
+unsafe fn string restsUntilFed() {
+    Case k = Case.make();
+    k.quanta = 4313;
+    k.play(p: Play.of(start: 0, frames: 24064, channels: 2, level: 0.9));
+    k.play(p: Play.of(start: 504064, frames: 24064, channels: 2, level: 0.9));
+    Run run = Run.make();
+    string why = asReference(k: k, run: run);
+    if (!why.isEmpty()) { return why; }
+    int64 rests = restsFrom(run: run, from: 188);
+    if (rests < 0 || rests > 188 + 3375) { return "its kernel rested at quantum ${rests}, where one within 9 s of the silence's start, quantum 188, was due"; }
+    if (rests < 188 + 3) { return "its kernel rested at quantum ${rests}, before its delay lines, 288 frames, had emptied"; }
+    int64 after = ranFrom(run: run, from: cast<isize>(rests)) - ranFrom(run: run, from: 3938);
+    if (after != 0) { return "its kernel ran in ${after} quanta of the silence after it rested at quantum ${rests}"; }
+    int64 again = ranFrom(run: run, from: 3938);
+    int64 due = 4313 - 3938;
+    return again == due ? "" : "its kernel ran in ${again} of the ${due} quanta from the second burst on";
+}
+
+// Its delay lines are heard out before it rests, even where its state rests already: seven seconds of noise at 0.01,
+// below its threshold, settle its detector, its gain, its meter and its largest attack difference while it is fed, by
+// 6.1 s, then a second of silence. Its first silent quantum leaves its state as it found it, but its lines still hold the
+// noise's last 288 frames, each the reference's, so its kernel runs through its third silent quantum, 2,627, the first
+// its lines are empty at, and rests from the fourth.
+unsafe fn string heardOutAtRest() {
+    Case k = Case.make();
+    k.quanta = 3000;
+    k.play(p: Play.of(start: 0, frames: 336000, channels: 2, level: 0.01));
+    Run run = Run.make();
+    string why = asReference(k: k, run: run);
+    if (!why.isEmpty()) { return why; }
+    int64 rests = restsFrom(run: run, from: 2625);
+    return rests == 2628 ? "" : "its kernel rested at quantum ${rests}, where the fourth of the silence, 2,628, was due";
+}
+
+// One never fed keeps its make's state: its kernel runs in no quantum before its input's first, a second into the
+// render at frame 48,200, inside a quantum, and from it on it is a reference made then, whose first sound starts from
+// the spec's detector of 0, where one rendered through the silence would have risen to rest.
+unsafe fn string neverFed() {
+    Case k = Case.make();
+    k.quanta = 470;
+    k.play(p: Play.of(start: 48200, frames: 9800, channels: 2, level: 0.9));
+    Run run = Run.make();
+    string why = asReference(k: k, run: run);
+    if (!why.isEmpty()) { return why; }
+    int64 before = ranFrom(run: run, from: 0) - ranFrom(run: run, from: 376);
+    return before == 0 ? "" : "its kernel ran in ${before} quanta before its first sound";
+}
+
+// A parameter's change while it rests wakes it: a release of 0.05 set in the silence, after its kernel rested, runs
+// its kernel again, where the reference's state moves with it, and the second burst after is the reference's.
+unsafe fn string wakesAtRest() {
+    Case k = Case.make();
+    k.quanta = 4313;
+    k.play(p: Play.of(start: 0, frames: 24064, channels: 2, level: 0.9));
+    k.play(p: Play.of(start: 504064, frames: 24064, channels: 2, level: 0.9));
+    k.changeFrame = 3800 * 128;
+    k.changed = 4;
+    k.changedTo = 0.05;
+    Run run = Run.make();
+    string why = asReference(k: k, run: run);
+    if (!why.isEmpty()) { return why; }
+    int64 rests = restsFrom(run: run, from: 188);
+    if (rests < 0 || rests >= 3800) { return "its kernel rested at quantum ${rests}, where one before the change at 3,800 was due"; }
+    bool woke = run.ranAt(quantum: 3800);
+    return woke ? "" : "its kernel did not run at quantum 3,800, where the release changed while it rested";
+}
+
+// Its state is drawn at its make from the context's memory: one block of its 24 floats and its delay lines, 288 frames
+// at 48 kHz for each of the two channels a node carries, in float, 2,496 bytes, where a gain draws none; with no room
+// the make is OutOfMemory and nothing changes; and given back at the update that reads the node freed. At 44.1 kHz its
+// lines are 264 frames, 2,304 bytes.
+unsafe fn string stateDrawn() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    UnsafePtr<int64> c = addr(of: cells[0]);
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 1280, sampleRate: 48000);
+    o.memory = countedIn(cells: c);
+    o.nodeCapacity = 4;
+    o.channelCapacity = 2;
+    o.framesPerUpdate = 128;
+    o.parameterCapacity = 8;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) {
+        case Ok(value: x): give x;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    int64 blocks = c[0];
+    int64 bytes = c[1];
+    cells[3] = bytes + 2495;
+    {
+        Result<DynamicsCompressorNode, AudioError> refused = DynamicsCompressorNode.make(context: context, options: DynamicsCompressorOptions.make());
+        string n = match (give refused) { case Ok(value: x): "Ok"; case Err(error: e): named(e: e); };
+        if (n != "OutOfMemory") { return "a compressor with no room answered ${n} where OutOfMemory was due"; }
+    }
+    if (c[0] != blocks || c[1] != bytes) { return "the refused make left memory drawn"; }
+    isize rows = rowsHeldIn(context: context);
+    if (rows != 0) { return "the refused make left ${rows} rows held"; }
+    cells[3] = -1;
+    {
+        Result<DynamicsCompressorNode, AudioError> mc = DynamicsCompressorNode.make(context: context, options: DynamicsCompressorOptions.make());
+        DynamicsCompressorNode node = match (give mc) { case Ok(value: n): give n; case Err(error: e): { return "the compressor was refused"; } };
+        int64 more = c[1] - bytes;
+        int64 drawn = c[0] - blocks;
+        if (drawn != 1 || more != 2496) { return "the compressor's make drew ${drawn} blocks of ${more} bytes where one of 2,496 was due"; }
+    }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    int64 k = 0;
+    while (k < 4 && c[1] != bytes) {
+        context.update();
+        k = k + 1;
+    }
+    int64 left = c[1] - bytes;
+    if (left != 0) { return "the updates after its freeing left ${left} bytes of its state drawn"; }
+    InlineArray<int64>#(4) slow = [0; (4)];
+    slow[3] = -1;
+    OfflineAudioContextOptions w = OfflineAudioContextOptions.make(length: 128, sampleRate: 44100);
+    w.memory = countedIn(cells: addr(of: slow[0]));
+    w.channelCapacity = 2;
+    w.nodeCapacity = 4;
+    w.parameterCapacity = 8;
+    Result<OfflineAudioContext, AudioError> mw = OfflineAudioContext.make(options: w);
+    OfflineAudioContext at44 = match (give mw) {
+        case Ok(value: x): give x;
+        case Err(error: e): { string n = named(e: e); return "the 44.1 kHz context was refused: ${n}"; }
+    };
+    int64 before = slow[1];
+    Result<DynamicsCompressorNode, AudioError> m44 = DynamicsCompressorNode.make(context: at44, options: DynamicsCompressorOptions.make());
+    if (m44.isErr()) { return "the 44.1 kHz context's compressor was refused"; }
+    int64 drew = slow[1] - before;
+    return drew == 2304 ? "" : "at 44.1 kHz, the compressor's make drew ${drew} bytes where 2,304 were due";
+}
+
+// A released compressor is kept while its delay lines sound, and no longer: a mono play of 200 frames into it, both
+// released before the first update. The source's end frees it at the third quantum and keeps the compressor; the
+// quantum after which its input has been silent for its look-ahead, the fifth, makes the walk due, which frees it at
+// the next; and the walk as it was agrees at every quantum.
+unsafe fn string releasedKept() {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 2048, sampleRate: 48000);
+    o.numberOfChannels = 1;
+    o.channelCapacity = 1;
+    o.nodeCapacity = 8;
+    o.framesPerUpdate = 128;
+    o.parameterCapacity = 16;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) {
+        case Ok(value: x): give x;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    checkWalksIn(context: context);
+    {
+        Result<DynamicsCompressorNode, AudioError> mc = DynamicsCompressorNode.make(context: context, options: DynamicsCompressorOptions.make());
+        DynamicsCompressorNode node = match (give mc) { case Ok(value: n): give n; case Err(error: e): { return "the compressor was refused"; } };
+        AudioDestinationNode d = context.destination();
+        string why = takes(r: node.connect(destination: d), what: "the compressor's connect");
+        if (!why.isEmpty()) { return why; }
+        Optional<AudioBufferSourceNode> s = playOf(context: context, node: node, p: Play.of(start: 0, frames: 200, channels: 1, level: 0.9),
+                                                   rate: 48000);
+        if (s.isNone()) { return "the play was refused"; }
+    }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest request = match (give started) { case Ok(value: x): give x; case Err(error: e): { return "the render was refused"; } };
+    InlineArray<int64>#(16) heldAt = [0; (16)];
+    isize q = 0;
+    while (q < 16) {
+        context.update();
+        heldAt[q] = cast<int64>(audioHeldIn(context: context));
+        q = q + 1;
+    }
+    q = 0;
+    while (q < 16) {
+        int64 want = q < 2 ? 2 : (q <= 4 ? 1 : 0);
+        int64 held = heldAt[q];
+        if (held != want) { return "after quantum ${q}, the audio side held ${held} nodes where ${want} were due"; }
+        q = q + 1;
+    }
+    Optional<int64> wrong = walkMismatchesIn(context: context);
+    int64 w = match (wrong) { case Some(value: n): n; case None: -2; };
+    return w == 0 ? "" : "the walk as it was disagreed with the lifetime walk at ${w} slots";
+}
+
+// Muted in a cycle, it is put back as its make left it once it was ever fed, so it starts afresh should the cycle open:
+// muted while its delay lines ring, its tail cut, and muted once they are empty, its state still settling.
+unsafe fn string mutedAfresh() {
+    string ringing = mutedAfreshAt(at: 4);
+    if (!ringing.isEmpty()) { return "muted while its lines ring: ${ringing}"; }
+    string settling = mutedAfreshAt(at: 8);
+    return settling.isEmpty() ? "" : "muted while its state settles: ${settling}";
+}
+
+// A burst of 4 quanta into it, silence until quantum `at`, then 4 quanta in a cycle through a gain it feeds and that
+// feeds it, which mutes both, then the cycle opened and a second burst: every quantum before `at` is the reference's,
+// the muted quanta silent, and the second burst a reference's made at its start.
+unsafe fn string mutedAfreshAt(int64 at) {
+    int64 quanta = at + 12;
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: quanta * 128, sampleRate: 48000);
+    o.numberOfChannels = 2;
+    o.channelCapacity = 2;
+    o.nodeCapacity = 8;
+    o.framesPerUpdate = 128;
+    o.parameterCapacity = 16;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) {
+        case Ok(value: x): give x;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    Result<DynamicsCompressorNode, AudioError> mc = DynamicsCompressorNode.make(context: context, options: DynamicsCompressorOptions.make());
+    DynamicsCompressorNode node = match (give mc) { case Ok(value: n): give n; case Err(error: e): { return "the compressor was refused"; } };
+    AudioDestinationNode d = context.destination();
+    string why = takes(r: node.connect(destination: d), what: "the compressor's connect");
+    if (!why.isEmpty()) { return why; }
+    Play first = Play.of(start: 0, frames: 512, channels: 2, level: 0.9);
+    Play second = Play.of(start: (at + 4) * 128, frames: 1024, channels: 2, level: 0.9);
+    Optional<AudioBufferSourceNode> a = playOf(context: context, node: node, p: first, rate: 48000);
+    Optional<AudioBufferSourceNode> b = playOf(context: context, node: node, p: second, rate: 48000);
+    if (a.isNone() || b.isNone()) { return "a play was refused"; }
+    Optional<GainNode> mg = gainIn(context: context);
+    GainNode g = match (give mg) { case Some(value: n): give n; case None: { return "the gain was refused"; } };
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest request = match (give started) { case Ok(value: x): give x; case Err(error: e): { return "the render was refused"; } };
+    int64 q = 0;
+    while (q < quanta) {
+        if (q == at) {
+            why = takes(r: node.connect(destination: g), what: "the compressor's connect to the gain");
+            if (why.isEmpty()) { why = takes(r: g.connect(destination: node), what: "the gain's connect back"); }
+        }
+        if (q == at + 4) { why = takes(r: g.disconnect(), what: "the gain's disconnect"); }
+        if (!why.isEmpty()) { return why; }
+        context.update();
+        q = q + 1;
+    }
+    RenderStatus status = request.poll();
+    Optional<AudioBuffer> rb = match (give status) {
+        case Ready(buffer: x): Optional::Some(value: give x);
+        case Pending(framesRendered: n): Optional::None;
+        case Suspended(framesRendered: n): Optional::None;
+    };
+    AudioBuffer out = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    Reference before = Reference.make(channels: 2, rate: 48000);
+    Reference afresh = Reference.make(channels: 2, rate: 48000);
+    InlineArray<float32>#(256) input = [0.0; (256)];
+    InlineArray<float32>#(256) output = [0.0; (256)];
+    InlineArray<float32>#(128) got = [0.0; (128)];
+    Settings s = Settings.make();
+    q = 0;
+    while (q < quanta) {
+        bool muted = q >= at && q < at + 4;
+        Play p = q < at + 4 ? first : second;
+        int64 f = 0;
+        while (f < 128) {
+            int64 frame = q * 128 + f;
+            bool on = frame >= p.start && frame < p.start + p.frames;
+            input[f] = on ? sampleOf(p: p, channel: 0, frame: frame) : 0;
+            input[128 + f] = on ? sampleOf(p: p, channel: 1, frame: frame) : 0;
+            f = f + 1;
+        }
+        if (q < at) {
+            before.quantum(input: cast<UnsafeConstPtr<float32>>(addr(of: input[0])), output: addr(of: output[0]), channels: 2, s: s);
+        }
+        if (q >= at + 4) {
+            afresh.quantum(input: cast<UnsafeConstPtr<float32>>(addr(of: input[0])), output: addr(of: output[0]), channels: 2, s: s);
+        }
+        int32 ch = 0;
+        while (ch < 2) {
+            borrow got.viewMut() as v {
+                Result<Unit, AudioError> c = out.copyFromChannel(destination: v, channelNumber: ch, bufferOffset: q * 128);
+            }
+            f = 0;
+            while (f < 128) {
+                float32 w = muted ? 0 : output[cast<int64>(ch) * 128 + f];
+                float32 gv = got[f];
+                if (bitcast<uint32>(gv) != bitcast<uint32>(w)) {
+                    int64 frame = q * 128 + f;
+                    return "channel ${ch} at frame ${frame} held ${gv} where ${w} was due";
+                }
+                f = f + 1;
+            }
+            ch = ch + 1;
+        }
+        q = q + 1;
+    }
+    return "";
+}
+
+// Its detector is held at 1, as WebKit's is: at a ratio of 1 the curve's attenuation, its float rounding, lands above 1
+// at about half the levels just over the threshold, so a steady level there would draw the detector past 1, where asin
+// is not a number. The level is the one of the 100,000 floats from a threshold of -50 dB up that the reference's own
+// curve, at a knee of 30, attenuates most above 1, from just under its 0.0031623, held for a second, every sample and
+// reading the reference's.
+unsafe fn string detectorHeld() {
+    float32 threshold = -50;
+    float32 knee = 30;
+    float32 ratio = 1;
+    float32 x = 0.0031622;
+    float32 level = x;
+    float32 most = 1;
+    int32 i = 0;
+    while (i < 100000) {
+        x = bitcast<float32>(bitcast<uint32>(x) + 1);
+        float32 a = audiotests_compressor_attenuation(threshold: threshold, knee: knee, ratio: ratio, level: x);
+        if (a > most) {
+            most = a;
+            level = x;
+        }
+        i = i + 1;
+    }
+    if (!(most > 1.00002)) { return "no level over the threshold attenuates past 1.00002, the most ${most} at ${level}"; }
+    Case k = Case.make();
+    k.quanta = 375;
+    k.settings.threshold = threshold;
+    k.settings.knee = knee;
+    k.settings.ratio = ratio;
+    Play p = Play.of(start: 0, frames: 48000, channels: 2, level: level);
+    p.steady = true;
+    k.play(p: p);
+    Run run = Run.make();
+    return asReference(k: k, run: run);
+}
+
+// Its knee's exponential is taken in float64 and rounded to float, as Chromium's is: musl's expf differs from it at
+// about one argument in 11,500, and at a threshold of -4 dB, a knee of 29 and a ratio of 12 the automatic makeup gain
+// the curve gives is one of them, 0.0756603628 dB, where expf's would be 0.0756613836. Its make's makeupGain, each
+// quantum's, and every sample are the reference's.
+unsafe fn string kneeInDouble() {
+    Case k = Case.make();
+    k.quanta = 64;
+    k.settings.threshold = -4;
+    k.settings.knee = 29;
+    k.settings.ratio = 12;
+    k.play(p: Play.of(start: 0, frames: 6144, channels: 2, level: 0.9));
+    Run run = Run.make();
+    return asReference(k: k, run: run);
+}
+
+// A value past its range is heard as the range's end, as Chromium clamps a parameter's value before its kernel reads it:
+// a threshold of -200 dB as -100, a knee of 90 dB as 40 and a ratio of 50 as 20; a threshold of 6 dB as 0, a knee of -5
+// as 0, a ratio of 0.5 as 1, an attack of 3 s and a release of 2 s as 1; and a release of -1 s as 0. Each is a run of
+// its own, its automatic makeup gain the reference's at the range's ends.
+unsafe fn string pastRange() {
+    InlineArray<Settings>#(3) set = [Settings.make(); (3)];
+    InlineArray<Settings>#(3) heard = [Settings.make(); (3)];
+    set[0].threshold = -200;
+    set[0].knee = 90;
+    set[0].ratio = 50;
+    heard[0].threshold = -100;
+    heard[0].knee = 40;
+    heard[0].ratio = 20;
+    set[1].threshold = 6;
+    set[1].knee = -5;
+    set[1].ratio = 0.5;
+    set[1].attack = 3;
+    set[1].release = 2;
+    heard[1].threshold = 0;
+    heard[1].knee = 0;
+    heard[1].ratio = 1;
+    heard[1].attack = 1;
+    heard[1].release = 1;
+    set[2].release = -1;
+    heard[2].release = 0;
+    isize c = 0;
+    while (c < 3) {
+        Case k = Case.make();
+        k.quanta = 300;
+        k.settings = set[c];
+        k.heardOtherwise = true;
+        k.heard = heard[c];
+        k.play(p: Play.of(start: 0, frames: 12032, channels: 2, level: 0.9));
+        k.play(p: Play.of(start: 24064, frames: 12032, channels: 2, level: 1));
+        Run run = Run.make();
+        string why = asReference(k: k, run: run);
+        if (!why.isEmpty()) { return "run ${c}: ${why}"; }
+        c = c + 1;
+    }
+    return "";
+}
+
+// At another rate, its look-ahead, its meter's constant and its envelope's frames are that rate's: at 44.1 kHz, a stereo
+// burst and its tail are the reference's at 44.1 kHz, bit for bit, its look-ahead 264 frames.
+unsafe fn string atAnotherRate() {
+    Case k = Case.make();
+    k.rate = 44100;
+    k.quanta = 200;
+    k.play(p: Play.of(start: 0, frames: 12800, channels: 2, level: 0.9));
+    Run run = Run.make();
+    return asReference(k: k, run: run);
+}
+
+// ---- the golden -------------------------------------------------------------------------------------------------------
+
+// The compressor's golden: three seconds of stereo bursts at 0.9, 0.2, 1 and 0.5 through a compressor at a threshold of
+// -40 dB, a knee of 6, a ratio of 8, an attack of 2 ms and a release of 150 ms, its makeup gain automatic, its release
+// ramped to 0.4 s a second in. Held to the C reference bit for bit, then to its golden.
+unsafe fn void compressionGolden(ref Tally t) {
+    string name = "compressor: a scene of bursts through a compressor is the C reference's, bit for bit";
+    Case k = Case.make();
+    k.quanta = 1125;
+    k.settings.threshold = -40;
+    k.settings.knee = 6;
+    k.settings.ratio = 8;
+    k.settings.attack = 0.002;
+    k.settings.release = 0.15;
+    k.play(p: Play.of(start: 0, frames: 19200, channels: 2, level: 0.9));
+    k.play(p: Play.of(start: 28800, frames: 19200, channels: 2, level: 0.2));
+    k.play(p: Play.of(start: 57600, frames: 28800, channels: 2, level: 1));
+    k.play(p: Play.of(start: 105600, frames: 19200, channels: 2, level: 0.5));
+    k.changeFrame = 48000;
+    k.changed = 4;
+    k.changedTo = 0.4;
+    Run run = Run.make();
+    string why = asReference(k: k, run: run);
+    t.verdict(name: name, why: why);
+    Optional<AudioBuffer> rb = run.taken();
+    match (give rb) {
+        case Some(value: b): { golden(t: t, test: "compressor", buffer: b); }
+        case None: { }
+    };
+}
+
+unsafe fn void compressorTests(ref Tally t) {
+    t.verdict(name: "compressor: its parameters are Web Audio's, its automatic makeupGain the reference's", why: itsParameters());
+    t.verdict(name: "compressor: its options set its parameters, a set makeupGain taking its calls, as a copy's does", why: itsOptions());
+    t.verdict(name: "compressor: an option not finite at the make is Range, changing nothing", why: notFinite());
+    t.verdict(name: "compressor: an automatic makeupGain refuses every change as InvalidState", why: automaticLocked());
+    t.verdict(name: "compressor: its first 100 ms of noise at its defaults are Chrome 157's own, bit for bit", why: chromeAnchor());
+    t.verdict(name: "compressor: at its defaults and each corner of its parameters it is the C reference's, bit for bit",
+              why: atTheCorners());
+    t.verdict(name: "compressor: every channel of its input, one gain set by the loudest, as many out as in", why: everyChannel());
+    t.verdict(name: "compressor: a channel its input no longer carries has its delay line cleared", why: channelsShrink());
+    t.verdict(name: "compressor: its parameters are k-rate, a set inside a quantum heard from the next", why: kRate());
+    t.verdict(name: "compressor: each parameter set between quanta is heard from the next", why: eachChanged());
+    t.verdict(name: "compressor: a value past its range is heard as the range's end", why: pastRange());
+    t.verdict(name: "compressor: its detector is held at 1 where the curve's rounding attenuates past 1", why: detectorHeld());
+    t.verdict(name: "compressor: its knee's exponential is taken in float64, as Chromium's is", why: kneeInDouble());
+    t.verdict(name: "compressor: at 44.1 kHz its look-ahead, meter and envelope are that rate's, the reference's", why: atAnotherRate());
+    t.verdict(name: "compressor: it runs until its state rests, its kernel then passed, ten silent seconds the reference's",
+              why: restsUntilFed());
+    t.verdict(name: "compressor: its delay lines are heard out before it rests, even where its state rests already",
+              why: heardOutAtRest());
+    t.verdict(name: "compressor: one never fed keeps its make's state, its kernel passed until its first sound", why: neverFed());
+    t.verdict(name: "compressor: a parameter changed while it rests wakes it", why: wakesAtRest());
+    t.verdict(name: "compressor: its state is drawn at its make, OutOfMemory with no room, and given back once it is freed",
+              why: stateDrawn());
+    t.verdict(name: "compressor: released, kept while its delay lines sound and freed after, the walk as it was agreeing",
+              why: releasedKept());
+    t.verdict(name: "compressor: muted in a cycle it is put back as made, starting afresh once the cycle opens", why: mutedAfresh());
+    compressionGolden(t: t);
+}

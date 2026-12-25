@@ -23,6 +23,9 @@
 //   IDL's `TypeError` for a value not finite); a full backlog is `TooManyCommands`; a full pool is `TooManyEvents`.
 // - **A curve's values are copied at the call** (decisions 43 and 44), into a block the context keeps for its audio side
 //   until that reports the curve has left (decision 51). `automationRate` comes with the synth (decision 41).
+// - **A parameter its node sets** (`readOnly`, a compressor's automatic `makeupGain`, decision 131) refuses every call
+//   that would change it as `InvalidState`, Web Audio's `InvalidStateError`, before any other refusal, changing nothing;
+//   its smoothing time's set too, since it can never set a value. Its value reads what the node set.
 
 import { audio::graph::NodeHold, AudioError, std::collections::ConstView };
 
@@ -37,6 +40,7 @@ type resource AudioParam implements Copyable<This>(bare: give) {
     float32 fallback = 1;
     float32 least = -MOST_POSITIVE;
     float32 most = MOST_POSITIVE;
+    bool locked = false;
 
     // The node's parameter `index`, holding its row, unbounded; the package's nodes make theirs.
     public ctor of(NodeHold hold, int32 index, float32 defaultValue) {
@@ -54,12 +58,29 @@ type resource AudioParam implements Copyable<This>(bare: give) {
         this.most = maxValue;
     }
 
+    // The same, set by its node alone: every call that would change it is `InvalidState`.
+    public ctor readOnly(NodeHold hold, int32 index, float32 defaultValue, float32 minValue, float32 maxValue) {
+        this.hold = give hold;
+        this.index = index;
+        this.fallback = defaultValue;
+        this.least = minValue;
+        this.most = maxValue;
+        this.locked = true;
+    }
+
     public ctor copy(ref AudioParam source) {
         this.hold = copy source.hold;
         this.index = source.index;
         this.fallback = source.fallback;
         this.least = source.least;
         this.most = source.most;
+        this.locked = source.locked;
+    }
+
+    // `InvalidState` for a parameter its node sets, else nothing.
+    const fn Optional<AudioError> lockedOut() {
+        if (this.locked) { return Optional::Some(value: AudioError::InvalidState); }
+        return Optional::None;
     }
 
     // Web Audio's `defaultValue`, `minValue` and `maxValue`: an unbounded parameter's range is the finite float32s.
@@ -74,28 +95,35 @@ type resource AudioParam implements Copyable<This>(bare: give) {
 
     // Web Audio's `value` setter: `setValueAtTime(value, currentTime)`, and `[[current value]]` set at once when taken;
     // with a smoothing time above 0, `linearRampToValue(value, smoothingTime())` instead (decision 108).
-    public fn Result<Unit, AudioError> setValue(float32 value) { return this.hold.setParamValue(index: this.index, value: value); }
+    public fn Result<Unit, AudioError> setValue(float32 value) {
+        match (this.lockedOut()) { case Some(value: e): { return Result::Err(error: e); } case None: { } };
+        return this.hold.setParamValue(index: this.index, value: value);
+    }
 
     // Web Audio's `setValueAtTime(value, startTime)`: the value from `startTime`'s frame.
     public fn Result<Unit, AudioError> setValueAtTime(float32 value, float64 startTime) {
+        match (this.lockedOut()) { case Some(value: e): { return Result::Err(error: e); } case None: { } };
         return this.hold.setValueAtTime(index: this.index, value: value, startTime: startTime);
     }
 
     // Web Audio's `linearRampToValueAtTime(value, endTime)`: a straight line from the event before it to `value` at
     // `endTime`'s frame. With no event before it, it starts from the current value at `currentTime`.
     public fn Result<Unit, AudioError> linearRampToValueAtTime(float32 value, float64 endTime) {
+        match (this.lockedOut()) { case Some(value: e): { return Result::Err(error: e); } case None: { } };
         return this.hold.rampTo(index: this.index, value: value, endTime: endTime, exponential: false);
     }
 
     // Web Audio's `exponentialRampToValueAtTime(value, endTime)`: an exponential curve from the event before it to
     // `value` at `endTime`'s frame; `value` 0 is `Range`, and a start of 0, or of the other sign, holds until the end.
     public fn Result<Unit, AudioError> exponentialRampToValueAtTime(float32 value, float64 endTime) {
+        match (this.lockedOut()) { case Some(value: e): { return Result::Err(error: e); } case None: { } };
         return this.hold.rampTo(index: this.index, value: value, endTime: endTime, exponential: true);
     }
 
     // Web Audio's `setTargetAtTime(target, startTime, timeConstant)`: from `startTime`'s frame the value approaches
     // `target`, by e^(−t/timeConstant); a time constant of 0 jumps to it, and one below 0 is `Range`.
     public fn Result<Unit, AudioError> setTargetAtTime(float32 target, float64 startTime, float32 timeConstant) {
+        match (this.lockedOut()) { case Some(value: e): { return Result::Err(error: e); } case None: { } };
         return this.hold.targetAt(index: this.index, target: target, startTime: startTime, timeConstant: timeConstant);
     }
 
@@ -105,39 +133,48 @@ type resource AudioParam implements Copyable<This>(bare: give) {
     // it. Its values take a place among the context's buffers, `TooManyBuffers` with none left, and a block of its
     // memory, `OutOfMemory` with no room, until the render is past them (decisions 44 and 51).
     public unsafe fn Result<Unit, AudioError> setValueCurveAtTime(ConstView<float32> values, float64 startTime, float64 duration) {
+        match (this.lockedOut()) { case Some(value: e): { return Result::Err(error: e); } case None: { } };
         return this.hold.curveAt(index: this.index, values: values, startTime: startTime, duration: duration);
     }
 
     // Web Audio's `cancelScheduledValues(cancelTime)`: every event at or after `cancelTime`'s frame is cut, a ramp
     // running then included, and the value is what the events left compute.
     public fn Result<Unit, AudioError> cancelScheduledValues(float64 cancelTime) {
+        match (this.lockedOut()) { case Some(value: e): { return Result::Err(error: e); } case None: { } };
         return this.hold.cancelFrom(index: this.index, cancelTime: cancelTime);
     }
 
     // Web Audio's `cancelAndHoldAtTime(cancelTime)`: every event after `cancelTime`'s frame is cut, and the value there
     // held: a ramp running then ends there at the value it had reached, and a `setTargetAtTime` stops there.
     public fn Result<Unit, AudioError> cancelAndHoldAtTime(float64 cancelTime) {
+        match (this.lockedOut()) { case Some(value: e): { return Result::Err(error: e); } case None: { } };
         return this.hold.cancelAndHold(index: this.index, cancelTime: cancelTime);
     }
 
     // A change from now (decision 108): `cancelAndHoldAtTime` where its command lands.
-    public fn Result<Unit, AudioError> cancelAndHold() { return this.hold.holdNow(index: this.index); }
+    public fn Result<Unit, AudioError> cancelAndHold() {
+        match (this.lockedOut()) { case Some(value: e): { return Result::Err(error: e); } case None: { } };
+        return this.hold.holdNow(index: this.index);
+    }
 
     // A change from now (decision 108): held where its command lands, then a straight line from the value there to
     // `value` over `duration` seconds.
     public fn Result<Unit, AudioError> linearRampToValue(float32 value, float64 duration) {
+        match (this.lockedOut()) { case Some(value: e): { return Result::Err(error: e); } case None: { } };
         return this.hold.rampNow(index: this.index, value: value, duration: duration, exponential: false);
     }
 
     // A change from now (decision 108): held where its command lands, then an exponential curve from the value there to
     // `value` over `duration` seconds.
     public fn Result<Unit, AudioError> exponentialRampToValue(float32 value, float64 duration) {
+        match (this.lockedOut()) { case Some(value: e): { return Result::Err(error: e); } case None: { } };
         return this.hold.rampNow(index: this.index, value: value, duration: duration, exponential: true);
     }
 
     // A change from now (decision 108): held where its command lands, then from there approaching `target`, by
     // e^(−t/timeConstant).
     public fn Result<Unit, AudioError> setTarget(float32 target, float32 timeConstant) {
+        match (this.lockedOut()) { case Some(value: e): { return Result::Err(error: e); } case None: { } };
         return this.hold.targetNow(index: this.index, target: target, timeConstant: timeConstant);
     }
 
@@ -149,6 +186,7 @@ type resource AudioParam implements Copyable<This>(bare: give) {
 
     // Sets the smoothing time: `Range` for one below 0, not finite or of 2^51 frames, changing nothing.
     public fn Result<Unit, AudioError> setSmoothingTime(float64 smoothingTime) {
+        match (this.lockedOut()) { case Some(value: e): { return Result::Err(error: e); } case None: { } };
         return this.hold.setParamSmoothing(index: this.index, smoothingTime: smoothingTime);
     }
 }

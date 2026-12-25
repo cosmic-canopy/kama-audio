@@ -1316,18 +1316,49 @@ natively. What it built is SPEC.md; how, session by session, follows.
          less and 40 more isolated.
        - **The times still owed:** the load read 4 to 24, kama's own session building and testing in the Mac's
          container.
+       - **CI on `9592a4c`** (run 51664189306): Windows and macOS green, Linux red on sfx's record alone, 33,533,730
+         instructions a second, 392 over it (0.0012 %), the loop's at its new one. Counted in the container on aarch64,
+         `9592a4c` is 34,392 a pass of the scene fewer than `9e73965` (`Engine.render` 29,389 fewer, `panOf` 9,398
+         fewer, `levelAndPlace` 3,675 more), and no play or make function moved, so `467b76c`'s refusals cost a pass
+         nothing: x86_64's clang compiles the panning loop otherwise. CI's count recorded with that reason (`e4b2044`).
+         CI on `e4b2044` (run 51676781234) green on Linux and Windows, macOS's job never acquired by GitHub's hosted
+         runners, as on the two runs before, its capacity's notice said.
+       - **Step 5b built, test-first: a node's state, `BiquadFilterNode` and its tail** (`6f95ad0`):
+         - *the state:* drawn from the context's memory at the make, sized by the kind and the most channels a node
+           carries, `OutOfMemory` with no room and nothing changed; its address crossing in `Command::Made`; given back
+           once `poll` reads the node freed. On the page route the far side draws its own where the make lands
+           (`Far.land`), and gives it back in the quantum whose post reports the node freed. A make it has no room for
+           is refused and counted there, and its release is answered with a `Freed` of its own, so the program side's
+           row comes back, which would otherwise have leaked.
+         - *the filter:* the eight types by the cookbook's coefficients in float64 with both browsers' limits; its four
+           parameters a-rate, each clamped to its range where the render uses it; its type an attribute. Coefficients
+           once a steady quantum and at every frame otherwise, only on a change; direct form I in float64, rounded
+           once; `getFrequencyResponse`.
+         - *the tail:* it rings until its state is silent, denormals flushed at each quantum's end, a channel its input
+           no longer carries cleared; the lifetime walk keeps a released filter while it rings. The walk's random
+           graphs found a released filter muted in a cycle held for good, since a muted node is never rendered, so its
+           ring never ended: a muted filter now ends its tail where it is muted, making the walk due once released.
+         - *held by* 18 `biquad` cases, 7 of the 13 first written red against a stub that passed its input through,
+           and the `biquad` golden, its error 5.8e-16 of the reference's power (−152.3 dB), held within 1e-15; the page
+           route's two; and filters in the random graphs of the rest oracle and the lifetime walk.
+         - *proved by* 68 mutations: 66 caught and two equivalent. Five cases were added and one changed for seven at
+           first missed, with nine mutations more to prove them, and one line no case could notice was taken out.
+         - *its costs:* a context 64 B a node row more natively and 48 on wasm32, 2,930,092 B at the loop's options and
+           2,859,592 on wasm32. The engine's render carries the filter whatever a program makes: the loop's web code
+           5,895 B more on its page build, 5,926 without WAV and 2,879 isolated, of which the filter's render is 1,736
+           and the program side's draw 81; sfx's 6,152 and 3,252. The gate green in 39 min.
        - **Next:**
-         1. **CI on `9592a4c`** (run 51664189306): sfx's count on the Linux job should be at or under its record, and
-            the loop's at its new one; if under, lower sfx's from CI's count, as the check says. macOS's job runs the
-            stereo panner for the first time there.
+         1. **CI on `6f95ad0`:** the Linux job's instruction counts may move, the render's match on a node's kind
+            gaining an arm: explain any move in the container, as for `6842cad`, then record CI's count with its
+            reason. If GitHub's hosted runners take macOS's job, it runs the stereo panner and the filter there for
+            the first time.
          2. **The loop's times and sfx's on a quiet machine,** with the reasons since their last records: the kept
             order, the voice node, the work that follows what changed, the pool, AUD-53, the virtual voices, the bed,
-            the cooldown, sfx's records, the stereo panner and the makes' checks.
-         3. **AUD-30's second part, step 5b** (ROADMAP_DETAIL.md § AUD-30): a node's state drawn at its make, then
-            `BiquadFilterNode` and its tail, decision 128's rules: the state's address crossing in the `Made` command,
-            the page route's far side drawing its own at the flush's arrival as it draws an install's samples
-            (`Far.arrive`, kept by node slot as its blocks are by buffer slot), given back once the node is freed; the
-            eight types, `getFrequencyResponse`, and the tail joining `canSound` and the walk.
+            the cooldown, sfx's records, the stereo panner, the makes' checks and the filter.
+         3. **AUD-30's second part, step 5c** (ROADMAP_DETAIL.md § AUD-30): a bus's effect chain, its names asked
+            first, FMOD's `addDSP`/`removeDSP` and Godot's `add_bus_effect`/`remove_bus_effect` read before the
+            question; then sfx's buses use the stereo panner and the filter, its golden and its records raised with
+            their reasons, and FEATURES' Biquad filters and Stereo panner rows built with sfx's budget.
 
        **At the session of 2026-12-23** (the owner: "lets start the next session", and a summary of what remains for
        audio in kyoten, with an estimate of sessions; asked step 4's three questions, the owner took the recommended
@@ -7759,6 +7790,16 @@ Those questions stay in kyoten's `audio.md`.
        - for the tail, Chromium's tail time, computed from the coefficients at each change (the impulse response below
          1/32768, a root finder for a repeated pole), capped at 30 s, after which the state is cleared: it frees a filter
          sooner, but cuts its ring below 16-bit resolution rather than at silence, and costs a computation at each change.
+     - **Applied in step 5b (2026-12-24),** two rules the decision left to its part, each forced by what it decided:
+       - **A make the far side has no room for** is refused and counted at its landing, as decided, and so is every
+         command naming that node but its release, which the far side answers itself, reporting the node freed at its
+         next post. Without it the program side's row would stay held for the context's life: the audio side never
+         held the node, so it never reports it freed, and the program side frees a row only on that report.
+       - **A filter muted in a cycle ends its tail there:** a muted node is passed over by the render, so its state
+         would never fall silent and the walk would keep it, released, for good. Its state is cleared where the search
+         mutes it, so it starts from silence should the cycle open, and the walk is due if it is released. The random
+         graphs of the lifetime walk's oracle found it, a released filter still held 120 quanta after everything was
+         let go.
 
 ## Where the truth is
 

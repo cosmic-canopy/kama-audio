@@ -709,6 +709,20 @@
           37548363
         ],
         "why": "CI's Linux job on d07dafd (run 51822498551), its code 90e9b1d's: 4,014,348 a second over 6f95ad0's count (11.97 %), AUD-30's step 5c (decision 129): the steps' bus carries a lowpass and the stereo panner, which render every quantum the bus sounds; its runs recorded as the median the job's notice gives. Counted in kama-dev's Ubuntu 24.04 on aarch64 with symbols kept, 90e9b1d's scene is 19,188,168 instructions a pass more than 3f9f236's: the input every bus is made with 1,033,564 (0.7 %), its gain held at 1 leaving its block as it is (90e9b1d), and the two effects 18,154,604 (12.0 %), among them the stereo panner's 3.9 million, the filter's 5.8 million and mixInto's 6.2 million."
+      },
+      {
+        "date": "2026-12-25",
+        "kama": "0.9.1136+g856223c0",
+        "arch": "x86_64",
+        "cc": "clang 21.1.8",
+        "libc": "glibc 2.43",
+        "valgrind": "valgrind-3.26.0",
+        "runs": [
+          58124568,
+          58124568,
+          58124568
+        ],
+        "why": "CI's Linux job on 3ce89eb (run 51856529531): 20,576,205 a second over d07dafd's count (54.80 %), its runs recorded as the median the job's notice gives. Two commits moved it. 3ec0dba, AUD-30's step 5d (decision 131), whose Linux job counted 13,134 a second more (35 a quantum) in a scene that made no compressor: counted by function in kama-dev's Ubuntu 24.04 on aarch64 with symbols kept, 166,287 instructions a two-pass more than 262aaba, the count of the compressors whose kernel ran reset each quantum (2,250 in render and 2,250 in stageSnapshot), the walk of the tails still ringing after the order (ringsAfter, 24,420), the render's dispatch's new arm (88,603) and the scene's update compiled otherwise (83k net), renderBiquad 26,938 fewer. Then 3ce89eb: sfx's master carries a compressor at Web Audio's defaults (decision 131, the owner's choice), so every quantum the master sounds runs WebKit's kernel over the whole mix, 20,563,071 a second here (54.75 %) and 121.1 M a two-pass (71 %) in the container."
       }
     ]
   }

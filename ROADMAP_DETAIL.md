@@ -284,7 +284,25 @@ kyoten's fps example (KYR-65).
        golden on every leg, a parameter its node sets refusing every change (SPEC.md § `audio::DynamicsCompressorNode`,
        § The compressor's render). `examples/sfx`'s master carries one at Web Audio's defaults, the owner's choice
        (decision 131), its golden recorded again; FEATURES' Compressor row partial, Web Audio's parameters built.*
-     - **5e. meters, peak and RMS as snapshots:** the API asked once the peers' meters are read.
+     - **5e. meters, peak and RMS as snapshots** (decision 132, 2026-12-25; RESEARCH.md § 24.9): `audio::MeterNode`, a
+       lower-tier node that passes its input through unchanged and meters every channel of it, up to the most a node
+       in its context carries. Its ballistics run on the audio side, a quantum at a time:
+       - the peak rises to the quantum's loudest sample at once, or by 10 dB each `attack` seconds, then holds for
+         `hold` seconds, then falls 10 dB each `release` seconds (0.85, IEC 60268-18's 20 dB in 1.7 s), and a
+         release of 0 reads the raw quantum;
+       - the RMS is the square root of an exponential average of each quantum's mean square, reading 99 % of a steady
+         level in `rmsTime` (0.3 s, the VU meter's), and 0 reads the raw quantum;
+       - the work is float64 and each reading is rounded once.
+
+       `peak(channel:)`, `rms(channel:)`, `loudestPeak()`, `loudestRms()` and `channels()` are linear, read from the
+       snapshot the last update took. They cross as values the render sets, as `reduction`'s do (decision 131), the
+       meter's kind carrying its context's channels so its readings fit them. The four times are attributes set at any
+       time (decision 106), `Range` below 0 or not finite. Its state is drawn at its make (decision 128). Its tail
+       runs while a reading is above 0, a level under 2^−24 (−144.5 dB) reading 0, so a meter left in silence rests.
+       `BusOptions.meter` puts one after a bus's level and `Bus.meter()` hands it out; `MixerOptions.master` is the
+       master's `BusOptions`. Its cases are held to the decision's formulas, IEC's fall and the VU's rise, a golden of
+       its readings one hash on every leg, the rest oracle's random graphs and the page route. sfx's use is asked once
+       it is built.
   6. **The mix:** sends and returns, before the fader and after it; ducking, a snapshot on an event and a sidechain
      compressor on a bus; game parameters and built-in parameters (distance, direction, elevation, speed). FEATURES:
      Sends and returns, Ducking, Game parameters, Built-in parameters.

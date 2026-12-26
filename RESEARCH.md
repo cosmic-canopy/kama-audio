@@ -3831,3 +3831,112 @@ defaults.
 | Unity | the last N samples | lost | none | one a call | a source, the listener | at the first call |
 | Unreal, Synesthesia | an analysis period | every result to the delegate | attack, release, hold | each, or averaged | an audio bus | started |
 | `AnalyserNode` | the last `fftSize` frames | lost | none | a mono down-mix | where it is connected | made |
+
+### 24.10 The peers' sends, ducking and parameters, as a shipped game runs them (2026-12-25; AUD-30's second part, step 6, decision 133)
+
+Read from each engine's own reference, and Godot's at source (`master` `1d0a6fe`, unmoved since § 24.9); copies of the
+pages in `.scratch/aud30-mix/peers/`, each folder's `SOURCES.md` naming them. FMOD's are 2.03.16's, from its
+documentation's CDN; Unreal's 5.9's, dev.epicgames.com's default, with 5.7's where they differ; Unity's 6000.3's.
+audiokinetic.com refused every new page (403 to a plain client), so Wwise's facts are those of the SDK pages saved for
+§ 24.9 (2026.1.5): its auto-ducking, its aux send's fields, a game parameter's interpolation and its built-in
+parameters' definitions are unread. Each fact is of what runs in a shipped game, authored or called; an editor's view
+is said so.
+
+- **Sends: where a copy is taken.**
+  - **FMOD Core:** `FMOD_DSP_TYPE_SEND` (`SEND_RETURNID`, `SEND_LEVEL` linear 0 to 1, 1 by default) into an
+    `FMOD_DSP_TYPE_RETURN`, which "adds one mix block of latency". Each channel group's fader is a DSP of its chain,
+    `FMOD_CHANNELCONTROL_DSP_HEAD` "closest to the output", `FADER`, and `TAIL` "closest to the input", so a unit
+    toward the head is post-fader and one toward the tail pre-fader (`core-api-channelcontrol`, `using-dsp-effects`
+    7.1, `advanced-topics` 10.8.2). **FMOD Studio:** a send "duplicates the audio signal at its position in the signal
+    chain", −∞ to +10 dB, −∞ by default, automatable by any parameter, Distance included; left of the fader it is
+    pre-fader, right of it it "will include gain or ducking from that fader"; an event's send goes to a return track
+    or a return bus, a bus's to a return bus, which takes no routed input (`mixing` 9.3, `glossary` 28.122 to 28.144).
+  - **Unity:** a Send unit "anywhere in the signal chain" of a group, its level in dB, to a Receive or a Duck Volume;
+    each group has one Attenuation unit, which "can be applied anywhere in the Effect Unit chain… useful for… Send and
+    Receive Units", so a Send's place against it makes it pre- or post-fader (AudioGroup Inspector, Mixer Specifics).
+  - **Unreal:** a sound's submix sends (`FSoundSubmixSendInfo`), a linear level, by hand or by distance between a
+    minimum and a maximum, at `ESubmixSendStage`'s `PreDistanceAttenuation` or `PostDistanceAttenuation`; bus sends
+    before the source's effects, after them, and in 5.9 after attenuation. A submix has "multiple inputs but only one
+    output", its parent, and no page sends a submix elsewhere.
+  - **Wwise:** auxiliary sends from a game object (`SetGameObjectAuxSendValues`), game-defined and user-defined, each
+    with its own distance curve (`AttenuationCurveID_VolumeAuxGameDef`, `_VolumeAuxUserDef`), after the distance
+    filters, marked "(pre send)" (`AkEnums.h` 151 to 183). Pre- or post-fader: unread.
+  - **Godot:** no parallel send. A bus sends its whole output, after its effects and its volume, to one bus of a
+    lower index, so a loop cannot form (`audio_server.cpp` 331 to 449, 385 to 389); an `Area3D`'s reverb send takes
+    `reverb_bus_amount` of a player's direct gains, after its volume, distance and pan.
+  - **A loop:** FMOD's `FMOD_ERR_DSP_CONNECTION` "possibly caused a cyclic dependency"; Godot's by construction;
+    Unity's and Unreal's pages say nothing. Web Audio's render mutes a cycle with no delay, as this package's does.
+- **Ducking by the signal: a key on a compressor, at audio rate.**
+  - **FMOD Core:** the compressor's `USESIDECHAIN`, its key wired by `DSP::addInput(key, FMOD_DSPCONNECTION_TYPE_SIDECHAIN)`
+    into a buffer that is not heard; threshold 0 dB, ratio 2.5, attack 20 ms, release 100 ms, makeup 0, linked
+    (`core-api-common-dsp-effects`). **Studio:** a compressor's Sidechain names a sidechain effect "in the same event or
+    mixer", and the sidechain modulator, "an envelope follower", lowers a dB property of one bus by another's level,
+    up to 80 dB between a threshold's minimum and maximum, attack 10 to 500 ms, release 10 ms to 5 s, no defaults
+    given (`modulator-reference` 22.5).
+  - **Godot:** `AudioEffectCompressor.sidechain` names a bus whose buffer the detector reads in the same 512-frame
+    step, `max(|L|, |R|)` a sample; a key bus already mixed is heard after its fader, one not yet mixed before it
+    (`audio_effect_compressor.cpp` 54 to 67); threshold 0 dB, ratio 4, attack 20 µs, release 250 ms.
+  - **Unity:** Duck Volume, "side-chain compression from signal sent from Sends", its parameters shown only in a figure
+    (threshold −11.2 dB, ratio 4:1, attack and release 100 ms, knee 10 dB).
+  - **Unreal:** the submix dynamics processor's `KeySource`, its own input, an audio bus or a submix, with a key gain
+    and shelves; no defaults published.
+  - **Wwise:** the Meter effect "most useful for achieving side-chaining, where the measured level of a bus drives the
+    volume of another bus through RTPC", a frame late (§ 24.9); Sidechain Send and Receive effects exist, unread.
+- **Ducking on an event: a mix pushed while something plays.**
+  - **FMOD Studio:** a snapshot holds values for the bus properties scoped into it and is played as an event, from the
+    game or by a snapshot instrument on an event's timeline; its values revert when its last instance ends. An
+    overriding snapshot replaces values, a blending one adds the −∞ to +10 dB properties (bus volume, send level) and
+    overrides the rest; priority by order, one group averaged; an AHDSR on its intensity fades it (`mixing` 9.9,
+    `instrument-reference` 20.9).
+  - **Unreal:** a sound mix (`USoundMix`: per sound class a volume multiplier, a pitch, a low-pass, with fade-in,
+    duration and fade-out times) pushed and popped by the game, or pushed by a class's `PassiveSoundMixModifiers`
+    "automatically when a sound of this class is playing" above a volume threshold ("Volume ducking is achieved using
+    a Passive Mix Modifier"); sound mixes are "intended to be replaced by the Audio Modulation system", whose control
+    bus mixes ramp to a stage's value by an attack and back by a release. Modulation's Volume values on one destination
+    add in dB, −6 and −12 giving −18 (modulation reference 93 to 97).
+  - **Unity:** a snapshot holds a mixer's volumes, pitches, send levels and effect parameters, reached by
+    `AudioMixerSnapshot.TransitionTo(timeToReach)` or blended by `TransitionToSnapshots(snapshots, weights, time)`,
+    which a game's script calls on an event.
+  - **Wwise:** auto-ducking on a bus, and states, each unread; `SetState` is global.
+  - **Godot:** none; a script sets a bus's volume, a step at the next block.
+- **Game parameters: a value the game sets, mapped to properties.**
+  - **FMOD Studio:** a parameter is continuous, discrete or labeled, local to an event instance
+    (`EventInstance::setParameterByName`, `…ByID`, `…WithLabel`) or global (`Studio::System::setParameterByName`),
+    clamped to its range; a seek speed of 0 to 25 range units a second moves it to a value set, and a velocity runs it
+    on; it automates "nearly any property of an event, effect, track, or bus" by curves, evaluated at each Studio
+    update (20 ms by default), heard at the mix block's granularity (`parameters` 7.1 to 7.2, `parameters-reference`
+    23, `studio-api-threads` 15.1.2).
+  - **Wwise:** `SetRTPCValue(id, value, gameObject = AK_INVALID_GAME_OBJECT, valueChangeDuration = 0 ms, curve =
+    Linear, bypassInternalInterpolation = false)`, global with no game object, a game object's with one, and
+    `SetRTPCValueByPlayingID` one playing sound's; `Query::RTPCValue_type` names Global, GameObject and PlayingID.
+    Switches are per game object, states global. `Query::GetRTPCValue` is for "development builds only".
+  - **Unreal:** Audio Modulation's control buses, normalized 0 to 1, mapped by patches' curves to Volume (dB), pitch,
+    HPF and LPF, global to a modulation instance; MetaSounds' parameters per component, a trigger sample-accurate.
+  - **Unity:** an exposed mixer parameter set by name (`AudioMixer.SetFloat`), the property itself in its own unit, no
+    curve, global to its mixer.
+  - **Godot:** none; 4.3's stream parameters (`parameters/looping`, `switch_to_clip`) are per player and discrete.
+- **Built-in parameters: what the engine works out from where a sound and its listener are.**
+  - **FMOD Studio** alone defines them whole, each local, set at each update from `set3DAttributes` and
+    `setListenerAttributes` (`studio-api-common` `FMOD_STUDIO_PARAMETER_TYPE`, `parameters-reference` 23.3): Distance to
+    the nearest listener, in game units; Distance (Normalized), 0 to 1 between the event's minimum and maximum;
+    Direction, −180° to 180° on the listener's horizontal plane from its forward to the event, 90 to its right;
+    Elevation, −90° to 90° from that plane, 90 above; Event Cone Angle, 0° to 180° from the event's forward to the
+    listener; Event Orientation and Listener Orientation; Speed, the relative velocity's magnitude in units a second
+    (a listener at 1 and an event the other way at 10 give 11); Speed (Absolute), the event's own.
+  - **Unreal:** MetaSounds' `UE.Attenuation` (Distance) and `UE.Spatialization` (Azimuth, Elevation), units
+    undocumented; Doppler only as a Sound Cue node, from the listener, the velocity and the frame's time.
+  - **Godot** works distance, the pan's angle, an emission angle and Doppler from a velocity it tracks over 0.2 s, and
+    hands none to a game; **Unity** works distance and the horizontal angle at each source, hands them only to a
+    native spatializer, and samples velocity on its update; **Wwise**'s definitions are unread.
+- **A level driving a parameter:** FMOD's sidechain modulator, from one bus to another's property, and no page puts a
+  bus's level on a game parameter; Wwise's Meter effect outputs one; Unreal's envelope follower generator drives a
+  control bus at block rate, and its submix envelope delegate reaches the game thread "for visualizations or gameplay
+  systems"; Godot and Unity have no route but a script polling a peak or samples.
+
+| | a send's place | a send's level | signal duck | event duck | game parameters | built-in parameters |
+|---|---|---|---|---|---|---|
+| FMOD | anywhere in a chain, against its fader | Core linear 0 to 1, 1; Studio dB, −∞ | a compressor's sidechain input; a sidechain modulator | a snapshot played as an event, blending in dB | local to an instance, or global; curves; seek speed | distance, direction, elevation, cone, orientation, speed |
+| Wwise | unread | a game object's, by distance | the Meter to a game parameter | auto-ducking, states (unread) | global, a game object's, a playing sound's | unread |
+| Unreal | fixed stages | linear, by distance | the dynamics processor's key | a mix pushed, or a class's passive one | control buses, patches' curves | distance, azimuth, elevation (units unwritten) |
+| Unity | anywhere in a group's stack, against its attenuation | dB | Duck Volume, fed by a Send | a snapshot reached by a script | a mixer's exposed property, no curve | none handed out |
+| Godot | none; a bus's one output | none | a compressor's sidechain bus | none | none | none handed out |

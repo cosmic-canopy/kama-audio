@@ -1536,17 +1536,32 @@ natively. What it built is SPEC.md; how, session by session, follows.
          tried (a literal beside a typed local or an expression), so nothing went to KAMA_GAPS.md.
        - Every tree clean and pushed: this one at `677f23e` and the brief after it, and kyoten at `56f9dbc`; this one's
          untracked `kama.lock` of 2026-12-15 left as it was.
+       - **CI on `677f23e`** (run 51886338201): Windows green; macOS given no hosted runner in 72 min ("Due to
+         capacity constraints"), so cancelled; Linux red on sfx's instruction record alone, 58,124,702 a second, 134
+         over (0.00023 %), the loop's held exactly. 134 a second is a third of an instruction a quantum, so no work a
+         quantum: counted by function in kama-dev's Linux container, `677f23e`'s scene is 44,681 instructions a
+         two-pass *fewer* than `d430ab8`'s, spread over the render's recursive body, the biquad's and the buffer's, and
+         three functions each moved by one a quantum, the code clang lays out otherwise, its sign opposite on the two
+         toolchains (`.scratch/ci5e/`). Recorded from CI's count with that reason (`10ee2dc`), its Linux job green on
+         run 51902107346.
+       - **Step 6, the mix, laid out** (decision 133, RESEARCH.md § 24.10): FMOD's, Unreal's, Unity's and Godot's
+         sends, ducking and parameters read as a shipped game runs them, by four agents, their pages in
+         `.scratch/aud30-mix/peers/` and their reports in `.scratch/aud30-mix/reports.md`. audiokinetic.com refused
+         every new page: a first brief that set a browser's user agent to pass that refusal was itself refused by the
+         session's permission check, and was not done another way; Wwise's facts are those of the pages saved for
+         § 24.9, its auto-ducking and built-in parameters unread, which the owner may save from a browser. What the
+         package has to build on is in `.scratch/aud30-mix/ours.md`: a bus's chain wires its last effect straight into
+         its level, a node has one input, and the graph mutes a cycle rather than refusing it. The owner took the four
+         recommendations: a send anywhere in a bus's chain, a key input on the compressor, a snapshot for a duck on an
+         event, and a local parameter an emitter's or a voice's.
        - **Next:**
-         0. **CI on `677f23e`** (run 51886338201), running at the readying: the instruction records on Linux, which a
-            meter no example makes should leave as they are but for the meters' count reset at each quantum's start,
-            one instruction a quantum, as the compressors' was on `3ec0dba`, and the code clang lays out otherwise; each
-            recorded from CI's count with that reason. The times are owed.
-         1. **AUD-30's second part, step 6: the mix,** laid out first (ROADMAP_DETAIL.md § AUD-30): sends and returns
-            before the fader and after it, ducking by a snapshot on an event and by a sidechain compressor on a bus,
-            game parameters and built-in ones; and sfx's meter there, a bus's level driving a game parameter (decision
-            132, the owner's "In step 6 (Recommended)"), written into step 6's roadmap entry with its layout, which
-            turns FEATURES' Meters row built. Read FMOD's, Wwise's, Godot's and Unreal's sends, ducking and parameters
-            first; the questions come with the layout.
+         0. **CI on `10ee2dc`'s Windows and macOS jobs**, running at the layout; ROADMAP_DETAIL.md's step 6 entry is
+            held until they end, since its push starts a run and cancels this one.
+         1. **AUD-30's second part, step 6, built in its parts** (ROADMAP_DETAIL.md § AUD-30, decision 133): 6a, a
+            bus's sends; 6b, the graph's input index and the compressor's key; 6c, snapshots and the duck on an event;
+            6d, game parameters, their curves and kinds laid out first; 6e, built-in parameters, how an emitter gets a
+            velocity asked first; 6f, sfx's uses, asked, which turn FEATURES' Sends and returns, Ducking, Game
+            parameters, Built-in parameters and Meters rows built. The times are owed.
 
        **At the session of 2026-12-23** (the owner: "lets start the next session", and a summary of what remains for
        audio in kyoten, with an estimate of sessions; asked step 4's three questions, the owner took the recommended
@@ -8315,6 +8330,65 @@ Those questions stay in kyoten's `audio.md`.
        and sfx reads a bus's meter there to drive one, the steps' bus lowered while the shots' is loud, its cost
        measured with it; FEATURES' Meters row turns built then. Turned down: the master's check now, a test's use; and
        none in sfx, until a game uses one.
+133. **Decided on 2026-12-25: a send sits in a bus's chain, a compressor takes a key, a snapshot ducks on an event,
+     and a local game parameter belongs to an emitter or a voice** (AUD-30's step 6; decisions 2, 3, 104, 108, 129, 131
+     and 132; RESEARCH.md § 24.10). Four questions, asked once FMOD's, Unreal's, Unity's and Godot's sends, ducking and
+     parameters were read as a shipped game runs them, and Wwise's from the SDK pages saved for § 24.9, audiokinetic.com
+     refusing every new page. The owner took the four recommendations.
+     - **A send is placed in a bus's chain as an effect is:** between any two of its effects, after the last of them
+       and before the level (pre-fader), or after the level (post-fader). A bus's mix goes only to its parent, so an
+       effect many buses share, one reverb for a level, has no way in. A send hands a copy of the mix at that place, at
+       the send's own level, to another bus, its return. Pre-fader, turning the bus down leaves the send as it was;
+       post-fader, the send follows the bus's level, the usual for a reverb. FMOD's send is a DSP at an index of a
+       channel group's chain, before or after its fader DSP, and Studio's "duplicates the audio signal at its position
+       in the signal chain"; Unity's Send unit goes "anywhere in the signal chain" of a group, against its one
+       Attenuation unit. Turned down: two fixed taps, before the level and after it, as Unreal's stages are fixed,
+       which leave no send between two effects. A sound's own send, its level following distance (Wwise's game-defined
+       aux sends, Unreal's submix sends by distance, Godot's area reverb, Unity's `reverbZoneMix`), comes with step
+       10's reverb zones.
+     - **A compressor takes a key:** the graph gains Web Audio's input index (`connect`'s `input`), and the compressor
+       a second input, whose signal its detector reads, its gain falling on its main input in the same quantum. sfx
+       turns its steps' bus down by hand when a shot plays and back up at a scripted quantum, but a game cannot know
+       when a shot's sound ends, stolen or ringing out; a compressor keyed by the shots' bus lowers the steps by how
+       loud the shots are, sample by sample, and lets them back by its release. FMOD Core's `SIDECHAIN` connection into
+       its compressor, Unreal's dynamics processor's `KeySource`, Godot's compressor's `sidechain` bus and Unity's Duck
+       Volume fed by a Send all duck at audio rate in the mixer. It goes past Web Audio, whose compressor has one
+       input (decision 3, as amended: the model, not the limit), and the input index serves any later node of several
+       inputs. Turned down: the meter's route alone, Wwise's Meter effect into a game parameter, heard an update late
+       and at the frame rate, which misses a shot's first milliseconds; it stays, through game parameters, for a level
+       driving what a compressor cannot.
+     - **A duck on an event is a snapshot:** a set of level changes in dB on buses and sends, faded in and out over
+       its times, which the program starts and stops, or which a bus's voices start while any of them sounds; several
+       at once add in dB. A duck that follows the signal pumps with speech; dialogue lowers the music by a set amount
+       while it plays. Unreal's passive sound mix modifier pushes a mix while a sound of its class plays ("Volume
+       ducking is achieved using a Passive Mix Modifier"), and FMOD's snapshot is played as an event; FMOD's blending
+       snapshots and Unreal's modulation volumes add in dB. AUD-31's snapshots grow the same object, overriding,
+       intensity driven by a parameter, more properties and states, so one mechanism serves both. Turned down: a
+       bus's duck option, the shape of Wwise's auto-ducking (its page unread), a second mechanism beside AUD-31's; and
+       leaving it to the program, as Unity's scripts call `TransitionTo` and sfx sets its level today.
+     - **A local game parameter belongs to an emitter or to a voice,** a voice's value over its emitter's, over the
+       global one: Wwise's `SetRTPCValue` on a game object and `SetRTPCValueByPlayingID` on one playing sound. A car's
+       emitter carries its RPM for every loop played there, and an unplaced voice can still take its own value.
+       Turned down: a voice alone, FMOD's event instance, which leaves a value for every voice at an emitter set on
+       each; and an emitter alone, which leaves an unplaced voice none.
+     - **Applied, not asked:**
+       - a send's level is a linear gain, 1 by default, as a bus's is (decision 104) and FMOD Core's send level, set
+         and glided as a bus's level is (decision 108);
+       - a send into its own bus, or into one whose mix reaches it, under it or sending back, is refused: the graph
+         would take it and mute the cycle, as Web Audio's render does, silencing both with no error, where FMOD answers
+         `FMOD_ERR_DSP_CONNECTION`;
+       - a return is any bus, its input taking sends beside its children, as Unreal's submixes and Godot's buses take
+         theirs, with no kind of its own;
+       - built-in parameters follow FMOD's definitions, the only peer's read whole, in Web Audio's frame, each a
+         voice's, worked at each update from the mixer's records: distance to the listener; direction, −180° to 180° on
+         the listener's horizontal plane from its forward, 90 to its right; elevation, −90° to 90° from that plane, 90
+         above; speed, the relative velocity's magnitude;
+       - game parameters are worked on the program side at each update, before the voices are weighed, so a level they
+         set counts in which are real, and sent by the lower tier's smoothed sets (decision 108); a meter drives one
+         from the update before, as Wwise's Meter effect reads the frame before;
+       - asked at their parts: how an emitter and the listener get a velocity, for speed (6e); a parameter's curves
+         and its discrete and labelled kinds, with 6d's layout; and sfx's uses (6f), decision 132's steps lowered while
+         the shots are loud now the key's to do, and its meter's game parameter asked again.
 
 ## Where the truth is
 

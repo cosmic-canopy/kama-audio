@@ -309,6 +309,34 @@ kyoten's fps example (KYR-65).
   6. **The mix:** sends and returns, before the fader and after it; ducking, a snapshot on an event and a sidechain
      compressor on a bus; game parameters and built-in parameters (distance, direction, elevation, speed). FEATURES:
      Sends and returns, Ducking, Game parameters, Built-in parameters.
+     Laid out and decided on 2026-12-25 (decision 133; RESEARCH.md § 24.10), in six parts, each test-first and proved
+     by mutation:
+     - **6a. a bus's sends:** a send placed in a bus's chain as an effect is, between two of its effects, after the
+       last of them (pre-fader) or after its level (post-fader), hands a copy of the mix there, at its own linear
+       level, 1 by default and glided as a bus's level is, to another bus of the mixer, its return, whose input takes
+       it beside its children; a send into its own bus, or into one whose mix reaches it, is refused, since the graph
+       would mute the cycle. A sound's own send, by distance, is step 10's. FEATURES: Sends and returns.
+     - **6b. the graph's input index, and the compressor's key:** Web Audio's `connect` `input` on the lower tier, each
+       of a node's inputs mixed into its own block, which the order, the far side and the rest oracle know; then
+       `DynamicsCompressorNode`'s second input, its key, which its detector reads in place of its input, its gain on
+       its input in the same quantum, past Web Audio's one input (decision 3, as amended); and a bus's compressor keyed
+       by another bus's mix. The unkeyed kernel stays held to Chrome 157's samples. FEATURES: Ducking, its sidechain.
+     - **6c. snapshots, and the duck on an event:** `audio::sound::Snapshot`, level changes in dB on buses and sends
+       with a fade in and a fade out, started and stopped by the program or by a bus's voices while any sounds,
+       several at once adding in dB, each change sent by the lower tier's ramps from where it lands (decision 108).
+       AUD-31's snapshots grow the same object. FEATURES: Ducking, its snapshot.
+     - **6d. game parameters:** a named value, the mixer's, an emitter's or a voice's, a voice's over its emitter's
+       over the mixer's; curves mapping it to a bus's level, a send's level, a sound's level and pitch and an effect's
+       parameter, worked at each update before the voices are weighed, with a seek speed; continuous, discrete and
+       labelled. Its curves, its kinds and its place in a sound's record laid out when it comes. FEATURES: Game
+       parameters.
+     - **6e. built-in parameters:** distance, direction, elevation and speed, each a voice's, worked at each update by
+       FMOD's definitions in Web Audio's frame and read by a game parameter's curves; how an emitter and the listener
+       get a velocity asked first, FMOD's set by the game against Godot's, Unity's and Unreal's worked from their
+       moves. FEATURES: Built-in parameters.
+     - **6f. sfx's uses, asked:** a send, the steps lowered by the shots through a key, a snapshot, a game parameter a
+       bus's meter drives (decision 132) and a built-in one; its golden recorded again and its records raised, each
+       with its reason. FEATURES: those four rows and Meters built, with sfx's budget.
   7. **The rest of spatial sound:** cones; air absorption, a low-pass by distance on step 5's biquad; Doppler, with
      `playbackRate` and `detune` a-rate; head-relative sounds (the 2D-to-3D blend is step 2's, decision 118);
      occlusion and transmission as filters the program sets; the inverse and exponential models held at

@@ -8389,6 +8389,16 @@ Those questions stay in kyoten's `audio.md`.
        - asked at their parts: how an emitter and the listener get a velocity, for speed (6e); a parameter's curves
          and its discrete and labelled kinds, with 6d's layout; and sfx's uses (6f), decision 132's steps lowered while
          the shots are loud now the key's to do, and its meter's game parameter asked again.
+     - **A send's names, and its place by default, asked at 6a's start** (the owner, 2026-12-26: "Post-fader
+       (Recommended)"): `Bus.addSend(to:, options:)` answers an `audio::sound::Send` (its level, its smoothing time and
+       its return), post-fader unless `SendOptions.preFader` takes it after every effect and before the level;
+       `insertSend(to:, after:, options:)` taps after one of the bus's effects; `removeSend(send:)` and `sendCount()`
+       mirror the effects' calls. The lower tier's `EffectChain` gains taps, `addTap`, `insertTap` and `removeTap`: a
+       node the chain feeds from a place without putting it in its path, fed by its last effect for a tap at its end
+       whatever effects come and go, and by the effect before for one after an effect, re-pointed when that effect is
+       removed. Post-fader by default because a send most often carries a shared effect, a reverb above all, which
+       should follow its bus down, as a desk's effect sends are post-fader. Turned down: pre-fader by default, a desk's
+       monitor send's; and a place named at every send, one more argument for the usual case.
 
 ## Where the truth is
 

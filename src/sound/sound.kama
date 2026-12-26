@@ -28,7 +28,8 @@
 //   sound the mixer declared held, `TooManySounds`; and no room in the mixer's memory, `OutOfMemory`. A bus of another
 //   mixer set is `InvalidAccess`.
 
-import { audio::AudioBuffer, audio::AudioError, audio::AudioMemory, audio::GainNode, audio::DistanceModelType, audio::mix::MixerState,
+import { audio::AudioBuffer, audio::AudioError, audio::AudioMemory, audio::GainNode, audio::MeterNode, audio::MeterOptions,
+         audio::DistanceModelType, audio::mix::MixerState,
          audio::mix::MixerKey, audio::mix::inRange, audio::mix::MOST_FLOAT, Bus, std::memory::Shared,
          std::collections::ConstView, std::collections::FixedArray, std::memory::AllocError, std::random::Rng,
          std::math::pow, SoundRecord, SoundAssets };
@@ -41,6 +42,7 @@ type contract SoundMixer for resource {
     fn Shared<MixerState, AudioMemory> stateFor(MixerKey key);
     fn Bus masterFor(MixerKey key);
     fn Result<GainNode, AudioError> gainFor(MixerKey key);
+    fn Result<MeterNode, AudioError> meterFor(MixerKey key, MeterOptions options);
 }
 
 // One of a sound's variations: a buffer, and how likely a play picks it against the others' weights.

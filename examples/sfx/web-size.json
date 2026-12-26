@@ -447,6 +447,18 @@
           },
           "code": 214865,
           "why": "sfx's master carries a compressor at Web Audio's defaults (AUD-30's step 5d; decision 131, the owner's choice), so the whole mix is heard through WebKit's kernel before the destination. 503 B more after brotli than 3ec0dba's page build, the wasm 495 B and the JS 8 B, the worklet unchanged: the compressor's make and its add on the program side, its render in the engine since 3ec0dba."
+        },
+        {
+          "date": "2026-12-25",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 145010,
+            "sfx.js": 13923,
+            "sfx-worklet.js": 59296
+          },
+          "code": 218229,
+          "why": "AUD-30's step 5e, the meter (decision 132), which sfx does not make yet: the engine's meter kind, as the loop's, and on the program side the meter a bus's options may ask for, BusOptions.meter, MixerOptions.master, MeterNode's make and the checks of a meter's times, which Bus.make and the mixer's make reach. 3,364 B more after brotli than 3ce89eb's page build, the wasm 2,458 B, the worklet 900 B and the JS 6 B: the worklet's copy of the engine as the loop's, and the wasm 1,097 B more than the loop's wasm grew."
         }
       ]
     },
@@ -859,6 +871,17 @@
           },
           "code": 157000,
           "why": "sfx's master carries a compressor at Web Audio's defaults (AUD-30's step 5d; decision 131, the owner's choice), so the whole mix is heard through WebKit's kernel before the destination. 775 B more after brotli than 3ec0dba's isolated build, the wasm 773 B and the JS 2 B: the compressor's make and its add, its render in the engine since 3ec0dba."
+        },
+        {
+          "date": "2026-12-25",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 145209,
+            "sfx.js": 13746
+          },
+          "code": 158955,
+          "why": "AUD-30's step 5e, the meter (decision 132), which sfx does not make yet: the engine's meter kind, as the loop's, and on the program side the meter a bus's options may ask for, BusOptions.meter, MixerOptions.master, MeterNode's make and the checks of a meter's times, which Bus.make and the mixer's make reach. 1,955 B more after brotli than 3ce89eb's isolated build, the wasm 1,954 B and the JS 1 B: 468 B more than the loop's wasm grew."
         }
       ]
     }

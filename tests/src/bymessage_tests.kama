@@ -22,7 +22,7 @@ import { Tally, named, takes, framed, unframed, placed, unplaced, countedIn, rou
          audio::AudioDestinationNode, audio::GainNode, audio::AudioParam, std::collections::FixedArray, samplesOf, holding,
          loopOf, framesOf, wholeLoop, timeOf, LOOP_FRAMES, START, RENDER_FRAMES, RAMP_FRAMES, RAMP_FROM,
          audio::BiquadFilterNode, audio::BiquadFilterOptions, audio::DynamicsCompressorNode,
-         audio::DynamicsCompressorOptions };
+         audio::DynamicsCompressorOptions, audio::MeterNode, audio::MeterOptions };
 
 export { byMessageTests };
 
@@ -859,6 +859,118 @@ unsafe fn string compressedAlike() {
     return held == 0 && first != 0 ? "" : "frames 263 and 264 played ${held} and ${first}, where its look-ahead's 0, then its constant, were due";
 }
 
+// A meter's state on the page route is the far side's (decision 128): 120 bytes in a context whose nodes carry two
+// channels, its 9 floats and three a channel, drawn there where its make lands, and given back in the quantum whose post
+// reports it freed.
+unsafe fn string farMeterState() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    ManualDeviceOptions mo = ManualDeviceOptions.make();
+    mo.byMessage = true;
+    mo.farMemory = countedIn(cells: addr(of: cells[0]));
+    Result<ManualDevice, DeviceError> mdv = ManualDevice.make(options: mo);
+    ManualDevice device = match (give mdv) { case Ok(value: x): give x; case Err(error: e): { return "the device was refused"; } };
+    AudioContextOptions o = optionsAt(rate: 0, memory: AudioMemory.global());
+    o.parameterCapacity = 16;
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: o);
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    string route = routeIs(context: context, byMessage: true);
+    if (!route.isEmpty()) { return route; }
+    context.update();
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+    int64 blocks = cells[0];
+    int64 bytes = cells[1];
+    {
+        Result<MeterNode, AudioError> mm = MeterNode.make(context: context, options: MeterOptions.make());
+        MeterNode m = match (give mm) { case Ok(value: n): give n; case Err(error: e): { return "the meter was refused"; } };
+        context.update();
+        if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+        int64 drawn = cells[0] - blocks;
+        int64 more = cells[1] - bytes;
+        if (drawn != 1 || more != 120) { return "the meter's landing drew ${drawn} blocks of ${more} bytes on the far side where one of 120 was due"; }
+    }
+    context.update();
+    if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+    int64 left = cells[1] - bytes;
+    return left == 0 ? "" : "the quantum that freed the meter left ${left} bytes of its state on the far side";
+}
+
+// The readings of a meter, its release 0.1 s and its RMS time 50 ms, of a constant of 1 started at 0 and stopped at
+// frame 256, after each of `quanta` updates on a device at 44.1 kHz, by message when `byMessage` and in place
+// otherwise: its channels, channel 0's peak and RMS and the loudest of each, appended to `out`; or why not.
+unsafe fn string meteredOn(bool byMessage, int64 quanta, ref DynamicArray<float32> out) {
+    ManualDeviceOptions mo = ManualDeviceOptions.make();
+    mo.byMessage = byMessage;
+    mo.sampleRate = 44100;
+    Result<ManualDevice, DeviceError> mdv = ManualDevice.make(options: mo);
+    ManualDevice device = match (give mdv) { case Ok(value: x): give x; case Err(error: e): { return "the device was refused"; } };
+    AudioContextOptions o = optionsAt(rate: 0, memory: AudioMemory.global());
+    o.parameterCapacity = 16;
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: o);
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    string why = routeIs(context: context, byMessage: byMessage);
+    if (!why.isEmpty()) { return why; }
+    MeterOptions times = MeterOptions.make();
+    times.release = 0.1;
+    times.rmsTime = 0.05;
+    Result<MeterNode, AudioError> mm = MeterNode.make(context: context, options: times);
+    MeterNode m = match (give mm) { case Ok(value: n): give n; case Err(error: e): { return "the meter was refused"; } };
+    Result<ConstantSourceNode, AudioError> mc = ConstantSourceNode.make(context: context, options: ConstantSourceOptions.make());
+    ConstantSourceNode c = match (give mc) { case Ok(value: n): give n; case Err(error: e): { return "the constant was refused"; } };
+    AudioDestinationNode d = context.destination();
+    why = takes(r: c.connect(destination: m), what: "the constant's connect");
+    if (why.isEmpty()) { why = takes(r: m.connect(destination: d), what: "the meter's connect"); }
+    if (why.isEmpty()) { why = takes(r: c.start(when: 0), what: "the start"); }
+    if (why.isEmpty()) { why = takes(r: c.stop(when: 256.0 / 44100.0), what: "the stop"); }
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    int64 q = 0;
+    while (q < quanta) {
+        if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+        context.update();
+        out.add(item: cast<float32>(m.channels()));
+        out.add(item: m.peak(channel: 0));
+        out.add(item: m.rms(channel: 0));
+        out.add(item: m.loudestPeak());
+        out.add(item: m.loudestRms());
+        q = q + 1;
+    }
+    return "";
+}
+
+// A meter reads by message what it reads in place, bit for bit, at each update: its state the far side's, its
+// ballistics the audio side's, at the context's rate. Its peak reaches the constant's 1, and has fallen by the last.
+unsafe fn string meteredAlike() {
+    DynamicArray<float32> here = DynamicArray::<float32>.withCapacity(capacity: 60);
+    DynamicArray<float32> there = DynamicArray::<float32>.withCapacity(capacity: 60);
+    string why = meteredOn(byMessage: false, quanta: 12, out: here);
+    if (why.isEmpty()) { why = meteredOn(byMessage: true, quanta: 12, out: there); }
+    if (!why.isEmpty()) { return why; }
+    isize n = here.length();
+    isize m = there.length();
+    if (n != 60 || m != 60) { return "${m} readings by message and ${n} in place, where 60 each were due"; }
+    isize k = 0;
+    while (k < n) {
+        float32 a = here[k];
+        float32 b = there[k];
+        if (bitcast<uint32>(a) != bitcast<uint32>(b)) {
+            isize q = k / 5;
+            isize which = k % 5;
+            return "after update ${q}, reading ${which} was ${b} by message where ${a} was read in place";
+        }
+        k = k + 1;
+    }
+    float32 top = here[1];
+    float32 last = here[56];
+    return top == 1 && last > 0 && last < top ? "" : "the peak read ${top} after the first quantum and ${last} after the last, where 1, then a fall, were due";
+}
+
 // The listener's rows, its own and its four chunks' (decision 105), which a context's first post carries as a node's
 // make posts its row, and later posts only when they change.
 comptime int64 LISTENER_ROWS = 5;
@@ -1290,4 +1402,6 @@ unsafe fn void byMessageTests(ref Tally t) {
     t.verdict(name: "web-routes: a filter plays by message what it plays in place, bit for bit", why: filteredAlike());
     t.verdict(name: "web-routes: a compressor's state is the far side's, sized at the context's rate", why: farCompressorState());
     t.verdict(name: "web-routes: a compressor plays by message what it plays in place, bit for bit", why: compressedAlike());
+    t.verdict(name: "web-routes: a meter's state is the far side's, three floats a channel its nodes carry", why: farMeterState());
+    t.verdict(name: "web-routes: a meter reads by message what it reads in place, bit for bit", why: meteredAlike());
 }

@@ -178,6 +178,10 @@ type resource Automation {
     // ended for the parameter, which it has held since when that quantum is not the last rendered (decision 120).
     @noheap public const fn float32 snapshot(int64 parameter) { return this.params[parameter].snapshot; }
 
+    // The value a parameter with no event holds, which the end of the quantum under way reports: its kind's at a make,
+    // or the last an `Assign` or the render set.
+    @noheap public const fn float32 heldOf(int64 parameter) { return this.params[parameter].held; }
+
     // ---- the parameters with something to do (decision 120) -----------------------------------------------------------
 
     // Puts `parameter` among them, a command having changed its value or its timeline; one already there stays where

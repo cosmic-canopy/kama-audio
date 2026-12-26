@@ -8,7 +8,8 @@
 // - **It is built on the lower tier's public API alone** (decision 2). Its master is a `Bus` of its own, its input into
 //   its level into the destination, two node rows and two connections of the context's, and one command of the
 //   backlog's room its effect chain holds back (decision 129), which `master()` reaches; every other bus is under it, at
-//   most `busCapacity` held at once (decision 109).
+//   most `busCapacity` held at once (decision 109). `MixerOptions.master` is its master's options, a bus's: its level
+//   from its first frame, its glide, and its meter after its level, one row and one connection more (decision 132).
 // - **Its sounds share its state,** one block drawn from `MixerOptions.memory` at its make (decision 36), and every
 //   sound's is drawn from the same memory, at most `soundCapacity` held at once. It implements `SoundMixer`, through
 //   which `Sound.make` reaches that state with a key only the package mints.
@@ -70,18 +71,22 @@
 //   paused voice keeps its slot, so it counts against its sound's limit and the mixer's kept voices, and a steal weighs
 //   it as heard, silent; its node it keeps until its pause has been heard, then it goes virtual, its clock held.
 // - **A make it refuses hands the context back,** in a `Refusal` with the `AudioError` why, so a refused make never
-//   costs the program its context: an option outside its range is `NotSupported`, checked before anything is made; no
+//   costs the program its context: an option outside its range is `NotSupported`, checked before anything is made, its
+//   master's among them, a gain below 0 or not finite, a smoothing time the graph does not count in frames and a
+//   meter's time below 0 or not finite; no
 //   room in its memory for its state or its master's is `OutOfMemory`, all drawn before the graph is asked for anything;
 //   a context with no room for the master or for a voice node answers as the graph does, what was made for it dropped.
 // - **Levels are linear gains** (decision 104), as the graph's `GainNode` is: `gainOf(decibels:)` and
 //   `decibelsOf(gain:)` convert, 20·log10 of the gain, so 0 dB is a gain of 1 and a gain of 0 minus infinity dB.
 
 import { audio::BaseAudioContext, audio::AudioError, audio::AudioMemory, audio::GainNode, audio::AudioParam,
-         audio::AudioBuffer, audio::VoiceNode, audio::VoiceOptions, audio::DistanceModelType,
+         audio::AudioBuffer, audio::VoiceNode, audio::VoiceOptions, audio::DistanceModelType, audio::MeterNode,
+         audio::MeterOptions,
          audio::AudioListener, audio::distanceGain, audio::mix::MixerState, audio::mix::MixerKey, audio::mix::EmitterPlace,
          audio::mix::UNWIRED, audio::mix::GONE,
-         audio::mix::finite, audio::mix::countable, audio::rt::SlotTable, audio::rt::CapacityError, audio::rt::slotOf,
-         audio::graph::frameAt, SoundMixer, Sound, StealRule, VirtualReturn, Bus, Emitter,
+         audio::mix::finite, audio::mix::countable, audio::mix::inRange, audio::rt::SlotTable, audio::rt::CapacityError,
+         audio::rt::slotOf, audio::graph::frameAt, audio::graph::meterTimesIn, SoundMixer, Sound, StealRule, VirtualReturn,
+         Bus, BusOptions, Emitter,
          std::memory::Shared, std::memory::AllocError, std::collections::FixedArray, std::math::pow, std::math::log10,
          std::math::sqrt, std::math::floor, std::math::fmod, std::random::Rng };
 
@@ -97,8 +102,19 @@ type value MixerOptions {
     public isize emitterCapacity = 1024;           // the emitters held at once, from 0
     public AudioMemory memory = AudioMemory.global();   // what its state and its sounds' are drawn from (decision 36)
     public Optional<uint64> seed = Optional::None;      // what its picks draw from: none for one from the OS at its make
+    public BusOptions master = BusOptions.make();       // its master's level, glide and meter, as a bus's (decisions 109 and 132)
 
     public ctor make() {}
+}
+
+// Whether `o` are options a master is made with at `rate`: its gain in range, its smoothing time one the graph counts in
+// frames, and its meter's times, when it asks for one, each from 0 and finite.
+fn bool masterIn(BusOptions o, float32 rate) {
+    bool metered = match (o.meter) {
+        case Some(value: t): meterTimesIn(attack: t.attack, hold: t.hold, release: t.release, rmsTime: t.rmsTime);
+        case None: true;
+    };
+    return inRange(value: o.gain) && countable(seconds: o.smoothingTime, rate: rate) && metered;
 }
 
 // The stream a mixer's picks draw from: `seed`'s, the same on every platform, or one seeded from the OS.
@@ -953,7 +969,8 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
 
     public ctor Result<Mixer<C>, Refusal<C>> make(C context, MixerOptions options) {
         if (options.voiceCapacity < 1 || options.fadeCapacity < 0 || options.soundCapacity < 1 || options.busCapacity < 0
-            || options.emitterCapacity < 0 || options.virtualCapacity < options.voiceCapacity) {
+            || options.emitterCapacity < 0 || options.virtualCapacity < options.voiceCapacity
+            || !masterIn(o: options.master, rate: context.sampleRate())) {
             return Result::Err(error: Refusal::Refused(error: AudioError::NotSupported, context: give context));
         }
         // Its voice nodes: one a voice and one a voice fading out past those (decision 121). More than a context can
@@ -1025,7 +1042,8 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
             case Err(error: e): { return Result::Err(error: Refusal::Refused(error: AudioError::OutOfMemory, context: give context)); }
         };
         // The master's state is drawn with the rest, before its node is made (decision 109).
-        Result<Bus, AudioError> topped = Bus.masterOf(key: MixerKey.mint(), mixer: copy state, context: context);
+        Result<Bus, AudioError> topped = Bus.masterOf(key: MixerKey.mint(), mixer: copy state, context: context,
+                                                      options: options.master);
         Bus top = match (give topped) {
             case Ok(value: b): give b;
             case Err(error: e): { return Result::Err(error: Refusal::Refused(error: e, context: give context)); }
@@ -1913,6 +1931,12 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
 
     // A gain in its context, for a bus (`SoundMixer`), reached with a key only the package mints: the graph's refusal.
     public fn Result<GainNode, AudioError> gainFor(MixerKey key) { return GainNode.make(context: this.held); }
+
+    // A meter of `options` in its context, for a bus (`SoundMixer`; decision 132), reached with a key only the package
+    // mints: the graph's refusal.
+    public fn Result<MeterNode, AudioError> meterFor(MixerKey key, MeterOptions options) {
+        return MeterNode.make(context: this.held, options: options);
+    }
 
     // Sets where the listener is (decision 110), Web Audio's `positionX` to `positionZ`: the next update moves the
     // context's listener there, gliding over the listener's smoothing time, and a steal weighs each voice's distance from

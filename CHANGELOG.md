@@ -5,6 +5,40 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- A level meter, and a bus's (AUD-30's second part, step 5e, decision 132, 2026-12-25): `audio::MeterNode` and
+  `MeterOptions`, new; `BusOptions.meter`, `Bus.meter()` and `MixerOptions.master`, new.
+  - `MeterNode.make(context:, options:)` passes its input through unchanged and meters every channel of it, up to the
+    most a node carries, its ballistics run on the audio side a quantum at a time: the peak rises at once, or by
+    10 dB each `attack` seconds, holds for `hold` seconds, then falls 10 dB each `release` seconds, 0.85 by default,
+    IEC 60268-18's 20 dB in 1.7 s; the RMS is the square root of an exponential average of each quantum's mean square,
+    99 % of a steady level in `rmsTime` seconds, 0.3 by default, the VU meter's. A release or an RMS time of 0 reads
+    the raw quantum, and a level under 2^-24 reads 0, so a meter left in silence rests.
+  - `peak(channel:)`, `rms(channel:)`, `loudestPeak()`, `loudestRms()` and `channels()` are linear, read from the
+    snapshot the last update took. Its four times are attributes, `Range` below 0 or not finite.
+  - Its state, 120 bytes in stereo, drawn from the context's memory at its make; its parameters past its row's two
+    from the pool, five chunks in stereo.
+  - `BusOptions.meter` puts one after a bus's level, before its parent, and `Bus.meter()` hands it out.
+    `MixerOptions.master` is the master's `BusOptions`: its level from its first frame, its smoothing time and its
+    meter, the mixer's `NotSupported` when out of range.
+  - Fixed: a parameter the render sets (the compressor's `reduction` and its automatic `makeupGain`, and now a meter's
+    readings) is set where it differs from the value it holds, which the quantum's end reports, not from the last
+    snapshot. A make puts a parameter back at its kind's value, while its snapshot still holds what the row or the pool
+    chunk last reported for another node, or, where no quantum has yet ended a parameter there, whatever the context's
+    memory held, which its store leaves unwritten; so a node whose first reading matched that read its kind's value
+    instead, until the reading moved. A meter's `channels()` were the first to show it.
+  - Held by twenty-one `meter` cases, each run held bit for bit at every quantum to a reference of the decision's
+    formulas in float64 and to the standards' own figures, and the `meter` golden; five `bus meter` cases, the bus's
+    and the master's meter read as one wired by hand; two on the page route; and meters in the rest oracle's random
+    graphs.
+  - Its costs:
+    - a context is 8 bytes more natively and on wasm32, the count of the meters whose ballistics ran, which the tests
+      read;
+    - a bus's state is 64 bytes more natively and 40 on wasm32, the place of the meter its options may ask for: sfx's
+      mixer 192 and 120 more, its three buses';
+    - the engine's render carries the meter whatever a program makes: the loop's web code is 2,441 bytes more after
+      brotli on its page build, 2,393 without WAV and 1,495 isolated, about 1.1 to 1.5 KB in each copy of the engine;
+      sfx's 3,364 and 1,955, the program side's meter that a bus's options may ask for among it.
+
 - Web Audio's `DynamicsCompressorNode` (AUD-30's second part, step 5d, decisions 130 and 131, 2026-12-25):
   `DynamicsCompressorNode`, `DynamicsCompressorOptions` and `MakeupGainOptions`, new.
   - `DynamicsCompressorNode.make(context:, options:)`, Web Audio's defaults, `Range` for an option not finite;

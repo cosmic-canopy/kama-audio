@@ -469,8 +469,8 @@ made:
   | `connectionCapacity` | 4,096 | 32 | 32 | 131,072 | 131,072 | 4.5 % |
   | `ringCapacity` | 1,024 | 40 | 40 | 40,960 | 40,960 | 1.4 % |
   | `suspendCapacity` | 64 | 8 | 8 | 512 | 512 | 0.02 % |
-  | the rest | | | | 7,612 | 6,736 | 0.3 % |
-  | **the context** | | | | **2,930,108** | **2,859,600** | |
+  | the rest | | | | 7,620 | 6,744 | 0.3 % |
+  | **the context** | | | | **2,930,116** | **2,859,608** | |
 
   - **A node row** is its slot in every part sized for the nodes (§ Parameters, Tested): its blocks, a quantum of
     float32s for each channel a node carries, 1,024 of its bytes in stereo and 35.8 % of the context, then its
@@ -509,7 +509,8 @@ made:
     index's own, its shift and the places its last lookup read (decision 123): 64 bytes, 48 on wasm32; and the room its
     effect chains hold back from the backlog for their cuts (decision 129), 8 bytes, none on wasm32, where it fills the
     padding after the index's shift; and the audio side's count of the compressors whose kernel ran in the last
-    quantum, which the tests read (decision 131), 8 bytes on both.
+    quantum, which the tests read (decision 131), 8 bytes on both, and its count of the meters whose ballistics ran
+    (decision 132), 8 more.
   - The context column is the loop's memory record (`examples/loop/cost.json`), to the byte.
 - **What a make answers instead** (`audio::AudioError`), with nothing left allocated:
   - `NotSupported` for an option outside Web Audio's ranges, as Web Audio's `NotSupportedError`: 1 to 32 channels, a
@@ -2624,6 +2625,99 @@ plays by message what it plays in place at 44.1 kHz, bit for bit, its first 264 
 The rest oracle's random graphs (`tests/src/rest_tests.kama`) hold up to two compressors, each fed by a constant or a
 voice at random, their six parameters scheduled at random, the automatic `makeupGain`'s calls refused.
 
+### `audio::MeterNode`
+
+**A level meter: a node that passes its input through unchanged and meters every channel of it, its ballistics run on
+the audio side** (decision 132), as Wwise's Meter effect measures its input "without modifying it" and Web Audio's
+`AnalyserNode` passes its input through, so it goes anywhere in a graph: in a bus's effects, after a bus's level
+(§ Buses), or between any two nodes. Only what is metered pays (RESEARCH.md § 24.9).
+- **Made like every node** (decisions 4, 34 and 35), with `MeterNode.make(context:, options:)`, a counted resource with
+  a bare hand-off that moves. `MeterOptions.make()` holds its four times in seconds, `float64` each: `attack` 0, `hold`
+  0, `release` 0.85 and `rmsTime` 0.3.
+- **Its parameters past its row's two come from the pool** (decision 105): its four times, then its readings, three and
+  two for each channel a node in its context carries, `7 + 2 · channelCapacity` in all, so 11 in stereo, five chunks.
+  Its make sends its kind, its chunks, then an `Assign` of its release and of its RMS time, and of its attack and its
+  hold when they are not 0: no float32 holds 0.85 or 0.3, so the program side keeps each as set only from an `Assign`
+  (decision 106).
+- **Its state is drawn at its make** (decision 128): 9 floats in float64, then each channel's peak, the frames its hold
+  has left and its mean square, for each channel a node carries: 120 bytes in stereo. On the page route the far side
+  draws its own where its make lands.
+- **It passes its input through:** its output is its input, every channel of it, at most the node's channels; one input
+  and one output. It meters whether or not its output reaches the destination.
+- **Its ballistics run a quantum at a time** (decision 132; `audio::graph`'s `meter.kama`, `meterQuantum`), on each
+  channel's loudest sample and its mean square over the quantum's 128 frames:
+  - **the peak** rises to the quantum's loudest sample at once, or, with an `attack` above 0, by 10 dB each `attack`
+    seconds from where it was, at least from the floor, never past that sample; a rise, or a quantum at the peak, holds
+    it for `hold` seconds, counted in frames; then it falls 10 dB each `release` seconds, never below the quantum's
+    loudest sample. The release starts at IEC 60268-18's, 20 dB in 1.7 s. A release of 0 reads the quantum's loudest
+    sample itself;
+  - **the RMS** is the square root of an exponential average of each quantum's mean square, its coefficient
+    1 − 0.0199^(128 / (rmsTime · rate)), so a steady level reads 99 % of itself `rmsTime` seconds after it begins, the
+    VU meter's 0.3 s by default (ANSI C16.5, IEC 60268-17). An `rmsTime` of 0 reads the quantum's own RMS;
+  - **the floor:** a peak under 2^-24 (−144.5 dB), and a mean square under its square, is 0;
+  - **the work is float64,** its coefficients computed again only when a time differs from those they were computed
+    from, which its state keeps with them, and each reading rounded to a float32 once.
+- **Its readings are linear,** 0 for silence, each read from the snapshot the last `update()` took (decision 9), so a
+  frame's readings are of one quantum, the last it rendered: `channels()`, the channels it metered last, 0 before its
+  first sound; `peak(channel:)` and `rms(channel:)`, 0 for a channel it does not meter, below 0 or past its count; and
+  `loudestPeak()` and `loudestRms()`, the loudest across its channels. They cross as values the render sets, as the
+  compressor's `reduction` does (decision 131), each staged only where it changed (decision 120).
+- **Its four times are attributes** (decision 106): `attack()`, `hold()`, `release()` and `rmsTime()` read each as the
+  program last set it, and `setAttack(attack:)`, `setHold(hold:)`, `setRelease(release:)` and
+  `setRmsTime(rmsTime:)` set it, heard from the next quantum, rendered rounded to a float32.
+- **A silent input is metered as silence** over the channels it metered last, so its readings fall at its release and
+  its average, until every channel rests, its peak and its mean square 0; then the render passes it until it is fed
+  again. **A channel its input no longer carries** is cleared, and its readings with it. It has no tail that sounds, so
+  the lifetime walk frees a released meter as any released node with no sound, and a meter muted in a cycle reads 0.
+- **Its refusals change nothing,** in this order: `Range` for a time below 0 or not finite, at its make and at a set;
+  then the make's own, `TooManyCommands` with the backlog full, `TooManyParameters` with its chunks not free,
+  `OutOfMemory` with no room for its state, then `TooManyNodes`; and a set's `TooManyCommands`.
+
+### Tested
+
+`tests/src/meter_tests.kama`, the `meter` cases, twenty-one of them, the golden's scene among them, and the `meter` golden.
+Each run is held to a reference written in the tests from decision 132's formulas in float64, apart from the engine's
+code, at every quantum, bit for bit: `channels()`, each channel's peak and RMS, one below 0 and one past the context's
+channels among them, and the loudest of each; the quanta its ballistics ran in, exactly those the reference was fed in
+or not yet at rest; and the destination's samples, bit for bit those of the same input with no meter. The cases:
+- at its defaults, stereo noise at 0.5 for a quarter second then silence, resting once its peak is under the floor;
+- its four times set at its make, at 48 kHz and at 44.1 kHz, and a release of 0 with an RMS time of 0.3 s, its RMS
+  metered on after its peak has rested; a release and an RMS time of 0, each quantum's loudest sample and its own RMS,
+  a burst 97 dB quieter following a loud one at the next quantum;
+- six channels, then two, then one, then three, in a context of six: each channel's own readings and the loudest
+  across them, a channel it no longer carries cleared at once and reading 0;
+- each of its times set while it meters, heard from the quantum its set lands in;
+- the standards' own figures at its defaults: a peak fallen 20 dB 1.7 s after its sound stops, IEC 60268-18's, and a
+  steady level's RMS at 99 % of it 0.3 s after it begins, the VU meter's; a hold keeping the peak for its time, from
+  the last quantum a level held at the peak reached it; an attack rising 10 dB each attack's seconds from the floor,
+  never past the level;
+- its times read back as set, its defaults 0, 0, 0.85 and 0.3, one input and one output; a time below 0, NaN, infinity
+  or minus infinity `Range`, each of the four, at the make and at a set, nothing changed;
+- its state, 120 bytes in stereo, drawn at its make, `OutOfMemory` with no room, given back once the way back reports
+  it freed; its five chunks of the pool, `TooManyParameters` with four free; its make's eight commands at its defaults
+  fitting the backlog exactly, and nine and ten with an attack and a hold, `TooManyCommands` with one fewer;
+- one connected to nothing metering all the same; one muted in a cycle reading 0, and once the cycle opens metering
+  afresh, its state cleared; a steady reading, unchanged, setting nothing, so no parameter's quantum ends while its
+  ballistics run (decision 120); a reading its first quantum sets read where its parameter's last snapshot held the
+  same value, a stereo meter in a context whose memory reads 2.0 everywhere until written (`setByRender` compares with
+  the value held, not a snapshot a make left behind); a start forged to it refused and counted, as it is no source;
+- the golden: 750 quanta of three bursts, mono at 0.9, stereo at 0.4 and mono at 0.7, at a hold of 30 ms, its release
+  set to 0.3 s halfway, held to the reference, then its readings to `tests/goldens/meter.hash`, the same on every leg
+  under `reproducible-float`.
+
+`tests/src/bus_meter_tests.kama`, the `bus meter` cases, five of them: a bus's meter and the master's, made with
+`MixerOptions.master` at 0.5, each reading at every update what a meter wired by hand after a gain at 0.5 reads, fed
+the bus's input as the mixer renders it, bit for bit, their mixes passed to the bit; a metered bus three rows and three
+connections, its drop giving them back; its path cut by its meter's disconnect; and its refusals: a meter's time out of
+range `Range` before anything is drawn, each of the four, every bus's place still free; the master's gain, smoothing
+time and meter's times out of range the mixer's `NotSupported`, the context handed back; and no room for the meter's
+row `TooManyNodes`, the nodes made for the bus dropped.
+
+On the page route (`tests/src/bymessage_tests.kama`): the far side draws a meter's 120 bytes where its make lands and
+gives them back in the quantum that frees it; and a meter reads by message what it reads in place at 44.1 kHz, bit for
+bit at every update. The rest oracle's random graphs (`tests/src/rest_tests.kama`) hold up to two meters, each fed by
+a constant or a voice at random, their times set at random, 0 among them.
+
 ### `audio::EffectChain`
 
 **A chain of nodes between two connected nodes, each heard in order on the way from the first to the second**
@@ -2872,8 +2966,10 @@ public API alone (decision 2), so a program could build it itself.
   voice node more, 16 by default (decision 121), from 0; `soundCapacity`, the sounds held at once, 1,024 by default, at least 1;
   `busCapacity`, the buses under the master held at once, 64 by default, from 0 (§ Buses); `emitterCapacity`, the
   emitters held at once, 1,024 by default, from 0 (§ Emitters and the listener); `memory`, the `AudioMemory` its own
-  state and every sound's, bus's and emitter's is drawn from (decision 36), the global heap by default; and `seed`, an
-  `Optional<uint64>` its plays' random picks draw from, none by default (§ The picks).
+  state and every sound's, bus's and emitter's is drawn from (decision 36), the global heap by default; `seed`, an
+  `Optional<uint64>` its plays' random picks draw from, none by default (§ The picks); and `master`, its master's
+  `BusOptions`, a bus's defaults by default: its level from its first frame, its smoothing time and its meter
+  (§ Buses; decision 132).
 - **Its state is drawn from its memory at its make,** eleven blocks: the bus each voice node is wired into, one a
   node; the block its sounds and buses share; then its voices' ids, their rows and what it keeps of each slot's voice
   last freed (§ Voices, `startFrame`), each sized by `virtualCapacity`; then its voice nodes' records, one a node; then
@@ -2887,7 +2983,8 @@ public API alone (decision 2), so a program could build it itself.
   is `Refused(error:, context:)`, the `AudioError` why and the context as it was, which a consuming `match` gives out.
   Its `error()` reads why, and its `message()` is the error's. Its refusals:
   - an option outside its range is `NotSupported`, checked before anything is made, a `virtualCapacity` below
-    `voiceCapacity` among them;
+    `voiceCapacity` among them, and its master's: a gain below 0 or not finite, a smoothing time below 0, not finite
+    or of more frames than the graph counts, and its meter's time below 0 or not finite (decision 132);
   - more voice nodes than a context can name, `voiceCapacity + fadeCapacity` past 2^31 − 1, or no room in its memory
     for its state, its voices' tables, its voice nodes' or its master's state, is `OutOfMemory`, checked before the
     master's nodes are made;
@@ -3378,9 +3475,17 @@ Godot's and Unity's mixer groups mix theirs (RESEARCH.md § 23.6):
   voice played into until a play into another bus takes it. Once that bus is dropped, the first update that finds the
   node at rest cuts it from the bus, a fade through it heard out first, and the bus's node rows come back as any
   released node's do; a cut the graph refuses, with the backlog full, is tried again at the next update.
-- **`BusOptions.make()`:** `gain`, a linear gain from 0, 1 by default; and `smoothingTime`, the seconds a change of its
-  level glides over, 0.01 by default (decision 109). A bus made at a level is heard at it from its first frame, with no
-  glide: its level is set before its smoothing time.
+- **`BusOptions.make()`:** `gain`, a linear gain from 0, 1 by default; `smoothingTime`, the seconds a change of its
+  level glides over, 0.01 by default (decision 109); and `meter`, an `Optional<MeterOptions>`, `None` by default
+  (decision 132). A bus made at a level is heard at it from its first frame, with no glide: its level is set before its
+  smoothing time. The master is made with `MixerOptions.master`, a bus's options too.
+- **A bus meters its mix after its level when its options ask** (decision 132): `BusOptions.meter` makes an
+  `audio::MeterNode` of those options on the mixer's context, wired between its level and its parent's input, or the
+  destination for the master, after the fader and before its parent, where Godot and Wwise meter a bus: one row and one
+  connection more, and nothing more held back for its chain's cut. `meter()` answers a copy of the node, to read and to
+  set as any meter (§ `audio::MeterNode`), and `None` for a bus made without one. Its path runs through its meter, as
+  through an effect, so a program that disconnects the meter cuts the bus from its parent. The bus holds its meter
+  until its drop; a meter the program still holds after it reads its level's silence once the level is freed.
 - **`gain()` and `setGain(gain:)`** read its level as last set and change it, the change gliding over its smoothing time
   by the lower tier's smoothed `setValue` (decision 108): a straight line from where its level has reached when the
   change lands, so a level set while its voices play, or set each frame, never steps (§ A change from now).
@@ -3395,12 +3500,13 @@ Godot's and Unity's mixer groups mix theirs (RESEARCH.md § 23.6):
   memory leaves the graph as it was; the master's is drawn at the mixer's make, with the mixer's own. The mixer holds
   at most `busCapacity` buses under the master at once; the master holds no place.
 - **Its refusals change nothing,** in this order:
-  - a gain or a smoothing time below 0, infinite or NaN is `Range`;
+  - a gain or a smoothing time below 0, infinite or NaN, or a meter's time below 0 or not finite, is `Range`;
   - a parent of another mixer, `InvalidAccess`;
   - every bus the mixer declared held, `TooManyBuses`;
   - no room in the mixer's memory, `OutOfMemory`;
-  - then the graph's: no room for its nodes, its set, its connections or the command its chain holds back
-    (`TooManyNodes`, `TooManyCommands`, `TooManyConnections`), and a smoothing time of more frames than it counts,
+  - then the graph's: no room for its nodes, its meter's parameters, its set, its connections or the command its
+    chain holds back (`TooManyNodes`, `TooManyParameters`, `TooManyCommands`, `TooManyConnections`), `OutOfMemory`
+    with no room in the context's memory for its meter's state, and a smoothing time of more frames than it counts,
     `Range`, the nodes made for it dropped.
 - **A set's refusals leave its level and its smoothing time as they were:** a gain below 0 or not finite is `Range`,
   and the graph's `TooManyCommands` or `TooManyEvents` with no room for the change; a smoothing time below 0, not finite
@@ -8274,3 +8380,62 @@ after the place route's cases, was proved by one more mutation run whole (`MUTAT
   above 1 at about half the levels just over the threshold, by up to 0.0094 % at -50 dB, and a level held there draws
   the detector past 1, where asin is not a number. The case finds its level on the reference's own curve
   (`audiotests_compressor_attenuation`), since the knee's constant differs from one libm to another.
+
+### The meter (AUD-30's second part, step 5e, decision 132, 2026-12-25)
+
+Fourteen of the seventeen `meter` cases first written (`tests/src/meter_tests.kama`) were red against a stub whose
+render metered nothing and whose make sent none of its times, and so was the golden. Three were green with it, each
+proved below: its state drawn and given back, its chunks of the pool, and a forged start refused. The cases written
+after were green on their first run, each proved below: its make's commands at the backlog's boundary; a reading its
+first quantum sets, written once `setWhileMetering` was red with the stale snapshot (§ `audio::MeterNode`); the five
+`bus meter` cases; and the page route's two. Two were added and four extended for mutations not caught at first. The
+first quantum's case was written first as a meter made on the chunks of one freed, and run whole with the snapshot's
+comparison put back (`MUTATE_FULL=1`), it was green, the pool handing the second meter's `channels` a chunk that had
+held another reading; made instead in a context whose memory reads 2.0 until written, it is red with it, one of five.
+
+**81 mutations of the engine's render, the ballistics, the node, the graph, a bus and the mixer: 79 caught, two shown
+equivalent** (`.scratch/aud30-step5e/mutate.py a`, on copies of the tree, the tests natively in debug, four copies at
+once, its baseline passed first, each file restored byte for byte). The first run caught 71. Of the ten missed, two are
+equivalent; eight were caught once the cases were sharpened: a meter at 44.1 kHz added, and a steady reading that
+sets nothing; the muted meter metering afresh once its cycle opens, a hold kept from the last quantum a level held at
+the peak reached it, a quantum 97 dB quieter after a loud one at an RMS time of 0, and a release of 0 whose peak rests
+before its RMS, each an extended case.
+- **The rest and its count** (3): rendered at rest; its ballistics not counted; its count not reset at a quantum.
+- **Its channels** (5): no channel cleared on a shrink; a shrink's readings kept; its channels never set; every
+  channel metered as channel 0; and a silent quantum over its output's channels, equivalent (below).
+- **Its readings** (3): the loudest RMS the last channel's; the loudest peak channel 0's; the RMS read as its mean
+  square.
+- **Muted** (3): its readings kept; its readings short of the last; and its state kept, caught once the cycle opens.
+- **What the render sets** (2): a reading set against the snapshot; and set always, caught once a steady reading's
+  quanta were counted.
+- **Its rate** (3): its ballistics, its hold or its quantum at 48 kHz, caught once a meter at 44.1 kHz was held to the
+  reference.
+- **The peak** (9): risen at once whatever its attack; a rise from 0; a rise past the sample; a rise of 20 dB an
+  attack; a fall below the quantum; a fall of 20 dB a release; the hold counted in quanta; the signed sample; and no
+  hold kept at its peak, caught once a level was held at it past the hold.
+- **The RMS** (4): the mean over 127 frames; the RMS to 99.5 %; the last channel's mean square left; and the raw RMS
+  averaged, caught once a quantum 97 dB quieter followed a loud one.
+- **The floor and the rest** (4): no floor on the peak; none on the square; a rest over no channel; and a rest
+  ignoring its square, caught once a release of 0 rested its peak before its RMS.
+- **Its coefficients** (6): never computed again; the attack, the hold, the release or the RMS time not watched; and
+  made computed.
+- **Its state** (4): not cleared at its make; a shrink clearing from 0; two floats a channel; one reading a channel.
+- **Its ranges** (3): a time of infinity taken; a time of 0 refused; the hold unchecked.
+- **The node** (14): its release, its RMS time, its attack or its hold not sent; one command short; its attack or
+  its hold not counted; a read past its channels or below 0; its RMS read as its peak, and its loudest RMS as its
+  loudest peak; its release set as its hold; a set unchecked; its make unchecked.
+- **The graph** (3): a meter unsized; its chunks taken from its kind unsized; one channel a node.
+- **A bus** (9): a meter's times unchecked; its level not into its meter; its level into its parent past its meter;
+  none handed out; the master at a gain of 1; the master made with no meter; the master's meter into nothing; the
+  master's level past its meter; the meter not kept.
+- **The mixer** (5): the master's options, its smoothing time, its meter or its gain unchecked; the master made at
+  its defaults.
+- **And its release at its make,** 0.8 where the kind's is 0.85, equivalent (below).
+- **Two are equivalent.**
+  - A silent quantum's channels taken from its output, not its state's record: every node starts each quantum silent
+    with its channels as they were, and only a mix into a node writes them, so on a silent quantum the output's
+    channels are those of the last quantum mixed into it, which its state recorded then. The state's two other writers,
+    its make and a mute, leave it at rest, where a silent quantum returns before either is read.
+  - The kind's release, 0.8 where it is 0.85: the make sends the release whatever its value, since no float32 holds
+    0.85, and its `Assign` lands in the flush that lands the `Made`, after it and before any render, on either route,
+    so the kind's value is never rendered.

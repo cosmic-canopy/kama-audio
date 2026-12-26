@@ -18,7 +18,7 @@ import { Tally, takes, timeOf, golden, named, rowsHeldIn, countedIn, audioHeldIn
          audio::RenderRequest, audio::RenderStatus, std::collections::DynamicArray, std::collections::ConstView,
          std::memory::replace };
 
-export { compressorTests };
+export { compressorTests, noiseAt };
 
 // The C reference (tests/csrc/compressor_ref.c) and Chrome's anchor (compressor_chrome.c).
 extern "compressor_ref.h";

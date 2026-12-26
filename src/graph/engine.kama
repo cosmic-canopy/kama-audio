@@ -101,7 +101,10 @@ import { audio::AudioMemory, audio::AudioError, audio::rt::Ring, audio::rt::Slot
          COMPRESSOR_KNEE, COMPRESSOR_RATIO, COMPRESSOR_ATTACK, COMPRESSOR_RELEASE, COMPRESSOR_MAKEUP, COMPRESSOR_REDUCTION,
          COMPRESSOR_DETECTOR, COMPRESSOR_GAIN, COMPRESSOR_METER, COMPRESSOR_MOST_DIFF, COMPRESSOR_CHANNELS,
          COMPRESSOR_QUIET, COMPRESSOR_USED, COMPRESSOR_RESTS, COMPRESSOR_FED, MOST_MAKEUP, Knee, kneeIn, automaticPost,
-         explicitPost, decibelsOf, compressQuantum, compressorClear, clearLines, preDelayFrames, clampedTo };
+         explicitPost, decibelsOf, compressQuantum, compressorClear, clearLines, preDelayFrames, clampedTo, METER_ATTACK,
+         METER_HOLD, METER_RELEASE, METER_RMS_TIME, METER_CHANNELS, METER_LOUDEST_PEAK, METER_LOUDEST_RMS, METER_READINGS,
+         meterClear, meterQuantum, meterRests, meterPeakOf, meterSquareOf, meterChannelsOf, clearMeterChannels,
+         std::math::sqrt };
 
 export { Engine, Event, EngineNode, Output, Mark, Change, BufferView, Player, engineFrom, positionAt, reportsFor, QUANTUM };
 
@@ -468,6 +471,7 @@ type resource Engine {
     int64 stagedCount = 0;   // the owners whose rows the last stage wrote
     int64 renderedCount = 0; // the nodes the last quantum's render did not pass as at rest
     int64 compressedCount = 0; // the compressors whose kernel the last quantum's render ran (decision 131)
+    int64 meteredCount = 0;  // the meters whose ballistics the last quantum's render ran (decision 132)
     int64 walkedCount = 0;   // the rows the last quantum's lifetime walk passed over: each released node once, and
                              // each it reached along an output once more (AUD-53)
     int64 releasedCount = 0; // the released nodes held: the walk's list, in the marks' `listedSlot` (AUD-53)
@@ -515,6 +519,7 @@ type resource Engine {
         this.stagedCount = 0;
         this.renderedCount = 0;
         this.compressedCount = 0;
+        this.meteredCount = 0;
         this.walkedCount = 0;
         this.releasedCount = 0;
         this.checkingWalks = false;
@@ -568,6 +573,7 @@ type resource Engine {
         this.endedCount = 0;
         this.renderedCount = 0;
         this.compressedCount = 0;
+        this.meteredCount = 0;
         this.walkedCount = 0;
         isize applied = 0;
         // A hold whose frame is past this quantum's keeps every command behind it in the ring until a quantum begins
@@ -845,6 +851,7 @@ type resource Engine {
                         case DynamicsCompressor(makeup: m, automatic: a): {
                             this.ringsAfter(id: id, n: n, rings: this.renderCompressor(slot: slot, n: n, automatic: a));
                         }
+                        case Meter(channels: c): { this.renderMeter(slot: slot, n: n); }
                     };
                     // A buffer's playback (decision 119): its render, then its end, reported once it has played what it
                     // will, been stopped, or, released, been held by its pause for good (decision 113). Ended, it is
@@ -1351,6 +1358,7 @@ type resource Engine {
     @noheap unsafe fn void clearState(NodeKind kind, UnsafePtr<float64> state, int64 floats) {
         match (kind) {
             case DynamicsCompressor(makeup: m, automatic: a): { compressorClear(state: state, floats: floats, rate: this.rate); }
+            case Meter(channels: c): { meterClear(state: state, floats: floats); }
             case _: {
                 int64 i = 0;
                 while (i < floats) {
@@ -1598,11 +1606,75 @@ type resource Engine {
         return cast<float32>(this.automation.valueAt(parameter: p, frame: this.clock));
     }
 
-    // `slot`'s parameter `index` set by the render to `value` where it differs from the value it reports, so the
-    // quantum's end makes it what the program side reads (a compressor's meter and its automatic makeup gain).
+    // A meter (AUD-30's second part, step 5e; decision 132): its input passed through as it is, its block untouched, and
+    // its ballistics over every channel of it (`meterQuantum`) at its attributes' values, as the audio side holds them;
+    // then its readings set where they moved (`setByRender`), each rounded to a float32 once.
+    // - **A silent input** is metered as silence over the channels it metered last, until every one rests, its peak and
+    //   its mean square 0; then the render passes it until it is fed again.
+    // - **A channel its input no longer carries** is cleared, and its readings with it.
+    @noheap unsafe fn void renderMeter(int64 slot, EngineNode n) {
+        UnsafePtr<float64> state = n.state;
+        bool silent = this.outputs[slot].silent;
+        if (silent && meterRests(state: state)) { return; }
+        int64 last = meterChannelsOf(state: state);
+        int64 channels = silent ? last : cast<int64>(this.outputs[slot].channels);
+        if (channels < last) {
+            clearMeterChannels(state: state, from: channels, to: last);
+            int64 c = channels;
+            while (c < last) {
+                this.setByRender(slot: slot, index: METER_READINGS + 2 * c, value: 0);
+                this.setByRender(slot: slot, index: METER_READINGS + 2 * c + 1, value: 0);
+                c = c + 1;
+            }
+        }
+        UnsafePtr<float32> block = addr(of: this.blocks[this.sampleAt(slot: slot, channel: 0)]);
+        meterQuantum(state: state, block: cast<UnsafeConstPtr<float32>>(block), channels: channels, silent: silent,
+                     attack: this.attributeAt(slot: slot, index: METER_ATTACK), hold: this.attributeAt(slot: slot, index: METER_HOLD),
+                     release: this.attributeAt(slot: slot, index: METER_RELEASE),
+                     rmsTime: this.attributeAt(slot: slot, index: METER_RMS_TIME), rate: cast<float64>(this.rate));
+        this.meteredCount = this.meteredCount + 1;
+        float64 loudest = 0;
+        float64 widest = 0;
+        int64 c = 0;
+        while (c < channels) {
+            float64 peak = meterPeakOf(state: state, channel: c);
+            float64 square = meterSquareOf(state: state, channel: c);
+            if (peak > loudest) { loudest = peak; }
+            if (square > widest) { widest = square; }
+            this.setByRender(slot: slot, index: METER_READINGS + 2 * c, value: cast<float32>(peak));
+            this.setByRender(slot: slot, index: METER_READINGS + 2 * c + 1, value: cast<float32>(sqrt(x: square)));
+            c = c + 1;
+        }
+        this.setByRender(slot: slot, index: METER_CHANNELS, value: cast<float32>(channels));
+        this.setByRender(slot: slot, index: METER_LOUDEST_PEAK, value: cast<float32>(loudest));
+        this.setByRender(slot: slot, index: METER_LOUDEST_RMS, value: cast<float32>(sqrt(x: widest)));
+    }
+
+    // An attribute's value as the audio side holds it (decision 106): `slot`'s parameter `index`, the float32 its set sent.
+    @noheap fn float64 attributeAt(int64 slot, int64 index) {
+        return this.automation.valueAt(parameter: this.chains.parameterOf(owner: slot, index: index), frame: this.clock);
+    }
+
+    // A meter muted in a cycle meters nothing (decision 132): its state put back as its make left it, and every reading 0,
+    // as its input is, so it starts from silence should the cycle open.
+    @noheap unsafe fn void meterMuted(int64 slot, EngineNode n, int32 channels) {
+        meterClear(state: n.state, floats: n.kind.stateFloats(capacity: this.capacity, rate: this.rate));
+        int64 i = METER_CHANNELS;
+        int64 end = METER_READINGS + 2 * cast<int64>(channels);
+        while (i < end) {
+            this.setByRender(slot: slot, index: i, value: 0);
+            i = i + 1;
+        }
+    }
+
+    // `slot`'s parameter `index` set by the render to `value` where it differs from the value the quantum's end will
+    // report, so that end makes it what the program side reads (a compressor's meter and its automatic makeup gain, a
+    // meter's readings). It compares with the value held, never the last snapshot: a make resets a parameter's held
+    // value to its kind's, and until a quantum ends the snapshot is still what the row's or the chunk's last node
+    // reported, or, where none has yet ended there, whatever the memory held, which `Slots` leaves unwritten.
     @noheap fn void setByRender(int64 slot, int64 index, float32 value) {
         int64 p = this.chains.parameterOf(owner: slot, index: index);
-        if (bitcast<uint32>(this.automation.snapshot(parameter: p)) != bitcast<uint32>(value)) {
+        if (bitcast<uint32>(this.automation.heldOf(parameter: p)) != bitcast<uint32>(value)) {
             this.automation.assign(parameter: p, value: value);
         }
     }
@@ -1611,12 +1683,17 @@ type resource Engine {
     // state cleared, so it starts from silence should the cycle open, and, released, it can sound no more, so the walk
     // is due.
     // A compressor muted the same way is put back as its make left it once it was ever fed, its tail ringing or its
-    // state still settling (decision 131), so it starts afresh should the cycle open, as a never-fed one does.
+    // state still settling (decision 131), so it starts afresh should the cycle open, as a never-fed one does. A meter is
+    // too, its readings 0 (decision 132).
     @noheap unsafe fn void endTail(int64 slot) {
         int64 id = this.nodes.idAt(slot: slot);
         Optional<EngineNode> held = this.nodes.at(id: id);
         match (held) {
             case Some(value: n): {
+                match (n.kind) {
+                    case Meter(channels: c): { this.meterMuted(slot: slot, n: n, channels: c); }
+                    case _: {}
+                };
                 bool settling = match (n.kind) {
                     case DynamicsCompressor(makeup: m, automatic: a): n.state[cast<isize>(COMPRESSOR_FED)] != 0;
                     case _: false;
@@ -2756,9 +2833,11 @@ type resource Engine {
     // What the last quantum's work came to (decision 120), the tests' seam: 0, the parameters whose quantum it ended;
     // 1, the owners whose rows its stage wrote; 2, the nodes its render did not pass as at rest; 3, the rows its
     // lifetime walk passed over, 0 when none was due (AUD-53); 4, the compressors whose kernel it ran, which a
-    // compressor at rest or never fed is not (decision 131).
+    // compressor at rest or never fed is not (decision 131); 5, the meters whose ballistics it ran, which a meter at rest
+    // with nothing fed into it is not (decision 132).
     public const fn int64 worked(int32 what) {
         if (what == 4) { return this.compressedCount; }
+        if (what == 5) { return this.meteredCount; }
         return what == 0 ? this.endedCount : (what == 1 ? this.stagedCount : (what == 2 ? this.renderedCount : this.walkedCount));
     }
 

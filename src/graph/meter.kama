@@ -1,0 +1,204 @@
+// A meter's parameters, its state and its quantum (AUD-30's second part, step 5e; AGENTS.audio.md decision 132): the
+// ballistics `audio::MeterNode` runs on the audio side over every channel it passes through.
+//
+// - **A quantum at a time.** Each channel's quantum gives its loudest sample, the largest |x|, and its mean square, the
+//   squares' sum over its 128 frames. The ballistics step once a quantum on those two, so a reading is what the
+//   quantum's end leaves, and the snapshot carries it.
+// - **The peak** rises to the quantum's loudest sample at once, or, with an `attack` above 0, by 10 dB each `attack`
+//   seconds from where it was, at least from the floor, never past that sample. A rise, or a quantum at the peak, holds it
+//   for `hold` seconds, counted in frames; then it falls 10 dB each `release` seconds, never below the quantum's loudest
+//   sample. A release of 0 reads the quantum's loudest sample itself.
+// - **The RMS** is the square root of an exponential average of each quantum's mean square, its coefficient set so a
+//   steady level reads 99 % of itself `rmsTime` seconds after it begins: 1 − 0.0199^(128 / (rmsTime · rate)), since
+//   √(1 − 0.0199) is 0.99. An `rmsTime` of 0 reads the quantum's own RMS.
+// - **The floor:** a peak under 2^-24 (−144.5 dB), and a mean square under its square, is 0, so a meter left in silence
+//   comes to rest. 2^-24 is half a float32's step at 1, so a level under it is lost beside a full-scale one.
+// - **The work is float64**, its coefficients computed only when an attribute changed (decision 120), and each reading
+//   rounded to a float32 once.
+
+import { std::math::pow, std::math::sqrt };
+
+export { METER_ATTACK, METER_HOLD, METER_RELEASE, METER_RMS_TIME, METER_CHANNELS, METER_LOUDEST_PEAK, METER_LOUDEST_RMS,
+         METER_READINGS, METER_FLOOR, meterParameters, meterInitial, meterFloats, meterClear, meterQuantum, meterRests,
+         meterPeakOf, meterSquareOf, meterChannelsOf, clearMeterChannels, meterTimeIn, meterTimesIn };
+
+// Its parameters (decisions 105 and 106): its four attributes, then its readings, which the render sets: the channels it
+// metered last, the loudest peak and the loudest RMS across them, then each channel's peak and RMS.
+comptime int64 METER_ATTACK = 0;
+comptime int64 METER_HOLD = 1;
+comptime int64 METER_RELEASE = 2;
+comptime int64 METER_RMS_TIME = 3;
+comptime int64 METER_CHANNELS = 4;
+comptime int64 METER_LOUDEST_PEAK = 5;
+comptime int64 METER_LOUDEST_RMS = 6;
+comptime int64 METER_READINGS = 7;
+
+// 2^-24: a peak under it reads 0, and a mean square under its square.
+comptime float64 METER_FLOOR = 0.000000059604644775390625;
+
+// A steady level's RMS reads 99 % of itself once its mean square is 1 − 0.0199 of the level's.
+comptime float64 RMS_LEFT = 0.0199;
+
+// The state, in float64 slots (decision 128): the channels it metered last at 0; the attack, hold, release and RMS time
+// its coefficients were computed from at 1 to 4, −1 at its make so its first quantum computes them; the peak's rise and
+// fall a quantum, the hold's frames and the RMS's coefficient at 5 to 8; then from `HEAD` each channel's peak, the
+// frames its hold has left and its mean square, a channel's after the one before.
+comptime int64 LAST = 0;
+comptime int64 USED = 1;
+comptime int64 RISE = 5;
+comptime int64 FALL = 6;
+comptime int64 HOLD_FRAMES = 7;
+comptime int64 AVERAGE = 8;
+comptime int64 HEAD = 9;
+
+// Whether `value` is a time a meter takes, in seconds: finite and from 0 (decision 132). What `MeterNode` refuses as
+// `Range` at its make and at a set, and a bus's and a mixer's options refuse before anything is drawn.
+fn bool meterTimeIn(float64 value) { return value >= 0 && value <= 1.7976931348623157e308; }
+
+// Whether each of a meter's four times is one.
+fn bool meterTimesIn(float64 attack, float64 hold, float64 release, float64 rmsTime) {
+    return meterTimeIn(value: attack) && meterTimeIn(value: hold) && meterTimeIn(value: release) && meterTimeIn(value: rmsTime);
+}
+
+// How many parameters a meter has in a context whose nodes carry at most `channels` channels.
+@noheap fn int64 meterParameters(int32 channels) { return METER_READINGS + 2 * cast<int64>(channels); }
+
+// Parameter `index`'s value at its make: an attack and a hold of 0, a release of 0.85 s for each 10 dB (IEC 60268-18's
+// 20 dB in 1.7 s), an RMS time of 0.3 s (the VU meter's), and every reading 0.
+@noheap fn float32 meterInitial(int64 index) {
+    if (index == METER_RELEASE) { return 0.85; }
+    if (index == METER_RMS_TIME) { return 0.3; }
+    return 0;
+}
+
+// The float64 its state holds in a context whose nodes carry at most `capacity` channels.
+@noheap fn int64 meterFloats(int32 capacity) { return HEAD + 3 * cast<int64>(capacity); }
+
+// Its state as its make leaves it: every channel silent, and its coefficients to compute.
+@noheap unsafe fn void meterClear(UnsafePtr<float64> state, int64 floats) {
+    int64 i = 0;
+    while (i < floats) {
+        state[cast<isize>(i)] = 0;
+        i = i + 1;
+    }
+    int64 k = USED;
+    while (k < RISE) {
+        state[cast<isize>(k)] = -1;
+        k = k + 1;
+    }
+}
+
+// Channels `from` up to `to` cleared, as a channel its input no longer carries is.
+@noheap unsafe fn void clearMeterChannels(UnsafePtr<float64> state, int64 from, int64 to) {
+    isize k = cast<isize>(HEAD + 3 * from);
+    isize end = cast<isize>(HEAD + 3 * to);
+    while (k < end) {
+        state[k] = 0;
+        k = k + 1;
+    }
+}
+
+// The channels it metered last.
+@noheap unsafe fn int64 meterChannelsOf(UnsafePtr<float64> state) { return cast<int64>(state[cast<isize>(LAST)]); }
+
+// Channel `channel`'s peak and mean square.
+@noheap unsafe fn float64 meterPeakOf(UnsafePtr<float64> state, int64 channel) { return state[cast<isize>(HEAD + 3 * channel)]; }
+
+@noheap unsafe fn float64 meterSquareOf(UnsafePtr<float64> state, int64 channel) {
+    return state[cast<isize>(HEAD + 3 * channel + 2)];
+}
+
+// Whether every channel it metered last is at rest: its peak and its mean square 0.
+@noheap unsafe fn bool meterRests(UnsafePtr<float64> state) {
+    int64 channels = meterChannelsOf(state: state);
+    int64 c = 0;
+    while (c < channels) {
+        if (meterPeakOf(state: state, channel: c) != 0 || meterSquareOf(state: state, channel: c) != 0) { return false; }
+        c = c + 1;
+    }
+    return true;
+}
+
+// The coefficients from the attributes, where one changed since they were last computed: the rise a quantum, 10 dB each
+// `attack` seconds, and 0 for an instant one; the fall, 10 dB each `release` seconds, and 0 for none; the hold's frames;
+// and the RMS's coefficient, 1 for an `rmsTime` of 0.
+@noheap unsafe fn void coefficientsFor(UnsafePtr<float64> state, float64 attack, float64 hold, float64 release, float64 rmsTime,
+                                       float64 rate) {
+    isize used = cast<isize>(USED);
+    if (state[used] == attack && state[used + 1] == hold && state[used + 2] == release && state[used + 3] == rmsTime) {
+        return;
+    }
+    float64 quantum = 128 / rate;
+    float64 ten = 10;
+    float64 left = RMS_LEFT;
+    state[cast<isize>(RISE)] = attack > 0 ? pow(x: ten, y: 0.5 * quantum / attack) : 0;
+    state[cast<isize>(FALL)] = release > 0 ? pow(x: ten, y: -0.5 * quantum / release) : 0;
+    state[cast<isize>(HOLD_FRAMES)] = hold * rate;
+    state[cast<isize>(AVERAGE)] = rmsTime > 0 ? 1 - pow(x: left, y: quantum / rmsTime) : 1;
+    state[used] = attack;
+    state[used + 1] = hold;
+    state[used + 2] = release;
+    state[used + 3] = rmsTime;
+}
+
+// One quantum of the ballistics over `channels` channels of `block`, a channel's 128 frames after the one before, or of
+// silence when `silent`, at the attributes' values; its readings are its state's after.
+@noheap unsafe fn void meterQuantum(UnsafePtr<float64> state, UnsafeConstPtr<float32> block, int64 channels, bool silent,
+                                    float64 attack, float64 hold, float64 release, float64 rmsTime, float64 rate) {
+    coefficientsFor(state: state, attack: attack, hold: hold, release: release, rmsTime: rmsTime, rate: rate);
+    float64 rise = state[cast<isize>(RISE)];
+    float64 fall = state[cast<isize>(FALL)];
+    float64 holdFrames = state[cast<isize>(HOLD_FRAMES)];
+    float64 average = state[cast<isize>(AVERAGE)];
+    int64 c = 0;
+    while (c < channels) {
+        float64 loudest = 0;
+        float64 squares = 0;
+        if (!silent) {
+            isize at = cast<isize>(c * 128);
+            isize f = 0;
+            while (f < 128) {
+                float64 x = cast<float64>(block[at + f]);
+                float64 size = x < 0 ? -x : x;
+                if (size > loudest) { loudest = size; }
+                squares = squares + x * x;
+                f = f + 1;
+            }
+        }
+        isize k = cast<isize>(HEAD + 3 * c);
+        float64 peak = state[k];
+        float64 left = state[k + 1];
+        if (loudest > peak) {
+            if (rise == 0) {
+                peak = loudest;
+            } else {
+                float64 from = peak < METER_FLOOR ? METER_FLOOR : peak;
+                float64 risen = from * rise;
+                peak = risen < loudest ? risen : loudest;
+            }
+            left = holdFrames;
+        } else if (loudest == peak && peak > 0) {
+            left = holdFrames;
+        } else if (left > 0) {
+            left = left - 128;
+            if (left < 0) { left = 0; }
+        } else {
+            float64 fallen = peak * fall;
+            peak = fallen > loudest ? fallen : loudest;
+        }
+        // At an average of 1 the quantum's own mean square, which the sum below may round away from.
+        float64 mean = squares / 128;
+        float64 square = state[k + 2];
+        square = average == 1 ? mean : square + (mean - square) * average;
+        if (peak < METER_FLOOR) {
+            peak = 0;
+            left = 0;
+        }
+        if (square < METER_FLOOR * METER_FLOOR) { square = 0; }
+        state[k] = peak;
+        state[k + 1] = left;
+        state[k + 2] = square;
+        c = c + 1;
+    }
+    state[cast<isize>(LAST)] = cast<float64>(channels);
+}

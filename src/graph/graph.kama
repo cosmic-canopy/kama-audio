@@ -27,7 +27,7 @@ import { audio::AudioMemory, audio::AudioError, audio::AudioEngineStats, audio::
          samplesFrom, blockFrom, QUANTUM, frameAt, positionAt, Timelines, NO_EVENT, SET_VALUE, LINEAR_RAMP,
          EXPONENTIAL_RAMP, SET_TARGET, CURVE, CURVE_END, isRamp, Chains, NO_CHUNK, CHUNK, chunksFor, rowsFor,
          std::collections::ConstView, std::math::ceil, BIQUAD_PARAMETERS, biquadInitial, biquadFloats,
-         COMPRESSOR_PARAMETERS, compressorInitial, compressorFloats };
+         COMPRESSOR_PARAMETERS, compressorInitial, compressorFloats, meterParameters, meterInitial, meterFloats };
 
 export { ContextState, NodeHold, ContextKey, NodeLink, Command, NodeKind, Current, HeldBuffer, Looping, SourceStart, stateFrom,
          FIRST_GENERATION_ID, PANNER_PARAMETERS, PANNING_MODEL, DISTANCE_MODEL, REF_DISTANCE, MAX_DISTANCE, ROLLOFF_FACTOR,
@@ -35,13 +35,14 @@ export { ContextState, NodeHold, ContextKey, NodeLink, Command, NodeKind, Curren
 
 // The kind of node a `Made` command makes, with what its make sets: a constant source's offset (decision 39), a buffer
 // source's and a voice's `playbackRate` and `detune`, a stereo panner's `pan`, and a compressor's `makeupGain` at its
-// make and whether it is automatic (decision 131); a biquad filter's state and a compressor's, drawn at the make
-// (decision 128), cross in the `Made` command beside it. A panner's options that are not its defaults follow its make as
+// make and whether it is automatic (decision 131), and a meter's channels, its context's node channels, which size its
+// readings (decision 132); a biquad filter's state, a compressor's and a meter's, drawn at the make (decision 128),
+// cross in the `Made` command beside it. A panner's options that are not its defaults follow its make as
 // `Assign` commands, since eleven do not fit a command, and so do a voice's, a filter's and a compressor's.
 type enum NodeKind {
     Gain, Destination, Constant(float32 offset), BufferSource(float32 playbackRate, float32 detune), Panner,
     Voice(float32 playbackRate, float32 detune), StereoPanner(float32 pan), BiquadFilter,
-    DynamicsCompressor(float32 makeup, bool automatic);
+    DynamicsCompressor(float32 makeup, bool automatic), Meter(int32 channels);
 
     public const fn string name() {
         return match (this) {
@@ -54,6 +55,7 @@ type enum NodeKind {
             case StereoPanner(pan: p): "stereo panner";
             case BiquadFilter: "biquad filter";
             case DynamicsCompressor(makeup: m, automatic: a): "dynamics compressor";
+            case Meter(channels: c): "meter";
         };
     }
 
@@ -69,6 +71,7 @@ type enum NodeKind {
             case StereoPanner(pan: p): false;
             case BiquadFilter: false;
             case DynamicsCompressor(makeup: m, automatic: a): false;
+            case Meter(channels: c): false;
         };
     }
 
@@ -84,13 +87,15 @@ type enum NodeKind {
             case StereoPanner(pan: p): false;
             case BiquadFilter: false;
             case DynamicsCompressor(makeup: m, automatic: a): false;
+            case Meter(channels: c): false;
         };
     }
 
     // How many parameters the node has (a gain's `gain`, a constant's `offset`, a buffer source's `playbackRate` and
-    // `detune`, a panner's six and its five attributes, decision 106, a voice's fifteen, `VOICE_PARAMETERS`, and a stereo
-    // panner's `pan`), and parameter `index`'s value at its make: a gain's 1, the options' values for the sources and a
-    // stereo panner, and a panner's defaults.
+    // `detune`, a panner's six and its five attributes, decision 106, a voice's fifteen, `VOICE_PARAMETERS`, a stereo
+    // panner's `pan`, and a meter's four attributes and its readings, two a channel it carries, `meterParameters`), and
+    // parameter `index`'s value at its make: a gain's 1, the options' values for the sources and a stereo panner, and a
+    // panner's defaults.
     @noheap public const fn int64 parameters() {
         return match (this) {
             case Gain: 1;
@@ -102,6 +107,7 @@ type enum NodeKind {
             case StereoPanner(pan: p): 1;
             case BiquadFilter: BIQUAD_PARAMETERS;
             case DynamicsCompressor(makeup: m, automatic: a): COMPRESSOR_PARAMETERS;
+            case Meter(channels: c): meterParameters(channels: c);
         };
     }
 
@@ -116,6 +122,7 @@ type enum NodeKind {
             case StereoPanner(pan: p): p;
             case BiquadFilter: biquadInitial(index: index);
             case DynamicsCompressor(makeup: m, automatic: a): compressorInitial(index: index, makeup: m);
+            case Meter(channels: c): meterInitial(index: index);
         };
     }
 
@@ -133,17 +140,28 @@ type enum NodeKind {
             case StereoPanner(pan: p): 2;
             case BiquadFilter: 0;
             case DynamicsCompressor(makeup: m, automatic: a): 0;
+            case Meter(channels: c): 0;
         };
     }
 
     // The float64 the node's state holds in a context whose nodes carry at most `capacity` channels, at `rate` (decision
     // 128): a filter's (`biquadFloats`), a compressor's, whose delay lines are its look-ahead's frames at the rate
-    // (`compressorFloats`), and none for a kind with no state.
+    // (`compressorFloats`), a meter's (`meterFloats`), and none for a kind with no state.
     @noheap public const fn int64 stateFloats(int32 capacity, float32 rate) {
         return match (this) {
             case BiquadFilter: biquadFloats(capacity: capacity);
             case DynamicsCompressor(makeup: m, automatic: a): compressorFloats(capacity: capacity, rate: rate);
+            case Meter(channels: c): meterFloats(capacity: capacity);
             case _: 0;
+        };
+    }
+
+    // The kind as a make in a context whose nodes carry at most `capacity` channels sends it: a meter's readings sized to
+    // them (decision 132), and every other kind as it is.
+    @noheap public const fn NodeKind sizedFor(int32 capacity) {
+        return match (this) {
+            case Meter(channels: c): NodeKind::Meter(channels: capacity);
+            case _: this;
         };
     }
 }
@@ -313,6 +331,7 @@ type enum Command {
                     case StereoPanner(pan: p): "made ${what} ${slot}:${generation} at pan ${p}";
                     case BiquadFilter: "made ${what} ${slot}:${generation}";
                     case DynamicsCompressor(makeup: m, automatic: a): "made ${what} ${slot}:${generation} at makeup ${m}";
+                    case Meter(channels: c): "made ${what} ${slot}:${generation} of ${c} channels";
                 };
             }
             case Connect(from: f, to: t): {
@@ -2313,19 +2332,21 @@ type resource NodeHold implements Copyable<This>(bare: give) {
     // A row in `context`'s table, counted once, with its `Made` command sent, then a `Chain` for each chunk of the pool
     // its parameters past its own two take (decision 105), with room left in the backlog for `more` commands its make
     // sends after. `TooManyCommands` when the backlog has too little room, `TooManyParameters` when the pool has too few
-    // chunks free, or `TooManyNodes` when every row is held, and then nothing changes.
+    // chunks free, or `TooManyNodes` when every row is held, and then nothing changes. The kind is sized for the context
+    // first (`sizedFor`), so a meter's readings fit its node channels.
     public ctor Result<NodeHold, AudioError> take(BaseAudioContext context, NodeKind kind, isize more) {
         ContextKey key = ContextKey.mint();
         Shared<ContextState, AudioMemory> state = context.stateFor(key: key);
+        NodeKind sized = kind.sizedFor(capacity: state.nodeChannelCount());
         // The backlog's room and the pool's are checked before a row is taken, so the make's commands are sure to fit,
         // and a refusal leaves the table as it was.
-        int64 chunks = chunksFor(parameters: kind.parameters());
+        int64 chunks = chunksFor(parameters: sized.parameters());
         if (!state.canSendAll(count: 1 + cast<isize>(chunks) + more)) { return Result::Err(error: AudioError::TooManyCommands); }
         if (!state.hasChunks(count: chunks)) { return Result::Err(error: AudioError::TooManyParameters); }
         // Its state, drawn before its row (decision 128): with no room, `OutOfMemory`, the table as it was; and a row
         // refused after gives the state back as this returns.
         Optional<Slots<float64, AudioMemory>> held = Optional::None;
-        int64 floats = kind.stateFloats(capacity: state.nodeChannelCount(), rate: state.sampleRate());
+        int64 floats = sized.stateFloats(capacity: state.nodeChannelCount(), rate: state.sampleRate());
         if (floats > 0) {
             Result<Optional<Slots<float64, AudioMemory>>, AudioError> drawn = state.drawState(floats: floats);
             held = match (give drawn) {
@@ -2336,10 +2357,10 @@ type resource NodeHold implements Copyable<This>(bare: give) {
         Optional<int64> taken = state.takeRow();
         int64 id = match (taken) { case Some(value: v): v; case None: 0; };
         if (id == 0) { return Result::Err(error: AudioError::TooManyNodes); }   // no live id is 0 (decision 34)
-        bool sent = state.sendMade(node: id, kind: kind, state: held);
+        bool sent = state.sendMade(node: id, kind: sized, state: held);
         state.keepState(node: id, state: give held);
         state.chainChunks(node: id, count: chunks);
-        state.resetParameters(node: id, kind: kind);
+        state.resetParameters(node: id, kind: sized);
         return Result::Ok(value: NodeHold.adopt(state: give state, row: id));
     }
 
@@ -2477,6 +2498,9 @@ type resource NodeHold implements Copyable<This>(bare: give) {
 
     // Its context's sample rate, in Hz.
     public const fn float32 sampleRate() { return this.state.sampleRate(); }
+
+    // The most channels a node in its context carries, which a meter's readings are sized to (decision 132).
+    public const fn int32 nodeChannels() { return this.state.nodeChannelCount(); }
 
     public fn Result<Unit, AudioError> assign(int32 index, float64 value) {
         return this.state.assign(node: this.row, index: index, value: value);

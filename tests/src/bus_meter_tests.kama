@@ -1,0 +1,575 @@
+// bus meter: a bus's meter, audio::sound::BusOptions.meter, Bus.meter() and MixerOptions.master (AUD-30's second part,
+// step 5e; AGENTS.audio.md decision 132).
+// - A bus made with `BusOptions.meter` carries an `audio::MeterNode` after its level and before its parent, where Godot
+//   and Wwise meter a bus: one row and one connection more, its input into its level into its meter into its parent's
+//   input, and nothing more held back for its chain's cut. `Bus.meter()` hands the node out, and is `None` on a bus made
+//   without one.
+// - Its readings are those of a meter wired by hand after the same level, bit for bit at every update, and the bus's mix
+//   passes it unchanged, to the bit.
+// - The master is made with `MixerOptions.master`, a bus's options: its level from its first frame, and its meter.
+// - Its drop gives the meter's row back with its others', the program holding no copy of the node.
+// - Its path runs through its meter, as through an effect: the program's disconnect of the meter cuts the bus.
+// - A refusal changes nothing: a meter's time below 0 or not finite is `Range` of `Bus.make`, before anything is drawn;
+//   the master's options out of range, the mixer's `NotSupported`, its context handed back; and no room for the meter's
+//   row, the graph's `TooManyNodes`, the nodes made for the bus dropped.
+
+import { Tally, named, takes, readyIn, rowsHeldIn, linksHeldIn, backlogRoomIn, flushIn, roomFor, sampleIn, noiseAt,
+         audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer,
+         audio::AudioBufferOptions, audio::RenderRequest, audio::RenderStatus, audio::AudioParam, audio::GainNode,
+         audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, audio::AudioDestinationNode, audio::MeterNode,
+         audio::MeterOptions, audio::sound::Mixer, audio::sound::MixerOptions, audio::sound::Refusal,
+         audio::sound::Sound, audio::sound::SoundOptions, audio::sound::Variation, audio::sound::Voice,
+         audio::sound::Bus, audio::sound::BusOptions, std::collections::DynamicArray };
+
+export { busMeterTests };
+
+comptime int64 QUANTA = 24;     // the quanta each render runs, an update each
+comptime int64 PLAYED = 1024;   // the frames its sound plays, so its meter holds, then falls, after it
+comptime isize READS = 9;       // what each update reads of a meter
+
+// ---- helpers ----------------------------------------------------------------------------------------------------------
+
+// The meter every case makes: a hold of 10 ms, a release of 0.1 s for each 10 dB and an RMS time of 50 ms, so it rises,
+// holds and falls within a render.
+fn MeterOptions meterTimes() {
+    MeterOptions o = MeterOptions.make();
+    o.hold = 0.01;
+    o.release = 0.1;
+    o.rmsTime = 0.05;
+    return o;
+}
+
+// A mixer's options of two voices, one voice node more for a fade, 8 sounds and 4 buses under its master.
+fn MixerOptions mixerOptions() {
+    MixerOptions m = MixerOptions.make();
+    m.voiceCapacity = 2;
+    m.fadeCapacity = 1;
+    m.soundCapacity = 8;
+    m.busCapacity = 4;
+    return m;
+}
+
+// An offline context's options of two channels and QUANTA quanta at 48 kHz, a quantum an update, of `nodes` rows and
+// `connections` connections past what a mixer made with `m` takes, and room in its pool for a meter's parameters.
+fn OfflineAudioContextOptions spaceOf(isize nodes, isize connections, MixerOptions m) {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: QUANTA * 128, sampleRate: 48000);
+    o.numberOfChannels = 2;
+    o.framesPerUpdate = 128;
+    o.nodeCapacity = nodes;
+    o.connectionCapacity = connections;
+    o.backlogCapacity = 256;
+    o.bufferCapacity = 8;
+    o.parameterCapacity = 64;
+    roomFor(o: o, mixer: m);
+    return o;
+}
+
+// A mixer made with `m` over a context of `o`, or none.
+fn Optional<Mixer<OfflineAudioContext>> mixerIn(OfflineAudioContextOptions o, MixerOptions m) {
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return Optional::None; } };
+    Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> rm = Mixer.make(context: give context, options: m);
+    return match (give rm) { case Ok(value: x): Optional::Some(value: give x); case Err(error: e): Optional::None; };
+}
+
+// The same of 16 rows and 32 connections.
+fn Optional<Mixer<OfflineAudioContext>> roomyOf(MixerOptions m) { return mixerIn(o: spaceOf(nodes: 16, connections: 32, m: m), m: m); }
+
+// A mono buffer of PLAYED frames at 48 kHz, noise at 0.8, or none.
+unsafe fn Optional<AudioBuffer> noiseBuffer() {
+    AudioBufferOptions bo = AudioBufferOptions.make(length: PLAYED, sampleRate: 48000);
+    Result<AudioBuffer, AudioError> rb = AudioBuffer.make(options: bo);
+    AudioBuffer b = match (give rb) { case Ok(value: x): give x; case Err(error: e): { return Optional::None; } };
+    DynamicArray<float32> values = DynamicArray::<float32>.withCapacity(capacity: cast<isize>(PLAYED));
+    int64 k = 0;
+    while (k < PLAYED) {
+        values.add(item: cast<float32>(0.8 * cast<float64>(noiseAt(channel: 0, frame: k))));
+        k = k + 1;
+    }
+    Result<Unit, AudioError> r = b.copyToChannel(source: values.view(), channelNumber: 0, bufferOffset: 0);
+    if (r.isErr()) { return Optional::None; }
+    return Optional::Some(value: give b);
+}
+
+// What each update reads of `meter`, appended to `into`, READS of them: its channels, channel 0 to 2's peak and RMS, and
+// the loudest of each.
+fn void readInto(ref MeterNode meter, ref DynamicArray<float32> into) {
+    into.add(item: cast<float32>(meter.channels()));
+    into.add(item: meter.peak(channel: 0));
+    into.add(item: meter.peak(channel: 1));
+    into.add(item: meter.peak(channel: 2));
+    into.add(item: meter.rms(channel: 0));
+    into.add(item: meter.rms(channel: 1));
+    into.add(item: meter.rms(channel: 2));
+    into.add(item: meter.loudestPeak());
+    into.add(item: meter.loudestRms());
+}
+
+fn string readName(isize at) {
+    if (at == 0) { return "channels()"; }
+    if (at == 1) { return "peak(channel: 0)"; }
+    if (at == 2) { return "peak(channel: 1)"; }
+    if (at == 3) { return "peak(channel: 2)"; }
+    if (at == 4) { return "rms(channel: 0)"; }
+    if (at == 5) { return "rms(channel: 1)"; }
+    if (at == 6) { return "rms(channel: 2)"; }
+    if (at == 7) { return "loudestPeak()"; }
+    return "loudestRms()";
+}
+
+// "" when `got` holds `want`'s every reading to the bit, or the first that differs; `want` is the meter wired by hand,
+// which rose past 0.1, held and fell.
+fn string sameReads(ref DynamicArray<float32> want, ref DynamicArray<float32> got, const ref string what) {
+    isize n = want.length();
+    isize m = got.length();
+    if (n != m || n != cast<isize>(QUANTA) * READS) { return "${what}: ${m} readings, where the meter by hand read ${n}"; }
+    float32 most = 0;
+    isize i = 0;
+    while (i < n) {
+        if (i % READS == 7 && want[i] > most) { most = want[i]; }
+        if (bitcast<uint32>(want[i]) != bitcast<uint32>(got[i])) {
+            isize q = i / READS;
+            string name = readName(at: i % READS);
+            float32 x = want[i];
+            float32 y = got[i];
+            return "${what}: after update ${q}, ${name} read ${y} where the meter wired by hand read ${x}";
+        }
+        i = i + 1;
+    }
+    float32 last = want[n - READS + 7];
+    if (!(most > 0.1) || !(last < most)) {
+        return "${what}: the meter by hand peaked at ${most} and ended at ${last}, where a rise past 0.1 and a fall were due";
+    }
+    return "";
+}
+
+// "" when `got`'s two channels are `want`'s to the bit over the render, or the first sample that differs.
+unsafe fn string sameRender(ref AudioBuffer want, ref AudioBuffer got, const ref string what) {
+    int32 ch = 0;
+    while (ch < 2) {
+        int64 f = 0;
+        while (f < QUANTA * 128) {
+            float32 x = sampleIn(b: want, channel: ch, frame: f);
+            float32 y = sampleIn(b: got, channel: ch, frame: f);
+            if (bitcast<uint32>(x) != bitcast<uint32>(y)) {
+                return "${what}: channel ${ch} at frame ${f} held ${y} where ${x} was due";
+            }
+            f = f + 1;
+        }
+        ch = ch + 1;
+    }
+    return "";
+}
+
+// The end of a handle: it is moved in, and dropped when this returns.
+fn void letGoBus(Bus bus) { }
+
+// The mixer's render of the noise played once from frame 0, QUANTA updates: on a bus at `gain` under the master, metered
+// with `meterTimes()` when `metered`, or, `onMaster`, on the master made at `gain` and so metered; each update's readings
+// of the meter appended to `reads`; or none, `why` saying why. A bus made without a meter hands out none.
+unsafe fn Optional<AudioBuffer> mixedOf(bool onMaster, bool metered, float32 gain, ref DynamicArray<float32> reads, ref string why) {
+    MixerOptions mo = mixerOptions();
+    BusOptions bo = BusOptions.make();
+    bo.gain = gain;
+    if (metered) { bo.meter = Optional::Some(value: meterTimes()); }
+    if (onMaster) { mo.master = bo; }
+    Optional<Mixer<OfflineAudioContext>> rm = roomyOf(m: mo);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { why = "the mixer was refused"; return Optional::None; } };
+    Bus master = m.master();
+    Optional<Bus> under = Optional::None;
+    if (!onMaster) {
+        Result<Bus, AudioError> rb = Bus.make(mixer: m, parent: master, options: bo);
+        match (give rb) {
+            case Ok(value: b): { under = Optional::Some(value: give b); }
+            case Err(error: e): { string n = named(e: e); why = "the bus was ${n}"; return Optional::None; }
+        };
+    }
+    Bus bus = match (give under) { case Some(value: b): give b; case None: copy master; };
+    Optional<MeterNode> handed = bus.meter();
+    if (!metered) {
+        if (handed.isSome()) { why = "a bus made with no meter handed one out"; }
+        handed = Optional::None;
+    }
+    if (metered && handed.isNone()) { why = "a bus made with a meter handed out none"; }
+    if (!why.isEmpty()) { return Optional::None; }
+    Optional<AudioBuffer> rw = noiseBuffer();
+    AudioBuffer w = match (give rw) { case Some(value: x): give x; case None: { why = "the noise was refused"; return Optional::None; } };
+    DynamicArray<Variation> list = DynamicArray::<Variation>.empty();
+    list.add(item: Variation.make(buffer: copy w, weight: 1));
+    Result<Sound, AudioError> rs = Sound.make(mixer: m, variations: list.view(), options: SoundOptions.make());
+    Sound s = match (give rs) { case Ok(value: x): give x; case Err(error: e): { why = "the sound was refused"; return Optional::None; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { why = "the render was refused"; return Optional::None; } };
+    why = takes(r: s.setBus(bus: bus), what: "the sound's bus");
+    if (!why.isEmpty()) { return Optional::None; }
+    Result<Voice, AudioError> rv = m.play(sound: s);
+    Voice v = match (rv) { case Ok(value: x): x; case Err(error: e): { string n = named(e: e); why = "the play was ${n}"; return Optional::None; } };
+    int64 q = 0;
+    while (q < QUANTA) {
+        m.update();
+        match (handed) { case Some(value: meter): { readInto(meter: meter, into: reads); } case None: {} };
+        q = q + 1;
+    }
+    Optional<int64> began = m.startFrame(voice: v);
+    int64 at = match (began) { case Some(value: f): f; case None: -1; };
+    if (at != 0) { why = "the play started at frame ${at}, where 0 was due"; return Optional::None; }
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    if (ready.isNone()) { why = "the render was not ready"; }
+    return ready;
+}
+
+// Channel 0 of `b` as a mono buffer of QUANTA quanta, or none: what a bus's input heard, the voice's mix being mono.
+unsafe fn Optional<AudioBuffer> monoOf(ref AudioBuffer b) {
+    AudioBufferOptions bo = AudioBufferOptions.make(length: QUANTA * 128, sampleRate: 48000);
+    Result<AudioBuffer, AudioError> rb = AudioBuffer.make(options: bo);
+    AudioBuffer mono = match (give rb) { case Ok(value: x): give x; case Err(error: e): { return Optional::None; } };
+    DynamicArray<float32> values = DynamicArray::<float32>.withCapacity(capacity: cast<isize>(QUANTA * 128));
+    int64 f = 0;
+    while (f < QUANTA * 128) {
+        values.add(item: sampleIn(b: b, channel: 0, frame: f));
+        f = f + 1;
+    }
+    Result<Unit, AudioError> r = mono.copyToChannel(source: values.view(), channelNumber: 0, bufferOffset: 0);
+    if (r.isErr()) { return Optional::None; }
+    return Optional::Some(value: give mono);
+}
+
+// The readings of a meter of `meterTimes()` wired by hand after a gain at `gain`, fed `input` from frame 0, into the
+// destination of a context as the mixer's, QUANTA updates, appended to `reads`: "" or why not.
+unsafe fn string byHandOf(ref AudioBuffer input, float32 gain, ref DynamicArray<float32> reads) {
+    OfflineAudioContextOptions o = spaceOf(nodes: 8, connections: 8, m: mixerOptions());
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext h = match (give made) { case Ok(value: c): give c; case Err(error: e): { return "the context by hand was refused"; } };
+    Result<AudioBufferSourceNode, AudioError> rs = AudioBufferSourceNode.make(context: h, options: AudioBufferSourceOptions.make());
+    AudioBufferSourceNode src = match (give rs) { case Ok(value: x): give x; case Err(error: e): { return "the source by hand was refused"; } };
+    Result<GainNode, AudioError> rg = GainNode.make(context: h);
+    GainNode level = match (give rg) { case Ok(value: x): give x; case Err(error: e): { return "the level by hand was refused"; } };
+    Result<MeterNode, AudioError> rmeter = MeterNode.make(context: h, options: meterTimes());
+    MeterNode meter = match (give rmeter) { case Ok(value: x): give x; case Err(error: e): { return "the meter by hand was refused"; } };
+    AudioParam p = level.gain();
+    string why = takes(r: p.setValue(value: gain), what: "the level by hand's gain");
+    if (why.isEmpty()) { why = takes(r: src.setBuffer(buffer: copy input), what: "the source by hand's buffer"); }
+    if (why.isEmpty()) { why = takes(r: src.start(when: 0.0, offset: 0.0, duration: Optional::None), what: "the source by hand's start"); }
+    if (why.isEmpty()) { why = takes(r: src.connect(destination: level), what: "the source into the level by hand"); }
+    if (why.isEmpty()) { why = takes(r: level.connect(destination: meter), what: "the level into the meter by hand"); }
+    AudioDestinationNode d = h.destination();
+    if (why.isEmpty()) { why = takes(r: meter.connect(destination: d), what: "the meter into the destination by hand"); }
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = h.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render by hand was refused"; } };
+    int64 q = 0;
+    while (q < QUANTA) {
+        h.update();
+        readInto(meter: meter, into: reads);
+        q = q + 1;
+    }
+    return "";
+}
+
+// ---- cases ------------------------------------------------------------------------------------------------------------
+
+// A bus at 0.5 metered under the master reads, at every update, what a meter wired by hand after a gain at 0.5 reads,
+// fed the bus's input as the mixer renders it, bit for bit; and the mix it passes is, to the bit, a bus's at 0.5 with
+// no meter. A bus made with none hands out none.
+unsafe fn string busHeardAsByHand() {
+    string why = "";
+    DynamicArray<float32> none = DynamicArray::<float32>.empty();
+    Optional<AudioBuffer> rx = mixedOf(onMaster: false, metered: false, gain: 1, reads: none, why: why);
+    AudioBuffer x = match (give rx) { case Some(value: b): give b; case None: { return "the bus at 1: ${why}"; } };
+    Optional<AudioBuffer> rin = monoOf(b: x);
+    AudioBuffer input = match (give rin) { case Some(value: b): give b; case None: { return "the bus's input was refused"; } };
+    DynamicArray<float32> want = DynamicArray::<float32>.empty();
+    why = byHandOf(input: input, gain: 0.5, reads: want);
+    if (!why.isEmpty()) { return why; }
+    DynamicArray<float32> got = DynamicArray::<float32>.empty();
+    Optional<AudioBuffer> rmetered = mixedOf(onMaster: false, metered: true, gain: 0.5, reads: got, why: why);
+    AudioBuffer metered = match (give rmetered) { case Some(value: b): give b; case None: { return "the metered bus: ${why}"; } };
+    why = sameReads(want: want, got: got, what: "the bus's meter");
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> rplain = mixedOf(onMaster: false, metered: false, gain: 0.5, reads: none, why: why);
+    AudioBuffer plain = match (give rplain) { case Some(value: b): give b; case None: { return "the bus at 0.5: ${why}"; } };
+    isize unread = none.length();
+    if (unread != 0) { return "a bus with no meter read ${unread} readings"; }
+    return sameRender(want: plain, got: metered, what: "the metered bus's mix against the same bus with no meter");
+}
+
+// The master made with `MixerOptions.master` at 0.5 and metered reads as the bus does, its level at 0.5 from its first
+// frame, and its mix is, to the bit, a master's at 0.5 with no meter.
+unsafe fn string masterHeardAsByHand() {
+    string why = "";
+    DynamicArray<float32> none = DynamicArray::<float32>.empty();
+    Optional<AudioBuffer> rx = mixedOf(onMaster: true, metered: false, gain: 1, reads: none, why: why);
+    AudioBuffer x = match (give rx) { case Some(value: b): give b; case None: { return "the master at 1: ${why}"; } };
+    Optional<AudioBuffer> rin = monoOf(b: x);
+    AudioBuffer input = match (give rin) { case Some(value: b): give b; case None: { return "the master's input was refused"; } };
+    DynamicArray<float32> want = DynamicArray::<float32>.empty();
+    why = byHandOf(input: input, gain: 0.5, reads: want);
+    if (!why.isEmpty()) { return why; }
+    DynamicArray<float32> got = DynamicArray::<float32>.empty();
+    Optional<AudioBuffer> rmetered = mixedOf(onMaster: true, metered: true, gain: 0.5, reads: got, why: why);
+    AudioBuffer metered = match (give rmetered) { case Some(value: b): give b; case None: { return "the metered master: ${why}"; } };
+    why = sameReads(want: want, got: got, what: "the master's meter");
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> rplain = mixedOf(onMaster: true, metered: false, gain: 0.5, reads: none, why: why);
+    AudioBuffer plain = match (give rplain) { case Some(value: b): give b; case None: { return "the master at 0.5: ${why}"; } };
+    why = sameRender(want: plain, got: metered, what: "the metered master's mix against the same master with no meter");
+    if (!why.isEmpty()) { return why; }
+    // The master at 0.5 is half the master at 1, from its first frame.
+    int64 f = 0;
+    while (f < PLAYED) {
+        float32 full = sampleIn(b: x, channel: 0, frame: f);
+        float32 half = sampleIn(b: plain, channel: 0, frame: f);
+        if (bitcast<uint32>(half) != bitcast<uint32>(full * 0.5)) {
+            return "at frame ${f}, the master made at 0.5 held ${half} where half the master at 1's ${full} was due";
+        }
+        f = f + 1;
+    }
+    return "";
+}
+
+// A metered bus takes one row and one connection more than a bus, three of each, and holds back one command as a bus
+// does, its chain's cut; a metered master one row and one connection more than a master. The bus's drop, its meter's
+// copy dropped too, gives every row back once two updates have freed them.
+unsafe fn string takesItsRow() {
+    Optional<Mixer<OfflineAudioContext>> rm = roomyOf(m: mixerOptions());
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    isize sent = flushIn(context: m.context());
+    isize rows = rowsHeldIn(context: m.context());
+    isize links = linksHeldIn(context: m.context());
+    isize room = backlogRoomIn(context: m.context());
+    Bus master = m.master();
+    if (master.meter().isSome()) { return "a master made at its defaults handed out a meter"; }
+    BusOptions bo = BusOptions.make();
+    bo.meter = Optional::Some(value: meterTimes());
+    Result<Bus, AudioError> rb = Bus.make(mixer: m, parent: master, options: bo);
+    Bus bus = match (give rb) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the metered bus was ${n}"; } };
+    sent = flushIn(context: m.context());
+    isize r1 = rowsHeldIn(context: m.context()) - rows;
+    isize l1 = linksHeldIn(context: m.context()) - links;
+    isize held = room - backlogRoomIn(context: m.context());
+    if (r1 != 3 || l1 != 3) { return "a metered bus took ${r1} rows and ${l1} connections, where 3 and 3 were due: its input's, its level's and its meter's"; }
+    if (held != 1) { return "a metered bus held back ${held} commands once flushed, where 1 was due: its chain's cut"; }
+    Optional<MeterNode> copied = bus.meter();
+    if (copied.isNone()) { return "a metered bus handed out no meter"; }
+    copied = Optional::None;
+    letGoBus(bus: give bus);
+    int64 k = 0;
+    while (k < 2) {
+        m.update();
+        k = k + 1;
+    }
+    sent = flushIn(context: m.context());
+    isize r2 = rowsHeldIn(context: m.context()) - rows;
+    if (r2 != 0) { return "a metered bus dropped held ${r2} rows after two updates, where 0 were due"; }
+    // A metered master: one row and one connection more than a master.
+    MixerOptions mo = mixerOptions();
+    Optional<Mixer<OfflineAudioContext>> rplain = roomyOf(m: mo);
+    Mixer<OfflineAudioContext> plain = match (give rplain) { case Some(value: x): give x; case None: { return "the plain mixer was refused"; } };
+    mo.master.meter = Optional::Some(value: meterTimes());
+    Optional<Mixer<OfflineAudioContext>> rmet = roomyOf(m: mo);
+    Mixer<OfflineAudioContext> met = match (give rmet) { case Some(value: x): give x; case None: { return "the metered master's mixer was refused"; } };
+    sent = flushIn(context: plain.context());
+    sent = flushIn(context: met.context());
+    isize mr = rowsHeldIn(context: met.context()) - rowsHeldIn(context: plain.context());
+    isize ml = linksHeldIn(context: met.context()) - linksHeldIn(context: plain.context());
+    if (mr != 1 || ml != 1) { return "a metered master took ${mr} rows and ${ml} connections more than a master, where 1 and 1 were due"; }
+    Bus top = met.master();
+    if (top.meter().isNone()) { return "a master made with a meter handed out none"; }
+    return "";
+}
+
+// A bus's path runs through its meter, as through an effect (decision 129): the meter `meter()` hands out, disconnected
+// by the program, cuts the bus from its parent, so the noise played on it is not heard, its meter still reading it.
+unsafe fn string pathThroughItsMeter() {
+    Optional<Mixer<OfflineAudioContext>> rm = roomyOf(m: mixerOptions());
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Bus master = m.master();
+    BusOptions bo = BusOptions.make();
+    bo.meter = Optional::Some(value: meterTimes());
+    Result<Bus, AudioError> rb = Bus.make(mixer: m, parent: master, options: bo);
+    Bus bus = match (give rb) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the metered bus was ${n}"; } };
+    Optional<MeterNode> handed = bus.meter();
+    MeterNode meter = match (give handed) { case Some(value: x): give x; case None: { return "a metered bus handed out no meter"; } };
+    string why = takes(r: meter.disconnect(), what: "the meter's disconnect");
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> rw = noiseBuffer();
+    AudioBuffer w = match (give rw) { case Some(value: x): give x; case None: { return "the noise was refused"; } };
+    DynamicArray<Variation> list = DynamicArray::<Variation>.empty();
+    list.add(item: Variation.make(buffer: copy w, weight: 1));
+    Result<Sound, AudioError> rs = Sound.make(mixer: m, variations: list.view(), options: SoundOptions.make());
+    Sound s = match (give rs) { case Ok(value: x): give x; case Err(error: e): { return "the sound was refused"; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    why = takes(r: s.setBus(bus: bus), what: "the sound's bus");
+    if (!why.isEmpty()) { return why; }
+    Result<Voice, AudioError> rv = m.play(sound: s);
+    if (rv.isErr()) { return "the play was refused"; }
+    int64 q = 0;
+    while (q < QUANTA) {
+        m.update();
+        q = q + 1;
+    }
+    float32 read = meter.loudestPeak();
+    if (!(read > 0)) { return "the disconnected meter read ${read}, where the noise it still hears was due"; }
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    AudioBuffer got = match (give ready) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    int64 f = 0;
+    while (f < QUANTA * 128) {
+        float32 v = sampleIn(b: got, channel: 0, frame: f);
+        if (v != 0) { return "frame ${f} held ${v} with the bus's meter disconnected, where its path was cut"; }
+        f = f + 1;
+    }
+    return "";
+}
+
+// "" when a bus's make was refused with the error named `want`, or why not; a bus made dropped.
+fn string busRefused(Result<Bus, AudioError> r, const ref string want, const ref string what) {
+    return match (give r) {
+        case Ok(value: x): "${what} was made where ${want} was due";
+        case Err(error: e): { string n = named(e: e); if (n == want) { return ""; } return "${what} was ${n}, not ${want}"; }
+    };
+}
+
+// "" when a mixer's make was refused with the error named `want`, handing back its context, which then makes a mixer of
+// its defaults' master; or why not.
+fn string mixerRefused(MixerOptions mo, const ref string want, const ref string what) {
+    OfflineAudioContextOptions o = spaceOf(nodes: 16, connections: 32, m: mo);
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return "the context was refused"; } };
+    Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> rm = Mixer.make(context: give context, options: mo);
+    Refusal<OfflineAudioContext> refusal = match (give rm) {
+        case Ok(value: x): { return "${what} was made where ${want} was due"; }
+        case Err(error: e): give e;
+    };
+    string n = named(e: refusal.error());
+    if (n != want) { return "${what} was ${n}, not ${want}"; }
+    OfflineAudioContext back = match (give refusal) { case Refused(error: w, context: c): give c; };
+    Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> again = Mixer.make(context: give back, options: mixerOptions());
+    return match (give again) {
+        case Ok(value: x): "";
+        case Err(error: e): { string m = named(e: e.error()); return "the context ${what} handed back made no mixer: ${m}"; }
+    };
+}
+
+// A refusal changes nothing: a meter's time below 0 or not finite, each of its four, is `Range` of `Bus.make`, before
+// anything is drawn, the rows, the connections, the backlog's room and every bus's place as they were; the master's
+// gain below 0, its smoothing time NaN or past what the graph counts in frames, or its meter's time below 0 or not
+// finite, the mixer's `NotSupported`, its context handed back; and a metered bus in a context with two rows free,
+// `TooManyNodes`, the nodes made for it dropped, a bus with no meter then made in them.
+unsafe fn string refusalsChangeNothing() {
+    Optional<Mixer<OfflineAudioContext>> rm = roomyOf(m: mixerOptions());
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Bus master = m.master();
+    isize sent = flushIn(context: m.context());
+    isize rows = rowsHeldIn(context: m.context());
+    isize links = linksHeldIn(context: m.context());
+    isize room = backlogRoomIn(context: m.context());
+    float64 zero = 0;
+    float64 nan = zero / zero;
+    float64 inf = 1 / zero;
+    InlineArray<float64>#(3) bad = [-0.001, nan, inf];
+    isize i = 0;
+    while (i < 3) {
+        int32 which = 0;
+        while (which < 4) {
+            MeterOptions t = meterTimes();
+            if (which == 0) { t.attack = bad[i]; }
+            if (which == 1) { t.hold = bad[i]; }
+            if (which == 2) { t.release = bad[i]; }
+            if (which == 3) { t.rmsTime = bad[i]; }
+            BusOptions bo = BusOptions.make();
+            bo.meter = Optional::Some(value: t);
+            float64 v = bad[i];
+            string why = busRefused(r: Bus.make(mixer: m, parent: master, options: bo), want: "Range",
+                                    what: "a bus whose meter's time ${which} was ${v}");
+            if (!why.isEmpty()) { return why; }
+            which = which + 1;
+        }
+        i = i + 1;
+    }
+    sent = flushIn(context: m.context());
+    isize r1 = rowsHeldIn(context: m.context());
+    isize l1 = linksHeldIn(context: m.context());
+    isize b1 = backlogRoomIn(context: m.context());
+    if (r1 != rows || l1 != links || b1 != room) {
+        return "the meter's refusals moved the rows from ${rows} to ${r1}, the connections from ${links} to ${l1} or the backlog's room from ${room} to ${b1}";
+    }
+    // Every bus's place is free: the mixer's four are made.
+    DynamicArray<Bus> made = DynamicArray::<Bus>.empty();
+    while (made.length() < 4) {
+        Result<Bus, AudioError> rb = Bus.make(mixer: m, parent: master, options: BusOptions.make());
+        match (give rb) {
+            case Ok(value: b): { made.add(item: give b); }
+            case Err(error: e): { string n = named(e: e); isize k = made.length(); return "bus ${k} after the meter's refusals was ${n}"; }
+        };
+    }
+    // The master's options are the mixer's.
+    float32 zero32 = 0;
+    MixerOptions mo = mixerOptions();
+    mo.master.gain = -1;
+    string why = mixerRefused(mo: mo, want: "NotSupported", what: "a mixer whose master's gain was -1");
+    if (!why.isEmpty()) { return why; }
+    mo = mixerOptions();
+    mo.master.smoothingTime = zero32 / zero32;
+    why = mixerRefused(mo: mo, want: "NotSupported", what: "a mixer whose master's smoothing time was NaN");
+    if (!why.isEmpty()) { return why; }
+    mo = mixerOptions();
+    mo.master.smoothingTime = 100000000000000000000.0;
+    why = mixerRefused(mo: mo, want: "NotSupported", what: "a mixer whose master's smoothing time was 1e20 s");
+    if (!why.isEmpty()) { return why; }
+    i = 0;
+    while (i < 3) {
+        int32 which = 0;
+        while (which < 4) {
+            MeterOptions t = meterTimes();
+            if (which == 0) { t.attack = bad[i]; }
+            if (which == 1) { t.hold = bad[i]; }
+            if (which == 2) { t.release = bad[i]; }
+            if (which == 3) { t.rmsTime = bad[i]; }
+            mo = mixerOptions();
+            mo.master.meter = Optional::Some(value: t);
+            float64 v = bad[i];
+            why = mixerRefused(mo: mo, want: "NotSupported", what: "a mixer whose master's meter's time ${which} was ${v}");
+            if (!why.isEmpty()) { return why; }
+            which = which + 1;
+        }
+        i = i + 1;
+    }
+    // Two rows free: a metered bus is TooManyNodes, the nodes made for it dropped, and a bus with no meter fits.
+    MixerOptions tight = mixerOptions();
+    // Three rows past the voice nodes and the master's input: the master's level and two free.
+    Optional<Mixer<OfflineAudioContext>> rt = mixerIn(o: spaceOf(nodes: 3, connections: 32, m: tight), m: tight);
+    Mixer<OfflineAudioContext> t2 = match (give rt) { case Some(value: x): give x; case None: { return "the tight mixer was refused"; } };
+    Result<RenderRequest, AudioError> started = t2.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the tight render was refused"; } };
+    Bus tightMaster = t2.master();
+    BusOptions bo = BusOptions.make();
+    bo.meter = Optional::Some(value: meterTimes());
+    why = busRefused(r: Bus.make(mixer: t2, parent: tightMaster, options: bo), want: "TooManyNodes", what: "a metered bus with two rows free");
+    if (!why.isEmpty()) { return why; }
+    int64 k = 0;
+    while (k < 2) {
+        t2.update();
+        k = k + 1;
+    }
+    Result<Bus, AudioError> fits = Bus.make(mixer: t2, parent: tightMaster, options: BusOptions.make());
+    return match (give fits) {
+        case Ok(value: x): "";
+        case Err(error: e): { string n = named(e: e); return "a bus with no meter in the two rows the refused one left was ${n}"; }
+    };
+}
+
+unsafe fn void busMeterTests(ref Tally t) {
+    t.verdict(name: "bus meter: a bus's meter reads as one wired by hand after its level, bit for bit at every update, its mix passed to the bit; a bus with none hands out none",
+              why: busHeardAsByHand());
+    t.verdict(name: "bus meter: the master made with MixerOptions.master reads as the bus's, at its level from its first frame, its mix passed to the bit",
+              why: masterHeardAsByHand());
+    t.verdict(name: "bus meter: a metered bus takes one row and one connection more, holding back what a bus does, and its drop gives every row back",
+              why: takesItsRow());
+    t.verdict(name: "bus meter: a bus's path runs through its meter, whose disconnect cuts the bus from its parent as an effect's does",
+              why: pathThroughItsMeter());
+    t.verdict(name: "bus meter: a meter's time out of range is Range before anything is drawn; the master's options the mixer's NotSupported; no room for the meter's row TooManyNodes, changing nothing",
+              why: refusalsChangeNothing());
+}

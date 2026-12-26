@@ -1261,7 +1261,7 @@ natively. What it built is SPEC.md; how, session by session, follows.
        - kyoten records the sibling repositories' commits its gate builds in its `.siblings`
          (`tools/siblings.sh check`); fast-forward each clean checkout to its origin.
 
-       **At the session of 2026-12-23, its second, run on into 2026-12-24** (the owner: "lets start the next session";
+       **At the session of 2026-12-23, its second, run on into 2026-12-25** (the owner: "lets start the next session";
        asked step 5's three questions, the owner took the recommended answers, first asking of the state "is option 1
        the production answer? what do peers do?", which a pool per kind was not):
        - **Step 0:** kyoten pulled to `61c840b` and kama-graphics fast-forwarded to `fc8f303`; kama-window `1b1608a`,
@@ -1469,18 +1469,76 @@ natively. What it built is SPEC.md; how, session by session, follows.
            release, every golden matched on all four legs, and the real-output and browser legs passed. sfx's times
            warned over their record, 1.256 ms of one core a second of audio natively and 1.707 on wasm at a load of 2.4
            to 5.5, owed since step 5c's effects.
+       - **CI on `3ec0dba`** (run 51844732757): Linux red on the two instruction records alone, the loop's 375 a second
+         of audio over it (0.0024 %) and sfx's 13,134 (0.03 %): the compressors' count reset at each quantum's start, the
+         walk of the tails still ringing and the dispatch's new arm, none of them a compressor's work; Windows and macOS
+         green. The loop's recorded from that count in `3ce89eb`, sfx's folded into its record from `3ce89eb`'s.
+       - **sfx's master compressor** (`3ce89eb`), the owner's "On the master (Recommended)", asked with its cost
+         measured: the whole mix heard through WebKit's kernel at Web Audio's defaults before the destination. sfx's
+         golden recorded again, one hash on every leg; its web code 503 B more on its page build and 775 isolated; its
+         mixer 2,600 B more natively and 2,552 on wasm32, the compressor's state and its hold. FEATURES' Compressor row
+         partial, held by sfx's budget.
+       - **CI on `3ce89eb`** (run 51856529531): Windows and macOS green, Linux red on sfx's instruction record alone,
+         58,124,568 a second of audio, 20,576,205 over it (54.80 %), 13,134 of them `3ec0dba`'s and the rest the master's
+         compressor; recorded from that count in `d430ab8`. CI on `d430ab8` (run 51868310161) green on Linux, the record
+         holding.
+       - **Decision 132, step 5e's design** (`45cf600`, `7553e30`): the owner's five choices, asked once the peers'
+         meters were read (RESEARCH.md § 24.9: FMOD's DSP metering, Wwise's bus callback and Meter effect, Godot's bus
+         peak at source, Unity's `GetOutputData`, Unreal's submix envelope and Synesthesia meter, Web Audio's
+         `AnalyserNode`). The first, the ballistics' side, was asked again once its problem was explained ("I will take
+         your rec"): a read once a frame sees one quantum of six, so the peak rises at once and falls at a release on
+         the audio side, as Wwise's Meter and Unreal's do. A node that passes its input through, a bus taking one after
+         its level when its options ask; a peak and an RMS a channel and the loudest; IEC 60268-18's release of 20 dB
+         in 1.7 s and the VU meter's 0.3 s to 99 %; `audio::MeterNode`, which a metered bus hands out.
+       - **Step 5e built, test-first: a meter, and a bus's** (SPEC.md § `audio::MeterNode`, § Buses):
+         - `MeterNode` and `MeterOptions`, its ballistics a quantum at a time on the audio side, its readings linear
+           and crossing as values the render sets, its state 120 B in stereo drawn at its make, its readings past its
+           row's two from the pool, its four times attributes;
+         - `BusOptions.meter` puts one after a bus's level and `Bus.meter()` hands it out; `MixerOptions.master` is
+           the master's `BusOptions`, its level from its first frame, its smoothing time and its meter.
+         - *held by* 21 `meter` cases, each run held bit for bit at every quantum to a float64 reference of the
+           decision's formulas and to the standards' own figures; 14 of the 17 first written red against a stub whose
+           render metered nothing and whose make sent none of its times; the `meter` golden, one hash on every leg; five
+           `bus meter` cases, the bus's and the master's meter read as one wired by hand; the page route's two; and
+           meters in the rest oracle's random graphs.
+         - *found in the build:* `setByRender` compared a reading with the parameter's last snapshot, which after a
+           make still holds what the row or the pool chunk last reported for another node, or, where no quantum has yet
+           ended a parameter there, whatever the context's memory held, since `Slots` leaves its elements unwritten. A
+           node whose first reading matched it read its kind's value instead. `setWhileMetering` was red with it; it
+           compares with the value held now, which the quantum's end reports. `firstQuantumRead` was written for it,
+           a second meter made where a first was freed, but a whole mutation run showed it green with the bug, the
+           second's `channels` on a chunk that had held another reading; it now makes a meter in a context whose memory
+           reads 2.0 everywhere until written, which the bug turns red whatever order the pool hands chunks out in.
+         - *found, harmless:* the end of a parameter's first quantum also reads its unwritten snapshot (`automate`'s
+           `was`), but only to touch its owner, whose make enlisted it in that quantum already, so the touch does
+           nothing either way.
+         - *proved by* 81 mutations, 79 caught and two shown equivalent (SPEC.md § Proved by mutation, The meter). The
+           first run caught 71. Two cases were added and four extended for the eight others: a meter at 44.1 kHz,
+           whose ballistics, hold and quantum were each taken at 48 kHz unseen; a steady reading that sets nothing, the
+           work following what changed; a muted meter metering afresh once its cycle opens; a hold kept from the last
+           quantum a level held at the peak reached it; a quantum 97 dB quieter after a loud one, where an average
+           moved the whole way differs from the quantum's own by an ulp; and a release of 0, whose peak rests before
+           its RMS.
+         - *its costs:* a context 8 B more natively and on wasm32, the count of the meters whose ballistics ran, which
+           the tests read; a bus's state 64 B more natively and 40 on wasm32, sfx's mixer 192 and 120 more. The engine's
+           render carries the meter whatever a program makes: the loop's web code 2,441 B more after brotli on its page
+           build, 2,393 without WAV and 1,495 isolated; sfx's 3,364 and 1,955, the program side's meter a bus may ask
+           for among it. FEATURES' Meters row stays planned until an example uses one.
+         - *the gate* green on this Mac in 44 min: 961 cases natively in debug and release, 940 on wasm, debug and
+           release, every golden matched on all four legs, and the real-output and browser legs passed. sfx's times
+           warned over their record, 2.189 ms of one core a second of audio natively and 2.703 on wasm at a load of 4
+           to 5.4, owed since step 5c's effects, and its master compressor since.
        - **Next:**
-         0. **CI on `3ec0dba`:** the instruction records on Linux, which a compressor no example makes should leave
-            as they are, but for the code clang lays out otherwise, as on `918e297` and `6f95ad0`. The times are owed.
-         1. **sfx's use of the compressor,** asked with its cost measured: a master compressor at Web Audio's defaults
-            before the destination, as web games put one, or none until step 6's ducking, whose sidechain compressor is
-            this one's kernel. FEATURES' Compressor row turns built with the example that uses it. Measured in the Linux
-            container on aarch64 (`.scratch/ci5d/`): two passes of sfx's scene 290,652,898 instructions with one on its
-            master, 169,514,651 without, 121.1 million more (+71 %), about 20.2 million a second of audio, the kernel's
-            five libm calls a frame; the C reference on 6 s of stereo noise in its knee took 157.9 million, so kama's port
-            costs no more than the C.
-         2. **AUD-30's second part, step 5e: meters,** peak and RMS as snapshots, the API asked once FMOD's, Wwise's,
-            Godot's and Unity's meters are read.
+         0. **CI on the step's commit:** the instruction records on Linux, which a meter no example makes should leave
+            as they are but for the meters' count reset at each quantum's start, one instruction a quantum, as the
+            compressors' was on `3ec0dba`, and the code clang lays out otherwise; each recorded from CI's count with
+            that reason. The times are owed.
+         1. **sfx's use of the meter,** asked with its cost measured in the Linux container: a meter on its master,
+            read at each update and printed or held to its golden, or one on a bus, or none until a game reads one.
+            FEATURES' Meters row turns built with the example that uses it.
+         2. **AUD-30's second part, step 6: the mix,** laid out first (ROADMAP_DETAIL.md § AUD-30): sends and returns
+            before the fader and after it, ducking by a snapshot on an event and by a sidechain compressor on a bus,
+            game parameters and built-in ones.
 
        **At the session of 2026-12-23** (the owner: "lets start the next session", and a summary of what remains for
        audio in kyoten, with an estimate of sessions; asked step 4's three questions, the owner took the recommended

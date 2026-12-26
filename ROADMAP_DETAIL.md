@@ -302,7 +302,10 @@ kyoten's fps example (KYR-65).
        `BusOptions.meter` puts one after a bus's level and `Bus.meter()` hands it out; `MixerOptions.master` is the
        master's `BusOptions`. Its cases are held to the decision's formulas, IEC's fall and the VU's rise, a golden of
        its readings one hash on every leg, the rest oracle's random graphs and the page route. sfx's use is asked once
-       it is built.
+       it is built. *Built 2026-12-25: its readings held bit for bit at every quantum to the decision's formulas and to
+       IEC's fall and the VU's rise, its golden on every leg, a bus's and the master's read as a meter wired by hand
+       (SPEC.md § `audio::MeterNode`, § Buses). A parameter the render sets is compared with the value it holds, which
+       a make had left stale. FEATURES' Meters row stays planned until sfx uses one, which is asked.*
   6. **The mix:** sends and returns, before the fader and after it; ducking, a snapshot on an event and a sidechain
      compressor on a bus; game parameters and built-in parameters (distance, direction, elevation, speed). FEATURES:
      Sends and returns, Ducking, Game parameters, Built-in parameters.

@@ -179,6 +179,14 @@
           "mixer": 387696,
           "buffers": 381560,
           "why": "sfx's master carries a compressor at Web Audio's defaults (AUD-30's step 5d; decision 131, the owner's choice), so the whole mix is heard through WebKit's kernel before the destination. Its mixer draws 2,600 B more natively and 2,552 on wasm32: the compressor's state, 2,496 B, its 24 floats and its delay lines of 288 frames for each of the two channels a node carries, then its hold and its place in the master's chain, 104 B natively and 56 on wasm32. The context and the buffers are unchanged."
+        },
+        {
+          "date": "2026-12-25",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2930116,
+          "mixer": 387888,
+          "buffers": 381560,
+          "why": "AUD-30's step 5e, the meter (decision 132), which sfx does not use yet: its context 8 B more natively and on wasm32, the count of the meters whose ballistics ran, which the tests read; its mixer 192 B more natively and 120 on wasm32, each of its three buses' state holding the place of a meter its options may ask for, an Optional<MeterNode> of 64 B natively and 40 on wasm32 (measured by sizeof on each leg). The buffers are unchanged."
         }
       ]
     },
@@ -360,6 +368,14 @@
           "mixer": 280616,
           "buffers": 381028,
           "why": "sfx's master carries a compressor at Web Audio's defaults (AUD-30's step 5d; decision 131, the owner's choice), so the whole mix is heard through WebKit's kernel before the destination. Its mixer draws 2,600 B more natively and 2,552 on wasm32: the compressor's state, 2,496 B, its 24 floats and its delay lines of 288 frames for each of the two channels a node carries, then its hold and its place in the master's chain, 104 B natively and 56 on wasm32. The context and the buffers are unchanged."
+        },
+        {
+          "date": "2026-12-25",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2859608,
+          "mixer": 280736,
+          "buffers": 381028,
+          "why": "AUD-30's step 5e, the meter (decision 132), which sfx does not use yet: its context 8 B more natively and on wasm32, the count of the meters whose ballistics ran, which the tests read; its mixer 192 B more natively and 120 on wasm32, each of its three buses' state holding the place of a meter its options may ask for, an Optional<MeterNode> of 64 B natively and 40 on wasm32 (measured by sizeof on each leg). The buffers are unchanged."
         }
       ]
     }

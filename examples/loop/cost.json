@@ -143,6 +143,13 @@
           "context": 2930108,
           "buffer": 384200,
           "why": "AUD-30's second part, step 5d (decision 131): the engine counts the compressors whose kernel ran in the last quantum, which the tests read, an int64 of 8 bytes natively and on wasm32; the loop makes no compressor, so it draws no state, and its buffer is unchanged."
+        },
+        {
+          "date": "2026-12-25",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2930116,
+          "buffer": 384200,
+          "why": "AUD-30's step 5e, the meter (decision 132), which the loop does not use: its context 8 B more natively and on wasm32, the count of the meters whose ballistics ran, which the tests read. The buffer is unchanged."
         }
       ]
     },
@@ -281,6 +288,13 @@
           "context": 2859600,
           "buffer": 384124,
           "why": "AUD-30's second part, step 5d (decision 131): the engine counts the compressors whose kernel ran in the last quantum, which the tests read, an int64 of 8 bytes natively and on wasm32; the loop makes no compressor, so it draws no state, and its buffer is unchanged."
+        },
+        {
+          "date": "2026-12-25",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2859608,
+          "buffer": 384124,
+          "why": "AUD-30's step 5e, the meter (decision 132), which the loop does not use: its context 8 B more natively and on wasm32, the count of the meters whose ballistics ran, which the tests read. The buffer is unchanged."
         }
       ]
     }

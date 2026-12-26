@@ -1,0 +1,1252 @@
+// meter: `audio::MeterNode`, a level meter (AUD-30's second part, step 5e; AGENTS.audio.md decision 132).
+// - It passes its input through unchanged, every channel of it, and meters whether or not its output reaches the
+//   destination.
+// - Its ballistics run on the audio side a quantum at a time: the peak rises to the quantum's loudest sample at once or
+//   by 10 dB each `attack` seconds, holds for `hold` seconds, then falls 10 dB each `release` seconds, 0.85 by default
+//   (IEC 60268-18's 20 dB in 1.7 s); the RMS is the square root of an exponential average of each quantum's mean square,
+//   99 % of a steady level after `rmsTime` seconds, 0.3 by default (the VU meter's); a release or an RMS time of 0 reads
+//   the raw quantum; a level under 2^-24 reads 0, so a meter left in silence rests.
+// - Its readings are linear, per channel and the loudest across them, read from the snapshot the last update took.
+// - Its four times are attributes, set at any time, `Range` below 0 or not finite, changing nothing.
+// The ballistics are held to a reference written here from the decision's formulas in float64, apart from the engine's
+// code, and to the standards' own figures: IEC's 20 dB in 1.7 s and the VU meter's 99 % in 0.3 s.
+
+import { Tally, takes, rendered, golden, named, rowsHeldIn, flushSends, sampleIn, countedIn, idAt, refusedIn, forgeStartIn,
+         workedIn, noiseAt, audio::AudioMemory, audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError,
+         audio::AudioBuffer, audio::AudioBufferOptions, audio::AudioDestinationNode, audio::AudioBufferSourceNode,
+         audio::AudioBufferSourceOptions, audio::MeterNode, audio::MeterOptions, audio::GainNode, audio::RenderRequest,
+         audio::AudioNode,
+         audio::RenderStatus, std::math::pow, std::math::sqrt, std::math::log10, std::collections::DynamicArray,
+         flushIn, quantumIn, pollIn, gainIn, audioHeldIn, backlogRoomIn, audio::AudioParam };
+
+export { meterTests };
+
+comptime int32 METERED = 5;   // the engine's seam: the meters whose ballistics the last quantum ran
+
+// 2^-24, the floor: a peak under it reads 0, and a mean square under its square.
+comptime float64 FLOOR = 0.000000059604644775390625;
+
+// ---- the reference, from decision 132's formulas in float64 -------------------------------------------------------------
+
+// A meter's four times, as the program sets them; the audio side renders each rounded to a float32.
+type value Times {
+    public float64 attack = 0;
+    public float64 hold = 0;
+    public float64 release = 0.85;
+    public float64 rmsTime = 0.3;
+
+    public ctor make() { }
+
+    public ctor of(float64 attack, float64 hold, float64 release, float64 rmsTime) {
+        this.attack = attack;
+        this.hold = hold;
+        this.release = release;
+        this.rmsTime = rmsTime;
+    }
+}
+
+fn float64 rounded(float64 x) { return cast<float64>(cast<float32>(x)); }
+
+// The reference's meter over at most 32 channels: each channel's peak, the frames its hold has left and its mean
+// square, and the channels it metered last.
+type value Reference {
+    public InlineArray<float64>#(32) peak = [0.0; (32)];
+    public InlineArray<float64>#(32) left = [0.0; (32)];
+    public InlineArray<float64>#(32) square = [0.0; (32)];
+    public int32 last = 0;
+
+    public ctor make() { }
+
+    // One quantum of `channels` channels of `input`, a channel's 128 frames after the one before, or of silence over the
+    // channels it metered last, at `t` rounded as the audio side renders it.
+    public fn void quantum(const ref InlineArray<float32>#(4096) input, int32 channels, bool silent, Times t, float64 rate) {
+        float64 attack = rounded(x: t.attack);
+        float64 hold = rounded(x: t.hold);
+        float64 release = rounded(x: t.release);
+        float64 rmsTime = rounded(x: t.rmsTime);
+        float64 ten = 10;
+        float64 rest = 0.0199;
+        float64 quantum = 128 / rate;
+        float64 rise = attack > 0 ? pow(x: ten, y: 0.5 * quantum / attack) : 0;
+        float64 fall = release > 0 ? pow(x: ten, y: -0.5 * quantum / release) : 0;
+        float64 holdFrames = hold * rate;
+        float64 average = rmsTime > 0 ? 1 - pow(x: rest, y: quantum / rmsTime) : 1;
+        int32 n = silent ? this.last : channels;
+        // A channel it no longer meters is cleared.
+        int32 c = n;
+        while (c < this.last) {
+            this.peak[cast<isize>(c)] = 0;
+            this.left[cast<isize>(c)] = 0;
+            this.square[cast<isize>(c)] = 0;
+            c = c + 1;
+        }
+        c = 0;
+        while (c < n) {
+            float64 loudest = 0;
+            float64 squares = 0;
+            if (!silent) {
+                int64 f = 0;
+                while (f < 128) {
+                    float64 x = cast<float64>(input[cast<int64>(c) * 128 + f]);
+                    float64 size = x < 0 ? -x : x;
+                    if (size > loudest) { loudest = size; }
+                    squares = squares + x * x;
+                    f = f + 1;
+                }
+            }
+            isize k = cast<isize>(c);
+            float64 p = this.peak[k];
+            float64 h = this.left[k];
+            if (loudest > p) {
+                if (rise == 0) {
+                    p = loudest;
+                } else {
+                    float64 from = p < FLOOR ? FLOOR : p;
+                    float64 risen = from * rise;
+                    p = risen < loudest ? risen : loudest;
+                }
+                h = holdFrames;
+            } else if (loudest == p && p > 0) {
+                h = holdFrames;
+            } else if (h > 0) {
+                h = h - 128;
+                if (h < 0) { h = 0; }
+            } else {
+                float64 fallen = p * fall;
+                p = fallen > loudest ? fallen : loudest;
+            }
+            float64 mean = squares / 128;
+            float64 m = this.square[k];
+            m = average == 1 ? mean : m + (mean - m) * average;
+            if (p < FLOOR) {
+                p = 0;
+                h = 0;
+            }
+            if (m < FLOOR * FLOOR) { m = 0; }
+            this.peak[k] = p;
+            this.left[k] = h;
+            this.square[k] = m;
+            c = c + 1;
+        }
+        this.last = n;
+    }
+
+    // Whether every channel it metered last rests: its peak and its mean square 0.
+    public const fn bool rests() {
+        int32 c = 0;
+        while (c < this.last) {
+            if (this.peak[cast<isize>(c)] != 0 || this.square[cast<isize>(c)] != 0) { return false; }
+            c = c + 1;
+        }
+        return true;
+    }
+
+    // Its readings: a channel's peak and RMS, 0 for one it does not meter, and the loudest across them.
+    public const fn float32 peakOf(int32 channel) {
+        if (channel < 0 || channel >= this.last) { return 0; }
+        return cast<float32>(this.peak[cast<isize>(channel)]);
+    }
+
+    public const fn float32 rmsOf(int32 channel) {
+        if (channel < 0 || channel >= this.last) { return 0; }
+        return cast<float32>(sqrt(x: this.square[cast<isize>(channel)]));
+    }
+
+    public const fn float32 loudestPeak() {
+        float64 most = 0;
+        int32 c = 0;
+        while (c < this.last) {
+            if (this.peak[cast<isize>(c)] > most) { most = this.peak[cast<isize>(c)]; }
+            c = c + 1;
+        }
+        return cast<float32>(most);
+    }
+
+    public const fn float32 loudestRms() {
+        float64 most = 0;
+        int32 c = 0;
+        while (c < this.last) {
+            if (this.square[cast<isize>(c)] > most) { most = this.square[cast<isize>(c)]; }
+            c = c + 1;
+        }
+        return cast<float32>(sqrt(x: most));
+    }
+}
+
+// ---- the input ----------------------------------------------------------------------------------------------------------
+
+// One burst of the input: `channels` channels from frame `start` for `frames` frames, channel k at `level` times 1, 0.6
+// or 0.3 by k mod 3, so the loudest channel is 0, of noise, or, `steady`, that level at every frame.
+type value Burst {
+    public int64 start = 0;
+    public int64 frames = 0;
+    public int32 channels = 1;
+    public float32 level = 0;
+    public bool steady = false;
+
+    public ctor make() { }
+
+    public ctor of(int64 start, int64 frames, int32 channels, float32 level) {
+        this.start = start;
+        this.frames = frames;
+        this.channels = channels;
+        this.level = level;
+    }
+}
+
+fn float32 burstAt(Burst b, int32 channel, int64 frame) {
+    int32 k = channel % 3;
+    float64 scale = k == 0 ? 1 : (k == 1 ? 0.6 : 0.3);
+    if (b.steady) { return cast<float32>(cast<float64>(b.level) * scale); }
+    return cast<float32>(cast<float64>(b.level) * scale * cast<float64>(noiseAt(channel: channel, frame: frame)));
+}
+
+// A buffer source of `b` at `rate`, started at its frame and connected to `into`.
+unsafe fn Optional<AudioBufferSourceNode> burstInto(ref OfflineAudioContext context, AudioNode into, Burst b, float32 rate) {
+    AudioBufferOptions bo = AudioBufferOptions.make(length: b.frames, sampleRate: rate);
+    bo.numberOfChannels = b.channels;
+    Result<AudioBuffer, AudioError> rb = AudioBuffer.make(options: bo);
+    AudioBuffer buffer = match (give rb) { case Ok(value: x): give x; case Err(error: e): { return Optional::None; } };
+    int32 ch = 0;
+    while (ch < b.channels) {
+        DynamicArray<float32> values = DynamicArray::<float32>.withCapacity(capacity: cast<isize>(b.frames));
+        int64 f = 0;
+        while (f < b.frames) {
+            values.add(item: burstAt(b: b, channel: ch, frame: b.start + f));
+            f = f + 1;
+        }
+        bool copied = false;
+        borrow values.view() as v {
+            Result<Unit, AudioError> w = buffer.copyToChannel(source: v, channelNumber: ch, bufferOffset: 0);
+            copied = match (w) { case Ok(value: u): true; case Err(error: e): false; };
+        }
+        if (!copied) { return Optional::None; }
+        ch = ch + 1;
+    }
+    Result<AudioBufferSourceNode, AudioError> made = AudioBufferSourceNode.make(context: context, options: AudioBufferSourceOptions.make());
+    AudioBufferSourceNode s = match (give made) { case Ok(value: n): give n; case Err(error: e): { return Optional::None; } };
+    Result<Unit, AudioError> set = s.setBuffer(buffer: give buffer);
+    float64 when = cast<float64>(b.start) / cast<float64>(rate);
+    Result<Unit, AudioError> begun = s.start(when: when, offset: 0.0, duration: Optional::None);
+    Result<Unit, AudioError> linked = s.connect(destination: into);
+    if (set.isErr() || begun.isErr() || linked.isErr()) { return Optional::None; }
+    return Optional::Some(value: give s);
+}
+
+fn MeterOptions optionsOf(Times t) {
+    MeterOptions o = MeterOptions.make();
+    o.attack = t.attack;
+    o.hold = t.hold;
+    o.release = t.release;
+    o.rmsTime = t.rmsTime;
+    return o;
+}
+
+// A context of `channels` channels, its nodes carrying as many, `quanta` quanta long at `rate`, a quantum an update.
+fn Optional<OfflineAudioContext> meterSpaceOf(int32 channels, int64 quanta, float32 rate) {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: quanta * 128, sampleRate: rate);
+    o.numberOfChannels = channels;
+    o.channelCapacity = channels;
+    o.framesPerUpdate = 128;
+    o.nodeCapacity = 8;
+    o.ringCapacity = 256;
+    o.backlogCapacity = 256;
+    o.connectionCapacity = 16;
+    o.eventCapacity = 64;
+    o.bufferCapacity = 8;
+    o.parameterCapacity = 256;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    return match (give made) {
+        case Ok(value: c): Optional::Some(value: give c);
+        case Err(error: e): Optional::None;
+    };
+}
+
+// ---- the runner -----------------------------------------------------------------------------------------------------------
+
+// `k`'s bursts rendered straight into the destination, with no meter: what a meter that passes its input through leaves.
+unsafe fn Optional<AudioBuffer> plainOf(Scene k) {
+    Optional<OfflineAudioContext> got = meterSpaceOf(channels: k.channels, quanta: k.quanta, rate: k.rate);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return Optional::None; } };
+    AudioDestinationNode d = context.destination();
+    DynamicArray<AudioBufferSourceNode> sources = DynamicArray::<AudioBufferSourceNode>.empty();
+    isize i = 0;
+    while (i < k.count) {
+        Optional<AudioBufferSourceNode> s = burstInto(context: context, into: d, b: k.bursts[i], rate: k.rate);
+        match (give s) { case Some(value: x): { sources.add(item: give x); } case None: { return Optional::None; } };
+        i = i + 1;
+    }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest request = match (give started) { case Ok(value: x): give x; case Err(error: e): { return Optional::None; } };
+    int64 q = 0;
+    while (q < k.quanta) {
+        context.update();
+        q = q + 1;
+    }
+    RenderStatus status = request.poll();
+    return match (give status) {
+        case Ready(buffer: x): Optional::Some(value: give x);
+        case Pending(framesRendered: n): Optional::None;
+        case Suspended(framesRendered: n): Optional::None;
+    };
+}
+
+// A scene the runner renders: up to four bursts, none overlapping another in time, into a meter of `times` into the
+// destination, `quanta` quanta at `rate` in a context of `channels`; and one of its times set to `changedTo` before the
+// update of quantum `changeAt`, `changed` 0 to 3 naming the attack, the hold, the release and the RMS time, or -1 none.
+type value Scene {
+    public int64 quanta = 0;
+    public float32 rate = 48000;
+    public int32 channels = 2;
+    public InlineArray<Burst>#(4) bursts = [Burst.make(); (4)];
+    public isize count = 0;
+    public Times times = Times.make();
+    public int32 changed = -1;
+    public float64 changedTo = 0;
+    public int64 changeAt = -1;
+
+    public ctor make() { }
+}
+
+fn string setOf(ref MeterNode meter, int32 which, float64 value) {
+    if (which == 0) { return takes(r: meter.setAttack(attack: value), what: "the attack's set"); }
+    if (which == 1) { return takes(r: meter.setHold(hold: value), what: "the hold's set"); }
+    if (which == 2) { return takes(r: meter.setRelease(release: value), what: "the release's set"); }
+    return takes(r: meter.setRmsTime(rmsTime: value), what: "the RMS time's set");
+}
+
+fn Times changedIn(Times t, int32 which, float64 value) {
+    Times now = t;
+    if (which == 0) { now.attack = value; }
+    if (which == 1) { now.hold = value; }
+    if (which == 2) { now.release = value; }
+    if (which == 3) { now.rmsTime = value; }
+    return now;
+}
+
+// What a run saw: each quantum whether the meter's ballistics ran, and the quantum the reference first rested at
+// after a sound.
+type value Seen {
+    public int64 restedAt = -1;
+    public int64 ranCount = 0;
+
+    public ctor make() { }
+}
+
+// "" when the meter's readings after each update of `k` are the reference's, bit for bit: its channels, each channel's
+// peak and RMS up to its context's, below 0 and past it 0, and the loudest; when its ballistics ran in exactly the
+// quanta the reference was fed or not yet at rest; and when the destination's samples are, bit for bit, those of the
+// same bursts rendered straight into it.
+unsafe fn string asReference(Scene k, ref Seen seen) {
+    Optional<OfflineAudioContext> got = meterSpaceOf(channels: k.channels, quanta: k.quanta, rate: k.rate);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Result<MeterNode, AudioError> mm = MeterNode.make(context: context, options: optionsOf(t: k.times));
+    MeterNode meter = match (give mm) {
+        case Ok(value: n): give n;
+        case Err(error: e): { string n = named(e: e); return "the meter was refused: ${n}"; }
+    };
+    AudioDestinationNode d = context.destination();
+    string why = takes(r: meter.connect(destination: d), what: "the meter's connect");
+    if (!why.isEmpty()) { return why; }
+    DynamicArray<AudioBufferSourceNode> sources = DynamicArray::<AudioBufferSourceNode>.empty();
+    isize i = 0;
+    while (i < k.count) {
+        Optional<AudioBufferSourceNode> s = burstInto(context: context, into: meter, b: k.bursts[i], rate: k.rate);
+        match (give s) { case Some(value: x): { sources.add(item: give x); } case None: { return "burst ${i} was refused"; } };
+        i = i + 1;
+    }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest request = match (give started) { case Ok(value: x): give x; case Err(error: e): { return "the render was refused"; } };
+    Reference reference = Reference.make();
+    InlineArray<float32>#(4096) input = [0.0; (4096)];
+    Times t = k.times;
+    bool fed = false;
+    int64 q = 0;
+    while (q < k.quanta) {
+        if (q == k.changeAt) {
+            why = setOf(meter: meter, which: k.changed, value: k.changedTo);
+            if (!why.isEmpty()) { return why; }
+            t = changedIn(t: t, which: k.changed, value: k.changedTo);
+        }
+        context.update();
+        int64 first = q * 128;
+        int32 channels = 0;
+        int64 x = 0;
+        while (x < 4096) {
+            input[x] = 0;
+            x = x + 1;
+        }
+        i = 0;
+        while (i < k.count) {
+            Burst b = k.bursts[i];
+            if (b.start < first + 128 && first < b.start + b.frames) {
+                if (b.channels > channels) { channels = b.channels; }
+                int64 f = 0;
+                while (f < 128) {
+                    int64 frame = first + f;
+                    if (frame >= b.start && frame < b.start + b.frames) {
+                        int32 ch = 0;
+                        while (ch < b.channels) {
+                            input[cast<int64>(ch) * 128 + f] = burstAt(b: b, channel: ch, frame: frame);
+                            ch = ch + 1;
+                        }
+                    }
+                    f = f + 1;
+                }
+            }
+            i = i + 1;
+        }
+        bool silent = channels == 0;
+        bool due = !silent || !reference.rests();
+        if (!silent) { fed = true; }
+        reference.quantum(input: input, channels: channels, silent: silent, t: t, rate: cast<float64>(k.rate));
+        if (fed && seen.restedAt < 0 && silent && reference.rests()) { seen.restedAt = q; }
+        int32 n = meter.channels();
+        if (n != reference.last) { return "after quantum ${q}, channels() read ${n} where the reference's ${reference.last} was due"; }
+        int32 ch = -1;
+        while (ch <= k.channels) {
+            float32 p = meter.peak(channel: ch);
+            float32 wantPeak = reference.peakOf(channel: ch);
+            if (bitcast<uint32>(p) != bitcast<uint32>(wantPeak)) {
+                return "after quantum ${q}, channel ${ch}'s peak read ${p} where the reference's ${wantPeak} was due";
+            }
+            float32 r = meter.rms(channel: ch);
+            float32 wantRms = reference.rmsOf(channel: ch);
+            if (bitcast<uint32>(r) != bitcast<uint32>(wantRms)) {
+                return "after quantum ${q}, channel ${ch}'s RMS read ${r} where the reference's ${wantRms} was due";
+            }
+            ch = ch + 1;
+        }
+        float32 lp = meter.loudestPeak();
+        float32 wantLp = reference.loudestPeak();
+        if (bitcast<uint32>(lp) != bitcast<uint32>(wantLp)) {
+            return "after quantum ${q}, loudestPeak() read ${lp} where the reference's ${wantLp} was due";
+        }
+        float32 lr = meter.loudestRms();
+        float32 wantLr = reference.loudestRms();
+        if (bitcast<uint32>(lr) != bitcast<uint32>(wantLr)) {
+            return "after quantum ${q}, loudestRms() read ${lr} where the reference's ${wantLr} was due";
+        }
+        Optional<int64> worked = workedIn(context: context, what: METERED);
+        int64 ran = match (worked) { case Some(value: v): v; case None: -1; };
+        int64 wantRan = due ? 1 : 0;
+        if (ran != wantRan) { return "in quantum ${q}, the ballistics ran for ${ran} meters where ${wantRan} was due"; }
+        seen.ranCount = seen.ranCount + ran;
+        q = q + 1;
+    }
+    RenderStatus status = request.poll();
+    Optional<AudioBuffer> rb = match (give status) {
+        case Ready(buffer: x): Optional::Some(value: give x);
+        case Pending(framesRendered: n): Optional::None;
+        case Suspended(framesRendered: n): Optional::None;
+    };
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready after its last update"; } };
+    Optional<AudioBuffer> rp = plainOf(k: k);
+    AudioBuffer plain = match (give rp) { case Some(value: x): give x; case None: { return "the render with no meter failed"; } };
+    int64 f = 0;
+    while (f < k.quanta * 128) {
+        int32 ch = 0;
+        while (ch < k.channels) {
+            float32 heard = sampleIn(b: b, channel: ch, frame: f);
+            float32 w = sampleIn(b: plain, channel: ch, frame: f);
+            if (bitcast<uint32>(heard) != bitcast<uint32>(w)) {
+                return "at frame ${f}, channel ${ch} carried ${heard} where ${w}, with no meter, was due: the meter changed its input";
+            }
+            ch = ch + 1;
+        }
+        f = f + 1;
+    }
+    return "";
+}
+
+fn string runOf(Scene k) {
+    Seen seen = Seen.make();
+    return asReference(k: k, seen: seen);
+}
+
+// ---- cases ------------------------------------------------------------------------------------------------------------------
+
+// At its defaults, stereo noise at 0.5 for a quarter second, then silence until well after it rests: its readings the
+// reference's at every quantum, its input passed through, and it rests once a peak under the floor reads 0.
+unsafe fn string defaultsToRest() {
+    Scene k = Scene.make();
+    k.quanta = 4700;
+    k.bursts[0] = Burst.of(start: 0, frames: 12000, channels: 2, level: 0.5);
+    k.count = 1;
+    Seen seen = Seen.make();
+    string why = asReference(k: k, seen: seen);
+    if (!why.isEmpty()) { return why; }
+    if (seen.restedAt < 0) { return "the reference never rested in its 4,700 quanta"; }
+    // Its peak of about 0.5, -6 dB, falls 10 dB each 0.85 s to 2^-24, 11.8 s after the sound's end, about 12 s in.
+    if (seen.restedAt < 4450 || seen.restedAt > 4560) { return "the reference rested at quantum ${seen.restedAt}, not near 12 s"; }
+    return "";
+}
+
+// Its times set, an attack of 20 ms, a hold of 50 ms, a release of 0.2 s and an RMS time of 0.1 s: three bursts of 1, 2
+// and 3 channels at 0.9, 0.1 and 0.6, a quiet one after a loud, then a louder.
+unsafe fn string timesSet() {
+    Scene k = Scene.make();
+    k.quanta = 1800;
+    k.times = Times.of(attack: 0.02, hold: 0.05, release: 0.2, rmsTime: 0.1);
+    k.bursts[0] = Burst.of(start: 0, frames: 4800, channels: 1, level: 0.9);
+    k.bursts[1] = Burst.of(start: 9600, frames: 9600, channels: 2, level: 0.1);
+    k.bursts[2] = Burst.of(start: 24000, frames: 7000, channels: 3, level: 0.6);
+    k.count = 3;
+    k.channels = 3;
+    string why = runOf(k: k);
+    if (!why.isEmpty()) { return why; }
+    // A release of 0 and an RMS time of 0.3 s: its peak reads 0 the quantum its sound stops, while its RMS falls for
+    // about 880 quanta more, so it meters until both rest.
+    Scene slow = Scene.make();
+    slow.quanta = 1000;
+    slow.times = Times.of(attack: 0, hold: 0, release: 0, rmsTime: 0.3);
+    slow.bursts[0] = Burst.of(start: 0, frames: 4800, channels: 2, level: 0.5);
+    slow.count = 1;
+    Seen seen = Seen.make();
+    why = asReference(k: slow, seen: seen);
+    if (!why.isEmpty()) { return "with a release of 0: ${why}"; }
+    if (seen.restedAt < 0) { return "with a release of 0 the reference never rested in its 1,000 quanta"; }
+    if (seen.restedAt < 800) { return "with a release of 0 the reference rested at quantum ${seen.restedAt}, before its RMS could"; }
+    return "";
+}
+
+// A release and an RMS time of 0 read the raw quantum: each quantum's loudest sample and its own RMS, 0 the quantum
+// after its sound stops; the reference's, and the quantum's own figures besides. A burst 97 dB quieter follows the loud
+// one at the next quantum, its mean square about 2e-10 of the one before, so an average moved the whole way from that
+// one, rather than the quantum's own taken, would read it an ulp or more off.
+unsafe fn string rawQuantum() {
+    Scene k = Scene.make();
+    k.quanta = 40;
+    k.times = Times.of(attack: 0, hold: 0, release: 0, rmsTime: 0);
+    k.bursts[0] = Burst.of(start: 64, frames: 3000, channels: 2, level: 0.7);
+    k.bursts[1] = Burst.of(start: 3072, frames: 1280, channels: 2, level: 0.00001);
+    k.count = 2;
+    string why = runOf(k: k);
+    if (!why.isEmpty()) { return why; }
+    // The quantum's own figures, computed here directly: quantum 5 of channel 1.
+    Optional<OfflineAudioContext> got = meterSpaceOf(channels: 2, quanta: 8, rate: 48000);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Result<MeterNode, AudioError> mm = MeterNode.make(context: context, options: optionsOf(t: k.times));
+    MeterNode meter = match (give mm) { case Ok(value: n): give n; case Err(error: e): { return "the meter was refused"; } };
+    Burst b = Burst.of(start: 0, frames: 1024, channels: 2, level: 0.7);
+    Optional<AudioBufferSourceNode> s = burstInto(context: context, into: meter, b: b, rate: 48000);
+    if (s.isNone()) { return "the burst was refused"; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest request = match (give started) { case Ok(value: x): give x; case Err(error: e): { return "the render was refused"; } };
+    int64 q = 0;
+    while (q < 6) {
+        context.update();
+        q = q + 1;
+    }
+    float64 loudest = 0;
+    float64 squares = 0;
+    int64 f = 640;
+    while (f < 768) {
+        float64 x = cast<float64>(burstAt(b: b, channel: 1, frame: f));
+        float64 size = x < 0 ? -x : x;
+        if (size > loudest) { loudest = size; }
+        squares = squares + x * x;
+        f = f + 1;
+    }
+    float32 p = meter.peak(channel: 1);
+    float32 r = meter.rms(channel: 1);
+    float32 wantP = cast<float32>(loudest);
+    float32 wantR = cast<float32>(sqrt(x: squares / 128));
+    if (p != wantP) { return "quantum 5's peak read ${p} where its loudest sample, ${wantP}, was due"; }
+    if (r != wantR) { return "quantum 5's RMS read ${r} where its own, ${wantR}, was due"; }
+    return "";
+}
+
+// Six channels, then two, then one, then three: each channel's own readings and the loudest across them, a channel it no
+// longer carries cleared at once, in a context of six.
+unsafe fn string channelsEach() {
+    Scene k = Scene.make();
+    k.quanta = 700;
+    k.channels = 6;
+    k.times = Times.of(attack: 0, hold: 0.01, release: 0.3, rmsTime: 0.05);
+    k.bursts[0] = Burst.of(start: 0, frames: 6400, channels: 6, level: 0.8);
+    k.bursts[1] = Burst.of(start: 12800, frames: 6400, channels: 2, level: 0.5);
+    k.bursts[2] = Burst.of(start: 25600, frames: 6400, channels: 1, level: 0.9);
+    k.bursts[3] = Burst.of(start: 38400, frames: 6400, channels: 3, level: 0.2);
+    k.count = 4;
+    return runOf(k: k);
+}
+
+// At 44.1 kHz its ballistics are that rate's: its times set, two bursts of 1 and 2 channels, the reference's at every
+// quantum at that rate.
+unsafe fn string atAnotherRate() {
+    Scene k = Scene.make();
+    k.quanta = 1400;
+    k.rate = 44100;
+    k.times = Times.of(attack: 0.02, hold: 0.05, release: 0.2, rmsTime: 0.1);
+    k.bursts[0] = Burst.of(start: 0, frames: 4410, channels: 1, level: 0.9);
+    k.bursts[1] = Burst.of(start: 22050, frames: 8820, channels: 2, level: 0.3);
+    k.count = 2;
+    return runOf(k: k);
+}
+
+// Each of its times set while it meters, heard from the quantum its set lands in.
+unsafe fn string setWhileMetering() {
+    InlineArray<float64>#(4) to = [0.05, 0.03, 0.1, 0.02];
+    int32 which = 0;
+    while (which < 4) {
+        Scene k = Scene.make();
+        k.quanta = 500;
+        k.times = Times.of(attack: 0.01, hold: 0.02, release: 0.4, rmsTime: 0.2);
+        k.bursts[0] = Burst.of(start: 0, frames: 9000, channels: 2, level: 0.6);
+        k.bursts[1] = Burst.of(start: 24000, frames: 9000, channels: 2, level: 0.3);
+        k.count = 2;
+        k.changed = which;
+        k.changedTo = to[cast<isize>(which)];
+        k.changeAt = which == 1 ? 72 : 40;
+        string why = runOf(k: k);
+        if (!why.isEmpty()) { return "with the time ${which} set: ${why}"; }
+        which = which + 1;
+    }
+    return "";
+}
+
+// Renders `b` into a meter of `t` for `quanta` quanta, a quantum an update, and hands each quantum's loudest peak and
+// loudest RMS to `peaks` and `rmses`.
+unsafe fn string readingsOf(Times t, Burst b, int64 quanta, ref DynamicArray<float32> peaks, ref DynamicArray<float32> rmses) {
+    Optional<OfflineAudioContext> got = meterSpaceOf(channels: 1, quanta: quanta, rate: 48000);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Result<MeterNode, AudioError> mm = MeterNode.make(context: context, options: optionsOf(t: t));
+    MeterNode meter = match (give mm) { case Ok(value: n): give n; case Err(error: e): { return "the meter was refused"; } };
+    Optional<AudioBufferSourceNode> s = burstInto(context: context, into: meter, b: b, rate: 48000);
+    if (s.isNone()) { return "the burst was refused"; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest request = match (give started) { case Ok(value: x): give x; case Err(error: e): { return "the render was refused"; } };
+    int64 q = 0;
+    while (q < quanta) {
+        context.update();
+        peaks.add(item: meter.loudestPeak());
+        rmses.add(item: meter.loudestRms());
+        q = q + 1;
+    }
+    return "";
+}
+
+fn float64 decibels(float32 x) { return 20 * log10(x: cast<float64>(x)); }
+
+// IEC 60268-18's return: at its defaults, a peak of 1 falls 20 dB 1.7 s after its sound stops. A constant of 1 for ten
+// quanta, then silence: 1.7 s is 637.5 quanta, so the reading is above -20 dB at the 637th quantum of silence and at
+// or below it at the 638th; its rise was at once, 1 in the first quantum.
+unsafe fn string iecFall() {
+    DynamicArray<float32> peaks = DynamicArray::<float32>.empty();
+    DynamicArray<float32> rmses = DynamicArray::<float32>.empty();
+    Burst b = Burst.of(start: 0, frames: 1280, channels: 1, level: 1);
+    b.steady = true;
+    string why = readingsOf(t: Times.make(), b: b, quanta: 700, peaks: peaks, rmses: rmses);
+    if (!why.isEmpty()) { return why; }
+    if (peaks[0] != 1) { return "the first quantum's peak read ${peaks[0]} where 1, its rise at once, was due"; }
+    float32 before = peaks[9 + 637];
+    float32 after = peaks[9 + 638];
+    float64 db = decibels(x: before);
+    float64 dbAfter = decibels(x: after);
+    if (!(db > -20) || !(dbAfter <= -20)) {
+        return "637 and 638 quanta into the silence it read ${db} and ${dbAfter} dB, where -20 dB at 1.7 s was due between them";
+    }
+    return "";
+}
+
+// The VU meter's rise: at its defaults, a steady level's RMS reads 99 % of itself 0.3 s after it begins. A constant of
+// 0.5, whose RMS is 0.5: 0.3 s is 112.5 quanta, so the reading is below 0.495 after the 112th quantum and at or above it
+// after the 113th, and it never passes 0.5.
+unsafe fn string vuRise() {
+    DynamicArray<float32> peaks = DynamicArray::<float32>.empty();
+    DynamicArray<float32> rmses = DynamicArray::<float32>.empty();
+    Burst b = Burst.of(start: 0, frames: 48000, channels: 1, level: 0.5);
+    b.steady = true;
+    string why = readingsOf(t: Times.make(), b: b, quanta: 300, peaks: peaks, rmses: rmses);
+    if (!why.isEmpty()) { return why; }
+    float32 before = rmses[111];
+    float32 after = rmses[112];
+    if (!(before < 0.495) || !(after >= 0.495)) {
+        return "after 112 and 113 quanta its RMS read ${before} and ${after}, where 99 % of 0.5 at 0.3 s was due between them";
+    }
+    isize q = 0;
+    while (q < 300) {
+        if (rmses[q] > 0.5) { return "after ${q} quanta its RMS read ${rmses[q]}, past the level"; }
+        q = q + 1;
+    }
+    return "";
+}
+
+// A hold of 50 ms keeps a peak for 2,400 frames: a quantum of 1, then silence, reads 1 for the 19 quanta its hold covers
+// (2,432 frames), then falls in the 20th. A level held at the peak keeps the hold from its last quantum: 40 quanta of 1,
+// twice the hold, then silence, reads 1 for the 19 quanta after it, then falls.
+unsafe fn string holdThenFall() {
+    Times t = Times.of(attack: 0, hold: 0.05, release: 0.85, rmsTime: 0.3);
+    DynamicArray<float32> peaks = DynamicArray::<float32>.empty();
+    DynamicArray<float32> rmses = DynamicArray::<float32>.empty();
+    Burst b = Burst.of(start: 0, frames: 128, channels: 1, level: 1);
+    b.steady = true;
+    string why = readingsOf(t: t, b: b, quanta: 40, peaks: peaks, rmses: rmses);
+    if (!why.isEmpty()) { return why; }
+    isize q = 0;
+    while (q < 20) {
+        if (peaks[q] != 1) { return "after ${q} quanta of the hold its peak read ${peaks[q]} where 1 was held"; }
+        q = q + 1;
+    }
+    if (!(peaks[20] < 1)) { return "past its hold its peak read ${peaks[20]} where its fall was due"; }
+    DynamicArray<float32> heldPeaks = DynamicArray::<float32>.empty();
+    DynamicArray<float32> heldRmses = DynamicArray::<float32>.empty();
+    Burst held = Burst.of(start: 0, frames: 40 * 128, channels: 1, level: 1);
+    held.steady = true;
+    why = readingsOf(t: t, b: held, quanta: 80, peaks: heldPeaks, rmses: heldRmses);
+    if (!why.isEmpty()) { return why; }
+    q = 0;
+    while (q < 59) {
+        if (heldPeaks[q] != 1) { return "held at 1 for 40 quanta, after ${q} quanta its peak read ${heldPeaks[q]} where 1 was held"; }
+        q = q + 1;
+    }
+    if (!(heldPeaks[59] < 1)) { return "held at 1 for 40 quanta, past its hold its peak read ${heldPeaks[59]} where its fall was due"; }
+    return "";
+}
+
+// An attack of 0.1 s rises 10 dB each 0.1 s from the floor: a constant of 1 from silence reads 100 dB over the floor,
+// -44.49 dB, one second in, within 0.01 dB, and reaches 1 by 1.45 s, never passing it.
+unsafe fn string attackRise() {
+    DynamicArray<float32> peaks = DynamicArray::<float32>.empty();
+    DynamicArray<float32> rmses = DynamicArray::<float32>.empty();
+    Burst b = Burst.of(start: 0, frames: 96000, channels: 1, level: 1);
+    b.steady = true;
+    string why = readingsOf(t: Times.of(attack: 0.1, hold: 0, release: 0.85, rmsTime: 0.3), b: b, quanta: 600, peaks: peaks,
+                            rmses: rmses);
+    if (!why.isEmpty()) { return why; }
+    float64 want = 20 * log10(x: FLOOR) + 100;
+    float64 db = decibels(x: peaks[374]);
+    float64 off = db - want;
+    if (off > 0.01 || off < -0.01) { return "one second in its peak read ${db} dB where ${want} dB was due"; }
+    if (peaks[545] != 1) { return "1.45 s in its peak read ${peaks[545]} where 1 was due"; }
+    isize q = 0;
+    while (q < 600) {
+        if (peaks[q] > 1) { return "after ${q} quanta its peak read ${peaks[q]}, past the level"; }
+        q = q + 1;
+    }
+    return "";
+}
+
+// Its defaults and its times read back as set: an attack and a hold of 0, a release of 0.85 and an RMS time of 0.3, the
+// options' at its make, each set's after; before any sound it reads 0 channels and 0 everywhere; one input, one output.
+fn string attributes() {
+    Optional<OfflineAudioContext> got = meterSpaceOf(channels: 2, quanta: 4, rate: 48000);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    MeterOptions d = MeterOptions.make();
+    if (d.attack != 0 || d.hold != 0 || d.release != 0.85 || d.rmsTime != 0.3) {
+        return "MeterOptions' defaults were ${d.attack}, ${d.hold}, ${d.release} and ${d.rmsTime}";
+    }
+    Result<MeterNode, AudioError> mm = MeterNode.make(context: context, options: d);
+    MeterNode meter = match (give mm) { case Ok(value: n): give n; case Err(error: e): { return "the meter was refused"; } };
+    float64 a = meter.attack();
+    float64 h = meter.hold();
+    float64 r = meter.release();
+    float64 t = meter.rmsTime();
+    if (a != 0 || h != 0 || r != 0.85 || t != 0.3) { return "its times read ${a}, ${h}, ${r} and ${t} where its defaults were due"; }
+    Result<MeterNode, AudioError> mo = MeterNode.make(context: context, options: optionsOf(t: Times.of(attack: 0.001, hold: 0.25,
+                                                                                                        release: 1.7, rmsTime: 0.4)));
+    MeterNode other = match (give mo) { case Ok(value: n): give n; case Err(error: e): { return "the second meter was refused"; } };
+    a = other.attack();
+    h = other.hold();
+    r = other.release();
+    t = other.rmsTime();
+    if (a != 0.001 || h != 0.25 || r != 1.7 || t != 0.4) { return "the options' times read ${a}, ${h}, ${r} and ${t}"; }
+    string why = takes(r: meter.setAttack(attack: 0.123456789), what: "the attack's set");
+    if (why.isEmpty()) { why = takes(r: meter.setHold(hold: 2.5), what: "the hold's set"); }
+    if (why.isEmpty()) { why = takes(r: meter.setRelease(release: 0), what: "the release's set"); }
+    if (why.isEmpty()) { why = takes(r: meter.setRmsTime(rmsTime: 0), what: "the RMS time's set"); }
+    if (!why.isEmpty()) { return why; }
+    a = meter.attack();
+    h = meter.hold();
+    r = meter.release();
+    t = meter.rmsTime();
+    if (a != 0.123456789 || h != 2.5 || r != 0 || t != 0) { return "after their sets its times read ${a}, ${h}, ${r} and ${t}"; }
+    int32 n = meter.channels();
+    float32 p = meter.loudestPeak();
+    float32 q = meter.loudestRms();
+    float32 p0 = meter.peak(channel: 0);
+    float32 r1 = meter.rms(channel: 1);
+    if (n != 0 || p != 0 || q != 0 || p0 != 0 || r1 != 0) { return "before any sound it read ${n} channels, ${p}, ${q}, ${p0} and ${r1}"; }
+    int32 ins = meter.numberOfInputs();
+    int32 outs = meter.numberOfOutputs();
+    if (ins != 1 || outs != 1) { return "it had ${ins} inputs and ${outs} outputs where one each was due"; }
+    return "";
+}
+
+// A time below 0 or not finite is Range, at the make and at a set, changing nothing.
+fn string refusesTimes() {
+    Optional<OfflineAudioContext> got = meterSpaceOf(channels: 2, quanta: 4, rate: 48000);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    float64 zero = 0;
+    float64 nan = zero / zero;
+    float64 inf = 1 / zero;
+    InlineArray<float64>#(4) bad = [-0.001, nan, inf, -inf];
+    isize i = 0;
+    while (i < 4) {
+        int32 which = 0;
+        while (which < 4) {
+            Times t = changedIn(t: Times.make(), which: which, value: bad[i]);
+            Result<MeterNode, AudioError> mm = MeterNode.make(context: context, options: optionsOf(t: t));
+            string answered = match (give mm) { case Ok(value: n): "made"; case Err(error: e): named(e: e); };
+            if (answered != "Range") { return "a make with time ${which} at ${bad[i]} answered ${answered} where Range was due"; }
+            which = which + 1;
+        }
+        i = i + 1;
+    }
+    isize rows = rowsHeldIn(context: context);
+    if (rows != 0) { return "the refused makes left ${rows} rows held"; }
+    string why = flushSends(context: context, want: 0);
+    if (!why.isEmpty()) { return "after the refused makes, ${why}"; }
+    Result<MeterNode, AudioError> mm = MeterNode.make(context: context, options: MeterOptions.make());
+    MeterNode meter = match (give mm) { case Ok(value: n): give n; case Err(error: e): { return "the meter was refused"; } };
+    isize made = flushIn(context: context);
+    i = 0;
+    while (i < 4) {
+        Result<Unit, AudioError> r0 = meter.setAttack(attack: bad[i]);
+        Result<Unit, AudioError> r1 = meter.setHold(hold: bad[i]);
+        Result<Unit, AudioError> r2 = meter.setRelease(release: bad[i]);
+        Result<Unit, AudioError> r3 = meter.setRmsTime(rmsTime: bad[i]);
+        string n0 = match (r0) { case Ok(value: u): "taken"; case Err(error: e): named(e: e); };
+        string n1 = match (r1) { case Ok(value: u): "taken"; case Err(error: e): named(e: e); };
+        string n2 = match (r2) { case Ok(value: u): "taken"; case Err(error: e): named(e: e); };
+        string n3 = match (r3) { case Ok(value: u): "taken"; case Err(error: e): named(e: e); };
+        if (n0 != "Range" || n1 != "Range" || n2 != "Range" || n3 != "Range") {
+            return "the sets to ${bad[i]} answered ${n0}, ${n1}, ${n2} and ${n3} where Range was due for each";
+        }
+        i = i + 1;
+    }
+    float64 a = meter.attack();
+    float64 h = meter.hold();
+    float64 r = meter.release();
+    float64 t = meter.rmsTime();
+    if (a != 0 || h != 0 || r != 0.85 || t != 0.3) { return "after the refused sets its times read ${a}, ${h}, ${r} and ${t}"; }
+    return flushSends(context: context, want: 0);
+}
+
+// Its state is drawn at its make from the context's memory: one block of its nine floats and three for each channel a
+// node carries, 120 bytes at two; with no room for it the make is OutOfMemory and nothing changes; and it is given back
+// at the update that reads the node freed.
+unsafe fn string stateDrawn() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    UnsafePtr<int64> c = addr(of: cells[0]);
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 1280, sampleRate: 48000);
+    o.memory = countedIn(cells: c);
+    o.nodeCapacity = 4;
+    o.channelCapacity = 2;
+    o.framesPerUpdate = 128;
+    o.parameterCapacity = 10;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) {
+        case Ok(value: x): give x;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    int64 blocks = c[0];
+    int64 bytes = c[1];
+    cells[3] = bytes + 119;
+    {
+        Result<MeterNode, AudioError> mm = MeterNode.make(context: context, options: MeterOptions.make());
+        string answered = match (give mm) { case Ok(value: n): "made"; case Err(error: e): named(e: e); };
+        if (answered != "OutOfMemory") { return "a meter with no room answered ${answered} where OutOfMemory was due"; }
+    }
+    if (c[0] != blocks || c[1] != bytes) { return "the refused make left memory drawn"; }
+    isize rows = rowsHeldIn(context: context);
+    if (rows != 0) { return "the refused make left ${rows} rows held"; }
+    cells[3] = -1;
+    {
+        Result<MeterNode, AudioError> mm = MeterNode.make(context: context, options: MeterOptions.make());
+        MeterNode m = match (give mm) { case Ok(value: n): give n; case Err(error: e): { return "the meter was refused"; } };
+        int64 more = c[1] - bytes;
+        int64 drawn = c[0] - blocks;
+        if (drawn != 1 || more != 120) { return "the meter's make drew ${drawn} blocks of ${more} bytes where one of 120 was due"; }
+    }
+    if (c[1] != bytes + 120) { return "the meter's state went back before the audio side freed it"; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    int64 k = 0;
+    while (k < 4 && c[1] != bytes) {
+        context.update();
+        k = k + 1;
+    }
+    int64 left = c[1] - bytes;
+    return left == 0 ? "" : "the updates after its freeing left ${left} bytes of its state drawn";
+}
+
+// Its parameters take the pool's chunks: its four times and its readings, three and two a channel, 11 at two channels,
+// five chunks of two past its own two; with fewer free the make is TooManyParameters, changing nothing.
+fn string poolTaken() {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 128, sampleRate: 48000);
+    o.channelCapacity = 2;
+    o.nodeCapacity = 4;
+    o.parameterCapacity = 8;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) {
+        case Ok(value: x): give x;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    {
+        Result<MeterNode, AudioError> mm = MeterNode.make(context: context, options: MeterOptions.make());
+        string answered = match (give mm) { case Ok(value: n): "made"; case Err(error: e): named(e: e); };
+        if (answered != "TooManyParameters") { return "a meter with four chunks free answered ${answered} where TooManyParameters was due"; }
+    }
+    isize rows = rowsHeldIn(context: context);
+    if (rows != 0) { return "the refused make left ${rows} rows held"; }
+    OfflineAudioContextOptions w = OfflineAudioContextOptions.make(length: 128, sampleRate: 48000);
+    w.channelCapacity = 2;
+    w.nodeCapacity = 4;
+    w.parameterCapacity = 10;
+    Result<OfflineAudioContext, AudioError> mw = OfflineAudioContext.make(options: w);
+    OfflineAudioContext wide = match (give mw) {
+        case Ok(value: x): give x;
+        case Err(error: e): { string n = named(e: e); return "the second context was refused: ${n}"; }
+    };
+    Result<MeterNode, AudioError> mm = MeterNode.make(context: wide, options: MeterOptions.make());
+    return match (give mm) {
+        case Ok(value: n): "";
+        case Err(error: e): { string n = named(e: e); return "a meter with five chunks free answered ${n}"; }
+    };
+}
+
+// What a meter's make with `attack` and `hold` answered in a context of two node channels whose backlog has room for
+// exactly `room` commands, a gain's sets filling the rest: "made", the error's name, or why not, a refusal that moved the
+// rows held or the backlog's room among them.
+fn string madeWithRoom(isize room, float64 attack, float64 hold) {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 128, sampleRate: 48000);
+    o.channelCapacity = 2;
+    o.nodeCapacity = 4;
+    o.parameterCapacity = 16;
+    o.backlogCapacity = 32;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) { case Ok(value: x): give x; case Err(error: e): { return "the context was refused"; } };
+    Optional<GainNode> rg = gainIn(context: context);
+    GainNode filler = match (give rg) { case Some(value: g): give g; case None: { return "the filler was refused"; } };
+    while (backlogRoomIn(context: context) > room) {
+        AudioParam p = filler.gain();
+        Result<Unit, AudioError> f = p.setValue(value: 0.5);
+        if (f.isErr()) { return "the filler's set was refused"; }
+    }
+    isize had = backlogRoomIn(context: context);
+    if (had != room) { return "the backlog held room for ${had} commands where ${room} were due"; }
+    MeterOptions mo = MeterOptions.make();
+    mo.attack = attack;
+    mo.hold = hold;
+    isize rows = rowsHeldIn(context: context);
+    Result<MeterNode, AudioError> mm = MeterNode.make(context: context, options: mo);
+    return match (give mm) {
+        case Ok(value: n): "made";
+        case Err(error: e): {
+            string w = named(e: e);
+            isize after = rowsHeldIn(context: context);
+            isize left = backlogRoomIn(context: context);
+            if (after != rows || left != room) { return "${w}, the rows moved from ${rows} to ${after} or the room from ${room} to ${left}"; }
+            return w;
+        }
+    };
+}
+
+// A meter's make sends its kind, its five chunks in stereo and an `Assign` of its release and of its RMS time, and of its
+// attack and its hold when they are not 0, the backlog's room for all of them checked before its row is taken: at its
+// defaults 8 commands fit and 7 are TooManyCommands; with an attack 9 and 8; with an attack and a hold 10 and 9; nothing
+// taken by a refusal.
+fn string backlogAtItsBoundary() {
+    InlineArray<isize>#(8) rooms = [8, 7, 9, 8, 9, 8, 10, 9];
+    InlineArray<float64>#(8) attacks = [0, 0, 0.01, 0.01, 0, 0, 0.01, 0.01];
+    InlineArray<float64>#(8) holds = [0, 0, 0, 0, 0.02, 0.02, 0.02, 0.02];
+    isize i = 0;
+    while (i < 8) {
+        string got = madeWithRoom(room: rooms[i], attack: attacks[i], hold: holds[i]);
+        string want = i % 2 == 0 ? "made" : "TooManyCommands";
+        if (got != want) {
+            isize room = rooms[i];
+            float64 a = attacks[i];
+            float64 h = holds[i];
+            return "a meter of attack ${a} and hold ${h} with room for ${room} commands answered ${got}, where ${want} was due";
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+// A meter fed by a source but connected to nothing meters all the same (Web Audio's § 1.5): its first quantum's reading
+// is the source's loudest sample.
+unsafe fn string metersUnconnected() {
+    Optional<OfflineAudioContext> got = meterSpaceOf(channels: 1, quanta: 4, rate: 48000);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Result<MeterNode, AudioError> mm = MeterNode.make(context: context, options: MeterOptions.make());
+    MeterNode meter = match (give mm) { case Ok(value: n): give n; case Err(error: e): { return "the meter was refused"; } };
+    Burst b = Burst.of(start: 0, frames: 512, channels: 1, level: 0.4);
+    b.steady = true;
+    Optional<AudioBufferSourceNode> s = burstInto(context: context, into: meter, b: b, rate: 48000);
+    if (s.isNone()) { return "the burst was refused"; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest request = match (give started) { case Ok(value: x): give x; case Err(error: e): { return "the render was refused"; } };
+    context.update();
+    float32 p = meter.peak(channel: 0);
+    float32 want = burstAt(b: b, channel: 0, frame: 0);
+    return p == want ? "" : "a meter connected to nothing read ${p} where ${want} was due";
+}
+
+// A meter muted in a cycle sounds nothing and meters nothing: fed, then put in a cycle through a gain with no delay in
+// it, its readings are 0 from the quantum the cycle is found, as its input is; and once the cycle opens it meters
+// afresh, its state cleared where it was muted, so a quantum of the same steady level reads its first quantum's RMS.
+unsafe fn string mutedReadsNothing() {
+    Optional<OfflineAudioContext> got = meterSpaceOf(channels: 1, quanta: 8, rate: 48000);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Result<MeterNode, AudioError> mm = MeterNode.make(context: context, options: MeterOptions.make());
+    MeterNode meter = match (give mm) { case Ok(value: n): give n; case Err(error: e): { return "the meter was refused"; } };
+    Optional<GainNode> gg = gainIn(context: context);
+    GainNode g = match (give gg) { case Some(value: n): give n; case None: { return "the gain was refused"; } };
+    string why = takes(r: g.connect(destination: meter), what: "the gain's connect");
+    if (!why.isEmpty()) { return why; }
+    Burst b = Burst.of(start: 0, frames: 1024, channels: 1, level: 0.5);
+    b.steady = true;
+    Optional<AudioBufferSourceNode> s = burstInto(context: context, into: meter, b: b, rate: 48000);
+    if (s.isNone()) { return "the burst was refused"; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest request = match (give started) { case Ok(value: x): give x; case Err(error: e): { return "the render was refused"; } };
+    context.update();
+    float32 first = meter.rms(channel: 0);
+    context.update();
+    float32 before = meter.peak(channel: 0);
+    if (before != 0.5) { return "fed, it read ${before} where 0.5 was due"; }
+    float32 second = meter.rms(channel: 0);
+    if (second == first) { return "fed, its RMS read ${second} after two quanta, as after one, where it rises at its RMS time"; }
+    why = takes(r: meter.connect(destination: g), what: "the meter's connect");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    float32 p = meter.loudestPeak();
+    float32 r = meter.loudestRms();
+    float32 p0 = meter.peak(channel: 0);
+    float32 r0 = meter.rms(channel: 0);
+    if (p != 0 || r != 0 || p0 != 0 || r0 != 0) { return "muted in the cycle it read ${p}, ${r}, ${p0} and ${r0} where 0 was due"; }
+    why = takes(r: meter.disconnectFrom(destination: g), what: "the meter's disconnect");
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    float32 again = meter.rms(channel: 0);
+    if (bitcast<uint32>(again) != bitcast<uint32>(first)) {
+        return "the cycle opened, its RMS read ${again} where its first quantum's, ${first}, was due from a state cleared";
+    }
+    return "";
+}
+
+// A reading the render leaves as it was sets nothing, the work following what changed (decision 120): at a release and
+// an RMS time of 0 a steady level reads the same each quantum, so once its first quantum has set its readings, no
+// parameter's quantum ends while its ballistics run.
+unsafe fn string steadySetsNothing() {
+    Optional<OfflineAudioContext> got = meterSpaceOf(channels: 1, quanta: 8, rate: 48000);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Times raw = Times.of(attack: 0, hold: 0, release: 0, rmsTime: 0);
+    Result<MeterNode, AudioError> mm = MeterNode.make(context: context, options: optionsOf(t: raw));
+    MeterNode meter = match (give mm) { case Ok(value: n): give n; case Err(error: e): { return "the meter was refused"; } };
+    Burst b = Burst.of(start: 0, frames: 1024, channels: 1, level: 0.5);
+    b.steady = true;
+    Optional<AudioBufferSourceNode> s = burstInto(context: context, into: meter, b: b, rate: 48000);
+    if (s.isNone()) { return "the burst was refused"; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest request = match (give started) { case Ok(value: x): give x; case Err(error: e): { return "the render was refused"; } };
+    context.update();
+    Optional<int64> firstEnded = workedIn(context: context, what: 0);
+    int64 setFirst = match (firstEnded) { case Some(value: v): v; case None: -1; };
+    if (setFirst < 5) { return "its first quantum ended ${setFirst} parameters' quanta where its five readings, set, were due"; }
+    int64 q = 1;
+    while (q < 6) {
+        context.update();
+        Optional<int64> ranIn = workedIn(context: context, what: METERED);
+        int64 ran = match (ranIn) { case Some(value: v): v; case None: -1; };
+        if (ran != 1) { return "in quantum ${q} its ballistics ran for ${ran} meters where 1 was due"; }
+        Optional<int64> endedIn = workedIn(context: context, what: 0);
+        int64 ended = match (endedIn) { case Some(value: v): v; case None: -1; };
+        if (ended != 0) { return "in quantum ${q}, its readings steady, ${ended} parameters' quanta ended where none was due"; }
+        q = q + 1;
+    }
+    float32 p = meter.peak(channel: 0);
+    float32 r = meter.rms(channel: 0);
+    int32 n = meter.channels();
+    return p == 0.5 && r == 0.5 && n == 1 ? "" : "steady at 0.5 it read a peak of ${p}, an RMS of ${r} and ${n} channels";
+}
+
+// Memory for a context in which every float32 reads 2.0 until a part writes it: each block the global heap hands out
+// filled with 2.0's bits, 0x40000000, a 0x40 at each little-endian word's last byte, so a part that reads what it
+// never wrote reads 2.0, the reading a stereo meter's first quantum sets.
+unsafe fn Optional<UnsafePtr> twosAllocate(UnsafePtr user, usize bytes, usize align) {
+    Optional<UnsafePtr> got = GlobalAllocator.make().allocate(bytes: bytes, align: align);
+    match (got) {
+        case Some(value: p): {
+            UnsafePtr<uint8> b = cast<UnsafePtr<uint8>>(p);
+            usize i = 0;
+            while (i < bytes) {
+                if (i % 4 == 3) { b[cast<isize>(i)] = 64; } else { b[cast<isize>(i)] = 0; }
+                i = i + 1;
+            }
+        }
+        case None: { }
+    };
+    return got;
+}
+
+// The package never resizes a block.
+unsafe fn Optional<UnsafePtr> twosReallocate(UnsafePtr user, UnsafePtr pointer, usize bytes, usize newBytes, usize align) {
+    return Optional::None;
+}
+
+unsafe fn void twosDeallocate(UnsafePtr user, UnsafePtr pointer, usize bytes, usize align) {
+    GlobalAllocator.make().deallocate(pointer: pointer, bytes: bytes, align: align);
+}
+
+// A reading its node's first quantum sets is read even where its parameter's last snapshot held that same value, as
+// one a row or a chunk of the pool reported for the node before it, or the memory under it held before any quantum
+// ended it: a stereo meter in a context whose memory reads 2.0, fed stereo, reads two channels after its first
+// quantum, not its make's 0.
+unsafe fn string firstQuantumRead() {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 8 * 128, sampleRate: 48000);
+    o.numberOfChannels = 2;
+    o.channelCapacity = 2;
+    o.framesPerUpdate = 128;
+    o.nodeCapacity = 8;
+    o.ringCapacity = 256;
+    o.backlogCapacity = 256;
+    o.connectionCapacity = 16;
+    o.eventCapacity = 64;
+    o.bufferCapacity = 8;
+    o.parameterCapacity = 256;
+    o.memory = AudioMemory.make(user: null, allocate: twosAllocate, reallocate: twosReallocate, deallocate: twosDeallocate);
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    Result<MeterNode, AudioError> mm = MeterNode.make(context: context, options: MeterOptions.make());
+    MeterNode meter = match (give mm) { case Ok(value: n): give n; case Err(error: e): { return "the meter was refused"; } };
+    Burst b = Burst.of(start: 0, frames: 1024, channels: 2, level: 0.5);
+    Optional<AudioBufferSourceNode> s = burstInto(context: context, into: meter, b: b, rate: 48000);
+    if (s.isNone()) { return "the burst was refused"; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest request = match (give started) { case Ok(value: x): give x; case Err(error: e): { return "the render was refused"; } };
+    context.update();
+    int32 n = meter.channels();
+    float32 p = meter.loudestPeak();
+    return n == 2 && p > 0 ? "" : "the meter read ${n} channels and a peak of ${p} after its first quantum, where 2 and its peak were due";
+}
+
+// A start no call sends it, forged, is refused and counted: it is no source.
+unsafe fn string noSource() {
+    Optional<OfflineAudioContext> got = meterSpaceOf(channels: 2, quanta: 1, rate: 48000);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Result<MeterNode, AudioError> mm = MeterNode.make(context: context, options: MeterOptions.make());
+    MeterNode meter = match (give mm) { case Ok(value: n): give n; case Err(error: e): { return "the meter was refused"; } };
+    if (!forgeStartIn(context: context, node: idAt(slot: 0, generation: 1), frame: 0)) { return "the forged start found no room"; }
+    Optional<AudioBuffer> rb = rendered(context: context);
+    if (rb.isNone()) { return "the render was not ready"; }
+    int64 refused = refusedIn(context: context);
+    return refused == 1 ? "" : "the audio side refused ${refused} commands where the forged start alone was due";
+}
+
+// ---- the golden -----------------------------------------------------------------------------------------------------------
+
+// The meter's golden: two seconds of a stereo scene, noise bursts of 1, 2 and 1 channels at 0.9, 0.4 and 0.7 with a
+// hold of 30 ms and the defaults otherwise, its release changed to 0.3 s half way; held to the reference at every
+// quantum, then its readings, a quantum a frame, its loudest peak and RMS and each channel's, written to a buffer of six
+// channels whose hash is its golden, one on every leg.
+unsafe fn void meterGolden(ref Tally t) {
+    string name = "meter: a scene of three bursts is the reference's at every quantum";
+    Scene k = Scene.make();
+    k.quanta = 750;
+    k.times = Times.of(attack: 0, hold: 0.03, release: 0.85, rmsTime: 0.3);
+    k.bursts[0] = Burst.of(start: 0, frames: 6000, channels: 1, level: 0.9);
+    k.bursts[1] = Burst.of(start: 24000, frames: 12000, channels: 2, level: 0.4);
+    k.bursts[2] = Burst.of(start: 60000, frames: 3000, channels: 1, level: 0.7);
+    k.count = 3;
+    k.changed = 2;
+    k.changedTo = 0.3;
+    k.changeAt = 375;
+    t.verdict(name: name, why: runOf(k: k));
+    // The readings again, into a buffer the golden hashes.
+    Optional<OfflineAudioContext> got = meterSpaceOf(channels: 2, quanta: k.quanta, rate: 48000);
+    OfflineAudioContext context = match (give got) {
+        case Some(value: c): give c;
+        case None: { t.verdict(name: "meter: its golden's scene", why: "the context was refused"); return; }
+    };
+    Result<MeterNode, AudioError> mm = MeterNode.make(context: context, options: optionsOf(t: k.times));
+    MeterNode meter = match (give mm) {
+        case Ok(value: n): give n;
+        case Err(error: e): { t.verdict(name: "meter: its golden's scene", why: "the meter was refused"); return; }
+    };
+    DynamicArray<AudioBufferSourceNode> sources = DynamicArray::<AudioBufferSourceNode>.empty();
+    isize i = 0;
+    while (i < k.count) {
+        Optional<AudioBufferSourceNode> s = burstInto(context: context, into: meter, b: k.bursts[i], rate: 48000);
+        match (give s) { case Some(value: x): { sources.add(item: give x); } case None: {} };
+        i = i + 1;
+    }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest request = match (give started) {
+        case Ok(value: x): give x;
+        case Err(error: e): { t.verdict(name: "meter: its golden's scene", why: "the render was refused"); return; }
+    };
+    AudioBufferOptions bo = AudioBufferOptions.make(length: k.quanta, sampleRate: 48000);
+    bo.numberOfChannels = 6;
+    Result<AudioBuffer, AudioError> rb = AudioBuffer.make(options: bo);
+    AudioBuffer readings = match (give rb) {
+        case Ok(value: x): give x;
+        case Err(error: e): { t.verdict(name: "meter: its golden's scene", why: "the readings' buffer was refused"); return; }
+    };
+    DynamicArray<float32> s0 = DynamicArray::<float32>.empty();
+    DynamicArray<float32> s1 = DynamicArray::<float32>.empty();
+    DynamicArray<float32> s2 = DynamicArray::<float32>.empty();
+    DynamicArray<float32> s3 = DynamicArray::<float32>.empty();
+    DynamicArray<float32> s4 = DynamicArray::<float32>.empty();
+    DynamicArray<float32> s5 = DynamicArray::<float32>.empty();
+    int64 q = 0;
+    while (q < k.quanta) {
+        if (q == k.changeAt) { Result<Unit, AudioError> set = meter.setRelease(release: k.changedTo); }
+        context.update();
+        s0.add(item: meter.loudestPeak());
+        s1.add(item: meter.loudestRms());
+        s2.add(item: meter.peak(channel: 0));
+        s3.add(item: meter.rms(channel: 0));
+        s4.add(item: meter.peak(channel: 1));
+        s5.add(item: meter.rms(channel: 1));
+        q = q + 1;
+    }
+    bool copied = true;
+    borrow s0.view() as v { copied = copied && readings.copyToChannel(source: v, channelNumber: 0, bufferOffset: 0).isOk(); }
+    borrow s1.view() as v { copied = copied && readings.copyToChannel(source: v, channelNumber: 1, bufferOffset: 0).isOk(); }
+    borrow s2.view() as v { copied = copied && readings.copyToChannel(source: v, channelNumber: 2, bufferOffset: 0).isOk(); }
+    borrow s3.view() as v { copied = copied && readings.copyToChannel(source: v, channelNumber: 3, bufferOffset: 0).isOk(); }
+    borrow s4.view() as v { copied = copied && readings.copyToChannel(source: v, channelNumber: 4, bufferOffset: 0).isOk(); }
+    borrow s5.view() as v { copied = copied && readings.copyToChannel(source: v, channelNumber: 5, bufferOffset: 0).isOk(); }
+    if (!copied) { t.verdict(name: "meter: its golden's scene", why: "a series of its readings was refused by its buffer"); return; }
+    golden(t: t, test: "meter", buffer: readings);
+}
+
+unsafe fn void meterTests(ref Tally t) {
+    t.verdict(name: "meter: at its defaults it reads the reference's at every quantum, passes its input through and rests",
+              why: defaultsToRest());
+    t.verdict(name: "meter: its attack, hold, release and RMS time set, it reads the reference's at every quantum",
+              why: timesSet());
+    t.verdict(name: "meter: a release and an RMS time of 0 read each quantum's loudest sample and its own RMS",
+              why: rawQuantum());
+    t.verdict(name: "meter: each channel is metered, the loudest across them read alone, and one no longer carried reads 0",
+              why: channelsEach());
+    t.verdict(name: "meter: at 44.1 kHz its ballistics are that rate's, the reference's", why: atAnotherRate());
+    t.verdict(name: "meter: each time set while it meters is heard from the quantum its set lands in", why: setWhileMetering());
+    t.verdict(name: "meter: at its defaults a peak falls 20 dB in 1.7 s, IEC 60268-18's", why: iecFall());
+    t.verdict(name: "meter: at its defaults a steady level's RMS reads 99 % of it in 0.3 s, the VU meter's", why: vuRise());
+    t.verdict(name: "meter: a hold keeps the peak for its time, then it falls", why: holdThenFall());
+    t.verdict(name: "meter: an attack rises 10 dB each attack's seconds from the floor, never past the level", why: attackRise());
+    t.verdict(name: "meter: its times are attributes, its defaults 0, 0, 0.85 and 0.3, read back as set; one input, one output",
+              why: attributes());
+    t.verdict(name: "meter: a time below 0 or not finite is Range, at the make and at a set, changing nothing", why: refusesTimes());
+    t.verdict(name: "meter: its state is drawn at its make, OutOfMemory with no room, and given back once it is freed",
+              why: stateDrawn());
+    t.verdict(name: "meter: its readings take the pool's chunks, TooManyParameters with too few free", why: poolTaken());
+    t.verdict(name: "meter: its make's commands fit the backlog exactly, TooManyCommands with one fewer", why: backlogAtItsBoundary());
+    t.verdict(name: "meter: a meter connected to nothing meters all the same", why: metersUnconnected());
+    t.verdict(name: "meter: muted in a cycle, it reads 0, and meters afresh once the cycle opens", why: mutedReadsNothing());
+    t.verdict(name: "meter: a reading the render leaves as it was sets nothing", why: steadySetsNothing());
+    t.verdict(name: "meter: a reading its first quantum sets is read where its parameter's last snapshot held the same value",
+              why: firstQuantumRead());
+    t.verdict(name: "meter: a start no call sends it, forged, is refused and counted: it is no source", why: noSource());
+    meterGolden(t: t);
+}

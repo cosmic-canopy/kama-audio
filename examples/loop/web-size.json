@@ -579,6 +579,18 @@
           },
           "code": 174906,
           "why": "Web Audio's DynamicsCompressorNode (AUD-30's second part, step 5d, decisions 130 and 131): WebKit's kernel as Chromium has it, in float on musl's libm, which the engine's render carries whatever a program makes, and the automatic makeup gain its make computes on the curve. 8,059 B more after brotli than 90e9b1d's page build, the wasm 3,804 B, the worklet 4,248 B and the JS 7 B; the compressor's render is 7,739 B of it, measured by taking it out, about 3.8 KB in each of the two copies of the engine the page holds, the kernel and asinf, powf and log10f, which nothing else calls."
+        },
+        {
+          "date": "2026-12-25",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 104205,
+            "loop.js": 13820,
+            "loop-worklet.js": 59322
+          },
+          "code": 177347,
+          "why": "AUD-30's step 5e, the meter (decision 132), which the loop does not make: the engine's render carries its kind whatever a program makes, its ballistics a quantum at a time, its render's arms in the dispatch, the mute and the make, and the render's sets compared with the value held. 2,441 B more after brotli than 3ec0dba's page build, the wasm 1,361 B, the worklet 1,086 B and the JS 6 B less: about 1.1 to 1.4 KB in each of the two copies of the engine the page holds."
         }
       ]
     },
@@ -1112,6 +1124,17 @@
           },
           "code": 116484,
           "why": "Web Audio's DynamicsCompressorNode (AUD-30's second part, step 5d, decisions 130 and 131): WebKit's kernel as Chromium has it, in float on musl's libm, which the engine's render carries whatever a program makes, and the automatic makeup gain its make computes on the curve. 3,799 B more after brotli than 90e9b1d's isolated build, all of it the wasm's; the compressor's render is 3,816 B, measured by taking it out."
+        },
+        {
+          "date": "2026-12-25",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 104311,
+            "loop.js": 13668
+          },
+          "code": 117979,
+          "why": "AUD-30's step 5e, the meter (decision 132), which the loop does not make: the engine's render carries its kind whatever a program makes, its ballistics a quantum at a time, its render's arms in the dispatch, the mute and the make, and the render's sets compared with the value held. 1,495 B more after brotli than 3ec0dba's isolated build, the wasm 1,486 B and the JS 9 B: one copy of the engine."
         }
       ]
     },
@@ -1681,6 +1704,18 @@
           },
           "code": 173430,
           "why": "Web Audio's DynamicsCompressorNode (AUD-30's second part, step 5d, decisions 130 and 131): WebKit's kernel as Chromium has it, in float on musl's libm, which the engine's render carries whatever a program makes, and the automatic makeup gain its make computes on the curve. 8,178 B more after brotli than 90e9b1d's page-no-wav build, the wasm 3,928 B, the worklet 4,248 B and the JS 2 B; most of it the compressor's render, as the page build measures it."
+        },
+        {
+          "date": "2026-12-25",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 102690,
+            "loop.js": 13811,
+            "loop-worklet.js": 59322
+          },
+          "code": 175823,
+          "why": "AUD-30's step 5e, the meter (decision 132), which the loop does not make: the engine's render carries its kind whatever a program makes, its ballistics a quantum at a time, its render's arms in the dispatch, the mute and the make, and the render's sets compared with the value held. 2,393 B more after brotli than 3ec0dba's page-no-wav build, the wasm 1,312 B, the worklet 1,086 B and the JS 5 B less, as the page build's."
         }
       ]
     }

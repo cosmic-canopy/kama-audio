@@ -1528,17 +1528,25 @@ natively. What it built is SPEC.md; how, session by session, follows.
            release, every golden matched on all four legs, and the real-output and browser legs passed. sfx's times
            warned over their record, 2.189 ms of one core a second of audio natively and 2.703 on wasm at a load of 4
            to 5.4, owed since step 5c's effects, and its master compressor since.
+       - **sfx's use of the meter asked** with its cost measured in the Linux container (`.scratch/ci5e/`): one on
+         its master, two passes of the scene 6.8 % more instructions. My first recommendation, the master checked by
+         sfx's harness, was a test's use; the owner asked "is that the productin answer? is that what the peers do?
+         FMOD and Unity?", and took "In step 6 (Recommended)", a bus's level driving a game parameter (decision 132).
+       - **Found, not a gap:** the `pow` inference trouble met in the build did not reproduce on 0.9.1136 in any shape
+         tried (a literal beside a typed local or an expression), so nothing went to KAMA_GAPS.md.
+       - Every tree clean and pushed: this one at `677f23e` and the brief after it, and kyoten at `56f9dbc`; this one's
+         untracked `kama.lock` of 2026-12-15 left as it was.
        - **Next:**
-         0. **CI on the step's commit:** the instruction records on Linux, which a meter no example makes should leave
-            as they are but for the meters' count reset at each quantum's start, one instruction a quantum, as the
-            compressors' was on `3ec0dba`, and the code clang lays out otherwise; each recorded from CI's count with
-            that reason. The times are owed.
-         1. **sfx's use of the meter,** asked with its cost measured in the Linux container: a meter on its master,
-            read at each update and printed or held to its golden, or one on a bus, or none until a game reads one.
-            FEATURES' Meters row turns built with the example that uses it.
-         2. **AUD-30's second part, step 6: the mix,** laid out first (ROADMAP_DETAIL.md § AUD-30): sends and returns
+         0. **CI on `677f23e`** (run 51886338201), running at the readying: the instruction records on Linux, which a
+            meter no example makes should leave as they are but for the meters' count reset at each quantum's start,
+            one instruction a quantum, as the compressors' was on `3ec0dba`, and the code clang lays out otherwise; each
+            recorded from CI's count with that reason. The times are owed.
+         1. **AUD-30's second part, step 6: the mix,** laid out first (ROADMAP_DETAIL.md § AUD-30): sends and returns
             before the fader and after it, ducking by a snapshot on an event and by a sidechain compressor on a bus,
-            game parameters and built-in ones.
+            game parameters and built-in ones; and sfx's meter there, a bus's level driving a game parameter (decision
+            132, the owner's "In step 6 (Recommended)"), written into step 6's roadmap entry with its layout, which
+            turns FEATURES' Meters row built. Read FMOD's, Wwise's, Godot's and Unreal's sends, ducking and parameters
+            first; the questions come with the layout.
 
        **At the session of 2026-12-23** (the owner: "lets start the next session", and a summary of what remains for
        audio in kyoten, with an estimate of sessions; asked step 4's three questions, the owner took the recommended
@@ -8293,6 +8301,20 @@ Those questions stay in kyoten's `audio.md`.
        - **The RMS reads 99 % of a steady level in its `rmsTime`, 0.3 s by default,** the VU meter's rise and fall
          (ANSI C16.5, IEC 60268-17), the one standard read that times an average. BS.1770's 400 ms and 3 s windows are
          the loudness meter's, FEATURES' Loudness row.
+     - **sfx uses one in step 6, where a bus's level drives a game parameter,** asked once the meter was built, with its
+       cost measured in the Linux container: one on sfx's master, two passes of its scene 6.8 % more instructions,
+       about 3.3 million a second of audio, its ballistics a third, the extra mix of the master's level into it two
+       fifths, and its readings crossing back a fifth (`.scratch/ci5e/`). I first recommended its master metered and
+       held by sfx's harness, never past 1. The owner asked "is that the productin answer? is that what the peers do?
+       FMOD and Unity?", and it was not: a harness's check is a test's use. At run time FMOD's metering is off by
+       default, enabled per DSP and "Slower", and a Studio bus has none; Unity has no meter at run time, its mixer's VU
+       the editor's. A shipped game's meter mostly drives something from a level, as Wwise's Meter effect outputs a
+       game parameter (music ducked under dialogue, a noise level for its AI) and Unreal's envelope follower and
+       Synesthesia feed visuals and gameplay; a level overlay is a development build's, and a loudness check is
+       BS.1770's, not a peak's. The owner took "In step 6 (Recommended)": step 6 builds game parameters and ducking,
+       and sfx reads a bus's meter there to drive one, the steps' bus lowered while the shots' is loud, its cost
+       measured with it; FEATURES' Meters row turns built then. Turned down: the master's check now, a test's use; and
+       none in sfx, until a game uses one.
 
 ## Where the truth is
 

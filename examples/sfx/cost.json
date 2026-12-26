@@ -739,6 +739,20 @@
           58124568
         ],
         "why": "CI's Linux job on 3ce89eb (run 51856529531): 20,576,205 a second over d07dafd's count (54.80 %), its runs recorded as the median the job's notice gives. Two commits moved it. 3ec0dba, AUD-30's step 5d (decision 131), whose Linux job counted 13,134 a second more (35 a quantum) in a scene that made no compressor: counted by function in kama-dev's Ubuntu 24.04 on aarch64 with symbols kept, 166,287 instructions a two-pass more than 262aaba, the count of the compressors whose kernel ran reset each quantum (2,250 in render and 2,250 in stageSnapshot), the walk of the tails still ringing after the order (ringsAfter, 24,420), the render's dispatch's new arm (88,603) and the scene's update compiled otherwise (83k net), renderBiquad 26,938 fewer. Then 3ce89eb: sfx's master carries a compressor at Web Audio's defaults (decision 131, the owner's choice), so every quantum the master sounds runs WebKit's kernel over the whole mix, 20,563,071 a second here (54.75 %) and 121.1 M a two-pass (71 %) in the container."
+      },
+      {
+        "date": "2026-12-25",
+        "kama": "0.9.1136+g856223c0",
+        "arch": "x86_64",
+        "cc": "clang 21.1.8",
+        "libc": "glibc 2.43",
+        "valgrind": "valgrind-3.26.0",
+        "runs": [
+          58124702,
+          58124702,
+          58124702
+        ],
+        "why": "CI's Linux job on 677f23e (run 51886338201): 134 a second over 3ce89eb's count (0.00023 %), its runs recorded as the median the job's notice gives. 677f23e is AUD-30's step 5e (decision 132), a level meter, which sfx's scene does not make (it uses one in step 6, decision 132). 134 a second is 0.36 an instruction a quantum, so no work a quantum: counted by function in kama-dev's Ubuntu 24.04 on aarch64 with symbols kept, 677f23e's scene is 44,681 instructions a two-pass fewer than d430ab8's (3ce89eb's code), the render's recursive body 49,172 fewer, renderBiquad 4,468 and renderBuffer's two copies 3,537 more, and setByRender, stageSnapshot and renderCompressor each moved by one a quantum (2,250), one up and two down: the code clang lays out otherwise, its sign opposite on the two toolchains. The loop's count held exactly."
       }
     ]
   }

@@ -1,0 +1,235 @@
+// audio::sound::Send, a copy of a bus's mix at its own level into another bus, its return (AUD-30's second part, step 6a;
+// AGENTS.audio.md decision 133). `Bus.addSend(to:, options:)` and `Bus.insertSend(to:, after:, options:)` make one, and
+// `Bus.removeSend(send:)` takes it out.
+//
+// - **A send is a `GainNode` at its level** of its bus's context, fed from its bus and into its return's input: after the
+//   bus's level unless `SendOptions.preFader` takes it after every effect and before the level, or after one of the
+//   bus's effects by `insertSend`.
+// - **Its level is a linear gain**, 1 by default, and a change of it glides over its smoothing time, 10 ms by default, a
+//   straight line from where it had reached when the change lands, as a bus's level does (decision 109). The level at
+//   its make is its level from its first frame, with no glide.
+// - **It is a counted resource:** copies share it, its bus holds it until its removal or the bus's drop, and it holds its
+//   return, so a send or a return whose handle the program dropped is heard as one it kept. Its state is one block of
+//   its mixer's memory.
+// - **It weighs a voice on its bus** when a mixer steals (decision 103, as amended on 2026-12-26): its level times its
+//   return's weight, and times its bus's level after the fader, added to the bus's dry path, so a voice heard only
+//   through a send is weighed by it. A change of its level is a change of its mixer's mix, which each bus's weight is
+//   worked again after.
+
+import { audio::AudioError, audio::AudioMemory, audio::GainNode, audio::AudioParam, audio::mix::MixerKey, audio::mix::inRange,
+         Bus, std::memory::Shared, std::memory::replace };
+
+export { Send, SendOptions };
+
+// How a send is made (decision 133).
+type value SendOptions {
+    public float32 level = 1;              // its level, a linear gain from 0
+    public float32 smoothingTime = 0.01;   // the seconds a change of its level glides over, 0 a step (decision 109)
+    public bool preFader = false;          // after every effect and before its bus's level, rather than after the level;
+                                           // `addSend`'s, as `insertSend` names its place
+
+    public ctor make() {}
+}
+
+// `node`'s gain set to `gain`, gliding over its smoothing time: the graph's refusal.
+fn Result<Unit, AudioError> levelOf(ref GainNode node, float32 gain) {
+    AudioParam p = node.gain();
+    return p.setValue(value: gain);
+}
+
+// `node`'s gain set to glide over `smoothingTime` from its next change on: the graph's refusal.
+fn Result<Unit, AudioError> glideIn(ref GainNode node, float32 smoothingTime) {
+    AudioParam p = node.gain();
+    return p.setSmoothingTime(smoothingTime: cast<float64>(smoothingTime));
+}
+
+// What every copy of a send shares, drawn from its mixer's memory: its return, its node once made, whether its bus's
+// chain feeds it, its level and smoothing time as set, and the next send of its bus, a bus's sends a list through them.
+type resource SendState {
+    Bus into;
+    Optional<GainNode> node;   // its level, fed from its bus, into its return's input; none until it is made
+    bool chained = false;      // fed by its bus's chain, a tap (decision 133), rather than by its bus's level
+    float32 set = 1;
+    float32 glide = 0;
+    Optional<Send> next;
+
+    public ctor make(Bus into, float32 level, float32 smoothingTime) {
+        this.into = give into;
+        this.node = Optional::None;
+        this.set = level;
+        this.glide = smoothingTime;
+        this.next = Optional::None;
+    }
+
+    // Its node is made, fed by its bus's chain with `chained`.
+    public fn void madeOf(GainNode node, bool chained) {
+        this.node = Optional::Some(value: give node);
+        this.chained = chained;
+    }
+
+    public const fn bool tapped() { return this.chained; }
+
+    // Where this state is: what tells one send from another.
+    public unsafe const fn UnsafeConstPtr<SendState> where() { return addr(of: this); }
+
+    // A copy of its return.
+    public fn Bus returnCopy() { return copy this.into; }
+
+    // A copy of its node, or none before it is made.
+    public fn Optional<GainNode> nodeCopy() {
+        return match (this.node) { case Some(value: g): Optional::Some(value: copy g); case None: Optional::None; };
+    }
+
+    public const fn float32 level() { return this.set; }
+
+    public const fn float32 smoothingTime() { return this.glide; }
+
+    // Its level set to `gain`, gliding over its smoothing time, and kept as set: the graph's refusal, which changes
+    // nothing.
+    public fn Result<Unit, AudioError> setLevel(float32 gain) {
+        Result<Unit, AudioError> r = match (this.node) {
+            case Some(value: g): levelOf(node: g, gain: gain);
+            case None: Result::Err(error: AudioError::InvalidState);
+        };
+        match (r) {
+            case Ok(value: u): {
+                this.set = gain;
+                this.into.mixChanged(key: MixerKey.mint());
+            }
+            case Err(error: e): {}
+        };
+        return r;
+    }
+
+    // Its smoothing time set to `smoothingTime`, and kept as set: the graph's refusal, which changes nothing.
+    public fn Result<Unit, AudioError> setGlide(float32 smoothingTime) {
+        Result<Unit, AudioError> r = match (this.node) {
+            case Some(value: g): glideIn(node: g, smoothingTime: smoothingTime);
+            case None: Result::Err(error: AudioError::InvalidState);
+        };
+        match (r) {
+            case Ok(value: u): { this.glide = smoothingTime; }
+            case Err(error: e): {}
+        };
+        return r;
+    }
+
+    // Whether its return's mix reaches the bus of `target`'s serial, or a later send's of its bus does (`Bus.reaches`).
+    public fn bool reaches(MixerKey key, int64 target, int64 stamp) {
+        if (this.into.reaches(key: key, target: target, stamp: stamp)) { return true; }
+        return match (this.next) { case Some(value: n): n.reaches(key: key, target: target, stamp: stamp); case None: false; };
+    }
+
+    // How loud a voice on its bus is heard through it and the sends after it (decision 103, as amended on 2026-12-26):
+    // its level times its return's weight, and times `level`, its bus's, when its bus's level feeds it, after the fader;
+    // summed in the order its bus lists them.
+    public fn float32 heardThrough(float32 level) {
+        float32 h = this.set * this.into.heard(key: MixerKey.mint());
+        if (!this.chained) { h = h * level; }
+        return h + match (this.next) { case Some(value: n): n.heardFrom(key: MixerKey.mint(), level: level); case None: 0; };
+    }
+
+    // The sends after it become `rest`.
+    public fn void follows(Optional<Send> rest) { this.next = give rest; }
+
+    // The sends after it, handed out, none left after it.
+    public fn Optional<Send> unfollow() {
+        Optional<Send> none = Optional::None;
+        return replace(place: this.next, with: give none);
+    }
+
+    // How many sends it and those after it are.
+    public const fn isize counted() {
+        return 1 + match (this.next) { case Some(value: n): n.countFrom(key: MixerKey.mint()); case None: 0; };
+    }
+
+    // Takes `which`, a send after it, out of its list: whether it was there.
+    public unsafe fn bool removeAfter(const ref Send which) {
+        bool hit = match (this.next) { case Some(value: n): n.sameAs(key: MixerKey.mint(), other: which); case None: false; };
+        if (hit) {
+            Optional<Send> taken = this.unfollow();
+            match (give taken) {
+                case Some(value: t): {
+                    Optional<Send> rest = t.unfollowFor(key: MixerKey.mint());
+                    this.next = give rest;
+                }
+                case None: {}
+            };
+            return true;
+        }
+        return match (this.next) { case Some(value: n): n.removeAfterFor(key: MixerKey.mint(), which: which); case None: false; };
+    }
+}
+
+type resource Send implements Copyable<This>(bare: give) {
+    Shared<SendState, AudioMemory> state;
+
+    private ctor adopt(Shared<SendState, AudioMemory> state) { this.state = give state; }
+
+    // A send into `into` at `level`, its changes gliding over `smoothingTime`, its state drawn from `memory`, its node
+    // not yet made, reached with a key only the package mints: what a bus's send draws first, so a refusal for memory
+    // leaves the graph as it was. `OutOfMemory` with no room.
+    public ctor Result<Send, AudioError> drawn(MixerKey key, AudioMemory memory, ref Bus into, float32 level, float32 smoothingTime) {
+        SendState built = SendState.make(into: copy into, level: level, smoothingTime: smoothingTime);
+        Optional<Shared<SendState, AudioMemory>> boxed = try new(allocator: memory) give built;
+        return match (give boxed) {
+            case Some(value: b): Result::Ok(value: Send.adopt(state: give b));
+            case None: Result::Err(error: AudioError::OutOfMemory);
+        };
+    }
+
+    public ctor copy(ref Send source) { this.state = copy source.state; }
+
+    // Its level as last set, a linear gain: what a change gliding is on its way to.
+    public const fn float32 level() { return this.state.level(); }
+
+    // Sets its level, which glides there over its smoothing time from where it has reached when the change lands, or
+    // steps with a smoothing time of 0. `Range` for a gain below 0 or not finite; the graph's `TooManyCommands` or
+    // `TooManyEvents` with no room for the change; and then nothing changes.
+    public fn Result<Unit, AudioError> setLevel(float32 gain) {
+        if (!inRange(value: gain)) { return Result::Err(error: AudioError::Range); }
+        return this.state.setLevel(gain: gain);
+    }
+
+    // The seconds a change of its level glides over: 10 ms unless it was made or set otherwise.
+    public const fn float32 smoothingTime() { return this.state.smoothingTime(); }
+
+    // Sets the seconds a change of its level glides over, from its next change on, 0 a step: a glide under way keeps its
+    // own. The graph's `Range` for one below 0, not finite, or past what it counts in frames; and then nothing changes.
+    public fn Result<Unit, AudioError> setSmoothingTime(float32 smoothingTime) {
+        return this.state.setGlide(smoothingTime: smoothingTime);
+    }
+
+    // Its return, the bus it plays into.
+    public fn Bus returnBus() { return this.state.returnCopy(); }
+
+    // ---- what its bus reaches it by, with a key only the package mints ------------------------------------------------
+
+    // Its node is made, fed by its bus's chain with `chained`.
+    public fn void madeFor(MixerKey key, GainNode node, bool chained) { this.state.madeOf(node: give node, chained: chained); }
+
+    // A copy of its node, or none before it is made.
+    public fn Optional<GainNode> nodeFor(MixerKey key) { return this.state.nodeCopy(); }
+
+    // Whether its bus's chain feeds it, rather than its bus's level.
+    public const fn bool tappedFor(MixerKey key) { return this.state.tapped(); }
+
+    // Whether its return's mix, or a later send's of its bus, reaches the bus of `target`'s serial (`Bus.reaches`).
+    public fn bool reaches(MixerKey key, int64 target, int64 stamp) { return this.state.reaches(key: key, target: target, stamp: stamp); }
+
+    // How loud a voice on its bus is heard through it and the sends after it, its bus's level `level` (`Bus.heard`).
+    public fn float32 heardFrom(MixerKey key, float32 level) { return this.state.heardThrough(level: level); }
+
+    // The sends after it in its bus's list become `rest`; they are handed out; and they are counted, it among them.
+    public fn void followedBy(MixerKey key, Optional<Send> rest) { this.state.follows(rest: give rest); }
+
+    public fn Optional<Send> unfollowFor(MixerKey key) { return this.state.unfollow(); }
+
+    public const fn isize countFrom(MixerKey key) { return this.state.counted(); }
+
+    // Whether `other` is a copy of it: what tells one send from another.
+    public unsafe const fn bool sameAs(MixerKey key, const ref Send other) { return this.state.where() == other.state.where(); }
+
+    // Takes `which`, a send after it, out of its list: whether it was there.
+    public unsafe fn bool removeAfterFor(MixerKey key, const ref Send which) { return this.state.removeAfter(which: which); }
+}

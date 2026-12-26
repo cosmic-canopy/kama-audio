@@ -315,7 +315,10 @@ kyoten's fps example (KYR-65).
        last of them (pre-fader) or after its level (post-fader), hands a copy of the mix there, at its own linear
        level, 1 by default and glided as a bus's level is, to another bus of the mixer, its return, whose input takes
        it beside its children; a send into its own bus, or into one whose mix reaches it, is refused, since the graph
-       would mute the cycle. A sound's own send, by distance, is step 10's. FEATURES: Sends and returns.
+       would mute the cycle. A sound's own send, by distance, is step 10's. FEATURES: Sends and returns. *Built
+       2026-12-26 (SPEC.md § Sends, § `audio::EffectChain`): each render held to the bit to the same nodes wired by
+       hand, and a voice weighed through its bus's sends, decision 103 amended. FEATURES' row stays planned until sfx
+       uses one, 6f.*
      - **6b. the graph's input index, and the compressor's key:** Web Audio's `connect` `input` on the lower tier, each
        of a node's inputs mixed into its own block, which the order, the far side and the rest oracle know; then
        `DynamicsCompressorNode`'s second input, its key, which its detector reads in place of its input, its gain on

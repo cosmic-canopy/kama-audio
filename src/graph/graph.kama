@@ -1325,12 +1325,13 @@ type resource ContextState {
     public const fn AudioMemory memoryOf() { return this.memory; }
 
     // Why putting the node `node` names between `from` and `to` is refused, or none: a node a chain holds already,
-    // `InvalidState`; then too little room in the backlog for its commands and the `hold` more its chain keeps back for
-    // its cut, `TooManyCommands`; then too few connections free, `TooManyConnections`.
-    public const fn Optional<AudioError> insertRefused(int64 from, int64 node, int64 to, isize hold) {
+    // `InvalidState`; then too little room in the backlog for its commands, the `taps` its chain's taps send as it moves
+    // them (decision 133) and the `hold` more it keeps back for its cut, `TooManyCommands`; then too few connections free
+    // with the `tapLinks` more the taps hold after, `TooManyConnections`.
+    public const fn Optional<AudioError> insertRefused(int64 from, int64 node, int64 to, isize hold, isize taps, isize tapLinks) {
         if (this.chained(id: node)) { return Optional::Some(value: AudioError::InvalidState); }
-        isize sends = 0;
-        isize more = 0;
+        isize sends = taps;
+        isize more = tapLinks;
         if (this.links.has(from: from, to: to)) {
             sends = sends + 1;
             more = more - 1;
@@ -1372,10 +1373,12 @@ type resource ContextState {
     // Takes the node `node` names out from between `from` and `to`: its connections from `from` and to `to` cut, and
     // `from` connected to `to`, each sent as the program side records it, one it holds already sending nothing; its row's
     // mark cleared, and the `held` its chain kept back for its cut let go first, so the take-out may use it.
-    // `TooManyCommands` with too little room, then `TooManyConnections` with too few free, and a refusal changes nothing.
-    public fn Result<Unit, AudioError> takeOut(int64 from, int64 node, int64 to, isize held) {
-        isize sends = 0;
-        isize more = 0;
+    // `TooManyCommands` with too little room for its commands and the `taps` its chain's taps send as it moves them
+    // (decision 133), then `TooManyConnections` with too few free with the `tapLinks` more they hold after, and a refusal
+    // changes nothing.
+    public fn Result<Unit, AudioError> takeOut(int64 from, int64 node, int64 to, isize held, isize taps, isize tapLinks) {
+        isize sends = taps;
+        isize more = tapLinks;
         bool into = this.links.has(from: from, to: node);
         bool out = this.links.has(from: node, to: to);
         bool across = this.links.has(from: from, to: to);
@@ -1426,6 +1429,83 @@ type resource ContextState {
     public fn void unchain(int64 id) {
         isize slot = cast<isize>(slotOf(id: id));
         this.sources[slot] = this.sources[slot] & ~IN_CHAIN;
+    }
+
+    // ---- a chain's taps (`audio::EffectChain`, decision 133) ---------------------------------------------------------
+    // A tap is a node a chain feeds from one of its places, its `from` or an effect, without putting it in its path: its
+    // connection from there is held back for the chain's cut as the path's are, its row marked `IN_CHAIN`, and it is
+    // re-pointed in the call that moves the place it is fed from.
+
+    // Why feeding the node `node` names from `from` as a tap is refused, or none: a node a chain holds already,
+    // `InvalidState`; then too little room in the backlog for its connect and the `hold` more its chain keeps back for
+    // its cut, `TooManyCommands`; then every declared connection held, `TooManyConnections`.
+    public const fn Optional<AudioError> tapRefused(int64 from, int64 node, isize hold) {
+        if (this.chained(id: node)) { return Optional::Some(value: AudioError::InvalidState); }
+        bool already = this.links.has(from: from, to: node);
+        isize sends = already ? 0 : 1;
+        if (!this.canSendAll(count: sends + hold)) { return Optional::Some(value: AudioError::TooManyCommands); }
+        if (!already && this.links.length() >= this.links.capacity()) { return Optional::Some(value: AudioError::TooManyConnections); }
+        return Optional::None;
+    }
+
+    // Feeds the node `node` names from `from`, as `tapRefused` allowed: connected, one held already sending nothing; its
+    // row marked, and `hold` more of the backlog's room kept back for its chain's cut.
+    public fn void tapInto(int64 from, int64 node, isize hold) {
+        if (!this.links.has(from: from, to: node)) {
+            bool linked = this.links.add(from: from, to: node);
+            bool sent = this.send(command: Command::Connect(from: from, to: node));
+        }
+        isize slot = cast<isize>(slotOf(id: node));
+        this.sources[slot] = this.sources[slot] | IN_CHAIN;
+        this.heldBack = this.heldBack + hold;
+    }
+
+    // The commands moving the tap `node` from `old` to `now` sends: `old`'s connection cut, one the program cut itself
+    // sending nothing, and `now`'s made, one held already sending nothing.
+    public const fn isize moveSends(int64 old, int64 now, int64 node) {
+        if (old == now) { return 0; }
+        isize sends = this.links.has(from: old, to: node) ? 1 : 0;
+        if (!this.links.has(from: now, to: node)) { sends = sends + 1; }
+        return sends;
+    }
+
+    // The connections more it holds after that move, from -1 to 1.
+    public const fn isize moveLinks(int64 old, int64 now, int64 node) {
+        if (old == now) { return 0; }
+        isize more = this.links.has(from: old, to: node) ? -1 : 0;
+        if (!this.links.has(from: now, to: node)) { more = more + 1; }
+        return more;
+    }
+
+    // Moves the tap `node` from `old` to `now`, as its chain counted the room for: `old`'s connection cut, then `now`'s
+    // made, each sent as the program side records it.
+    public fn void moveTap(int64 old, int64 now, int64 node) {
+        if (old == now) { return; }
+        if (this.links.has(from: old, to: node)) {
+            bool cut = this.links.remove(from: old, to: node);
+            bool sent = this.send(command: Command::Disconnect(from: old, to: node));
+        }
+        if (!this.links.has(from: now, to: node)) {
+            bool linked = this.links.add(from: now, to: node);
+            bool sent = this.send(command: Command::Connect(from: now, to: node));
+        }
+    }
+
+    // Takes the tap `node` off `from`: its connection cut, one the program cut itself sending nothing, its mark cleared,
+    // and the `held` its chain kept back for its cut let go first, so the cut may use it. `TooManyCommands` with too
+    // little room even so, and a refusal changes nothing.
+    public fn Result<Unit, AudioError> untap(int64 from, int64 node, isize held) {
+        bool linked = this.links.has(from: from, to: node);
+        isize sends = linked ? 1 : 0;
+        if (this.backlogRoom() + held < sends) { return Result::Err(error: AudioError::TooManyCommands); }
+        this.heldBack = this.heldBack - held;
+        if (linked) {
+            bool cut = this.links.remove(from: from, to: node);
+            bool sent = this.send(command: Command::Disconnect(from: from, to: node));
+        }
+        isize slot = cast<isize>(slotOf(id: node));
+        this.sources[slot] = this.sources[slot] & ~IN_CHAIN;
+        return Result::Ok(value: Unit::Unit);
     }
 
     // The flush (decision 33): the backlog's commands moved into the ring, then, once the backlog has drained, the due
@@ -2337,6 +2417,18 @@ type resource NodeHold implements Copyable<This>(bare: give) {
     public ctor Result<NodeHold, AudioError> take(BaseAudioContext context, NodeKind kind, isize more) {
         ContextKey key = ContextKey.mint();
         Shared<ContextState, AudioMemory> state = context.stateFor(key: key);
+        return NodeHold.takeIn(state: give state, kind: kind, more: more);
+    }
+
+    // A row in the context of `near`'s node, as `take` makes one (decision 133): how the package makes a node where it
+    // holds a node of the context and not the context, as a bus makes its sends'.
+    public ctor Result<NodeHold, AudioError> besides(ref NodeHold near, NodeKind kind, isize more) {
+        Shared<ContextState, AudioMemory> state = copy near.state;
+        return NodeHold.takeIn(state: give state, kind: kind, more: more);
+    }
+
+    // `take`'s work on the context's state.
+    private ctor Result<NodeHold, AudioError> takeIn(Shared<ContextState, AudioMemory> state, NodeKind kind, isize more) {
         NodeKind sized = kind.sizedFor(capacity: state.nodeChannelCount());
         // The backlog's room and the pool's are checked before a row is taken, so the make's commands are sure to fit,
         // and a refusal leaves the table as it was.
@@ -2413,21 +2505,38 @@ type resource NodeHold implements Copyable<This>(bare: give) {
     // at the chain's drop; and its mark cleared.
     public fn Result<Unit, AudioError> openTo(int64 to) { return this.state.openChain(from: this.row, to: to); }
 
-    public const fn Optional<AudioError> insertRefused(int64 from, int64 to, isize hold) {
-        return this.state.insertRefused(from: from, node: this.row, to: to, hold: hold);
+    public const fn Optional<AudioError> insertRefused(int64 from, int64 to, isize hold, isize taps, isize tapLinks) {
+        return this.state.insertRefused(from: from, node: this.row, to: to, hold: hold, taps: taps, tapLinks: tapLinks);
     }
 
     public fn void insertBetween(int64 from, int64 to, isize hold) {
         this.state.insertBetween(from: from, node: this.row, to: to, hold: hold);
     }
 
-    public fn Result<Unit, AudioError> takeOut(int64 from, int64 to, isize held) {
-        return this.state.takeOut(from: from, node: this.row, to: to, held: held);
+    public fn Result<Unit, AudioError> takeOut(int64 from, int64 to, isize held, isize taps, isize tapLinks) {
+        return this.state.takeOut(from: from, node: this.row, to: to, held: held, taps: taps, tapLinks: tapLinks);
     }
 
     public fn void cutHeld(int64 from, int64 to) { this.state.cutHeld(from: from, to: to); }
 
     public fn void unchain() { this.state.unchain(id: this.row); }
+
+    // A chain's taps' work on this node's context, this node the tap (`ContextState`'s, decision 133): why feeding it
+    // from `from` is refused, its feeding, the commands and connections more a move of it from `old` to `now` takes, the
+    // move, and its taking off.
+    public const fn Optional<AudioError> tapRefused(int64 from, isize hold) {
+        return this.state.tapRefused(from: from, node: this.row, hold: hold);
+    }
+
+    public fn void tapInto(int64 from, isize hold) { this.state.tapInto(from: from, node: this.row, hold: hold); }
+
+    public const fn isize moveSends(int64 old, int64 now) { return this.state.moveSends(old: old, now: now, node: this.row); }
+
+    public const fn isize moveLinks(int64 old, int64 now) { return this.state.moveLinks(old: old, now: now, node: this.row); }
+
+    public fn void moveTap(int64 old, int64 now) { this.state.moveTap(old: old, now: now, node: this.row); }
+
+    public fn Result<Unit, AudioError> untap(int64 from, isize held) { return this.state.untap(from: from, node: this.row, held: held); }
 
     // The node's context and id, as `AudioNode.linkFor` answers them.
     public unsafe const fn NodeLink link() { return NodeLink.make(state: this.state.where(), id: this.row); }

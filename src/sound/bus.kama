@@ -1,5 +1,6 @@
-// audio::sound::Bus, a level a game's sounds are mixed through, and the effects its mix passes on the way (AUD-30's first
-// part and its second's step 5c; AGENTS.audio.md decisions 103, 104, 109 and 129).
+// audio::sound::Bus, a level a game's sounds are mixed through, the effects its mix passes on the way, and the sends of
+// that mix into other buses (AUD-30's first part and its second's steps 5c, 5e and 6a; AGENTS.audio.md decisions 103,
+// 104, 109, 129, 132 and 133).
 //
 // - **A `Bus` is made from a mixer, under a parent,** `make(mixer:, parent:, options:)`: two `GainNode`s of the mixer's
 //   context, its input at 1 and its level, the input into the level and the level into its parent's input, so a bus's
@@ -30,15 +31,26 @@
 //   connection more. `meter()` hands the node out, as the lower tier's, to read and to set; a bus made without one
 //   hands out none. The bus holds its meter until its drop, and a meter the program still holds after it reads its
 //   level's silence once the level is freed.
+// - **It sends a copy of its mix into other buses** (decision 133): `addSend(to:, options:)` makes an
+//   `audio::sound::Send`, a `GainNode` at the send's level, fed after the bus's level, its post-fader place by default,
+//   or after its last effect and before its level with `SendOptions.preFader`, a tap at its chain's end; and
+//   `insertSend(to:, after:, options:)` feeds one after `after`, one of its effects, a tap there. Each feeds
+//   its return's input, the bus it was made for, so a reverb or a delay on that return hears every bus that sends to it,
+//   and a bus's own level moves its post-fader sends with it. `removeSend(send:)` cuts its feed and lets the bus's hold
+//   of it go, `sendCount()` counts them. A send holds its return, and its node stays wired into the return while a copy
+//   of the send is held, so a copy the program kept can be read, and a bus's drop lets each of its sends go.
 // - **Its drop cuts its effects** (decision 129): its chain's drop cuts every connection from its input to its level at
 //   once, with the room in the backlog the chain held back for that cut, one command a connection (N + 1 for N
-//   effects), so each effect is free for another chain. A tail still ringing is cut there, as a removal cuts one.
+//   effects, and one a tapped send), so each effect is free for another chain. A tail still ringing is cut there, as a
+//   removal cuts one.
 // - **Its level is a linear gain** (decision 104), 1 by default, and a change of it glides over its smoothing time
 //   (decision 109): 10 ms by default, a straight line from where its level had reached when the change lands, so a
 //   level set while its voices play, or set each frame, never steps. A smoothing time of 0 steps, for a deliberate
 //   cut. The master's is 10 ms too. The level at its make is its level from its first frame, with no glide.
-// - **A voice is heard through its buses** when a mixer steals (decision 103): its level times its bus's and each
-//   parent's up to the master's, as last set.
+// - **A voice is heard through its buses** when a mixer steals (decision 103, as amended on 2026-12-26): its level times
+//   its bus's weight, the sum of every path from the bus to the destination, its level times its parent's weight plus
+//   each send's level times its return's weight, and times its level for a send after it, as last set, worked once for
+//   each change of its mixer's mix.
 // - **A refusal changes nothing:** a gain or a smoothing time below 0 or not finite, a meter's time below 0 or not
 //   finite, or a smoothing time the graph cannot count in frames, `Range`; a parent of another mixer, `InvalidAccess`; every bus the mixer declared held,
 //   `TooManyBuses`; no room in the mixer's memory, `OutOfMemory`, drawn before its nodes are made so the graph is left
@@ -47,10 +59,17 @@
 //   has no input, or an index below 0, `IndexSize`; a node a chain holds already, `InvalidState`; a removal of a node its
 //   chain does not hold, `InvalidAccess`; then the backlog's room for its commands and what its chain holds back, as
 //   `TooManyCommands`, the connections', `TooManyConnections`, and the context's memory for its place, `OutOfMemory`.
+//   Of a send: a level or a smoothing time below 0 or not finite, `Range`; a return of another mixer, or one whose mix
+//   already reaches this bus, through its parents or its own sends, so the send would close a loop, `InvalidAccess`;
+//   an `after` that is not one of its effects, `InvalidAccess`; no room in the mixer's memory for its
+//   state, `OutOfMemory`; and the context's room for its node, its connections and its commands, as the graph answers,
+//   the node made for it dropped. Of a removal, a send it does not hold, `InvalidAccess`, then, for one after its level,
+//   `TooManyCommands` with the backlog full.
 
 import { audio::AudioError, audio::AudioMemory, audio::GainNode, audio::AudioParam, audio::AudioNode, audio::BaseAudioContext,
          audio::EffectChain, audio::MeterNode, audio::MeterOptions, audio::mix::MixerState, audio::mix::MixerKey,
-         audio::mix::inRange, audio::graph::meterTimesIn, SoundMixer, std::memory::Shared };
+         audio::mix::inRange, audio::graph::meterTimesIn, audio::graph::NodeHold, SoundMixer, Send, SendOptions,
+         std::memory::Shared, std::memory::replace };
 
 export { Bus, BusOptions };
 
@@ -102,6 +121,10 @@ type resource BusState {
     Optional<GainNode> input;      // its input at 1, which its voices and the buses under it play into
     Optional<GainNode> level;      // its level, into its meter, its parent's input or the destination
     Optional<MeterNode> metered;   // its meter, after its level (decision 132), none unless its options asked for one
+    Optional<Send> sends;          // its sends (decision 133), a list through each send
+    int64 seen = 0;                // the last walk of its mixer's buses that reached it (`reaches`)
+    float32 weight = 0;            // how loud a voice on it is heard through it, as worked at `weighedAt` (`heard`)
+    int64 weighedAt = -1;          // the change of its mixer's mix its weight was worked at, none yet
 
     public ctor make(Shared<MixerState, AudioMemory> mixer, Optional<Bus> parent, float32 gain, float32 smoothingTime,
                      bool counted) {
@@ -116,6 +139,7 @@ type resource BusState {
         this.input = Optional::None;
         this.level = Optional::None;
         this.metered = Optional::None;
+        this.sends = Optional::None;
     }
 
     // Whether the mixer whose state is at `mixer` made it.
@@ -125,16 +149,30 @@ type resource BusState {
 
     public const fn float32 smoothingTime() { return this.glide; }
 
-    // Its level as a voice on it is heard through it (decision 103): its own times each parent's up to the master's, as
-    // last set, multiplied from the master down.
-    public const fn float32 heard() {
+    // How loud a voice on it is heard through it (decision 103, as amended on 2026-12-26), the sum of every path from it
+    // to the destination: its own level times its parent's weight, the master's its level alone, multiplied from the
+    // master down; then each send's, its level times its return's weight, and times this level for one after it, in
+    // the order it lists them. Each as last set, worked once for each change of its mixer's mix, so a voice read again
+    // reads it, and a walk through a bus that many paths reach works it once.
+    public fn float32 heard() {
+        int64 now = this.mixer.mixAt();
+        if (this.weighedAt == now) { return this.weight; }
         float32 h = this.set;
         match (this.up) {
             case Some(value: p): { h = h * p.heard(key: MixerKey.mint()); }
             case None: {}
         };
+        match (this.sends) {
+            case Some(value: x): { h = h + x.heardFrom(key: MixerKey.mint(), level: this.set); }
+            case None: {}
+        };
+        this.weight = h;
+        this.weighedAt = now;
         return h;
     }
+
+    // Its mixer's mix changed (`MixerState.mixChanged`).
+    public fn void mixChanged() { this.mixer.mixChanged(); }
 
     // Its level set to `gain`, as `Bus.setGain` says: the graph's refusal, which changes nothing.
     public fn Result<Unit, AudioError> setLevel(float32 gain) {
@@ -143,7 +181,10 @@ type resource BusState {
             case None: Result::Err(error: AudioError::InvalidState);
         };
         match (r) {
-            case Ok(value: u): { this.set = gain; }
+            case Ok(value: u): {
+                this.set = gain;
+                this.mixer.mixChanged();
+            }
             case Err(error: e): {}
         };
         return r;
@@ -190,6 +231,96 @@ type resource BusState {
     }
 
     public const fn isize effectCount() { return match (this.chain) { case Some(value: c): c.count(); case None: 0; }; }
+
+    // ---- its sends (decision 133) -------------------------------------------------------------------------------------
+
+    // Where its mixer's state is, and its memory, which a send's state is drawn from.
+    public unsafe const fn UnsafeConstPtr<MixerState> mixerAt() { return this.mixer.where(); }
+
+    public const fn AudioMemory memory() { return this.mixer.memory(); }
+
+    // A number no walk of its mixer's buses has used, for `reaches`.
+    public fn int64 freshStamp() { return this.mixer.nextSerial(); }
+
+    // Whether its mix reaches the bus of `target`'s serial: it is that bus, or its parent's mix reaches it, or one of its
+    // sends' returns' does. A bus a walk of `stamp` has reached already answers false, so each bus is walked once.
+    public fn bool reaches(int64 target, int64 stamp) {
+        if (this.seen == stamp) { return false; }
+        this.seen = stamp;
+        if (this.serial == target) { return true; }
+        bool above = match (this.up) { case Some(value: p): p.reaches(key: MixerKey.mint(), target: target, stamp: stamp); case None: false; };
+        if (above) { return true; }
+        return match (this.sends) { case Some(value: x): x.reaches(key: MixerKey.mint(), target: target, stamp: stamp); case None: false; };
+    }
+
+    // A gain of its mixer's context, made by its level's (`GainNode.besideOf`): its sends' nodes.
+    public fn Result<GainNode, AudioError> gainBeside() {
+        Optional<GainNode> lv = match (this.level) { case Some(value: g): Optional::Some(value: copy g); case None: Optional::None; };
+        GainNode g = match (give lv) { case Some(value: x): give x; case None: { return Result::Err(error: AudioError::InvalidState); } };
+        Result<NodeHold, AudioError> held = NodeHold.of(node: g);
+        NodeHold h = match (give held) { case Ok(value: x): give x; case Err(error: e): { return Result::Err(error: e); } };
+        return GainNode.besideOf(near: h);
+    }
+
+    // `node` fed after its level, a send after the fader: the graph's refusal.
+    public fn Result<Unit, AudioError> feedAfterLevel(ref GainNode node) {
+        return match (this.level) { case Some(value: g): g.connect(destination: node); case None: Result::Err(error: AudioError::InvalidState); };
+    }
+
+    // `node` fed by its chain's end, after every effect, or after `after`, one of its effects: its chain's refusal.
+    public fn Result<Unit, AudioError> tap(ref GainNode node) {
+        return match (this.chain) { case Some(value: c): c.addTap(node: node); case None: Result::Err(error: AudioError::InvalidState); };
+    }
+
+    public fn Result<Unit, AudioError> tapAfter(ref GainNode node, AudioNode after) {
+        return match (this.chain) { case Some(value: c): c.insertTap(node: node, after: after); case None: Result::Err(error: AudioError::InvalidState); };
+    }
+
+    // Whether `after` is one of its effects, or its input, a place its chain may feed a send after.
+    public fn bool hasPlace(AudioNode after) {
+        return match (this.chain) { case Some(value: c): c.hasPlace(node: after); case None: false; };
+    }
+
+    // `send` kept among its sends.
+    public fn void keep(Send send) {
+        Optional<Send> none = Optional::None;
+        Optional<Send> rest = replace(place: this.sends, with: give none);
+        send.followedBy(key: MixerKey.mint(), rest: give rest);
+        this.sends = Optional::Some(value: give send);
+        this.mixer.mixChanged();
+    }
+
+    public const fn isize sendCount() { return match (this.sends) { case Some(value: x): x.countFrom(key: MixerKey.mint()); case None: 0; }; }
+
+    // `send`'s node cut from what feeds it, its level or its chain, or the refusal of either, which changes nothing: a
+    // send's node is fed by its own bus alone, so one that is not this bus's is `InvalidAccess`, checked first.
+    public fn Result<Unit, AudioError> unfeed(ref Send send) {
+        Optional<GainNode> held = send.nodeFor(key: MixerKey.mint());
+        GainNode n = match (give held) { case Some(value: x): give x; case None: { return Result::Err(error: AudioError::InvalidState); } };
+        if (send.tappedFor(key: MixerKey.mint())) {
+            return match (this.chain) { case Some(value: c): c.removeTap(node: n); case None: Result::Err(error: AudioError::InvalidState); };
+        }
+        return match (this.level) { case Some(value: g): g.disconnectFrom(destination: n); case None: Result::Err(error: AudioError::InvalidState); };
+    }
+
+    // `send`, one of its sends, taken out of them.
+    public unsafe fn void unlist(const ref Send send) {
+        this.mixer.mixChanged();
+        bool atHead = match (this.sends) { case Some(value: x): x.sameAs(key: MixerKey.mint(), other: send); case None: false; };
+        if (atHead) {
+            Optional<Send> none = Optional::None;
+            Optional<Send> taken = replace(place: this.sends, with: give none);
+            match (give taken) {
+                case Some(value: t): {
+                    Optional<Send> rest = t.unfollowFor(key: MixerKey.mint());
+                    this.sends = give rest;
+                }
+                case None: {}
+            };
+            return;
+        }
+        bool gone = match (this.sends) { case Some(value: x): x.removeAfterFor(key: MixerKey.mint(), which: send); case None: false; };
+    }
 
     // Its chain's `insert` and `remove` (decision 129).
     public fn Result<Unit, AudioError> insert(AudioNode node, isize at) {
@@ -412,12 +543,103 @@ type resource Bus implements Copyable<This>(bare: give) {
     // `MeterNode`, or none for a bus made without one.
     public fn Optional<MeterNode> meter() { return this.state.meterCopy(); }
 
+    // A send of its mix into `to`, its return, at `options`' level (decision 133): after its level, so it follows the
+    // fader, unless `options.preFader` takes it after every effect and before the level, whatever effects come after;
+    // the bus holding it until its removal or the bus's drop, and it holding its return. `Range` for a level or a
+    // smoothing time below 0 or not finite; `InvalidAccess` for a return of another mixer, or one whose mix reaches this
+    // bus, itself, a bus under it or one whose sends lead back to it, the cycle the graph would mute; `OutOfMemory` with no
+    // room in the mixer's memory for its state, which is drawn first; the graph's refusals of its node's make, and then
+    // nothing changes; and the graph's of its node's set and connections, the node made for it dropped.
+    public unsafe fn Result<Send, AudioError> addSend(ref Bus to, SendOptions options) {
+        Result<Send, AudioError> made = this.sendTo(to: to, options: options, chained: options.preFader);
+        Send s = match (give made) { case Ok(value: x): give x; case Err(error: e): { return Result::Err(error: e); } };
+        Optional<GainNode> held = s.nodeFor(key: MixerKey.mint());
+        GainNode n = match (give held) { case Some(value: x): give x; case None: { return Result::Err(error: AudioError::InvalidState); } };
+        Result<Unit, AudioError> fed = options.preFader ? this.state.tap(node: n) : this.state.feedAfterLevel(node: n);
+        match (fed) {
+            case Ok(value: u): {}
+            case Err(error: e): { return Result::Err(error: e); }
+        };
+        this.state.keep(send: copy s);
+        return Result::Ok(value: give s);
+    }
+
+    // A send of its mix into `to` from after `after`, one of its effects (decision 133): fed by that effect through every
+    // add and insert around it, and once that effect is removed by the place before it, an effect or the bus's input,
+    // from then on. `options.preFader` is `addSend`'s alone. `addSend`'s refusals, and `InvalidAccess` for an `after`
+    // that is not one of its effects, before anything is made.
+    public unsafe fn Result<Send, AudioError> insertSend(ref Bus to, AudioNode after, SendOptions options) {
+        if (!inRange(value: options.level) || !inRange(value: options.smoothingTime)) { return Result::Err(error: AudioError::Range); }
+        if (!this.state.hasPlace(after: after)) { return Result::Err(error: AudioError::InvalidAccess); }
+        Result<Send, AudioError> made = this.sendTo(to: to, options: options, chained: true);
+        Send s = match (give made) { case Ok(value: x): give x; case Err(error: e): { return Result::Err(error: e); } };
+        Optional<GainNode> held = s.nodeFor(key: MixerKey.mint());
+        GainNode n = match (give held) { case Some(value: x): give x; case None: { return Result::Err(error: AudioError::InvalidState); } };
+        Result<Unit, AudioError> fed = this.state.tapAfter(node: n, after: after);
+        match (fed) {
+            case Ok(value: u): {}
+            case Err(error: e): { return Result::Err(error: e); }
+        };
+        this.state.keep(send: copy s);
+        return Result::Ok(value: give s);
+    }
+
+    // Takes `send` out (decision 133): its node cut from this bus, its level's or its chain's connection into it, and the
+    // bus's hold on it dropped; the send's node stays wired into its return, silent, while a copy of the send holds it.
+    // `InvalidAccess` for a send that is not this bus's; `TooManyCommands` with the backlog full for a send after the
+    // level, whose cut the bus holds no room back for; and then nothing changes.
+    public unsafe fn Result<Unit, AudioError> removeSend(ref Send send) {
+        Result<Unit, AudioError> r = this.state.unfeed(send: send);
+        match (r) {
+            case Ok(value: u): this.state.unlist(send: send);
+            case Err(error: e): {}
+        };
+        return r;
+    }
+
+    // How many sends it feeds.
+    public const fn isize sendCount() { return this.state.sendCount(); }
+
+    // A send into `to` at `options`' level, its state drawn and its node made and wired into `to`'s input, not yet fed,
+    // its bus's chain to feed it with `chained`: `addSend`'s refusals but the feed's.
+    unsafe fn Result<Send, AudioError> sendTo(ref Bus to, SendOptions options, bool chained) {
+        if (!inRange(value: options.level) || !inRange(value: options.smoothingTime)) { return Result::Err(error: AudioError::Range); }
+        if (!to.madeBy(key: MixerKey.mint(), mixer: this.state.mixerAt())) { return Result::Err(error: AudioError::InvalidAccess); }
+        int64 stamp = this.state.freshStamp();
+        if (to.reaches(key: MixerKey.mint(), target: this.state.named(), stamp: stamp)) { return Result::Err(error: AudioError::InvalidAccess); }
+        Result<Send, AudioError> drawn = Send.drawn(key: MixerKey.mint(), memory: this.state.memory(), into: to, level: options.level,
+                                                    smoothingTime: options.smoothingTime);
+        Send s = match (give drawn) { case Ok(value: x): give x; case Err(error: e): { return Result::Err(error: e); } };
+        Result<GainNode, AudioError> made = this.state.gainBeside();
+        GainNode g = match (give made) { case Ok(value: x): give x; case Err(error: e): { return Result::Err(error: e); } };
+        // Its level set before its smoothing time, so it is heard at it from its first frame, with no glide.
+        AudioParam p = g.gain();
+        Optional<AudioError> why = refused(r: p.setValue(value: options.level));
+        if (why.isNone()) { why = refused(r: p.setSmoothingTime(smoothingTime: cast<float64>(options.smoothingTime))); }
+        if (why.isNone()) { why = refused(r: to.feed(key: MixerKey.mint(), from: g)); }
+        match (why) {
+            case Some(value: e): { return Result::Err(error: e); }
+            case None: {}
+        };
+        s.madeFor(key: MixerKey.mint(), node: give g, chained: chained);
+        return Result::Ok(value: give s);
+    }
+
+    // Whether its mix reaches the bus of `target`'s serial, reached with a key only the package mints: it is that bus, or
+    // its parent's or a send's return's mix reaches it, each bus walked once a `stamp`. What a send's return is checked
+    // by, so no send makes a cycle (decision 133).
+    public fn bool reaches(MixerKey key, int64 target, int64 stamp) { return this.state.reaches(target: target, stamp: stamp); }
+
     // Whether the mixer whose state is at `mixer` made it, reached with a key only the package mints.
     public unsafe const fn bool madeBy(MixerKey key, UnsafeConstPtr<MixerState> mixer) { return this.state.madeBy(mixer: mixer); }
 
-    // Its level as a voice on it is heard through it, its own times each parent's up to the master's, as last set,
-    // reached with a key only the package mints: what a voice's loudness is weighed by when a mixer steals.
-    public const fn float32 heard(MixerKey key) { return this.state.heard(); }
+    // How loud a voice on it is heard through it, the sum of every path from it to the destination, its parents' and its
+    // sends' (decision 103, as amended on 2026-12-26), as last set, reached with a key only the package mints: what a
+    // voice's loudness is weighed by when a mixer steals.
+    public fn float32 heard(MixerKey key) { return this.state.heard(); }
+
+    // Its mixer's mix changed, a send's level set (`MixerState.mixChanged`), reached with a key only the package mints.
+    public fn void mixChanged(MixerKey key) { this.state.mixChanged(); }
 
     // Connects `from`'s output into its input, reached with a key only the package mints: how a voice's node, or a bus
     // under it, plays into it, ahead of its effects (decision 129).

@@ -10,20 +10,30 @@
 //   so a removal never shifts what another index means; `count()` counts them. A change rewires only the effect's two
 //   neighbours, three commands at most, so nothing that feeds `from` is touched, and each effect keeps its state
 //   through its neighbours' changes.
-// - **It holds its nodes,** its ends and its effects, so a node the program drops stays in it until its removal or the
-//   chain's drop, and a node is in one chain at most. The program keeps its own handle to set an effect's parameters.
-//   An effect's other connections are the program's: a chain makes and cuts only those along its path, and a program
-//   that cuts one of them itself cuts the chain's path.
-// - **Its drop cuts its path,** every connection along it, at once: a drop cannot be refused, so the chain holds back
-//   from the context's declared commands one for each connection of its path, N + 1 for N effects, and its cut is sent
-//   behind every command before it. A tail still ringing is cut there, as a removal cuts one.
-// - **Each effect's place is drawn from the context's memory** at its add and given back at its removal: the chain
-//   counts nothing of its own, each effect a node the context's declared rows count (decision 6).
+// - **Its taps feed a node from a place along it without putting the node in its path** (decision 133): what a bus's
+//   send is. `addTap(node:)` feeds one from the chain's end, its last effect or `from` with none, whatever effects come
+//   and go after; `insertTap(node:, after:)` feeds one from `from` or an effect, and from the place before that effect
+//   once it is removed; `removeTap(node:)` cuts it; `tapCount()` counts them. An add at the end moves the end's taps to
+//   the new effect and a removal moves the removed effect's to the place before it, two commands a tap, counted in the
+//   change's room before anything is sent. A tap's output is the program's.
+// - **It holds its nodes,** its ends, its effects and its taps, so a node the program drops stays in it until its
+//   removal or the chain's drop, and a node is in one chain at most, as an effect or a tap. The program keeps its own
+//   handle to set an effect's parameters. An effect's other connections are the program's: a chain makes and cuts only
+//   those along its path and into its taps, and a program that cuts one of them itself cuts the chain's.
+// - **Its drop cuts its path and its taps,** every connection along it and into a tap, at once: a drop cannot be
+//   refused, so the chain holds back from the context's declared commands one for each connection it made, N + 1 for N
+//   effects and one a tap, and its cut is sent behind every command before it. A tail still ringing is cut there, as a
+//   removal cuts one.
+// - **Each effect's and each tap's place is drawn from the context's memory** at its add and given back at its
+//   removal: the chain counts nothing of its own, each effect or tap a node the context's declared rows count
+//   (decision 6).
 // - **A refusal changes nothing:** of an effect, the destination, a node of another context or one of its own ends,
 //   `InvalidAccess`; a source, which has no input, or an index below 0, `IndexSize`; a node a chain holds already,
 //   `InvalidState`; a removal of a node it does not hold, `InvalidAccess`; then `TooManyCommands` with too little room in
 //   the backlog for its commands and the one more it holds back for its cut, `TooManyConnections` with too few
-//   connections free, and `OutOfMemory` with no room in the context's memory for its place. Of its make: ends of two
+//   connections free, and `OutOfMemory` with no room in the context's memory for its place. A tap's are an effect's,
+//   an `after` that is not `from` or an effect `InvalidAccess`, and of its removal a node it does not tap,
+//   `InvalidAccess`. Of its make: ends of two
 //   contexts, `InvalidAccess`; a `to` with no input, `IndexSize`; and the backlog's and the connections' room for its
 //   connect and the command it holds back.
 
@@ -111,16 +121,116 @@ type resource EffectPlace {
     }
 }
 
+// A tap of a chain (decision 133), drawn from its context's memory at its add and given back at its removal: the node it
+// feeds, held; the place it is fed after, its chain's `from` or an effect, by id, or 0 for the chain's end; and the tap
+// after it.
+type resource TapPlace {
+    NodeHold node;
+    int64 after = 0;
+    Optional<Owned<TapPlace, AudioMemory>> next;
+
+    public ctor make(NodeHold node, int64 after) {
+        this.node = give node;
+        this.after = after;
+        this.next = Optional::None;
+    }
+
+    // What feeds it: the place it is after, or `last`, its chain's last effect or `from` with none, at the chain's end.
+    const fn int64 feeder(int64 last) { return this.after == 0 ? last : this.after; }
+
+    // Whether it moves as the place `old` moves, `last` its chain's end: with `ends`, an effect appended after `old`,
+    // only a tap at the end; else `old` removed, every tap it feeds.
+    const fn bool moves(int64 old, int64 last, bool ends) {
+        if (ends) { return this.after == 0; }
+        return this.feeder(last: last) == old;
+    }
+
+    // The commands moving each tap from this one on that moves as `old` does, to `now`, sends, and the connections more
+    // they hold after.
+    public const fn isize sendsToMove(int64 old, int64 now, int64 last, bool ends) {
+        isize mine = this.moves(old: old, last: last, ends: ends) ? this.node.moveSends(old: old, now: now) : 0;
+        return mine + match (this.next) { case Some(value: p): p.sendsToMove(old: old, now: now, last: last, ends: ends); case None: 0; };
+    }
+
+    public const fn isize linksToMove(int64 old, int64 now, int64 last, bool ends) {
+        isize mine = this.moves(old: old, last: last, ends: ends) ? this.node.moveLinks(old: old, now: now) : 0;
+        return mine + match (this.next) { case Some(value: p): p.linksToMove(old: old, now: now, last: last, ends: ends); case None: 0; };
+    }
+
+    // Moves each of them, and one fed after `old` is fed after `now` from then on.
+    public fn void moveAll(int64 old, int64 now, int64 last, bool ends) {
+        if (this.moves(old: old, last: last, ends: ends)) {
+            this.node.moveTap(old: old, now: now);
+            if (this.after == old) { this.after = now; }
+        }
+        match (this.next) {
+            case Some(value: p): p.moveAll(old: old, now: now, last: last, ends: ends);
+            case None: {}
+        };
+    }
+
+    // What feeds the tap of the node `id` names, from this one on, or 0 for a node none of them is.
+    public const fn int64 feederOf(int64 id, int64 last) {
+        if (this.node.id() == id) { return this.feeder(last: last); }
+        return match (this.next) { case Some(value: p): p.feederOf(id: id, last: last); case None: 0; };
+    }
+
+    public const fn int64 id() { return this.node.id(); }
+
+    // Its node fed from `from` (`ContextState.tapInto`), one more of the backlog's room held back for its cut.
+    public fn void tapInto(int64 from) { this.node.tapInto(from: from, hold: 1); }
+
+    // The taps after it become `rest`.
+    public fn void follows(Optional<Owned<TapPlace, AudioMemory>> rest) { this.next = give rest; }
+
+    // The taps after it, handed out, none left after it.
+    public fn Optional<Owned<TapPlace, AudioMemory>> unfollow() {
+        Optional<Owned<TapPlace, AudioMemory>> none = Optional::None;
+        return replace(place: this.next, with: give none);
+    }
+
+    // Takes the tap after this one of the node `id` names out, its block given back: whether it was there.
+    public fn bool removeAfter(int64 id) {
+        bool hit = match (this.next) { case Some(value: p): p.id() == id; case None: false; };
+        if (hit) {
+            Optional<Owned<TapPlace, AudioMemory>> taken = this.unfollow();
+            match (give taken) {
+                case Some(value: t): {
+                    Optional<Owned<TapPlace, AudioMemory>> rest = t.unfollow();
+                    this.next = give rest;
+                }
+                case None: {}
+            };
+            return true;
+        }
+        return match (this.next) { case Some(value: p): p.removeAfter(id: id); case None: false; };
+    }
+
+    // At its chain's drop: its connection from what feeds it cut, and each after it, each with a command of the room the
+    // chain held back (`ContextState.cutHeld`), and its mark cleared.
+    public fn void cut(int64 last) {
+        this.node.cutHeld(from: this.feeder(last: last), to: this.node.id());
+        this.node.unchain();
+        match (this.next) {
+            case Some(value: p): p.cut(last: last);
+            case None: {}
+        };
+    }
+}
+
 type resource EffectChain {
     NodeHold head;    // its `from`
     NodeHold tail;    // its `to`
     Optional<Owned<EffectPlace, AudioMemory>> first;   // its effects in order
     isize effects = 0;
+    Optional<Owned<TapPlace, AudioMemory>> taps;       // its taps (decision 133)
+    isize tapped = 0;
 
     private ctor adopt(NodeHold head, NodeHold tail) {
         this.head = give head;
         this.tail = give tail;
         this.first = Optional::None;
+        this.taps = Optional::None;
     }
 
     // A chain from `from` to `to`, `from` connected to `to`, one held already taken as it is, and one command of the
@@ -163,7 +273,15 @@ type resource EffectChain {
         isize place = at < this.effects ? at : this.effects;
         int64 from = place == 0 ? this.head.id() : this.effectAt(at: place - 1);
         int64 to = place == this.effects ? this.tail.id() : this.effectAt(at: place);
-        Optional<AudioError> why = e.insertRefused(from: from, to: to, hold: 1);
+        // Appended, it feeds the taps at the chain's end in `from`'s place (decision 133).
+        bool ends = place == this.effects;
+        isize moved = 0;
+        isize movedLinks = 0;
+        if (ends) {
+            moved = match (this.taps) { case Some(value: t): t.sendsToMove(old: from, now: id, last: from, ends: true); case None: 0; };
+            movedLinks = match (this.taps) { case Some(value: t): t.linksToMove(old: from, now: id, last: from, ends: true); case None: 0; };
+        }
+        Optional<AudioError> why = e.insertRefused(from: from, to: to, hold: 1, taps: moved, tapLinks: movedLinks);
         match (why) {
             case Some(value: x): { return Result::Err(error: x); }
             case None: {}
@@ -177,6 +295,12 @@ type resource EffectChain {
             case None: { return Result::Err(error: AudioError::OutOfMemory); }
         };
         p.insertBetween(from: from, to: to);
+        if (ends) {
+            match (this.taps) {
+                case Some(value: t): t.moveAll(old: from, now: id, last: from, ends: true);
+                case None: {}
+            };
+        }
         if (place == 0) {
             Optional<Owned<EffectPlace, AudioMemory>> none = Optional::None;
             Optional<Owned<EffectPlace, AudioMemory>> rest = replace(place: this.first, with: give none);
@@ -205,10 +329,18 @@ type resource EffectChain {
         isize at = match (found) { case Some(value: i): i; case None: { return Result::Err(error: AudioError::InvalidAccess); } };
         int64 from = at == 0 ? this.head.id() : this.effectAt(at: at - 1);
         int64 to = at == this.effects - 1 ? this.tail.id() : this.effectAt(at: at + 1);
-        Result<Unit, AudioError> r = e.takeOut(from: from, to: to, held: 1);
+        // The taps it feeds are fed by the place before it from then on (decision 133).
+        int64 last = this.lastId();
+        isize moved = match (this.taps) { case Some(value: t): t.sendsToMove(old: id, now: from, last: last, ends: false); case None: 0; };
+        isize movedLinks = match (this.taps) { case Some(value: t): t.linksToMove(old: id, now: from, last: last, ends: false); case None: 0; };
+        Result<Unit, AudioError> r = e.takeOut(from: from, to: to, held: 1, taps: moved, tapLinks: movedLinks);
         match (r) {
             case Ok(value: u): {}
             case Err(error: x): { return r; }
+        };
+        match (this.taps) {
+            case Some(value: t): t.moveAll(old: id, now: from, last: last, ends: false);
+            case None: {}
         };
         if (at == 0) {
             Optional<Owned<EffectPlace, AudioMemory>> none = Optional::None;
@@ -230,14 +362,126 @@ type resource EffectChain {
     // How many effects it holds.
     public const fn isize count() { return this.effects; }
 
+    // Feeds `node` from the chain's end (decision 133): from its last effect, or `from` with none, whatever effects are
+    // added, inserted or removed after, the chain holding it until its removal or the chain's drop, its output the
+    // program's. `insertTap`'s refusals.
+    public unsafe fn Result<Unit, AudioError> addTap(AudioNode node) { return this.tapFrom(node: node, after: 0); }
+
+    // Feeds `node` from `after` (decision 133), its `from` or one of its effects, without putting it in the path: the
+    // effect's output, through every add and insert around it, and once that effect is removed the place before it, its
+    // effect or `from`, from then on. `InvalidAccess` for the destination, a node of another context, one of the chain's
+    // own ends, or an `after` that is not its `from` or one of its effects; `IndexSize` for a source, which has no input;
+    // `InvalidState` for a node a chain holds already, as an effect or a tap; `TooManyCommands` with too little room in
+    // the backlog for its connect and the one more it holds back for its cut; `TooManyConnections` with every
+    // connection held; `OutOfMemory` with no room in the context's memory for its place; and then nothing changes.
+    public unsafe fn Result<Unit, AudioError> insertTap(AudioNode node, AudioNode after) {
+        Result<NodeHold, AudioError> held = NodeHold.of(node: after);
+        NodeHold a = match (give held) { case Ok(value: x): give x; case Err(error: x): { return Result::Err(error: x); } };
+        int64 at = a.id();
+        bool placed = a.within(other: this.head) && (at == this.head.id() || this.indexOf(id: at).isSome());
+        if (!placed) { return Result::Err(error: AudioError::InvalidAccess); }
+        return this.tapFrom(node: node, after: at);
+    }
+
+    // Takes the tap `node` out (decision 133): its connection from what fed it cut, with the command it held back for
+    // that, its place given back and the chain's handle to it dropped. `InvalidAccess` for a node it does not tap, and
+    // then nothing changes.
+    public unsafe fn Result<Unit, AudioError> removeTap(AudioNode node) {
+        Result<NodeHold, AudioError> held = NodeHold.of(node: node);
+        NodeHold e = match (give held) { case Ok(value: x): give x; case Err(error: x): { return Result::Err(error: x); } };
+        if (!e.within(other: this.head)) { return Result::Err(error: AudioError::InvalidAccess); }
+        int64 id = e.id();
+        int64 feeder = match (this.taps) { case Some(value: t): t.feederOf(id: id, last: this.lastId()); case None: 0; };
+        if (feeder == 0) { return Result::Err(error: AudioError::InvalidAccess); }
+        Result<Unit, AudioError> r = e.untap(from: feeder, held: 1);
+        match (r) {
+            case Ok(value: u): {}
+            case Err(error: x): { return r; }
+        };
+        bool atHead = match (this.taps) { case Some(value: t): t.id() == id; case None: false; };
+        if (atHead) {
+            Optional<Owned<TapPlace, AudioMemory>> none = Optional::None;
+            Optional<Owned<TapPlace, AudioMemory>> taken = replace(place: this.taps, with: give none);
+            match (give taken) {
+                case Some(value: t): {
+                    Optional<Owned<TapPlace, AudioMemory>> rest = t.unfollow();
+                    this.taps = give rest;
+                }
+                case None: {}
+            };
+        } else {
+            bool gone = match (this.taps) { case Some(value: t): t.removeAfter(id: id); case None: false; };
+        }
+        this.tapped = this.tapped - 1;
+        return r;
+    }
+
+    // How many taps it feeds.
+    public const fn isize tapCount() { return this.tapped; }
+
+    // Whether `node` is a place a tap may be fed after, its `from` or one of its effects (decision 133): what a bus asks
+    // before it makes a send's node.
+    public unsafe fn bool hasPlace(AudioNode node) {
+        Result<NodeHold, AudioError> held = NodeHold.of(node: node);
+        return match (give held) {
+            case Ok(value: a): a.within(other: this.head) && (a.id() == this.head.id() || this.indexOf(id: a.id()).isSome());
+            case Err(error: x): false;
+        };
+    }
+
+    // `node` fed after the place `after` names, or the chain's end at 0, as `insertTap` says.
+    unsafe fn Result<Unit, AudioError> tapFrom(AudioNode node, int64 after) {
+        Result<NodeHold, AudioError> held = NodeHold.of(node: node);
+        NodeHold e = match (give held) { case Ok(value: x): give x; case Err(error: x): { return Result::Err(error: x); } };
+        int64 id = e.id();
+        if (!e.within(other: this.head) || e.isDestination() || id == this.head.id() || id == this.tail.id()) {
+            return Result::Err(error: AudioError::InvalidAccess);
+        }
+        if (node.numberOfInputs() < 1) { return Result::Err(error: AudioError::IndexSize); }
+        int64 feeder = after == 0 ? this.lastId() : after;
+        Optional<AudioError> why = e.tapRefused(from: feeder, hold: 1);
+        match (why) {
+            case Some(value: x): { return Result::Err(error: x); }
+            case None: {}
+        };
+        AudioMemory memory = e.memory();
+        // Built before its box is drawn, so a box with no room drops it, and the node's count with it.
+        TapPlace built = TapPlace.make(node: give e, after: after);
+        Optional<Owned<TapPlace, AudioMemory>> boxed = try new(allocator: memory) give built;
+        Owned<TapPlace, AudioMemory> p = match (give boxed) {
+            case Some(value: b): give b;
+            case None: { return Result::Err(error: AudioError::OutOfMemory); }
+        };
+        p.tapInto(from: feeder);
+        Optional<Owned<TapPlace, AudioMemory>> none = Optional::None;
+        Optional<Owned<TapPlace, AudioMemory>> rest = replace(place: this.taps, with: give none);
+        p.follows(rest: give rest);
+        this.taps = Optional::Some(value: give p);
+        this.tapped = this.tapped + 1;
+        return Result::Ok(value: Unit::Unit);
+    }
+
     // The id of the effect at `at`, below its count.
     const fn int64 effectAt(isize at) {
         return match (this.first) { case Some(value: p): p.idAt(at: at); case None: 0; };
     }
 
+    // The id of its last effect, or of `from` with none: what a tap at its end is fed by.
+    const fn int64 lastId() { return this.effects == 0 ? this.head.id() : this.effectAt(at: this.effects - 1); }
+
+    // Where the effect `id` names is among its effects, or none.
+    const fn Optional<isize> indexOf(int64 id) {
+        return match (this.first) { case Some(value: p): p.indexOf(id: id, from: 0); case None: Optional::None; };
+    }
+
     // Its path cut, every connection along it, with the room it held back for that cut, so the cut is sent at once and
     // each effect is free for another chain.
     ~EffectChain() {
+        int64 last = this.lastId();
+        match (this.taps) {
+            case Some(value: t): t.cut(last: last);
+            case None: {}
+        };
         match (this.first) {
             case Some(value: p): p.cut(from: this.head.id(), to: this.tail.id());
             case None: this.head.cutHeld(from: this.head.id(), to: this.tail.id());

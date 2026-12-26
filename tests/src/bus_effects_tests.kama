@@ -31,7 +31,10 @@ import { Tally, named, takes, refuses, holds, roomFor, readyIn, bufferOf, render
          audio::sound::SoundOptions, audio::sound::Variation, audio::sound::Voice, audio::sound::Bus,
          audio::sound::BusOptions, std::collections::DynamicArray, std::math::sin };
 
-export { busEffectsTests };
+// Its helpers are the sends' too (`sends_tests.kama`, decision 133), whose buses are made, played and heard as these.
+export { busEffectsTests, mixerOf, roomyOf, sizedOf, byHandOf, atLevel, waveBuffer, waveSoundOf, gainOf, filterOf, pannerOf,
+         sourceOf, noted, mixerUpdates, playedFrom, startedAtZero, heardOn, busInputOf, sameBits, peakOf, filledTo, letGoBus,
+         letGoChain, LENGTH, PLAYED };
 
 comptime float64 PI = 3.141592653589793;
 comptime int64 LENGTH = 1024;   // the frames each render runs, 8 updates of 128
@@ -114,7 +117,7 @@ unsafe fn Optional<AudioBuffer> waveBuffer() {
 }
 
 // A sound in `mixer` of the one variation `buffer`, at a gain of 1.
-unsafe fn Result<Sound, AudioError> soundOf(ref Mixer<OfflineAudioContext> mixer, ref AudioBuffer buffer) {
+unsafe fn Result<Sound, AudioError> waveSoundOf(ref Mixer<OfflineAudioContext> mixer, ref AudioBuffer buffer) {
     DynamicArray<Variation> list = DynamicArray::<Variation>.empty();
     list.add(item: Variation.make(buffer: copy buffer, weight: 1));
     return Sound.make(mixer: mixer, variations: list.view(), options: SoundOptions.make());
@@ -193,7 +196,7 @@ fn string chainRefused(Result<EffectChain, AudioError> r, const ref string want,
 }
 
 // Runs `count` updates of `mixer`.
-fn void updates(ref Mixer<OfflineAudioContext> mixer, int64 count) {
+fn void mixerUpdates(ref Mixer<OfflineAudioContext> mixer, int64 count) {
     int64 k = 0;
     while (k < count) {
         mixer.update();
@@ -231,7 +234,7 @@ unsafe fn Optional<AudioBuffer> heardOn(ref Mixer<OfflineAudioContext> mixer, re
     if (!why.isEmpty()) { return Optional::None; }
     Voice v = playedFrom(r: mixer.play(sound: sound), why: why);
     if (!why.isEmpty()) { return Optional::None; }
-    updates(mixer: mixer, count: LENGTH / 128);
+    mixerUpdates(mixer: mixer, count: LENGTH / 128);
     why = startedAtZero(mixer: mixer, voice: v);
     if (!why.isEmpty()) { return Optional::None; }
     Optional<AudioBuffer> ready = readyIn(r: r);
@@ -281,7 +284,7 @@ unsafe fn Optional<AudioBuffer> busInputOf(int32 channels, ref string why) {
     Bus bus = match (give rb) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); why = "the plain bus was ${n}"; return Optional::None; } };
     Optional<AudioBuffer> rw = waveBuffer();
     AudioBuffer w = match (give rw) { case Some(value: x): give x; case None: { why = "the wave was refused"; return Optional::None; } };
-    Result<Sound, AudioError> rs = soundOf(mixer: m, buffer: w);
+    Result<Sound, AudioError> rs = waveSoundOf(mixer: m, buffer: w);
     Sound s = match (give rs) { case Ok(value: x): give x; case Err(error: e): { why = "the plain sound was refused"; return Optional::None; } };
     Optional<AudioBuffer> heard = heardOn(mixer: m, sound: s, bus: bus, why: why);
     AudioBuffer got = match (give heard) { case Some(value: x): give x; case None: { return Optional::None; } };
@@ -471,7 +474,7 @@ unsafe fn string heardThroughItsEffects() {
     if (more != 5 || held != 5) { return "five effects took ${more} connections and held back ${held} commands more, where 5 and 5 were due"; }
     Optional<AudioBuffer> rw = waveBuffer();
     AudioBuffer w = match (give rw) { case Some(value: v): give v; case None: { return "the wave was refused"; } };
-    Result<Sound, AudioError> rs = soundOf(mixer: m, buffer: w);
+    Result<Sound, AudioError> rs = waveSoundOf(mixer: m, buffer: w);
     Sound s = match (give rs) { case Ok(value: v): give v; case Err(error: f): { return "the sound was refused"; } };
     Optional<AudioBuffer> heard = heardOn(mixer: m, sound: s, bus: bus, why: why);
     AudioBuffer got = match (give heard) { case Some(value: v): give v; case None: { return why; } };
@@ -552,7 +555,7 @@ unsafe fn string removesTheNode() {
     if (!why.isEmpty()) { return why; }
     Optional<AudioBuffer> rw = waveBuffer();
     AudioBuffer w = match (give rw) { case Some(value: v): give v; case None: { return "the wave was refused"; } };
-    Result<Sound, AudioError> rs = soundOf(mixer: m, buffer: w);
+    Result<Sound, AudioError> rs = waveSoundOf(mixer: m, buffer: w);
     Sound s = match (give rs) { case Ok(value: v): give v; case Err(error: f): { return "the sound was refused"; } };
     Optional<AudioBuffer> heard = heardOn(mixer: m, sound: s, bus: bus, why: why);
     AudioBuffer got = match (give heard) { case Some(value: v): give v; case None: { return why; } };
@@ -600,7 +603,7 @@ unsafe fn string throughEachParent() {
     if (!why.isEmpty()) { return why; }
     Optional<AudioBuffer> rw = waveBuffer();
     AudioBuffer w = match (give rw) { case Some(value: v): give v; case None: { return "the wave was refused"; } };
-    Result<Sound, AudioError> rs = soundOf(mixer: m, buffer: w);
+    Result<Sound, AudioError> rs = waveSoundOf(mixer: m, buffer: w);
     Sound s = match (give rs) { case Ok(value: v): give v; case Err(error: f): { return "the sound was refused"; } };
     Optional<AudioBuffer> heard = heardOn(mixer: m, sound: s, bus: child, why: why);
     AudioBuffer got = match (give heard) { case Some(value: v): give v; case None: { return why; } };
@@ -652,27 +655,27 @@ unsafe fn Optional<AudioBuffer> ringingOf(bool changing, ref string why) {
     if (!why.isEmpty()) { return Optional::None; }
     Optional<AudioBuffer> rw = waveBuffer();
     AudioBuffer w = match (give rw) { case Some(value: v): give v; case None: { why = "the wave was refused"; return Optional::None; } };
-    Result<Sound, AudioError> rs = soundOf(mixer: m, buffer: w);
+    Result<Sound, AudioError> rs = waveSoundOf(mixer: m, buffer: w);
     Sound s = match (give rs) { case Ok(value: v): give v; case Err(error: f): { why = "the sound was refused"; return Optional::None; } };
     Result<RenderRequest, AudioError> started = m.context().startRendering();
     RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { why = "the render was refused"; return Optional::None; } };
     noted(why: why, r: s.setBus(bus: bus), what: "the sound's bus");
     Voice v = playedFrom(r: m.play(sound: s), why: why);
     if (!why.isEmpty()) { return Optional::None; }
-    updates(mixer: m, count: 2);
+    mixerUpdates(mixer: m, count: 2);
     if (changing) {
         noted(why: why, r: bus.insertEffect(node: g1, at: 0), what: "the first gain's insert at 0");
         noted(why: why, r: bus.addEffect(node: g2), what: "the second gain's add");
     }
-    updates(mixer: m, count: 2);
+    mixerUpdates(mixer: m, count: 2);
     if (changing) { noted(why: why, r: bus.removeEffect(node: g1), what: "the first gain's removal"); }
-    updates(mixer: m, count: 1);
+    mixerUpdates(mixer: m, count: 1);
     if (changing) {
         noted(why: why, r: bus.removeEffect(node: g2), what: "the second gain's removal");
         noted(why: why, r: bus.addEffect(node: g3), what: "the third gain's add");
     }
     if (!why.isEmpty()) { return Optional::None; }
-    updates(mixer: m, count: 3);
+    mixerUpdates(mixer: m, count: 3);
     why = startedAtZero(mixer: m, voice: v);
     if (!why.isEmpty()) { return Optional::None; }
     Optional<AudioBuffer> ready = readyIn(r: r);
@@ -714,7 +717,7 @@ unsafe fn Optional<AudioBuffer> heldOf(bool dropped, ref isize rows, ref string 
     }
     Optional<AudioBuffer> rw = waveBuffer();
     AudioBuffer w = match (give rw) { case Some(value: v): give v; case None: { why = "the wave was refused"; return Optional::None; } };
-    Result<Sound, AudioError> rs = soundOf(mixer: m, buffer: w);
+    Result<Sound, AudioError> rs = waveSoundOf(mixer: m, buffer: w);
     Sound s = match (give rs) { case Ok(value: v): give v; case Err(error: f): { why = "the sound was refused"; return Optional::None; } };
     Result<RenderRequest, AudioError> started = m.context().startRendering();
     RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { why = "the render was refused"; return Optional::None; } };
@@ -723,7 +726,7 @@ unsafe fn Optional<AudioBuffer> heldOf(bool dropped, ref isize rows, ref string 
     if (!why.isEmpty()) { return Optional::None; }
     m.update();
     rows = rowsHeldIn(context: m.context());
-    updates(mixer: m, count: LENGTH / 128 - 1);
+    mixerUpdates(mixer: m, count: LENGTH / 128 - 1);
     why = startedAtZero(mixer: m, voice: v);
     if (!why.isEmpty()) { return Optional::None; }
     Optional<AudioBuffer> ready = readyIn(r: r);
@@ -761,7 +764,7 @@ unsafe fn Optional<AudioBuffer> fadedOf(bool dropped, ref int64 free, ref string
     if (!why.isEmpty()) { return Optional::None; }
     Optional<AudioBuffer> rw = waveBuffer();
     AudioBuffer w = match (give rw) { case Some(value: v): give v; case None: { why = "the wave was refused"; return Optional::None; } };
-    Result<Sound, AudioError> rs = soundOf(mixer: m, buffer: w);
+    Result<Sound, AudioError> rs = waveSoundOf(mixer: m, buffer: w);
     Sound s = match (give rs) { case Ok(value: v): give v; case Err(error: f): { why = "the sound was refused"; return Optional::None; } };
     Result<RenderRequest, AudioError> started = m.context().startRendering();
     RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { why = "the render was refused"; return Optional::None; } };
@@ -839,11 +842,11 @@ unsafe fn Optional<AudioBuffer> virtualFadeOf(bool dropped, ref string why) {
     if (!why.isEmpty()) { return Optional::None; }
     Optional<AudioBuffer> rw = waveBuffer();
     AudioBuffer w = match (give rw) { case Some(value: v): give v; case None: { why = "the wave was refused"; return Optional::None; } };
-    Result<Sound, AudioError> ra = soundOf(mixer: m, buffer: w);
+    Result<Sound, AudioError> ra = waveSoundOf(mixer: m, buffer: w);
     Sound sa = match (give ra) { case Ok(value: v): give v; case Err(error: f): { why = "the bus's sound was refused"; return Optional::None; } };
-    Result<Sound, AudioError> rb1 = soundOf(mixer: m, buffer: w);
+    Result<Sound, AudioError> rb1 = waveSoundOf(mixer: m, buffer: w);
     Sound sb = match (give rb1) { case Ok(value: v): give v; case Err(error: f): { why = "the first master's sound was refused"; return Optional::None; } };
-    Result<Sound, AudioError> rc = soundOf(mixer: m, buffer: w);
+    Result<Sound, AudioError> rc = waveSoundOf(mixer: m, buffer: w);
     Sound sc = match (give rc) { case Ok(value: v): give v; case Err(error: f): { why = "the second master's sound was refused"; return Optional::None; } };
     Result<RenderRequest, AudioError> started = m.context().startRendering();
     RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { why = "the render was refused"; return Optional::None; } };
@@ -868,7 +871,7 @@ unsafe fn Optional<AudioBuffer> virtualFadeOf(bool dropped, ref string why) {
     }
     noted(why: why, r: m.stop(voice: a), what: "the virtual voice's stop");
     if (!why.isEmpty()) { return Optional::None; }
-    updates(mixer: m, count: LENGTH / 128 - 2);
+    mixerUpdates(mixer: m, count: LENGTH / 128 - 2);
     why = startedAtZero(mixer: m, voice: a);
     if (!why.isEmpty()) { return Optional::None; }
     Optional<AudioBuffer> ready = readyIn(r: r);

@@ -2733,25 +2733,43 @@ buses.
   neighbours, three commands at most, so nothing that feeds `from` is touched, and each effect keeps its state through
   its neighbours' changes: an add cuts the connection between its neighbours and connects it between them, and a
   removal cuts its two and connects its neighbours.
-- **It holds its nodes,** its ends and its effects, each a counted handle as a copy is, so a node the program drops
-  stays in it until its removal or the chain's drop, and a node is in one chain at most. The program keeps its own
-  handle to set an effect's parameters. An effect's other connections are the program's: a chain makes and cuts only
-  those along its path, and a program that cuts one of them itself cuts the chain's path.
-- **Its drop cuts its path,** every connection along it, at once. A drop cannot be refused, so the chain holds back
-  from the context's declared commands one for each connection of its path, N + 1 for N effects, one from its make, and
-  no other call can take that room: `TooManyCommands` answers past it. Its cut is sent behind every command before it,
-  so a connection made again since is never cut. A tail still ringing is cut there, as a removal cuts one.
-- **Each effect's place is drawn from the context's memory** (decision 36), one block, at its add and given back at its
-  removal: the chain counts nothing of its own, each effect a node the context's declared rows count (decision 6).
+- **Its taps feed a node from a place along it without putting the node in its path** (decision 133), what a bus's
+  send is (§ Sends): the place's output reaches the tap and goes on along the path as well.
+  - `addTap(node:)` feeds one from the chain's end, its last effect or `from` with none, whatever effects are added,
+    inserted or removed after: an add at the end moves each tap at the end from the effect before it to the new one.
+  - `insertTap(node:, after:)` feeds one from `after`, `from` or one of the chain's effects, through every add and
+    insert around it; once that effect is removed, the place before it, an effect or `from`, feeds it from then on.
+  - `removeTap(node:)` cuts its connection from what fed it, with the command it held back for that, gives its place
+    back and drops the chain's handle to it; `tapCount()` counts them.
+  - A move is two commands a tap, its old connection cut and its new one made, counted in the change's room before
+    anything is sent, with the connections it holds at once, so a change refused for room moves nothing. A tap's
+    output is the program's, and a connection held already from its place is taken as it is.
+- **It holds its nodes,** its ends, its effects and its taps, each a counted handle as a copy is, so a node the program
+  drops stays in it until its removal or the chain's drop, and a node is in one chain at most, as an effect or a tap.
+  The program keeps its own handle to set an effect's parameters. An effect's other connections are the program's: a
+  chain makes and cuts only those along its path and into its taps, and a program that cuts one of them itself cuts the
+  chain's.
+- **Its drop cuts its path and its taps,** every connection along it and into a tap, its taps first, at once. A drop
+  cannot be refused, so the chain holds back from the context's declared commands one for each connection it made,
+  N + 1 for N effects and one a tap, one from its make, and no other call can take that room: `TooManyCommands` answers
+  past it. Its cut is sent behind every command before it, so a connection made again since is never cut. A tail still
+  ringing is cut there, as a removal cuts one.
+- **Each effect's and each tap's place is drawn from the context's memory** (decision 36), one block, at its add and
+  given back at its removal: the chain counts nothing of its own, each a node the context's declared rows count
+  (decision 6).
 - **Its refusals change nothing,** in this order. Of an effect: the destination, a node of another context or one of
   its own ends, `InvalidAccess`; a source, which has no input, or an index below 0, `IndexSize`; a node a chain holds
   already, `InvalidState`; then `TooManyCommands` with too little room in the backlog for its commands and the one more
   it holds back, `TooManyConnections` with too few connections free for the one more it holds at once, and
   `OutOfMemory` with no room in the context's memory for its place. Of a removal: a node of another context or one it
   does not hold, `InvalidAccess`; then `TooManyCommands` with too little room for its three commands, less the one it
-  lets go. Of its make: ends of two contexts, `InvalidAccess`; a `to` with no input, `IndexSize`; then
-  `TooManyCommands` with too little room for its connect and the one it holds back, and `TooManyConnections` with every
-  connection held, its ends not connected.
+  lets go. Of a tap: the destination, a node of another context or one of its own ends, or an `after` that is not its
+  `from` or one of its effects, `InvalidAccess`; a source, `IndexSize`; a node a chain holds already, as an effect or
+  a tap, `InvalidState`; then `TooManyCommands` with too little room for its connect and the one it holds back,
+  `TooManyConnections` with every connection held, and `OutOfMemory` with no room for its place. Of a tap's removal: a
+  node it does not tap, `InvalidAccess`. Of its make: ends of two contexts, `InvalidAccess`; a `to` with no input,
+  `IndexSize`; then `TooManyCommands` with too little room for its connect and the one it holds back, and
+  `TooManyConnections` with every connection held, its ends not connected.
 
 ### Tested
 
@@ -2790,6 +2808,44 @@ tier wired by hand from the same nodes, or to the same mix with the program's ha
   connections;
 - its make's refusals, `InvalidAccess`, `IndexSize`, `TooManyCommands` with room for one and `TooManyConnections`, and
   ends connected already taken as they are with room for one, its drop cutting their connection.
+
+`tests/src/sends_tests.kama`'s nine `sends` cases of the taps (decision 133), seven seen red against a stub whose tap
+calls answered `NotSupported` and two written for mutations those seven did not catch (§ Proved by mutation), each
+render held to the bit to the same nodes wired by hand: a chain from the wave's source to a gain at 0.25, its tap a gain
+at 0.5, both into the destination, of four filters, a lowpass, a highpass, a peaking filter and a lowshelf:
+- a tap at the end is fed by the last effect, or `from` with none: tapped after the lowpass, the highpass added, by the
+  highpass; of the two, the highpass removed, by the lowpass; the lowpass alone removed and the peaking filter added, by
+  the peaking filter; the peaking filter inserted between the two, still by the highpass; and of three, the middle
+  removed, still by the last;
+- a tap after an effect stays on it, and moves to the place before it once it is removed: after the lowpass, the
+  highpass added and the lowshelf inserted at 0, by the lowpass; after the highpass, removed and the peaking filter
+  added, by the lowpass; after the lowpass alone, removed and the highpass added, by the source; after the highpass,
+  it and then the lowpass removed and the peaking filter added, by the source; and after `from`, the highpass inserted
+  at 0, by the source;
+- a tap's room in the backlog, in a chain from a gain to a gain: its add, a connect and one held back, refused with room
+  for one and taken with two; an effect appended before a tap at the end, its three, the tap's cut and connect and one
+  held back, refused with room for five and taken with six; that effect's removal, five less the one it lets go,
+  refused with room for three and taken with four; a tap's removal taken with no room, its connection free at once and
+  its command back once flushed; and a tap after `from` refused with room for one and taken with two;
+- a tap's connections in a context of four: its add `TooManyConnections` with every one held and taken once one is
+  free; an effect's add before it, one more, the same; and the effect's removal, one fewer, taken with every one held;
+- two taps at the end move together: an effect appended, its three, each tap's cut and connect and one held back,
+  refused with room for seven and taken with eight; then the older tap's removal cuts its one connection, a removal
+  again `InvalidAccess`, and the newer's cuts its own;
+- a tap's connection the program made or cut itself, counted as it stands: a tap `from` feeds already taken with room
+  for the one command it holds back, no connection more; and in a context of eight, two taps cut by hand from `from`,
+  an effect appended holding three more, refused with two free and taken with three, then cut by hand from that effect,
+  its removal holding one more, refused with none free and taken with one;
+- a tap's place, one block of the context's memory, drawn at its add and given back at its removal, `OutOfMemory` with
+  no room, no block drawn, and taken once the budget is lifted;
+- a tap of the destination, of either end and of another context's gain, `InvalidAccess`; of a constant, `IndexSize`;
+  of an effect, of a tap again and of one another chain taps, `InvalidState`, as that tap is as an effect of either; a
+  tap after a gain the chain does not hold, after its `to` and after another context's gain, `InvalidAccess`; a
+  removal of a gain it does not tap, an effect or another context's, `InvalidAccess`, as a tap's removal as an effect
+  is; and once taken out, its removal again `InvalidAccess`, another chain taking it;
+- a chain of one effect tapped at its end and after `from`, dropped, four connections fewer at once and the room as it
+  was until a flush gives the four back, each tap and the effect free for another chain; and with the backlog full, a
+  chain of one tap dropped all the same, two fewer, its tap free once flushed.
 
 ## A voice in one node
 
@@ -3276,8 +3332,9 @@ public API alone (decision 2), so a program could build it itself.
 for a lower, then the quietest (RESEARCH.md § 23.3). Each detail was settled in AUD-30's first part:
 - **A voice's importance:** its sound's priority first, a lower priority (a higher number) less important; then how
   loud it is heard, the quieter less important; then its play's order, the older less important. How loud it is heard
-  is its level, its sound's gain at the volume its play drew, times its bus's level and each parent's up to the
-  master's, as last set (§ Buses), as FMOD's audibility counts its channel groups'; and a placed voice's times the gain
+  is its level, its sound's gain at the volume its play drew, times its bus's weight, the sum of every path from its
+  bus to the destination through its parents and its sends, as last set (§ Buses, § Sends), as FMOD's audibility counts
+  its channel groups' and its sends'; and a placed voice's times the gain
   its sound's distance settings give at its distance from the listener (`distanceGain`), from where its emitter or its
   fixed place and the listener were last set (decision 110), as FMOD's Quietest takes "distance attenuation into
   consideration"; an unplaced voice is heard at the listener, at its level. It is read at each steal, so a level, an
@@ -3494,8 +3551,9 @@ Godot's and Unity's mixer groups mix theirs (RESEARCH.md § 23.6):
 - **A sound's plays go to its bus:** the master until `Sound.setBus(bus:)` names another of its mixer's. Every copy of
   the sound shares it; later plays take it, and the voices playing keep theirs.
 - **A voice is heard through its buses when a mixer steals** (decision 103; § Limits and stealing): its level times its
-  bus's and each parent's up to the master's, as last set, multiplied from the master down in float32, and read at
-  each steal.
+  bus's weight. A bus's weight is its level times its parent's weight, the master's its level alone, multiplied from the
+  master down in float32, plus each of its sends' paths (§ Sends); with no send it is its level times each parent's up
+  to the master's. Each level as last set, read at each steal.
 - **Its state is drawn from the mixer's memory** (decision 36), one block, before its nodes are made, so a refusal for
   memory leaves the graph as it was; the master's is drawn at the mixer's make, with the mixer's own. The mixer holds
   at most `busCapacity` buses under the master at once; the master holds no place.
@@ -3511,6 +3569,57 @@ Godot's and Unity's mixer groups mix theirs (RESEARCH.md § 23.6):
 - **A set's refusals leave its level and its smoothing time as they were:** a gain below 0 or not finite is `Range`,
   and the graph's `TooManyCommands` or `TooManyEvents` with no room for the change; a smoothing time below 0, not finite
   or of more frames than the graph counts is the graph's `Range`.
+
+### Sends
+
+**A bus sends a copy of its mix into other buses at a level of its own** (decision 133), as FMOD's sends, Wwise's
+auxiliary sends, Godot's bus sends and Unity's Send effects do (RESEARCH.md § 24.10): one reverb on a return bus that
+every bus sends into, rather than one a bus.
+- **`Bus.addSend(to:, options:)`** makes an `audio::sound::Send` into `to`, its return, and returns
+  `Result<Send, AudioError>`: a `GainNode` of the mixer's context at the send's level, fed from the bus and into the
+  return's input. Its place is after the bus's level by default, post-fader, so the bus's level moves the send with it,
+  as a reverb should follow its bus down; `SendOptions.preFader` puts it after every effect and before the level, the
+  bus's chain's tap at its end (§ `audio::EffectChain`), whatever effects come after.
+- **`Bus.insertSend(to:, after:, options:)`** feeds one after `after`, one of the bus's effects, a tap there, through
+  every add and insert around it, and from the place before that effect once it is removed.
+- **`Bus.removeSend(send:)`** cuts its feed from the bus and lets the bus's hold of it go, `Result<Unit, AudioError>`.
+  The send's node stays wired into its return while a copy of the send is held, and is dropped with the last.
+  `sendCount()` counts a bus's sends.
+- **`SendOptions.make()`:** `level`, a linear gain from 0, 1 by default; `smoothingTime`, 0.01 by default, the seconds a
+  change of its level glides over (decision 109); and `preFader`, false by default. A send made at a level is heard at
+  it from its first frame, with no glide.
+- **`Send`:** `level()` and `setLevel(gain:)`, `smoothingTime()` and `setSmoothingTime(smoothingTime:)`, a bus's
+  level's own (§ Buses): a straight line from where its level has reached when the change lands, 0 a step, from the
+  next change on. `returnBus()` answers a copy of its return.
+- **It is a counted resource** (decision 104): a copy shares it, its bus holds it until its removal or the bus's drop,
+  and it holds its return, so a send or a return whose handle the program dropped is heard as one it kept. Its state is
+  one block of its mixer's memory (decision 36).
+- **What it takes of the graph:** a row and two connections, the feed into it and it into its return's input; one in
+  the bus's chain, pre-fader or after an effect, holds one command of the backlog back for its cut at the chain's drop
+  as any tap does, and one after the level holds none, its level's drop cutting it. A bus's drop lets each of its sends
+  go, their rows and connections coming back as any released node's do.
+- **A voice is weighed through its bus's sends** (decision 103, as amended on 2026-12-26), as FMOD's Core counts "the
+  effect of any DSP sends and returns, including the send volume" and adds parallel paths: a bus's weight, which a
+  voice's loudness is its level times (§ Limits and stealing), is the sum of every path from it to the destination, its
+  dry path, its level times its parent's weight, plus each send's, the send's level times its return's weight, and
+  times the bus's level for a send after it; a send before the level or after an effect is taken before it. Each is
+  summed in float32 in the order the bus lists its sends, the newest first, read as last set, and worked once for each
+  change of the mixer's mix, a bus's or a send's level set or a send added or removed, so a bus that many paths reach is
+  worked once a change. A voice on a bus at 0 heard through a send is weighed by it, made real and heard.
+- **No send closes a loop** (decision 133): a mix that reached itself through a send would be muted by the render as
+  any cycle is (§ The graph), so the bus refuses it at the send instead, by walking what its return reaches, its
+  parents and their sends, before anything is made.
+- **Its refusals change nothing,** in this order:
+  - a level or a smoothing time below 0, infinite or NaN, `Range`;
+  - for `insertSend`, an `after` that is not one of the bus's effects, `InvalidAccess`;
+  - a return of another mixer, `InvalidAccess`;
+  - a return whose mix reaches this bus, itself, a bus under it, or one sending into it or into one of those, through
+    its parents and their sends, `InvalidAccess`; a return its parent, a sibling or the master is taken;
+  - no room in the mixer's memory for its state, `OutOfMemory`;
+  - then the graph's, for its node, its connections and its commands (`TooManyNodes`, `TooManyCommands`,
+    `TooManyConnections`), and a smoothing time of more frames than it counts, `Range`, the node made for it dropped.
+  - Of `removeSend`: a send that is not the bus's, another bus's or one removed already, `InvalidAccess`; then, for a
+    send after the level, whose cut nothing holds room back for, `TooManyCommands` with the backlog full.
 
 ### Emitters and the listener
 
@@ -3814,6 +3923,52 @@ mutation with them (§ Proved by mutation, Buses' weight in a steal):
   steals the first, heard at 0.25, and leaves the second, heard at 0.5;
 - of one on the master played first and a newer one on a bus at 0.25, the master set to 0 with no glide, a play at 1 on
   the master steals the first.
+
+`tests/src/sends_tests.kama`'s thirteen `sends` cases of a bus's sends (decision 133). The first ten were seen red
+against a stub whose send calls answered `NotSupported`, then the pre-fader one red against the weighing by
+the dry path alone, which is what the last three were written red against (decision 103, as amended on 2026-12-26).
+Each render is held to the bit to the same nodes wired by hand: the wave on a bus at 0.5 holding a lowpass, sent at 0.6
+into a return at 0.8 holding a highpass, both under the master of a mixer of one channel:
+- a send is after its bus's level by default, heard as the lowpass into a gain at 0.5, and that gain into a gain at
+  0.6, the highpass and a gain at 0.8;
+- a send before its level, of a bus at 0, after every effect, a peaking filter added after it, heard as the lowpass
+  and the peaking filter into a gain at 0, and the peaking filter into a gain at 0.6 and the return;
+- a send after one of its effects stays on it and moves to the place before it once it is removed: after the lowpass
+  of two, a lowshelf added, fed by the lowpass; after the peaking filter, removed, by the lowpass; and after the lowpass
+  alone, removed and the peaking filter added, by the bus's input, as the wave;
+- a send at 0.6 set to 0.2 before the first update glides over 10 ms from frame 0, as a gain set so by hand;
+- a send removed, after the level and before it, renders as the bus with none; and a send and its return whose handles
+  the program dropped are heard as kept, after the level and before it;
+- a send after the level takes a row and two connections and holds no command back, one before it the same and one
+  held back, `sendCount` counting both, each removal one fewer, the first's connection free at once and the second's
+  command back once flushed, and a removal again `InvalidAccess`; and a send answers its level, smoothing time and
+  return as made;
+- its level and smoothing time are set and answered as set, a level of −1 or NaN and a smoothing time of −1 `Range`,
+  changing neither;
+- a bus holding a lowpass and two sends, dropped with the program's handles as the mixer renders, leaves the rows, the
+  connections and the backlog's room as they were before it was made, three updates on;
+- of a bus B under P under the master, B's child C, P's other child S, R1 sending into B, then before its level into S,
+  R2 into R1 and another mixer's bus O: B's send into itself, C, R1 and R2, the master's into R2, and B's into O are
+  `InvalidAccess`; a level of −1 or NaN or a smoothing time of −1, `Range`; B's after a gain it does not hold or after
+  S's effect, `InvalidAccess`, and at −1 after that gain `Range`, the level checked first; B's removal of either of R1's
+  sends, `InvalidAccess`; each changing no row, connection, room or send; and B's sends into P, S and the master taken,
+  three counted, the middle one's removal leaving the other two;
+- a send's state one block of its mixer's memory, `OutOfMemory` with no room, no block drawn, and taken once the budget
+  is lifted; `TooManyNodes` with every row held by spare gains, taken once their rows are freed; `TooManyCommands`
+  with the backlog full, where a send after the level's removal is `TooManyCommands` too and one before it is taken
+  with the command its chain held; and `TooManyConnections` with one connection free, the node made for it dropped and
+  its row back once updated;
+- in a full mixer of two voices, a play at 1 on the master steals the voice heard less loud through every path: of a
+  voice on a bus at 0 heard through a send before its level at 0.5 and one on the master at 0.25, the master's; of one
+  on a bus at 0.5 sending after its level at 1, heard at 1, and one at 0.75, the master's, a sum and not the louder
+  path; of one on a bus at 0 sending after its level and one at 0.25, the bus's, the send following its level down;
+  of one on a bus at 0 sending after its gain at 0.5, the master's; and of one on a bus at 0 sending at 0.5 into a
+  return at 1 and at 1 into a bus at 1 under one at 0.5, heard at 1, and one at 0.75, the master's, its sends summed;
+- a send set from 0.1 to 1 and a return from 0.1 to 1, each after both voices were weighed, have the play steal the
+  master's at 0.25; a send removed from a bus at 0.5 has it steal the bus's, heard at 0.5 against 0.75; and a send at 1
+  added to a bus at 0 after both were weighed has it steal the master's at 0.25;
+- a voice heard at 0.125 through a send at 0.5 into a return at 0 sending at 0.5 into a bus at 1 under one at 0.5: the
+  master's at 0.0625 is stolen, and against 0.2 the voice on the bus.
 
 `tests/src/emitter_tests.kama`, the `emitters` cases, 12 of them, each placed voice held, every frame of both channels,
 to a source into a panner made by hand in a context of its own given the same calls at the same updates, the spatial
@@ -8439,3 +8594,42 @@ before its RMS, each an extended case.
   - The kind's release, 0.8 where it is 0.85: the make sends the release whatever its value, since no float32 holds
     0.85, and its `Assign` lands in the flush that lands the `Made`, after it and before any render, on either route,
     so the kind's value is never rendered.
+
+### A bus's sends, the taps, and a voice weighed through them (AUD-30's second part, step 6a, decision 133, and decision
+103 as amended, 2026-12-26)
+
+Seven `sends` cases of the taps and ten of a bus's sends (`tests/src/sends_tests.kama`) were red against a stub whose
+calls answered `NotSupported`. The three of the weighing were red, and the pre-fader send's red again, against a weight
+of the dry path alone, before a voice was weighed through its bus's sends. Two of the taps, two taps moving together
+and a tap's connection the program made or cut itself, were written for mutations the others did not catch, and were
+green on their first run, each proved below.
+
+**99 mutations of the graph's taps, the chain, the send, the bus and the mixer's count: 99 caught**
+(`.scratch/aud30-step6a/mutate.py a`, on copies of the tree, the tests natively in debug, four copies at once, the
+`sends` cases first, its baseline passed first, each file restored byte for byte). The first 90 run caught 77; the
+other 13 were caught once the two cases above were added and two extended: a tap after an effect taken out with the one
+before it, and a bus of two sends, whose older leads back, and of three, the middle one removed. One more was dropped
+with the line it changed: a check that a bus holds the send it is asked to remove, which nothing could notice, since a
+send's node is fed by its own bus alone and the graph, or the chain, answers `InvalidAccess` for any other first; its
+walk of the list, a mutation of its own, went with it.
+- **A tap in the graph** (19): a node in a chain tapped; its held command or its connection not counted, its connect
+  counted where the program made it already, nothing held back, its node unmarked; a move's cut or connect not counted
+  or not made, nor their connections; its removal keeping the hold or the mark, or not cutting; an effect's add or
+  removal leaving its taps' commands or connections out of its room.
+- **A tap in the chain** (35): an add at the end, or a removal, moving no tap, every tap, the first alone, or uncounted
+  in commands or connections; a removal's end taken as the place before it; a tap not re-anchored, every tap at the
+  end, the end fed by `from`; the first tap, or a later one, never unlisted or never found; each refusal of an add, of
+  a place and of a removal left out; its count; and the drop leaving a tap wired or marked, or cutting the first alone.
+- **The send** (14): its level or smoothing time unchecked, not kept, or no change of the mix; every send after the
+  level, or none; a later send, or its return, not weighed, the loudest taken for the sum; a later send not counted,
+  not walked for a loop, or never unlisted, or the rest lost with it; and one never marked a tap.
+- **The bus** (30): its weight never worked again, its sends not weighed, the loudest path for the sum, or a send after
+  its level at 1; its level, a send added or one removed no change of the mix; its parents, its sends or itself not
+  walked, a loop, another mixer's return, a range or a place unchecked, or the place before the range; a send's level
+  not set, or gliding from its make, or not wired to its return; a send before the level fed after it, and the other
+  way; a send not kept, not counted, never cut, still listed, or its removal losing the rest.
+- **The mixer** (1): no change of the mix counted.
+
+Three changes were left out as equivalent, each read rather than run: a tap's removal checked for room, since the
+command its chain holds back for it is let go first; a bus's weight never read from its cache, the same value worked
+again; and a loop's walk with no stamp, since the buses and their sends form no cycle, so only its cost changes.

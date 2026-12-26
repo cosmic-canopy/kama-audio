@@ -59,6 +59,8 @@ type resource MixerState {
     FixedArray<int64, AudioMemory> wired;   // the serial of the bus each voice node feeds, `UNWIRED` or `GONE`
     int64 serials = 0;           // the buses made, the master among them: the last serial given
     bool dropped = false;        // a bus dropped, and the mixer has not yet found every voice node cut from one
+    int64 mixes = 0;             // the changes of its mix that move a voice's weight: a bus's or a send's level set, a
+                                 // send added or removed (decision 103, as amended on 2026-12-26)
 
     // `wired` is the table of the mixer's voice nodes, drawn by the mixer before this, each `UNWIRED`.
     public ctor make(AudioMemory memory, isize soundCapacity, isize busCapacity, isize emitterCapacity, float32 sampleRate,
@@ -90,6 +92,12 @@ type resource MixerState {
 
     // A bus's place taken, once its state is built, and given back at its state's drop.
     public fn void takeBus() { this.buses = this.buses + 1; }
+
+    // Its mix changed so a voice's weight may move: each bus's weight is worked again at its next read.
+    public fn void mixChanged() { this.mixes = this.mixes + 1; }
+
+    // Which change of its mix it is at: a bus's weight worked at it holds until the next.
+    public const fn int64 mixAt() { return this.mixes; }
 
     public fn void giveBus() { this.buses = this.buses - 1; }
 

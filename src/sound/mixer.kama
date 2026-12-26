@@ -728,10 +728,11 @@ type resource VoiceRow {
         };
     }
 
-    // How loud it is heard with the listener at `lx`, `ly`, `lz` (decision 103): its own level times its bus's and each
-    // parent's up to the master's, as last set, and placed, times the gain its sound's distance settings give at its
-    // distance (decision 110), read at each call so a change since its play counts; paused, 0 (decision 113).
-    public const fn float32 loudness(float32 lx, float32 ly, float32 lz) {
+    // How loud it is heard with the listener at `lx`, `ly`, `lz` (decision 103): its own level times its bus's weight,
+    // the sum of every path from it to the destination, its parents' and its sends' (as amended on 2026-12-26), as last
+    // set, and placed, times the gain its sound's distance settings give at its distance (decision 110), read at each
+    // call so a change since its play counts; paused, 0 (decision 113).
+    public fn float32 loudness(float32 lx, float32 ly, float32 lz) {
         if (this.paused) { return 0; }
         float32 own = this.heard * this.out.heard(key: MixerKey.mint());
         if (!this.ask.placed) { return own; }

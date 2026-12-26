@@ -1261,7 +1261,7 @@ natively. What it built is SPEC.md; how, session by session, follows.
        - kyoten records the sibling repositories' commits its gate builds in its `.siblings`
          (`tools/siblings.sh check`); fast-forward each clean checkout to its origin.
 
-       **At the session of 2026-12-23, its second, run on into 2026-12-25** (the owner: "lets start the next session";
+       **At the session of 2026-12-23, its second, run on into 2026-12-26** (the owner: "lets start the next session";
        asked step 5's three questions, the owner took the recommended answers, first asking of the state "is option 1
        the production answer? what do peers do?", which a pool per kind was not):
        - **Step 0:** kyoten pulled to `61c840b` and kama-graphics fast-forwarded to `fc8f303`; kama-window `1b1608a`,
@@ -1554,14 +1554,41 @@ natively. What it built is SPEC.md; how, session by session, follows.
          its level, a node has one input, and the graph mutes a cycle rather than refusing it. The owner took the four
          recommendations: a send anywhere in a bus's chain, a key input on the compressor, a snapshot for a duck on an
          event, and a local parameter an emitter's or a voice's.
+       - **CI on `10ee2dc`** (run 51902107346) green on all three jobs, so step 6's layout went to ROADMAP_DETAIL.md
+         with decision 133's names for 6a (`e906cca`).
+       - **6a's names asked at its start** (decision 133, "Post-fader (Recommended)"): `Bus.addSend`, `insertSend`,
+         `removeSend` and `sendCount`, an `audio::sound::Send`, post-fader by default; and the lower tier's
+         `EffectChain` taps, which a send in a bus's chain is.
+       - **Decision 103 amended at the owner's word** ("Sum of the paths (Recommended)"): built, the pre-fader send's
+         case was red, a voice on a bus at 0 heard only through its send weighed 0 by the dry path, never made real
+         and never heard. FMOD's Core counts sends and returns in a channel's audibility and its effects report a gain
+         "for parallel signal paths"; Unity and Unreal document a product of gain stages, and Wwise's pages refused
+         the fetch (`.scratch/aud30-mix/peers/<peer>/audibility-*.txt`, saved by an agent with curl's own user agent).
+         A bus's weight is the sum of every path from it to the destination, worked once a change of its mixer's mix.
+         An earlier session's `scripts/unreal/fetch.sh` sent a browser's user agent; it no longer does, and that
+         folder's SOURCES.md says so.
+       - **Step 6a built, test-first: a bus's sends and the lower tier's taps** (SPEC.md § `audio::EffectChain`,
+         § Sends).
+         - *held by* 22 `sends` cases: nine of the taps, ten of a bus's sends and three of the weighing, each render to
+           the bit against the same nodes wired by hand, each refusal's boundary exact. 20 were red first, against a
+           stub or against the weighing by the dry path alone; two were written for mutations.
+         - *99 mutations, all caught* (SPEC.md § Proved by mutation): the first 90 missed 13, two cases added and two
+           extended for them. One more showed a check no test could hold, that a bus holds the send it is asked to
+           remove, which the graph and the chain answer already, so it was taken out.
+         - *sfx makes no send until 6f,* so its golden is unchanged; its mixer 416 B more natively and 248 on wasm32,
+           136 and 80 a bus. Its web code 1,796 B more on its page build and 1,972 isolated; the loop's 166 and 102
+           more and 55 less without WAV, `AudioError`'s messages naming the sends. FEATURES' Sends and returns row
+           stays planned until sfx uses one.
+         - *the gate* green on this Mac in 24 min, run in three parts at once, each in a copy of the tree, their steps
+           and verdicts checked together against the last whole gate's (`.scratch/gate-parts/`): 983 cases natively in
+           debug and release, 962 on wasm, debug and release, every golden matched on all four legs, and the real-output
+           and browser legs passed. The times are still owed.
        - **Next:**
-         0. **CI on `10ee2dc`'s Windows and macOS jobs**, running at the layout; ROADMAP_DETAIL.md's step 6 entry is
-            held until they end, since its push starts a run and cancels this one.
-         1. **AUD-30's second part, step 6, built in its parts** (ROADMAP_DETAIL.md § AUD-30, decision 133): 6a, a
-            bus's sends; 6b, the graph's input index and the compressor's key; 6c, snapshots and the duck on an event;
-            6d, game parameters, their curves and kinds laid out first; 6e, built-in parameters, how an emitter gets a
-            velocity asked first; 6f, sfx's uses, asked, which turn FEATURES' Sends and returns, Ducking, Game
-            parameters, Built-in parameters and Meters rows built. The times are owed.
+         1. **AUD-30's second part, step 6, built in its parts** (ROADMAP_DETAIL.md § AUD-30, decision 133): 6b, the
+            graph's input index and the compressor's key; 6c, snapshots and the duck on an event; 6d, game parameters,
+            their curves and kinds laid out first; 6e, built-in parameters, how an emitter gets a velocity asked first;
+            6f, sfx's uses, asked, which turn FEATURES' Sends and returns, Ducking, Game parameters, Built-in parameters
+            and Meters rows built. The times are owed.
 
        **At the session of 2026-12-23** (the owner: "lets start the next session", and a summary of what remains for
        audio in kyoten, with an estimate of sessions; asked step 4's three questions, the owner took the recommended
@@ -6990,6 +7017,25 @@ Those questions stay in kyoten's `audio.md`.
      - **Made precise the same day (decision 104):** a `Voice` is a value id for the general reason above, a voice
        ending or stolen without the program, so a handle to it must answer "gone" safely wherever it is kept. That kyoten
        keeps one in a component is kyoten's binding, not the reason.
+     - **Amended on 2026-12-26 by the owner: a voice is weighed through its bus's sends, the sum of every path** ("Sum
+       of the paths (Recommended)"). It came up at AUD-30 step 6a (decision 133): its pre-fader send's case was red, a
+       voice on a bus at 0 sending before its level into a reverb's return weighed 0 by the dry path alone, under the
+       −57 dB a voice is made real from, so it was never rendered and never heard through the send, the usual setup for
+       a sound heard only wet; and a post-fader send into a return louder than the bus's parents ranked its voices too
+       quiet. Put with what the peers do at run time (`.scratch/aud30-mix/peers/<peer>/audibility-*.txt`): FMOD's Core
+       counts "the effect of any DSP sends and returns, including the send volume" in a channel's audibility, through
+       its channel groups, and an effect reports "linear_gain" for its direct path and "linear_gain_additive … for
+       parallel signal paths" for virtualization, so parallel paths add; Unity and Unreal document a product of gain
+       stages and say nothing of sends; Wwise's pages refused the fetch. So a bus's weight is the sum of every path from
+       it to the destination: its level times its parent's weight, the master's its level alone, plus each send's level
+       times its return's weight, and times the bus's level for a send after it, pre-fader and after-an-effect sends
+       taken before the level. Each is read as last set, and worked once for each change of the mixer's mix (a bus's or
+       a send's level set, a send added or removed), so a walk through a bus many paths reach works it once and a voice
+       read between changes reads it; with no sends it is the dry path's figure, bit for bit. A sum never weighs a voice
+       too quiet, so one heard only through a send is never lost; a reverb's output adds to the dry path by power, so it
+       weighs two equal paths up to 3 dB high, erring toward keeping a voice real. Turned down: the loudest path, which
+       weighs two paths heard at once up to 6 dB low; and the dry path alone, which never renders a voice heard only
+       through a send.
 104. **Decided on 2026-12-16: a `Mixer` owns its context and runs the upper tier in its one `update()`, an emitter is a
      counted resource, a voice stopped or stolen fades over 10 ms, and levels are linear gains with dB beside them**
      (AUD-30's first part; decisions 2, 4, 6, 10 and 103; RESEARCH.md § 23).

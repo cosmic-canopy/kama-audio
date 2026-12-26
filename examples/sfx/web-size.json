@@ -459,6 +459,18 @@
           },
           "code": 218229,
           "why": "AUD-30's step 5e, the meter (decision 132), which sfx does not make yet: the engine's meter kind, as the loop's, and on the program side the meter a bus's options may ask for, BusOptions.meter, MixerOptions.master, MeterNode's make and the checks of a meter's times, which Bus.make and the mixer's make reach. 3,364 B more after brotli than 3ce89eb's page build, the wasm 2,458 B, the worklet 900 B and the JS 6 B: the worklet's copy of the engine as the loop's, and the wasm 1,097 B more than the loop's wasm grew."
+        },
+        {
+          "date": "2026-12-26",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 146801,
+            "sfx.js": 13928,
+            "sfx-worklet.js": 59296
+          },
+          "code": 220025,
+          "why": "AUD-30's second part, step 6a (decision 133, and decision 103 as amended on 2026-12-26), a bus's sends, which sfx does not make until step 6f: ten functions and 6,310 B more of code before compression on the page build, what a bus carries whether or not it sends, its chain moving and cutting its taps, its sends let go at its drop, and its weight worked through them, and 696 B more of data, 304 B of it AudioError's messages naming the sends and the taps. 1,796 B more after brotli than 677f23e's page build, the wasm 1,791 B and the JS 5 B."
         }
       ]
     },
@@ -882,6 +894,17 @@
           },
           "code": 158955,
           "why": "AUD-30's step 5e, the meter (decision 132), which sfx does not make yet: the engine's meter kind, as the loop's, and on the program side the meter a bus's options may ask for, BusOptions.meter, MixerOptions.master, MeterNode's make and the checks of a meter's times, which Bus.make and the mixer's make reach. 1,955 B more after brotli than 3ce89eb's isolated build, the wasm 1,954 B and the JS 1 B: 468 B more than the loop's wasm grew."
+        },
+        {
+          "date": "2026-12-26",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 147199,
+            "sfx.js": 13728
+          },
+          "code": 160927,
+          "why": "AUD-30's second part, step 6a (decision 133, and decision 103 as amended on 2026-12-26), a bus's sends, which sfx does not make until step 6f: ten functions and 6,310 B more of code before compression on the page build, what a bus carries whether or not it sends, its chain moving and cutting its taps, its sends let go at its drop, and its weight worked through them, and 696 B more of data, 304 B of it AudioError's messages naming the sends and the taps. 1,972 B more after brotli than 677f23e's isolated build, the wasm 1,990 B and the JS 18 B less."
         }
       ]
     }

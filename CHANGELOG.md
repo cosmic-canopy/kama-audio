@@ -5,6 +5,36 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- A bus's sends, and the lower tier's taps (AUD-30's second part, step 6a, decision 133, 2026-12-26):
+  `audio::sound::Send` and `SendOptions`, new; `Bus.addSend`, `insertSend`, `removeSend` and `sendCount`, new;
+  `EffectChain.addTap`, `insertTap`, `removeTap` and `tapCount`, new.
+  - `Bus.addSend(to:, options:)` sends a copy of the bus's mix into another bus of its mixer, its return, through a
+    `GainNode` at the send's level: after the bus's level by default, post-fader, so a reverb follows its bus down;
+    after every effect and before the level with `SendOptions.preFader`, whatever effects come after; or after one of
+    its effects by `insertSend(to:, after:, options:)`, moved to the place before it once that effect is removed.
+    `removeSend(send:)` cuts it. A send's level is a linear gain, 1 by default, gliding over its smoothing time, 10 ms
+    by default, as a bus's level does; `Send` answers its level, its smoothing time and its return.
+  - A send is a counted resource its bus holds, and it holds its return. A send into a bus whose mix reaches the
+    sender, through its parents and their sends, is `InvalidAccess`, so no send closes a loop the render would mute;
+    so is a return of another mixer, and an `after` that is not one of the bus's effects.
+  - A tap feeds a node from a place along a chain without putting it in the chain's path: `addTap(node:)` from the
+    chain's end whatever effects come and go, `insertTap(node:, after:)` from its `from` or an effect, and from the
+    place before that effect once it is removed. An effect's add or removal moves the taps it feeds in the same call,
+    their commands and connections counted in its room first. A chain holds back one command a tap for its drop's cut.
+  - Changed: a voice is weighed through its bus's sends when a mixer steals or makes voices real (decision 103, as
+    amended on 2026-12-26 at the owner's word): a bus's weight is the sum of every path from it to the destination,
+    its dry path plus each send's level times its return's weight, and times the bus's level for a send after it, so a
+    voice on a bus at 0 heard only through a send is made real and heard. Each bus's weight is worked once for each
+    change of its mixer's mix and read from there until the next; with no sends it is the dry path's figure, bit for
+    bit.
+  - Held by twenty-two `sends` cases, each render held to the bit to the same nodes wired by hand, and every refusal's
+    boundary: nine of the taps, ten of the sends and three of the weighing.
+  - Its costs: a send is a row and two connections of the mixer's context and one block of its memory, and one in its
+    bus's chain holds one command of the backlog back; a bus's state is 136 bytes more natively and 80 on wasm32, its
+    sends' list, the stamp of the walk that refuses a loop, its weight's cache and its chain's taps, and a mixer's 8 on
+    each, the count of its mix's changes: sfx's mixer 416 and 248 more, its three buses' and its own; sfx makes no send
+    until step 6f.
+
 - A level meter, and a bus's (AUD-30's second part, step 5e, decision 132, 2026-12-25): `audio::MeterNode` and
   `MeterOptions`, new; `BusOptions.meter`, `Bus.meter()` and `MixerOptions.master`, new.
   - `MeterNode.make(context:, options:)` passes its input through unchanged and meters every channel of it, up to the

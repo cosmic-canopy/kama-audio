@@ -24,6 +24,16 @@ type resource GainNode implements AudioNode, Copyable<This>(bare: give) {
         };
     }
 
+    // A gain node in the context of `near`'s node (decision 133), for the package alone, which names a `NodeHold`: a bus
+    // makes its sends' nodes so, holding a node of its mixer's context and not the context. `make`'s refusals.
+    public ctor Result<GainNode, AudioError> besideOf(ref NodeHold near) {
+        Result<NodeHold, AudioError> taken = NodeHold.besides(near: near, kind: NodeKind::Gain, more: 0);
+        return match (give taken) {
+            case Ok(value: h): Result::Ok(value: GainNode.adopt(hold: give h));
+            case Err(error: e): Result::Err(error: e);
+        };
+    }
+
     public ctor copy(ref GainNode source) { this.hold = copy source.hold; }
 
     // Web Audio's `gain`: an a-rate parameter, 1 by default, unbounded (decision 41). The input is multiplied by it at

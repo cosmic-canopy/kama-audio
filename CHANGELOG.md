@@ -5,6 +5,11 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- Fixed: a source read a sample before its buffer's first (2026-12-27). One going backwards from its buffer's start,
+  started between two frames while a pause held it, stands a part of a frame before its buffer; turned forwards before
+  its resume, its next frame was worked from the memory before the buffer. It is silent there now, as Web Audio's
+  playback is outside its buffer.
+
 - A bus's compressor keyed by another bus (AUD-30's second part, step 6b's second half, decision 133, 2026-12-27):
   `Bus.addKey`, new.
   - `Bus.addKey(effect:, on:, options:)` sends a bus's mix into the key of `effect`, a compressor made with

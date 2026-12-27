@@ -1011,8 +1011,10 @@ type resource Engine {
                 done = true;
             } else {
                 // Going backwards, a playhead at or past the buffer's end is past its last frame: a silent frame, as Web
-                // Audio's pseudocode and Chromium's catch-up have it, which is no buffer played toward a duration.
-                bool beyond = p.position >= frames;
+                // Audio's pseudocode and Chromium's catch-up have it, which is no buffer played toward a duration. So is
+                // one before its first, going forwards: a start between frames going backwards, its pause holding it, and
+                // its rate turned since.
+                bool beyond = p.position >= frames || p.position < 0;
                 ch = 0;
                 while (!beyond && !folded && ch < cast<int64>(channels)) {
                     this.blocks[this.sampleAt(slot: slot, channel: ch) + i] =

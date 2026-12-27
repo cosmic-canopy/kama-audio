@@ -18,10 +18,10 @@
 // - Each crosses as its own command, carrying its frames.
 
 import { Tally, takes, refuses, holds, bufferSourceIn, rampOf, quantaOf, updates, placed, audioHeldIn, rowsHeldIn,
-         refusedIn, flushSends, expectSent, expectNothingSent,
+         refusedIn, stepsOn, flushSends, expectSent, expectNothingSent,
          audio::AudioEngineStats, audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError,
          audio::AudioBuffer, audio::RenderRequest, audio::RenderStatus, audio::AudioDestinationNode,
-         audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions };
+         audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, audio::AudioParam };
 
 export { pauseTests, countingIn, ramps };
 
@@ -142,6 +142,33 @@ unsafe fn string holdsWhereItPaused() {
     why = counts(b: b, from: 700, to: 1024, value: 301);
     if (!why.isEmpty()) { return "resumed: ${why}"; }
     return s.ended() ? "the paused source reported an end" : "";
+}
+
+// A playhead can stand before its buffer: a source going backwards from its start, started a quarter of a frame after its
+// time while its pause holds it, is a quarter before its first frame, and turned forwards before it is resumed it is silent
+// there, as Web Audio's playback is outside its buffer, then reads on, three quarters of the way to the second.
+unsafe fn string forwardsFromBeforeItsBuffer() {
+    Optional<OfflineAudioContext> got = quantaOf(length: 256);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<AudioBufferSourceNode> rs = countingIn(context: context, frames: 512, when: 99.75 / 48000.0, offset: 0, duration: Optional::None);
+    AudioBufferSourceNode s = match (give rs) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+    AudioParam rate = s.playbackRate();
+    string why = takes(r: rate.setValue(value: -1), what: "the rate of -1");
+    if (why.isEmpty()) { why = takes(r: rate.setValueAtTime(value: 1, startTime: 128.0 / 48000.0), what: "the rate of 1 at frame 128"); }
+    if (why.isEmpty()) { why = takes(r: s.pause(when: 50.0 / 48000.0, fade: 0), what: "the pause at frame 50"); }
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    updates(context: context, count: 1);
+    why = takes(r: s.resume(when: 200.0 / 48000.0, fade: 0), what: "the resume at frame 200");
+    if (!why.isEmpty()) { return why; }
+    updates(context: context, count: 1);
+    Optional<AudioBuffer> rb = finished(r: r);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = holds(b: b, channel: 0, from: 0, to: 201, want: 0);
+    if (!why.isEmpty()) { return why; }
+    why = stepsOn(b: b, channel: 0, from: 201, to: 256, first: 1.75, by: 1);
+    return why;
 }
 
 // A pause fades the output to 0 over its frames, the playhead moving through them, and a resume fades it up from
@@ -620,6 +647,8 @@ unsafe fn string sendsPauseAndResume() {
 unsafe fn void pauseTests(ref Tally t) {
     t.verdict(name: "pause: a pause holds a source silent where it paused, and a resume plays on from there",
               why: holdsWhereItPaused());
+    t.verdict(name: "pause: a source held a quarter of a frame before its buffer, turned forwards, is silent there and reads on from it",
+              why: forwardsFromBeforeItsBuffer());
     t.verdict(name: "pause: a pause fades the output to 0, its playhead moving through the fade, and a resume fades it up from there",
               why: fadesThroughItsPause());
     t.verdict(name: "pause: the latest pause or resume wins, replacing one not begun and taking over one under way from its level",

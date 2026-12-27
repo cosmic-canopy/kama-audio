@@ -1948,7 +1948,9 @@ Web Audio's § AudioBufferSourceNode).
   clamped to it,** as Web Audio's `start()` clamps it, and going backwards a playhead at the buffer's end is past its
   last frame: a silent frame, as the playback pseudocode and Chromium's catch-up have it, which counts nothing toward a
   duration (the prose's "buffer content to be output", and Chromium's, where the pseudocode counts it), then the buffer
-  down.
+  down. A playhead before the buffer's first frame going forwards is as silent, until it reaches it: a source going
+  backwards from its start, started between frames while its pause holds it, stands there, and its rate may be turned
+  before it is resumed.
 - **It reads between frames linearly** (decision 46): a whole frame exactly, as Web Audio's text asks; otherwise the
   frame below and the one after it, `loopStart`'s after the loop's last (the seam spliced at `loopEnd`), and past a
   buffer's last frame not looping, the line through its last two (Chromium's, WebKit's and web-audio-api-rs's). A start
@@ -2041,7 +2043,7 @@ Web Audio's § AudioBufferSourceNode).
   so it ends in that quantum and is freed (decision 4). Its refusals are `stopWithFade`'s, and after its end it changes
   nothing. Each crosses as its own command, carrying its frames, so the page route carries it as it is. It costs 24
   bytes a node row, the player's ramp, its flag in the loop's padding.
-- **Its pause, tested** (`tests/src/pause_tests.kama`, the `pause` cases, 10 of them, each seen red against stubs that
+- **Its pause, tested** (`tests/src/pause_tests.kama`, the `pause` cases, 11 of them, each seen red against stubs that
   took every call and did nothing, and proved by mutation (§ Proved by mutation, A source's pause)), at 48 kHz on a
   counting buffer, frame k holding k + 1:
   - paused at frame 300 with no fade it reads 300 frames at 384 and at 640, is silent from 300 to 700, and resumed at
@@ -2071,6 +2073,9 @@ Web Audio's § AudioBufferSourceNode).
     paused alike is kept, with no end;
   - it sends `pause 0:1 at 1500, fading over 480`, `resume 0:1 at 2000`, `pause 0:1 at 2500` and `resume 0:1 at 3000,
     fading over 240` after its make, its cue and its start;
+  - at a rate of −1 from its buffer's start, started at 99.75 with its pause from 50, turned to a rate of 1 at 128 and
+    resumed at 200, frame 200 is silent, a quarter of a frame before its buffer, and it reads on from 1.75 (seen red
+    reading the sample before the buffer, 2026-12-27);
   - on both routes (`tests/src/bymessage_tests.kama`, the `by-message` cases), a source paused once playing reads 128
     frames at the update after the pause landed and at the next, and 256 at the update after the resume landed.
 - **It starts again once its end is read** (decision 115; not Web Audio's, whose source plays once: a page makes

@@ -3940,3 +3940,27 @@ is said so.
 | Unreal | fixed stages | linear, by distance | the dynamics processor's key | a mix pushed, or a class's passive one | control buses, patches' curves | distance, azimuth, elevation (units unwritten) |
 | Unity | anywhere in a group's stack, against its attenuation | dB | Duck Volume, fed by a Send | a snapshot reached by a script | a mixer's exposed property, no curve | none handed out |
 | Godot | none; a bus's one output | none | a compressor's sidechain bus | none | none | none handed out |
+
+### 24.11 The peers' parameter curves and kinds (2026-12-27; AUD-30's second part, step 6d)
+
+From the pages § 24.10 read, `.scratch/aud30-mix/peers/` and, for Wwise's enumerations, `.scratch/aud30-step5e/peers/`.
+
+- **What joins two points of a curve.**
+  - **FMOD Studio:** a curve is a line graph through points, a value of the property for each value of the parameter, and
+    each stretch between two points can be bent by a handle ("the diamond shape handles allow the line's curve to be
+    adjusted", glossary 28.16). A volume is in dB and a pitch in semitones.
+  - **Wwise:** each point names the shape of the stretch after it, `AkCurveInterpolation`: linear by default, three
+    bends each way, two S shapes and a constant, a step (`AkEnums.h` 187 to 203).
+  - **Unreal:** a modulation patch's input takes one curve over its whole range, a preset such as linear or a sine, a
+    shared curve asset, or a custom one drawn in its curve editor (modulation reference, Inputs > Curve Type).
+  - **Unity and Godot:** none. An exposed mixer parameter is set to its property's own value.
+  - *Straight stretches for a bend:* a cube's bend over 40 dB, Wwise's strongest by its name, takes six to stay within
+    half a dB of it (worked here).
+- **Several curves on one property:** FMOD combines them, and does not say how; Unreal's Volume values add in dB.
+- **Kinds:** FMOD's are continuous, a float; discrete, a whole number; and labelled, a discrete one with a name for each
+  value, set by name or number (`setParameterByNameWithLabel`), its automation read at whole values alone. Wwise's game
+  parameter is a float, and what goes by name is its switches, a game object's, and its states, global. Unreal's control
+  bus is a float from 0 to 1.
+- **A value reached over time:** FMOD's seek modulator, a rate in parts of the parameter's range a second up to 25, or
+  instant, one rate or one up and one down, its default not given, and skipped where a call asks (`ignoreseekspeed`);
+  Wwise's `SetRTPCValue` takes a duration and a shape for one change.

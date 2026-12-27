@@ -8445,6 +8445,21 @@ Those questions stay in kyoten's `audio.md`.
        removed. Post-fader by default because a send most often carries a shared effect, a reverb above all, which
        should follow its bus down, as a desk's effect sends are post-fader. Turned down: pre-fader by default, a desk's
        monitor send's; and a place named at every send, one more argument for the usual case.
+     - **A key's wiring, and what turns it on, asked at 6b's start** (the owner, 2026-12-27: "A send into the compressor
+       (Recommended)", and "Its key, chosen when made (Recommended)"):
+       - *a bus feeds another bus's compressor through a send:* `Bus.addKey(effect:, on:, options:)` answers 6a's
+         `Send`, at its own level, before or after the sending bus's fader, into the key of `effect`, a compressor in
+         the chain of the bus `on`; several may feed one key, and one that would close a loop is refused. FMOD Studio's
+         sidechain effect "creates a duplicate signal" with its own level, and Unity's Duck Volume "must have signal
+         sent to them from at least one Send to be useful". Turned down: the compressor's bus naming its source, Godot's
+         `sidechain` bus name, which gives a key one source, no level and a fixed place after the fader, so turning the
+         shots down weakens the duck.
+       - *a compressor is keyed at its make:* `DynamicsCompressorOptions.key`, false by default, gives it a second
+         input, input 1, and its detector reads that alone, silence with nothing connected, lowering nothing; without
+         it the node is Web Audio's, one input, and draws no more memory. FMOD Core's `USESIDECHAIN`, Unreal's
+         `KeySource` and Godot's `sidechain` are settings on the compressor. Turned down: whatever is connected, which
+         has the compressor work on its own input again, unasked, once its key's last source goes, and has every
+         compressor hold a second input's block, 1 KB in stereo.
 
 ## Where the truth is
 

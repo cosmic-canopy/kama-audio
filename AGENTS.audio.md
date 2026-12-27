@@ -1654,9 +1654,10 @@ natively. What it built is SPEC.md; how, session by session, follows.
            in 262 and 223 s. The times read over their records at a load of 11 to 29, so owed still.
        - **CI:** `af5daf2` (run 52144415844) and `304aac1` (run 52150720835) green on Linux and Windows; the macOS job
          got no runner from GitHub either time, so this Mac's gates stand for that leg. `cc3aa2f` (run 52158917870)
-         green on all three. Its Linux job counts 1,513,326 instructions a second of audio for the loop, 88 % under the
-         record, and 24,982,528 for sfx, 43 % under; both are recorded from 6c's own run, its gain's second parameter in
-         them.
+         green on all three, and so is 6c's `54b8359` (run 52183364571), whose Linux counts are the records now:
+         1,535,076 instructions a second of audio for the loop, 87 % under what was recorded, and 24,925,217 for sfx, 43
+         % under, AUD-55's all but 21,750 more and 57,311 fewer, which are 6c's, counted by function in the container
+         (`.scratch/aud30-6c-count/`).
        - **Next:**
          1. **AUD-30's second part, step 6, built in its parts** (ROADMAP_DETAIL.md § AUD-30, decision 133): 6d, game
             parameters, their curves and kinds laid out first; 6e, built-in parameters, how an emitter gets a velocity

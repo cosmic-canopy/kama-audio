@@ -742,6 +742,20 @@
           12170131
         ],
         "why": "AUD-30's second part, step 6b (af5daf2): the mix reads its blocks through plain pointers, which clang vectorizes, where it read them through the engine's table at every sample; one mix for a node's input and a compressor's key."
+      },
+      {
+        "date": "2026-12-27",
+        "kama": "0.9.1136+g856223c0",
+        "arch": "x86_64",
+        "cc": "clang 21.1.8",
+        "libc": "glibc 2.43",
+        "valgrind": "valgrind-3.26.0",
+        "runs": [
+          1535076,
+          1535076,
+          1535076
+        ],
+        "why": "CI's Linux job on 54b8359 (run 52183364571). AUD-55 (cc3aa2f): a buffer's frames read in runs, and its, the gain's and the panners' loops over plain pointers, which clang vectorizes, 1,513,326 by that commit's own run. Then step 6c's snapshots (54b8359), 21,750 more, 58 a quantum: each gain's second parameter, its change, asked once a quantum whether it is at rest at 1. Counted by function in a container (aarch64), all of the second is applyGain's."
       }
     ]
   }

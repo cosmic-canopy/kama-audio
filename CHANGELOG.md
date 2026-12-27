@@ -5,6 +5,13 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- A buffer, a gain and the panners rendered faster, to the same bits (AUD-55, 2026-12-27). Each read its block through
+  the engine's table at every sample, which the C compiler could not vectorize; each reads plain pointers now, and a
+  buffer's frames are read in runs, up to its next end or wrap. A second of audio takes 85 % fewer instructions on the
+  loop's render and 33 % on sfx's (aarch64, counted in a container). No golden moved, and four hundred playbacks at
+  random are held to their frames worked one at a time. It costs 1.1 to 1.3 KB of the engine's web code after brotli, and
+  the page build carries the engine twice.
+
 - Fixed: a source read a sample before its buffer's first (2026-12-27). One going backwards from its buffer's start,
   started between two frames while a pause held it, stands a part of a frame before its buffer; turned forwards before
   its resume, its next frame was worked from the memory before the buffer. It is silent there now, as Web Audio's

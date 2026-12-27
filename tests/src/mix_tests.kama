@@ -1,7 +1,7 @@
 // mix: the render's channels once a node besides the destination carries more than one (AUD-29, stereo buffers;
 // AGENTS.audio.md decision 38; SPEC.md § The render).
 // - Each slot's block holds its own channels: a stereo buffer's two stay apart through a gain, which carries what it
-//   was fed.
+//   was fed, each times its value.
 // - A sum that takes more channels than it held is mixed up to them first: a mono constant, then a stereo buffer, into
 //   one gain sum to the constant on both channels plus each of the buffer's.
 // - A slot's channel count is its node's own: a constant made in the slot a stereo source left carries one channel.
@@ -14,7 +14,7 @@
 import { Tally, contextOf, constantIn, takes, bufferSourceIn, bufferOf, readyOf, stepsOn, audio::OfflineAudioContext,
          audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer, audio::AudioBufferSourceNode,
          audio::AudioBufferSourceOptions, audio::RenderRequest, audio::GainNode, audio::ConstantSourceNode,
-         audio::AudioDestinationNode, std::collections::DynamicArray };
+         audio::AudioDestinationNode, audio::AudioParam, std::collections::DynamicArray };
 
 export { mixTests, stereoRampOf, downMixedIn };
 
@@ -54,9 +54,9 @@ unsafe fn Optional<AudioBuffer> stereoRampOf(int64 frames) {
 // ---- cases ------------------------------------------------------------------------------------------------------------
 
 // A stereo buffer through a gain into a stereo destination: each channel its own, 1 to 100 and 1,000 to 1,099, the gain
-// carrying both. The source's slot is 0 and the gain's 1, so a block that took a channel for a slot would lay the
-// source's right channel over the gain's left.
-unsafe fn string throughAGain() {
+// carrying both, at `gain`, and from frame 64 at `then`. The source's slot is 0 and the gain's 1, so a block that took a
+// channel for a slot would lay the source's right channel over the gain's left.
+unsafe fn string throughAGain(float32 gain, float32 then) {
     Optional<OfflineAudioContext> got = contextOf(channels: 2, length: 128);
     OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
     Optional<AudioBuffer> ramp = stereoRampOf(frames: 100);
@@ -67,9 +67,12 @@ unsafe fn string throughAGain() {
     GainNode g = match (give rg) { case Ok(value: n): give n; case Err(error: e): { return "the gain was refused"; } };
     AudioDestinationNode d = context.destination();
     Optional<float64> none = Optional::None;
+    AudioParam by = g.gain();
     string why = takes(r: s.setBuffer(buffer: give b), what: "the set");
     if (why.isEmpty()) { why = takes(r: s.connect(destination: g), what: "the source's connect"); }
     if (why.isEmpty()) { why = takes(r: g.connect(destination: d), what: "the gain's connect"); }
+    if (why.isEmpty() && gain != 1) { why = takes(r: by.setValue(value: gain), what: "the gain's set"); }
+    if (why.isEmpty() && then != gain) { why = takes(r: by.setValueAtTime(value: then, startTime: 64.0 / 48000.0), what: "its set at 64"); }
     if (why.isEmpty()) { why = takes(r: s.start(when: 0, offset: 0, duration: none), what: "the start"); }
     if (!why.isEmpty()) { return why; }
     Result<RenderRequest, AudioError> started = context.startRendering();
@@ -77,11 +80,20 @@ unsafe fn string throughAGain() {
     context.update();
     Optional<AudioBuffer> out = readyOf(r: r);
     AudioBuffer o = match (give out) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
-    why = stepsOn(b: o, channel: 0, from: 0, to: 100, first: 1, by: 1);
-    if (why.isEmpty()) { why = stepsOn(b: o, channel: 1, from: 0, to: 100, first: 1000, by: 1); }
+    why = stepsOn(b: o, channel: 0, from: 0, to: 64, first: gain, by: gain);
+    if (why.isEmpty()) { why = stepsOn(b: o, channel: 1, from: 0, to: 64, first: 1000 * gain, by: gain); }
+    if (why.isEmpty()) { why = stepsOn(b: o, channel: 0, from: 64, to: 100, first: 65 * then, by: then); }
+    if (why.isEmpty()) { why = stepsOn(b: o, channel: 1, from: 64, to: 100, first: 1064 * then, by: then); }
     if (why.isEmpty()) { why = stepsOn(b: o, channel: 0, from: 100, to: 128, first: 0, by: 0); }
     if (why.isEmpty()) { why = stepsOn(b: o, channel: 1, from: 100, to: 128, first: 0, by: 0); }
     return why;
+}
+
+unsafe fn string gainOnEveryChannel() {
+    string why = throughAGain(gain: 0.5, then: 0.5);
+    if (!why.isEmpty()) { return "held at 0.5: ${why}"; }
+    why = throughAGain(gain: 0.5, then: 0.25);
+    return why.isEmpty() ? "" : "0.5, then 0.25 from frame 64: ${why}";
 }
 
 // A mono constant of 0.5, then a stereo buffer, into one gain: the gain's sum holds the constant's one channel when the
@@ -524,7 +536,9 @@ unsafe fn string negativeZeroKept() {
 }
 
 unsafe fn void mixTests(ref Tally t) {
-    t.verdict(name: "gain: a stereo buffer's channels stay apart through a gain, which carries both", why: throughAGain());
+    t.verdict(name: "gain: a stereo buffer's channels stay apart through a gain, which carries both", why: throughAGain(gain: 1, then: 1));
+    t.verdict(name: "gain: every channel is multiplied, by a gain held through a quantum and by one that moves in it",
+              why: gainOnEveryChannel());
     t.verdict(name: "mix: a sum of one channel is mixed up when a node of two joins it", why: sumMixedUp());
     t.verdict(name: "mix: a constant in the slot a stereo source left carries its own one channel",
               why: constantInAStereoSlot());

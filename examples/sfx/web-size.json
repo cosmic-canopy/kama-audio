@@ -495,6 +495,18 @@
           },
           "code": 223534,
           "why": "AUD-30's second part, step 6b's second half (decision 133): sfx keys nothing yet, so this is what a bus carries for a key: its effects' counts, a removal waiting for them, the sends letting theirs go at a drop, and a voice weighed by what its bus's keys lower (decision 103, as amended on 2026-12-27); and AudioError's messages for a key's three refusals."
+        },
+        {
+          "date": "2026-12-27",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 150300,
+            "sfx.js": 13931,
+            "sfx-worklet.js": 62131
+          },
+          "code": 226362,
+          "why": "AUD-55: a buffer's frames read in runs beside the frames an end or a wrap needs alone, and its, the gain's and the panners' loops over plain pointers, which clang unrolls: 85 % off the instructions of the loop's render and 33 % off sfx's. The page build carries the engine twice, in the page and in its worklet."
         }
       ]
     },
@@ -951,6 +963,17 @@
           },
           "code": 163227,
           "why": "AUD-30's second part, step 6b's second half (decision 133): sfx keys nothing yet, so this is what a bus carries for a key: its effects' counts, a removal waiting for them, the sends letting theirs go at a drop, and a voice weighed by what its bus's keys lower (decision 103, as amended on 2026-12-27); and AudioError's messages for a key's three refusals."
+        },
+        {
+          "date": "2026-12-27",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 150653,
+            "sfx.js": 13743
+          },
+          "code": 164396,
+          "why": "AUD-55: a buffer's frames read in runs beside the frames an end or a wrap needs alone, and its, the gain's and the panners' loops over plain pointers, which clang unrolls: 85 % off the instructions of the loop's render and 33 % off sfx's."
         }
       ]
     }

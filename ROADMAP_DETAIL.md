@@ -326,8 +326,8 @@ kyoten's fps example (KYR-65).
        another bus's mix. The unkeyed kernel stays held to Chrome 157's samples. FEATURES: Ducking, its sidechain. *Its
        first half built 2026-12-27 (SPEC.md §§ `connectAt`, `audio::DynamicsCompressorNode`): `connectAt` and
        `disconnectAt` on every node, and `DynamicsCompressorOptions.key`; the mix, one for an input and a key, reads
-       plain pointers, about 23 % off the render's instructions, and AUD-55 is the gain's, a buffer's and the panners'
-       loops the same way (the gain's 1.59 of the loop's 8.4 million a second of audio, counted on aarch64). Its second
+       plain pointers, about 23 % off the render's instructions, as the gain's, a buffer's and the panners'
+       loops do since the same day, 85 % off what was left of the loop's and 33 % off sfx's. Its second
        half built the same day (SPEC.md § Keys): `Bus.addKey`, a compressor a key feeds staying in its chain, and a
        voice weighed at no less than what its bus's keys lower, decision 103 amended. FEATURES' Ducking row stays
        planned until sfx uses one, 6f.*

@@ -1600,7 +1600,8 @@ natively. What it built is SPEC.md; how, session by session, follows.
            48,400,310 to 37,143,570 in kama-dev's Linux container (aarch64, `.scratch/ci6b/`): the mix read its blocks
            through `this` at every sample, which clang could not vectorize, and reads plain pointers now, one mix for an
            input and a key. No golden moved. It costs 1.2 to 1.5 KB of the engine's web code after brotli. The gain's, the
-           buffer's and the panners' loops read theirs the old way still: AUD-55, new.
+           buffer's and the panners' loops read theirs the old way still: AUD-55, new. CI counted it on x86-64: 21 % off
+           the loop's and 25 % off sfx's.
          - *the gate green on the Mac* in four parts at once, 27 minutes: every step and every one of the 1,458 lines of
            step 5e's, 48 new; no memory record moved; the times over their records at a load of 23 to 25, the gate's
            own, so owed still.
@@ -1613,6 +1614,24 @@ natively. What it built is SPEC.md; how, session by session, follows.
            GitHub's capacity again.
          - *two choices of its building wait for the owner:* a voice weighed by what its keys lower, and a keyed effect
            kept in its chain (decisions 103 and 133).
+       - **AUD-55 built and retired: a buffer's, the gain's and the panners' loops read plain pointers, a buffer's
+         frames in runs** (SPEC.md § `audio::AudioBufferSourceNode`).
+         - *the loop's render is 85 % fewer instructions a second of audio,* 8,408,689 to 1,224,896, and sfx's 33 %,
+           37,145,000 to 24,704,372, counted in the container (aarch64, `.scratch/aud55/`). What is left of sfx's is
+           most of all its compressor's kernel, 36 %, and the range reduction under the panners' `cos` and `sin`, 18 %.
+         - *proved the same to the bit:* every golden, and four hundred playbacks at random against Web Audio's worked
+           one frame at a time, which held on the engine before it too. 42 mutations, all caught (SPEC.md § Proved by
+           mutation): two were not until the cases were sharpened, and one of those showed no case held a gain other
+           than 1 over a second channel.
+         - *a bug found reading it, fixed first in a commit of its own:* a source going backwards from its start,
+           started between frames under a pause and turned forwards before its resume, read the sample before its
+           buffer.
+         - *its gate on this Mac,* in four parts at once, 40 min on a machine loaded to 43 by kama's own sessions: 1,022
+           cases natively and 1,001 on wasm, debug and release, every golden matched on every leg. Its two debug Firefox
+           runs with `main` in a worker reached their 300 s before printing a line: that bound covers the build too,
+           148 s of it at a load of 15. Run again alone, both passed, 16 and 5 cases.
+       - **CI:** `af5daf2` (run 52144415844) and `304aac1` (run 52150720835) green on Linux and Windows; the macOS job got
+         no runner from GitHub either time, so this Mac's gates stand for that leg.
        - **Next:**
          1. **AUD-30's second part, step 6, built in its parts** (ROADMAP_DETAIL.md § AUD-30, decision 133): 6c,
             snapshots and the duck on an event; 6d, game parameters, their curves and kinds laid out first; 6e, built-in

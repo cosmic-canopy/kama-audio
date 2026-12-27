@@ -627,6 +627,18 @@
           },
           "code": 180258,
           "why": "AUD-30's second part, step 6b's second half (decision 133), a bus's keys, which the loop has none of: AudioError's messages for a key's three refusals."
+        },
+        {
+          "date": "2026-12-27",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 107211,
+            "loop.js": 13804,
+            "loop-worklet.js": 62149
+          },
+          "code": 183164,
+          "why": "AUD-55: a buffer's frames read in runs beside the frames an end or a wrap needs alone, and its, the gain's and the panners' loops over plain pointers, which clang unrolls: 85 % off the instructions of the loop's render and 33 % off sfx's. The page build carries the engine twice, in the page and in its worklet."
         }
       ]
     },
@@ -1204,6 +1216,17 @@
           },
           "code": 119475,
           "why": "AUD-30's second part, step 6b's second half (decision 133), a bus's keys, which the loop has none of: AudioError's messages for a key's three refusals."
+        },
+        {
+          "date": "2026-12-27",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 107068,
+            "loop.js": 13661
+          },
+          "code": 120729,
+          "why": "AUD-55: a buffer's frames read in runs beside the frames an end or a wrap needs alone, and its, the gain's and the panners' loops over plain pointers, which clang unrolls: 85 % off the instructions of the loop's render and 33 % off sfx's."
         }
       ]
     },
@@ -1821,6 +1844,18 @@
           },
           "code": 178632,
           "why": "AUD-30's second part, step 6b's second half (decision 133), a bus's keys, which the loop has none of: AudioError's messages for a key's three refusals, and brotli's packing of them 43 B smaller here."
+        },
+        {
+          "date": "2026-12-27",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 105650,
+            "loop.js": 13789,
+            "loop-worklet.js": 62149
+          },
+          "code": 181588,
+          "why": "AUD-55: a buffer's frames read in runs beside the frames an end or a wrap needs alone, and its, the gain's and the panners' loops over plain pointers, which clang unrolls: 85 % off the instructions of the loop's render and 33 % off sfx's. The page build carries the engine twice, in the page and in its worklet."
         }
       ]
     }

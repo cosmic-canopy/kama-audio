@@ -271,6 +271,17 @@ type value Player {
     }
 }
 
+// The frames of a buffer's playback from `position` that are read straight on, `step` buffer frames a frame, at most
+// `most`: each between two frames below `limit`, the buffer's end or its loop's, so none wraps, ends or reads past the
+// last (`Engine.readRun`); 0 going backwards, or with none left. Two frames are kept from the end, one the next frame
+// read, and one more than a quantum of steps can round.
+@noheap fn int64 straightRun(float64 position, float64 step, float64 limit, int64 most) {
+    float64 room = limit - 2 - position;
+    if (step < 0 || position < 0 || room <= 0) { return 0; }
+    if (room >= step * cast<float64>(most)) { return most; }
+    return cast<int64>(room / step);
+}
+
 // A time in seconds as a position in frames at `rate`: the frame a time made from a frame names exactly, as decision 3's
 // rule lands a time made from a frame on its frame, and otherwise the time times the rate.
 @noheap fn float64 positionAt(float64 time, float32 rate) {
@@ -941,7 +952,7 @@ type resource Engine {
     // advance the read index by the fraction times the rate. Answers whether it has played what it will: its buffer's
     // end, its start going backwards, or its duration, which counts what it plays at its rate (Web Audio's prose: a
     // source that is not looping ends when its buffer has played).
-    @noheap fn bool renderBuffer(int64 slot, int64 start, int64 stop) {
+    @noheap unsafe fn bool renderBuffer(int64 slot, int64 start, int64 stop) {
         if (start < 0 || start >= this.clock + QUANTUM) { return false; }
         Player p = this.players[slot];
         if (p.buffer == 0) { return false; }
@@ -969,9 +980,9 @@ type resource Engine {
         bool played = false;
         int64 ch = 0;
         while (ch < cast<int64>(channels)) {
-            int64 at = this.sampleAt(slot: slot, channel: ch);
-            int64 i = 0;
-            while (i < QUANTUM) { this.blocks[at + i] = 0; i = i + 1; }
+            UnsafePtr<float32> block = addr(of: this.blocks[this.sampleAt(slot: slot, channel: ch)]);
+            isize i = 0;
+            while (i < cast<isize>(QUANTUM)) { block[i] = 0; i = i + 1; }
             ch = ch + 1;
         }
         float64 step = this.stepOf(slot: slot, bufferRate: v.rate);
@@ -1007,7 +1018,15 @@ type resource Engine {
             if (p.loop && step >= 0 && p.position >= loopEnd) { p.position = loopStart; }
             if (p.loop && step < 0 && p.position < loopStart) { p.position = loopStart; }
             bool past = !p.loop && (step >= 0 ? p.position >= frames : p.position < 0);
-            if (past || (p.duration >= 0 && p.remaining <= 0)) {
+            // The frames up to its next end or wrap are read in one run (AUD-55); down-mixed, or counted toward a
+            // duration, each is worked alone.
+            int64 run = folded || p.duration >= 0 ? 0
+                      : straightRun(position: p.position, step: step, limit: p.loop ? loopEnd : frames, most: to - i);
+            if (run > 0) {
+                p.position = this.readRun(slot: slot, v: v, channels: channels, position: p.position, step: step, first: i,
+                                          count: run);
+                i = i + run;
+            } else if (past || (p.duration >= 0 && p.remaining <= 0)) {
                 done = true;
             } else {
                 // Going backwards, a playhead at or past the buffer's end is past its last frame: a silent frame, as Web
@@ -1077,6 +1096,41 @@ type resource Engine {
         this.outputs[slot].silent = false;
         if (!open) { this.applyPause(slot: slot, p: p); }
         return done;
+    }
+
+    // The frames of a straight run (`straightRun`) read into `slot`'s block from its frame `first`, `count` of them, each of
+    // the buffer's `channels`: what `readAt` answers at each, to the bit, the playhead moved a step a frame by the same
+    // sums, and where it is left. Each channel reads the same playheads, worked again. Its reads and its writes are
+    // through plain pointers and its step's kind is chosen outside its loops, so clang keeps a frame in registers, and
+    // copies a run a whole frame a step as one (AUD-55).
+    @noheap unsafe fn float64 readRun(int64 slot, BufferView v, int32 channels, float64 position, float64 step, int64 first,
+                                      int64 count) {
+        isize n = cast<isize>(count);
+        float64 at = position;
+        int64 start = cast<int64>(position);
+        bool whole = step == 1 && cast<float64>(start) == position;
+        int32 channel = 0;
+        while (channel < channels) {
+            UnsafeConstPtr<float32> read = addr(of: v.data[cast<isize>(cast<int64>(channel) * v.frames)]);
+            UnsafePtr<float32> out = addr(of: this.blocks[this.sampleAt(slot: slot, channel: cast<int64>(channel)) + first]);
+            isize i = 0;
+            if (whole) {
+                UnsafeConstPtr<float32> from = addr(of: read[cast<isize>(start)]);
+                while (i < n) { out[i] = from[i]; i = i + 1; }
+            } else {
+                at = position;
+                while (i < n) {
+                    isize k = cast<isize>(at);
+                    float32 fraction = cast<float32>(at - cast<float64>(k));
+                    float32 here = read[k];
+                    out[i] = fraction == 0 ? here : here + (read[k + 1] - here) * fraction;
+                    at = at + step;
+                    i = i + 1;
+                }
+            }
+            channel = channel + 1;
+        }
+        return whole ? position + cast<float64>(count) : at;
     }
 
     // A buffer source's level by its pause or its resume (decision 113): each frame of its block, every channel it
@@ -1167,7 +1221,7 @@ type resource Engine {
     // A gain: every channel of its block, its input, multiplied by its gain's value at each frame, parameter `p`'s: a gain
     // node's `gain`, and a voice's. A gain held at exactly 1 through the quantum leaves the block as it is, the same bits
     // its multiply would write: every bus's input is one (decision 129).
-    @noheap fn void applyGain(int64 slot, int64 parameter) {
+    @noheap unsafe fn void applyGain(int64 slot, int64 parameter) {
         int64 p = parameter;
         int64 channels = cast<int64>(this.outputs[slot].channels);
         int64 first = this.sampleAt(slot: slot, channel: 0);
@@ -1175,20 +1229,28 @@ type resource Engine {
         bool steady = this.automation.steady(c: c, frame: this.clock, frames: QUANTUM);
         float32 g = cast<float32>(this.automation.valueOf(c: c, parameter: p, frame: this.clock));
         if (steady && g == 1) { return; }
-        int64 i = 0;
-        while (i < QUANTUM) {
-            if (!steady) {
-                int64 frame = this.clock + i;
-                this.automation.advance(c: c, parameter: p, frame: frame);
-                g = cast<float32>(this.automation.valueOf(c: c, parameter: p, frame: frame));
+        InlineArray<float32>#(128) gains = [g; (128)];
+        if (!steady) {
+            int64 frame = 0;
+            while (frame < QUANTUM) {
+                this.automation.advance(c: c, parameter: p, frame: this.clock + frame);
+                gains[cast<isize>(frame)] = cast<float32>(this.automation.valueOf(c: c, parameter: p, frame: this.clock + frame));
+                frame = frame + 1;
             }
-            int64 channel = 0;
-            while (channel < channels) {
-                int64 at = first + channel * QUANTUM + i;
-                this.blocks[at] = this.blocks[at] * g;
-                channel = channel + 1;
+        }
+        // Each channel through a plain pointer, so clang multiplies four frames at once (AUD-55).
+        UnsafeConstPtr<float32> by = addr(of: gains[0]);
+        isize frames = cast<isize>(QUANTUM);
+        int64 channel = 0;
+        while (channel < channels) {
+            UnsafePtr<float32> x = addr(of: this.blocks[first + channel * QUANTUM]);
+            isize i = 0;
+            if (steady) {
+                while (i < frames) { x[i] = x[i] * g; i = i + 1; }
+            } else {
+                while (i < frames) { x[i] = x[i] * by[i]; i = i + 1; }
             }
-            i = i + 1;
+            channel = channel + 1;
         }
     }
 
@@ -1259,7 +1321,7 @@ type resource Engine {
     //   `Pan`'s (`leftOf`, `rightOf`), which clang inlines: kama has no inline attribute, and a method of `this` taking
     //   the frame, called from both loops, is compiled out of line, its pan copied and the block's place read again at
     //   every frame, 3 % of sfx's render (CI's Linux count on 6842cad, 2026-12-24).
-    @noheap fn void pan(int64 slot, ref InlineArray<int64>#(20) ps, Cursor bc, int64 blend, bool blendSteady,
+    @noheap unsafe fn void pan(int64 slot, ref InlineArray<int64>#(20) ps, Cursor bc, int64 blend, bool blendSteady,
                         float64 level) {
         // Positions 0 to 2, then the listener's nine, 11 to 19.
         InlineArray<Cursor>#(12) cursors = [Cursor.make(first: -1); (12)];
@@ -1280,8 +1342,6 @@ type resource Engine {
         int32 inputs = this.outputs[slot].channels;
         bool stereo = inputs > 1;
         bool folded = this.capacity < 2;
-        int64 left = this.sampleAt(slot: slot, channel: 0);
-        int64 right = this.sampleAt(slot: slot, channel: 1);
         Pan pan = panOf(values: values, stereo: stereo, model: model, near: near, most: most, rolloff: rolloff);
         if (!blendSteady || level < 1) {
             this.blendPan(slot: slot, ps: ps, cursors: cursors, values: values, steady: steady, pan: pan, bc: bc,
@@ -1290,10 +1350,13 @@ type resource Engine {
             return;
         }
         if (inputs > 2) { this.mixDown(slot: slot, from: inputs); }
-        int64 i = 0;
-        while (i < QUANTUM) {
+        UnsafePtr<float32> l = addr(of: this.blocks[this.sampleAt(slot: slot, channel: 0)]);
+        UnsafePtr<float32> r = folded ? l : addr(of: this.blocks[this.sampleAt(slot: slot, channel: 1)]);
+        isize frames = cast<isize>(QUANTUM);
+        isize i = 0;
+        while (i < frames) {
             if (!steady) {
-                int64 frame = this.clock + i;
+                int64 frame = this.clock + cast<int64>(i);
                 k = 0;
                 while (k < 12) {
                     int64 p = ps[k < 3 ? k : k + 8];
@@ -1303,15 +1366,15 @@ type resource Engine {
                 }
                 pan = panOf(values: values, stereo: stereo, model: model, near: near, most: most, rolloff: rolloff);
             }
-            float64 inL = cast<float64>(this.blocks[left + i]);
-            float64 inR = stereo ? cast<float64>(this.blocks[right + i]) : 0;
+            float64 inL = cast<float64>(l[i]);
+            float64 inR = stereo ? cast<float64>(r[i]) : 0;
             float64 outL = pan.leftOf(l: inL, r: inR, stereo: stereo);
             float64 outR = pan.rightOf(l: inL, r: inR, stereo: stereo);
             if (folded) {
-                this.blocks[left + i] = cast<float32>(0.5 * (outL + outR) * pan.gain);
+                l[i] = cast<float32>(0.5 * (outL + outR) * pan.gain);
             } else {
-                this.blocks[left + i] = cast<float32>(outL * pan.gain);
-                this.blocks[right + i] = cast<float32>(outR * pan.gain);
+                l[i] = cast<float32>(outL * pan.gain);
+                r[i] = cast<float32>(outR * pan.gain);
             }
             i = i + 1;
         }
@@ -1323,31 +1386,32 @@ type resource Engine {
     // (its `most`), panned to stereo at each frame by its `pan`, clamped where it is used (`stereoPanOf`); computed once
     // for the quantum when its pan does not move inside it. Its output is stereo, and in nodes of one channel its
     // down-mix, half of each, counted as any down-mix to the capacity (decision 38).
-    @noheap fn void renderStereoPanner(int64 slot) {
+    @noheap unsafe fn void renderStereoPanner(int64 slot) {
         int64 p = this.automation.parameterOf(slot: slot, index: 0);
         Cursor c = this.automation.cursorAt(parameter: p, frame: this.clock);
         bool steady = this.automation.steady(c: c, frame: this.clock, frames: QUANTUM);
         bool stereo = this.outputs[slot].channels > 1;
         bool folded = this.capacity < 2;
-        int64 left = this.sampleAt(slot: slot, channel: 0);
-        int64 right = this.sampleAt(slot: slot, channel: 1);
+        UnsafePtr<float32> l = addr(of: this.blocks[this.sampleAt(slot: slot, channel: 0)]);
+        UnsafePtr<float32> r = folded ? l : addr(of: this.blocks[this.sampleAt(slot: slot, channel: 1)]);
+        isize frames = cast<isize>(QUANTUM);
         Pan pan = stereoPanOf(pan: cast<float32>(this.automation.valueOf(c: c, parameter: p, frame: this.clock)), stereo: stereo);
-        int64 i = 0;
-        while (i < QUANTUM) {
+        isize i = 0;
+        while (i < frames) {
             if (!steady) {
-                int64 frame = this.clock + i;
+                int64 frame = this.clock + cast<int64>(i);
                 this.automation.advance(c: c, parameter: p, frame: frame);
                 pan = stereoPanOf(pan: cast<float32>(this.automation.valueOf(c: c, parameter: p, frame: frame)), stereo: stereo);
             }
-            float64 inL = cast<float64>(this.blocks[left + i]);
-            float64 inR = stereo ? cast<float64>(this.blocks[right + i]) : 0;
+            float64 inL = cast<float64>(l[i]);
+            float64 inR = stereo ? cast<float64>(r[i]) : 0;
             float64 outL = pan.leftOf(l: inL, r: inR, stereo: stereo);
             float64 outR = pan.rightOf(l: inL, r: inR, stereo: stereo);
             if (folded) {
-                this.blocks[left + i] = cast<float32>(0.5 * (outL + outR) * pan.gain);
+                l[i] = cast<float32>(0.5 * (outL + outR) * pan.gain);
             } else {
-                this.blocks[left + i] = cast<float32>(outL * pan.gain);
-                this.blocks[right + i] = cast<float32>(outR * pan.gain);
+                l[i] = cast<float32>(outL * pan.gain);
+                r[i] = cast<float32>(outR * pan.gain);
             }
             i = i + 1;
         }

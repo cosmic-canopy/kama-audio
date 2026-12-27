@@ -785,6 +785,20 @@
           58124702
         ],
         "why": "CI's Linux job on 677f23e (run 51886338201): 134 a second over 3ce89eb's count (0.00023 %), its runs recorded as the median the job's notice gives. 677f23e is AUD-30's step 5e (decision 132), a level meter, which sfx's scene does not make (it uses one in step 6, decision 132). 134 a second is 0.36 an instruction a quantum, so no work a quantum: counted by function in kama-dev's Ubuntu 24.04 on aarch64 with symbols kept, 677f23e's scene is 44,681 instructions a two-pass fewer than d430ab8's (3ce89eb's code), the render's recursive body 49,172 fewer, renderBiquad 4,468 and renderBuffer's two copies 3,537 more, and setByRender, stageSnapshot and renderCompressor each moved by one a quantum (2,250), one up and two down: the code clang lays out otherwise, its sign opposite on the two toolchains. The loop's count held exactly."
+      },
+      {
+        "date": "2026-12-27",
+        "kama": "0.9.1136+g856223c0",
+        "arch": "x86_64",
+        "cc": "clang 21.1.8",
+        "libc": "glibc 2.43",
+        "valgrind": "valgrind-3.26.0",
+        "runs": [
+          43552856,
+          43552856,
+          43552856
+        ],
+        "why": "AUD-30's second part, step 6b (af5daf2): the mix reads its blocks through plain pointers, which clang vectorizes, where it read them through the engine's table at every sample; one mix for a node's input and a compressor's key."
       }
     ]
   }

@@ -23,7 +23,8 @@ import { Tally, named, letGo, countedIn, drawnFor, flushSends, expectSent, sentI
          audio::OfflineAudioContext,
          audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer, audio::AudioBufferOptions,
          audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, audio::AudioParam, audio::RenderRequest,
-         audio::RenderStatus, audio::AudioDestinationNode, std::collections::DynamicArray, std::collections::View };
+         audio::RenderStatus, audio::AudioDestinationNode, std::collections::DynamicArray, std::collections::View,
+         std::random::Rng, std::math::floor, std::math::ceil, std::math::fmod };
 
 export { bufferSourceTests, bufferSourceIn, bufferOf, buffersHeldIn, audioBuffersIn, indexBytes, readyOf, stepsOn, rampOf, contextFor,
          playerOf, counts, silent };
@@ -1536,6 +1537,217 @@ unsafe fn string detuneAutomated() {
     return why;
 }
 
+// ---- a playback read in runs --------------------------------------------------------------------------------------------
+
+// A time in seconds as a playhead at `rate`: the frame it was made from exactly, otherwise the time times the rate.
+fn float64 playheadAt(float64 time, float64 rate) {
+    float64 whole = floor(x: time * rate + 0.5);
+    return whole / rate == time ? whole : time * rate;
+}
+
+// One source at random, what plays it and what is due of it.
+type resource Playback {
+    int32 channels = 1;
+    int64 frames = 1;
+    float32 rate = 48000;
+    AudioBufferSourceOptions options;
+    float64 when = 0;       // in frames of the context, 48 kHz
+    float64 offset = 0;     // in frames of the buffer
+    float64 lasting = -1;   // in frames of the buffer, below 0 to its end
+    DynamicArray<float32> samples;   // a channel after another
+
+    // `seed`'s: one to three channels of noise, 1 to 900 frames at 48, 44.1, 24 or 96 kHz, a rate of either sign from a
+    // sixteenth to forty, whole or not, or of 0, looping or not, whole or between points, from an offset and at a start
+    // on a frame or between two, for a duration or to its end; and in one of four an infinity, which a whole frame
+    // beside it never reads.
+    public ctor atRandom(uint64 seed) {
+        Rng rng = Rng.fromSeed(seed: seed);
+        this.options = AudioBufferSourceOptions.make();
+        this.channels = 1 + cast<int32>(rng.below(n: 3));
+        this.frames = 1 + cast<int64>(rng.below(n: rng.below(n: 4) == 0 ? 12 : 900));
+        InlineArray<float32>#(6) rates = [48000, 48000, 48000, 44100, 24000, 96000];
+        this.rate = rates[rng.below(n: 6)];
+        InlineArray<float32>#(10) speeds = [1, 1, 1, 0.5, 2, 0.0625, 1.0594631, 3.7, 40, 0];
+        float32 speed = speeds[rng.below(n: 10)];
+        this.options.playbackRate = rng.below(n: 5) == 0 ? -speed : speed;
+        this.options.loop = rng.below(n: 2) == 0;
+        if (rng.below(n: 3) != 0) {
+            isize first = rng.below(n: cast<isize>(this.frames));
+            isize last = first + 1 + rng.below(n: cast<isize>(this.frames) - first);
+            this.options.loopStart = cast<float64>(first) / cast<float64>(this.rate);
+            this.options.loopEnd = (cast<float64>(last) - (rng.below(n: 3) == 0 ? 0.5 : 0.0)) / cast<float64>(this.rate);
+        }
+        this.when = cast<float64>(rng.below(n: 200)) + (rng.below(n: 2) == 0 ? 0.0 : 0.25);
+        this.offset = cast<float64>(rng.below(n: cast<isize>(this.frames))) + (rng.below(n: 2) == 0 ? 0.0 : 0.5);
+        this.lasting = rng.below(n: 4) == 0 ? cast<float64>(1 + rng.below(n: 600)) : -1.0;
+        isize count = cast<isize>(this.frames) * cast<isize>(this.channels);
+        this.samples = DynamicArray::<float32>.withCapacity(capacity: count);
+        isize k = 0;
+        while (k < count) {
+            this.samples.add(item: cast<float32>(cast<float64>(rng.below(n: 2000001)) / 1000000.0 - 1.0));
+            k = k + 1;
+        }
+        float64 none = 0;
+        if (rng.below(n: 4) == 0) { this.samples[rng.below(n: count)] = cast<float32>(1.0 / none); }
+    }
+
+    // What plays: `length` frames of each channel of a context of as many, one after another; or why it did not.
+    public unsafe fn string plays(int64 length, ref DynamicArray<float32> out) {
+        OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: length, sampleRate: 48000);
+        o.numberOfChannels = this.channels;
+        o.framesPerUpdate = length;
+        o.nodeCapacity = 8;
+        o.ringCapacity = 32;
+        o.backlogCapacity = 32;
+        o.connectionCapacity = 16;
+        o.bufferCapacity = 4;
+        Result<OfflineAudioContext, AudioError> got = OfflineAudioContext.make(options: o);
+        OfflineAudioContext context = match (give got) { case Ok(value: c): give c; case Err(error: e): { return "the context was refused"; } };
+        Optional<AudioBuffer> made = bufferOf(channels: this.channels, length: this.frames, rate: this.rate);
+        AudioBuffer b = match (give made) { case Some(value: x): give x; case None: { return "the buffer was refused"; } };
+        isize wide = cast<isize>(this.frames);
+        int32 c = 0;
+        while (c < this.channels) {
+            borrow this.samples.view() as v {
+                Result<Unit, AudioError> r = b.copyToChannel(source: v.slice(from: cast<isize>(c) * wide, count: wide), channelNumber: c, bufferOffset: 0);
+            }
+            c = c + 1;
+        }
+        Optional<AudioBufferSourceNode> player = bufferSourceIn(context: context, options: this.options);
+        AudioBufferSourceNode s = match (give player) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+        AudioDestinationNode d = context.destination();
+        float64 hertz = cast<float64>(this.rate);
+        Optional<float64> lasts = this.lasting < 0 ? Optional::None : Optional::Some(value: this.lasting / hertz);
+        string why = takes(r: s.setBuffer(buffer: give b), what: "the set");
+        if (why.isEmpty()) { why = takes(r: s.connect(destination: d), what: "the connect"); }
+        if (why.isEmpty()) { why = takes(r: s.start(when: this.when / 48000.0, offset: this.offset / hertz, duration: lasts), what: "the start"); }
+        if (!why.isEmpty()) { return why; }
+        Result<RenderRequest, AudioError> started = context.startRendering();
+        RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render did not start"; } };
+        context.update();
+        Optional<AudioBuffer> rendered = readyOf(r: r);
+        AudioBuffer all = match (give rendered) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+        c = 0;
+        while (c < this.channels) {
+            borrow out.viewMut() as v {
+                Result<Unit, AudioError> rr = all.copyFromChannel(destination: v.slice(from: cast<isize>(cast<int64>(c) * length), count: cast<isize>(length)), channelNumber: c, bufferOffset: 0);
+            }
+            c = c + 1;
+        }
+        return "";
+    }
+
+    // What is due: Web Audio's playback worked a frame at a time, each frame its own end, wrap and read, as the engine
+    // worked every one before it read them in runs (AUD-55).
+    public fn void due(int64 length, ref DynamicArray<float32> out) {
+        float64 hertz = cast<float64>(this.rate);
+        float64 end = cast<float64>(this.frames);
+        float64 step = cast<float64>(this.options.playbackRate) * hertz / 48000.0;
+        float64 loopStart = 0;
+        float64 loopEnd = end;
+        bool loop = this.options.loop;
+        if (loop) {
+            loopStart = playheadAt(time: this.options.loopStart, rate: hertz);
+            float64 e = playheadAt(time: this.options.loopEnd, rate: hertz);
+            loopEnd = e > 0 && e < end ? e : end;
+            if (loopStart >= loopEnd) { loopStart = 0; loopEnd = end; }
+        }
+        float64 at = playheadAt(time: this.when / 48000.0, rate: 48000);
+        float64 i = ceil(x: at);
+        float64 position = playheadAt(time: this.offset / hertz, rate: hertz);
+        if (position > end) { position = end; }
+        position = position + (i - at) * step;
+        float64 left = this.lasting < 0 ? 0.0 : playheadAt(time: this.lasting / hertz, rate: hertz);
+        int64 frame = cast<int64>(i);
+        while (frame < length) {
+            if (loop && (step >= 0 ? position >= loopEnd : position < loopStart)) { position = loopStart; }
+            if (!loop && (step >= 0 ? position >= end : position < 0)) { return; }
+            if (this.lasting >= 0 && left <= 0) { return; }
+            if (position < end) {
+                int32 c = 0;
+                while (c < this.channels) {
+                    out[cast<isize>(cast<int64>(c) * length + frame)] = this.between(channel: c, position: position, loop: loop, loopStart: loopStart, loopEnd: loopEnd);
+                    c = c + 1;
+                }
+                left = left - (step < 0 ? -step : step);
+            }
+            position = position + step;
+            if (loop && step >= 0 && position >= loopEnd) {
+                position = loopStart + fmod(x: position - loopStart, y: loopEnd - loopStart);
+            } else if (loop && step < 0 && position < loopStart) {
+                float64 under = fmod(x: loopStart - position, y: loopEnd - loopStart);
+                position = under == 0 ? loopStart : loopEnd - under;
+            }
+            frame = frame + 1;
+        }
+    }
+
+    // `channel`'s sample at `position`: its frame's, or on the line to the next, the loop's first after its last, or past
+    // the buffer's last the line through its last two.
+    const fn float32 between(int32 channel, float64 position, bool loop, float64 loopStart, float64 loopEnd) {
+        isize row = cast<isize>(channel) * cast<isize>(this.frames);
+        float64 below = floor(x: position);
+        isize k = cast<isize>(below);
+        float32 part = cast<float32>(position - below);
+        float32 here = this.samples[row + k];
+        if (part == 0) { return here; }
+        float64 next = below + 1;
+        if (loop && below < loopEnd && next >= loopEnd) { next = floor(x: next - (loopEnd - loopStart)); }
+        float32 after = here;
+        if (next < cast<float64>(this.frames)) { after = this.samples[row + cast<isize>(next)]; }
+        else if (k >= 1) { after = here + (here - this.samples[row + k - 1]); }
+        return here + (after - here) * part;
+    }
+
+    public const fn string said() {
+        int64 f = this.frames;
+        int32 c = this.channels;
+        float32 r = this.rate;
+        float32 speed = this.options.playbackRate;
+        bool loop = this.options.loop;
+        float64 w = this.when;
+        float64 o = this.offset;
+        float64 l = this.lasting;
+        return "${c} channels of ${f} frames at ${r}, played at ${speed}, loop ${loop}, at ${w} from ${o} for ${l}";
+    }
+}
+
+// The same bits, or neither a number, whose bits a platform chooses.
+fn bool sameHeard(float32 a, float32 b) { return bitcast<uint32>(a) == bitcast<uint32>(b) || (a != a && b != b); }
+
+// `count` sources from seed `from` on, each heard to the bit as its frames worked one at a time, whether the engine reads
+// a frame alone or in a run of them (AUD-55).
+unsafe fn string inRuns(uint64 from, int32 count) {
+    int64 length = 1024;
+    int32 k = 0;
+    while (k < count) {
+        Playback p = Playback.atRandom(seed: from + cast<uint64>(k));
+        DynamicArray<float32> got = DynamicArray::<float32>.withCapacity(capacity: 3072);
+        DynamicArray<float32> want = DynamicArray::<float32>.withCapacity(capacity: 3072);
+        isize i = 0;
+        while (i < 3072) { got.add(item: 0.0); want.add(item: 0.0); i = i + 1; }
+        string why = p.plays(length: length, out: got);
+        if (why.isEmpty()) {
+            p.due(length: length, out: want);
+            i = 0;
+            while (i < 3072 && sameHeard(a: got[i], b: want[i])) { i = i + 1; }
+            if (i < 3072) {
+                isize channel = i / 1024;
+                isize frame = i % 1024;
+                float32 g = got[i];
+                float32 w = want[i];
+                why = "channel ${channel} at frame ${frame} held ${g} where ${w} was due";
+            }
+        }
+        if (!why.isEmpty()) {
+            string said = p.said();
+            return "source ${k}, ${said}: ${why}";
+        }
+        k = k + 1;
+    }
+    return "";
+}
+
 unsafe fn void bufferSourceTests(ref Tally t) {
     t.verdict(name: "buffer-source: the options take Web Audio's defaults", why: defaults());
     t.verdict(name: "buffer-source: a make sends its parameters' values, and the source has no input and one output",
@@ -1635,6 +1847,8 @@ unsafe fn void bufferSourceTests(ref Tally t) {
               why: pitched(frames: 100, rate: 48000, length: 200, options: slowLoop, when: 0, offset: 0, duration: -1,
                            check: seamBetween));
     t.verdict(name: "playback-rate: the rate is read once a quantum, at its first frame", why: kRate());
+    t.verdict(name: "buffer-source: four hundred at random, of any rate, loop, offset and duration, play each frame as one worked alone, to the bit",
+              why: inRuns(from: 55, count: 400));
     t.verdict(name: "playback-rate: a rate past 1,024 is clamped to it, as Chromium's and WebKit's are",
               why: pitched(frames: 5000, rate: 48000, length: 100, options: rated(playbackRate: 2000, detune: 0), when: 0,
                            offset: 0, duration: -1, check: clamped));

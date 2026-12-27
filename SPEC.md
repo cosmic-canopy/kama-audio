@@ -1350,11 +1350,12 @@ Audio's `AudioDestinationNode`, its `destination` attribute, and its rendering a
   as `engineStats()`' `downMixes`. Only a buffer, and a panner's stereo output in nodes of one channel, can carry more
   channels than a node: a sum carries at most its inputs' most, so the mix's own bound at the capacity only guards the
   slot's block.
-- **Tested with more than one channel** (`tests/src/mix_tests.kama`, the `mix` cases, 20 of them: the first 3 written
+- **Tested with more than one channel** (`tests/src/mix_tests.kama`, the `mix` cases, 21 of them: the first 3 written
   for the render's mutations that waited for a node of more than one channel besides the destination, § Proved by
   mutation, the rest for the speaker rules and the capacity's down-mix, each seen red first but the two discrete ones,
   the uncounted stereo buffer and the zero's sign, which mutations proved):
-  a stereo buffer of 1 to 100 and 1,000 to 1,099 through a gain plays each channel apart; a mono constant of 0.5, then
+  a stereo buffer of 1 to 100 and 1,000 to 1,099 through a gain plays each channel apart, and through one held at 0.5, or
+  moved from 0.5 to 0.25 at frame 64, each channel times it (2026-12-27); a mono constant of 0.5, then
   that buffer, into one gain sum to 1.5 to 100.5 and 1,000.5 to 1,099.5, the constant's one channel mixed up first;
   and in a context of one row, a constant of 0.25 made in the slot a stereo source played in and left plays 0.25 on
   both channels, though the slot's right channel still holds the source's;
@@ -1959,6 +1960,10 @@ Web Audio's § AudioBufferSourceNode).
   WebKit advance the read index; a late start has none, nor a start at 0, "now", which is never counted late. An offset
   or a loop point between frames is kept, where Chromium rounds the offset to a frame at a rate of 1. The same bits on
   every leg under `reproducible-float`.
+- **Its frames are read in runs** (AUD-55): going forwards, every frame up to two before its next end or wrap in one
+  loop, copied at a step of 1 from a whole frame and otherwise read on the line between its two, each to the bit what it
+  is worked alone; the frames at an end or a wrap, a playback going backwards, one with a duration and one down-mixed
+  are worked one at a time.
 - **`loop`, `loopStart` and `loopEnd` are Web Audio's attributes,** in seconds: `loop()`, `loopStart()` and
   `loopEnd()`, the options' at the make, then each setter's, `setLoop(loop:)`, `setLoopStart(loopStart:)` and
   `setLoopEnd(loopEnd:)`, kept by the row so every copy of the node sees them. A loop point not finite is `Range`, at a
@@ -2161,11 +2166,16 @@ Web Audio's § AudioBufferSourceNode).
   `cue 0:1 on buffer 0:1 from 0.125 for 0.5`; and `Attach(node, buffer)`, `attach buffer 0:1 to 2:1`. The audio side
   refuses and counts an install at a held id, a forget of none, a cue to a node that is not a buffer source or has
   started and not ended, or naming a buffer it does not hold, and an attach to a source that has one.
-- **Tested** (`tests/src/buffer_source_tests.kama`, the `buffer source` cases, 68 of them: the first 41 each seen red
+- **Tested** (`tests/src/buffer_source_tests.kama`, the `buffer source` cases, 69 of them: the first 41 each seen red
   against a stub first, the defaults' against options stubbed wrong, but the last two, which mutations proved: a wrong
   frame count in the install and a cue without its duration, each caught; then the cases the mutation pass wrote,
   § Proved by mutation, the buffer player; then the loop's edges, each seen red first or proved by mutation; then an
-  ended source's silence, seen red first; then a rate or a detune not finite, seen red first, 2026-12-24):
+  ended source's silence, seen red first; then a rate or a detune not finite, seen red first, 2026-12-24; then four
+  hundred at random, which held before its frames were read in runs and hold after, 2026-12-27):
+  - four hundred sources at random, of one to three channels of noise, 1 to 900 frames at 48, 44.1, 24 or 96 kHz, one in
+    four holding an infinity, at a rate of 0 or from a sixteenth to forty of either sign, whole or not, looping or not, whole or
+    between points, from an offset and a start on a frame or between two, for a duration or to its end: 1,024 frames of
+    each to the bit Web Audio's playback worked one frame at a time;
   - the options take Web Audio's defaults;
   - a make sends `made buffer source 0:1 at rate 2 detune -300`, its parameters start at 2 and −300, their defaults
     are 1 and 0, and it has no input and one output;
@@ -8823,3 +8833,27 @@ paths it is in already, since a key's drive counts up to 1.
   compressor's input, or wired or fed by nothing, or fed at the other place, or marked as fed there; one not holding its
   effect, not kept, answering its own bus as its return, or counted before it is wired; a send wired to no return; and
   a mix not told of a change.
+
+### The render's sample loops (AUD-55, 2026-12-27)
+
+A buffer's frames read in runs change no sample, so its case could not be red first: `buffer-source: four hundred at
+random` held on the engine before the change and holds after it, and a read before the buffer, found on the way, was seen
+red first (the `pause` cases).
+
+**42 mutations of the runs, their use, their reads, the gain and the panners: 42 caught** (`.scratch/aud55/mutate.py`,
+as step 6b's). The first run caught 39. One had been refused by kama and was put another way. A run taken with no room
+left was caught once the random sources play at a rate of 0 too. And a gain given to a block's first channel alone passed
+every case there was: no case held a gain other than 1 over more than one channel, and `gain: every channel is
+multiplied` does now.
+- **The run** (9): up to its limit, past it, or a frame too many; backwards, or from before the buffer; taken with no
+  room, or for the whole quantum; and its frames counted without its step.
+- **Where one is taken** (8): of a down-mixed buffer or one with a duration; to the buffer's end in a loop, or past what
+  is left of the quantum; written at the quantum's start, read again, or its playhead left; and a frame before the
+  buffer heard.
+- **Its reads** (15): copied at a step other than 1, from between frames, or from the buffer's start; one channel in every
+  one, every channel into the first, the last left out, or each from where the last ended; a whole frame read on a line,
+  a line read as its frame below, or worked in float64; a playhead still, worked from the run's start, a frame short, or
+  lost; and its block not cleared.
+- **The gain** (6): one moving held at its first value, or a frame early, or never worked; one held not given; and the
+  first channel alone.
+- **The panners** (4): a right channel written over the left, and one moving held through the quantum.

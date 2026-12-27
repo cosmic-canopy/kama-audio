@@ -45,7 +45,6 @@ off and comes back where its clock says (2026-12-23).
 | AUD-33 | **Spatial sound on a standalone headset**: Ambisonics turned by the head's pose, natively on Android and on WebXR | [detail](ROADMAP_DETAIL.md#headset) |
 | AUD-34 | **A synth on MIDI**: oscillators, noise, envelopes and modulators, a-rate parameters, the waveshaper and modulation effects, polyphony, MIDI in as stamped frames, and a program's processor registered by name | [detail](ROADMAP_DETAIL.md#synth) |
 | AUD-35 | **A multitrack session**: tracks as clip players with inserts, faders, sends and sidechains; latency compensation; EQ, the limiter and dither; loudness and true peak; recording; render workers; and a bounce | [detail](ROADMAP_DETAIL.md#session) |
-| AUD-55 | **The render's other sample loops, vectorized**: the gain's, a buffer's and the panners', each reading its block through the engine's table at every sample, through plain pointers as the mix's since AUD-30's step 6b, which took about 23 % off the render's instructions. Every golden held | [detail](ROADMAP_DETAIL.md#sfx) |
 
 ## LATER: the state of the art, as programs ask
 

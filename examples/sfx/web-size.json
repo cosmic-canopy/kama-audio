@@ -507,6 +507,18 @@
           },
           "code": 226362,
           "why": "AUD-55: a buffer's frames read in runs beside the frames an end or a wrap needs alone, and its, the gain's and the panners' loops over plain pointers, which clang unrolls: 85 % off the instructions of the loop's render and 33 % off sfx's. The page build carries the engine twice, in the page and in its worklet."
+        },
+        {
+          "date": "2026-12-27",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 155254,
+            "sfx.js": 13948,
+            "sfx-worklet.js": 62196
+          },
+          "code": 231398,
+          "why": "AUD-30's second part, step 6c, snapshots (decision 133): a mixer's update turns its snapshots and sends their fades, linked whether or not the program makes one, about 4.6 KB of the page build and 4.9 isolated; a gain's second parameter and a ramp after the last, the engine's, the rest. sfx makes no snapshot until step 6f."
         }
       ]
     },
@@ -974,6 +986,17 @@
           },
           "code": 164396,
           "why": "AUD-55: a buffer's frames read in runs beside the frames an end or a wrap needs alone, and its, the gain's and the panners' loops over plain pointers, which clang unrolls: 85 % off the instructions of the loop's render and 33 % off sfx's."
+        },
+        {
+          "date": "2026-12-27",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 155992,
+            "sfx.js": 13745
+          },
+          "code": 169737,
+          "why": "AUD-30's second part, step 6c, snapshots (decision 133): a mixer's update turns its snapshots and sends their fades, linked whether or not the program makes one, about 4.6 KB of the page build and 4.9 isolated; a gain's second parameter and a ramp after the last, the engine's, the rest. sfx makes no snapshot until step 6f."
         }
       ]
     }

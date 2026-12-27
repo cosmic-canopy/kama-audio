@@ -335,6 +335,11 @@ kyoten's fps example (KYR-65).
        with a fade in and a fade out, started and stopped by the program or by a bus's voices while any sounds,
        several at once adding in dB, each change sent by the lower tier's ramps from where it lands (decision 108).
        AUD-31's snapshots grow the same object. FEATURES: Ducking, its snapshot.
+       *Built 2026-12-27 (SPEC.md § Snapshots, § A change from now): a change is a gain's second parameter, after the
+       level the program sets, and a fade is sent whole, a ramp from now and others after it, each corner where a
+       fade ends, so the audio side runs it though the program stalls. A snapshot's starts are counted, `stopAll`
+       ending them all, and a voice is weighed by it as far as it has faded. FEATURES' Ducking row stays planned until
+       sfx uses one, 6f.*
      - **6d. game parameters:** a named value, the mixer's, an emitter's or a voice's, a voice's over its emitter's
        over the mixer's; curves mapping it to a bus's level, a send's level, a sound's level and pitch and an effect's
        parameter, worked at each update before the voices are weighed, with a seek speed; continuous, discrete and

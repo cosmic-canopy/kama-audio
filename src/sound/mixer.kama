@@ -76,6 +76,9 @@
 //   meter's time below 0 or not finite; no
 //   room in its memory for its state or its master's is `OutOfMemory`, all drawn before the graph is asked for anything;
 //   a context with no room for the master or for a voice node answers as the graph does, what was made for it dropped.
+// - **Its `update()` turns its snapshots** (decision 133) once the frame's voices are started, so a voice begun this
+//   frame turns on what its bus triggers from its first frame: `audio::mix::Snapshots`, one block it holds, keeps each
+//   snapshot made on it, and sends each level they change the ramps its fades make.
 // - **Levels are linear gains** (decision 104), as the graph's `GainNode` is: `gainOf(decibels:)` and
 //   `decibelsOf(gain:)` convert, 20·log10 of the gain, so 0 dB is a gain of 1 and a gain of 0 minus infinity dB.
 
@@ -83,7 +86,7 @@ import { audio::BaseAudioContext, audio::AudioError, audio::AudioMemory, audio::
          audio::AudioBuffer, audio::VoiceNode, audio::VoiceOptions, audio::DistanceModelType, audio::MeterNode,
          audio::MeterOptions,
          audio::AudioListener, audio::distanceGain, audio::mix::MixerState, audio::mix::MixerKey, audio::mix::EmitterPlace,
-         audio::mix::UNWIRED, audio::mix::GONE,
+         audio::mix::UNWIRED, audio::mix::GONE, audio::mix::SnapshotState, audio::mix::Snapshots,
          audio::mix::finite, audio::mix::countable, audio::mix::inRange, audio::rt::SlotTable, audio::rt::CapacityError,
          audio::rt::slotOf, audio::graph::frameAt, audio::graph::meterTimesIn, SoundMixer, Sound, StealRule, VirtualReturn,
          Bus, BusOptions, Emitter,
@@ -669,6 +672,12 @@ type resource VoiceRow {
 
     public const fn bool started() { return this.begun; }
 
+    // An update of `stamp` finds whether it sounds, for the snapshots its bus turns on (decision 133): on a voice node,
+    // started and not paused, it marks its bus and those above it.
+    public fn void soundsAt(int64 stamp) {
+        if (this.real() && this.begun && !this.paused) { this.out.soundsAt(key: MixerKey.mint(), stamp: stamp); }
+    }
+
     // The frame its first playback started on, once an update read it (decision 111): its own start's, as its end is,
     // the one it came back with not counted; none before.
     public const fn Optional<int64> startFrame() {
@@ -963,6 +972,7 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
     isize waitCount = 0;                               // of those, the chosen on no voice node, at the front once ranked
     int64 plays = 0;                                   // the plays taken: each voice's order
     Rng picks;                                         // what every play's random picks draw from, in play order
+    Snapshots snapshots;                               // its snapshots, each until dropped and faded out (decision 133)
     InlineArray<float32>#(9) heardFrom = [0; (9)];     // the listener as last set: position, forward and up (decision 110)
     InlineArray<float32>#(9) sentTo = [0; (9)];        // the listener as last moved
     float32 listenerGlide = 0.01;                      // the seconds a move of the listener glides over
@@ -1080,6 +1090,7 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
         this.busy = give busy;
         this.ranks = give ranks;
         this.picks = streamOf(seed: options.seed);
+        this.snapshots = Snapshots.make(memory: options.memory);
         // Its record of the listener starts where the context's is.
         isize i = 0;
         while (i < 9) {
@@ -1132,17 +1143,19 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
     }
 
     // A frame's work (decision 10): the listener and each voice at an emitter moved; the voices weighed, each real one
-    // not chosen gone virtual, and each chosen that is not given a voice node and started (decisions 116 and 126); then
-    // the context's update, then the upper tier's: each voice freed before its start was read takes it now (decision
-    // 111); each voice whose playback the update read as ended is freed, and each virtual one-shot whose clock passed its
-    // buffer's end, its slot free at its next generation; each voice node whose playback's end it read is at rest, free
-    // for a play; and each at rest wired into a bus since dropped is cut from it.
+    // not chosen gone virtual, and each chosen that is not given a voice node and started (decisions 116 and 126); its
+    // snapshots turned on or off, and their fades sent (decision 133); then the context's update, then the upper
+    // tier's: each voice freed before its start was read takes it now (decision 111); each voice whose playback the
+    // update read as ended is freed, and each virtual one-shot whose clock passed its buffer's end, its slot free at
+    // its next generation; each voice node whose playback's end it read is at rest, free for a play; and each at rest
+    // wired into a bus since dropped is cut from it.
     public fn void update() {
         this.workedCount = 0;
         this.moveListener();
         this.followEmitters();
         this.rank();
         this.startPlays();
+        this.turnSnapshots();
         this.held.update();
         int64 now = this.frameNow();
         // Each walk is over its list (AUD-53), and one that leaves it takes the last listed into its place, visited next.
@@ -1183,6 +1196,28 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
             if (rest) { this.busy.leave(item: seat); } else { k = k + 1; }
         }
         if (this.sounds.anyGone()) { this.cutGone(); }
+    }
+
+    // The snapshots turned on and off (decision 133), once the frame's plays have started, so a voice turns one on in the
+    // update that starts it: with one a bus's voices turn on, each voice that sounds marks its bus and those above it, then
+    // each level whose way changed is sent it, to land in the flush that follows. A gain that moved is a change of the
+    // mix, by which the next update weighs each voice.
+    private unsafe fn void turnSnapshots() {
+        if (!this.snapshots.any()) { return; }
+        int64 stamp = this.sounds.nextSerial();
+        if (this.snapshots.triggers()) {
+            isize i = 0;
+            while (i < this.live.count()) {
+                this.workedCount = this.workedCount + 1;
+                match (this.voices[this.live.at(index: i)]) {
+                    case Some(value: v): v.soundsAt(stamp: stamp);
+                    case None: {}
+                };
+                i = i + 1;
+            }
+        }
+        bool louder = this.snapshots.turn(frame: this.frameNow(), rate: this.held.sampleRate(), stamp: stamp);
+        if (louder) { this.sounds.mixChanged(); }
     }
 
     // The context's frame, as its last update read it: its `currentTime` in frames.
@@ -1937,6 +1972,12 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
     // mints: the graph's refusal.
     public fn Result<MeterNode, AudioError> meterFor(MixerKey key, MeterOptions options) {
         return MeterNode.make(context: this.held, options: options);
+    }
+
+    // A snapshot kept until its last handle is dropped and it has faded out (`SoundMixer`; decision 133), reached with a
+    // key only the package mints: `OutOfMemory` with no room.
+    public unsafe fn Result<Unit, AudioError> keepSnapshot(MixerKey key, Shared<SnapshotState, AudioMemory> state) {
+        return this.snapshots.keep(state: give state);
     }
 
     // Sets where the listener is (decision 110), Web Audio's `positionX` to `positionZ`: the next update moves the

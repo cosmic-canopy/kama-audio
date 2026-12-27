@@ -842,8 +842,10 @@ type resource Engine {
                             }
                         }
                         case Gain: {
+                            // Its `gain`, then its snapshots' change, a parameter of its own (decision 133).
                             if (!this.outputs[slot].silent) {
                                 this.applyGain(slot: slot, parameter: this.automation.parameterOf(slot: slot, index: 0));
+                                this.applyGain(slot: slot, parameter: this.automation.parameterOf(slot: slot, index: 1));
                             }
                         }
                         case BufferSource(playbackRate: r, detune: d): { plays = true; }
@@ -1219,10 +1221,12 @@ type resource Engine {
     }
 
     // A gain: every channel of its block, its input, multiplied by its gain's value at each frame, parameter `p`'s: a gain
-    // node's `gain`, and a voice's. A gain held at exactly 1 through the quantum leaves the block as it is, the same bits
-    // its multiply would write: every bus's input is one (decision 129).
+    // node's `gain` and its change, and a voice's `gain`. A gain held at exactly 1 through the quantum leaves the block as
+    // it is, the same bits its multiply would write: every bus's input is one (decision 129), and every change no snapshot
+    // names, which is at rest and costs a quantum this first line (decisions 120 and 133).
     @noheap unsafe fn void applyGain(int64 slot, int64 parameter) {
         int64 p = parameter;
+        if (!this.automation.live(parameter: p) && this.automation.heldOf(parameter: p) == 1) { return; }
         int64 channels = cast<int64>(this.outputs[slot].channels);
         int64 first = this.sampleAt(slot: slot, channel: 0);
         Cursor c = this.automation.cursorAt(parameter: p, frame: this.clock);
@@ -2413,6 +2417,15 @@ type resource Engine {
                 this.nowApplied = this.nowApplied + 1;
                 int64 p = this.parameterFor(id: id, index: i, frame: this.clock);
                 if (p >= 0 && !this.automation.rampFromNow(parameter: p, frame: this.clock, frames: n, value: v, exponential: x)) {
+                    this.refusedCount = this.refusedCount + 1;
+                }
+                this.settle(parameter: p);
+            }
+            case RampAfter(node: id, frames: n, value: v, param: i, exponential: x): {
+                // A ramp from the end of the parameter's last event (decision 133), which a change from now sent before it
+                // left: it takes no frame here, so it is not counted among those.
+                int64 p = this.parameterFor(id: id, index: i, frame: this.clock);
+                if (p >= 0 && !this.automation.rampFromLast(parameter: p, frames: n, value: v, exponential: x)) {
                     this.refusedCount = this.refusedCount + 1;
                 }
                 this.settle(parameter: p);

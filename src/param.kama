@@ -35,6 +35,9 @@ export { AudioParam };
 comptime float32 MOST_POSITIVE = 3.4028234663852886e38;
 
 type resource AudioParam implements Copyable<This>(bare: give) {
+    // The tests' seam into a ramp after the last (decision 133), which the package's snapshots alone send.
+    friend audiotests::rampAfterOn[rampAfter];
+
     NodeHold hold;
     int32 index = 0;
     float32 fallback = 1;
@@ -169,6 +172,12 @@ type resource AudioParam implements Copyable<This>(bare: give) {
     public fn Result<Unit, AudioError> exponentialRampToValue(float32 value, float64 duration) {
         match (this.lockedOut()) { case Some(value: e): { return Result::Err(error: e); } case None: { } };
         return this.hold.rampNow(index: this.index, value: value, duration: duration, exponential: true);
+    }
+
+    // A ramp from the end of the parameter's last event, behind a change from now that has not landed
+    // (`ContextState.rampAfter`).
+    private fn Result<Unit, AudioError> rampAfter(float32 value, float64 duration, bool exponential) {
+        return this.hold.rampAfter(index: this.index, value: value, duration: duration, exponential: exponential);
     }
 
     // A change from now (decision 108): held where its command lands, then from there approaching `target`, by

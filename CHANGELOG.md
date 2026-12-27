@@ -5,6 +5,26 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- Snapshots, and a duck on an event (AUD-30's second part, step 6c, decision 133, 2026-12-27): `Snapshot` and
+  `SnapshotOptions`, new.
+  - A `Snapshot` is a set of level changes on buses and sends, in dB, faded in and out together: the music down while
+    someone speaks, everything but the menu down in a pause. `setBus(bus:, decibels:)` and `setSend(send:, decibels:)`
+    say what it changes, a key's too; `SnapshotOptions` its `fadeIn`, `fadeOut` and `hold`.
+  - `start()` turns it on until `stop()` has been called as often, and `stopAll()` ends every start; `setTrigger(bus:)`
+    has a bus turn it on while a voice sounds on it or on a bus under it, and `clearTrigger()` takes that away.
+    `starts()`, `isOn()` and `intensity()` answer how it stands.
+  - Each change is a gain after the level the program set, which stays its own; changes of one level by several add in
+    dB; and a fade is a straight line in dB that the audio side runs whole, whatever the program's frame does.
+  - A voice is weighed by its buses' and sends' changes as far as they have faded, so music faded below −57 dB gives its
+    voice nodes back.
+  - Held by thirty-two `snapshot` cases, most of them each frame of a scene against its lines worked apart in float64,
+    and the golden `snapshots`; and three more `landing` cases.
+  - Its costs: a mixer 168 bytes more with three buses, 96 on wasm32, and a snapshot's own state as it is made and names
+    its levels, none drawn in an update. sfx, which makes none yet, is 5,036 bytes more of web code on the page build
+    after brotli and 5,341 isolated, since a mixer's update turns whatever snapshots it has, and the loop 468 and 394, a
+    gain's second parameter and a ramp after the last. A gain no snapshot changes costs its render one test a
+    quantum.
+
 - A buffer, a gain and the panners rendered faster, to the same bits (AUD-55, 2026-12-27). Each read its block through
   the engine's table at every sample, which the C compiler could not vectorize; each reads plain pointers now, and a
   buffer's frames are read in runs, up to its next end or wrap. A second of audio takes 85 % fewer instructions on the

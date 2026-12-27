@@ -1612,8 +1612,8 @@ natively. What it built is SPEC.md; how, session by session, follows.
          - *the gate green on the Mac* in four parts at once, 33 minutes: every line of step 5e's, 58 new, 1,019 cases
            natively and 998 on wasm. CI on the first half's `af5daf2`: Windows green, macOS "not acquired by Runner",
            GitHub's capacity again.
-         - *two choices of its building wait for the owner:* a voice weighed by what its keys lower, and a keyed effect
-           kept in its chain (decisions 103 and 133).
+         - *two choices of its building, confirmed by the owner the same day:* a voice weighed by what its keys lower,
+           and a keyed effect kept in its chain (decisions 103 and 133).
        - **AUD-55 built and retired: a buffer's, the gain's and the panners' loops read plain pointers, a buffer's
          frames in runs** (SPEC.md § `audio::AudioBufferSourceNode`).
          - *the loop's render is 85 % fewer instructions a second of audio,* 8,408,689 to 1,224,896, and sfx's 33 %,
@@ -1630,13 +1630,38 @@ natively. What it built is SPEC.md; how, session by session, follows.
            cases natively and 1,001 on wasm, debug and release, every golden matched on every leg. Its two debug Firefox
            runs with `main` in a worker reached their 300 s before printing a line: that bound covers the build too,
            148 s of it at a load of 15. Run again alone, both passed, 16 and 5 cases.
-       - **CI:** `af5daf2` (run 52144415844) and `304aac1` (run 52150720835) green on Linux and Windows; the macOS job got
-         no runner from GitHub either time, so this Mac's gates stand for that leg.
+       - **6c's question asked at its start** (2026-12-27, decision 133): a snapshot's starts are counted, and `stopAll`
+         is the force (`1764bb5`). The two choices of 6b's building were confirmed with it.
+       - **Step 6c built, test-first: snapshots, and the duck on an event** (SPEC.md § Snapshots):
+         `audio::sound::Snapshot`, level changes in dB on buses and sends, faded in and out together, turned on by the
+         program's starts or by a bus's voices.
+         - *a fade is sent whole:* a gain has a second parameter for the change, after the level the program sets, and
+           the graph a ramp that follows the last of a parameter's calls, so a way of several corners meets at each
+           wherever its first lands, and runs though the program stalls.
+         - *held by* thirty-two `snapshot` cases, the first twelve red against a stub, each render within 2 parts in a
+           million of its lines summed apart in float64, forty scenes at random among them; three `landing` cases; and
+           the `snapshots` golden.
+         - *90 mutations, all caught* (SPEC.md § Proved by mutation): 17 of the first 93 were missed. Fourteen have a
+           case or a scene of their own now, and three showed code nothing needed, a guard and a mark, taken out.
+         - *a bug its mutations led to, fixed:* a snapshot dropped while at rest was never looked at again, so its memory
+           stayed with the mixer until another faded.
+         - *its costs:* sfx's web code 5,036 B more on its page build and 5,341 isolated, though it makes no snapshot
+           until 6f, since a mixer's update turns whatever it has; the loop's 468 and 394; sfx's mixer 168 B more
+           natively and 96 on wasm32.
+         - *its gate on this Mac,* in four parts at once, 40 min on a machine kama's own sessions kept loaded: 1,058
+           cases natively and 1,037 on wasm, debug and release, every golden matched on every leg. Two of its debug
+           Firefox runs reached their 300 s, which covers their build too; run again alone, both passed, 16 and 5 cases,
+           in 262 and 223 s. The times read over their records at a load of 11 to 29, so owed still.
+       - **CI:** `af5daf2` (run 52144415844) and `304aac1` (run 52150720835) green on Linux and Windows; the macOS job
+         got no runner from GitHub either time, so this Mac's gates stand for that leg. `cc3aa2f` (run 52158917870)
+         green on all three. Its Linux job counts 1,513,326 instructions a second of audio for the loop, 88 % under the
+         record, and 24,982,528 for sfx, 43 % under; both are recorded from 6c's own run, its gain's second parameter in
+         them.
        - **Next:**
-         1. **AUD-30's second part, step 6, built in its parts** (ROADMAP_DETAIL.md § AUD-30, decision 133): 6c,
-            snapshots and the duck on an event; 6d, game parameters, their curves and kinds laid out first; 6e, built-in
-            parameters, how an emitter gets a velocity asked first; 6f, sfx's uses, asked, which turn FEATURES' Sends
-            and returns, Ducking, Game parameters, Built-in parameters and Meters rows built. The times are owed.
+         1. **AUD-30's second part, step 6, built in its parts** (ROADMAP_DETAIL.md § AUD-30, decision 133): 6d, game
+            parameters, their curves and kinds laid out first; 6e, built-in parameters, how an emitter gets a velocity
+            asked first; 6f, sfx's uses, asked, which turn FEATURES' Sends and returns, Ducking, Game parameters,
+            Built-in parameters and Meters rows built. The times are owed.
 
        **At the session of 2026-12-23** (the owner: "lets start the next session", and a summary of what remains for
        audio in kyoten, with an estimate of sessions; asked step 4's three questions, the owner took the recommended

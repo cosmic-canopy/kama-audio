@@ -26,7 +26,8 @@ import { Tally, named, takes, refuses, rendered, rowsHeldIn, linksHeldIn, backlo
          audio::sound::Sound, audio::sound::Bus, audio::sound::Send, audio::sound::SendOptions, audio::sound::Voice,
          std::collections::DynamicArray };
 
-export { busKeysTests };
+// The snapshots' too (`snapshots_tests.kama`), whose change of a key drives the same compressor.
+export { busKeysTests, duckIn };
 
 // ---- helpers ----------------------------------------------------------------------------------------------------------
 

@@ -13,6 +13,9 @@
 // - A ramp, linear or exponential, over a duration, and a target with a time constant, from now: each held where its
 //   command lands, cutting the parameter's later events, then from the value there; a ramp's start is the event the hold
 //   left there, or a set of that value.
+// - A ramp after the last (decision 133), which a snapshot's fades are sent as: behind a change from now that has not
+//   landed, from the end of the parameter's last event, so a ramp from now and those after it meet at their ends wherever
+//   the first lands.
 // - A parameter's smoothing time makes its `setValue` a linear ramp from now over that time, so a value set each frame
 //   glides from where the last had reached, never stepping and never overshooting; 0, the default, keeps Web Audio's
 //   set. It is the parameter's alone, kept on the program side, and sends no command.
@@ -25,9 +28,9 @@ import { Tally, named, eventsHeldIn, audioEventsIn, timeOf, contextWith, playing
          audio::OfflineAudioContext, audio::AudioContext, audio::AudioError, audio::AudioParam, audio::AudioMemory,
          audio::ConstantSourceNode, audio::ConstantSourceOptions, audio::ManualDevice, audio::RenderRequest,
          expectSent, flushSends, refusedIn, std::math::exp, std::math::pow, audio::OfflineAudioContextOptions,
-         audio::AudioListener, audio::PannerNode, audio::PannerOptions, audio::AudioDestinationNode, countedIn };
+         audio::AudioListener, audio::PannerNode, audio::PannerOptions, audio::AudioDestinationNode, countedIn, backlogRoomIn };
 
-export { landingTests };
+export { landingTests, rampAfterOn };
 
 // ---- helpers ----------------------------------------------------------------------------------------------------------
 
@@ -1194,6 +1197,115 @@ unsafe fn string smoothingPastTheFirst() {
     return reads(param: pz, want: 0.25, what: "positionZ a quarter of the way, frame 512");
 }
 
+// A ramp after `param`'s last, through the package's seam.
+fn Result<Unit, AudioError> rampAfterOn(ref AudioParam param, float32 value, float64 duration, bool exponential) {
+    return param.rampAfter(value: value, duration: duration, exponential: exponential);
+}
+
+// A ramp from now and two after it (decision 133), made together while the audio side has rendered to frame 896 and the
+// program last read 128: from 1, to 0.5 over 128 frames, to 2 over 256, then an exponential to 1 over 256, meet at 1,024,
+// 1,280 and 1,536, each counted from where the first landed; and once it has, the sides count the same events, the ones
+// passed dropped as any are.
+unsafe fn string rampsAfterMeet() {
+    Optional<OfflineAudioContext> got = landingContext();
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<ConstantSourceNode> rc = playing(context: context, offset: 1);
+    ConstantSourceNode c = match (give rc) { case Some(value: n): give n; case None: { return "the constant was refused"; } };
+    AudioParam op = c.offset();
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the start was refused"; } };
+    context.update();
+    ahead(context: context, quanta: 6);
+    string why = takes(r: op.linearRampToValue(value: 0.5, duration: timeOf(frame: 128)), what: "a ramp from now");
+    if (why.isEmpty()) { why = takes(r: rampAfterOn(param: op, value: 2, duration: timeOf(frame: 256), exponential: false), what: "a ramp after it"); }
+    if (why.isEmpty()) { why = takes(r: rampAfterOn(param: op, value: 1, duration: timeOf(frame: 256), exponential: true), what: "a ramp after that"); }
+    if (!why.isEmpty()) { return why; }
+    InlineArray<float32>#(6) want = [1.0, 0.5, 1.25, 2.0, cast<float32>(2.0 * pow(x: 0.5, y: 0.5)), 1.0];
+    InlineArray<isize>#(6) held = [3, 3, 2, 2, 1, 1];   // each ramp's end but those passed, the last kept
+    isize k = 0;
+    while (k < 6) {
+        context.update();
+        isize at = 896 + 128 * k;
+        why = reads(param: op, want: want[k], what: "at frame ${at}");
+        if (why.isEmpty()) { why = counted(context: context, want: held[k], what: "at frame ${at}"); }
+        if (!why.isEmpty()) { return why; }
+        k = k + 1;
+    }
+    int64 refused = refusedIn(context: context);
+    return refused == 0 ? "" : "the audio side refused ${refused} commands";
+}
+
+// A ramp after the last is refused with no change from now waiting, InvalidState; its value or its duration out of range,
+// Range; with no event free, TooManyEvents, the ramp from now before it having taken the last two; and with the backlog
+// full, TooManyCommands; each changing nothing.
+unsafe fn string rampAfterRefusals() {
+    Optional<OfflineAudioContext> got = contextWith(length: 4096, perUpdate: 128, events: 3, ring: 32, backlog: 8);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<ConstantSourceNode> rc = playing(context: context, offset: 1);
+    ConstantSourceNode c = match (give rc) { case Some(value: n): give n; case None: { return "the constant was refused"; } };
+    Optional<ConstantSourceNode> rd = playing(context: context, offset: 1);
+    ConstantSourceNode d = match (give rd) { case Some(value: n): give n; case None: { return "the second constant was refused"; } };
+    AudioParam op = c.offset();
+    AudioParam dp = d.offset();
+    isize sent = flushIn(context: context);
+    float32 nan32 = cast<float32>(0.0 / 0.0);
+    float64 quantum = timeOf(frame: 128);
+    string why = refuses(r: rampAfterOn(param: op, value: 1, duration: quantum, exponential: false), want: "InvalidState", what: "a ramp after none");
+    if (why.isEmpty()) { why = takes(r: op.linearRampToValue(value: 0.5, duration: quantum), what: "a ramp from now"); }
+    if (why.isEmpty()) { why = refuses(r: rampAfterOn(param: op, value: nan32, duration: quantum, exponential: false), want: "Range", what: "one to NaN"); }
+    if (why.isEmpty()) { why = refuses(r: rampAfterOn(param: op, value: 0, duration: quantum, exponential: true), want: "Range", what: "an exponential one to 0"); }
+    if (why.isEmpty()) { why = refuses(r: rampAfterOn(param: op, value: 1, duration: -1.0, exponential: false), want: "Range", what: "one over -1 s"); }
+    if (why.isEmpty()) { why = takes(r: rampAfterOn(param: op, value: 2, duration: quantum, exponential: false), what: "one with one event free"); }
+    if (why.isEmpty()) { why = refuses(r: rampAfterOn(param: op, value: 1, duration: quantum, exponential: false), want: "TooManyEvents", what: "one with none free"); }
+    if (!why.isEmpty()) { return why; }
+    isize held = eventsHeldIn(context: context);
+    isize room = backlogRoomIn(context: context);
+    if (held != 3 || room != 6) { return "the refusals left ${held} events and room for ${room} commands, where 3 and 6 were due"; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the start was refused"; } };
+    int32 u = 0;
+    while (u < 3) { context.update(); u = u + 1; }
+    why = counted(context: context, want: 1, what: "past the ramps");
+    if (why.isEmpty()) { why = reads(param: op, want: 2, what: "past the ramps"); }
+    if (why.isEmpty()) { why = takes(r: op.linearRampToValue(value: 0.5, duration: quantum), what: "a second ramp from now"); }
+    int32 k = 0;
+    while (k < 7 && why.isEmpty()) {
+        why = takes(r: dp.cancelScheduledValues(cancelTime: timeOf(frame: 3500)), what: "a cancel filling the backlog");
+        k = k + 1;
+    }
+    if (why.isEmpty()) { why = refuses(r: rampAfterOn(param: op, value: 1, duration: quantum, exponential: false), want: "TooManyCommands", what: "one with the backlog full"); }
+    if (!why.isEmpty()) { return why; }
+    int64 refused = refusedIn(context: context);
+    return refused == 0 ? "" : "the audio side refused ${refused} commands";
+}
+
+// A ramp after the last whose parameter's events a cancel has taken out by the time it is applied has nothing to start
+// from: each side lets it go, the audio side counting it refused, and the value stays where it was held.
+unsafe fn string rampAfterACancel() {
+    Optional<OfflineAudioContext> got = landingContext();
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Optional<ConstantSourceNode> rc = playing(context: context, offset: 1);
+    ConstantSourceNode c = match (give rc) { case Some(value: n): give n; case None: { return "the constant was refused"; } };
+    AudioParam op = c.offset();
+    float64 quantum = timeOf(frame: 128);
+    string why = takes(r: op.linearRampToValue(value: 0.5, duration: quantum), what: "a ramp from now");
+    if (why.isEmpty()) { why = takes(r: op.cancelScheduledValues(cancelTime: 0.0), what: "a cancel of everything"); }
+    if (why.isEmpty()) { why = takes(r: rampAfterOn(param: op, value: 2, duration: quantum, exponential: false), what: "a ramp after it"); }
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the start was refused"; } };
+    int32 u = 0;
+    while (u < 3) {
+        context.update();
+        why = counted(context: context, want: 0, what: "after the cancel");
+        if (why.isEmpty()) { why = reads(param: op, want: 1, what: "after the cancel"); }
+        if (!why.isEmpty()) { return why; }
+        u = u + 1;
+    }
+    int64 refused = refusedIn(context: context);
+    return refused == 1 ? "" : "the audio side refused ${refused} commands where 1 was due";
+}
+
 unsafe fn void landingTests(ref Tally t) {
     t.verdict(name: "landing: a hold from now holds the value where its command lands, not at the program's playhead",
               why: holdWhereItLands());
@@ -1241,4 +1353,8 @@ unsafe fn void landingTests(ref Tally t) {
               why: smoothingPerParameter());
     t.verdict(name: "landing: a smoothing time past a node's own two parameters is its parameter's alone",
               why: smoothingPastTheFirst());
+    t.verdict(name: "landing: ramps after a ramp from now meet at their ends, each counted from where the first landed", why: rampsAfterMeet());
+    t.verdict(name: "landing: a ramp after the last is refused with none waiting, out of range and out of room, changing nothing",
+              why: rampAfterRefusals());
+    t.verdict(name: "landing: a ramp after the last with every event cancelled before it is let go on each side", why: rampAfterACancel());
 }

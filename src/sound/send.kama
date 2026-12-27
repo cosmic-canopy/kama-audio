@@ -17,8 +17,11 @@
 //   through a send is weighed by it. A key adds nothing to that sum: its bus weighs at least what the key lowers, its
 //   level, and its bus's after the fader, up to 1, times its return's weight (as amended on 2026-12-27). A change of its
 //   level is a change of its mixer's mix, which each bus's weight is worked again after.
+// - **A snapshot changes its level without setting it** (decision 133), as it does a bus's: `level()` stays as the program
+//   set it, and a voice is weighed by both.
 
 import { audio::AudioError, audio::AudioMemory, audio::GainNode, audio::AudioParam, audio::mix::MixerKey, audio::mix::inRange,
+         audio::mix::MixerState, audio::mix::MixLevel, audio::graph::NodeHold,
          Bus, std::memory::Shared, std::memory::replace };
 
 export { Send, SendOptions };
@@ -55,11 +58,13 @@ type resource SendState {
     bool chained = false;      // fed by its bus's chain, a tap (decision 133), rather than by its bus's level
     float32 set = 1;
     float32 glide = 0;
+    Optional<Shared<MixLevel, AudioMemory>> reached;   // its level as snapshots reach it (decision 133), none until one names it
     Optional<Send> next;
 
     public ctor make(Bus into, float32 level, float32 smoothingTime) {
         this.into = give into;
         this.node = Optional::None;
+        this.reached = Optional::None;
         this.set = level;
         this.glide = smoothingTime;
         this.next = Optional::None;
@@ -140,6 +145,31 @@ type resource SendState {
         return r;
     }
 
+    // Its level as set, times its snapshots' change as the mixer's last update worked it (decision 133).
+    const fn float32 levelNow() {
+        return match (this.reached) { case Some(value: x): this.set * x.change(); case None: this.set; };
+    }
+
+    // Its level as snapshots reach it, made at the first that names it: `OutOfMemory` with no room in its mixer's memory.
+    public fn Result<Shared<MixLevel, AudioMemory>, AudioError> mixLevel() {
+        match (this.reached) { case Some(value: x): { return Result::Ok(value: copy x); } case None: {} };
+        Optional<GainNode> mine = this.nodeCopy();
+        GainNode g = match (give mine) { case Some(value: x): give x; case None: { return Result::Err(error: AudioError::InvalidState); } };
+        Result<NodeHold, AudioError> held = NodeHold.of(node: g);
+        NodeHold h = match (give held) { case Ok(value: x): give x; case Err(error: e): { return Result::Err(error: e); } };
+        AudioMemory from = this.into.memoryFor(key: MixerKey.mint());
+        Optional<Shared<MixLevel, AudioMemory>> boxed = try new(allocator: from) MixLevel.make(node: give h);
+        Shared<MixLevel, AudioMemory> made = match (give boxed) {
+            case Some(value: x): give x;
+            case None: { return Result::Err(error: AudioError::OutOfMemory); }
+        };
+        this.reached = Optional::Some(value: copy made);
+        return Result::Ok(value: give made);
+    }
+
+    // Whether the mixer whose state is at `mixer` made it: its return's.
+    public unsafe const fn bool madeBy(UnsafeConstPtr<MixerState> mixer) { return this.into.madeBy(key: MixerKey.mint(), mixer: mixer); }
+
     // Whether its return's mix reaches the bus of `target`'s serial, or a later send's of its bus does (`Bus.reaches`).
     public fn bool reaches(MixerKey key, int64 target, int64 stamp) {
         if (this.into.reaches(key: key, target: target, stamp: stamp)) { return true; }
@@ -152,7 +182,7 @@ type resource SendState {
     public fn float32 heardThrough(float32 level) {
         float32 h = 0;
         if (this.effect == 0) {
-            h = this.set * this.into.heard(key: MixerKey.mint());
+            h = this.levelNow() * this.into.heard(key: MixerKey.mint());
             if (!this.chained) { h = h * level; }
         }
         return h + match (this.next) { case Some(value: n): n.heardFrom(key: MixerKey.mint(), level: level); case None: 0; };
@@ -164,7 +194,8 @@ type resource SendState {
     public fn float32 lowersThrough(float32 level) {
         float32 most = match (this.next) { case Some(value: n): n.lowersFrom(key: MixerKey.mint(), level: level); case None: 0; };
         if (this.effect == 0) { return most; }
-        float32 drive = this.chained ? this.set : this.set * level;
+        float32 own = this.levelNow();
+        float32 drive = this.chained ? own : own * level;
         if (drive > 1) { drive = 1; }
         float32 h = drive * this.into.heard(key: MixerKey.mint());
         return h > most ? h : most;
@@ -251,6 +282,11 @@ type resource Send implements Copyable<This>(bare: give) {
 
     // A copy of its node, or none before it is made.
     public fn Optional<GainNode> nodeFor(MixerKey key) { return this.state.nodeCopy(); }
+
+    // Its level as snapshots reach it (decision 133), and whether the mixer whose state is at `mixer` made it.
+    public fn Result<Shared<MixLevel, AudioMemory>, AudioError> mixLevelFor(MixerKey key) { return this.state.mixLevel(); }
+
+    public unsafe const fn bool madeBy(MixerKey key, UnsafeConstPtr<MixerState> mixer) { return this.state.madeBy(mixer: mixer); }
 
     // Whether its bus's chain feeds it, rather than its bus's level.
     public const fn bool tappedFor(MixerKey key) { return this.state.tapped(); }

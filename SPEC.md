@@ -21,8 +21,8 @@ Decision 31 sets the first cut:
 | Module | What it holds |
 |---|---|
 | `audio` | the lower tier, Web Audio's graph under Web Audio's names, Web Audio the model and never the limit (decision 3): `AudioMemory`, with the callbacks a program's allocator is handed over as (`AllocateFn`, `ReallocateFn`, `DeallocateFn`), `BaseAudioContext`, `OfflineAudioContext`, `OfflineAudioContextOptions`, `AudioError`, `AudioNode`, `AudioDestinationNode`, `AudioParam`, `GainNode`, `ConstantSourceNode`, `ConstantSourceOptions`, `AudioBufferSourceNode`, `AudioBufferSourceOptions`, `PannerNode`, `PannerOptions`, `PanningModelType`, `DistanceModelType`, `distanceGain`, `AudioListener`, `StereoPannerNode`, `StereoPannerOptions`, `AudioBuffer`, `AudioBufferOptions`, its write window (`SamplesWritable`, `ChannelsMut`), `RenderRequest`, `RenderStatus`; the decode, `decodeAudioData`, `DecodeRequest`, `DecodeStatus` and `DecodeOptions`; the real-time context, `AudioContext`, `AudioContextOptions`, `AudioContextState`, `AudioTimestamp` and `AudioPlaybackStats`; and the device it is handed (decisions 53 and 56), `AudioDevice`, `boxDevice`, `DeviceRender`, `DeviceRequest`, `LatencyHint`, `DeviceFormat`, `DeviceError`, `DeviceState`, `DeviceTimestamp`, `DeviceUnderruns`, `DeviceEvent`, `DeviceEventKind`, `ManualDevice`, `ManualDeviceOptions`, the page route's port (`PagePort`, `PageSegment`, `PagePostFn`, `PageReceiveFn`), natively `MiniaudioDevice` and `MiniaudioDeviceOptions`, and on the web `WebAudioDevice` and `WebAudioDeviceOptions` |
-| `audio::sound` | the upper tier (decisions 103 and 104), on the lower tier's public API alone (decision 2): `Mixer`, `MixerOptions`, `Refusal`, `Voice`, `SoundMixer`, `Sound`, `SoundOptions`, `StealRule`, `PickRule`, `VirtualReturn`, `Variation`, `SoundRecord`, `VariationRecord`, `SoundAssets`, `Bus`, `BusOptions`, `Emitter`, `EmitterOptions`, `gainOf` and `decibelsOf` |
-| `audio::mix` | **internal**: what a mixer and the sounds, buses and emitters made from it share, `MixerState`; where an emitter is, `EmitterPlace`, which its voices share past it; `MixerKey`, which `SoundMixer`'s members ask for, so only the package reaches that state; and the upper tier's range checks, `inRange` and `MOST_FLOAT`, `finite` and `countable` |
+| `audio::sound` | the upper tier (decisions 103 and 104), on the lower tier's public API alone (decision 2): `Mixer`, `MixerOptions`, `Refusal`, `Voice`, `SoundMixer`, `Sound`, `SoundOptions`, `StealRule`, `PickRule`, `VirtualReturn`, `Variation`, `SoundRecord`, `VariationRecord`, `SoundAssets`, `Bus`, `BusOptions`, `Send`, `SendOptions`, `Snapshot`, `SnapshotOptions`, `Emitter`, `EmitterOptions`, `gainOf` and `decibelsOf` |
+| `audio::mix` | **internal**: what a mixer and the sounds, buses, emitters and snapshots made from it share, `MixerState`; where an emitter is, `EmitterPlace`, which its voices share past it; a mixer's snapshots, `SnapshotState` and `Snapshots`, and a bus's or a send's level as they reach it, `MixLevel` (§ Snapshots); `MixerKey`, which `SoundMixer`'s members ask for, so only the package reaches that state; and the upper tier's range checks, `inRange` and `MOST_FLOAT`, `finite` and `countable` |
 | `audio::rt` | the real-time primitives that the engine and a program's own DSP share: `Ring`, `Backlog`, `SlotTable`, `SlotArray`, `TripleBuffer`, `OutputClock`, `CapacityError`, `slotOf`, `generationOf` |
 | `audio::dsp` | the DSP that the engine and a program's own share, public for `audio::rt`'s reasons (the tests program, and the DAW and speech packages, reach only public modules): `RateConverter` and `RateError` |
 | `audio::store` | **internal**: `Slots`, the storage under every declared capacity, taken once from the allocator a part is handed and never grown. std's collections cannot serve, since each traps when its allocator has no room (KAMA_GAPS.md KAUD-7). Its indexer masks a ring's counter at the array, and an index already in the array, as every part kept by slot uses, skips the division |
@@ -573,6 +573,11 @@ made:
   - with every row held, as `TooManyNodes`.
 - **A counted resource,** `Copyable` with a bare hand-off that moves, as `@kama/gpu`'s handles are: `copy g` counts its
   row up, a `give` moves the handle without counting, and each drop counts it down.
+- **It has a second parameter no public call names, its change** (decision 133), 1 at its make and multiplied after its
+  `gain`: what the mixer's snapshots change a bus's or a send's level by (§ Snapshots), so the level the program sets
+  stays its own, to glide as it will. It is heard to the bit as a second gain node after the first, and takes nothing
+  more of the context, a node row holding two parameters; at rest at 1, as every gain no snapshot names is, a quantum
+  reads that alone.
 - **The last drop marks the row,** and releases come out in the order the last drops were made. The row stays held
   until the program side reads the audio side's report that the node is freed, so a context whose rows are all held
   refuses a make even after a drop.
@@ -1716,6 +1721,14 @@ device's buffer and so would start the change in the past.
   quanta, never stepping and never past the value set. 0 keeps Web Audio's set. It lives on the program side alone,
   since the ramp carries its frames: `setSmoothingTime` sends nothing and changes no event, a glide under way keeps its
   own, and a node made in a row starts at 0, as the listener's parameters do. A timed call keeps its time.
+- **A ramp may follow the last** (decision 133), which the package sends for its snapshots' fades and no public call
+  does: made behind a change from now that has not landed, it runs from the parameter's last event, its frame and its
+  value, to `value` its own frames on. So a ramp from now and as many after it, made together, are one path whose every
+  corner is where it was asked, counted from wherever the first lands. Its command, `RampAfter`, carries the frames, the
+  value and its shape; it takes no frame where it lands, so it is not numbered among the changes from now, and it waits
+  as one point of the pool, its own event. It is refused as a ramp from now is, one event of room enough, and is
+  `InvalidState` with no change from now waiting; with every event before it cancelled by the time it is applied, each
+  side lets it go, the audio side counting it refused.
 - Each side applies a change from now alike, so the program side's copy of the timeline stays the audio side's.
 - **The audio side says where each landed:** it counts the changes from now it applies, and the snapshot's header
   carries the last four quanta that applied any, each the count through it and its first frame (§ The real-time
@@ -1753,11 +1766,12 @@ device's buffer and so would start the change in the past.
 `LinearRamp` and `ExponentialRamp` their value, `SetTarget` its value and time constant, `Anchor` (a set of the value
 the timeline has at its frame, where the ramp at its `ramp` frame has nothing to start from), `Cancel` and `Hold`; and
 the changes from now, which carry no frame (decision 108): `HoldNow`, `RampNow` its frames, value and shape, and
-`TargetNow` its value and time constant. As text: `set 0:1 param 0 to 0.5 at 900`, `linear … to 1 at 512`,
-`exponential …`, `target … to 2 at 800 over 0.5`, `anchor … at 0 for 512`, `cancel … from 850`, `hold … at 700`,
-`hold … from now`, `linear … to 0.5 over 512 from now`, `exponential … to 2 over 256 from now`,
-`target … to 0.25 over 0.5 from now`. A command is 40 bytes, where it was 24. The audio side refuses, and counts, a parameter's command for a node it does not hold or an
-index the node does not have.
+`TargetNow` its value and time constant; and `RampAfter`, a ramp from now's (decision 133). As text: `set 0:1 param 0 to
+0.5 at 900`, `linear … to 1 at 512`, `exponential …`, `target … to 2 at 800 over 0.5`, `anchor … at 0 for 512`, `cancel
+… from 850`, `hold … at 700`, `hold … from now`, `linear … to 0.5 over 512 from now`, `exponential … to 2 over 256 from
+now`, `target … to 0.25 over 0.5 from now`, `linear … to 2 over 256 after the last`. A command is 40 bytes, where it was
+24. The audio side refuses, and counts, a parameter's command for a node it does not hold or an index the node does not
+have.
 
 The pool adds two (decisions 105 and 106): `Chain(node, chunk)`, a chunk of the pool chained to a node, as text
 `chain 0:1 chunk 0`, and `Assign(node, value, param)`, an attribute's value set at once, as text
@@ -1895,7 +1909,15 @@ The pool adds two (decisions 105 and 106): `Chain(node, chunk)`, a chunk of the 
   - in a context on the tests' poisoned memory, the listener's parameters start at 0; setting a smoothing time sends no
     command; and a node made in the one row a smoothed node was freed from starts at 0, its set read at once;
   - a panner's positionZ, in a chunk of the pool, smoothed while its positionX and positionY keep 0, glides from where its
-    set lands, 0 at 384 and 0.25 at 512, while positionX set at the same moment reads 1 at once.
+    set lands, 0 at 384 and 0.25 at 512, while positionX set at the same moment reads 1 at once;
+  - a linear ramp from now to 0.5 over 128 frames, one after it to 2 over 256 and an exponential one after that to 1
+    over 256, made together while the audio side has rendered to 896 and the program last read 128, on an offset of 1:
+    0.5 at 1,024, 1.25 at 1,152, 2 at 1,280, 2 · 0.5^½ at 1,408 and 1 at 1,536, the sides counting the same events at
+    every update;
+  - a ramp after the last is `InvalidState` with none waiting, `Range` for its value or its duration, `TooManyEvents`
+    with no event free, where one is enough, and `TooManyCommands` with the backlog full, changing nothing;
+  - and with every event cancelled between a ramp from now and one after it, each side lets that one go: neither counts
+    an event, the value stays as held, and the audio side counts one command refused.
 
   The `nodes` cases cover the twenty-five parts (thirty-three since the buffer player's buffers and loops, thirty-four
   since the curve) and
@@ -3075,13 +3097,14 @@ public API alone (decision 2), so a program could build it itself.
   `give`, any type of `BaseAudioContext`, so the mixer's type names it, `Mixer<OfflineAudioContext>` or
   `Mixer<AudioContext>`. It returns `Result<Mixer<C>, Refusal<C>>`.
 - **`update()` is a frame's work:** the listener and each voice at an emitter moved to where they were last set (§
-  Emitters and the listener), the voices kept weighed, each real one not chosen gone virtual and each chosen on no
-  voice node given one and started (§ Virtual voices), the frame's plays among them, then the context's `update()`,
-  then the upper tier's own, so a program's frame is one call, as FMOD Studio's `update()` runs its Core system and
-  miniaudio's `ma_engine` its node graph. The moves, the fades and the starts land in the context's flush that follows.
-  The upper tier's part frees each voice whose playback the context's update read as ended, and each virtual one-shot
-  whose clock passed its buffer's end, puts each voice node whose playback's end it read at rest, and cuts each node at
-  rest from a bus since dropped (§ Voices, § Buses).
+  Emitters and the listener), the voices kept weighed, each real one not chosen gone virtual and each chosen on no voice
+  node given one and started (§ Virtual voices), the frame's plays among them, then each snapshot turned on or off and
+  its fades sent (§ Snapshots), then the context's `update()`, then the upper tier's own, so a program's frame is one
+  call, as FMOD Studio's `update()` runs its Core system and miniaudio's `ma_engine` its node graph. The moves, the
+  fades, the starts and the snapshots' land in the context's flush that follows. The upper tier's part frees each voice
+  whose playback the context's update read as ended, and each virtual one-shot whose clock passed its buffer's end, puts
+  each voice node whose playback's end it read at rest, and cuts each node at rest from a bus since dropped (§ Voices, §
+  Buses).
 - **An update visits what has work, at any capacity** (AUD-53, by decision 120's rule): three lists, each an index's
   place among its members and the members in the order they joined, the last moved into a place one leaves:
   - the voices kept, real, virtual or waiting, joined at a play and left at the voice's free, which the moves, the
@@ -3116,14 +3139,14 @@ public API alone (decision 2), so a program could build it itself.
     one update, and a play waits behind them.
 - **`MixerOptions.make()`** declares what it holds (decision 6): `voiceCapacity`, the voices it renders at once, real,
   each on a voice node, 64 by default (decision 103), at least 1; `virtualCapacity`, the voices it keeps, real and
-  virtual, 512 by default (decisions 116 and 126), at least `voiceCapacity` (§ Virtual voices); `fadeCapacity`, the voices that may fade out at once past those playing, each a
-  voice node more, 16 by default (decision 121), from 0; `soundCapacity`, the sounds held at once, 1,024 by default, at least 1;
-  `busCapacity`, the buses under the master held at once, 64 by default, from 0 (§ Buses); `emitterCapacity`, the
-  emitters held at once, 1,024 by default, from 0 (§ Emitters and the listener); `memory`, the `AudioMemory` its own
-  state and every sound's, bus's and emitter's is drawn from (decision 36), the global heap by default; `seed`, an
-  `Optional<uint64>` its plays' random picks draw from, none by default (§ The picks); and `master`, its master's
-  `BusOptions`, a bus's defaults by default: its level from its first frame, its smoothing time and its meter
-  (§ Buses; decision 132).
+  virtual, 512 by default (decisions 116 and 126), at least `voiceCapacity` (§ Virtual voices); `fadeCapacity`, the
+  voices that may fade out at once past those playing, each a voice node more, 16 by default (decision 121), from 0;
+  `soundCapacity`, the sounds held at once, 1,024 by default, at least 1; `busCapacity`, the buses under the master held
+  at once, 64 by default, from 0 (§ Buses); `emitterCapacity`, the emitters held at once, 1,024 by default, from 0 (§
+  Emitters and the listener); `memory`, the `AudioMemory` its own state and every sound's, bus's, emitter's and
+  snapshot's is drawn from (decision 36), the global heap by default; `seed`, an `Optional<uint64>` its plays' random
+  picks draw from, none by default (§ The picks); and `master`, its master's `BusOptions`, a bus's defaults by default:
+  its level from its first frame, its smoothing time and its meter (§ Buses; decision 132).
 - **Its state is drawn from its memory at its make,** eleven blocks: the bus each voice node is wired into, one a
   node; the block its sounds and buses share; then its voices' ids, their rows and what it keeps of each slot's voice
   last freed (§ Voices, `startFrame`), each sized by `virtualCapacity`; then its voice nodes' records, one a node; then
@@ -3651,7 +3674,8 @@ Godot's and Unity's mixer groups mix theirs (RESEARCH.md § 23.6):
 - **A voice is heard through its buses when a mixer steals** (decision 103; § Limits and stealing): its level times its
   bus's weight. A bus's weight is its level times its parent's weight, the master's its level alone, multiplied from the
   master down in float32, plus each of its sends' paths (§ Sends), and no less than what its keys lower (§ Keys); with
-  no send it is its level times each parent's up to the master's. Each level as last set, read at each steal.
+  no send it is its level times each parent's up to the master's. Each level as last set, read at each steal, times what
+  its snapshots change it by as the last update worked them (§ Snapshots).
 - **Its state is drawn from the mixer's memory** (decision 36), one block, before its nodes are made, so a refusal for
   memory leaves the graph as it was; the master's is drawn at the mixer's make, with the mixer's own. The mixer holds
   at most `busCapacity` buses under the master at once; the master holds no place.
@@ -3750,6 +3774,55 @@ sidechain, Unity's Duck Volume with its Send, Godot's compressor `sidechain` and
   - then a send's into `on` (§ Sends): another mixer's bus, or one whose mix reaches this bus, through its parents,
     their sends and their keys, `InvalidAccess`, and so a send that would close a loop through a key; `OutOfMemory`; and
     the graph's.
+
+### Snapshots
+
+**A set of level changes a game fades in and out together** (decision 133): the music down while someone speaks,
+everything but the menu down while a game is paused, the shots up and the rest down in a fight. FMOD Studio's
+snapshots, Unity's mixer snapshots, Unreal's sound mixes and Wwise's states are this (RESEARCH.md § 24.10).
+- **`Snapshot.make(mixer:, options:)`** makes one, off and changing nothing, and returns `Result<Snapshot, AudioError>`.
+  `SnapshotOptions.make()`: `fadeIn` and `fadeOut`, the seconds it takes from off to on and back, 0.2 by default, 0 a
+  step; and `hold`, the seconds it stays on once its trigger is quiet, 0 by default.
+- **`setBus(bus:, decibels:)` and `setSend(send:, decibels:)`** say what it changes each by while it is on, in dB, in
+  place of what it changed it by before, 0 taking it out. A key's too, how hard it drives its compressor.
+- **A change is a gain of its own after the level the program set** (§ `audio::GainNode`): a bus's is heard by its
+  meter, its parent and its sends after the level, and not by those before it, as if the program had set the level so.
+  The program's level stays as it set it, which `Bus.gain()` and `Send.level()` answer, and may be set, and glide, while
+  a snapshot is heard: neither needs to know of the other.
+- **Changes add, in dB.** A level named by several snapshots is changed by the sum of what each has faded to, whatever
+  order they were made or started in; at most 120 dB either way, a gain a fade can leave, which it cannot leave 0.
+- **It is on while it is started, or while its trigger sounds.** `start()` counts, so two parts of a game may start one
+  without knowing of each other, and it stays on until `stop()` has been called as often; a `stop()` with none does
+  nothing, and `stopAll()` ends every start. `setTrigger(bus:)` has a bus turn it on while a voice sounds on it or on a
+  bus under it, one on a voice node, started and not paused, and for its `hold` after, through the gaps between lines;
+  `clearTrigger()` takes that away. `starts()`, `isOn()` and `intensity()`, how far it is faded in from 0 to 1, answer
+  as of the mixer's last update.
+- **A fade is a straight line in dB over its whole time,** from where the last had reached: one stopped half-way in takes
+  all of its `fadeOut` back. The mixer's update turns it on or off, after the frame's plays have started, so the music
+  begins to fall in the same quantum the line it falls for begins in.
+- **The audio side runs a fade whole.** A sum of straight lines is straight between any two of their ends, and its gain
+  an exponential curve there; so when a snapshot turns, each level it names is sent its whole way to rest at once, a ramp
+  from now to the first end of any fade that changes it and one after the last to each next (§ A change from now). A
+  program whose frame stalls leaves every fade running, in place and by message, and a frame between two turns sends
+  nothing.
+- **A change set while it is heard glides there over 10 ms,** the package's one declick length (decision 109), straight
+  to where its fades will have it by then; one set while it is off waits for its next start.
+- **A way the graph has no room for,** the backlog or the pool of events full, is sent at the next update that has: from
+  where the level has reached to where it would be 10 ms on, then as it would have been.
+- **A voice is weighed by it** when a mixer chooses which are real and which to steal (§ Buses, § Virtual voices): each
+  of its buses' and sends' levels times its change, as far as that had faded at the last update. So music a snapshot has
+  taken below −57 dB gives its voice nodes back, and has them again once it is up.
+- **It names its buses and its sends and keeps none:** one dropped takes its change with it, and a trigger dropped turns
+  nothing on. A snapshot is a counted resource (decision 104), its copies sharing it, and its mixer keeps it until its
+  last handle is dropped and it has faded out.
+- **Its memory is the mixer's** (decision 36): a block for its state; one for its changes, for four, then a block of
+  twice as many as it fills each; one for a bus or a send the first time a snapshot names it, kept until the bus or the
+  send is dropped; and the mixer's list of them, in the same way. An update draws none. Of the graph it takes no row and
+  no connection; of the pool of events, one for each level once a snapshot has changed it, and while it fades one more
+  for each end of a fade ahead.
+- **Its refusals change nothing:** a time below 0, not finite or of more frames than the graph counts, or a change not
+  finite, `Range`; a bus, a send or a trigger of another mixer, `InvalidAccess`; and no room in the mixer's memory,
+  `OutOfMemory`.
 
 ### Emitters and the listener
 
@@ -4075,6 +4148,54 @@ bus into the destination, and the music through a lowpass, a keyed compressor an
 - a context with no connection free, then one: the key's node dropped, no send counted, the compressor free;
 - a voice heard nowhere weighed at what its key lowers, up to the bus it lowers, and at nothing once the key is removed;
 - and a key beside what is heard, or beside another key: the louder weighs, never their sum.
+
+`tests/src/snapshots_tests.kama`, the `snapshot` cases, thirty-two of them and their golden. The first twelve were seen
+red against a stub that changed nothing, one dropped at rest against the code that kept it, and the rest are proved by
+mutation (§ Proved by mutation). A scene plays 0.5 for 4,096 frames on a bus M at 0.8, and each frame of it is held,
+within 2 parts in a million, to M's level times 10 to a twentieth of the sum of straight lines worked apart in float64,
+each a part of a change from one frame to another:
+- −12 dB in over 480 frames and out over 960; 6 dB with fades of 0, a step in the first frame of its update each way;
+- one stopped at 512 frames of a fade of 960, taking all 960 back, then started again at 448 of them, taking all 960;
+- three of one level, −12, −6 and 3 dB, their fades overlapping through each other's ends; and nine at once, the mixer's
+  list of them growing twice;
+- forty scenes at random of four snapshots over M and the master, each turned at random before 32 updates, their fades
+  from 0 to 1,500 frames;
+- starts counted: three starts and two stops stay on, a stop with none is nothing, and `stopAll` ends two; `isOn` and
+  `intensity` read at every update;
+- a voice of 256 frames on its trigger, and one on a bus under it, turning it on in the update that starts them and off
+  in the first after their end, one on M not; and with a hold of 480 frames, two lines inside it one change;
+- a line paused turning it off, resumed on, and stopped off; and one on a trigger at 0, not real, turning nothing on,
+  then on while the trigger is up and off once it is at 0 again;
+- started and triggered at once; its trigger cleared, and set to a quiet bus, its hold of 4,800 frames gone with it;
+- a change set at rest gliding over 480 frames, taken out so, set while off with no glide at its next start, set inside
+  a fade back on its line 480 frames on, and set on a level it had not named; one set on another level leaving this
+  one's way as it was;
+- −100 and −100 dB as −120 and back, 100 and 100 as 120;
+- its last handle dropped, by start and by trigger, fading out, and another started meanwhile added to what is left;
+- a start, a stop, a change taken out and a drop with no fade, with the backlog full, each caught up with an update
+  later over 480 frames; three fades with three events free, two of their ends sent and the third once an update finds
+  two free; and a fade begun where another ends, sent as one way with two free;
+- a scene of every kind of change, held to its lines and to the golden `snapshots`.
+
+Then each to what it says:
+- to the bit, a wave on M at 0.8 gliding to 0.4, sending before its level and after it, with changes on M, on a return
+  and on the send after the level, as gain nodes wired by hand after each level, `gain()` and `level()` as set;
+- to the bit, a key at 1 changed by −20 dB as a key at 0.1;
+- against a voice at 0.25, one on a bus at 1, heard through a send at 1 or by what a key at 1 lowers, is not stolen with
+  no snapshot nor 0.4 of the way to −20 dB, and is once there;
+- a voice changed by −80 dB over 1,280 frames goes virtual at the update after it is below −57 dB, and is real at the one
+  after the stop's; and one at rest at −6 dB set to −80, then to 0, is virtual and real an update after each;
+- in a mixer of two buses, twenty made one after another, each named, its send named, made the trigger and dropped, leave
+  the rows, the connections, the place and the memory as they were, the snapshot on by its start;
+- a copy keeps one on, and six made, dropped and faded out leave the memory the first left; twelve dropped at rest,
+  never started or faded out before, each give theirs back at the next update; six buses named in turn, each taken out
+  again, make the same allocations each; and six named and dropped leave no more than six taken out and dropped;
+- one outliving its mixer answers as it was left, its calls changing nothing;
+- each refusal, and each call that draws memory `OutOfMemory` at every budget short of it, 8 bytes apart, a change of 0
+  dB to a level not named drawing none;
+- an update draws no memory, and at rest, on or off, no parameter ends in a quantum;
+- and on either real-time route, two fades of 480 and 1,440 frames run whole while the device plays 4,096 frames and the
+  program none, the two sides counting the same events after.
 Each render is held to the bit to the same nodes wired by hand: the wave on a bus at 0.5 holding a lowpass, sent at 0.6
 into a return at 0.8 holding a highpass, both under the master of a mixer of one channel:
 - a send is after its bus's level by default, heard as the lowpass into a gain at 0.5, and that gain into a gain at
@@ -8857,3 +8978,43 @@ multiplied` does now.
 - **The gain** (6): one moving held at its first value, or a frame early, or never worked; one held not given; and the
   first channel alone.
 - **The panners** (4): a right channel written over the left, and one moving held through the quantum.
+
+### Snapshots (AUD-30's second part, step 6c, decision 133, 2026-12-27)
+
+The first twelve `snapshot` cases (`tests/src/snapshots_tests.kama`) were red against a stub that changed nothing. The
+rest were written as it was built, or for a mutation.
+
+**90 mutations: 90 caught** (`.scratch/aud30-6c/mutate.py`, as step 6b's). The first runs missed 17 of 93. Fourteen
+have a case or a scene of their own now, and following them all found three things in the code:
+- a snapshot dropped while it was at rest, its state never worked again, stayed in its mixer's memory until another
+  faded. Seen red, then fixed: a last handle's drop has the next update look at it;
+- a level refused its way was guarded from being sent the rest in the same update, which the graph refuses too: taken
+  out;
+- and a snapshot kept a mark of its own beside each change's, to say one was set: taken out, the changes' alone read.
+
+What they changed:
+- **A level's sum and its way** (17): the bound of 120 dB on either side; the glide's length, and one never taken, or
+  taken through the ends inside it; an end of another level's sent, one left due from the frame before, sent twice, on a
+  line rather than a curve, or from now rather than from the last; one refused forgotten, or sent on with no glide; a
+  refusal or a way kept into the next update; and a level's gain never found moved.
+- **What turns it on** (9): any trigger; a stop below none, and a stop of all that ends one; a trigger set or cleared
+  keeping its hold, a hold a frame long or none; and one on with no handle left, or never by its voices.
+- **Its fade** (7): an end reached a frame late; from nothing and not where it had reached, over the part of its time
+  left, or its two times crossed; a turn not worked; and an end sent again where another begins, or a fade of 0 not at
+  all.
+- **Its changes** (17): one set, or named for the first time, not sent; each set gliding while off, never, or for the
+  first alone; every change sent for one; none sent at a turn; one of 0 kept, added, or let go while still owed; one of
+  a dropped level kept, or its place not used again; a mark never cleared; at rest before its end, or though owed; and
+  the list's growth losing its last, or resizing its block.
+- **The mixer's list** (6): what is owed forgotten, or read of the last snapshot alone; a glide read of the first alone;
+  and one let go while it is heard, never, or not once dropped at rest.
+- **The program's calls** (8): each copy, make and drop uncounted; a hold or a fade out not checked; and a bus, a send or
+  a trigger of another mixer taken.
+- **A bus and a send** (6): a change left out of a voice's weight, on a bus, a send or a key; a voice marking its bus
+  alone or those above alone; and a level made at each naming.
+- **The mixer** (6): a voice virtual, not begun or paused counted as sounding; its snapshots turned before the frame's
+  plays or after the context's update; and a voice's weight not worked again as a fade goes on.
+- **The gain and the ramp after the last** (14): one parameter, or the second unheard; at rest at any value left alone,
+  or moving through 1 left so; a value not finite taken, none waiting taken, the backlog's or the pool's room not asked
+  or asked twice; placed from where the first landed, or kept with nothing before it, on the program's side; and on the
+  audio side, from its clock, counted as a landing, its refusal not counted, or after the first event and not the last.

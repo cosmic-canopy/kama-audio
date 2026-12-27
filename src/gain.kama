@@ -2,7 +2,9 @@
 //
 // A node is a counted resource (decisions 4, 34 and 35). Making one takes a row in its context's table; `copy` counts
 // the row up and a `give` moves the handle; each drop counts it down, and the last marks the row, whose release the
-// flush sends. The audio side keeps the node while it can still sound, then frees the row.
+// flush sends. The audio side keeps the node while it can still sound, then frees the row. The engine's gain has a
+// second parameter, multiplied after `gain`, that no public call names: what a mixer's snapshots change a level by
+// (decision 133).
 
 import { audio::graph::NodeHold, audio::graph::NodeKind, audio::graph::NodeLink, audio::graph::ContextKey, AudioNode,
          BaseAudioContext, AudioError, AudioParam };

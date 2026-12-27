@@ -266,7 +266,7 @@ fn string forgedRefused() {
         && forgeChainIn(context: context, node: forged, chunk: 7)
         && forgeChainIn(context: context, node: forged, chunk: 1001)
         && forgeChainIn(context: context, node: forged, chunk: 0)
-        && forgeAssignIn(context: context, node: gain, param: 1, value: 3)
+        && forgeAssignIn(context: context, node: gain, param: 2, value: 3)
         && forgeAssignIn(context: context, node: stranger, param: 0, value: 3)
         && forgeChainIn(context: context, node: forged, chunk: 1007)
         && forgeChainIn(context: context, node: forged, chunk: 5);

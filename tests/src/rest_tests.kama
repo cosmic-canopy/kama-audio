@@ -90,10 +90,11 @@ fn string tookIt(Result<Unit, AudioError> r, const ref string what) {
 
 // ---- a node at rest ---------------------------------------------------------------------------------------------------
 
-// Three gains and four voices never started, 72 parameters with the listener's nine: the quantum their makes land in
-// ends each parameter once and stages each owner's rows, the listener's with them; the next stages them in the
-// snapshot's other copy on the audio side; and from then on a quantum ends nothing, stages nothing and renders the
-// gains and the destination alone. The copy the program side lets go at its update is staged once it comes back.
+// Three gains, of two parameters each (decision 133), and four voices never started, 75 parameters with the listener's
+// nine: the quantum their makes land in ends each parameter once and stages each owner's rows, the listener's with them;
+// the next stages them in the snapshot's other copy on the audio side; and from then on a quantum ends nothing, stages
+// nothing and renders the gains and the destination alone. The copy the program side lets go at its update is staged once
+// it comes back.
 fn string restCostsNothing() {
     string why = "";
     Optional<OfflineAudioContext> made = contextOf(nodes: 32, perUpdate: 128, why: why);
@@ -114,9 +115,9 @@ fn string restCostsNothing() {
     }
     isize sent = flushIn(context: context);
     isize applied = quantumIn(context: context);
-    // Each parameter made is ended once, 72 of them, and a chunk's second where its node has an odd count.
+    // Each parameter made is ended once, 75 of them, and a chunk's second where its node has an odd count.
     int64 first = workOf(context: context, what: ENDED);
-    if (first < 72 || first > 76) { return "the quantum the makes land in ended ${first} parameters, where the 72 made, and no more than their chunks' 76, were due"; }
+    if (first < 75 || first > 79) { return "the quantum the makes land in ended ${first} parameters, where the 75 made, and no more than their chunks' 79, were due"; }
     why = worked(context: context, ended: first, staged: 8, nodes: 4, moment: "the quantum the makes land in");
     if (!why.isEmpty()) { return why; }
     applied = quantumIn(context: context);

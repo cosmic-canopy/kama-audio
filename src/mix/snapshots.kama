@@ -1,0 +1,534 @@
+// audio::mix, internal: a mixer's snapshots, the level changes they fade in and out together (AUD-30's second part, step
+// 6c; AGENTS.audio.md decision 133). `audio::sound::Snapshot` is a program's handle to one.
+//
+// - **`MixLevel`** is a bus's or a send's level as snapshots reach it: its gain node, whose second parameter is their
+//   change, multiplied after the first, which the program sets; their sum in dB as an update last worked it; and the
+//   last update that found a voice sounding on it, for a bus that turns one on. Drawn from the mixer's memory when a
+//   snapshot first names the bus or the send, which holds it; a snapshot names it weakly, so it keeps neither.
+// - **`SnapshotState`** is what every handle to a snapshot shares: its fade times, its changes, how often it is started,
+//   its trigger, and how far it is faded in, from 0 to 1, a straight line between two frames.
+// - **`Snapshots`** is the mixer's list of them, worked once an update by `turn`. A change is a snapshot's dB times how
+//   far it is in, and a level's changes add, so however many overlap their sum is straight between any two of the frames
+//   their fades end at, and the gain an exponential curve there. So when a snapshot turns on or off, each level it names
+//   is sent its whole way to rest at once: a ramp from where the sum has reached to the first of those frames, and one
+//   from each to the next (`NodeHold.rampAfter`). The audio side runs them from where they land, whatever the program's
+//   frame does.
+
+import { audio::AudioError, audio::AudioMemory, audio::graph::NodeHold, MixerState, std::memory::Shared, std::memory::Weak,
+         std::memory::AllocError, std::collections::DynamicArray, std::math::pow };
+
+export { MixLevel, SnapshotState, Snapshots };
+
+// A gain node's second parameter, its snapshots' change.
+comptime int32 CHANGE = 1;
+
+// The seconds a change set while its snapshot is heard glides over: the package's one declick length (decision 109).
+comptime float64 GLIDE = 0.01;
+
+// The most a level's changes come to, in dB, either way: silence to any ear, and a gain an exponential curve can leave,
+// which it cannot leave 0.
+comptime float64 MOST_CHANGE = 120;
+
+// No frame.
+comptime int64 NEVER = 9223372036854775807;
+
+// The gain of a sum of `decibels`, within `MOST_CHANGE` either way.
+fn float32 gainIn(float64 decibels) {
+    float64 d = decibels > MOST_CHANGE ? MOST_CHANGE : (decibels < -MOST_CHANGE ? -MOST_CHANGE : decibels);
+    return cast<float32>(pow(x: 10.0, y: d / 20.0));
+}
+
+// Room in `list` for one more, or `OutOfMemory`, changing nothing: a full one's items moved to a block of twice as many,
+// in their order, since the package asks its memory to resize none.
+unsafe fn Result<Unit, AudioError> roomForOne<T>(ref DynamicArray<T, AudioMemory> list, AudioMemory memory) {
+    isize count = list.length();
+    if (count < list.capacity()) { return Result::Ok(value: Unit::Unit); }
+    DynamicArray<T, AudioMemory> wider = DynamicArray::<T, AudioMemory>.withAllocator(allocator: memory);
+    Result<Unit, AllocError> room = wider.tryReserve(n: count < 2 ? 4 : count * 2);
+    match (room) { case Ok(value: u): {} case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); } };
+    while (list.length() > 0) { wider.add(item: list.remove(index: 0)); }
+    list = give wider;
+    return Result::Ok(value: Unit::Unit);
+}
+
+type resource MixLevel {
+    NodeHold node;
+    float64 sum = 0;          // its changes' sum in dB, at the frame being worked
+    float32 factor = 1;       // the gain they came to as the last update worked them, which weighs a voice
+    bool stale = false;       // whether this update sends it its way again
+    bool glides = false;      // whether it is first taken over `GLIDE` to where it would have been
+    bool due = false;         // whether a fade of a snapshot naming it ends at the frame being worked
+    bool refused = false;     // whether the graph had no room for its way in this update's sending
+    bool owed = false;        // whether it had none in the last's: sent again at the next update
+    int64 sentTo = -1;        // how far its way is sent, in frames from now, -1 for none yet
+    int64 soundedAt = 0;      // the last update, by its stamp, that found a voice sounding on it or under it
+
+    public ctor make(NodeHold node) { this.node = give node; }
+
+    // What names it among a snapshot's changes: its node's id, no other level's.
+    public const fn int64 id() { return this.node.id(); }
+
+    // The gain its snapshots' changes come to, as the last update worked them.
+    public const fn float32 change() { return this.factor; }
+
+    public fn void soundsAt(int64 stamp) { this.soundedAt = stamp; }
+
+    public const fn bool soundedIn(int64 stamp) { return this.soundedAt == stamp; }
+
+    // An update's sending begins, however many changes name it: only what the last had no room for is stale.
+    public fn void begin() {
+        this.stale = this.owed;
+        this.glides = this.owed;
+        this.refused = false;
+        this.sentTo = -1;
+    }
+
+    // An update's sending ends: what it had no room for is owed.
+    public fn void close() { this.owed = this.refused; }
+
+    // Its way is sent again this update, first over `GLIDE` with `glides`.
+    public fn void spoil(bool glides) {
+        this.stale = true;
+        if (glides) { this.glides = true; }
+    }
+
+    // A frame's working begins: nothing summed, no fade's end found there.
+    public fn void zero() {
+        this.sum = 0;
+        this.due = false;
+    }
+
+    // A snapshot's change of `by` dB there, `ends` whether its fade ends there.
+    public fn void add(float64 by, bool ends) {
+        this.sum = this.sum + by;
+        if (ends) { this.due = true; }
+    }
+
+    // Its way sent on to its sum at `offset` frames from now, when it is stale and a line of its sum ends there: from
+    // where its change has reached to begin with, then from where the last left it. One that glides goes to where it would
+    // be in `glide` frames first, past any end before that. A graph with no room for one end has none for those after it.
+    public fn void sendTo(int64 offset, int64 glide, float64 rate) {
+        if (!this.stale) { return; }
+        bool wanted = this.glides && offset <= glide ? offset == glide : this.due;
+        if (!wanted || offset <= this.sentTo) { return; }
+        float32 to = gainIn(decibels: this.sum);
+        Result<Unit, AudioError> r = this.sentTo < 0
+            ? this.node.rampNow(index: CHANGE, value: to, duration: cast<float64>(offset) / rate, exponential: true)
+            : this.node.rampAfter(index: CHANGE, value: to, duration: cast<float64>(offset - this.sentTo) / rate, exponential: true);
+        match (r) {
+            case Ok(value: u): { this.sentTo = offset; }
+            case Err(error: e): { this.refused = true; }
+        };
+    }
+
+    public const fn bool glidesNow() { return this.glides; }
+
+    public const fn bool owes() { return this.owed; }
+
+    // The gain its sum comes to, kept: whether it moved.
+    public fn bool settle() {
+        float32 now = gainIn(decibels: this.sum);
+        bool moved = now != this.factor;
+        this.factor = now;
+        return moved;
+    }
+}
+
+// One of a snapshot's changes: the level it names, weakly, by how many dB, and whether that was set since an update sent it.
+type resource Change {
+    Weak<MixLevel, AudioMemory> level;
+    int64 named = 0;
+    float64 by = 0;
+    bool moved = true;
+
+    public ctor make(Weak<MixLevel, AudioMemory> level, int64 id, float64 by) {
+        this.level = give level;
+        this.named = id;
+        this.by = by;
+    }
+
+    public const fn int64 id() { return this.named; }
+
+    public const fn float64 decibels() { return this.by; }
+
+    // Set to `by` dB.
+    public fn void set(float64 by) {
+        this.by = by;
+        this.moved = true;
+    }
+
+    public const fn bool wasSet() { return this.moved; }
+
+    public fn void taken() { this.moved = false; }
+
+    // Its level, or none once its bus or its send is gone.
+    public unsafe fn Optional<Shared<MixLevel, AudioMemory>> reach() { return this.level.tryUpgrade(); }
+}
+
+// Whether a voice sounded at `level`, as the update of `stamp` found, or, its bus gone, none did.
+fn bool soundsIn(Optional<Shared<MixLevel, AudioMemory>> level, int64 stamp) {
+    return match (level) { case Some(value: x): x.soundedIn(stamp: stamp); case None: false; };
+}
+
+type resource SnapshotState {
+    Shared<MixerState, AudioMemory> mixer;
+    int64 fadeIn = 0;           // its fades and its hold, in frames
+    int64 fadeOut = 0;
+    int64 hold = 0;
+    int64 handles = 0;          // the program's handles to it
+    isize started = 0;          // the starts no stop has ended
+    Optional<Weak<MixLevel, AudioMemory>> trigger;   // the bus whose voices turn it on
+    int64 heardAt = -1;         // the frame of the last update that found one sounding there, -1 for none
+    bool on = false;            // whether the last update left it on
+    float64 from = 0;           // how far in it was at `begun`, on a straight line to `to` at `end`
+    float64 to = 0;
+    int64 begun = 0;
+    int64 end = 0;
+    float64 reached = 0;        // how far in it was at the last update
+    bool turned = false;        // whether the last update turned it on or off
+    bool settled = true;        // whether nothing of it moves: an update has worked its changes since its fade's end, none
+                                // was set since, and a handle to it is left
+    bool glides = false;        // whether the last update found one set while it was heard
+    DynamicArray<Change, AudioMemory> changes;
+
+    public ctor make(Shared<MixerState, AudioMemory> mixer, int64 fadeIn, int64 fadeOut, int64 hold) {
+        this.changes = DynamicArray::<Change, AudioMemory>.withAllocator(allocator: mixer.memory());
+        this.mixer = give mixer;
+        this.fadeIn = fadeIn;
+        this.fadeOut = fadeOut;
+        this.hold = hold;
+        this.trigger = Optional::None;
+    }
+
+    public const fn AudioMemory memory() { return this.mixer.memory(); }
+
+    // Where its mixer's state is: what tells one mixer from another.
+    public unsafe const fn UnsafeConstPtr<MixerState> mixerAt() { return this.mixer.where(); }
+
+    // A handle of the program's taken, and dropped: with none left it turns off at the next update.
+    public fn void take() { this.handles = this.handles + 1; }
+
+    public fn void letGo() {
+        this.handles = this.handles - 1;
+        if (this.handles == 0) { this.settled = false; }
+    }
+
+    public fn void start() { this.started = this.started + 1; }
+
+    public fn void stop() { if (this.started > 0) { this.started = this.started - 1; } }
+
+    public fn void stopAll() { this.started = 0; }
+
+    public const fn isize starts() { return this.started; }
+
+    public const fn bool isOn() { return this.on; }
+
+    public const fn float32 intensity() { return cast<float32>(this.reached); }
+
+    // Turned on by the voices of the bus at `level`, in place of the one before; and by none.
+    public fn void triggeredBy(Weak<MixLevel, AudioMemory> level) {
+        this.trigger = Optional::Some(value: give level);
+        this.heardAt = -1;
+    }
+
+    public fn void untriggered() {
+        this.trigger = Optional::None;
+        this.heardAt = -1;
+    }
+
+    public const fn bool triggers() { return this.trigger.isSome(); }
+
+    // Its change of `level` set to `by` dB, 0 taking it out, which the next update sends when it is heard: `OutOfMemory`
+    // with no room for one more, and then nothing changes. One of a level since gone gives its place up first.
+    public unsafe fn Result<Unit, AudioError> setChange(Shared<MixLevel, AudioMemory> level, float64 by) {
+        int64 id = level.id();
+        isize gone = -1;
+        isize i = 0;
+        while (i < this.changes.length()) {
+            if (this.changes[i].id() == id) {
+                if (this.changes[i].decibels() == by) { return Result::Ok(value: Unit::Unit); }
+                this.changes[i].set(by: by);
+                this.settled = false;
+                return Result::Ok(value: Unit::Unit);
+            }
+            if (this.changes[i].reach().isNone()) { gone = i; }
+            i = i + 1;
+        }
+        if (by == 0) { return Result::Ok(value: Unit::Unit); }
+        if (gone >= 0) { Change old = this.changes.remove(index: gone); }
+        match (roomForOne(list: this.changes, memory: this.mixer.memory())) {
+            case Ok(value: u): {}
+            case Err(error: e): { return Result::Err(error: e); }
+        };
+        this.changes.add(item: Change.make(level: level.downgrade(), id: id, by: by));
+        this.settled = false;
+        return Result::Ok(value: Unit::Unit);
+    }
+
+    // How far in it is at `frame`: on its line, and at rest past its end.
+    const fn float64 at(int64 frame) {
+        if (frame >= this.end) { return this.to; }
+        return this.from + (this.to - this.from) * (cast<float64>(frame - this.begun) / cast<float64>(this.end - this.begun));
+    }
+
+    // Whether one of its changes was set since an update.
+    const fn bool wasSet() {
+        if (this.settled) { return false; }
+        isize i = 0;
+        while (i < this.changes.length()) {
+            if (this.changes[i].wasSet()) { return true; }
+            i = i + 1;
+        }
+        return false;
+    }
+
+    // An update at `frame` turns it on or off, `stamp` the update's, by which its trigger says whether a voice sounds
+    // there: on while a handle to it is left and it is started, or its trigger sounds, or did within its hold. It fades
+    // from where it is over its whole time. Whether the way of any level it names changes for it.
+    public unsafe fn bool decide(int64 frame, int64 stamp) {
+        bool sounds = match (this.trigger) {
+            case Some(value: w): soundsIn(level: w.tryUpgrade(), stamp: stamp);
+            case None: false;
+        };
+        if (sounds) { this.heardAt = frame; }
+        bool holds = this.heardAt >= 0 && frame - this.heardAt < this.hold;
+        bool want = this.handles > 0 && (this.started > 0 || sounds || holds);
+        float64 before = this.at(frame: frame);
+        this.turned = want != this.on;
+        if (this.turned) {
+            this.on = want;
+            this.from = before;
+            this.to = want ? 1 : 0;
+            this.begun = frame;
+            this.end = frame + (want ? this.fadeIn : this.fadeOut);
+        }
+        this.reached = this.at(frame: frame);
+        this.glides = before > 0 && this.wasSet();
+        if (this.turned) { this.settled = false; }
+        return this.turned || this.glides;
+    }
+
+    public const fn bool isSettled() { return this.settled; }
+
+    // Whether nothing holds it and nothing of it is heard.
+    public const fn bool isGone() { return this.handles == 0 && !this.on && this.settled; }
+
+    // Whether its fade ends at `frame`, one this update sends: past `now`, the update's, or at it, a fade of 0 begun there.
+    const fn bool endsAt(int64 frame, int64 now) { return this.end == frame && (frame > now || this.turned); }
+
+    // That end when it is after `last`, or `NEVER`.
+    public const fn int64 endAfter(int64 last, int64 now) {
+        return this.end > last && this.endsAt(frame: this.end, now: now) ? this.end : NEVER;
+    }
+
+    // ---- its levels, as `Snapshots` works them: one named by several snapshots is reached by each ----
+
+    public unsafe fn void beginLevels() {
+        isize i = 0;
+        while (i < this.changes.length()) {
+            match (this.changes[i].reach()) { case Some(value: x): x.begin(); case None: {} };
+            i = i + 1;
+        }
+    }
+
+    // Each whose way changes for it, turned, or its change set while it is heard, which glides there. Whether any it names
+    // glides.
+    public unsafe fn bool spoilLevels() {
+        bool any = false;
+        isize i = 0;
+        while (i < this.changes.length()) {
+            bool set = this.glides && this.changes[i].wasSet();
+            match (this.changes[i].reach()) {
+                case Some(value: x): {
+                    if (set || this.turned) { x.spoil(glides: set); }
+                    if (x.glidesNow()) { any = true; }
+                }
+                case None: {}
+            };
+            i = i + 1;
+        }
+        return any;
+    }
+
+    public unsafe fn void zeroLevels() {
+        isize i = 0;
+        while (i < this.changes.length()) {
+            match (this.changes[i].reach()) { case Some(value: x): x.zero(); case None: {} };
+            i = i + 1;
+        }
+    }
+
+    // What it changes each by at `frame`.
+    public unsafe fn void addLevels(int64 frame, int64 now) {
+        float64 depth = this.at(frame: frame);
+        bool ends = this.endsAt(frame: frame, now: now);
+        isize i = 0;
+        while (i < this.changes.length()) {
+            float64 by = this.changes[i].decibels() * depth;
+            match (this.changes[i].reach()) { case Some(value: x): x.add(by: by, ends: ends); case None: {} };
+            i = i + 1;
+        }
+    }
+
+    public unsafe fn void sendLevels(int64 offset, int64 glide, float64 rate) {
+        isize i = 0;
+        while (i < this.changes.length()) {
+            match (this.changes[i].reach()) { case Some(value: x): x.sendTo(offset: offset, glide: glide, rate: rate); case None: {} };
+            i = i + 1;
+        }
+    }
+
+    // Whether any is owed its way.
+    public unsafe fn bool closeLevels() {
+        bool owes = false;
+        isize i = 0;
+        while (i < this.changes.length()) {
+            match (this.changes[i].reach()) {
+                case Some(value: x): {
+                    x.close();
+                    if (x.owes()) { owes = true; }
+                }
+                case None: {}
+            };
+            i = i + 1;
+        }
+        return owes;
+    }
+
+    // What an update leaves of it at `frame`, once each level's sum there is worked: whether any level's gain moved. A
+    // change of 0 dB is let go, and one of a level that is gone; and it is settled past its fade's end, none of its levels
+    // owed its way.
+    public unsafe fn bool settleLevels(int64 frame) {
+        bool stirred = false;
+        bool owes = false;
+        isize i = 0;
+        while (i < this.changes.length()) {
+            bool drops = this.changes[i].decibels() == 0;
+            match (this.changes[i].reach()) {
+                case Some(value: x): {
+                    if (x.settle()) { stirred = true; }
+                    if (x.owes()) {
+                        owes = true;
+                        drops = false;
+                    }
+                }
+                case None: { drops = true; }
+            };
+            if (drops) {
+                Change old = this.changes.remove(index: i);
+            } else {
+                this.changes[i].taken();
+                i = i + 1;
+            }
+        }
+        this.settled = frame >= this.end && !owes;
+        return stirred;
+    }
+}
+
+type resource Snapshots {
+    AudioMemory memory;
+    DynamicArray<Shared<SnapshotState, AudioMemory>, AudioMemory> list;
+    bool owes = false;   // whether a level had no room for its way at the last update
+
+    public ctor make(AudioMemory memory) {
+        this.list = DynamicArray::<Shared<SnapshotState, AudioMemory>, AudioMemory>.withAllocator(allocator: memory);
+        this.memory = memory;
+    }
+
+    // `state` kept until its last handle is dropped and it has faded out: `OutOfMemory` with no room, changing nothing.
+    public unsafe fn Result<Unit, AudioError> keep(Shared<SnapshotState, AudioMemory> state) {
+        match (roomForOne(list: this.list, memory: this.memory)) {
+            case Ok(value: u): {}
+            case Err(error: e): { return Result::Err(error: e); }
+        };
+        this.list.add(item: give state);
+        return Result::Ok(value: Unit::Unit);
+    }
+
+    public const fn bool any() { return this.list.length() > 0; }
+
+    // Whether a bus's voices turn any of them on.
+    public const fn bool triggers() {
+        isize i = 0;
+        while (i < this.list.length()) {
+            if (this.list[i].triggers()) { return true; }
+            i = i + 1;
+        }
+        return false;
+    }
+
+    // An update's work on them at `frame`, the graph's frame it goes by, `stamp` the update's, which marks each bus a voice
+    // sounds on: each turned on or off, each level whose way changes sent it, and each let go that nothing holds and
+    // nothing hears. Whether any level's gain moved since the last.
+    public unsafe fn bool turn(int64 frame, float32 rate, int64 stamp) {
+        bool sends = this.owes;
+        bool works = false;
+        isize i = 0;
+        while (i < this.list.length()) {
+            if (this.list[i].decide(frame: frame, stamp: stamp)) { sends = true; }
+            if (!this.list[i].isSettled()) { works = true; }
+            i = i + 1;
+        }
+        if (sends) { this.send(now: frame, rate: cast<float64>(rate)); }
+        if (!works) { return false; }
+        this.sumAt(frame: frame, now: frame);
+        bool moved = false;
+        i = 0;
+        while (i < this.list.length()) {
+            if (this.list[i].settleLevels(frame: frame)) { moved = true; }
+            if (this.list[i].isGone()) {
+                Shared<SnapshotState, AudioMemory> old = this.list.remove(index: i);
+            } else {
+                i = i + 1;
+            }
+        }
+        return moved;
+    }
+
+    // Each level's sum at `frame`, and whether a line of it ends there.
+    unsafe fn void sumAt(int64 frame, int64 now) {
+        isize i = 0;
+        while (i < this.list.length()) { this.list[i].zeroLevels(); i = i + 1; }
+        i = 0;
+        while (i < this.list.length()) { this.list[i].addLevels(frame: frame, now: now); i = i + 1; }
+    }
+
+    // Each level whose way changed at `now` sent all of it: the frames any fade ends at and the glide's, in order, each
+    // level's sum worked at each, and the level sent there when it is one of its own.
+    unsafe fn void send(int64 now, float64 rate) {
+        isize i = 0;
+        while (i < this.list.length()) { this.list[i].beginLevels(); i = i + 1; }
+        bool glides = false;
+        i = 0;
+        while (i < this.list.length()) {
+            if (this.list[i].spoilLevels()) { glides = true; }
+            i = i + 1;
+        }
+        int64 glide = cast<int64>(GLIDE * rate + 0.5);
+        int64 last = now - 1;
+        while (true) {
+            int64 next = glides && now + glide > last ? now + glide : NEVER;
+            i = 0;
+            while (i < this.list.length()) {
+                int64 e = this.list[i].endAfter(last: last, now: now);
+                if (e < next) { next = e; }
+                i = i + 1;
+            }
+            if (next == NEVER) { break; }
+            this.sumAt(frame: next, now: now);
+            i = 0;
+            while (i < this.list.length()) {
+                this.list[i].sendLevels(offset: next - now, glide: glide, rate: rate);
+                i = i + 1;
+            }
+            last = next;
+        }
+        this.owes = false;
+        i = 0;
+        while (i < this.list.length()) {
+            if (this.list[i].closeLevels()) { this.owes = true; }
+            i = i + 1;
+        }
+    }
+}

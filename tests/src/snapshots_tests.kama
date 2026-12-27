@@ -1,0 +1,1794 @@
+// snapshot: level changes a mixer fades in and out together, audio::sound::Snapshot (AUD-30's second part, step 6c;
+// AGENTS.audio.md decision 133).
+// - A change is a gain of its own after the level the program set: a bus's reaches its sends after the level, its meter and
+//   its parent, and not its sends before the level, to the bit as a gain node wired by hand; and a level set while one is
+//   heard glides as ever.
+// - A fade is a straight line in dB, over its whole time from where the last had reached; changes of one level add, every
+//   frame of however many overlapping fades held to the sum of their lines, worked here in float64 for each frame alone.
+// - It is on while it is started more often than stopped, or while a voice sounds on its trigger or on a bus under it, one
+//   the mixer renders and not paused, and for its hold after; `stopAll` ends every start.
+// - A change set while it is heard glides there over 10 ms, 0 taking it out; one the graph has no room for is sent at the
+//   next update, from where the last had reached to where it would be 10 ms on, then as it would have been.
+// - A voice is weighed by it as far as it had faded at the last update, a bus's change and a send's.
+// - It keeps no bus and no send; its last handle dropped, it fades out and its memory goes back.
+// - The audio side runs a fade whole while the program's frame stalls, on either real-time route.
+// - A refusal changes nothing: a change or a time not finite, or a time below 0, Range; a bus, a send or a trigger of
+//   another mixer, InvalidAccess; no room in the mixer's memory, OutOfMemory.
+
+import { Tally, named, takes, refuses, rowsHeldIn, linksHeldIn, backlogRoomIn, eventsHeldIn, audioEventsIn, countedIn, readyIn,
+         roomFor, byHandOf, atLevel, waveBuffer, waveSoundOf, gainOf, sourceOf, noted, mixerUpdates, playedFrom, sameBits,
+         filledTo, letGoBus, LENGTH, sendAt, sentFrom, busFrom, busInputOf, filledOf, golden, rendered,
+         contextOn, routedOf, drawnFrom, weighedMixer, steadyAt, workedIn, duckIn, audio::DynamicsCompressorNode, optionsAt, playOn, routeIs, realtimeEventsHeldIn, realtimeAudioEventsIn,
+         audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioContext, audio::AudioContextOptions,
+         audio::ManualDevice, audio::AudioError, audio::AudioBuffer, audio::RenderRequest, audio::AudioMemory, audio::AudioParam,
+         audio::GainNode, audio::AudioBufferSourceNode, audio::AudioDestinationNode, audio::sound::Mixer,
+         audio::sound::MixerOptions, audio::sound::Refusal, audio::sound::Sound, audio::sound::SoundOptions,
+         audio::sound::Variation, audio::sound::Bus, audio::sound::BusOptions, audio::sound::Send, audio::sound::SendOptions,
+         audio::sound::Snapshot, audio::sound::SnapshotOptions, audio::sound::Voice, std::collections::DynamicArray,
+         std::math::pow, std::random::Rng };
+
+export { snapshotsTests };
+
+// The sample at `frame` of `channel` in `b`, or -1000 past it.
+unsafe fn float32 sampleOf(ref AudioBuffer b, int32 channel, int64 frame) {
+    InlineArray<float32>#(1) one = [-1000.0; (1)];
+    borrow one.viewMut() as v {
+        Result<Unit, AudioError> r = b.copyFromChannel(destination: v, channelNumber: channel, bufferOffset: frame);
+    }
+    return one[0];
+}
+
+// ---- the sum of its lines ---------------------------------------------------------------------------------------------
+
+// A part of a level's change over a scene: `by` dB more, on a straight line from frame `from` to frame `to`, a step at
+// `from` when they are one. What a scene's level is held to is the sum of these at each frame, worked alone.
+type value Move {
+    public float64 by = 0;
+    public int64 from = 0;
+    public int64 to = 0;
+
+    public ctor make(float64 by, int64 from, int64 to) {
+        this.by = by;
+        this.from = from;
+        this.to = to;
+    }
+
+    // Its share at `frame`, in dB.
+    public const fn float64 at(int64 frame) {
+        if (frame >= this.to) { return frame >= this.from ? this.by : 0; }
+        if (frame <= this.from) { return 0; }
+        return this.by * cast<float64>(frame - this.from) / cast<float64>(this.to - this.from);
+    }
+}
+
+// The gain `moves` come to at `frame`: 10 to a twentieth of their sum.
+fn float64 gainAt(const ref DynamicArray<Move> moves, int64 frame) {
+    float64 sum = 0;
+    isize i = 0;
+    while (i < moves.length()) {
+        sum = sum + moves[i].at(frame: frame);
+        i = i + 1;
+    }
+    return pow(x: 10.0, y: sum / 20.0);
+}
+
+// "" when each frame of `got` from `from` to `to` is `level` times what `moves` come to there, within 2 parts in a million,
+// or the first that is not: `level` times its own glide of `glide` from its frame to 480 on, when `glide.from` is one.
+unsafe fn string follows(ref AudioBuffer got, float64 level, const ref DynamicArray<Move> moves, int64 to, const ref string what) {
+    int64 k = 0;
+    while (k < to) {
+        float64 want = level * gainAt(moves: moves, frame: k);
+        float32 v = sampleOf(b: got, channel: 0, frame: k);
+        float64 off = cast<float64>(v) - want;
+        if (off < 0) { off = -off; }
+        if (!(off <= want * 0.000002)) { return "${what}: frame ${k} held ${v}, where ${want} was due"; }
+        k = k + 1;
+    }
+    return "";
+}
+
+// ---- a scene ----------------------------------------------------------------------------------------------------------
+
+comptime int64 FRAMES = 4096;   // a scene's frames, 32 updates of 128
+
+// What a scene does before an update. Its buses are 0, the music's M at 0.8 under the master, whose sound holds 0.5 for the
+// whole scene; 1, V under the master, and 2, W under V, whose voices are silent samples, and 3 the master.
+type enum Act {
+    Start(int32 s),                          // snapshot `s` started, stopped, or every start of it ended
+    Stop(int32 s),
+    StopAll(int32 s),
+    Set(int32 s, int32 bus, float32 decibels),
+    Follow(int32 s, int32 bus),              // its trigger set, or cleared
+    Unfollow(int32 s),
+    Say(int32 bus, int64 frames),            // a voice of `frames` frames, the last said the one the next acts are on
+    Hush,                                    // that voice stopped, paused or resumed
+    Pause,
+    Resume,
+    Level(int32 bus, float32 gain),          // a bus's level set by the program
+    Full,                                    // the backlog filled, nothing more sent until an update
+    Crowd(isize room),                       // sets far past the render's end on a gain that is heard nowhere, until
+                                             // `room` automation events are free
+    Drop(int32 s);                           // the program's handle to it dropped
+}
+
+type value Cue {
+    public int64 update = 0;
+    public Act act = Act::Hush;
+
+    public ctor make(int64 update, Act act) {
+        this.update = update;
+        this.act = act;
+    }
+}
+
+// `frames` at 48 kHz in seconds, the float32 at or below them, so the package counts those frames and not one more
+// (decision 3's rule, a time's frame the first at or after it).
+fn float32 secondsOf(int64 frames) {
+    float64 t = cast<float64>(frames) / 48000.0;
+    float32 s = cast<float32>(t);
+    return cast<float64>(s) > t ? bitcast<float32>(bitcast<uint32>(s) - 1) : s;
+}
+
+// How a scene's snapshot is made, in frames.
+type value Fades {
+    public int64 fadeIn = 0;
+    public int64 fadeOut = 0;
+    public int64 hold = 0;
+
+    public ctor make(int64 fadeIn, int64 fadeOut, int64 hold) {
+        this.fadeIn = fadeIn;
+        this.fadeOut = fadeOut;
+        this.hold = hold;
+    }
+
+    public const fn SnapshotOptions options() {
+        SnapshotOptions o = SnapshotOptions.make();
+        o.fadeIn = secondsOf(frames: this.fadeIn);
+        o.fadeOut = secondsOf(frames: this.fadeOut);
+        o.hold = secondsOf(frames: this.hold);
+        return o;
+    }
+}
+
+// A mixer of `voices` voices and `buses` buses under its master, in one channel, over an offline context of `frames`
+// frames at 48 kHz, 128 an update, of `events` automation events, its state drawn from `memory`; or none.
+fn Optional<Mixer<OfflineAudioContext>> mixerFor(AudioMemory memory, int64 frames, isize events, isize voices, isize buses) {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: frames, sampleRate: 48000);
+    o.numberOfChannels = 1;
+    o.framesPerUpdate = 128;
+    o.nodeCapacity = 40;
+    o.connectionCapacity = 80;
+    o.backlogCapacity = 256;
+    o.bufferCapacity = 16;
+    o.eventCapacity = events;
+    MixerOptions m = MixerOptions.make();
+    m.voiceCapacity = voices;
+    m.fadeCapacity = 4;
+    m.virtualCapacity = 16;
+    m.soundCapacity = 16;
+    m.busCapacity = buses;
+    m.memory = memory;
+    roomFor(o: o, mixer: m);
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return Optional::None; } };
+    Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> rm = Mixer.make(context: give context, options: m);
+    return match (give rm) { case Ok(value: x): Optional::Some(value: give x); case Err(error: e): Optional::None; };
+}
+
+// The same of FRAMES frames and eight buses.
+fn Optional<Mixer<OfflineAudioContext>> sceneMixer(AudioMemory memory, isize events, isize voices) {
+    return mixerFor(memory: memory, frames: FRAMES, events: events, voices: voices, buses: 8);
+}
+
+// `mixer`'s render under way, so its updates move its playhead; or none.
+fn Optional<RenderRequest> underWay(ref Mixer<OfflineAudioContext> mixer, ref string why) {
+    Result<RenderRequest, AudioError> started = mixer.context().startRendering();
+    return match (give started) {
+        case Ok(value: q): Optional::Some(value: give q);
+        case Err(error: e): { why = "the render was refused"; return Optional::None; }
+    };
+}
+
+// A sound in `mixer` of one variation, `frames` frames of `value`; or none.
+unsafe fn Optional<Sound> heldSound(ref Mixer<OfflineAudioContext> mixer, int64 frames, float32 value) {
+    DynamicArray<Variation> list = DynamicArray::<Variation>.empty();
+    Optional<AudioBuffer> b = filledOf(frames: frames, value: value);
+    match (give b) {
+        case Some(value: x): list.add(item: Variation.make(buffer: give x, weight: 1));
+        case None: {}
+    };
+    Result<Sound, AudioError> made = Sound.make(mixer: mixer, variations: list.view(), options: SoundOptions.make());
+    return match (give made) { case Ok(value: s): Optional::Some(value: give s); case Err(error: e): Optional::None; };
+}
+
+fn Optional<Snapshot> snapshotFrom(Result<Snapshot, AudioError> r, ref string why, const ref string what) {
+    return match (give r) {
+        case Ok(value: s): Optional::Some(value: give s);
+        case Err(error: e): { string n = named(e: e); if (why.isEmpty()) { why = "${what} was ${n}"; } return Optional::None; }
+    };
+}
+
+// What a scene left of its snapshots after each update: whether each was on, and how far it was faded in.
+type resource Readings {
+    DynamicArray<bool> on;
+    DynamicArray<float32> depth;
+    isize width = 0;
+
+    public ctor make(isize width) {
+        this.on = DynamicArray::<bool>.empty();
+        this.depth = DynamicArray::<float32>.empty();
+        this.width = width;
+    }
+
+    public fn void read(bool on, float32 intensity) {
+        this.on.add(item: on);
+        this.depth.add(item: intensity);
+    }
+
+    public const fn bool isOn(isize s, int64 update) { return this.on[cast<isize>(update) * this.width + s]; }
+
+    public const fn float32 intensity(isize s, int64 update) { return this.depth[cast<isize>(update) * this.width + s]; }
+}
+
+// The render of a scene of a snapshot each of `fades`, `cues` done in their order before the update each names, its
+// readings kept in `readings`; or none, `why` saying why.
+unsafe fn Optional<AudioBuffer> sceneOf(const ref DynamicArray<Fades> fades, const ref DynamicArray<Cue> cues, isize events,
+                                        ref Readings readings, ref string why) {
+    Optional<Mixer<OfflineAudioContext>> rm = sceneMixer(memory: AudioMemory.global(), events: events, voices: 8);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { why = "the mixer was refused"; return Optional::None; } };
+    Bus master = m.master();
+    DynamicArray<Bus> buses = DynamicArray::<Bus>.empty();
+    Optional<Bus> r0 = busFrom(r: Bus.make(mixer: m, parent: master, options: atLevel(gain: 0.8)), why: why, what: "M");
+    match (give r0) { case Some(value: b): buses.add(item: give b); case None: { return Optional::None; } };
+    Optional<Bus> r1 = busFrom(r: Bus.make(mixer: m, parent: master, options: atLevel(gain: 1)), why: why, what: "V");
+    match (give r1) { case Some(value: b): buses.add(item: give b); case None: { return Optional::None; } };
+    Optional<Bus> r2 = busFrom(r: Bus.make(mixer: m, parent: buses[1], options: atLevel(gain: 1)), why: why, what: "W");
+    match (give r2) { case Some(value: b): buses.add(item: give b); case None: { return Optional::None; } };
+    buses.add(item: copy master);
+    DynamicArray<Optional<Snapshot>> snaps = DynamicArray::<Optional<Snapshot>>.empty();
+    isize s = 0;
+    while (s < fades.length()) {
+        Optional<Snapshot> made = snapshotFrom(r: Snapshot.make(mixer: m, options: fades[s].options()), why: why, what: "snapshot ${s}");
+        if (made.isNone()) { return Optional::None; }
+        snaps.add(item: give made);
+        s = s + 1;
+    }
+    Optional<Sound> rs = heldSound(mixer: m, frames: FRAMES, value: 0.5);
+    Sound music = match (give rs) { case Some(value: x): give x; case None: { why = "the music was refused"; return Optional::None; } };
+    noted(why: why, r: music.setBus(bus: buses[0]), what: "the music's bus");
+    DynamicArray<Sound> said = DynamicArray::<Sound>.empty();
+    Optional<GainNode> rf = gainOf(context: m.context(), value: 1);
+    GainNode filler = match (give rf) { case Some(value: x): give x; case None: { why = "the filler was refused"; return Optional::None; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { why = "the render was refused"; return Optional::None; } };
+    Voice playing = playedFrom(r: m.play(sound: music), why: why);
+    Voice last = Voice.none();
+    int64 u = 0;
+    while (u < FRAMES / 128) {
+        isize c = 0;
+        while (c < cues.length()) {
+            if (cues[c].update == u) {
+                string what = "cue ${c}";
+                match (cues[c].act) {
+                    case Start(s: i): { match (snaps[cast<isize>(i)]) { case Some(value: x): x.start(); case None: {} }; }
+                    case Stop(s: i): { match (snaps[cast<isize>(i)]) { case Some(value: x): x.stop(); case None: {} }; }
+                    case StopAll(s: i): { match (snaps[cast<isize>(i)]) { case Some(value: x): x.stopAll(); case None: {} }; }
+                    case Set(s: i, bus: b, decibels: d): {
+                        match (snaps[cast<isize>(i)]) { case Some(value: x): noted(why: why, r: x.setBus(bus: buses[cast<isize>(b)], decibels: d), what: what); case None: {} };
+                    }
+                    case Follow(s: i, bus: b): {
+                        match (snaps[cast<isize>(i)]) { case Some(value: x): noted(why: why, r: x.setTrigger(bus: buses[cast<isize>(b)]), what: what); case None: {} };
+                    }
+                    case Unfollow(s: i): { match (snaps[cast<isize>(i)]) { case Some(value: x): x.clearTrigger(); case None: {} }; }
+                    case Say(bus: b, frames: n): {
+                        Optional<Sound> line = heldSound(mixer: m, frames: n, value: 0);
+                        match (give line) {
+                            case Some(value: x): {
+                                noted(why: why, r: x.setBus(bus: buses[cast<isize>(b)]), what: what);
+                                last = playedFrom(r: m.play(sound: x), why: why);
+                                said.add(item: give x);
+                            }
+                            case None: { why = "${what}: the line was refused"; }
+                        };
+                    }
+                    case Hush: noted(why: why, r: m.stop(voice: last), what: what);
+                    case Pause: noted(why: why, r: m.pause(voice: last), what: what);
+                    case Resume: noted(why: why, r: m.resume(voice: last), what: what);
+                    case Level(bus: b, gain: g): noted(why: why, r: buses[cast<isize>(b)].setGain(gain: g), what: what);
+                    case Full: { if (!filledTo(filler: filler, context: m.context(), room: 0)) { why = "${what}: the backlog was not filled"; } }
+                    case Crowd(room: n): {
+                        AudioParam p = filler.gain();
+                        while (why.isEmpty() && eventsHeldIn(context: m.context()) < events - n) {
+                            noted(why: why, r: p.setValueAtTime(value: 1, startTime: 10.0), what: what);
+                        }
+                    }
+                    case Drop(s: i): {
+                        Optional<Snapshot> none = Optional::None;
+                        snaps[cast<isize>(i)] = give none;
+                    }
+                };
+            }
+            c = c + 1;
+        }
+        if (!why.isEmpty()) { return Optional::None; }
+        m.update();
+        isize k = 0;
+        while (k < snaps.length()) {
+            bool on = match (snaps[k]) { case Some(value: x): x.isOn(); case None: false; };
+            float32 depth = match (snaps[k]) { case Some(value: x): x.intensity(); case None: 0; };
+            readings.read(on: on, intensity: depth);
+            k = k + 1;
+        }
+        u = u + 1;
+    }
+    isize p = eventsHeldIn(context: m.context());
+    isize a = audioEventsIn(context: m.context());
+    if (p != a) { why = "the sides counted ${p} and ${a} events at the end"; return Optional::None; }
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    if (ready.isNone()) { why = "the render was not ready"; }
+    return ready;
+}
+
+// "" when the scene of `fades` and `cues` renders the music at 0.5 times 0.8 times what `moves` come to at every frame.
+unsafe fn string plays(const ref DynamicArray<Fades> fades, const ref DynamicArray<Cue> cues, const ref DynamicArray<Move> moves,
+                       const ref string what) {
+    string why = "";
+    Readings readings = Readings.make(width: fades.length());
+    Optional<AudioBuffer> r = sceneOf(fades: fades, cues: cues, events: 256, readings: readings, why: why);
+    AudioBuffer got = match (give r) { case Some(value: b): give b; case None: { return "${what}: ${why}"; } };
+    return follows(got: got, level: 0.4000000059604645, moves: moves, to: FRAMES, what: what);
+}
+
+fn DynamicArray<Fades> fadesOf(int64 fadeIn, int64 fadeOut, int64 hold) {
+    DynamicArray<Fades> f = DynamicArray::<Fades>.empty();
+    f.add(item: Fades.make(fadeIn: fadeIn, fadeOut: fadeOut, hold: hold));
+    return f;
+}
+
+fn void cue(ref DynamicArray<Cue> cues, int64 update, Act act) { cues.add(item: Cue.make(update: update, act: act)); }
+
+fn void move(ref DynamicArray<Move> list, float64 by, int64 from, int64 to) { list.add(item: Move.make(by: by, from: from, to: to)); }
+
+// ---- its fades --------------------------------------------------------------------------------------------------------
+
+// A snapshot of -12 dB on M, faded in over 480 frames and out over 960, started before the first update and stopped before
+// the ninth: M's level falls 12 dB on a straight line in dB from frame 0 to 480, holds, and rises on one from 1,024 to
+// 1,984, each frame within 2 parts in a million of the line's.
+unsafe fn string fadesInAndOut() {
+    DynamicArray<Fades> f = fadesOf(fadeIn: 480, fadeOut: 960, hold: 0);
+    DynamicArray<Cue> c = DynamicArray::<Cue>.empty();
+    cue(cues: c, update: 0, act: Act::Set(s: 0, bus: 0, decibels: -12));
+    cue(cues: c, update: 0, act: Act::Start(s: 0));
+    cue(cues: c, update: 8, act: Act::Stop(s: 0));
+    DynamicArray<Move> m = DynamicArray::<Move>.empty();
+    move(list: m, by: -12, from: 0, to: 480);
+    move(list: m, by: 12, from: 1024, to: 1984);
+    return plays(fades: f, cues: c, moves: m, what: "-12 dB in over 480 and out over 960");
+}
+
+// A fade of 0 is a step, in and out: M at its change from the first frame of the update that started it, and at its own
+// level from the first of the one that stopped it.
+unsafe fn string stepsWithNoFade() {
+    DynamicArray<Fades> f = fadesOf(fadeIn: 0, fadeOut: 0, hold: 0);
+    DynamicArray<Cue> c = DynamicArray::<Cue>.empty();
+    cue(cues: c, update: 0, act: Act::Set(s: 0, bus: 0, decibels: 6));
+    cue(cues: c, update: 2, act: Act::Start(s: 0));
+    cue(cues: c, update: 8, act: Act::Stop(s: 0));
+    DynamicArray<Move> m = DynamicArray::<Move>.empty();
+    move(list: m, by: 6, from: 256, to: 256);
+    move(list: m, by: -6, from: 1024, to: 1024);
+    return plays(fades: f, cues: c, moves: m, what: "6 dB stepped in and out");
+}
+
+// A fade takes its whole time from where the last had reached: -12 dB faded in over 960 frames is stopped at 512, at
+// 512/960 of it, and rises back over its whole 960, then is started again at 1,024 with 448/960 of that left, falling
+// over its whole 960 from there.
+unsafe fn string fadesFromWhereItReached() {
+    DynamicArray<Fades> f = fadesOf(fadeIn: 960, fadeOut: 960, hold: 0);
+    DynamicArray<Cue> c = DynamicArray::<Cue>.empty();
+    cue(cues: c, update: 0, act: Act::Set(s: 0, bus: 0, decibels: -12));
+    cue(cues: c, update: 0, act: Act::Start(s: 0));
+    cue(cues: c, update: 4, act: Act::Stop(s: 0));
+    cue(cues: c, update: 8, act: Act::Start(s: 0));
+    float64 first = 512.0 / 960.0;
+    float64 left = first * (1.0 - 512.0 / 960.0);
+    DynamicArray<Move> m = DynamicArray::<Move>.empty();
+    move(list: m, by: -12 * first, from: 0, to: 512);
+    move(list: m, by: 12 * (first - left), from: 512, to: 1024);
+    move(list: m, by: -12 * (1 - left), from: 1024, to: 1984);
+    return plays(fades: f, cues: c, moves: m, what: "a fade turned twice");
+}
+
+// Changes of one level add in dB, each frame of their fades' overlap the sum of their lines: -12 dB in over 1,440 frames
+// from 0 and -6 in over 480 from 256, the second out over 960 from 768 and the first out over 480 from 1,024, so the ends
+// of three fades fall inside another; and 3 dB of a third over the first two.
+unsafe fn string changesAdd() {
+    DynamicArray<Fades> f = fadesOf(fadeIn: 1440, fadeOut: 480, hold: 0);
+    f.add(item: Fades.make(fadeIn: 480, fadeOut: 960, hold: 0));
+    f.add(item: Fades.make(fadeIn: 1000, fadeOut: 100, hold: 0));
+    DynamicArray<Cue> c = DynamicArray::<Cue>.empty();
+    cue(cues: c, update: 0, act: Act::Set(s: 0, bus: 0, decibels: -12));
+    cue(cues: c, update: 0, act: Act::Set(s: 1, bus: 0, decibels: -6));
+    cue(cues: c, update: 0, act: Act::Set(s: 2, bus: 0, decibels: 3));
+    cue(cues: c, update: 0, act: Act::Start(s: 0));
+    cue(cues: c, update: 2, act: Act::Start(s: 1));
+    cue(cues: c, update: 3, act: Act::Start(s: 2));
+    cue(cues: c, update: 6, act: Act::Stop(s: 1));
+    cue(cues: c, update: 8, act: Act::Stop(s: 0));
+    cue(cues: c, update: 20, act: Act::Stop(s: 2));
+    float64 reached = 1024.0 / 1440.0;
+    DynamicArray<Move> m = DynamicArray::<Move>.empty();
+    move(list: m, by: -12 * reached, from: 0, to: 1024);
+    move(list: m, by: 12 * reached, from: 1024, to: 1504);
+    move(list: m, by: -6, from: 256, to: 736);
+    move(list: m, by: 6, from: 768, to: 1728);
+    move(list: m, by: 3, from: 384, to: 1384);
+    move(list: m, by: -3, from: 2560, to: 2660);
+    return plays(fades: f, cues: c, moves: m, what: "three snapshots of one level");
+}
+
+// As many as are made are each heard, the mixer's list of them growing past its first four and its next eight: nine started
+// together, the first of -0.5 dB over 128 frames, the next of -1 over 256, and so on to -4.5 over 1,152.
+unsafe fn string manyAreHeard() {
+    DynamicArray<Fades> f = DynamicArray::<Fades>.empty();
+    DynamicArray<Cue> c = DynamicArray::<Cue>.empty();
+    DynamicArray<Move> m = DynamicArray::<Move>.empty();
+    int32 s = 0;
+    while (s < 9) {
+        int64 frames = cast<int64>(s + 1) * 128;
+        float32 by = cast<float32>(s + 1) * -0.5;
+        f.add(item: Fades.make(fadeIn: frames, fadeOut: 0, hold: 0));
+        cue(cues: c, update: 0, act: Act::Set(s: s, bus: 0, decibels: by));
+        cue(cues: c, update: 0, act: Act::Start(s: s));
+        move(list: m, by: cast<float64>(by), from: 0, to: frames);
+        s = s + 1;
+    }
+    return plays(fades: f, cues: c, moves: m, what: "nine snapshots of one level");
+}
+
+// What a scene at random holds each snapshot to: how far in it is at a frame, on a line of its own, turned as it is
+// started and stopped.
+type value Line {
+    public float64 from = 0;
+    public float64 to = 0;
+    public int64 begun = 0;
+    public int64 end = 0;
+
+    public ctor make() {}
+
+    public const fn float64 at(int64 frame) {
+        if (frame >= this.end) { return this.to; }
+        return this.from + (this.to - this.from) * cast<float64>(frame - this.begun) / cast<float64>(this.end - this.begun);
+    }
+}
+
+// A whole number in [lo, hi).
+fn int64 between(ref Rng rng, int64 lo, int64 hi) { return lo + cast<int64>(rng.below(n: cast<isize>(hi - lo))); }
+
+// Four snapshots at random, of fades of 0 to 1,500 frames, each of -6 to 6 dB on M and on the master, or on one of
+// them, so the music is never as low as -57 dB, where it would be let go virtual, each started and stopped at random
+// over 32 updates: every frame the sum in dB of each one's own line, whatever their fades' ends do to each other.
+unsafe fn string atRandom(uint64 seed) {
+    Rng rng = Rng.fromSeed(seed: seed);
+    DynamicArray<Fades> f = DynamicArray::<Fades>.empty();
+    DynamicArray<Cue> c = DynamicArray::<Cue>.empty();
+    DynamicArray<float64> onM = DynamicArray::<float64>.empty();
+    DynamicArray<float64> onMaster = DynamicArray::<float64>.empty();
+    int32 s = 0;
+    while (s < 4) {
+        int64 kind = between(rng: rng, lo: 0, hi: 4);
+        f.add(item: Fades.make(fadeIn: kind == 0 ? 0 : between(rng: rng, lo: 1, hi: 1500), fadeOut: kind == 1 ? 0 : between(rng: rng, lo: 1, hi: 1500), hold: 0));
+        float32 a = cast<float32>(between(rng: rng, lo: -6, hi: 7));
+        float32 b = cast<float32>(between(rng: rng, lo: -6, hi: 7));
+        if (kind == 2) { a = 0; }
+        if (kind == 3) { b = 0; }
+        if (a != 0) { cue(cues: c, update: 0, act: Act::Set(s: s, bus: 0, decibels: a)); }
+        if (b != 0) { cue(cues: c, update: 0, act: Act::Set(s: s, bus: 3, decibels: b)); }
+        onM.add(item: cast<float64>(a));
+        onMaster.add(item: cast<float64>(b));
+        s = s + 1;
+    }
+    // The turns, each before an update, and what each frame is due from them.
+    DynamicArray<bool> turns = DynamicArray::<bool>.empty();
+    int64 u = 0;
+    while (u < 32) {
+        s = 0;
+        while (s < 4) {
+            turns.add(item: between(rng: rng, lo: 0, hi: 6) == 0);
+            s = s + 1;
+        }
+        u = u + 1;
+    }
+    DynamicArray<bool> on = DynamicArray::<bool>.empty();
+    s = 0;
+    while (s < 4) { on.add(item: false); s = s + 1; }
+    u = 0;
+    while (u < 32) {
+        s = 0;
+        while (s < 4) {
+            isize i = cast<isize>(s);
+            if (turns[cast<isize>(u) * 4 + i]) {
+                if (on[i]) { cue(cues: c, update: u, act: Act::Stop(s: s)); } else { cue(cues: c, update: u, act: Act::Start(s: s)); }
+                on[i] = !on[i];
+            }
+            s = s + 1;
+        }
+        u = u + 1;
+    }
+    string why = "";
+    Readings readings = Readings.make(width: 4);
+    Optional<AudioBuffer> r = sceneOf(fades: f, cues: c, events: 256, readings: readings, why: why);
+    AudioBuffer got = match (give r) { case Some(value: b): give b; case None: { return "seed ${seed}: ${why}"; } };
+    DynamicArray<Line> lines = DynamicArray::<Line>.empty();
+    s = 0;
+    while (s < 4) { on[cast<isize>(s)] = false; lines.add(item: Line.make()); s = s + 1; }
+    int64 k = 0;
+    while (k < FRAMES) {
+        if (k % 128 == 0) {
+            isize i = 0;
+            while (i < 4) {
+                if (turns[cast<isize>(k / 128) * 4 + i]) {
+                    float64 reached = lines[i].at(frame: k);
+                    on[i] = !on[i];
+                    lines[i].from = reached;
+                    lines[i].to = on[i] ? 1 : 0;
+                    lines[i].begun = k;
+                    lines[i].end = k + (on[i] ? f[i].fadeIn : f[i].fadeOut);
+                }
+                i = i + 1;
+            }
+        }
+        float64 sum = 0;
+        isize j = 0;
+        while (j < 4) {
+            sum = sum + (onM[j] + onMaster[j]) * lines[j].at(frame: k);
+            j = j + 1;
+        }
+        float64 want = 0.4000000059604645 * pow(x: 10.0, y: sum / 20.0);
+        float32 v = sampleOf(b: got, channel: 0, frame: k);
+        float64 off = cast<float64>(v) - want;
+        if (off < 0) { off = -off; }
+        if (!(off <= want * 0.000003)) { return "seed ${seed}: frame ${k} held ${v}, where ${want} was due"; }
+        k = k + 1;
+    }
+    return "";
+}
+
+unsafe fn string manyAtRandom() {
+    uint64 seed = 1;
+    while (seed <= 40) {
+        string why = atRandom(seed: seed);
+        if (!why.isEmpty()) { return why; }
+        seed = seed + 1;
+    }
+    return "";
+}
+
+// ---- what turns it on -------------------------------------------------------------------------------------------------
+
+// Its starts are counted: started three times and stopped twice it stays on, and the third stop fades it out; a stop with
+// none does nothing, so one start after it turns it on; and `stopAll` ends two starts at once. Each update reads it on or
+// off, and how far in.
+unsafe fn string startsAreCounted() {
+    DynamicArray<Fades> f = fadesOf(fadeIn: 256, fadeOut: 256, hold: 0);
+    DynamicArray<Cue> c = DynamicArray::<Cue>.empty();
+    cue(cues: c, update: 0, act: Act::Set(s: 0, bus: 0, decibels: -20));
+    cue(cues: c, update: 0, act: Act::Start(s: 0));
+    cue(cues: c, update: 1, act: Act::Start(s: 0));
+    cue(cues: c, update: 1, act: Act::Start(s: 0));
+    cue(cues: c, update: 4, act: Act::Stop(s: 0));
+    cue(cues: c, update: 4, act: Act::Stop(s: 0));
+    cue(cues: c, update: 8, act: Act::Stop(s: 0));
+    cue(cues: c, update: 9, act: Act::Stop(s: 0));
+    cue(cues: c, update: 12, act: Act::Start(s: 0));
+    cue(cues: c, update: 13, act: Act::Start(s: 0));
+    cue(cues: c, update: 16, act: Act::StopAll(s: 0));
+    DynamicArray<Move> m = DynamicArray::<Move>.empty();
+    move(list: m, by: -20, from: 0, to: 256);
+    move(list: m, by: 20, from: 1024, to: 1280);
+    move(list: m, by: -20, from: 1536, to: 1792);
+    move(list: m, by: 20, from: 2048, to: 2304);
+    string why = "";
+    Readings read = Readings.make(width: 1);
+    Optional<AudioBuffer> r = sceneOf(fades: f, cues: c, events: 256, readings: read, why: why);
+    AudioBuffer got = match (give r) { case Some(value: b): give b; case None: { return why; } };
+    why = follows(got: got, level: 0.4000000059604645, moves: m, to: FRAMES, what: "counted starts");
+    if (!why.isEmpty()) { return why; }
+    int64 u = 0;
+    while (u < 32) {
+        bool due = (u < 8) || (u >= 12 && u < 16);
+        int64 k = u * 128;
+        float64 depth = -(m[0].at(frame: k) + m[1].at(frame: k) + m[2].at(frame: k) + m[3].at(frame: k)) / 20.0;
+        bool on = read.isOn(s: 0, update: u);
+        float32 far = read.intensity(s: 0, update: u);
+        if (on != due) { return "update ${u} read it ${on}"; }
+        if (far != cast<float32>(depth)) { return "update ${u} read it ${far} in, where ${depth} was due"; }
+        u = u + 1;
+    }
+    return "";
+}
+
+// Its trigger's voices turn it on: a line of 256 frames on V from the third update turns it on there, in the update
+// that starts it, and off at the first update that finds it ended; one on W, under V, does too; and one on M does not.
+// With a hold of 480 frames after the last update that found one sounding, a second line inside it keeps it on, and it
+// goes off at the first update past it.
+unsafe fn string triggered() {
+    DynamicArray<Fades> f = fadesOf(fadeIn: 128, fadeOut: 256, hold: 0);
+    DynamicArray<Cue> c = DynamicArray::<Cue>.empty();
+    cue(cues: c, update: 0, act: Act::Set(s: 0, bus: 0, decibels: -12));
+    cue(cues: c, update: 0, act: Act::Follow(s: 0, bus: 1));
+    cue(cues: c, update: 2, act: Act::Say(bus: 1, frames: 256));
+    cue(cues: c, update: 10, act: Act::Say(bus: 2, frames: 256));
+    cue(cues: c, update: 18, act: Act::Say(bus: 0, frames: 256));
+    DynamicArray<Move> m = DynamicArray::<Move>.empty();
+    move(list: m, by: -12, from: 256, to: 384);
+    move(list: m, by: 12, from: 512, to: 768);
+    move(list: m, by: -12, from: 1280, to: 1408);
+    move(list: m, by: 12, from: 1536, to: 1792);
+    string why = plays(fades: f, cues: c, moves: m, what: "a line on V, one on W under it and one on M");
+    if (!why.isEmpty()) { return why; }
+    DynamicArray<Fades> g = fadesOf(fadeIn: 128, fadeOut: 256, hold: 480);
+    DynamicArray<Cue> d = DynamicArray::<Cue>.empty();
+    cue(cues: d, update: 0, act: Act::Set(s: 0, bus: 0, decibels: -12));
+    cue(cues: d, update: 0, act: Act::Follow(s: 0, bus: 1));
+    cue(cues: d, update: 2, act: Act::Say(bus: 1, frames: 256));
+    cue(cues: d, update: 6, act: Act::Say(bus: 1, frames: 256));
+    DynamicArray<Move> n = DynamicArray::<Move>.empty();
+    move(list: n, by: -12, from: 256, to: 384);
+    // The second line is last found at frame 896, and 480 on is past the update at 1,280.
+    move(list: n, by: 12, from: 1408, to: 1664);
+    return plays(fades: g, cues: d, moves: n, what: "two lines inside a hold");
+}
+
+// A voice paused, stopped or not rendered turns nothing on: a line on V paused turns it off, resumed on again, and stopped
+// off; and with V at 0, where its voices are heard nowhere and none is real, a line does not turn it on, does once V is up
+// and it is real, and turns it off once V is at 0 again and it is virtual, though it was heard before.
+unsafe fn string triggeredByWhatIsRendered() {
+    DynamicArray<Fades> f = fadesOf(fadeIn: 128, fadeOut: 128, hold: 0);
+    DynamicArray<Cue> c = DynamicArray::<Cue>.empty();
+    cue(cues: c, update: 0, act: Act::Set(s: 0, bus: 0, decibels: -12));
+    cue(cues: c, update: 0, act: Act::Follow(s: 0, bus: 1));
+    cue(cues: c, update: 2, act: Act::Say(bus: 1, frames: 4096));
+    cue(cues: c, update: 6, act: Act::Pause);
+    cue(cues: c, update: 10, act: Act::Resume);
+    cue(cues: c, update: 14, act: Act::Hush);
+    cue(cues: c, update: 18, act: Act::Level(bus: 1, gain: 0));
+    cue(cues: c, update: 20, act: Act::Say(bus: 1, frames: 4096));
+    cue(cues: c, update: 23, act: Act::Level(bus: 1, gain: 1));
+    cue(cues: c, update: 27, act: Act::Level(bus: 1, gain: 0));
+    DynamicArray<Move> m = DynamicArray::<Move>.empty();
+    move(list: m, by: -12, from: 256, to: 384);
+    move(list: m, by: 12, from: 768, to: 896);
+    move(list: m, by: -12, from: 1280, to: 1408);
+    move(list: m, by: 12, from: 1792, to: 1920);
+    move(list: m, by: -12, from: 2944, to: 3072);
+    move(list: m, by: 12, from: 3456, to: 3584);
+    return plays(fades: f, cues: c, moves: m, what: "a line paused, resumed, stopped, and one on a bus at 0, then up, then at 0");
+}
+
+// A trigger and starts together: on while either holds it; its trigger set to another bus, V's line no longer turns it on
+// and M's own music does; its trigger cleared, its hold ends with it.
+unsafe fn string triggerAndStarts() {
+    DynamicArray<Fades> f = fadesOf(fadeIn: 128, fadeOut: 128, hold: 4800);
+    DynamicArray<Cue> c = DynamicArray::<Cue>.empty();
+    cue(cues: c, update: 0, act: Act::Set(s: 0, bus: 0, decibels: -12));
+    cue(cues: c, update: 0, act: Act::Follow(s: 0, bus: 1));
+    cue(cues: c, update: 2, act: Act::Say(bus: 1, frames: 256));
+    cue(cues: c, update: 3, act: Act::Start(s: 0));
+    cue(cues: c, update: 8, act: Act::Unfollow(s: 0));
+    cue(cues: c, update: 12, act: Act::Stop(s: 0));
+    cue(cues: c, update: 16, act: Act::Say(bus: 1, frames: 256));
+    cue(cues: c, update: 20, act: Act::Follow(s: 0, bus: 2));
+    cue(cues: c, update: 20, act: Act::Say(bus: 1, frames: 256));
+    cue(cues: c, update: 24, act: Act::Follow(s: 0, bus: 0));
+    cue(cues: c, update: 28, act: Act::Unfollow(s: 0));
+    DynamicArray<Move> m = DynamicArray::<Move>.empty();
+    move(list: m, by: -12, from: 256, to: 384);
+    move(list: m, by: 12, from: 1536, to: 1664);
+    move(list: m, by: -12, from: 3072, to: 3200);
+    move(list: m, by: 12, from: 3584, to: 3712);
+    string why = plays(fades: f, cues: c, moves: m, what: "a trigger and a start");
+    if (!why.isEmpty()) { return why; }
+    // Its trigger set to a quiet bus while its hold is what keeps it on: off from that update.
+    DynamicArray<Fades> g = fadesOf(fadeIn: 128, fadeOut: 128, hold: 4800);
+    DynamicArray<Cue> d = DynamicArray::<Cue>.empty();
+    cue(cues: d, update: 0, act: Act::Set(s: 0, bus: 0, decibels: -12));
+    cue(cues: d, update: 0, act: Act::Follow(s: 0, bus: 1));
+    cue(cues: d, update: 2, act: Act::Say(bus: 1, frames: 256));
+    cue(cues: d, update: 10, act: Act::Follow(s: 0, bus: 2));
+    DynamicArray<Move> n = DynamicArray::<Move>.empty();
+    move(list: n, by: -12, from: 256, to: 384);
+    move(list: n, by: 12, from: 1280, to: 1408);
+    return plays(fades: g, cues: d, moves: n, what: "a trigger set to a quiet bus in the hold of the one before");
+}
+
+// ---- its changes ------------------------------------------------------------------------------------------------------
+
+// A change set while it is heard glides there over 480 frames, 10 ms: at rest, from -12 dB to -6; taken out with 0, back to
+// the program's level; set while it is off, heard at its next start alone, with no glide before its fade; set inside a
+// fade, over 480 frames to the new line, which it is on from there; and one of a level it had not named, over 480 too. One
+// set on another of its levels leaves this one's way as it was, a fade of another's ending within those 480.
+unsafe fn string changesGlide() {
+    DynamicArray<Fades> f = fadesOf(fadeIn: 480, fadeOut: 0, hold: 0);
+    DynamicArray<Cue> c = DynamicArray::<Cue>.empty();
+    cue(cues: c, update: 0, act: Act::Set(s: 0, bus: 0, decibels: -12));
+    cue(cues: c, update: 0, act: Act::Start(s: 0));
+    cue(cues: c, update: 6, act: Act::Set(s: 0, bus: 0, decibels: -6));
+    cue(cues: c, update: 12, act: Act::Set(s: 0, bus: 0, decibels: 0));
+    cue(cues: c, update: 18, act: Act::Stop(s: 0));
+    cue(cues: c, update: 19, act: Act::Set(s: 0, bus: 0, decibels: -3));
+    cue(cues: c, update: 20, act: Act::Start(s: 0));
+    DynamicArray<Move> m = DynamicArray::<Move>.empty();
+    move(list: m, by: -12, from: 0, to: 480);
+    move(list: m, by: 6, from: 768, to: 1248);
+    move(list: m, by: 6, from: 1536, to: 2016);
+    move(list: m, by: -3, from: 2560, to: 3040);
+    string why = plays(fades: f, cues: c, moves: m, what: "a change set at rest, taken out, and set while off");
+    if (!why.isEmpty()) { return why; }
+    DynamicArray<Fades> g = fadesOf(fadeIn: 1920, fadeOut: 0, hold: 0);
+    DynamicArray<Cue> d = DynamicArray::<Cue>.empty();
+    cue(cues: d, update: 0, act: Act::Set(s: 0, bus: 0, decibels: -12));
+    cue(cues: d, update: 0, act: Act::Start(s: 0));
+    cue(cues: d, update: 4, act: Act::Set(s: 0, bus: 0, decibels: -24));
+    DynamicArray<Move> n = DynamicArray::<Move>.empty();
+    float64 before = -12.0 * 512.0 / 1920.0;
+    float64 after = -24.0 * 992.0 / 1920.0;
+    move(list: n, by: before, from: 0, to: 512);
+    move(list: n, by: after - before, from: 512, to: 992);
+    move(list: n, by: -24.0 - after, from: 992, to: 1920);
+    why = plays(fades: g, cues: d, moves: n, what: "a change set inside a fade");
+    if (!why.isEmpty()) { return why; }
+    DynamicArray<Fades> h = fadesOf(fadeIn: 128, fadeOut: 0, hold: 0);
+    DynamicArray<Cue> e = DynamicArray::<Cue>.empty();
+    cue(cues: e, update: 0, act: Act::Set(s: 0, bus: 3, decibels: -3));
+    cue(cues: e, update: 0, act: Act::Start(s: 0));
+    cue(cues: e, update: 6, act: Act::Set(s: 0, bus: 0, decibels: -6));
+    DynamicArray<Move> o = DynamicArray::<Move>.empty();
+    move(list: o, by: -3, from: 0, to: 128);
+    move(list: o, by: -6, from: 768, to: 1248);
+    why = plays(fades: h, cues: e, moves: o, what: "a change of a level not named before");
+    if (!why.isEmpty()) { return why; }
+    h.add(item: Fades.make(fadeIn: 480, fadeOut: 0, hold: 0));
+    DynamicArray<Cue> k = DynamicArray::<Cue>.empty();
+    cue(cues: k, update: 0, act: Act::Set(s: 0, bus: 0, decibels: -12));
+    cue(cues: k, update: 0, act: Act::Set(s: 0, bus: 1, decibels: -3));
+    cue(cues: k, update: 0, act: Act::Set(s: 1, bus: 0, decibels: -6));
+    cue(cues: k, update: 0, act: Act::Start(s: 0));
+    cue(cues: k, update: 4, act: Act::Start(s: 1));
+    cue(cues: k, update: 6, act: Act::Set(s: 0, bus: 1, decibels: -9));
+    DynamicArray<Move> q = DynamicArray::<Move>.empty();
+    move(list: q, by: -12, from: 0, to: 128);
+    move(list: q, by: -6, from: 512, to: 992);
+    return plays(fades: h, cues: k, moves: q, what: "a change set on another level inside a fade");
+}
+
+// A level's changes come to at most 120 dB either way: -100 and -100 are -120 dB, a gain of a millionth and not 0, which it
+// fades back from; and 100 and 100 are 120. A third brings the master 100 dB the other way, so the music is loud enough to
+// stay real.
+unsafe fn string changesAreBounded() {
+    DynamicArray<Fades> f = fadesOf(fadeIn: 0, fadeOut: 480, hold: 0);
+    f.add(item: Fades.make(fadeIn: 0, fadeOut: 480, hold: 0));
+    f.add(item: Fades.make(fadeIn: 0, fadeOut: 480, hold: 0));
+    int32 way = 0;
+    while (way < 2) {
+        float32 by = way == 0 ? -100 : 100;
+        float64 most = way == 0 ? -120 : 120;
+        DynamicArray<Cue> c = DynamicArray::<Cue>.empty();
+        cue(cues: c, update: 0, act: Act::Set(s: 0, bus: 0, decibels: by));
+        cue(cues: c, update: 0, act: Act::Set(s: 1, bus: 0, decibels: by));
+        cue(cues: c, update: 0, act: Act::Start(s: 0));
+        cue(cues: c, update: 0, act: Act::Start(s: 1));
+        cue(cues: c, update: 0, act: Act::Set(s: 2, bus: 3, decibels: -by));
+        cue(cues: c, update: 0, act: Act::Start(s: 2));
+        cue(cues: c, update: 8, act: Act::StopAll(s: 0));
+        cue(cues: c, update: 8, act: Act::StopAll(s: 1));
+        cue(cues: c, update: 8, act: Act::StopAll(s: 2));
+        DynamicArray<Move> m = DynamicArray::<Move>.empty();
+        move(list: m, by: -cast<float64>(by), from: 0, to: 0);
+        move(list: m, by: most, from: 0, to: 0);
+        move(list: m, by: -most, from: 1024, to: 1504);
+        move(list: m, by: cast<float64>(by), from: 1024, to: 1504);
+        string why = plays(fades: f, cues: c, moves: m, what: "two changes of ${by} dB");
+        if (!why.isEmpty()) { return why; }
+        way = way + 1;
+    }
+    return "";
+}
+
+// ---- where it is heard ------------------------------------------------------------------------------------------------
+
+// A bus's change is a gain node after its level, to the bit as wired by hand: a wave on M at 0.8, gliding to 0.4, with a
+// send before its level into R at 0.5 and one after it into S at 0.25, and a snapshot of -12 dB on M, 3 on R and -6 on the
+// send after the level. The program's level reads as it set it.
+unsafe fn string afterTheLevel() {
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = sceneMixer(memory: AudioMemory.global(), events: 256, voices: 8);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Bus master = m.master();
+    Optional<Bus> r0 = busFrom(r: Bus.make(mixer: m, parent: master, options: atLevel(gain: 0.8)), why: why, what: "M");
+    Bus music = match (give r0) { case Some(value: b): give b; case None: { return why; } };
+    Optional<Bus> r1 = busFrom(r: Bus.make(mixer: m, parent: master, options: atLevel(gain: 1)), why: why, what: "R");
+    Bus dry = match (give r1) { case Some(value: b): give b; case None: { return why; } };
+    Optional<Bus> r2 = busFrom(r: Bus.make(mixer: m, parent: master, options: atLevel(gain: 1)), why: why, what: "S");
+    Bus wet = match (give r2) { case Some(value: b): give b; case None: { return why; } };
+    Optional<Send> p0 = sentFrom(r: music.addSend(to: dry, options: sendAt(level: 0.5, pre: true)), why: why, what: "the send before the level");
+    Optional<Send> p1 = sentFrom(r: music.addSend(to: wet, options: sendAt(level: 0.25, pre: false)), why: why, what: "the send after it");
+    Send post = match (give p1) { case Some(value: s): give s; case None: { return why; } };
+    SnapshotOptions so = SnapshotOptions.make();
+    so.fadeIn = secondsOf(frames: 480);
+    Optional<Snapshot> rs = snapshotFrom(r: Snapshot.make(mixer: m, options: so), why: why, what: "the snapshot");
+    Snapshot snap = match (give rs) { case Some(value: s): give s; case None: { return why; } };
+    noted(why: why, r: snap.setBus(bus: music, decibels: -12), what: "-12 dB on M");
+    noted(why: why, r: snap.setBus(bus: dry, decibels: 3), what: "3 dB on R");
+    noted(why: why, r: snap.setSend(send: post, decibels: -6), what: "-6 dB on the send");
+    snap.start();
+    Optional<AudioBuffer> rb = waveBuffer();
+    AudioBuffer wave = match (give rb) { case Some(value: x): give x; case None: { return "the wave was refused"; } };
+    Result<Sound, AudioError> rsm = waveSoundOf(mixer: m, buffer: wave);
+    Sound onM = match (give rsm) { case Ok(value: x): give x; case Err(error: e): { return "the sound was refused"; } };
+    noted(why: why, r: onM.setBus(bus: music), what: "the sound's bus");
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    Voice v = playedFrom(r: m.play(sound: onM), why: why);
+    noted(why: why, r: music.setGain(gain: 0.4), what: "M's level of 0.4");
+    if (!why.isEmpty()) { return why; }
+    mixerUpdates(mixer: m, count: FRAMES / 128);
+    float32 set = music.gain();
+    float32 sent = post.level();
+    if (set != 0.4 || sent != 0.25) { return "M's level read ${set} and its send's ${sent}, where 0.4 and 0.25 were set"; }
+    Optional<AudioBuffer> rg = readyIn(r: r);
+    AudioBuffer got = match (give rg) { case Some(value: b): give b; case None: { return "the render was not ready"; } };
+
+    // By hand, the change of each a gain node of its own after its level.
+    Optional<AudioBuffer> rx = busInputOf(channels: 1, why: why);
+    AudioBuffer x = match (give rx) { case Some(value: b): give b; case None: { return why; } };
+    Optional<OfflineAudioContext> rc = byHandOf(channels: 1);
+    OfflineAudioContext c = match (give rc) { case Some(value: k): give k; case None: { return "the context by hand was refused"; } };
+    Optional<AudioBufferSourceNode> rsrc = sourceOf(context: c, buffer: x);
+    AudioBufferSourceNode src = match (give rsrc) { case Some(value: k): give k; case None: { return "the source by hand was refused"; } };
+    DynamicArray<GainNode> g = DynamicArray::<GainNode>.empty();
+    isize i = 0;
+    while (i < 6) {
+        float32 at = i == 0 ? 0.8 : (i == 2 ? 0.5 : (i == 4 ? 0.25 : 1));
+        Optional<GainNode> made = gainOf(context: c, value: at);
+        match (give made) { case Some(value: k): g.add(item: give k); case None: { return "gain ${i} by hand was refused"; } };
+        i = i + 1;
+    }
+    AudioParam level = g[0].gain();
+    noted(why: why, r: level.linearRampToValue(value: 0.4, duration: 0.01), what: "M's glide by hand");
+    noted(why: why, r: changed(node: g[1], decibels: -12), what: "M's change by hand");
+    noted(why: why, r: changed(node: g[3], decibels: 3), what: "R's change by hand");
+    noted(why: why, r: changed(node: g[5], decibels: -6), what: "the send's change by hand");
+    AudioDestinationNode dest = c.destination();
+    noted(why: why, r: src.connect(destination: g[0]), what: "the source into M's level");
+    noted(why: why, r: g[0].connect(destination: g[1]), what: "M's level into its change");
+    noted(why: why, r: g[1].connect(destination: dest), what: "M's change into the destination");
+    noted(why: why, r: src.connect(destination: g[2]), what: "the source into the send before the level");
+    noted(why: why, r: g[2].connect(destination: g[3]), what: "that send into R's change");
+    noted(why: why, r: g[3].connect(destination: dest), what: "R's change into the destination");
+    noted(why: why, r: g[1].connect(destination: g[4]), what: "M's change into the send after the level");
+    noted(why: why, r: g[4].connect(destination: g[5]), what: "that send into its change");
+    noted(why: why, r: g[5].connect(destination: dest), what: "that change into the destination");
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> rh = rendered(context: c);
+    AudioBuffer want = match (give rh) { case Some(value: b): give b; case None: { return "the render by hand was not ready"; } };
+    return sameBits(want: want, got: got, channels: 1, what: "the scene");
+}
+
+// `node`'s gain faded from 1 to `decibels` over 480 frames from now, an exponential ramp.
+fn Result<Unit, AudioError> changed(ref GainNode node, float64 decibels) {
+    AudioParam p = node.gain();
+    return p.exponentialRampToValue(value: cast<float32>(pow(x: 10.0, y: decibels / 20.0)), duration: 0.01);
+}
+
+// The render of a wave on V, sent as the key of a compressor on the music's bus at `level`, and the same wave on that bus,
+// the key changed by `decibels` with a snapshot, or by none at 0; or none.
+unsafe fn Optional<AudioBuffer> keyedWith(float32 level, float32 decibels, ref string why) {
+    Optional<Mixer<OfflineAudioContext>> rm = sceneMixer(memory: AudioMemory.global(), events: 64, voices: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { why = "the mixer was refused"; return Optional::None; } };
+    Bus master = m.master();
+    Optional<Bus> r0 = busFrom(r: Bus.make(mixer: m, parent: master, options: atLevel(gain: 1)), why: why, what: "V");
+    Bus speech = match (give r0) { case Some(value: b): give b; case None: { return Optional::None; } };
+    Optional<Bus> r1 = busFrom(r: Bus.make(mixer: m, parent: master, options: atLevel(gain: 1)), why: why, what: "M");
+    Bus music = match (give r1) { case Some(value: b): give b; case None: { return Optional::None; } };
+    Optional<DynamicsCompressorNode> rd = duckIn(context: m.context(), key: true);
+    DynamicsCompressorNode duck = match (give rd) { case Some(value: d): give d; case None: { why = "the compressor was refused"; return Optional::None; } };
+    noted(why: why, r: music.addEffect(node: duck), what: "the compressor's add");
+    Optional<Send> rk = sentFrom(r: speech.addKey(effect: duck, on: music, options: sendAt(level: level, pre: false)), why: why, what: "the key");
+    Send key = match (give rk) { case Some(value: k): give k; case None: { return Optional::None; } };
+    Fades f = Fades.make(fadeIn: 0, fadeOut: 0, hold: 0);
+    Optional<Snapshot> rs = snapshotFrom(r: Snapshot.make(mixer: m, options: f.options()), why: why, what: "the snapshot");
+    Snapshot snap = match (give rs) { case Some(value: x): give x; case None: { return Optional::None; } };
+    if (decibels != 0) {
+        noted(why: why, r: snap.setSend(send: key, decibels: decibels), what: "the key's change");
+        snap.start();
+    }
+    Optional<AudioBuffer> rb = waveBuffer();
+    AudioBuffer wave = match (give rb) { case Some(value: x): give x; case None: { why = "the wave was refused"; return Optional::None; } };
+    Result<Sound, AudioError> r2 = waveSoundOf(mixer: m, buffer: wave);
+    Sound line = match (give r2) { case Ok(value: x): give x; case Err(error: e): { why = "the line was refused"; return Optional::None; } };
+    Result<Sound, AudioError> r3 = waveSoundOf(mixer: m, buffer: wave);
+    Sound tune = match (give r3) { case Ok(value: x): give x; case Err(error: e): { why = "the tune was refused"; return Optional::None; } };
+    noted(why: why, r: line.setBus(bus: speech), what: "the line's bus");
+    noted(why: why, r: tune.setBus(bus: music), what: "the tune's bus");
+    if (!why.isEmpty()) { return Optional::None; }
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { why = "the render was refused"; return Optional::None; } };
+    Voice a = playedFrom(r: m.play(sound: line), why: why);
+    Voice b = playedFrom(r: m.play(sound: tune), why: why);
+    mixerUpdates(mixer: m, count: FRAMES / 128);
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    if (ready.isNone()) { why = "the render was not ready"; }
+    return ready;
+}
+
+// A key's change is how hard it drives its compressor: a key at 1 changed by -20 dB is heard to the bit as one at 0.1, and
+// not as one at 1.
+unsafe fn string aKeyChanged() {
+    string why = "";
+    Optional<AudioBuffer> r0 = keyedWith(level: 1, decibels: -20, why: why);
+    Optional<AudioBuffer> r1 = keyedWith(level: 0.1, decibels: 0, why: why);
+    Optional<AudioBuffer> r2 = keyedWith(level: 1, decibels: 0, why: why);
+    if (!why.isEmpty()) { return why; }
+    AudioBuffer got = match (give r0) { case Some(value: b): give b; case None: { return "none"; } };
+    AudioBuffer want = match (give r1) { case Some(value: b): give b; case None: { return "none"; } };
+    AudioBuffer full = match (give r2) { case Some(value: b): give b; case None: { return "none"; } };
+    why = sameBits(want: want, got: got, channels: 1, what: "a key at 1 changed by -20 dB, against one at 0.1");
+    if (!why.isEmpty()) { return why; }
+    string other = sameBits(want: full, got: got, channels: 1, what: "against one at 1");
+    return other.isEmpty() ? "the key's change was not heard" : "";
+}
+
+// ---- a voice weighed --------------------------------------------------------------------------------------------------
+
+// Which of two voices, one on A at 1 and one on the master at 0.25, a third play steals once a snapshot of -20 dB has run for
+// `updates` updates of a fade of 960 frames, 0 for not started: "a" or "b", or "", `why` saying why. The snapshot is on A
+// for a `way` of 0; for 1 on A's send before a level of 0, its whole way to R; and for 2 on a key of A's, taken before a
+// level of 0 too, into a compressor of R's, so the voice is heard by what it lowers alone.
+unsafe fn string stolenAfter(int32 way, int64 updates, ref string why) {
+    Optional<Mixer<OfflineAudioContext>> rm = weighedMixer();
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { why = "the mixer was refused"; return ""; } };
+    Bus master = m.master();
+    Optional<Bus> r0 = busFrom(r: Bus.make(mixer: m, parent: master, options: atLevel(gain: way > 0 ? 0 : 1)), why: why, what: "A");
+    Bus a = match (give r0) { case Some(value: b): give b; case None: { return ""; } };
+    Optional<Bus> r1 = busFrom(r: Bus.make(mixer: m, parent: master, options: atLevel(gain: 1)), why: why, what: "R");
+    Bus ret = match (give r1) { case Some(value: b): give b; case None: { return ""; } };
+    Optional<Send> rp = Optional::None;
+    if (way == 1) { rp = sentFrom(r: a.addSend(to: ret, options: sendAt(level: 1, pre: true)), why: why, what: "A's send"); }
+    if (way == 2) {
+        Optional<DynamicsCompressorNode> rd = duckIn(context: m.context(), key: true);
+        DynamicsCompressorNode duck = match (give rd) { case Some(value: d): give d; case None: { why = "the compressor was refused"; return ""; } };
+        noted(why: why, r: ret.addEffect(node: duck), what: "the compressor's add");
+        rp = sentFrom(r: a.addKey(effect: duck, on: ret, options: sendAt(level: 1, pre: true)), why: why, what: "A's key");
+    }
+    Fades f = Fades.make(fadeIn: 960, fadeOut: 0, hold: 0);
+    Optional<Snapshot> rs = snapshotFrom(r: Snapshot.make(mixer: m, options: f.options()), why: why, what: "the snapshot");
+    Snapshot snap = match (give rs) { case Some(value: x): give x; case None: { return ""; } };
+    match (rp) {
+        case Some(value: k): noted(why: why, r: snap.setSend(send: k, decibels: -20), what: "the send's change");
+        case None: noted(why: why, r: snap.setBus(bus: a, decibels: -20), what: "A's change");
+    };
+    Result<Sound, AudioError> rsa = steadyAt(mixer: m, gain: 1);
+    Sound onA = match (give rsa) { case Ok(value: x): give x; case Err(error: x): { why = "the sound on A was refused"; return ""; } };
+    Result<Sound, AudioError> rsb = steadyAt(mixer: m, gain: 0.25);
+    Sound onMaster = match (give rsb) { case Ok(value: x): give x; case Err(error: x): { why = "the sound on the master was refused"; return ""; } };
+    Result<Sound, AudioError> rsc = steadyAt(mixer: m, gain: 1);
+    Sound third = match (give rsc) { case Ok(value: x): give x; case Err(error: x): { why = "the third sound was refused"; return ""; } };
+    noted(why: why, r: onA.setBus(bus: a), what: "the first sound's bus");
+    Optional<RenderRequest> r = underWay(mixer: m, why: why);
+    if (!why.isEmpty()) { return ""; }
+    Voice va = playedFrom(r: m.play(sound: onA), why: why);
+    m.update();
+    Voice vb = playedFrom(r: m.play(sound: onMaster), why: why);
+    m.update();
+    if (updates > 0) { snap.start(); }
+    int64 u = 0;
+    while (u < updates) { m.update(); u = u + 1; }
+    Voice vc = playedFrom(r: m.play(sound: third), why: why);
+    if (!why.isEmpty()) { return ""; }
+    bool aOn = m.playing(voice: va);
+    bool bOn = m.playing(voice: vb);
+    if (aOn == bOn) { why = aOn ? "neither voice was stolen" : "both voices were stolen"; return ""; }
+    return aOn ? "b" : "a";
+}
+
+// A steal weighs a voice by its buses' and sends' changes, as far as they had faded at the last update: against one at
+// 0.25, a voice on A at 1 is kept with no snapshot, and four updates into a fade to -20 dB over 960 frames, 0.4 of the way
+// there and heard at 0.4, and is the one stolen after ten, heard at 0.1; one heard through A's send alike, and one heard by
+// what A's key lowers, as hard as the change leaves it to drive.
+unsafe fn string weighsAsFaded() {
+    int32 way = 0;
+    while (way < 3) {
+        string what = way == 0 ? "A" : (way == 1 ? "A's send" : "A's key");
+        string why = "";
+        string off = stolenAfter(way: way, updates: 0, why: why);
+        string some = stolenAfter(way: way, updates: 4, why: why);
+        string all = stolenAfter(way: way, updates: 10, why: why);
+        if (!why.isEmpty()) { return "${what}: ${why}"; }
+        if (off != "b" || some != "b" || all != "a") {
+            return "the play stole ${off} with no snapshot on ${what}, ${some} 0.4 of the way into it and ${all} past its fade, where b, b and a were due";
+        }
+        way = way + 1;
+    }
+    return "";
+}
+
+// A voice goes virtual once a snapshot's fade has taken it below -57 dB, not when the snapshot starts, and is real again
+// once it is off: on M at 0.8, changed by -80 dB over 1,280 frames, it is below at 896 of them, so the update at frame 896
+// works that change and the one after weighs it.
+unsafe fn string silencedGoVirtual() {
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = sceneMixer(memory: AudioMemory.global(), events: 64, voices: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Bus master = m.master();
+    Optional<Bus> r0 = busFrom(r: Bus.make(mixer: m, parent: master, options: atLevel(gain: 0.8)), why: why, what: "M");
+    Bus music = match (give r0) { case Some(value: b): give b; case None: { return why; } };
+    Fades f = Fades.make(fadeIn: 1280, fadeOut: 0, hold: 0);
+    Optional<Snapshot> rs = snapshotFrom(r: Snapshot.make(mixer: m, options: f.options()), why: why, what: "the snapshot");
+    Snapshot snap = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+    noted(why: why, r: snap.setBus(bus: music, decibels: -80), what: "M's change");
+    Optional<Sound> rt = heldSound(mixer: m, frames: FRAMES, value: 0.5);
+    Sound tune = match (give rt) { case Some(value: x): give x; case None: { return "the tune was refused"; } };
+    noted(why: why, r: tune.setBus(bus: music), what: "the tune's bus");
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    Voice v = playedFrom(r: m.play(sound: tune), why: why);
+    snap.start();
+    if (!why.isEmpty()) { return why; }
+    int64 u = 0;
+    int64 gone = -1;
+    int64 back = -1;
+    while (u < 32) {
+        if (u == 16) { snap.stop(); }
+        m.update();
+        bool ghost = m.isVirtual(voice: v);
+        if (ghost && gone < 0) { gone = u; }
+        if (!ghost && gone >= 0 && back < 0) { back = u; }
+        u = u + 1;
+    }
+    // -57 dB and the 3 dB a real voice is heard louder by, M's own -1.9 of them: -58.06 dB of the change, 929 frames in.
+    if (gone != 9) { return "the voice went virtual at update ${gone}, where 9, the one after frame 1,024's, was due"; }
+    if (back != 17) { return "the voice came back at update ${back}, where 17, the one after the stop's, was due"; }
+    return "";
+}
+
+// A change set while it is heard weighs a voice from the update that sends it: on M at 0.8, on with no fade at -6 dB, its
+// change set to -80 before update 8, the voice is virtual at 9, and real again at 17 once it is set to 0 before 16.
+unsafe fn string weighsAChangeAtRest() {
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = sceneMixer(memory: AudioMemory.global(), events: 64, voices: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Bus master = m.master();
+    Optional<Bus> r0 = busFrom(r: Bus.make(mixer: m, parent: master, options: atLevel(gain: 0.8)), why: why, what: "M");
+    Bus music = match (give r0) { case Some(value: b): give b; case None: { return why; } };
+    Fades f = Fades.make(fadeIn: 0, fadeOut: 0, hold: 0);
+    Optional<Snapshot> rs = snapshotFrom(r: Snapshot.make(mixer: m, options: f.options()), why: why, what: "the snapshot");
+    Snapshot snap = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+    noted(why: why, r: snap.setBus(bus: music, decibels: -6), what: "M's change");
+    Optional<Sound> rt = heldSound(mixer: m, frames: FRAMES, value: 0.5);
+    Sound tune = match (give rt) { case Some(value: x): give x; case None: { return "the tune was refused"; } };
+    noted(why: why, r: tune.setBus(bus: music), what: "the tune's bus");
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    Voice v = playedFrom(r: m.play(sound: tune), why: why);
+    snap.start();
+    string got = "";
+    int64 u = 0;
+    while (u < 20) {
+        if (u == 8) { noted(why: why, r: snap.setBus(bus: music, decibels: -80), what: "M's change at rest"); }
+        if (u == 16) { noted(why: why, r: snap.setBus(bus: music, decibels: 0), what: "M's change taken out"); }
+        m.update();
+        got = m.isVirtual(voice: v) ? "${got}v" : "${got}r";
+        u = u + 1;
+    }
+    if (!why.isEmpty()) { return why; }
+    string due = "rrrrrrrrrvvvvvvvvrrr";
+    if (got != due) { return "the voice went ${got} over 20 updates, v virtual and r real, where ${due} was due"; }
+    return "";
+}
+
+// ---- what it keeps ----------------------------------------------------------------------------------------------------
+
+// It names a bus and a send and keeps neither: in a mixer of two buses, a bus made, named by a snapshot that is on, made
+// its trigger and dropped, gives back its rows, its connections and its place, twenty times over, the memory drawn no more
+// after the twentieth than after the second; the snapshot, its trigger gone, stays on by its start; and the bus that
+// stayed hears its change throughout.
+unsafe fn string keepsNoBus() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    UnsafePtr<int64> cp = addr(of: cells[0]);
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = mixerFor(memory: countedIn(cells: cp), frames: 16384, events: 64, voices: 4, buses: 2);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Optional<RenderRequest> r = underWay(mixer: m, why: why);
+    Bus master = m.master();
+    Optional<Bus> r0 = busFrom(r: Bus.make(mixer: m, parent: master, options: atLevel(gain: 1)), why: why, what: "the bus that stays");
+    Bus stays = match (give r0) { case Some(value: b): give b; case None: { return why; } };
+    Fades f = Fades.make(fadeIn: 256, fadeOut: 0, hold: 0);
+    Optional<Snapshot> rs = snapshotFrom(r: Snapshot.make(mixer: m, options: f.options()), why: why, what: "the snapshot");
+    Snapshot snap = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+    noted(why: why, r: snap.setBus(bus: stays, decibels: -6), what: "the change of the bus that stays");
+    snap.start();
+    m.update();
+    isize rows = rowsHeldIn(context: m.context());
+    isize links = linksHeldIn(context: m.context());
+    int64 second = 0;
+    int32 k = 0;
+    while (k < 20) {
+        {
+            Optional<Bus> rb = busFrom(r: Bus.make(mixer: m, parent: master, options: atLevel(gain: 1)), why: why, what: "bus ${k}");
+            Bus b = match (give rb) { case Some(value: x): give x; case None: { return why; } };
+            Optional<Send> rk = sentFrom(r: b.addSend(to: stays, options: sendAt(level: 1, pre: false)), why: why, what: "its send");
+            match (rk) { case Some(value: x): noted(why: why, r: snap.setSend(send: x, decibels: -3), what: "the send's change"); case None: {} };
+            noted(why: why, r: snap.setBus(bus: b, decibels: -12), what: "bus ${k}'s change");
+            noted(why: why, r: snap.setTrigger(bus: b), what: "bus ${k} its trigger");
+            m.update();
+        }
+        m.update();
+        m.update();
+        if (!why.isEmpty()) { return why; }
+        isize rowsNow = rowsHeldIn(context: m.context());
+        isize linksNow = linksHeldIn(context: m.context());
+        if (rowsNow != rows || linksNow != links) { return "bus ${k} dropped left ${rowsNow} rows and ${linksNow} connections, where ${rows} and ${links} were due"; }
+        if (!snap.isOn()) { return "bus ${k} dropped turned the snapshot off"; }
+        if (k == 1) { second = cells[1]; }
+        k = k + 1;
+    }
+    if (cells[1] != second) { return "twenty buses named and dropped left ${cells[1]} bytes drawn, where the second left ${second}"; }
+    return "";
+}
+
+// Its last handle dropped, it fades out over its whole time as if stopped, on by its start or by its trigger; a copy keeps
+// it on; another's fade begun while it fades out adds to what is left of it; and once it is out its memory goes back.
+unsafe fn string droppedFadesOut() {
+    DynamicArray<Fades> f = fadesOf(fadeIn: 128, fadeOut: 480, hold: 0);
+    DynamicArray<Cue> c = DynamicArray::<Cue>.empty();
+    cue(cues: c, update: 0, act: Act::Set(s: 0, bus: 0, decibels: -12));
+    cue(cues: c, update: 0, act: Act::Start(s: 0));
+    cue(cues: c, update: 8, act: Act::Drop(s: 0));
+    DynamicArray<Move> m = DynamicArray::<Move>.empty();
+    move(list: m, by: -12, from: 0, to: 128);
+    move(list: m, by: 12, from: 1024, to: 1504);
+    string why = plays(fades: f, cues: c, moves: m, what: "one started and dropped");
+    if (!why.isEmpty()) { return why; }
+    DynamicArray<Cue> d = DynamicArray::<Cue>.empty();
+    cue(cues: d, update: 0, act: Act::Set(s: 0, bus: 0, decibels: -12));
+    cue(cues: d, update: 0, act: Act::Follow(s: 0, bus: 0));
+    cue(cues: d, update: 8, act: Act::Drop(s: 0));
+    why = plays(fades: f, cues: d, moves: m, what: "one its trigger turned on, and dropped");
+    if (!why.isEmpty()) { return why; }
+    DynamicArray<Fades> g = fadesOf(fadeIn: 128, fadeOut: 1920, hold: 0);
+    g.add(item: Fades.make(fadeIn: 480, fadeOut: 0, hold: 0));
+    DynamicArray<Cue> e = DynamicArray::<Cue>.empty();
+    cue(cues: e, update: 0, act: Act::Set(s: 0, bus: 0, decibels: -12));
+    cue(cues: e, update: 0, act: Act::Set(s: 1, bus: 0, decibels: -6));
+    cue(cues: e, update: 0, act: Act::Start(s: 0));
+    cue(cues: e, update: 8, act: Act::Drop(s: 0));
+    cue(cues: e, update: 12, act: Act::Start(s: 1));
+    DynamicArray<Move> n = DynamicArray::<Move>.empty();
+    move(list: n, by: -12, from: 0, to: 128);
+    move(list: n, by: 12, from: 1024, to: 2944);
+    move(list: n, by: -6, from: 1536, to: 2016);
+    why = plays(fades: g, cues: e, moves: n, what: "one fading out after its drop, another started meanwhile");
+    if (!why.isEmpty()) { return why; }
+
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    UnsafePtr<int64> cp = addr(of: cells[0]);
+    Optional<Mixer<OfflineAudioContext>> rm = mixerFor(memory: countedIn(cells: cp), frames: 16384, events: 64, voices: 4, buses: 2);
+    Mixer<OfflineAudioContext> mixer = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Optional<RenderRequest> r = underWay(mixer: mixer, why: why);
+    Bus master = mixer.master();
+    // The first of each level names it for good, and the list keeps its room: what a second leaves is what each does.
+    int64 bytes = 0;
+    int32 k = 0;
+    while (k < 6) {
+        {
+            Optional<Snapshot> rs = snapshotFrom(r: Snapshot.make(mixer: mixer, options: f[0].options()), why: why, what: "snapshot ${k}");
+            Snapshot kept = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+            {
+                Snapshot first = copy kept;
+                noted(why: why, r: first.setBus(bus: master, decibels: -6), what: "the master's change");
+                first.start();
+                mixer.update();
+            }
+            int32 u = 0;
+            while (u < 3) { mixer.update(); u = u + 1; }
+            if (!kept.isOn() || kept.starts() != 1) { return "a snapshot whose first handle was dropped was not on by its copy"; }
+        }
+        int32 q = 0;
+        while (q < 6) { mixer.update(); q = q + 1; }
+        if (!why.isEmpty()) { return why; }
+        if (k == 0) { bytes = cells[1]; }
+        if (cells[1] != bytes) { return "snapshot ${k} dropped and faded out left ${cells[1]} bytes drawn, where ${bytes} were due"; }
+        k = k + 1;
+    }
+    return "";
+}
+
+// One at rest gives its memory back at the update after its last handle is dropped: never started, naming nothing or a
+// change; or started, stopped and faded out before. None fades then, so nothing else has the mixer look at it again.
+unsafe fn string droppedAtRest() {
+    string why = "";
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    UnsafePtr<int64> cp = addr(of: cells[0]);
+    Optional<Mixer<OfflineAudioContext>> rm = mixerFor(memory: countedIn(cells: cp), frames: 16384, events: 64, voices: 4, buses: 2);
+    Mixer<OfflineAudioContext> mixer = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Optional<RenderRequest> r = underWay(mixer: mixer, why: why);
+    Bus master = mixer.master();
+    Fades f = Fades.make(fadeIn: 128, fadeOut: 128, hold: 0);
+    // The first of each way names the master's level for good and gives the list its room: what they leave is what each does.
+    int64 bytes = 0;
+    int32 k = 0;
+    while (k < 12) {
+        int32 way = k % 3;
+        {
+            Optional<Snapshot> rs = snapshotFrom(r: Snapshot.make(mixer: mixer, options: f.options()), why: why, what: "snapshot ${k}");
+            Snapshot s = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+            if (way > 0) { noted(why: why, r: s.setBus(bus: master, decibels: -6), what: "the master's change"); }
+            mixer.update();
+            if (way == 2) {
+                s.start();
+                mixer.update();
+                mixer.update();
+                s.stop();
+                mixer.update();
+                mixer.update();
+            }
+            mixer.update();
+            if (s.isOn() || s.intensity() != 0) { return "snapshot ${k} was not off before its drop"; }
+        }
+        mixer.update();
+        if (!why.isEmpty()) { return why; }
+        if (k == 2) { bytes = cells[1]; }
+        if (k > 2 && cells[1] != bytes) { return "snapshot ${k}, at rest, left ${cells[1]} bytes drawn an update after its drop, where ${bytes} were due"; }
+        k = k + 1;
+    }
+    return "";
+}
+
+// Of the levels its changes named, those dropped keep no memory once an update has worked it: six buses named, set back to 0
+// and dropped, then six named, dropped, and the snapshot started, leave the same drawn.
+unsafe fn string namesNoneGone() {
+    string why = "";
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    UnsafePtr<int64> cp = addr(of: cells[0]);
+    Optional<Mixer<OfflineAudioContext>> rm = mixerFor(memory: countedIn(cells: cp), frames: 16384, events: 64, voices: 4, buses: 6);
+    Mixer<OfflineAudioContext> mixer = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Optional<RenderRequest> r = underWay(mixer: mixer, why: why);
+    Bus master = mixer.master();
+    Fades f = Fades.make(fadeIn: 0, fadeOut: 0, hold: 0);
+    Optional<Snapshot> rs = snapshotFrom(r: Snapshot.make(mixer: mixer, options: f.options()), why: why, what: "the snapshot");
+    Snapshot s = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+    int64 bytes = 0;
+    int32 way = 0;
+    while (way < 2) {
+        {
+            DynamicArray<Bus> buses = DynamicArray::<Bus>.empty();
+            int32 k = 0;
+            while (k < 6) {
+                Optional<Bus> rb = busFrom(r: Bus.make(mixer: mixer, parent: master, options: atLevel(gain: 1)), why: why, what: "bus ${k}");
+                Bus b = match (give rb) { case Some(value: x): give x; case None: { return why; } };
+                noted(why: why, r: s.setBus(bus: b, decibels: -6), what: "bus ${k}'s change");
+                buses.add(item: give b);
+                k = k + 1;
+            }
+            mixer.update();
+            isize i = 0;
+            while (way == 0 && i < buses.length()) {
+                noted(why: why, r: s.setBus(bus: buses[i], decibels: 0), what: "a change taken out");
+                i = i + 1;
+            }
+            mixer.update();
+        }
+        s.start();
+        int32 u = 0;
+        while (u < 4) { mixer.update(); u = u + 1; }
+        s.stop();
+        mixer.update();
+        if (way == 0) { bytes = cells[1]; }
+        way = way + 1;
+    }
+    if (!why.isEmpty()) { return why; }
+    if (cells[1] != bytes) { return "six buses named and dropped left ${cells[1]} bytes drawn, where ${bytes} were due"; }
+    return "";
+}
+
+// A change taken out gives its place up at the next update: one snapshot naming six buses in turn, each set to -6 dB and then
+// to 0, makes as few allocations for the sixth as for the second, where six places kept would have its list grow.
+unsafe fn string takenOutGivesItsPlace() {
+    string why = "";
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    UnsafePtr<int64> cp = addr(of: cells[0]);
+    Optional<Mixer<OfflineAudioContext>> rm = mixerFor(memory: countedIn(cells: cp), frames: 16384, events: 64, voices: 4, buses: 6);
+    Mixer<OfflineAudioContext> mixer = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Optional<RenderRequest> r = underWay(mixer: mixer, why: why);
+    Bus master = mixer.master();
+    Fades f = Fades.make(fadeIn: 128, fadeOut: 128, hold: 0);
+    Optional<Snapshot> rs = snapshotFrom(r: Snapshot.make(mixer: mixer, options: f.options()), why: why, what: "the snapshot");
+    Snapshot s = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+    DynamicArray<Bus> buses = DynamicArray::<Bus>.empty();
+    int64 second = 0;
+    int32 k = 0;
+    while (k < 6) {
+        Optional<Bus> rb = busFrom(r: Bus.make(mixer: mixer, parent: master, options: atLevel(gain: 1)), why: why, what: "bus ${k}");
+        Bus b = match (give rb) { case Some(value: x): give x; case None: { return why; } };
+        int64 before = cells[2];
+        noted(why: why, r: s.setBus(bus: b, decibels: -6), what: "bus ${k}'s change");
+        mixer.update();
+        noted(why: why, r: s.setBus(bus: b, decibels: 0), what: "bus ${k}'s change taken out");
+        mixer.update();
+        int64 took = cells[2] - before;
+        if (k == 1) { second = took; }
+        if (k > 1 && took != second) { return "bus ${k}'s change made ${took} allocations, where the second's ${second} were due"; }
+        buses.add(item: give b);
+        k = k + 1;
+    }
+    return why;
+}
+
+// A snapshot outlives its mixer, answering as it was left and changing nothing; and a mixer dropped first takes its
+// buses' levels with it.
+unsafe fn string outlivesItsMixer() {
+    string why = "";
+    Optional<Snapshot> kept = Optional::None;
+    Optional<Bus> held = Optional::None;
+    {
+        Optional<Mixer<OfflineAudioContext>> rm = sceneMixer(memory: AudioMemory.global(), events: 64, voices: 4);
+        Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+        Optional<RenderRequest> r = underWay(mixer: m, why: why);
+        Bus master = m.master();
+        Optional<Bus> r0 = busFrom(r: Bus.make(mixer: m, parent: master, options: atLevel(gain: 1)), why: why, what: "the bus");
+        Bus b = match (give r0) { case Some(value: x): give x; case None: { return why; } };
+        Fades f = Fades.make(fadeIn: 256, fadeOut: 256, hold: 0);
+        Optional<Snapshot> rs = snapshotFrom(r: Snapshot.make(mixer: m, options: f.options()), why: why, what: "the snapshot");
+        Snapshot snap = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+        noted(why: why, r: snap.setBus(bus: b, decibels: -6), what: "the bus's change");
+        snap.start();
+        m.update();
+        m.update();
+        kept = Optional::Some(value: give snap);
+        held = Optional::Some(value: give b);
+    }
+    match (kept) {
+        case Some(value: s): {
+            s.stopAll();
+            s.start();
+            match (held) {
+                case Some(value: b): {
+                    noted(why: why, r: s.setBus(bus: b, decibels: -3), what: "a change once the mixer is gone");
+                    noted(why: why, r: s.setTrigger(bus: b), what: "a trigger once the mixer is gone");
+                }
+                case None: {}
+            };
+            float32 far = s.intensity();
+            if (why.isEmpty() && (!s.isOn() || far != 0.5 || s.starts() != 1)) { why = "it read ${far} in with its mixer gone, where 0.5 was due"; }
+        }
+        case None: {}
+    };
+    return why;
+}
+
+// ---- refusals and room ------------------------------------------------------------------------------------------------
+
+// A refusal changes nothing: a time below 0, not finite or past 2^51 frames, Range, for each of a snapshot's three; a
+// change not finite, Range; a bus, a send or a trigger of another mixer, InvalidAccess; and then the snapshot started
+// changes nothing it was refused. A change of any finite size is taken.
+unsafe fn string refusals() {
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = sceneMixer(memory: AudioMemory.global(), events: 64, voices: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Optional<Mixer<OfflineAudioContext>> rn = sceneMixer(memory: AudioMemory.global(), events: 64, voices: 4);
+    Mixer<OfflineAudioContext> other = match (give rn) { case Some(value: v): give v; case None: { return "the second mixer was refused"; } };
+    float32 nan32 = cast<float32>(0.0 / 0.0);
+    float32 inf32 = cast<float32>(1.0 / 0.0);
+    InlineArray<float32>#(5) bad = [-0.001, nan32, inf32, -inf32, 100000000000.0];
+    isize i = 0;
+    while (i < 5) {
+        int32 which = 0;
+        while (which < 3) {
+            SnapshotOptions o = SnapshotOptions.make();
+            if (which == 0) { o.fadeIn = bad[i]; }
+            if (which == 1) { o.fadeOut = bad[i]; }
+            if (which == 2) { o.hold = bad[i]; }
+            Result<Snapshot, AudioError> r = Snapshot.make(mixer: m, options: o);
+            string got = match (r) { case Ok(value: x): "taken"; case Err(error: e): named(e: e); };
+            if (got != "Range") { return "time ${which} of ${bad[i]} s was ${got}, where Range was due"; }
+            which = which + 1;
+        }
+        i = i + 1;
+    }
+    Bus master = m.master();
+    Bus foreign = other.master();
+    Optional<Bus> r0 = busFrom(r: Bus.make(mixer: m, parent: master, options: atLevel(gain: 1)), why: why, what: "a bus");
+    Bus b = match (give r0) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Bus> r1 = busFrom(r: Bus.make(mixer: other, parent: foreign, options: atLevel(gain: 1)), why: why, what: "the second mixer's bus");
+    Bus away = match (give r1) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Send> r2 = sentFrom(r: b.addSend(to: master, options: sendAt(level: 1, pre: false)), why: why, what: "a send");
+    Send mine = match (give r2) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Send> r3 = sentFrom(r: away.addSend(to: foreign, options: sendAt(level: 1, pre: false)), why: why, what: "the second mixer's send");
+    Send theirs = match (give r3) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Snapshot> rs = snapshotFrom(r: Snapshot.make(mixer: m, options: SnapshotOptions.make()), why: why, what: "the snapshot");
+    Snapshot snap = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+    i = 1;
+    while (i < 4 && why.isEmpty()) {
+        why = refuses(r: snap.setBus(bus: b, decibels: bad[i]), want: "Range", what: "a bus's change of ${bad[i]} dB");
+        if (why.isEmpty()) { why = refuses(r: snap.setSend(send: mine, decibels: bad[i]), want: "Range", what: "a send's change of ${bad[i]} dB"); }
+        i = i + 1;
+    }
+    if (why.isEmpty()) { why = refuses(r: snap.setBus(bus: away, decibels: -6), want: "InvalidAccess", what: "another mixer's bus"); }
+    if (why.isEmpty()) { why = refuses(r: snap.setSend(send: theirs, decibels: -6), want: "InvalidAccess", what: "another mixer's send"); }
+    if (why.isEmpty()) { why = refuses(r: snap.setTrigger(bus: away), want: "InvalidAccess", what: "another mixer's bus as a trigger"); }
+    if (why.isEmpty()) { why = takes(r: snap.setBus(bus: b, decibels: 340000000000000000000000000000000000000.0), what: "a change of 3.4e38 dB"); }
+    if (why.isEmpty()) { why = takes(r: snap.setBus(bus: b, decibels: 0), what: "a change of 0"); }
+    return why;
+}
+
+// With no room in the mixer's memory a snapshot's make, its first change of a bus, of a send, and its first trigger are
+// each OutOfMemory at every budget short of what it draws, changing nothing, no byte left drawn; and each is taken with
+// the budget lifted.
+unsafe fn string outOfMemory() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    UnsafePtr<int64> cp = addr(of: cells[0]);
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = drawnFrom(memory: countedIn(cells: cp), buses: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Bus master = m.master();
+    Optional<Bus> r0 = busFrom(r: Bus.make(mixer: m, parent: master, options: atLevel(gain: 1)), why: why, what: "a bus");
+    Bus b = match (give r0) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Send> r1 = sentFrom(r: b.addSend(to: master, options: sendAt(level: 1, pre: false)), why: why, what: "a send");
+    Send mine = match (give r1) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Snapshot> made = Optional::None;
+    int32 what = 0;
+    while (what < 4) {
+        int64 held = cells[1];
+        int64 blocks = cells[0];
+        int64 budget = held;
+        bool took = false;
+        int32 refused = 0;
+        while (!took && budget < held + 4096) {
+            cells[3] = budget;
+            string got = "";
+            if (what == 0) {
+                Result<Snapshot, AudioError> r = Snapshot.make(mixer: m, options: SnapshotOptions.make());
+                got = match (r) { case Ok(value: x): ""; case Err(error: e): named(e: e); };
+                match (give r) { case Ok(value: x): { made = Optional::Some(value: give x); } case Err(error: e): {} };
+            } else {
+                match (made) {
+                    case Some(value: x): {
+                        Result<Unit, AudioError> r = what == 1 ? x.setBus(bus: b, decibels: -6)
+                                                               : (what == 2 ? x.setSend(send: mine, decibels: -6) : x.setTrigger(bus: master));
+                        got = match (r) { case Ok(value: u): ""; case Err(error: e): named(e: e); };
+                    }
+                    case None: {}
+                };
+            }
+            cells[3] = -1;
+            if (got.isEmpty()) {
+                took = true;
+            } else {
+                if (got != "OutOfMemory") { return "call ${what} with ${budget} bytes was ${got}, where OutOfMemory was due"; }
+                if (cells[1] != held && what == 0) { return "a make refused with ${budget} bytes left ${cells[1]} drawn, where ${held} were due"; }
+                refused = refused + 1;
+            }
+            budget = budget + 8;
+        }
+        if (!took || refused == 0) { return "call ${what} was refused at ${refused} budgets, taken ${took}, where some were due and then one taken"; }
+        if (cells[0] < blocks) { return "call ${what} left ${cells[0]} blocks drawn, fewer than the ${blocks} before it"; }
+        what = what + 1;
+    }
+    // A change of 0 dB to a level it does not name is none, so it takes no memory for it.
+    Result<Snapshot, AudioError> r2 = Snapshot.make(mixer: m, options: SnapshotOptions.make());
+    Snapshot other = match (give r2) { case Ok(value: x): give x; case Err(error: e): { return "a second snapshot was refused"; } };
+    int64 made0 = cells[2];
+    cells[3] = cells[1];
+    string none = takes(r: other.setBus(bus: b, decibels: 0), what: "a change of 0 dB with no memory left");
+    cells[3] = -1;
+    if (!none.isEmpty()) { return none; }
+    if (cells[2] != made0) { return "a change of 0 dB made ${cells[2]} allocations in all, where the ${made0} before it were due"; }
+    return "";
+}
+
+// A fade the backlog has no room for is sent at the next update: a snapshot of -12 dB over 960 frames started at frame 512
+// with the backlog full changes nothing then, and at 640 glides over 480 frames to where its fade is at 1,120, then runs
+// to its end at 1,472; and a stop it has no room for is caught up with alike, as is a change taken out at rest, and a
+// drop with no fade. A second, of a level that is owed nothing, is made after it.
+unsafe fn string sentAgainWithRoom() {
+    DynamicArray<Fades> f = fadesOf(fadeIn: 960, fadeOut: 960, hold: 0);
+    f.add(item: Fades.make(fadeIn: 0, fadeOut: 0, hold: 0));
+    DynamicArray<Cue> c = DynamicArray::<Cue>.empty();
+    cue(cues: c, update: 0, act: Act::Set(s: 0, bus: 0, decibels: -12));
+    cue(cues: c, update: 0, act: Act::Set(s: 1, bus: 1, decibels: -3));
+    cue(cues: c, update: 4, act: Act::Start(s: 0));
+    cue(cues: c, update: 4, act: Act::Full);
+    cue(cues: c, update: 16, act: Act::Stop(s: 0));
+    cue(cues: c, update: 16, act: Act::Full);
+    float64 caught = 608.0 / 960.0;
+    DynamicArray<Move> m = DynamicArray::<Move>.empty();
+    move(list: m, by: -12 * caught, from: 640, to: 1120);
+    move(list: m, by: -12 * (1 - caught), from: 1120, to: 1472);
+    move(list: m, by: 12 * caught, from: 2176, to: 2656);
+    move(list: m, by: 12 * (1 - caught), from: 2656, to: 3008);
+    string why = plays(fades: f, cues: c, moves: m, what: "a start and a stop with the backlog full");
+    if (!why.isEmpty()) { return why; }
+    DynamicArray<Fades> g = fadesOf(fadeIn: 128, fadeOut: 0, hold: 0);
+    DynamicArray<Cue> d = DynamicArray::<Cue>.empty();
+    cue(cues: d, update: 0, act: Act::Set(s: 0, bus: 0, decibels: -12));
+    cue(cues: d, update: 0, act: Act::Start(s: 0));
+    cue(cues: d, update: 6, act: Act::Set(s: 0, bus: 0, decibels: 0));
+    cue(cues: d, update: 6, act: Act::Full);
+    DynamicArray<Move> n = DynamicArray::<Move>.empty();
+    move(list: n, by: -12, from: 0, to: 128);
+    move(list: n, by: 12, from: 896, to: 1376);
+    why = plays(fades: g, cues: d, moves: n, what: "a change taken out with the backlog full");
+    if (!why.isEmpty()) { return why; }
+    DynamicArray<Cue> e = DynamicArray::<Cue>.empty();
+    cue(cues: e, update: 0, act: Act::Set(s: 0, bus: 0, decibels: -12));
+    cue(cues: e, update: 0, act: Act::Start(s: 0));
+    cue(cues: e, update: 6, act: Act::Drop(s: 0));
+    cue(cues: e, update: 6, act: Act::Full);
+    return plays(fades: g, cues: e, moves: n, what: "a drop with no fade and the backlog full");
+}
+
+// A way the graph has room for the first of is sent the rest once it has: of three snapshots' fades of 480, 960 and 1,440
+// frames on M from frame 256, with three automation events free, the first two ends are sent and the third refused; so M
+// holds where the three were at 1,216 until an update finds two events free, at 1,280, and glides from there to where they
+// are 480 on, all in.
+unsafe fn string sentOnWithEvents() {
+    DynamicArray<Fades> f = fadesOf(fadeIn: 480, fadeOut: 0, hold: 0);
+    f.add(item: Fades.make(fadeIn: 960, fadeOut: 0, hold: 0));
+    f.add(item: Fades.make(fadeIn: 1440, fadeOut: 0, hold: 0));
+    DynamicArray<Cue> c = DynamicArray::<Cue>.empty();
+    int32 s = 0;
+    while (s < 3) {
+        cue(cues: c, update: 0, act: Act::Set(s: s, bus: 0, decibels: -6));
+        cue(cues: c, update: 2, act: Act::Start(s: s));
+        s = s + 1;
+    }
+    cue(cues: c, update: 2, act: Act::Crowd(room: 3));
+    DynamicArray<Move> m = DynamicArray::<Move>.empty();
+    move(list: m, by: -6, from: 256, to: 736);
+    move(list: m, by: -6, from: 256, to: 1216);
+    move(list: m, by: -4, from: 256, to: 1216);
+    move(list: m, by: -2, from: 1280, to: 1760);
+    return plays(fades: f, cues: c, moves: m, what: "three fades with three events free");
+}
+
+// A fade that ended where another's begins is not sent again: of two snapshots on M, one's 128 frames end at the update that
+// starts the other, whose way, from the change M has reached to its one end, fits the two automation events left free.
+unsafe fn string sentNoEndPast() {
+    DynamicArray<Fades> f = fadesOf(fadeIn: 128, fadeOut: 0, hold: 0);
+    f.add(item: Fades.make(fadeIn: 480, fadeOut: 0, hold: 0));
+    DynamicArray<Cue> c = DynamicArray::<Cue>.empty();
+    cue(cues: c, update: 0, act: Act::Set(s: 0, bus: 0, decibels: -12));
+    cue(cues: c, update: 0, act: Act::Set(s: 1, bus: 0, decibels: -6));
+    cue(cues: c, update: 3, act: Act::Start(s: 0));
+    cue(cues: c, update: 4, act: Act::Start(s: 1));
+    cue(cues: c, update: 4, act: Act::Crowd(room: 2));
+    DynamicArray<Move> m = DynamicArray::<Move>.empty();
+    move(list: m, by: -12, from: 384, to: 512);
+    move(list: m, by: -6, from: 512, to: 992);
+    return plays(fades: f, cues: c, moves: m, what: "a fade begun where another ends, with two events free");
+}
+
+// ---- what it costs ----------------------------------------------------------------------------------------------------
+
+// Once made and named, a snapshot draws no memory, started, triggered, turned part-way, changed and settled over 32
+// updates; and at rest, on or off, it costs the audio side nothing: no parameter ends in a quantum.
+unsafe fn string costsNothingAtRest() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    UnsafePtr<int64> cp = addr(of: cells[0]);
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = sceneMixer(memory: countedIn(cells: cp), events: 64, voices: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Bus master = m.master();
+    Optional<Bus> r0 = busFrom(r: Bus.make(mixer: m, parent: master, options: atLevel(gain: 1)), why: why, what: "a bus");
+    Bus b = match (give r0) { case Some(value: x): give x; case None: { return why; } };
+    Fades f = Fades.make(fadeIn: 256, fadeOut: 512, hold: 256);
+    Optional<Snapshot> rs = snapshotFrom(r: Snapshot.make(mixer: m, options: f.options()), why: why, what: "the snapshot");
+    Snapshot snap = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+    noted(why: why, r: snap.setBus(bus: b, decibels: -6), what: "the bus's change");
+    noted(why: why, r: snap.setBus(bus: master, decibels: 3), what: "the master's change");
+    noted(why: why, r: snap.setTrigger(bus: b), what: "its trigger");
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    m.update();
+    if (!why.isEmpty()) { return why; }
+    int64 drawn = cells[2];
+    int64 u = 0;
+    while (u < 30) {
+        if (u == 1) { snap.start(); }
+        if (u == 2) { snap.stop(); }
+        if (u == 3) { snap.start(); }
+        if (u == 8) { noted(why: why, r: snap.setBus(bus: b, decibels: -9), what: "the bus's change again"); }
+        if (u == 16) { snap.stop(); }
+        m.update();
+        int64 ended = match (workedIn(context: m.context(), what: 0)) { case Some(value: n): n; case None: -1; };
+        bool rests = u == 0 || (u >= 14 && u < 16) || u >= 24;
+        if (rests && ended != 0) { return "at rest, update ${u}'s quantum ended ${ended} parameters"; }
+        if (u == 4 && ended != 2) { return "inside a fade of two levels, update ${u}'s quantum ended ${ended} parameters, where 2 were due"; }
+        u = u + 1;
+    }
+    int64 drew = cells[2] - drawn;
+    if (drew != 0) { return "the updates drew ${drew} blocks"; }
+    return why;
+}
+
+// ---- in real time -----------------------------------------------------------------------------------------------------
+
+// The audio side runs a fade whole while the program's frame stalls, on the route `byMessage` names: two snapshots of -12
+// and -6 dB over 480 and 1,440 frames started with the music in one update, and the device then plays 4,096 frames with no
+// other, each frame of them the two lines' sum from the music's first; and the update after reads it on, and the two sides
+// count the same events.
+unsafe fn string runsWhileStalled(bool byMessage) {
+    string route = byMessage ? "by message" : "in place";
+    Optional<ManualDevice> md = routedOf(interleaved: false, byMessage: byMessage);
+    ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+    AudioContextOptions co = optionsAt(rate: 0, memory: AudioMemory.global());
+    MixerOptions mo = MixerOptions.make();
+    mo.voiceCapacity = 4;
+    mo.fadeCapacity = 2;
+    mo.virtualCapacity = 4;
+    mo.soundCapacity = 4;
+    mo.busCapacity = 4;
+    co.nodeCapacity = 32;
+    co.connectionCapacity = 64;
+    co.backlogCapacity = 256;
+    co.bufferCapacity = 8;
+    co.eventCapacity = 64;
+    co.parameterCapacity = 256;
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: co);
+    AudioContext context = match (give made) {
+        case Ok(value: c): give c;
+        case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
+    };
+    string why = routeIs(context: context, byMessage: byMessage);
+    if (!why.isEmpty()) { return why; }
+    float32 rate = context.sampleRate();
+    if (rate != 48000) { return "the context runs at ${rate} Hz"; }
+    Result<Mixer<AudioContext>, Refusal<AudioContext>> rm = Mixer.make(context: give context, options: mo);
+    Mixer<AudioContext> m = match (give rm) { case Ok(value: x): give x; case Err(error: e): { string said = e.message(); return "the mixer was refused: ${said}"; } };
+    Bus master = m.master();
+    Optional<Bus> r0 = busFrom(r: Bus.make(mixer: m, parent: master, options: atLevel(gain: 0.8)), why: why, what: "M");
+    Bus music = match (give r0) { case Some(value: b): give b; case None: { return why; } };
+    Fades f0 = Fades.make(fadeIn: 480, fadeOut: 0, hold: 0);
+    Fades f1 = Fades.make(fadeIn: 1440, fadeOut: 0, hold: 0);
+    Optional<Snapshot> r1 = snapshotFrom(r: Snapshot.make(mixer: m, options: f0.options()), why: why, what: "the first snapshot");
+    Snapshot first = match (give r1) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Snapshot> r2 = snapshotFrom(r: Snapshot.make(mixer: m, options: f1.options()), why: why, what: "the second snapshot");
+    Snapshot second = match (give r2) { case Some(value: x): give x; case None: { return why; } };
+    noted(why: why, r: first.setBus(bus: music, decibels: -12), what: "the first's change");
+    noted(why: why, r: second.setBus(bus: music, decibels: -6), what: "the second's change");
+    DynamicArray<Variation> list = DynamicArray::<Variation>.empty();
+    Optional<AudioBuffer> b = filledOf(frames: 8192, value: 0.5);
+    match (give b) { case Some(value: x): list.add(item: Variation.make(buffer: give x, weight: 1)); case None: {} };
+    Result<Sound, AudioError> rt = Sound.make(mixer: m, variations: list.view(), options: SoundOptions.make());
+    Sound tune = match (give rt) { case Ok(value: x): give x; case Err(error: e): { return "the tune was refused"; } };
+    noted(why: why, r: tune.setBus(bus: music), what: "the tune's bus");
+    m.update();
+    if (!playOn(device: device, frames: 1024)) { return "the device did not run its callback"; }
+    m.update();
+    Voice v = playedFrom(r: m.play(sound: tune), why: why);
+    first.start();
+    second.start();
+    m.update();
+    if (!why.isEmpty()) { return why; }
+    DynamicArray<Move> lines = DynamicArray::<Move>.empty();
+    move(list: lines, by: -12, from: 0, to: 480);
+    move(list: lines, by: -6, from: 0, to: 1440);
+    int64 from = -1;
+    int64 at = 0;
+    while (at < 4096) {
+        if (!playOn(device: device, frames: 512)) { return "the device did not run its callback at frame ${at}"; }
+        int64 k = 0;
+        while (k < 512) {
+            float32 got = match (device.sampleAt(channel: 0, frame: k)) { case Some(value: x): x; case None: -1; };
+            if (from < 0 && got != 0) { from = at + k; }
+            if (from >= 0) {
+                float64 want = 0.4000000059604645 * gainAt(moves: lines, frame: at + k - from);
+                float64 off = cast<float64>(got) - want;
+                if (off < 0) { off = -off; }
+                int64 frame = at + k - from;
+                if (!(off <= want * 0.000002)) { return "${route}: frame ${frame} of the fade played ${got}, where ${want} was due"; }
+            }
+            k = k + 1;
+        }
+        at = at + 512;
+    }
+    if (from < 0 || from > 512) { return "${route}: the music began at frame ${from}"; }
+    int32 u = 0;
+    while (u < 3) {
+        m.update();
+        bool played = playOn(device: device, frames: 128);
+        u = u + 1;
+    }
+    m.update();
+    if (!first.isOn() || first.intensity() != 1 || second.intensity() != 1) { return "${route}: the snapshots did not read whole after the stall"; }
+    isize p = realtimeEventsHeldIn(context: m.context());
+    isize a = realtimeAudioEventsIn(context: m.context());
+    if (p != a) { return "${route}: the sides counted ${p} and ${a} events after the stall"; }
+    return "";
+}
+
+// ---- its golden -------------------------------------------------------------------------------------------------------
+
+// A scene of every kind of change, held to its lines and to its bits on every leg: three snapshots of M and the master
+// started, turned part-way, triggered and held, one's change set while it is heard, and a step.
+unsafe fn void snapshotsGolden(ref Tally t) {
+    DynamicArray<Fades> f = fadesOf(fadeIn: 1440, fadeOut: 480, hold: 0);
+    f.add(item: Fades.make(fadeIn: 480, fadeOut: 960, hold: 384));
+    f.add(item: Fades.make(fadeIn: 0, fadeOut: 700, hold: 0));
+    DynamicArray<Cue> c = DynamicArray::<Cue>.empty();
+    cue(cues: c, update: 0, act: Act::Set(s: 0, bus: 0, decibels: -12));
+    cue(cues: c, update: 0, act: Act::Set(s: 0, bus: 3, decibels: -2.5));
+    cue(cues: c, update: 0, act: Act::Set(s: 1, bus: 0, decibels: -6));
+    cue(cues: c, update: 0, act: Act::Set(s: 2, bus: 3, decibels: 4.5));
+    cue(cues: c, update: 0, act: Act::Follow(s: 1, bus: 1));
+    cue(cues: c, update: 0, act: Act::Start(s: 0));
+    cue(cues: c, update: 3, act: Act::Say(bus: 1, frames: 300));
+    cue(cues: c, update: 9, act: Act::Start(s: 2));
+    cue(cues: c, update: 14, act: Act::Stop(s: 0));
+    cue(cues: c, update: 16, act: Act::Set(s: 2, bus: 3, decibels: 1));
+    cue(cues: c, update: 22, act: Act::Stop(s: 2));
+    string why = "";
+    Readings readings = Readings.make(width: 3);
+    Optional<AudioBuffer> r = sceneOf(fades: f, cues: c, events: 256, readings: readings, why: why);
+    string name = "snapshot: a scene of every kind of change is each frame the sum of its lines";
+    AudioBuffer got = match (give r) { case Some(value: b): give b; case None: { t.verdict(name: name, why: why); return; } };
+    DynamicArray<Move> m = DynamicArray::<Move>.empty();
+    move(list: m, by: -14.5, from: 0, to: 1440);
+    move(list: m, by: 12, from: 1792, to: 2272);
+    // The master's own, its glide from frame 2,048 straight to where it is at 2,528, past the first's end at 2,272.
+    move(list: m, by: 2.5 * 256.0 / 480.0, from: 1792, to: 2048);
+    move(list: m, by: 2.5 * 224.0 / 480.0, from: 2048, to: 2528);
+    move(list: m, by: -6, from: 384, to: 864);
+    // The line's last update is frame 640's, and 384 on is the update at 1,024.
+    move(list: m, by: 6, from: 1024, to: 1984);
+    move(list: m, by: 4.5, from: 1152, to: 1152);
+    move(list: m, by: -3.5, from: 2048, to: 2528);
+    move(list: m, by: -1, from: 2816, to: 3516);
+    t.verdict(name: name, why: follows(got: got, level: 0.4000000059604645, moves: m, to: FRAMES, what: "the scene"));
+    golden(t: t, test: "snapshots", buffer: got);
+}
+
+unsafe fn void snapshotsTests(ref Tally t) {
+    t.verdict(name: "snapshot: it fades in and out on straight lines in dB, every frame", why: fadesInAndOut());
+    t.verdict(name: "snapshot: a fade of 0 is a step at its update's first frame", why: stepsWithNoFade());
+    t.verdict(name: "snapshot: a fade turned part-way takes its whole time from where it had reached", why: fadesFromWhereItReached());
+    t.verdict(name: "snapshot: changes of one level by several add in dB, through every end of their overlapping fades", why: changesAdd());
+    t.verdict(name: "snapshot: nine of one level are each heard, the mixer's list of them growing twice", why: manyAreHeard());
+    t.verdict(name: "snapshot: forty scenes at random of four snapshots over two buses are each frame the sum of their own lines",
+              why: manyAtRandom());
+    t.verdict(name: "snapshot: its starts are counted, a stop with none nothing, and stopAll ends them all", why: startsAreCounted());
+    t.verdict(name: "snapshot: a voice on its trigger or on a bus under it turns it on, and its hold keeps it on between two", why: triggered());
+    t.verdict(name: "snapshot: a voice paused, stopped or not rendered turns nothing on", why: triggeredByWhatIsRendered());
+    t.verdict(name: "snapshot: it is on by its starts or its trigger, and its trigger moved or cleared takes its hold with it", why: triggerAndStarts());
+    t.verdict(name: "snapshot: a change set while it is heard glides there over 10 ms, 0 taking it out, and is back on its line inside a fade",
+              why: changesGlide());
+    t.verdict(name: "snapshot: a level's changes come to at most 120 dB either way", why: changesAreBounded());
+    t.verdict(name: "snapshot: a bus's change is a gain after the level the program set, and a send's after its own, to the bit", why: afterTheLevel());
+    t.verdict(name: "snapshot: a key's change is how hard it drives its compressor, to the bit as a key at that level", why: aKeyChanged());
+    t.verdict(name: "snapshot: a steal weighs a voice by its buses' and sends' changes, as far as they had faded", why: weighsAsFaded());
+    t.verdict(name: "snapshot: a voice faded below -57 dB goes virtual then and not before, and is real again once it is off", why: silencedGoVirtual());
+    t.verdict(name: "snapshot: a change set while it is on weighs a voice from the update that sends it", why: weighsAChangeAtRest());
+    t.verdict(name: "snapshot: it keeps no bus and no send, each dropped giving its rows, its place and its memory back", why: keepsNoBus());
+    t.verdict(name: "snapshot: its last handle dropped it fades out, and its memory goes back", why: droppedFadesOut());
+    t.verdict(name: "snapshot: a change taken out gives its place up", why: takenOutGivesItsPlace());
+    t.verdict(name: "snapshot: of the levels it named, those dropped keep no memory once it is worked", why: namesNoneGone());
+    t.verdict(name: "snapshot: dropped at rest, its memory goes back at the next update", why: droppedAtRest());
+    t.verdict(name: "snapshot: it outlives its mixer, changing nothing", why: outlivesItsMixer());
+    t.verdict(name: "snapshot: a time or a change out of range, and another mixer's bus, send or trigger, are refused, changing nothing", why: refusals());
+    t.verdict(name: "snapshot: each call that draws memory is OutOfMemory at every budget short of it, and taken with it", why: outOfMemory());
+    t.verdict(name: "snapshot: a fade the backlog has no room for is sent at the next update, gliding to where it would be", why: sentAgainWithRoom());
+    t.verdict(name: "snapshot: a way with room for its first ends alone is sent the rest once there is", why: sentOnWithEvents());
+    t.verdict(name: "snapshot: a fade begun where another ends is sent as one way, no end before it", why: sentNoEndPast());
+    t.verdict(name: "snapshot: it draws no memory in an update, and costs the audio side nothing at rest", why: costsNothingAtRest());
+    t.verdict(name: "snapshot: the audio side runs a fade whole while the program stalls, in place", why: runsWhileStalled(byMessage: false));
+    t.verdict(name: "snapshot: the audio side runs a fade whole while the program stalls, by message", why: runsWhileStalled(byMessage: true));
+    snapshotsGolden(t: t);
+}

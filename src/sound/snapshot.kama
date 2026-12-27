@@ -1,0 +1,146 @@
+// audio::sound::Snapshot, a set of level changes on buses and sends a game fades in and out together (AUD-30's second part,
+// step 6c; AGENTS.audio.md decision 133): the music down while someone speaks, everything but the menu down while a game is
+// paused. `Snapshot.make(mixer:, options:)` makes one, off.
+//
+// - **Its changes are in dB,** `setBus(bus:, decibels:)` and `setSend(send:, decibels:)`, 0 taking one out, each heard as a
+//   gain of its own after the level the program set, which stays as set: `Bus.gain()` and `Send.level()` answer it, and it
+//   may be set, and glide, while a snapshot is heard. Changes of one level by several snapshots add.
+// - **It is on while it is started, or while its trigger sounds.** `start()` counts, so it stays on until `stop()` has been
+//   called as often, by whichever parts of a game started it, and `stopAll()` ends every start. `setTrigger(bus:)` has a
+//   bus turn it on while a voice sounds on it or on a bus under it, one the mixer renders, started and not paused, and
+//   `SnapshotOptions.hold` keeps it on that long after the last, through the gaps between lines.
+// - **It fades in and out,** over `SnapshotOptions.fadeIn` and `fadeOut`, each change a straight line in dB and each fade
+//   its whole time from where the last had reached. The mixer's next update turns it on or off, and the audio side runs
+//   its fade, whatever the program's frame does. A change set while it is heard glides there over 10 ms.
+// - **A voice is weighed by it** when a mixer chooses which are real and which to steal (decision 103): each of its buses'
+//   and sends' levels times its change, as far as it had faded at the last update.
+// - **It names its buses and its sends and keeps none:** one dropped takes its change with it, a trigger dropped turns
+//   nothing on. It is a counted resource, its copies sharing it: its last handle dropped, it fades out and is gone.
+
+import { audio::AudioError, audio::AudioMemory, audio::mix::MixerState, audio::mix::MixerKey, audio::mix::MixLevel,
+         audio::mix::SnapshotState, audio::mix::countable, audio::graph::frameAt, Bus, Send, SoundMixer, std::memory::Shared,
+         std::memory::Weak };
+
+export { Snapshot, SnapshotOptions };
+
+// How a snapshot is made (decision 133), each in seconds, from 0.
+type value SnapshotOptions {
+    public float32 fadeIn = 0.2;    // from off to on, 0 a step
+    public float32 fadeOut = 0.2;   // from on to off, 0 a step
+    public float32 hold = 0;        // how long it stays on once its trigger is quiet
+
+    public ctor make() {}
+}
+
+// The largest and the least change, in dB, a snapshot takes: any finite float32.
+comptime float32 MOST_DECIBELS = 3.4028234663852886e38;
+
+// `seconds` in frames at `rate`, one `countable` has found in range.
+fn int64 framesOf(float32 seconds, float32 rate) {
+    return match (frameAt(time: cast<float64>(seconds), sampleRate: rate)) { case Some(value: f): f; case None: 0; };
+}
+
+type resource Snapshot implements Copyable<This>(bare: give) {
+    Shared<SnapshotState, AudioMemory> state;
+
+    private ctor adopt(Shared<SnapshotState, AudioMemory> state) {
+        state.take();
+        this.state = give state;
+    }
+
+    // A snapshot in `mixer`, off and changing nothing yet, its state drawn from the mixer's memory. `Range` for a time of
+    // `options` below 0, not finite or past what the graph counts in frames; `OutOfMemory` with no room in the mixer's
+    // memory; and then nothing changes.
+    public ctor Result<Snapshot, AudioError> make(SoundMixer mixer, SnapshotOptions options) {
+        Shared<MixerState, AudioMemory> shared = mixer.stateFor(key: MixerKey.mint());
+        float32 rate = shared.sampleRate();
+        if (!countable(seconds: options.fadeIn, rate: rate) || !countable(seconds: options.fadeOut, rate: rate)
+            || !countable(seconds: options.hold, rate: rate)) {
+            return Result::Err(error: AudioError::Range);
+        }
+        AudioMemory memory = shared.memory();
+        SnapshotState built = SnapshotState.make(mixer: give shared, fadeIn: framesOf(seconds: options.fadeIn, rate: rate),
+                                                 fadeOut: framesOf(seconds: options.fadeOut, rate: rate),
+                                                 hold: framesOf(seconds: options.hold, rate: rate));
+        Optional<Shared<SnapshotState, AudioMemory>> boxed = try new(allocator: memory) give built;
+        Shared<SnapshotState, AudioMemory> state = match (give boxed) {
+            case Some(value: b): give b;
+            case None: { return Result::Err(error: AudioError::OutOfMemory); }
+        };
+        match (mixer.keepSnapshot(key: MixerKey.mint(), state: copy state)) {
+            case Ok(value: u): {}
+            case Err(error: e): { return Result::Err(error: e); }
+        };
+        return Result::Ok(value: Snapshot.adopt(state: give state));
+    }
+
+    public ctor copy(ref Snapshot source) {
+        this.state = copy source.state;
+        this.state.take();
+    }
+
+    ~Snapshot() { this.state.letGo(); }
+
+    // Changes `bus`'s level by `decibels` while it is on, in place of what it did, 0 taking it out: heard from the next
+    // update, gliding there over 10 ms while the snapshot is heard. `Range` for one not finite; `InvalidAccess` for a bus
+    // of another mixer; `OutOfMemory` with no room in the mixer's memory; and then nothing changes.
+    public unsafe fn Result<Unit, AudioError> setBus(ref Bus bus, float32 decibels) {
+        if (!(decibels >= -MOST_DECIBELS && decibels <= MOST_DECIBELS)) { return Result::Err(error: AudioError::Range); }
+        if (!bus.madeBy(key: MixerKey.mint(), mixer: this.state.mixerAt())) { return Result::Err(error: AudioError::InvalidAccess); }
+        Result<Shared<MixLevel, AudioMemory>, AudioError> reached = bus.mixLevelFor(key: MixerKey.mint());
+        Shared<MixLevel, AudioMemory> level = match (give reached) {
+            case Ok(value: x): give x;
+            case Err(error: e): { return Result::Err(error: e); }
+        };
+        return this.state.setChange(level: give level, by: cast<float64>(decibels));
+    }
+
+    // Changes `send`'s level by `decibels` while it is on, as `setBus` does a bus's: a key's too, how hard it drives its
+    // compressor. `setBus`'s refusals.
+    public unsafe fn Result<Unit, AudioError> setSend(ref Send send, float32 decibels) {
+        if (!(decibels >= -MOST_DECIBELS && decibels <= MOST_DECIBELS)) { return Result::Err(error: AudioError::Range); }
+        if (!send.madeBy(key: MixerKey.mint(), mixer: this.state.mixerAt())) { return Result::Err(error: AudioError::InvalidAccess); }
+        Result<Shared<MixLevel, AudioMemory>, AudioError> reached = send.mixLevelFor(key: MixerKey.mint());
+        Shared<MixLevel, AudioMemory> level = match (give reached) {
+            case Ok(value: x): give x;
+            case Err(error: e): { return Result::Err(error: e); }
+        };
+        return this.state.setChange(level: give level, by: cast<float64>(decibels));
+    }
+
+    // Has `bus` turn it on while a voice sounds on it or on a bus under it, in place of the bus before, and for
+    // `SnapshotOptions.hold` after. `InvalidAccess` for a bus of another mixer; `OutOfMemory` with no room in the mixer's
+    // memory; and then nothing changes.
+    public unsafe fn Result<Unit, AudioError> setTrigger(ref Bus bus) {
+        if (!bus.madeBy(key: MixerKey.mint(), mixer: this.state.mixerAt())) { return Result::Err(error: AudioError::InvalidAccess); }
+        Result<Shared<MixLevel, AudioMemory>, AudioError> reached = bus.mixLevelFor(key: MixerKey.mint());
+        Shared<MixLevel, AudioMemory> level = match (give reached) {
+            case Ok(value: x): give x;
+            case Err(error: e): { return Result::Err(error: e); }
+        };
+        this.state.triggeredBy(level: level.downgrade());
+        return Result::Ok(value: Unit::Unit);
+    }
+
+    // Has no bus turn it on, its hold ended with it.
+    public fn void clearTrigger() { this.state.untriggered(); }
+
+    // Turns it on from the mixer's next update, until each start has been stopped.
+    public fn void start() { this.state.start(); }
+
+    // Ends one start, and with the last, and its trigger quiet, turns it off from the mixer's next update. With none,
+    // nothing.
+    public fn void stop() { this.state.stop(); }
+
+    // Ends every start, whoever made it.
+    public fn void stopAll() { this.state.stopAll(); }
+
+    // How many starts no stop has ended.
+    public const fn isize starts() { return this.state.starts(); }
+
+    // Whether the mixer's last update left it on, by a start or by its trigger.
+    public const fn bool isOn() { return this.state.isOn(); }
+
+    // How far it was faded in at the mixer's last update, from 0 to 1.
+    public const fn float32 intensity() { return this.state.intensity(); }
+}

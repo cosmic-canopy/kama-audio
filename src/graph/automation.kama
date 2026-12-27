@@ -361,6 +361,15 @@ type resource Automation {
                         value: value, constant: 0);
     }
 
+    // A ramp after the last (decision 133): from the frame and value of `parameter`'s last event to `value`, `frames` frames
+    // on. False with none, or with no room.
+    @noheap public fn bool rampFromLast(int64 parameter, int64 frames, float32 value, bool exponential) {
+        int64 last = this.lists.lastOf(parameter: parameter);
+        if (last == NO_EVENT) { return false; }
+        return this.add(parameter: parameter, frame: this.lists.frameOf(at: last) + frames,
+                        kind: exponential ? EXPONENTIAL_RAMP : LINEAR_RAMP, value: value, constant: 0);
+    }
+
     // A target from now (decision 108): held at `frame`, then from the value there towards `value`. False with no room.
     @noheap public fn bool targetFromNow(int64 parameter, int64 frame, float32 value, float32 constant) {
         if (!this.hold(parameter: parameter, frame: frame)) { return false; }

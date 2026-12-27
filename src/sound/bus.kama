@@ -1,6 +1,6 @@
 // audio::sound::Bus, a level a game's sounds are mixed through, the effects its mix passes on the way, and the sends of
-// that mix into other buses (AUD-30's first part and its second's steps 5c, 5e, 6a and 6b; AGENTS.audio.md decisions 103,
-// 104, 109, 129, 132 and 133).
+// that mix into other buses (AUD-30's first part and its second's steps 5c, 5e and 6a to 6c; AGENTS.audio.md decisions
+// 103, 104, 109, 129, 132 and 133).
 //
 // - **A `Bus` is made from a mixer, under a parent,** `make(mixer:, parent:, options:)`: two `GainNode`s of the mixer's
 //   context, its input at 1 and its level, the input into the level and the level into its parent's input, so a bus's
@@ -51,11 +51,15 @@
 //   (decision 109): 10 ms by default, a straight line from where its level had reached when the change lands, so a
 //   level set while its voices play, or set each frame, never steps. A smoothing time of 0 steps, for a deliberate
 //   cut. The master's is 10 ms too. The level at its make is its level from its first frame, with no glide.
-// - **A voice is heard through its buses** when a mixer steals (decision 103, as amended on 2026-12-26): its level times
-//   its bus's weight, the sum of every path from the bus to the destination, its level times its parent's weight plus
-//   each send's level times its return's weight, and times its level for a send after it, as last set, worked once for
-//   each change of its mixer's mix. A key is never heard, so it is no path; but a bus weighs no less than what its keys
-//   lower (as amended on 2026-12-27), so a voice heard nowhere that keys the music is made real and lowers it.
+// - **A snapshot changes its level without setting it** (decision 133, `audio::sound::Snapshot`): its level's gain node has
+//   a second parameter for that, multiplied after the first, so `gain()` stays as the program set it. Its state holds what
+//   snapshots reach it by, a `MixLevel`, from the first that names it.
+// - **A voice is heard through its buses** when a mixer steals (decision 103, as amended on 2026-12-26): its level
+//   times its bus's weight, the sum of every path from the bus to the destination, its level times its parent's weight
+//   plus each send's level times its return's weight, and times its level for a send after it, each as last set and
+//   times its snapshots' change as the last update worked it, worked once for each change of its mixer's mix. A key is
+//   never heard, so it is no path; but a bus weighs no less than what its keys lower (as amended on 2026-12-27), so a
+//   voice heard nowhere that keys the music is made real and lowers it.
 // - **A refusal changes nothing:** a gain or a smoothing time below 0 or not finite, a meter's time below 0 or not
 //   finite, or a smoothing time the graph cannot count in frames, `Range`; a parent of another mixer, `InvalidAccess`;
 //   every bus the mixer declared held, `TooManyBuses`; no room in the mixer's memory, `OutOfMemory`, drawn before its
@@ -74,6 +78,7 @@
 
 import { audio::AudioError, audio::AudioMemory, audio::GainNode, audio::AudioParam, audio::AudioNode, audio::BaseAudioContext,
          audio::EffectChain, audio::MeterNode, audio::MeterOptions, audio::mix::MixerState, audio::mix::MixerKey,
+         audio::mix::MixLevel,
          audio::mix::inRange, audio::graph::meterTimesIn, audio::graph::NodeHold, SoundMixer, Send, SendOptions,
          std::memory::Shared, std::memory::replace };
 
@@ -131,6 +136,7 @@ type resource BusState {
     int64 seen = 0;                // the last walk of its mixer's buses that reached it (`reaches`)
     float32 weight = 0;            // how loud a voice on it is heard through it, as worked at `weighedAt` (`heard`)
     int64 weighedAt = -1;          // the change of its mixer's mix its weight was worked at, none yet
+    Optional<Shared<MixLevel, AudioMemory>> reached;   // its level as snapshots reach it (decision 133), none until one names it
 
     public ctor make(Shared<MixerState, AudioMemory> mixer, Optional<Bus> parent, float32 gain, float32 smoothingTime,
                      bool counted) {
@@ -146,6 +152,7 @@ type resource BusState {
         this.level = Optional::None;
         this.metered = Optional::None;
         this.sends = Optional::None;
+        this.reached = Optional::None;
     }
 
     // Whether the mixer whose state is at `mixer` made it.
@@ -155,24 +162,52 @@ type resource BusState {
 
     public const fn float32 smoothingTime() { return this.glide; }
 
-    // How loud a voice on it is heard through it (decision 103, as amended on 2026-12-26), the sum of every path from it
-    // to the destination: its own level times its parent's weight, the master's its level alone, multiplied from the
-    // master down; then each send's, its level times its return's weight, and times this level for one after it, in
-    // the order it lists them; and no less than what its keys lower is heard at, the loudest of them, since a key is
-    // heard only by what it does (as amended on 2026-12-27). Each as last set, worked once for each change of its
-    // mixer's mix, so a voice read again reads it, and a walk through a bus that many paths reach works it once.
+    // Its level as set, times its snapshots' change as the mixer's last update worked it (decision 133).
+    const fn float32 levelNow() {
+        return match (this.reached) { case Some(value: x): this.set * x.change(); case None: this.set; };
+    }
+
+    // Its level as snapshots reach it, made at the first that names it: `OutOfMemory` with no room in its mixer's memory.
+    public fn Result<Shared<MixLevel, AudioMemory>, AudioError> mixLevel() {
+        match (this.reached) { case Some(value: x): { return Result::Ok(value: copy x); } case None: {} };
+        GainNode g = match (this.level) { case Some(value: x): copy x; case None: { return Result::Err(error: AudioError::InvalidState); } };
+        Result<NodeHold, AudioError> held = NodeHold.of(node: g);
+        NodeHold h = match (give held) { case Ok(value: x): give x; case Err(error: e): { return Result::Err(error: e); } };
+        Optional<Shared<MixLevel, AudioMemory>> boxed = try new(allocator: this.mixer.memory()) MixLevel.make(node: give h);
+        Shared<MixLevel, AudioMemory> made = match (give boxed) {
+            case Some(value: x): give x;
+            case None: { return Result::Err(error: AudioError::OutOfMemory); }
+        };
+        this.reached = Optional::Some(value: copy made);
+        return Result::Ok(value: give made);
+    }
+
+    // A voice sounds on it or on a bus under it, as the update of `stamp` found.
+    public fn void soundsAt(int64 stamp) {
+        match (this.reached) { case Some(value: x): x.soundsAt(stamp: stamp); case None: {} };
+        match (this.up) { case Some(value: p): p.soundsAt(key: MixerKey.mint(), stamp: stamp); case None: {} };
+    }
+
+    // How loud a voice on it is heard through it (decision 103, as amended on 2026-12-26), the sum of every path from
+    // it to the destination: its own level, its snapshots' change with it, times its parent's weight, the master's its
+    // level alone, multiplied from the master down; then each send's, its level times its return's weight, and times
+    // this level for one after it, in the order it lists them; and no less than what its keys lower is heard at, the
+    // loudest of them, since a key is heard only by what it does (as amended on 2026-12-27). Each as last set, worked
+    // once for each change of its mixer's mix, so a voice read again reads it, and a walk through a bus that many paths
+    // reach works it once.
     public fn float32 heard() {
         int64 now = this.mixer.mixAt();
         if (this.weighedAt == now) { return this.weight; }
-        float32 h = this.set;
+        float32 own = this.levelNow();
+        float32 h = own;
         match (this.up) {
             case Some(value: p): { h = h * p.heard(key: MixerKey.mint()); }
             case None: {}
         };
         match (this.sends) {
             case Some(value: x): {
-                h = h + x.heardFrom(key: MixerKey.mint(), level: this.set);
-                float32 lowered = x.lowersFrom(key: MixerKey.mint(), level: this.set);
+                h = h + x.heardFrom(key: MixerKey.mint(), level: own);
+                float32 lowered = x.lowersFrom(key: MixerKey.mint(), level: own);
                 if (lowered > h) { h = lowered; }
             }
             case None: {}
@@ -692,6 +727,9 @@ type resource Bus implements Copyable<This>(bare: give) {
 
     public fn void keyedBy(MixerKey key, int64 effect, isize by) { this.state.keyedBy(id: effect, by: by); }
 
+    // Its mixer's memory, reached with a key only the package mints.
+    public const fn AudioMemory memoryFor(MixerKey key) { return this.state.memory(); }
+
     // Whether the mixer whose state is at `mixer` made it, reached with a key only the package mints.
     public unsafe const fn bool madeBy(MixerKey key, UnsafeConstPtr<MixerState> mixer) { return this.state.madeBy(mixer: mixer); }
 
@@ -699,6 +737,12 @@ type resource Bus implements Copyable<This>(bare: give) {
     // sends' (decision 103, as amended on 2026-12-26), as last set, reached with a key only the package mints: what a
     // voice's loudness is weighed by when a mixer steals.
     public fn float32 heard(MixerKey key) { return this.state.heard(); }
+
+    // Its level as snapshots reach it (decision 133), and a voice found sounding on it or on a bus under it by the update
+    // of `stamp`, each reached with a key only the package mints.
+    public fn Result<Shared<MixLevel, AudioMemory>, AudioError> mixLevelFor(MixerKey key) { return this.state.mixLevel(); }
+
+    public fn void soundsAt(MixerKey key, int64 stamp) { this.state.soundsAt(stamp: stamp); }
 
     // Its mixer's mix changed, a send's level set (`MixerState.mixChanged`), reached with a key only the package mints.
     public fn void mixChanged(MixerKey key) { this.state.mixChanged(); }

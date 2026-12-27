@@ -110,6 +110,9 @@ type resource Timelines {
         return prev;
     }
 
+    // The last event of `parameter`, or NO_EVENT: what a ramp after the last starts from (decision 133).
+    public const fn int64 lastOf(int64 parameter) { return this.before(parameter: parameter, at: NO_EVENT); }
+
     // The first event of `parameter` after `frame`, or NO_EVENT.
     public const fn int64 firstAfter(int64 parameter, int64 frame) {
         int64 at = this.lastAtOrBefore(parameter: parameter, frame: frame);

@@ -4,8 +4,9 @@
 //
 // - **Its capacity is declared** (decision 6): `connectionCapacity` connections, and a list head for each of the
 //   context's node slots, each part taken once from the program's memory and never grown.
-// - **A connection runs from a node's output to a node's input.** It sits in the list of its source's slot, and records
-//   only where it goes, by the destination's id: a walk follows a node's outputs, and only outputs are listed.
+// - **A connection runs from a node's output to one of a node's inputs,** so two nodes may hold one for each input of the
+//   second (decision 133). It sits in the list of its source's slot, and records only where it goes, by the
+//   destination's id and the input's index: a walk follows a node's outputs, and only outputs are listed.
 // - **A slot's list is the connections of the node in it,** and they leave with it: freeing a node takes its slot's
 //   whole list out, before the slot can be taken again. A node is freed only once nothing that can sound feeds it, so
 //   every node connected into it is freed in the same walk, and takes its own list out. So every connection's
@@ -16,15 +17,22 @@
 
 import { audio::AudioMemory, audio::rt::CapacityError, audio::rt::slotOf, audio::store::Slots };
 
-export { Connections, NO_CONNECTION };
+export { Connections, NO_CONNECTION, EVERY_INPUT };
 
 // The end of a list, and an empty slot's head.
 comptime int64 NO_CONNECTION = -1;
 
-// One connection, in the list of its source's slot: to `to`'s input.
+// What a cut names in an input's place when it cuts every connection between its two nodes.
+comptime int32 EVERY_INPUT = -1;
+
+// The most connections declared: each names the one after it in 32 bits, its input in the 32 beside them.
+comptime int64 MOST_CONNECTIONS = 2147483647;
+
+// One connection, in the list of its source's slot: to `to`'s input `input`.
 type value Edge {
     public int64 to = 0;
-    public int64 next = -1;
+    public int32 next = -1;
+    public int32 input = 0;
 }
 
 type resource Connections {
@@ -43,7 +51,7 @@ type resource Connections {
         int64 i = 0;
         while (i < n) {
             this.edges[i].to = 0;
-            this.edges[i].next = i + 1 < n ? i + 1 : NO_CONNECTION;
+            this.edges[i].next = cast<int32>(i + 1 < n ? i + 1 : NO_CONNECTION);
             i = i + 1;
         }
         int64 slots = this.heads.count();
@@ -58,8 +66,10 @@ type resource Connections {
     }
 
     // `connections` connections between the nodes of `nodes` slots, drawn from `memory`: the connections, then the
-    // list heads, then the counts of inputs. `OutOfMemory` when one has no room, and those before it go back.
+    // list heads, then the counts of inputs. `OutOfMemory` when one has no room, and those before it go back; and
+    // `BadCapacity` for more connections than one can name, before the memory is asked.
     public ctor Result<Connections, CapacityError> withCapacity(AudioMemory memory, isize nodes, isize connections) {
+        if (cast<int64>(connections) > MOST_CONNECTIONS) { return Result::Err(error: CapacityError::BadCapacity); }
         Result<Slots<Edge, AudioMemory>, CapacityError> e = Slots::<Edge, AudioMemory>.take(allocator: memory, capacity: connections);
         Slots<Edge, AudioMemory> edges = match (give e) {
             case Ok(value: s): give s;
@@ -78,25 +88,26 @@ type resource Connections {
         return Result::Ok(value: Connections.adopt(edges: give edges, heads: give heads, ins: give ins));
     }
 
-    // Whether the connection from `from` to `to` is held.
-    public const fn bool has(int64 from, int64 to) {
+    // Whether the connection from `from` to `to`'s input `input` is held, or, at EVERY_INPUT, any from `from` to `to`.
+    public const fn bool has(int64 from, int64 to, int32 input) {
         int64 e = this.firstOut(slot: slotOf(id: from));
         while (e != NO_CONNECTION) {
-            if (this.edges[e].to == to) { return true; }
-            e = this.edges[e].next;
+            if (this.edges[e].to == to && (input == EVERY_INPUT || this.edges[e].input == input)) { return true; }
+            e = this.nextOut(edge: e);
         }
         return false;
     }
 
-    // Adds the connection from `from` to `to`. False when every declared connection is held, or `from` names no slot,
+    // Adds the connection from `from` to `to`'s input `input`. False when every declared connection is held, or `from` names no slot,
     // and then nothing changes. It does not look for the connection first: `has` does.
-    public fn bool add(int64 from, int64 to) {
+    public fn bool add(int64 from, int64 to, int32 input) {
         int64 slot = slotOf(id: from);
         if (slot >= this.heads.count() || this.freeHead == NO_CONNECTION) { return false; }
         int64 e = this.freeHead;
-        this.freeHead = this.edges[e].next;
+        this.freeHead = this.nextOut(edge: e);
         this.edges[e].to = to;
-        this.edges[e].next = this.heads[slot];
+        this.edges[e].input = input;
+        this.edges[e].next = cast<int32>(this.heads[slot]);
         this.heads[slot] = e;
         this.countIn(to: to, by: 1);
         this.used = this.used + 1;
@@ -107,26 +118,30 @@ type resource Connections {
     // Whether any connection goes out of `from`'s output.
     public const fn bool hasAny(int64 from) { return this.firstOut(slot: slotOf(id: from)) != NO_CONNECTION; }
 
-    // Takes out the connection from `from` to `to`, answering whether it was held; when it was not, nothing changes.
-    public fn bool remove(int64 from, int64 to) {
+    // Takes out the connection from `from` to `to`'s input `input`, or, at EVERY_INPUT, every one from `from` to `to`,
+    // answering whether any was held; when none was, nothing changes.
+    public fn bool remove(int64 from, int64 to, int32 input) {
         int64 slot = slotOf(id: from);
         if (slot >= this.heads.count()) { return false; }
+        bool removed = false;
         int64 before = NO_CONNECTION;
         int64 e = this.heads[slot];
         while (e != NO_CONNECTION) {
-            int64 after = this.edges[e].next;
-            if (this.edges[e].to == to) {
-                if (before == NO_CONNECTION) { this.heads[slot] = after; } else { this.edges[before].next = after; }
+            int64 after = this.nextOut(edge: e);
+            if (this.edges[e].to == to && (input == EVERY_INPUT || this.edges[e].input == input)) {
+                if (before == NO_CONNECTION) { this.heads[slot] = after; } else { this.edges[before].next = cast<int32>(after); }
                 this.countIn(to: to, by: -1);
-                this.edges[e].next = this.freeHead;
+                this.edges[e].next = cast<int32>(this.freeHead);
                 this.freeHead = e;
                 this.used = this.used - 1;
-                return true;
+                removed = true;
+                if (input != EVERY_INPUT) { return true; }
+            } else {
+                before = e;
             }
-            before = e;
             e = after;
         }
-        return false;
+        return removed;
     }
 
     // Takes out every connection from `from`'s output, its slot's whole list, answering how many.
@@ -136,9 +151,9 @@ type resource Connections {
         isize removed = 0;
         int64 e = this.heads[slot];
         while (e != NO_CONNECTION) {
-            int64 after = this.edges[e].next;
+            int64 after = this.nextOut(edge: e);
             this.countIn(to: this.edges[e].to, by: -1);
-            this.edges[e].next = this.freeHead;
+            this.edges[e].next = cast<int32>(this.freeHead);
             this.freeHead = e;
             this.used = this.used - 1;
             removed = removed + 1;
@@ -149,15 +164,17 @@ type resource Connections {
     }
 
     // A walk over a node's outputs: the first connection out of `slot`, or NO_CONNECTION; the one after `edge` in its
-    // list; and the node `edge` goes to.
+    // list; and the node `edge` goes to, and which of its inputs.
     public const fn int64 firstOut(int64 slot) {
         if (slot < 0 || slot >= this.heads.count()) { return NO_CONNECTION; }
         return this.heads[slot];
     }
 
-    public const fn int64 nextOut(int64 edge) { return this.edges[edge].next; }
+    public const fn int64 nextOut(int64 edge) { return cast<int64>(this.edges[edge].next); }
 
     public const fn int64 toOf(int64 edge) { return this.edges[edge].to; }
+
+    public const fn int32 inputOf(int64 edge) { return this.edges[edge].input; }
 
     // How many connections go into `slot` (AUD-53).
     public const fn int64 inputsOf(int64 slot) { return this.ins[slot]; }

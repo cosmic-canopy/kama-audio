@@ -18,15 +18,18 @@ import { Tally, takes, timeOf, golden, named, rowsHeldIn, countedIn, audioHeldIn
          audio::RenderRequest, audio::RenderStatus, std::collections::DynamicArray, std::collections::ConstView,
          std::memory::replace };
 
-export { compressorTests, noiseAt };
+export { compressorTests, noiseAt, Settings, Reference, Play, playOf, optionsOf, Case, Run, kernelsIn, asReference,
+         ranFrom, restsFrom, compressorSpaceOf };
 
 // The C reference (tests/csrc/compressor_ref.c) and Chrome's anchor (compressor_chrome.c).
 extern "compressor_ref.h";
 extern fn UnsafePtr audiotests_compressor_new(float32 rate, int32 channels);
 extern fn void audiotests_compressor_free(UnsafePtr c);
-extern fn void audiotests_compressor_process(UnsafePtr c, UnsafeConstPtr<float32> input, UnsafePtr<float32> output,
-                                             int32 channels, int32 frames, float32 threshold, float32 knee, float32 ratio,
-                                             float32 attack, float32 release, int32 automatic, float32 makeup);
+extern fn void audiotests_compressor_settle(UnsafePtr c);
+extern fn void audiotests_compressor_process(UnsafePtr c, UnsafeConstPtr<float32> input, UnsafeConstPtr<float32> key,
+                                             int32 keyChannels, UnsafePtr<float32> output, int32 channels, int32 frames,
+                                             float32 threshold, float32 knee, float32 ratio, float32 attack,
+                                             float32 release, int32 automatic, float32 makeup);
 extern fn float32 audiotests_compressor_reduction(UnsafePtr c);
 extern fn void audiotests_compressor_clear_lines(UnsafePtr c, int32 from, int32 to);
 extern fn float32 audiotests_compressor_makeup(float32 threshold, float32 knee, float32 ratio);
@@ -56,11 +59,20 @@ type resource Reference {
 
     public unsafe ctor make(int32 channels, float32 rate) { this.at = audiotests_compressor_new(rate: rate, channels: channels); }
 
+    // Its state as a keyed one starts: as silence without end leaves it.
+    public unsafe fn void settle() { audiotests_compressor_settle(c: this.at); }
+
     // One quantum of 128 frames of `channels` channels from `input` into `output`, each channel 128 after the last.
     public unsafe fn void quantum(UnsafeConstPtr<float32> input, UnsafePtr<float32> output, int32 channels, Settings s) {
-        audiotests_compressor_process(c: this.at, input: input, output: output, channels: channels, frames: 128,
-                                      threshold: s.threshold, knee: s.knee, ratio: s.ratio, attack: s.attack,
-                                      release: s.release, automatic: s.automatic ? 1 : 0, makeup: s.makeup);
+        this.keyed(input: input, key: input, keyChannels: -1, output: output, channels: channels, s: s);
+    }
+
+    // The same with a key of `keyChannels` channels, laid out as the input's, its detector's alone, or, below 0, none.
+    public unsafe fn void keyed(UnsafeConstPtr<float32> input, UnsafeConstPtr<float32> key, int32 keyChannels,
+                                UnsafePtr<float32> output, int32 channels, Settings s) {
+        audiotests_compressor_process(c: this.at, input: input, key: key, keyChannels: keyChannels, output: output,
+                                      channels: channels, frames: 128, threshold: s.threshold, knee: s.knee, ratio: s.ratio,
+                                      attack: s.attack, release: s.release, automatic: s.automatic ? 1 : 0, makeup: s.makeup);
     }
 
     public unsafe fn float32 reduction() { return audiotests_compressor_reduction(c: this.at); }
@@ -90,13 +102,14 @@ fn float32 noiseAt(int32 channel, int64 frame) {
 
 // One play of the input: `channels` channels of noise at `level` from frame `start` for `frames` frames, each odd
 // channel at 0.7 of it, so the loudest channel moves between them; or, `steady`, each channel that level at every
-// frame, so the loudest is channel 0 at `level` exactly.
+// frame, so the loudest is channel 0 at `level` exactly. `seed` picks its noise.
 type value Play {
     public int64 start = 0;
     public int64 frames = 0;
     public int32 channels = 1;
     public float32 level = 0;
     public bool steady = false;
+    public int32 seed = 0;
 
     public ctor make() { }
 
@@ -111,12 +124,12 @@ type value Play {
 fn float32 sampleOf(Play p, int32 channel, int64 frame) {
     float64 scale = channel % 2 == 0 ? 1 : 0.7;
     if (p.steady) { return cast<float32>(cast<float64>(p.level) * scale); }
-    return cast<float32>(cast<float64>(p.level) * scale * cast<float64>(noiseAt(channel: channel, frame: frame)));
+    return cast<float32>(cast<float64>(p.level) * scale * cast<float64>(noiseAt(channel: channel + p.seed, frame: frame)));
 }
 
-// A buffer source of `p`'s noise at `rate`, started at its frame and connected to `node`.
+// A buffer source of `p`'s noise at `rate`, started at its frame and connected to `node`'s input `input`.
 unsafe fn Optional<AudioBufferSourceNode> playOf(ref OfflineAudioContext context, ref DynamicsCompressorNode node, Play p,
-                                                 float32 rate) {
+                                                 float32 rate, int32 input) {
     AudioBufferOptions bo = AudioBufferOptions.make(length: p.frames, sampleRate: rate);
     bo.numberOfChannels = p.channels;
     Result<AudioBuffer, AudioError> rb = AudioBuffer.make(options: bo);
@@ -142,7 +155,8 @@ unsafe fn Optional<AudioBufferSourceNode> playOf(ref OfflineAudioContext context
     Result<Unit, AudioError> set = s.setBuffer(buffer: give b);
     float64 when = cast<float64>(p.start) / cast<float64>(rate);
     Result<Unit, AudioError> begun = s.start(when: when, offset: 0.0, duration: Optional::None);
-    Result<Unit, AudioError> linked = s.connect(destination: node);
+    Result<Unit, AudioError> linked = input == 0 ? s.connect(destination: node)
+                                      : s.connectAt(destination: node, output: 0, input: input);
     if (set.isErr() || begun.isErr() || linked.isErr()) { return Optional::None; }
     return Optional::Some(value: give s);
 }
@@ -163,7 +177,8 @@ fn DynamicsCompressorOptions optionsOf(Settings s) {
 // A case: its context's channels, which its nodes carry too, and its rate; its quanta; its plays, at most four, none
 // overlapping in a quantum; its settings, and when `heardOtherwise` those the reference renders with, `heard`; and a
 // parameter's change at frame `changeFrame`, or -1: 0 threshold, 1 knee, 2 ratio, 3 attack, 4 release, 5 makeup gain,
-// to `changedTo`.
+// to `changedTo`. `keyed`, it is made with a key, `keyPlays` played into it, `alike` its plays too, each into both of its
+// inputs, and at quantum `cutAt`, or -1, every connection into its key cut.
 type value Case {
     public int32 channels = 2;
     public float32 rate = 48000;
@@ -176,12 +191,25 @@ type value Case {
     public int64 changeFrame = -1;
     public int32 changed = 0;
     public float32 changedTo = 0;
+    public bool keyed = false;
+    public InlineArray<Play>#(4) keyPlays = [Play.make(); (4)];
+    public isize keyCount = 0;
+    public bool alike = false;
+    public int64 cutAt = -1;
 
     public ctor make() { }
 
     public fn void play(Play p) {
         this.plays[this.count] = p;
         this.count = this.count + 1;
+    }
+
+    // `p` into its key, its noise apart from the input's.
+    public fn void playKey(Play p) {
+        this.keyed = true;
+        this.keyPlays[this.keyCount] = p;
+        this.keyPlays[this.keyCount].seed = 8;
+        this.keyCount = this.keyCount + 1;
     }
 }
 
@@ -203,10 +231,43 @@ fn string changeOf(ref DynamicsCompressorNode node, int32 which, float32 value, 
     return takes(r: p.setValueAtTime(value: value, startTime: at), what: "parameter ${which}'s change");
 }
 
+// Each of `plays`' first `count` plays' frames of the quantum at frame `first` into `input`, 128 a channel, silence
+// around them, answering the most channels one in it has, 0 when none is.
+fn int32 quantumOf(const ref InlineArray<Play>#(4) plays, isize count, int64 first, ref InlineArray<float32>#(1024) input) {
+    int32 channels = 0;
+    int64 x = 0;
+    while (x < 1024) {
+        input[x] = 0;
+        x = x + 1;
+    }
+    isize i = 0;
+    while (i < count) {
+        Play p = plays[i];
+        if (p.start < first + 128 && first < p.start + p.frames) {
+            if (p.channels > channels) { channels = p.channels; }
+            int64 f = 0;
+            while (f < 128) {
+                int64 frame = first + f;
+                if (frame >= p.start && frame < p.start + p.frames) {
+                    int32 ch = 0;
+                    while (ch < p.channels) {
+                        input[cast<int64>(ch) * 128 + f] = sampleOf(p: p, channel: ch, frame: frame);
+                        ch = ch + 1;
+                    }
+                }
+                f = f + 1;
+            }
+        }
+        i = i + 1;
+    }
+    return channels;
+}
+
 // What a run saw: for each quantum, whether the node's kernel ran; and its render.
 type resource Run {
     DynamicArray<bool> ran;
     Optional<AudioBuffer> buffer;
+    float32 metered = 0;
 
     public ctor make() {
         this.ran = DynamicArray::<bool>.empty();
@@ -218,6 +279,11 @@ type resource Run {
     public const fn bool ranAt(isize quantum) { return this.ran[quantum]; }
 
     public const fn isize quanta() { return this.ran.length(); }
+
+    // Its `reduction()` after the last quantum.
+    public fn void read(float32 reduction) { this.metered = reduction; }
+
+    public const fn float32 reduction() { return this.metered; }
 
     public fn void keep(AudioBuffer b) { this.buffer = Optional::Some(value: give b); }
 
@@ -239,7 +305,8 @@ fn int64 kernelsIn(ref OfflineAudioContext context) {
 // carries cleared. "" when every sample of every channel is the reference's, bit for bit, a mono output reaching both
 // of a stereo context's channels; `reduction()` after each update the reference's meter, 0 before; and `makeupGain`'s
 // value at its make and after each update from the first it is fed the one it rendered with, the reference's automatic
-// makeup gain at its values or the value set. `run` gets whether its kernel ran each quantum, and the render.
+// makeup gain at its values or the value set. `run` gets whether its kernel ran each quantum, and the render. A keyed
+// one's reference starts settled, and hears the key's plays, from the first quantum any play into either input reaches.
 unsafe fn string asReference(Case k, ref Run run) {
     int64 length = k.quanta * 128;
     OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: length, sampleRate: k.rate);
@@ -258,7 +325,9 @@ unsafe fn string asReference(Case k, ref Run run) {
         case Ok(value: c): give c;
         case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; }
     };
-    Result<DynamicsCompressorNode, AudioError> mc = DynamicsCompressorNode.make(context: context, options: optionsOf(s: k.settings));
+    DynamicsCompressorOptions co = optionsOf(s: k.settings);
+    co.key = k.keyed;
+    Result<DynamicsCompressorNode, AudioError> mc = DynamicsCompressorNode.make(context: context, options: co);
     DynamicsCompressorNode node = match (give mc) {
         case Ok(value: n): give n;
         case Err(error: e): { string n = named(e: e); return "the compressor was refused: ${n}"; }
@@ -269,14 +338,28 @@ unsafe fn string asReference(Case k, ref Run run) {
     DynamicArray<AudioBufferSourceNode> sources = DynamicArray::<AudioBufferSourceNode>.empty();
     isize i = 0;
     while (i < k.count) {
-        Optional<AudioBufferSourceNode> s = playOf(context: context, node: node, p: k.plays[i], rate: k.rate);
+        Optional<AudioBufferSourceNode> s = playOf(context: context, node: node, p: k.plays[i], rate: k.rate, input: 0);
         match (give s) { case Some(value: x): { sources.add(item: give x); } case None: { return "play ${i} was refused"; } };
+        i = i + 1;
+    }
+    if (k.alike) {
+        foreach (ref AudioBufferSourceNode source in sources) {
+            why = takes(r: source.connectAt(destination: node, output: 0, input: 1), what: "an input's play's connect to the key");
+            if (!why.isEmpty()) { return why; }
+        }
+    }
+    i = 0;
+    while (i < k.keyCount) {
+        Optional<AudioBufferSourceNode> s = playOf(context: context, node: node, p: k.keyPlays[i], rate: k.rate, input: 1);
+        match (give s) { case Some(value: x): { sources.add(item: give x); } case None: { return "the key's play ${i} was refused"; } };
         i = i + 1;
     }
     Result<RenderRequest, AudioError> started = context.startRendering();
     RenderRequest request = match (give started) { case Ok(value: x): give x; case Err(error: e): { return "the render was refused"; } };
     Reference reference = Reference.make(channels: k.channels, rate: k.rate);
+    if (k.keyed) { reference.settle(); }
     InlineArray<float32>#(1024) input = [0.0; (1024)];
+    InlineArray<float32>#(1024) key = [0.0; (1024)];
     InlineArray<float32>#(1024) output = [0.0; (1024)];
     DynamicArray<float32> want = DynamicArray::<float32>.withCapacity(capacity: cast<isize>(length) * cast<isize>(k.channels));
     Settings s = k.heardOtherwise ? k.heard : k.settings;
@@ -299,43 +382,32 @@ unsafe fn string asReference(Case k, ref Run run) {
             why = changeOf(node: node, which: k.changed, value: k.changedTo, frame: k.changeFrame);
             if (!why.isEmpty()) { return why; }
         }
+        if (q == k.cutAt) {
+            foreach (ref AudioBufferSourceNode source in sources) {
+                Result<Unit, AudioError> cut = source.disconnectAt(destination: node, output: 0, input: 1);
+                if (k.alike && cut.isErr()) { return "an input's play's cut from the key was refused"; }
+            }
+        }
         if (q == heardAt) { s = settingsChanged(s: s, which: k.changed, value: k.changedTo); }
         context.update();
         // The reference's quantum: each play's frames in it, else silence over the channels it last rendered.
         int64 first = q * 128;
-        int32 channels = 0;
+        int32 channels = quantumOf(plays: k.plays, count: k.count, first: first, input: input);
+        int32 heard = -1;
+        if (k.keyed) {
+            heard = k.alike ? quantumOf(plays: k.plays, count: k.count, first: first, input: key)
+                    : quantumOf(plays: k.keyPlays, count: k.keyCount, first: first, input: key);
+            if (k.cutAt >= 0 && q >= k.cutAt) { heard = 0; }
+        }
         int64 x = 0;
-        while (x < 1024) {
-            input[x] = 0;
-            x = x + 1;
-        }
-        i = 0;
-        while (i < k.count) {
-            Play p = k.plays[i];
-            if (p.start < first + 128 && first < p.start + p.frames) {
-                if (p.channels > channels) { channels = p.channels; }
-                int64 f = 0;
-                while (f < 128) {
-                    int64 frame = first + f;
-                    if (frame >= p.start && frame < p.start + p.frames) {
-                        int32 ch = 0;
-                        while (ch < p.channels) {
-                            input[cast<int64>(ch) * 128 + f] = sampleOf(p: p, channel: ch, frame: frame);
-                            ch = ch + 1;
-                        }
-                    }
-                    f = f + 1;
-                }
-            }
-            i = i + 1;
-        }
         bool silent = channels == 0;
-        if (!silent) { fed = true; }
+        if (!silent || heard > 0) { fed = true; }
         if (silent) { channels = last; }
         if (fed) {
             if (channels < last) { reference.clearLines(from: channels, to: last); }
-            reference.quantum(input: cast<UnsafeConstPtr<float32>>(addr(of: input[0])), output: addr(of: output[0]),
-                              channels: channels, s: s);
+            reference.keyed(input: cast<UnsafeConstPtr<float32>>(addr(of: input[0])),
+                            key: cast<UnsafeConstPtr<float32>>(addr(of: key[0])), keyChannels: heard,
+                            output: addr(of: output[0]), channels: channels, s: s);
             last = channels;
         } else {
             x = 0;
@@ -349,12 +421,13 @@ unsafe fn string asReference(Case k, ref Run run) {
             int32 ch = 0;
             while (ch < k.channels) {
                 int64 from = channels == 1 ? 0 : cast<int64>(ch);
-                want.add(item: fed ? output[from * 128 + f] : 0);
+                want.add(item: channels > 0 ? output[from * 128 + f] : 0);
                 ch = ch + 1;
             }
             f = f + 1;
         }
         float32 r = node.reduction();
+        run.read(reduction: r);
         float32 wantReduction = reference.reduction();
         if (bitcast<uint32>(r) != bitcast<uint32>(wantReduction)) {
             return "after quantum ${q}, reduction() read ${r} where the reference's ${wantReduction} was due";
@@ -960,7 +1033,7 @@ unsafe fn string releasedKept() {
         string why = takes(r: node.connect(destination: d), what: "the compressor's connect");
         if (!why.isEmpty()) { return why; }
         Optional<AudioBufferSourceNode> s = playOf(context: context, node: node, p: Play.of(start: 0, frames: 200, channels: 1, level: 0.9),
-                                                   rate: 48000);
+                                                   rate: 48000, input: 0);
         if (s.isNone()) { return "the play was refused"; }
     }
     Result<RenderRequest, AudioError> started = context.startRendering();
@@ -1016,8 +1089,8 @@ unsafe fn string mutedAfreshAt(int64 at) {
     if (!why.isEmpty()) { return why; }
     Play first = Play.of(start: 0, frames: 512, channels: 2, level: 0.9);
     Play second = Play.of(start: (at + 4) * 128, frames: 1024, channels: 2, level: 0.9);
-    Optional<AudioBufferSourceNode> a = playOf(context: context, node: node, p: first, rate: 48000);
-    Optional<AudioBufferSourceNode> b = playOf(context: context, node: node, p: second, rate: 48000);
+    Optional<AudioBufferSourceNode> a = playOf(context: context, node: node, p: first, rate: 48000, input: 0);
+    Optional<AudioBufferSourceNode> b = playOf(context: context, node: node, p: second, rate: 48000, input: 0);
     if (a.isNone() || b.isNone()) { return "a play was refused"; }
     Optional<GainNode> mg = gainIn(context: context);
     GainNode g = match (give mg) { case Some(value: n): give n; case None: { return "the gain was refused"; } };
@@ -1190,6 +1263,29 @@ unsafe fn string atAnotherRate() {
     return asReference(k: k, run: run);
 }
 
+// At a rate so low that its look-ahead is shorter than a quantum, its input comes back out within the quantum it went in:
+// at 8 kHz, 48 frames, and at 3 kHz, 18, the least and Web Audio's least rate, a stereo burst, a silence and a second one
+// are the reference's, bit for bit.
+unsafe fn string shortLookAhead() {
+    InlineArray<float32>#(2) rates = [8000.0, 3000.0];
+    isize r = 0;
+    while (r < 2) {
+        Case k = Case.make();
+        k.rate = rates[r];
+        k.quanta = 120;
+        k.play(p: Play.of(start: 100, frames: 3000, channels: 2, level: 0.9));
+        k.play(p: Play.of(start: 6000, frames: 4000, channels: 2, level: 0.9));
+        Run run = Run.make();
+        string why = asReference(k: k, run: run);
+        if (!why.isEmpty()) {
+            float32 rate = rates[r];
+            return "at ${rate} Hz: ${why}";
+        }
+        r = r + 1;
+    }
+    return "";
+}
+
 // ---- the golden -------------------------------------------------------------------------------------------------------
 
 // The compressor's golden: three seconds of stereo bursts at 0.9, 0.2, 1 and 0.5 through a compressor at a threshold of
@@ -1237,6 +1333,7 @@ unsafe fn void compressorTests(ref Tally t) {
     t.verdict(name: "compressor: its detector is held at 1 where the curve's rounding attenuates past 1", why: detectorHeld());
     t.verdict(name: "compressor: its knee's exponential is taken in float64, as Chromium's is", why: kneeInDouble());
     t.verdict(name: "compressor: at 44.1 kHz its look-ahead, meter and envelope are that rate's, the reference's", why: atAnotherRate());
+    t.verdict(name: "compressor: at a rate whose look-ahead is shorter than a quantum it is the reference's", why: shortLookAhead());
     t.verdict(name: "compressor: it runs until its state rests, its kernel then passed, ten silent seconds the reference's",
               why: restsUntilFed());
     t.verdict(name: "compressor: its delay lines are heard out before it rests, even where its state rests already",

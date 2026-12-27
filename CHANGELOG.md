@@ -5,6 +5,31 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- A node's input past its first, and a compressor's key (AUD-30's second part, step 6b's first half, decision 133,
+  2026-12-27): `AudioNode.connectAt` and `disconnectAt`, new; `DynamicsCompressorOptions.key`, new.
+  - `connectAt(destination:, output:, input:)` and `disconnectAt(destination:, output:, input:)` are Web Audio's
+    `connect` and `disconnect` with an output and an input named, on every node. A connection is from one output to one
+    input, so two nodes may hold one for each of the second's inputs; `connect(destination:)` is still output 0 to
+    input 0, and `disconnectFrom(destination:)` cuts every one between the two. An output or an input out of bounds is
+    `IndexSize`, and a refusal changes nothing.
+  - `DynamicsCompressorOptions.key` gives a compressor a second input, its key, input 1, and has its detector hear that
+    alone, its gain applied to its input in the same quantum: a sidechain, a bed lowered by a voice. False by default,
+    when the node is Web Audio's, one input and the same state. With nothing into its key it lowers nothing, from its
+    first sound; it runs while its key sounds, its input silent or not, and rests once neither does.
+  - Changed: the render's mix of what feeds an input works through plain pointers, one mix for a node's input and for a
+    key, so clang vectorizes it: about 23 % fewer instructions a second of audio in the loop's scene and in sfx's,
+    natively, every golden unchanged.
+  - Changed: a context's `connectionCapacity` is at most 2,147,483,647, more being `OutOfMemory`, since a connection
+    names the one after it in 32 bits and its input in the 32 beside them.
+  - Held by twenty-one `key` cases, each render held to the bit to the C reference, WebKit's kernel hearing the key in
+    its input's place, and to the `compressor-key` golden; one more of the compressor's, its look-ahead shorter than a
+    quantum at 8 kHz and 3 kHz; one of the connections'; and one by message. Half the compressors of the rest oracle's
+    random graphs have a key.
+  - Its costs: a keyed compressor's state is 1,032 bytes more in stereo, 3,528 at 48 kHz against 2,496, its key's
+    quantum; one with none, and a connection, 16 bytes, are as they were. The
+    engine's web code is about 1.2 to 1.5 KB more after brotli, the mix's two vectorized functions, shipped twice on the
+    page route: the loop's page build 2,579 B and its isolated one 1,178 B, sfx's 2,831 and 1,382 B.
+
 - A bus's sends, and the lower tier's taps (AUD-30's second part, step 6a, decision 133, 2026-12-26):
   `audio::sound::Send` and `SendOptions`, new; `Bus.addSend`, `insertSend`, `removeSend` and `sendCount`, new;
   `EffectChain.addTap`, `insertTap`, `removeTap` and `tapCount`, new.

@@ -518,18 +518,19 @@ made:
     (Web Audio's IDL refuses both as a `TypeError`, `sampleRate` being a restricted `float`). A node, ring, backlog or
     connection capacity below one is the same, and so is a `framesPerUpdate`, a `suspendCapacity` or an
     `eventCapacity` below one, a `channelCapacity` outside 1 to 32, and a `parameterCapacity` below zero or odd;
-  - `OutOfMemory` when the memory has no room for a part. Every part taken before it goes back. A capacity whose
-    bytes no `usize` can hold, and an output whose samples no `isize` can count, are `OutOfMemory` too, before the
-    allocator is asked: never a size that overflowed. So is a `nodeCapacity` of 2^32 or more, which would leave the
-    destination's slot no id, a `parameterCapacity` of 2^32 or more, a snapshot's rows whose parameters, two a row,
-    are 2^31 or more, and an `eventCapacity` of 2^31 or more: the lists that follow change name a parameter, an owner
-    and an event in 31 bits (decision 120), as an `isize` of 32 bits bounds each already. Both are refused once the
-    rows are counted, after the slot table, the ring, the backlog and the way back, which go back.
+  - `OutOfMemory` when the memory has no room for a part. Every part taken before it goes back. A capacity whose bytes
+    no `usize` can hold, and an output whose samples no `isize` can count, are `OutOfMemory` too, before the allocator
+    is asked: never a size that overflowed. So is a `nodeCapacity` of 2^32 or more, which would leave the destination's
+    slot no id, a `parameterCapacity` of 2^32 or more, a snapshot's rows whose parameters, two a row, are 2^31 or more,
+    and an `eventCapacity` or a `connectionCapacity` of 2^31 or more: the lists that follow change name a parameter, an
+    owner and an event in 31 bits (decision 120), and a connection the one after it (decision 133), as an `isize` of 32
+    bits bounds each already. Both are refused once the rows are counted, after the slot table, the ring, the backlog
+    and the way back, which go back.
 - **What it answers:** `sampleRate()`, `length()` and `numberOfChannels()`, as it was made, `destination()` and
   `listener()` (§ `audio::AudioListener`).
 - **Its render:** `startRendering()`, `update()`, `suspend(suspendTime:)`, `resume()`, `holdUntil(time:)` and
   `currentTime()` (§ The offline render).
-- **The test seam:** twenty-nine `friend` grants to the tests program:
+- **The test seam:** `friend` grants to the tests program, among them:
   - `audiotests::rowsHeldIn` reads its rows held;
   - `audiotests::releaseDueIn` takes its next release due straight from the table;
   - `audiotests::flushIn` flushes it;
@@ -538,7 +539,8 @@ made:
   - `audiotests::pollIn` reads its way back;
   - `audiotests::audioHeldIn` reads the nodes its audio side holds, and `audiotests::refusedIn` the commands it refused;
   - `audiotests::forgeIn` adds a command no call would send, a make or a release of any id, to its backlog,
-    `audiotests::forgeConnectIn` a connection between any ids, and `audiotests::forgeDisconnectIn` and
+    `audiotests::forgeConnectIn` a connection between any ids, `audiotests::forgeConnectAtIn` one to any input, and
+    `audiotests::forgeDisconnectIn` and
     `audiotests::forgeDisconnectAllIn` a disconnection of any ids, one or all; `audiotests::forgePannerIn` a panner's
     make of any id, which sends no chunk, `audiotests::forgeChainIn` a chunk of any number chained to any id, and
     `audiotests::forgeAssignIn` an attribute's value to any id and parameter (decisions 105 and 106), and
@@ -794,7 +796,8 @@ a sample, a report or a value read: what a list leaves out is what its walk woul
 ## Connections
 
 **A node's output connected to another node's input, cut again, and the lifetime rule it brings** (decisions 3, 4, 6,
-8, 34 and 52; Web Audio's `connect(destinationNode)`, `disconnect()` and `disconnect(destinationNode)`).
+8, 34, 52 and 133; Web Audio's `connect(destinationNode)` and `connect(destinationNode, output, input)`, `disconnect()`,
+`disconnect(destinationNode)` and `disconnect(destinationNode, output, input)`).
 
 ### `audio::AudioNode`
 
@@ -803,15 +806,17 @@ carry it, since a derived type may add no public member and each node adds its o
 - `connect(destination:)`, which takes any node with an input;
 - `disconnect()` and `disconnectFrom(destination:)`, which cut every connection out of the node, or the one to
   `destination`;
-- `numberOfInputs()` and `numberOfOutputs()`, Web Audio's: a gain and the destination have one of each, and a source
-  no input and one output;
+- `connectAt(destination:, output:, input:)` and `disconnectAt(destination:, output:, input:)`, which name the output
+  and the input a connection runs between;
+- `numberOfInputs()` and `numberOfOutputs()`, Web Audio's: a gain and the destination have one of each, a source no
+  input and one output, and a compressor made with a key two inputs and one output;
 - `linkFor(key:)`, the node's context and id. Its key's type is in `audio::graph`, so only the package can call it.
 
 ### `connect(destination:)`
 
 - **It connects the node's output to `destination`'s input,** as Web Audio's `connect(destinationNode)` does with its
-  `output` and `input` both 0. kama has no default arguments, and every node so far has one input and one output, so
-  the form that names them comes with the first node that has more.
+  `output` and `input` both 0. kama has no default arguments and no overloading, so the form that names them is
+  `connectAt`.
 - **It answers `Result<Unit, AudioError>`** where Web Audio returns the destination: a refusal is an answer, never a
   trap, so there is no chaining.
 - **It is recorded on the program side, and its command added to the backlog;** a flush sends it, and the audio side
@@ -827,15 +832,32 @@ carry it, since a derived type may add no public member and each node adds its o
   - every declared connection held, as `TooManyConnections` (decision 6). A connection already held is taken even then,
     since it adds none.
 
+### `connectAt(destination:, output:, input:)` and `disconnectAt(destination:, output:, input:)`
+
+**Web Audio's `connect(destinationNode, output, input)` and `disconnect(destinationNode, output, input)`** (decision
+133), for a node with more than one input: so far, a compressor made with a key, whose input 1 is its key.
+- **`connect(destination:)` is `connectAt` at output 0 and input 0,** and each does what the other does at those: the
+  same connection, held once.
+- **A connection is from one output to one input,** so two nodes may hold one to each of the second's inputs, each made
+  and cut apart, each one of the declared connections.
+- **An input is a node's own,** mixed apart from its others: what feeds one never sounds in another. Every input mixes
+  what feeds it by the same rule, Web Audio's up- and down-mixing.
+- **Each refuses, changing nothing,** what `connect` and `disconnectFrom` do in their order, and an output or an input
+  out of bounds, below 0 among them, as `IndexSize`, Web Audio's `IndexSizeError`: after a node of another context, and
+  before everything else. Every node has one output, so an output past 0 is always out of bounds. `disconnectAt` answers
+  `InvalidAccess` for a connection not held, though another of the node's inputs is fed by the same node.
+
 ### `disconnect()` and `disconnectFrom(destination:)`
 
 - **`disconnect()` cuts every connection out of the node,** Web Audio's `disconnect()`, and
-  **`disconnectFrom(destination:)` the one to `destination`,** Web Audio's `disconnect(destinationNode)` with its one
-  output (decision 52: kama has no overloading, and `disconnect()` is the form programs write most). The forms naming
-  an output, an input or a parameter come with the first node or connection that needs them.
+  **`disconnectFrom(destination:)` every one to `destination`,** whichever of its inputs each goes to, Web Audio's
+  `disconnect(destinationNode)` (decision 52: kama has no overloading, and `disconnect()` is the form programs write
+  most). The form naming an output and an input is `disconnectAt`, above; the forms naming an output alone or a
+  parameter come with the first node or connection that needs them.
 - **Each answers `Result<Unit, AudioError>`,** as `connect` does.
 - **A cut is taken out of the program side's record at the call,** so its declared connection is free at once, and its
-  command, `Disconnect(from, to)` or `DisconnectAll(from)`, is added to the backlog. A connect behind it lands behind
+  command, `Disconnect(from, to, input)` or `DisconnectAll(from)`, is added to the backlog, one command however many
+  connections it cuts, `disconnectFrom`'s naming every input at once. A connect behind it lands behind
   it, so the audio side never holds more than it declared. The audio side cuts in the quantum the command lands in
   (decision 32), at once, with no fade, as every browser does.
 - **`disconnect()` refuses nothing Web Audio's refuses,** so with nothing to cut it is taken and sends nothing, the
@@ -852,7 +874,8 @@ carry it, since a derived type may add no public member and each node adds its o
   the program held that node at the call, and its release, if any, comes after the cut, so the node can still sound
   and keeps what it feeds.
 - **The audio side refuses and counts a cut it cannot make,** which no call sends: one naming a node at another
-  generation, one of a connection it does not hold, and one from all of a node with no connection.
+  generation, one of a connection it does not hold, and one from all of a node with no connection. So it does a
+  connection to an input its node does not have, since an input past the first is memory of its node's.
 
 ### The connections on each side
 
@@ -863,11 +886,16 @@ outputs, drawn from the program's memory at the make. Each side holds one:
   read, so they come back then;
 - **the audio side's** is what the lifetime walk follows, and a node it frees takes its connections with it at once.
 
+**A connection is 16 bytes:** its destination's id, the connection after it in its list, and its destination's input,
+the last two in 32 bits each, so a context declares at most 2,147,483,647 connections, and more is `OutOfMemory` at its
+make.
+
 **A slot's list is the connections of the node in it, and they leave with it.** Only outputs are listed, and a
-connection records only its destination's id. Each slot counts the connections into it, 8 bytes a slot on each side
-(AUD-53), so the lifetime walk tells a released node fed from outside the released ones without a list of inputs. Freeing a node takes its slot's whole list out before the slot can be
-taken again, and a node is freed only once nothing that can sound feeds it, so every node connected into it is freed in
-the same walk and takes its own list out. Every caller names a node it holds.
+connection records only where it goes, its destination's id and input. Each slot counts the connections into it, 8 bytes
+a slot on each side (AUD-53), so the lifetime walk tells a released node fed from outside the released ones without a
+list of inputs. Freeing a node takes its slot's whole list out before the slot can be taken again, and a node is freed
+only once nothing that can sound feeds it, so every node connected into it is freed in the same walk and takes its own
+list out. Every caller names a node it holds.
 
 ### The lifetime rule
 
@@ -902,8 +930,9 @@ deleted once nothing references it and then disconnects its outputs).
     under node 1.00 to 1.04 µs and 0.96, from 1.17 to 1.25 and 8.5;
   - an end's update: natively 0.21 to 0.33 µs at 96 rows and 0.21 to 0.29 at 4,096, from 0.29 to 0.33 and 6.9; on
     wasm 0.29 to 0.33 µs at both, from 0.46 to 0.50 and 7.8.
-- **Tested** (`tests/src/connect_tests.kama`, the `connect` cases, 16 of them, each seen red against a stub first, or,
-  for the last two, against the mutations they were written for):
+- **Tested** (`tests/src/connect_tests.kama`, the `connect` cases, 17 of them, each seen red against a stub first, or,
+  for the last two of the calls' and the first here, against the mutations they were written for):
+  - 2^31 connections are `OutOfMemory` before their memory is asked for, where 2^31 - 1 are asked for, 16 bytes each;
   - the options declare 4,096 connections by default;
   - a connect adds its command behind the makes, and only a flush sends it;
   - a connection made twice is one, also when repeated after a later connection from the same node, and the reverse
@@ -2515,13 +2544,14 @@ every node freed once every constant has ended and every tail with it.
 - **Made like every node** (decisions 4, 34 and 35), with `DynamicsCompressorNode.make(context:, options:)`, a counted
   resource with a bare hand-off that moves. `DynamicsCompressorOptions.make()` takes Web Audio's defaults: `threshold`
   -24, `knee` 30, `ratio` 12, `attack` 0.003 and `release` 0.25 (`float32` each), and `makeupGain`
-  `MakeupGainOptions::Automatic`, or `MakeupGainOptions::Value(decibels:)`. Its state is 24 floats in float64, then a
+  `MakeupGainOptions::Automatic`, or `MakeupGainOptions::Value(decibels:)`; and past Web Audio's, `key` false (below).
+  Its state is 24 floats in float64, then a
   delay line of float32s for each channel a node carries, its look-ahead's frames long, `(int)(0.006 · rate)`: 2,496
   bytes in stereo at 48 kHz, 2,304 at 44.1 kHz.
 - **Its make sends its kind, then its three chunks,** its parameters past its row's two from the pool (§ Parameters, The
   pool of a node's parameters; decision 105), then an `Assign` for each of its five options other than `makeupGain` not
-  at its default. Its make's `makeupGain`, set or automatic, travels in its kind: `made dynamics compressor 0:1 at
-  makeup 3.6605177` as text.
+  at its default. Its make's `makeupGain`, set or automatic, travels in its kind, and so does its `key`: `made dynamics
+  compressor 0:1 at makeup 3.6605177` as text, and `, keyed` after it with one.
 - **`threshold()`, `knee()`, `ratio()`, `attack()` and `release()` are its `AudioParam`s,** its parameters 0 to 4,
   k-rate, each automated as any parameter, of nominal range [-100, 0] dB, [0, 40] dB, [1, 20], [0, 1] s and [0, 1] s.
   The render reads each at its quantum's first frame and clamps it to its range, as Chromium's parameters clamp theirs.
@@ -2536,7 +2566,20 @@ every node freed once every constant has ended and every tail with it.
   the make's own, `TooManyCommands` with the backlog full, `TooManyParameters` with the pool's three chunks not free,
   `OutOfMemory` with no room for its state, then `TooManyNodes`.
 - **Every channel of its input, and as many out,** at most the node's channels, past Web Audio's cap of two (decision
-  131); one input and one output.
+  131); one input and one output, or two inputs with a key.
+- **`DynamicsCompressorOptions.key` makes it keyed** (decision 133), fixed for its life: a sidechain, a bed lowered by a
+  voice, or music by the shots.
+  - **Its input 1 is its key,** connected with `connectAt(destination:, output: 0, input: 1)`, by as many nodes as
+    feed it, summed as an input's are. Its detector hears its key alone, and its gain is applied to its input 0 alone,
+    in the same quantum. The key is never heard, and its channels never count among the node's.
+  - **With nothing into its key, or silence, it lowers nothing,** however loud its input: it plays its input 6 ms late
+    at its makeup gain. Its key's sources ending, or being cut, is its key going silent, so its gain comes back at its
+    release.
+  - **It carries its key's quantum in its state:** 1,032 bytes more in stereo, 3,528 at 48 kHz and 3,336 at 44.1 kHz,
+    8 bytes and then 512 a channel its context's nodes carry. One without a key draws what it always did.
+  - **Peers key it the same way:** FMOD's compressor has `FMOD_DSP_COMPRESSOR_USESIDECHAIN`, Unreal's submix compressor
+    its key source and Godot's its `sidechain` bus, each a setting on the compressor. Web Audio's node has one input, so
+    a page ducks with a gain it automates, or a worklet.
 
 ### The compressor's render
 
@@ -2559,7 +2602,7 @@ in `audio::graph`'s `compressor.kama` (`compressQuantum`, `Knee`) and the engine
   on every leg. Chrome links fdlibm's for some of them and the platform's libm for the rest, so Chrome itself may differ
   in the last bits from one OS to another.
 - **The loudest channel detects for all** (decision 131): each frame's largest magnitude across its channels sets one
-  gain, applied to every channel.
+  gain, applied to every channel. With a key it is the largest across the key's channels, however many each has.
 - **Its parameters are read once a quantum,** at its first frame, each clamped to its range, and its curve is computed
   again only when the threshold, the knee or the ratio differs from those it was computed from, which its state keeps
   with it.
@@ -2569,14 +2612,20 @@ in `audio::graph`'s `compressor.kama` (`compressQuantum`, `Knee`) and the engine
   until it is fed or one of its five values differs from those it rested at. Its output sounds while its delay lines
   hold its input's last sound. One never fed is passed and keeps its make's state, so its first sound starts from
   WebKit's own start, wherever that sound falls.
+- **A keyed one runs while its key sounds,** its input silent or not, so its gain is where its key has it when its input
+  starts, and rests once neither sounds. Its output sounds by its input alone, so what it feeds rests while only its key
+  sounds.
+- **A keyed one starts settled** (decision 133), its detector and its gain at 1, as WebKit's kernel leaves them after
+  silence without end. WebKit's own start has its detector at 0, an unkeyed one's, which lowers a node's first quarter
+  second by up to 14 dB; with a silent key that would lower an input nothing keys.
 - **A channel its input no longer carries** has its delay line cleared, as a filter's state is (decision 128).
 - **The lifetime walk keeps a released compressor while its delay lines sound,** and the quantum they empty makes the
-  walk due. A compressor muted in a cycle sounds nothing, and once it has been fed it is put back as its make left it,
-  so it starts afresh should the cycle open.
+  walk due. A node feeding its key keeps it as one feeding its input does. A compressor muted in a cycle sounds nothing,
+  and once it has been fed it is put back as its make left it, so it starts afresh should the cycle open.
 
 ### Tested
 
-`tests/src/compressor_tests.kama`, the `compressor` cases, twenty of them, the golden's among them, and the
+`tests/src/compressor_tests.kama`, the `compressor` cases, twenty-three of them, the golden's among them, and the
 `compressor` golden. Each render is held to the C reference, `tests/csrc/compressor_ref.c`, bit for bit, every sample
 and every reading of `reduction` and of `makeupGain`. The reference is WebKit's kernel as Chromium's C++ has it,
 compiled into the tests program apart from the engine's code, and it renders every quantum, its silent ones too. It is
@@ -2600,7 +2649,8 @@ itself held to Chrome 157's own samples (RESEARCH.md § 24.7). The cases:
 - k-rate: a threshold set at frame 200 heard from the third quantum; and the knee, the ratio, the attack, the release
   and a set makeup gain each changed between quanta, heard from the next;
 - a value past its range heard as the range's end, in three runs of the five k-rate parameters;
-- at 44.1 kHz, its look-ahead 264 frames, its meter's constant and its envelope that rate's;
+- at 44.1 kHz, its look-ahead 264 frames, its meter's constant and its envelope that rate's; and at 8 kHz and 3 kHz,
+  its look-ahead of 48 and of 18 frames shorter than a quantum;
 - its rest: half a second of noise, ten seconds of silence and half a second again, its kernel resting within 9 s of the
   silence's start and running in no quantum of it after, and the second burst the reference's after ten silent seconds;
 - its delay lines heard out where its state rests already: seven seconds of noise at 0.01, below its threshold, which
@@ -2618,12 +2668,45 @@ itself held to Chrome 157's own samples (RESEARCH.md § 24.7). The cases:
   ratio of 8, an attack of 2 ms and a release of 150 ms, set to 0.4 s a second in, held to the reference bit for bit,
   then to `tests/goldens/compressor.hash`, the same on every leg under `reproducible-float`.
 
+`tests/src/key_tests.kama`, the `key` cases, twenty-one of them, the golden's among them, and the `compressor-key`
+golden. Each render is held to the same C reference, bit for bit, whose kernel then hears a key's samples in place of
+its input's and starts settled. The cases:
+- a compressor made with a key has two inputs, one made without it one, and a copy as what it copies;
+- a connection names its input: one into a key is sent beside the one into an input, from the same node, each made twice
+  one, `connectAt` at output 0 and input 0 is `connect`, and each is cut by its own `disconnectAt`;
+- what `connectAt` and `disconnectAt` refuse, in order, each changing nothing;
+- every node's `connectAt` and `disconnectAt` name its output and the input they reach;
+- `disconnectFrom` and `disconnect` cut both of a node's inputs with one command, and both connections are free;
+- the audio side refuses and counts a forged connection to an input its node does not have;
+- the detector hears its key alone, whatever its input plays;
+- a key's channels are its own: stereo into the key of one fed mono, and mono, quad and 5.1 into the key of one fed 5.1,
+  the loudest setting one gain for every channel of the input;
+- with nothing into its key it lowers nothing, however loud its input;
+- one source into both of its inputs is the compressor with no key, the reference hearing its input, started settled;
+- its key sounds before its input, between its sounds and after them, its kernel running from its key's first sound on;
+- it rests once neither sounds, and its key alone wakes it; and its key's end is heard after one so steady that its
+  state had settled, its input silent all along;
+- its key cut while it sounds is silence from the next quantum, and of one source into both of its inputs, the key's
+  connection cut alone, its input is heard on;
+- its parameters are k-rate with a key as without;
+- sounding by its key alone it is silent, so what it feeds rests;
+- what feeds its key is summed as what feeds an input is, mono up to stereo: three sources straight into it render what
+  they render through a gain of 1 first;
+- its key's block is drawn with its state, `OutOfMemory` with a byte too few, nothing changed;
+- muted in a cycle through its key, it is put back as made, and starts afresh once the cycle opens;
+- released, it is kept while its key alone is fed by what can sound, and freed after, the walk as it was agreeing;
+- the golden: three seconds of a stereo bed at 0.5 through a keyed compressor at a duck's settings, -40 dB, a knee of 6,
+  a ratio of 10, an attack of 10 ms, a release of 300 ms and no makeup gain, ducked by two phrases of a mono voice at
+  0.8 and 0.3, held to the reference bit for bit, then to `tests/goldens/compressor-key.hash`, the same on every leg.
+
 On the page route (`tests/src/bymessage_tests.kama`): the far side draws a compressor's state where its make lands,
 sized at the context's rate, 2,304 bytes at 44.1 kHz, and gives it back in the quantum that frees it; and a compressor
-plays by message what it plays in place at 44.1 kHz, bit for bit, its first 264 frames its look-ahead's silence.
+plays by message what it plays in place at 44.1 kHz, bit for bit, its first 264 frames its look-ahead's silence; and so
+does one with a key, its key lowering it.
 
 The rest oracle's random graphs (`tests/src/rest_tests.kama`) hold up to two compressors, each fed by a constant or a
-voice at random, their six parameters scheduled at random, the automatic `makeupGain`'s calls refused.
+voice at random, half of them with a key fed by one of each at random, their six parameters scheduled at random, the
+automatic `makeupGain`'s calls refused.
 
 ### `audio::MeterNode`
 
@@ -8633,3 +8716,36 @@ walk of the list, a mutation of its own, went with it.
 Three changes were left out as equivalent, each read rather than run: a tap's removal checked for room, since the
 command its chain holds back for it is let go first; a bus's weight never read from its cache, the same value worked
 again; and a loop's walk with no stamp, since the buses and their sends form no cycle, so only its cost changes.
+
+### A node's input past its first, and a compressor's key (AUD-30's second part, step 6b's first half, decision 133,
+2026-12-27)
+
+Nineteen of the twenty-one `key` cases (`tests/src/key_tests.kama`) were red against a stub: `connectAt` and
+`disconnectAt` answering `NotSupported`, and `DynamicsCompressorOptions.key` ignored. The other two, and with them
+the compressor's look-ahead shorter than a quantum and the connections' limit, were written for a mutation or for a
+branch no case reached; each was green on its first run and is proved below.
+
+**96 mutations of the connections, the graph's calls, the engine, the kernel and the nodes' calls: 96 caught**
+(`.scratch/aud30-6b/mutate.py`, on copies of the tree, each group of cases a process of its own, the tests natively in
+debug, three copies at once, every group green unmutated first, each file restored byte for byte). The first run of 98
+caught 95. One more was caught once the key's cut was held for one source into both of a compressor's inputs too: the
+audio side cutting every connection between two nodes where one is named. The last two, the start of a compressor's
+meter with a key and without, could be caught by nothing, since the meter falls at once to the gain of its first
+quantum, which is never above 0 dB; the branch they changed was taken out, so every meter starts at WebKit's 1.
+- **The connections** (12): a connection found or added whichever its input; a cut whichever its input, of the first
+  alone where every one is named, or with its input's count, its list or its place left wrong; how many are free; what a
+  cut answers; and the most declared, one more and one fewer.
+- **The graph's calls** (20): each bound of an output and an input, on a connect and on a cut; a connection held by its
+  nodes alone; an input lost from the record or from the command; a cut of another context's node, or with the backlog
+  full; `disconnectFrom` cutting the first alone; and which kinds have two inputs.
+- **The engine** (27): the key not taken, or its input heard in its place, or as many channels of one as of the other;
+  at rest, silent or never fed by one of its two alone; the key's sum the last to feed it, not mixed up, added to the
+  quantum before, or never counted; every connection into the first input; a muted node's key fed; a forged input let in
+  at each end; an input lost in its connections; a silent output rendered; and the mix's weights, its channels left
+  empty and the order they are mixed up in.
+- **The kernel** (13): one channel heard, the last, or a level's sign; a line a frame out, not emptied, wrapped to where
+  it began or full at its make; a detector at 0 with a key, or at 1 without; the key's room a channel larger, or drawn
+  for every one; a division longer; and a channel without its gain.
+- **The node, its options and its clear** (4): a copy or a make without its key; two inputs without one; and one put
+  back blind to it.
+- **Every node's `connectAt` and `disconnectAt`** (20): each forwarded with its output and its input crossed.

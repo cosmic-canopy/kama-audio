@@ -8,12 +8,15 @@ typedef struct audiotests_compressor audiotests_compressor;
 // A compressor at `rate` for at most `channels` channels, as its make leaves it; NULL with no room.
 audiotests_compressor* audiotests_compressor_new(float rate, int32_t channels);
 void audiotests_compressor_free(audiotests_compressor* c);
+// Its state as endless silence leaves it, its detector and its gain at 1: how the package makes a compressor with a key.
+void audiotests_compressor_settle(audiotests_compressor* c);
 // One render quantum of `frames` frames of `channels` channels, `in` and `out` channel after channel `frames` apart,
 // its parameters k-rate, each clamped to its nominal range; `automatic` nonzero for the automatic makeup gain, else
-// `makeup` in dB. Always rendered, silence or not.
-void audiotests_compressor_process(audiotests_compressor* c, const float* in, float* out, int32_t channels,
-                                   int32_t frames, float threshold, float knee, float ratio, float attack,
-                                   float release, int32_t automatic, float makeup);
+// `makeup` in dB. Always rendered, silence or not. Its detector hears `in`, or, `key_channels` at least 0, `key` alone,
+// that many channels laid out as `in`'s, none of them silence.
+void audiotests_compressor_process(audiotests_compressor* c, const float* in, const float* key, int32_t key_channels,
+                                   float* out, int32_t channels, int32_t frames, float threshold, float knee,
+                                   float ratio, float attack, float release, int32_t automatic, float makeup);
 // Its meter, in dB: Chromium's `reduction` after the last quantum, 0 before the first.
 float audiotests_compressor_reduction(const audiotests_compressor* c);
 // Channels `from` to `to`'s delay lines cleared: the package's rule for a channel its input no longer carries.

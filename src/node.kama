@@ -3,16 +3,18 @@
 // it, and `connect` takes any of them.
 //
 // - **`connect(destination:)`** connects the node's output to `destination`'s input, as Web Audio's
-//   `connect(destinationNode)` does with its `output` and `input` both 0. kama has no default arguments, and every node
-//   so far has one input and one output, so the form that names them comes with the first node that has more.
-//   It answers `Result<Unit, AudioError>` where Web Audio returns the destination: a refusal is an answer, never a
-//   trap, so there is no chaining.
+//   `connect(destinationNode)` does with its `output` and `input` both 0. It answers `Result<Unit, AudioError>` where
+//   Web Audio returns the destination: a refusal is an answer, never a trap, so there is no chaining.
+// - **`connectAt(destination:, output:, input:)`** and `disconnectAt` name the two (decision 133), Web Audio's
+//   `connect(destinationNode, output, input)`, kama having no default arguments and no overloading: what a compressor's
+//   key, its input 1, is fed by. A connection is from one output to one input, and `disconnectFrom` cuts every one
+//   between the two nodes. Every node so far has one output.
 // - **A connection made twice is one,** and the second sends nothing ("Multiple connections with the same termini are
 //   ignored"). A node may connect to itself, or into a cycle; the render mutes a cycle with no delay in it, as Web
 //   Audio's does.
-// - **What it refuses, changing nothing:** a node of another context, as `InvalidAccess` (Web Audio's
-//   `InvalidAccessError`); a node with no input, a source, as `IndexSize` (Web Audio's `IndexSizeError` for an input out
-//   of bounds); a full backlog, as `TooManyCommands`; and every declared connection held, as `TooManyConnections`
+// - **What a connect refuses, changing nothing:** a node of another context, as `InvalidAccess` (Web Audio's
+//   `InvalidAccessError`); an output or an input out of bounds, any of a source's among them, as `IndexSize` (Web Audio's
+//   `IndexSizeError`); a full backlog, as `TooManyCommands`; and every declared connection held, as `TooManyConnections`
 //   (decision 6).
 // - **`numberOfInputs()` and `numberOfOutputs()`** are Web Audio's: a source has no input.
 // - **`linkFor(key:)`** is the node's context and id, and **`holdFor(key:)`** a counted copy of its handle, the
@@ -30,6 +32,11 @@ type contract AudioNode for resource {
     fn Result<Unit, AudioError> disconnect();
 
     fn Result<Unit, AudioError> disconnectFrom(AudioNode destination);
+
+    // Web Audio's `connect(destinationNode, output, input)` and `disconnect(destinationNode, output, input)`.
+    fn Result<Unit, AudioError> connectAt(AudioNode destination, int32 output, int32 input);
+
+    fn Result<Unit, AudioError> disconnectAt(AudioNode destination, int32 output, int32 input);
 
     // Web Audio's `numberOfInputs` and `numberOfOutputs`: a source has no input.
     const fn int32 numberOfInputs();

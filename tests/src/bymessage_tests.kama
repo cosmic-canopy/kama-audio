@@ -798,8 +798,9 @@ unsafe fn string farCompressorState() {
 }
 
 // The first `quanta` quanta a compressor at its defaults plays of a constant of 1 started at 0, on a device at 44.1 kHz,
-// by message when `byMessage` and in place otherwise, the left channel's frames into `out`; or why not.
-unsafe fn string compressedOn(bool byMessage, int64 quanta, ref DynamicArray<float32> out) {
+// by message when `byMessage` and in place otherwise, the left channel's frames into `out`; or why not. `keyed`, it is
+// made with a key, the constant into it too.
+unsafe fn string compressedOn(bool byMessage, bool keyed, int64 quanta, ref DynamicArray<float32> out) {
     ManualDeviceOptions mo = ManualDeviceOptions.make();
     mo.byMessage = byMessage;
     mo.sampleRate = 44100;
@@ -814,12 +815,15 @@ unsafe fn string compressedOn(bool byMessage, int64 quanta, ref DynamicArray<flo
     };
     string why = routeIs(context: context, byMessage: byMessage);
     if (!why.isEmpty()) { return why; }
-    Result<DynamicsCompressorNode, AudioError> mk = DynamicsCompressorNode.make(context: context, options: DynamicsCompressorOptions.make());
+    DynamicsCompressorOptions co = DynamicsCompressorOptions.make();
+    co.key = keyed;
+    Result<DynamicsCompressorNode, AudioError> mk = DynamicsCompressorNode.make(context: context, options: co);
     DynamicsCompressorNode k = match (give mk) { case Ok(value: n): give n; case Err(error: e): { return "the compressor was refused"; } };
     Result<ConstantSourceNode, AudioError> mc = ConstantSourceNode.make(context: context, options: ConstantSourceOptions.make());
     ConstantSourceNode c = match (give mc) { case Ok(value: n): give n; case Err(error: e): { return "the constant was refused"; } };
     AudioDestinationNode d = context.destination();
     why = takes(r: c.connect(destination: k), what: "the constant's connect");
+    if (why.isEmpty() && keyed) { why = takes(r: c.connectAt(destination: k, output: 0, input: 1), what: "the constant's connect to the key"); }
     if (why.isEmpty()) { why = takes(r: k.connect(destination: d), what: "the compressor's connect"); }
     if (why.isEmpty()) { why = takes(r: c.start(when: 0), what: "the start"); }
     if (!why.isEmpty()) { return why; }
@@ -844,8 +848,8 @@ unsafe fn string compressedOn(bool byMessage, int64 quanta, ref DynamicArray<flo
 unsafe fn string compressedAlike() {
     DynamicArray<float32> here = DynamicArray::<float32>.withCapacity(capacity: 512);
     DynamicArray<float32> there = DynamicArray::<float32>.withCapacity(capacity: 512);
-    string why = compressedOn(byMessage: false, quanta: 4, out: here);
-    if (why.isEmpty()) { why = compressedOn(byMessage: true, quanta: 4, out: there); }
+    string why = compressedOn(byMessage: false, keyed: false, quanta: 4, out: here);
+    if (why.isEmpty()) { why = compressedOn(byMessage: true, keyed: false, quanta: 4, out: there); }
     if (!why.isEmpty()) { return why; }
     isize k = 0;
     while (k < 512) {
@@ -857,6 +861,26 @@ unsafe fn string compressedAlike() {
     float32 held = here[263];
     float32 first = here[264];
     return held == 0 && first != 0 ? "" : "frames 263 and 264 played ${held} and ${first}, where its look-ahead's 0, then its constant, were due";
+}
+
+// A keyed compressor plays by message what it plays in place, bit for bit: its key's connection crosses with its input,
+// and its key's block is the far side's, drawn with its state there. Its key lowers it: past the look-ahead's 264 frames
+// it plays below the constant's 1, where unlowered it would play its automatic makeup gain, 1.52.
+unsafe fn string keyedAlike() {
+    DynamicArray<float32> here = DynamicArray::<float32>.withCapacity(capacity: 512);
+    DynamicArray<float32> there = DynamicArray::<float32>.withCapacity(capacity: 512);
+    string why = compressedOn(byMessage: false, keyed: true, quanta: 4, out: here);
+    if (why.isEmpty()) { why = compressedOn(byMessage: true, keyed: true, quanta: 4, out: there); }
+    if (!why.isEmpty()) { return why; }
+    isize k = 0;
+    while (k < 512) {
+        float32 a = here[k];
+        float32 b = there[k];
+        if (bitcast<uint32>(a) != bitcast<uint32>(b)) { return "frame ${k} played ${b} by message where ${a} was played in place"; }
+        k = k + 1;
+    }
+    float32 last = here[511];
+    return last > 0 && last < 1 ? "" : "frame 511 played ${last}, where its key was due to lower it below 1";
 }
 
 // A meter's state on the page route is the far side's (decision 128): 120 bytes in a context whose nodes carry two
@@ -1402,6 +1426,7 @@ unsafe fn void byMessageTests(ref Tally t) {
     t.verdict(name: "web-routes: a filter plays by message what it plays in place, bit for bit", why: filteredAlike());
     t.verdict(name: "web-routes: a compressor's state is the far side's, sized at the context's rate", why: farCompressorState());
     t.verdict(name: "web-routes: a compressor plays by message what it plays in place, bit for bit", why: compressedAlike());
+    t.verdict(name: "web-routes: a compressor with a key plays what it plays in place, bit for bit, its key lowering it", why: keyedAlike());
     t.verdict(name: "web-routes: a meter's state is the far side's, three floats a channel its nodes carry", why: farMeterState());
     t.verdict(name: "web-routes: a meter reads by message what it reads in place, bit for bit", why: meteredAlike());
 }

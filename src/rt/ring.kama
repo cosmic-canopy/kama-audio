@@ -41,7 +41,7 @@ type enum CapacityError implements Error {
 
     public const fn string message() {
         return match (this) {
-            case BadCapacity: "a declared capacity must be at least one, and a slot table's at most 2^32";
+            case BadCapacity: "a declared capacity must be at least one, a slot table's at most 2^32, and a context's connections at most 2^31 - 1";
             case OutOfMemory: "the allocator had no room for the declared capacity";
         };
     }

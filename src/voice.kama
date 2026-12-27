@@ -227,6 +227,15 @@ type resource VoiceNode implements AudioNode, Copyable<This>(bare: give) {
         return this.hold.disconnectFrom(destination: destination);
     }
 
+    // The forms that name an output and an input (`AudioNode`'s contract).
+    public fn Result<Unit, AudioError> connectAt(AudioNode destination, int32 output, int32 input) {
+        return this.hold.connectAt(destination: destination, output: output, input: input);
+    }
+
+    public fn Result<Unit, AudioError> disconnectAt(AudioNode destination, int32 output, int32 input) {
+        return this.hold.disconnectAt(destination: destination, output: output, input: input);
+    }
+
     // `numberOfInputs` and `numberOfOutputs`: a voice has no input, and one output.
     public const fn int32 numberOfInputs() { return 0; }
 

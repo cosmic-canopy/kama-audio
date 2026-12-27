@@ -17,6 +17,10 @@
 //   its delay line is, the channels it last rendered, how long its input has been silent, the values it last rendered
 //   with, whether it rests, whether it was ever fed, its meter's constant, then one delay line a channel, in float32,
 //   of the look-ahead's frames, `(int)(0.006 * rate)`.
+// - **One with a key** (decision 133) has a second input, which its detector hears in place of its first: its quantum's
+//   block is in the state too, past the delay lines, its channels then their frames, a keyed compressor's alone. It
+//   starts as silence without end would leave it, its detector and gain at 1, since its key was silent before it was
+//   made: one with none starts where Web Audio's does, its detector at 0, which dips its first sound.
 //
 // Derived from WebKit's DynamicsCompressorKernel, as Chromium carries it, under its licence:
 //
@@ -47,13 +51,14 @@
 // THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 import { std::math::pow, std::math::log10, std::math::asin, std::math::sqrt, std::math::exp, std::math::sin,
-         std::math::floor };
+         std::math::floor, QUANTUM };
 
 export { COMPRESSOR_PARAMETERS, COMPRESSOR_THRESHOLD, COMPRESSOR_KNEE, COMPRESSOR_RATIO, COMPRESSOR_ATTACK,
          COMPRESSOR_RELEASE, COMPRESSOR_MAKEUP, COMPRESSOR_REDUCTION, MOST_MAKEUP, compressorInitial, compressorFloats,
          compressorClear, preDelayFrames, Knee, kneeIn, automaticPost, automaticMakeup, explicitPost, decibelsOf,
          compressQuantum, clearLines, COMPRESSOR_DETECTOR, COMPRESSOR_GAIN, COMPRESSOR_METER, COMPRESSOR_MOST_DIFF,
-         COMPRESSOR_CHANNELS, COMPRESSOR_QUIET, COMPRESSOR_USED, COMPRESSOR_RESTS, COMPRESSOR_FED, clampedTo };
+         COMPRESSOR_CHANNELS, COMPRESSOR_QUIET, COMPRESSOR_USED, COMPRESSOR_RESTS, COMPRESSOR_FED, clampedTo, keyOf,
+         keyBlockOf };
 
 comptime int64 COMPRESSOR_PARAMETERS = 7;
 comptime int64 COMPRESSOR_THRESHOLD = 0;
@@ -80,7 +85,7 @@ comptime float32 ZONE_B = 0.0059887468814849854;
 comptime float32 ZONE_C = 0.050409510731697083;
 comptime float32 ZONE_D = 0.012655416503548622;
 comptime float32 ZONE_E = 0.00094632059335708618;
-comptime int64 DIVISION = 32;
+comptime isize DIVISION = 32;   // four to a quantum
 
 // Parameter `index`'s value at its make: -24 dB, 30 dB, 12, 3 ms, 250 ms, `makeup` dB (its make's computed or set value),
 // and a meter of 0.
@@ -117,23 +122,38 @@ comptime int64 HEAD = 24;
 // The look-ahead's frames at `rate`: 6 ms, as WebKit's `(unsigned)(0.006f * rate)` takes them.
 @noheap fn int64 preDelayFrames(float32 rate) { return cast<int64>(floor(x: PRE_DELAY * rate)); }
 
-// The float64 slots a compressor's state takes in a context whose nodes carry at most `capacity` channels, at `rate`.
-@noheap fn int64 compressorFloats(int32 capacity, float32 rate) {
-    return HEAD + (cast<int64>(capacity) * preDelayFrames(rate: rate) + 1) / 2;
+// The float64 slots a compressor's state takes in a context whose nodes carry at most `capacity` channels, at `rate`:
+// its scalars and its delay lines, then, `keyed`, its key's channels and its block of QUANTUM frames for each.
+@noheap fn int64 compressorFloats(int32 capacity, float32 rate, bool keyed) {
+    int64 lines = HEAD + (cast<int64>(capacity) * preDelayFrames(rate: rate) + 1) / 2;
+    return keyed ? lines + 1 + cast<int64>(capacity) * QUANTUM / 2 : lines;
+}
+
+// A keyed compressor's key in its state: how many channels it carries this quantum, 0 for silence; and past it their
+// frames, float32, a channel's QUANTUM after the one before.
+@noheap unsafe fn UnsafePtr<float64> keyOf(UnsafePtr<float64> state, int32 capacity, float32 rate) {
+    return addr(of: state[cast<isize>(compressorFloats(capacity: capacity, rate: rate, keyed: false))]);
+}
+
+@noheap unsafe fn UnsafePtr<float32> keyBlockOf(UnsafePtr<float64> key) {
+    return cast<UnsafePtr<float32>>(cast<UnsafePtr>(addr(of: key[1])));
 }
 
 // The state as its make leaves it, WebKit's at its construction: every slot 0, then its compressor gain 1, its meter 1
-// dB (WebKit's own start), its largest attack difference and its curve -1, so its first quantum computes the curve, and
-// its meter's constant for `rate`.
-@noheap unsafe fn void compressorClear(UnsafePtr<float64> state, int64 floats, float32 rate) {
+// dB (WebKit's own start), its largest attack difference and its curve -1, so its first quantum computes the curve, its
+// delay lines empty, and its meter's constant for `rate`. `keyed`, it is as silence would leave it instead: its
+// detector and its gain 1, its meter WebKit's 1, which its first quantum brings to that quantum's gain at once.
+@noheap unsafe fn void compressorClear(UnsafePtr<float64> state, int64 floats, float32 rate, bool keyed) {
     int64 i = 0;
     while (i < floats) {
         state[cast<isize>(i)] = 0;
         i = i + 1;
     }
     state[cast<isize>(COMPRESSOR_GAIN)] = 1;
+    state[cast<isize>(COMPRESSOR_DETECTOR)] = keyed ? 1 : 0;
     state[cast<isize>(COMPRESSOR_METER)] = 1;
     state[cast<isize>(COMPRESSOR_MOST_DIFF)] = -1;
+    state[cast<isize>(COMPRESSOR_QUIET)] = cast<float64>(preDelayFrames(rate: rate));
     i = 0;
     while (i < 9) {
         state[cast<isize>(CURVE + i)] = -1;
@@ -310,16 +330,71 @@ type value Knee {
     return linearToDecibels(linear: automaticPost(c: c));
 }
 
-// One quantum of WebKit's kernel (`DynamicsCompressorKernel::Process`) over `channels` channels at `block`, each
-// `frames` after the one before, in place: each frame's input into its channel's delay line, the line's sample from the
-// look-ahead before out, times the gain the loudest input sets, times `post`, the linear makeup. A `silent` input is
+// Channel `block`'s QUANTUM frames into its delay line, the line's samples from the look-ahead before out into their
+// place, from the line's place `at` round: a `silent` input in as zeros. A frame's sample is out before its own is in, so
+// a look-ahead shorter than a quantum gives back what the same quantum put in.
+@noheap unsafe fn void delayQuantum(UnsafePtr<float32> block, UnsafePtr<float32> line, int64 delay, int64 at, bool silent) {
+    int64 i = 0;
+    int64 from = at;
+    while (i < QUANTUM) {
+        int64 n = QUANTUM - i < delay - from ? QUANTUM - i : delay - from;
+        UnsafePtr<float32> b = addr(of: block[cast<isize>(i)]);
+        UnsafePtr<float32> l = addr(of: line[cast<isize>(from)]);
+        isize count = cast<isize>(n);
+        isize k = 0;
+        if (silent) {
+            while (k < count) {
+                b[k] = l[k];
+                l[k] = 0;
+                k = k + 1;
+            }
+        } else {
+            while (k < count) {
+                float32 x = b[k];
+                b[k] = l[k];
+                l[k] = x;
+                k = k + 1;
+            }
+        }
+        i = i + n;
+        from = 0;
+    }
+}
+
+// One quantum of WebKit's kernel (`DynamicsCompressorKernel::Process`) over `channels` channels at `block`, each QUANTUM
+// frames after the one before, in place: each frame's input into its channel's delay line, the line's sample from the
+// look-ahead before out, times the gain the loudest of the `hearing` channels at `heard` sets, times `post`, the linear
+// makeup. What it hears is its input, or its key's block (decision 133), and silence with `hearing` 0. A `silent` input is
 // read as zeros. `attack` and `release` are clamped to [0, 1]; `c` is the curve `kneeIn` brought to the quantum's values.
-@noheap unsafe fn void compressQuantum(UnsafePtr<float64> state, Knee c, UnsafePtr<float32> block, int64 frames,
-                                       int64 channels, bool silent, float32 rate, float32 attack, float32 release,
-                                       float32 post) {
-    UnsafePtr<float32> lines = linesOf(state: state);
+@noheap unsafe fn void compressQuantum(UnsafePtr<float64> state, Knee c, UnsafePtr<float32> block, int64 channels,
+                                       bool silent, UnsafeConstPtr<float32> heard, int64 hearing, float32 rate,
+                                       float32 attack, float32 release, float32 post) {
+    // Each frame's loudest magnitude, read before the input's frames are out, then its gain.
+    InlineArray<float32>#(128) levels = [0.0; (128)];
+    UnsafePtr<float32> perFrame = addr(of: levels[0]);
+    int64 ch = 0;
+    while (ch < hearing) {
+        UnsafeConstPtr<float32> h = addr(of: heard[cast<isize>(ch * QUANTUM)]);
+        isize i = 0;
+        while (i < 128) {
+            float32 x = h[i];
+            float32 magnitude = x > 0 ? x : -x;
+            float32 most = perFrame[i];
+            perFrame[i] = most < magnitude ? magnitude : most;
+            i = i + 1;
+        }
+        ch = ch + 1;
+    }
     int64 delay = preDelayFrames(rate: rate);
     int64 at = cast<int64>(state[cast<isize>(AT)]);
+    UnsafePtr<float32> lines = linesOf(state: state);
+    ch = 0;
+    while (ch < channels) {
+        delayQuantum(block: addr(of: block[cast<isize>(ch * QUANTUM)]), line: addr(of: lines[cast<isize>(ch * delay)]), delay: delay,
+                     at: at, silent: silent);
+        ch = ch + 1;
+    }
+    state[cast<isize>(AT)] = cast<float64>((at + QUANTUM) % delay);
     float32 meterK = cast<float32>(state[cast<isize>(METER_K)]);
     float32 detector = cast<float32>(state[cast<isize>(COMPRESSOR_DETECTOR)]);
     float32 gain = cast<float32>(state[cast<isize>(COMPRESSOR_GAIN)]);
@@ -336,8 +411,8 @@ type value Knee {
     float32 zc = releaseFrames * ZONE_C;
     float32 zd = releaseFrames * ZONE_D;
     float32 ze = releaseFrames * ZONE_E;
-    int64 frame = 0;
-    while (frame < frames) {
+    isize frame = 0;
+    while (frame < 128) {
         // The envelope's rate, once a division, from the gain the detector asks for and the gain there is.
         if (!finite32(x: detector)) { detector = 1; }
         float32 scaledDesired = asin(x: detector) / HALF_PI;
@@ -363,27 +438,10 @@ type value Knee {
             float32 x = 0.25 / effective;
             envelopeRate = 1 - pow(x: x, y: 1 / attackFrames);
         }
-        int64 n = frames - frame < DIVISION ? frames - frame : DIVISION;
-        int64 f = 0;
-        while (f < n) {
-            int64 i = frame + f;
-            // Each channel's input into its line, its line's sample from the look-ahead before into its place.
-            float32 loudest = 0;
-            int64 ch = 0;
-            while (ch < channels) {
-                isize line = cast<isize>(ch * delay + at);
-                isize where = cast<isize>(ch * frames + i);
-                float32 x = silent ? 0 : block[where];
-                block[where] = lines[line];
-                lines[line] = x;
-                float32 magnitude = x > 0 ? x : -x;
-                if (loudest < magnitude) { loudest = magnitude; }
-                ch = ch + 1;
-            }
-            at = at + 1;
-            if (at == delay) { at = 0; }
+        isize end = frame + DIVISION;
+        while (frame < end) {
             // The detector: its attenuation from the curve, released at the saturating rate.
-            float32 level = loudest > 0 ? loudest : -loudest;
+            float32 level = perFrame[frame];
             float32 shaped = c.saturate(x: level, k: k);
             float32 attenuation = level <= 0.0001 ? 1 : shaped / level;
             float32 dbAttenuation = -linearToDecibels(linear: attenuation);
@@ -405,15 +463,9 @@ type value Knee {
             // The meter: down at once, up at its release constant.
             float32 dbReal = linearToDecibels(linear: warped);
             if (dbReal < meter) { meter = dbReal; } else { meter = meter + (dbReal - meter) * meterK; }
-            ch = 0;
-            while (ch < channels) {
-                isize where = cast<isize>(ch * frames + i);
-                block[where] = block[where] * total;
-                ch = ch + 1;
-            }
-            f = f + 1;
+            perFrame[frame] = total;
+            frame = frame + 1;
         }
-        frame = frame + n;
         detector = flushed(x: detector);
         gain = flushed(x: gain);
     }
@@ -421,5 +473,14 @@ type value Knee {
     state[cast<isize>(COMPRESSOR_GAIN)] = cast<float64>(gain);
     state[cast<isize>(COMPRESSOR_METER)] = cast<float64>(meter);
     state[cast<isize>(COMPRESSOR_MOST_DIFF)] = cast<float64>(mostDiff);
-    state[cast<isize>(AT)] = cast<float64>(at);
+    ch = 0;
+    while (ch < channels) {
+        UnsafePtr<float32> b = addr(of: block[cast<isize>(ch * QUANTUM)]);
+        isize i = 0;
+        while (i < 128) {
+            b[i] = b[i] * perFrame[i];
+            i = i + 1;
+        }
+        ch = ch + 1;
+    }
 }

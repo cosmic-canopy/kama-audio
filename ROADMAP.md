@@ -14,7 +14,7 @@
 > **`AUD-<n>` is a permanent id, not a position.** It is assigned once, from the counter below, which the same edit
 > bumps. It is never reused or renumbered, and a shipped row's id retires with it.
 
-**Next id: AUD-55**
+**Next id: AUD-56**
 
 **The order is by example** (decision 28, 2026-11-15: "sounds good to me so far", so it may change). Each slice is what one of the library's examples needs, built depth-first on
 the web and natively, and every example is a test. The parts that areas 2 to 4 decided are built by the first slice
@@ -45,6 +45,7 @@ off and comes back where its clock says (2026-12-23).
 | AUD-33 | **Spatial sound on a standalone headset**: Ambisonics turned by the head's pose, natively on Android and on WebXR | [detail](ROADMAP_DETAIL.md#headset) |
 | AUD-34 | **A synth on MIDI**: oscillators, noise, envelopes and modulators, a-rate parameters, the waveshaper and modulation effects, polyphony, MIDI in as stamped frames, and a program's processor registered by name | [detail](ROADMAP_DETAIL.md#synth) |
 | AUD-35 | **A multitrack session**: tracks as clip players with inserts, faders, sends and sidechains; latency compensation; EQ, the limiter and dither; loudness and true peak; recording; render workers; and a bounce | [detail](ROADMAP_DETAIL.md#session) |
+| AUD-55 | **The render's other sample loops, vectorized**: the gain's, a buffer's and the panners', each reading its block through the engine's table at every sample, through plain pointers as the mix's since AUD-30's step 6b, which took about 23 % off the render's instructions. Every golden held | [detail](ROADMAP_DETAIL.md#sfx) |
 
 ## LATER: the state of the art, as programs ask
 

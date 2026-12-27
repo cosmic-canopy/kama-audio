@@ -1583,9 +1583,30 @@ natively. What it built is SPEC.md; how, session by session, follows.
            and verdicts checked together against the last whole gate's (`.scratch/gate-parts/`): 983 cases natively in
            debug and release, 962 on wasm, debug and release, every golden matched on all four legs, and the real-output
            and browser legs passed. The times are still owed.
+       - **6b's two questions asked at its start** (2026-12-27, decision 133): how a bus feeds another's compressor, "A
+         send into the compressor (Recommended)", and what turns a compressor's key on, "Its key, chosen when made
+         (Recommended)" (`2934fc6`).
+       - **Step 6b's first half built, test-first: a node's input past its first, and a compressor's key** (SPEC.md §§
+         `connectAt`, `audio::DynamicsCompressorNode`): `AudioNode.connectAt` and `disconnectAt` on every node, a
+         connection carrying its destination's input in the 16 bytes it had, and `DynamicsCompressorOptions.key`.
+         - *held by* 21 `key` cases, each render to the bit against the C reference, WebKit's kernel hearing the key, and
+           the `compressor-key` golden, the same on all four legs; and one case each of the compressor's, the
+           connections' and the page route's. The rest oracle's random compressors have a key half the time.
+         - *96 mutations, all caught* (SPEC.md § Proved by mutation): the first 98 missed three; one case extended, and a
+           branch taken out that two of them showed changed nothing.
+         - *WebKit's start is not a keyed one's:* its detector at 0 dips a node's first quarter second by up to 14 dB,
+           and a key with nothing in it must lower nothing, so a keyed compressor starts settled.
+         - *the render is about 23 % fewer instructions* a second of audio, the loop's 10,960,939 to 8,408,689 and sfx's
+           48,400,310 to 37,143,570 in kama-dev's Linux container (aarch64, `.scratch/ci6b/`): the mix read its blocks
+           through `this` at every sample, which clang could not vectorize, and reads plain pointers now, one mix for an
+           input and a key. No golden moved. It costs 1.2 to 1.5 KB of the engine's web code after brotli. The gain's, the
+           buffer's and the panners' loops read theirs the old way still: AUD-55, new.
+         - *the gate green on the Mac* in four parts at once, 27 minutes: every step and every one of the 1,458 lines of
+           step 5e's, 48 new; no memory record moved; the times over their records at a load of 23 to 25, the gate's
+           own, so owed still.
        - **Next:**
-         1. **AUD-30's second part, step 6, built in its parts** (ROADMAP_DETAIL.md § AUD-30, decision 133): 6b, the
-            graph's input index and the compressor's key; 6c, snapshots and the duck on an event; 6d, game parameters,
+         1. **AUD-30's second part, step 6, built in its parts** (ROADMAP_DETAIL.md § AUD-30, decision 133): 6b's second
+            half, `Bus.addKey`; 6c, snapshots and the duck on an event; 6d, game parameters,
             their curves and kinds laid out first; 6e, built-in parameters, how an emitter gets a velocity asked first;
             6f, sfx's uses, asked, which turn FEATURES' Sends and returns, Ducking, Game parameters, Built-in parameters
             and Meters rows built. The times are owed.
@@ -8460,6 +8481,11 @@ Those questions stay in kyoten's `audio.md`.
          `KeySource` and Godot's `sidechain` are settings on the compressor. Turned down: whatever is connected, which
          has the compressor work on its own input again, unasked, once its key's last source goes, and has every
          compressor hold a second input's block, 1 KB in stereo.
+       - *what building it settled* (2026-12-27), each inside those two answers: the calls that name an output and an input
+         are `AudioNode.connectAt` and `disconnectAt`, Web Audio's `connect` and `disconnect` with them, since kama has no
+         overloading; a key's quantum is in its compressor's own state, drawn at its make, so no other node grows; and a
+         keyed compressor starts settled, its detector and gain at 1, where WebKit's start, its detector at 0, lowers a
+         node's first quarter second by up to 14 dB, which with a silent key would lower what nothing keys.
 
 ## Where the truth is
 

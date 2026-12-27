@@ -708,7 +708,8 @@ unsafe fn void scheduleAtRandom(ref Rng rng, ref AudioParam p, int64 frame) {
 //   or a filter's type; or a compressor's parameter, its automatic makeup gain's refused; or a meter's time;
 // - a node made and connected to the destination, while its kind has fewer than it may hold, a voice and a buffer
 //   source with a buffer of a few quanta, and a stereo panner fed by a constant at random when there is one, and a
-//   filter by a voice, and a compressor and a meter by a constant or a voice;
+//   filter by a voice, and a compressor and a meter by a constant or a voice, half the compressors with a key, fed by
+//   one of each at random;
 // - a source started, stopped, with a fade or none, paused, resumed or looped, a refusal passed;
 // - a node let go, the last made of a kind at random, which the audio side frees once it can sound no more, its row
 //   and its chunks taken again by a node made after.
@@ -859,12 +860,20 @@ unsafe fn void changeAtRandom(ref Rng rng, ref OfflineAudioContext context, int6
             };
         }
         if (kind == 8 && compressors.length() < OTHERS) {
-            Result<DynamicsCompressorNode, AudioError> made = DynamicsCompressorNode.make(context: context, options: DynamicsCompressorOptions.make());
+            DynamicsCompressorOptions co = DynamicsCompressorOptions.make();
+            co.key = rng.chance(p: 0.5);
+            Result<DynamicsCompressorNode, AudioError> made = DynamicsCompressorNode.make(context: context, options: co);
             match (give made) {
                 case Ok(value: n): {
                     r = n.connect(destination: d);
                     if (constants.length() > 0 && rng.chance(p: 0.5)) { r = constants[rng.below(n: constants.length())].connect(destination: n); }
                     else if (voices.length() > 0) { r = voices[rng.below(n: voices.length())].connect(destination: n); }
+                    if (co.key && constants.length() > 0) {
+                        r = constants[rng.below(n: constants.length())].connectAt(destination: n, output: 0, input: 1);
+                    }
+                    if (co.key && voices.length() > 0) {
+                        r = voices[rng.below(n: voices.length())].connectAt(destination: n, output: 0, input: 1);
+                    }
                     compressors.add(item: give n);
                 }
                 case Err(error: e): { }

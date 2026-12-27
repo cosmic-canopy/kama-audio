@@ -9,6 +9,8 @@
 // - an explicit makeup gain in dB beside the automatic one, Web Audio's editor's draft's `makeupGain`, which Chromium's
 //   handler does not set;
 // - its parameters clamped to their nominal ranges here, as Chromium's AudioParams clamp them before it reads them;
+// - a key, a second input its detector hears in place of its own (decision 133), where Chromium's has one input, and
+//   `audiotests_compressor_settle`, the state one with a key starts from, as silence without end leaves it;
 // - `audiotests_compressor_clear_lines`, the package's rule for a channel its input no longer carries;
 // - and `audiotests_compressor_attenuation`, the curve's attenuation alone, for the cases to find a level by.
 //
@@ -155,6 +157,13 @@ void audiotests_compressor_free(audiotests_compressor* w) {
 
 float audiotests_compressor_reduction(const audiotests_compressor* w) { return w->reduction_; }
 
+// Not Chromium's: silence's fixed point, an attenuation of 1, the gain at 1 and none metered.
+void audiotests_compressor_settle(audiotests_compressor* w) {
+    w->detector_average_ = 1;
+    w->compressor_gain_ = 1;
+    w->metering_gain_ = 0;
+}
+
 // Not Chromium's: channels `from` to `to`'s delay lines cleared, as the package clears a channel its input no longer
 // carries (decision 131, as decision 128's filter does), so the tests can hold that rule too.
 void audiotests_compressor_clear_lines(audiotests_compressor* w, int32_t from, int32_t to) {
@@ -178,9 +187,9 @@ float audiotests_compressor_attenuation(float threshold, float knee, float ratio
     return level <= 0.0001f ? 1 : Saturate(&w, level, k) / level;
 }
 
-void audiotests_compressor_process(audiotests_compressor* w, const float* in, float* out, int32_t channels,
-                                   int32_t frames, float threshold, float knee, float ratio, float attack,
-                                   float release, int32_t automatic, float makeup) {
+void audiotests_compressor_process(audiotests_compressor* w, const float* in, const float* key, int32_t key_channels,
+                                   float* out, int32_t channels, int32_t frames, float threshold, float knee,
+                                   float ratio, float attack, float release, int32_t automatic, float makeup) {
     const float db_threshold = clampf(threshold, -100, 0), db_knee = clampf(knee, 0, 40), r = clampf(ratio, 1, 20);
     const float attack_time = clampf(attack, 0, 1), release_time = clampf(release, 0, 1);
     const float sample_rate = w->rate;
@@ -233,6 +242,13 @@ void audiotests_compressor_process(audiotests_compressor* w, const float* in, fl
                 w->pre_delay_buffers_[(size_t)j * (size_t)w->ring + (size_t)write] = undelayed_source;
                 const float abs_undelayed_source = undelayed_source > 0 ? undelayed_source : -undelayed_source;
                 if (compressor_input < abs_undelayed_source) compressor_input = abs_undelayed_source;
+            }
+            if (key_channels >= 0) {
+                compressor_input = 0;
+                for (int j = 0; j < key_channels; ++j) {
+                    const float heard = fabsf(key[(size_t)j * (size_t)frames + frame_index]);
+                    if (compressor_input < heard) compressor_input = heard;
+                }
             }
             const float scaled_input = compressor_input;
             const float abs_input = scaled_input > 0 ? scaled_input : -scaled_input;

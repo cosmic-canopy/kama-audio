@@ -13,13 +13,17 @@
 
 import { Tally, named, letGo, idAt, quantumIn, pollIn, refusedIn, forgeIn, quantumApplies, audioHolds, pollFrees, rowsHeld,
          refusedSoFar, flushSends, expectSent, expectNothingSent, audio::OfflineAudioContext,
-         audio::OfflineAudioContextOptions, audio::AudioError, audio::GainNode };
+         audio::OfflineAudioContextOptions, audio::AudioError, audio::GainNode, audio::AudioMemory };
 
-export { connectTests, forgeConnectIn, LinksCase, withLinks, taken, refusedAs, lands };
+export { connectTests, forgeConnectIn, forgeConnectAtIn, LinksCase, withLinks, taken, refusedAs, lands };
 
 // The package's seam: a connection no call would send, added to the backlog.
 fn bool forgeConnectIn(ref OfflineAudioContext context, int64 from, int64 to) {
-    return context.forgeConnect(from: from, to: to);
+    return context.forgeConnect(from: from, to: to, input: 0);
+}
+
+fn bool forgeConnectAtIn(ref OfflineAudioContext context, int64 from, int64 to, int32 input) {
+    return context.forgeConnect(from: from, to: to, input: input);
 }
 
 // ---- helpers ----------------------------------------------------------------------------------------------------------
@@ -78,6 +82,48 @@ fn void withLinks(ref Tally t, const ref string name, isize nodes, isize backlog
 }
 
 // ---- the calls ----------------------------------------------------------------------------------------------------------
+
+// The largest block asked for so far, in the cell behind the user pointer; past a gibibyte it has no room.
+unsafe fn Optional<UnsafePtr> largestAllocate(UnsafePtr user, usize bytes, usize align) {
+    UnsafePtr<int64> most = cast<UnsafePtr<int64>>(user);
+    int64 asked = cast<int64>(bytes);
+    if (asked > most[0]) { most[0] = asked; }
+    if (asked > 1073741824) { return Optional::None; }
+    return GlobalAllocator.make().allocate(bytes: bytes, align: align);
+}
+
+unsafe fn Optional<UnsafePtr> largestReallocate(UnsafePtr user, UnsafePtr pointer, usize bytes, usize newBytes, usize align) {
+    return Optional::None;
+}
+
+unsafe fn void largestDeallocate(UnsafePtr user, UnsafePtr pointer, usize bytes, usize align) {
+    GlobalAllocator.make().deallocate(pointer: pointer, bytes: bytes, align: align);
+}
+
+// A connection names the one after it in 32 bits, so a context's are at most 2^31 - 1: one more is OutOfMemory before its
+// memory is asked for them, where 2^31 - 1 are asked for, 16 bytes each. On a 32-bit target no isize is past it.
+unsafe fn string tooManyConnections() {
+    if (sizeof(isize) < 8) { return ""; }
+    InlineArray<int64>#(2) asked = [0; (2)];
+    isize i = 0;
+    while (i < 2) {
+        InlineArray<int64>#(1) most = [0; (1)];
+        OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 128, sampleRate: 48000);
+        o.memory = AudioMemory.make(user: cast<UnsafePtr>(addr(of: most[0])), allocate: largestAllocate,
+                                    reallocate: largestReallocate, deallocate: largestDeallocate);
+        o.connectionCapacity = 2147483647;
+        o.connectionCapacity = o.connectionCapacity + i;
+        Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+        string n = match (give made) { case Ok(value: c): "Ok"; case Err(error: e): named(e: e); };
+        if (n != "OutOfMemory") { return "2^31 - 1 connections and ${i} more answered ${n} where OutOfMemory was due"; }
+        asked[i] = most[0];
+        i = i + 1;
+    }
+    int64 at = asked[0];
+    int64 past = asked[1];
+    return at == 34359738352 && past < 1073741824 ? ""
+           : "2^31 - 1 connections asked for a block of ${at} bytes, where 34,359,738,352 were due, and one more for one of ${past}";
+}
 
 // The options declare 4,096 connections by default, four for each of the 1,024 node rows.
 fn string defaults() {
@@ -518,6 +564,7 @@ fn string slotsReused(ref OfflineAudioContext context) {
 }
 
 fn void connectTests(ref Tally t) {
+    t.verdict(name: "connect: more connections than 32 bits can name are refused before the memory is asked for them", why: tooManyConnections());
     t.verdict(name: "connect: the options declare 4,096 connections by default", why: defaults());
     withLinks(t: t, name: "connect: a connect adds its command behind the makes, and only a flush sends it", nodes: 4,
               backlog: 16, connections: 4, body: connectSends);

@@ -101,7 +101,7 @@ import { audio::AudioMemory, audio::AudioError, audio::rt::Ring, audio::rt::Slot
          COMPRESSOR_KNEE, COMPRESSOR_RATIO, COMPRESSOR_ATTACK, COMPRESSOR_RELEASE, COMPRESSOR_MAKEUP, COMPRESSOR_REDUCTION,
          COMPRESSOR_DETECTOR, COMPRESSOR_GAIN, COMPRESSOR_METER, COMPRESSOR_MOST_DIFF, COMPRESSOR_CHANNELS,
          COMPRESSOR_QUIET, COMPRESSOR_USED, COMPRESSOR_RESTS, COMPRESSOR_FED, MOST_MAKEUP, Knee, kneeIn, automaticPost,
-         explicitPost, decibelsOf, compressQuantum, compressorClear, clearLines, preDelayFrames, clampedTo, METER_ATTACK,
+         explicitPost, decibelsOf, compressQuantum, compressorClear, clearLines, preDelayFrames, clampedTo, keyOf, keyBlockOf, METER_ATTACK,
          METER_HOLD, METER_RELEASE, METER_RMS_TIME, METER_CHANNELS, METER_LOUDEST_PEAK, METER_LOUDEST_RMS, METER_READINGS,
          meterClear, meterQuantum, meterRests, meterPeakOf, meterSquareOf, meterChannelsOf, clearMeterChannels,
          std::math::sqrt };
@@ -848,8 +848,8 @@ type resource Engine {
                             if (!this.outputs[slot].silent) { this.renderStereoPanner(slot: slot); }
                         }
                         case BiquadFilter: { this.ringsAfter(id: id, n: n, rings: this.renderBiquad(slot: slot, n: n)); }
-                        case DynamicsCompressor(makeup: m, automatic: a): {
-                            this.ringsAfter(id: id, n: n, rings: this.renderCompressor(slot: slot, n: n, automatic: a));
+                        case DynamicsCompressor(makeup: m, automatic: a, keyed: y): {
+                            this.ringsAfter(id: id, n: n, rings: this.renderCompressor(slot: slot, n: n, automatic: a, keyed: y));
                         }
                         case Meter(channels: c): { this.renderMeter(slot: slot, n: n); }
                     };
@@ -1354,10 +1354,12 @@ type resource Engine {
     }
 
     // A node's state as its make leaves it (decision 128): a compressor's WebKit's at its construction
-    // (`compressorClear`); a filter's every float 0, and its type -1, so its first quantum computes its coefficients.
+    // (`compressorClear`), or, one with a key, settled as silence leaves it (decision 133); a filter's every float 0, and its type -1, so its first quantum computes its coefficients.
     @noheap unsafe fn void clearState(NodeKind kind, UnsafePtr<float64> state, int64 floats) {
         match (kind) {
-            case DynamicsCompressor(makeup: m, automatic: a): { compressorClear(state: state, floats: floats, rate: this.rate); }
+            case DynamicsCompressor(makeup: m, automatic: a, keyed: y): {
+                compressorClear(state: state, floats: floats, rate: this.rate, keyed: y);
+            }
             case Meter(channels: c): { meterClear(state: state, floats: floats); }
             case _: {
                 int64 i = 0;
@@ -1538,18 +1540,32 @@ type resource Engine {
     //   is fed or a parameter's value differs from those it rested at. One never fed is passed, keeping its make's state,
     //   so its first sound starts from it. Its output is silent from the quantum its delay lines are empty at.
     // - **A channel its input no longer carries** has its delay line cleared, as a filter's state is (decision 128).
+    // - **`keyed`, its detector hears its key** (decision 133), its second input's channels summed in its state by the
+    //   nodes that fed it this quantum, and silence where none did. It runs while its key sounds, its input silent or not,
+    //   its delay lines heard out by its input's silence alone, and rests once neither sounds.
     // It answers whether its tail rings: its delay lines still hold sound.
-    @noheap unsafe fn bool renderCompressor(int64 slot, EngineNode n, bool automatic) {
+    @noheap unsafe fn bool renderCompressor(int64 slot, EngineNode n, bool automatic, bool keyed) {
         UnsafePtr<float64> state = n.state;
         bool silent = this.outputs[slot].silent;
-        if (silent && state[cast<isize>(COMPRESSOR_FED)] == 0) { return false; }
+        UnsafePtr<float32> block = addr(of: this.blocks[this.sampleAt(slot: slot, channel: 0)]);
+        // What its detector hears: its key's channels, taken, so the next quantum's sum starts afresh, or its input's.
+        UnsafeConstPtr<float32> heard = cast<UnsafeConstPtr<float32>>(block);
+        int64 hearing = silent ? 0 : cast<int64>(this.outputs[slot].channels);
+        if (keyed) {
+            UnsafePtr<float64> key = keyOf(state: state, capacity: this.capacity, rate: this.rate);
+            heard = cast<UnsafeConstPtr<float32>>(keyBlockOf(key: key));
+            hearing = cast<int64>(key[0]);
+            key[0] = 0;
+        }
+        bool still = silent && hearing == 0;
+        if (still && state[cast<isize>(COMPRESSOR_FED)] == 0) { return false; }
         float32 threshold = this.kRateAt(slot: slot, index: COMPRESSOR_THRESHOLD);
         float32 knee = this.kRateAt(slot: slot, index: COMPRESSOR_KNEE);
         float32 ratio = this.kRateAt(slot: slot, index: COMPRESSOR_RATIO);
         float32 attack = this.kRateAt(slot: slot, index: COMPRESSOR_ATTACK);
         float32 release = this.kRateAt(slot: slot, index: COMPRESSOR_RELEASE);
         isize used = cast<isize>(COMPRESSOR_USED);
-        if (silent && state[cast<isize>(COMPRESSOR_RESTS)] != 0 && sameBits(a: state[used], b: threshold)
+        if (still && state[cast<isize>(COMPRESSOR_RESTS)] != 0 && sameBits(a: state[used], b: threshold)
             && sameBits(a: state[used + 1], b: knee) && sameBits(a: state[used + 2], b: ratio)
             && sameBits(a: state[used + 3], b: attack) && sameBits(a: state[used + 4], b: release)) {
             return false;
@@ -1572,9 +1588,8 @@ type resource Engine {
             post = explicitPost(decibels: clampedTo(value: this.kRateAt(slot: slot, index: COMPRESSOR_MAKEUP), least: least,
                                                     most: MOST_MAKEUP));
         }
-        UnsafePtr<float32> block = addr(of: this.blocks[this.sampleAt(slot: slot, channel: 0)]);
-        compressQuantum(state: state, c: c, block: block, frames: QUANTUM, channels: channels, silent: silent, rate: this.rate,
-                        attack: attack, release: release, post: post);
+        compressQuantum(state: state, c: c, block: block, channels: channels, silent: silent, heard: heard, hearing: hearing,
+                        rate: this.rate, attack: attack, release: release, post: post);
         this.compressedCount = this.compressedCount + 1;
         state[used] = cast<float64>(threshold);
         state[used + 1] = cast<float64>(knee);
@@ -1582,10 +1597,10 @@ type resource Engine {
         state[used + 3] = cast<float64>(attack);
         state[used + 4] = cast<float64>(release);
         state[cast<isize>(COMPRESSOR_CHANNELS)] = cast<float64>(channels);
-        if (!silent) { state[cast<isize>(COMPRESSOR_FED)] = 1; }
+        if (!still) { state[cast<isize>(COMPRESSOR_FED)] = 1; }
         int64 quietNow = silent ? quiet + QUANTUM : 0;
         state[cast<isize>(COMPRESSOR_QUIET)] = cast<float64>(quietNow < delay ? quietNow : delay);
-        bool rests = silent && quietNow >= delay && detector == bitcast<uint64>(state[cast<isize>(COMPRESSOR_DETECTOR)])
+        bool rests = still && quietNow >= delay && detector == bitcast<uint64>(state[cast<isize>(COMPRESSOR_DETECTOR)])
             && gain == bitcast<uint64>(state[cast<isize>(COMPRESSOR_GAIN)])
             && meter == bitcast<uint64>(state[cast<isize>(COMPRESSOR_METER)])
             && mostDiff == bitcast<uint64>(state[cast<isize>(COMPRESSOR_MOST_DIFF)]);
@@ -1695,7 +1710,7 @@ type resource Engine {
                     case _: {}
                 };
                 bool settling = match (n.kind) {
-                    case DynamicsCompressor(makeup: m, automatic: a): n.state[cast<isize>(COMPRESSOR_FED)] != 0;
+                    case DynamicsCompressor(makeup: m, automatic: a, keyed: y): n.state[cast<isize>(COMPRESSOR_FED)] != 0;
                     case _: false;
                 };
                 if (n.ringing || settling) {
@@ -1889,14 +1904,38 @@ type resource Engine {
         }
     }
 
-    // Adds `slot`'s output into the input of every node it feeds that is not muted.
+    // Adds `slot`'s output into each input it feeds of a node that is not muted: its block, or, past the first, the one
+    // the node keeps in its state (decision 133).
     @noheap fn void feedFrom(int64 slot) {
         int64 edge = this.edges.firstOut(slot: slot);
         while (edge != NO_CONNECTION) {
-            int64 to = slotOf(id: this.edges.toOf(edge: edge));
-            if (!this.outputs[to].muted) { this.mixInto(from: slot, to: to); }
+            int64 id = this.edges.toOf(edge: edge);
+            int64 to = slotOf(id: id);
+            if (!this.outputs[to].muted) {
+                if (this.edges.inputOf(edge: edge) == 0) { this.mixInto(from: slot, to: to); } else { this.mixIntoKey(from: slot, id: id); }
+            }
             edge = this.edges.nextOut(edge: edge);
         }
+    }
+
+    // Adds `from`'s output into the key of the compressor `id` names (decision 133), its second input: a sum of the most
+    // channels of what feeds it, as an input's is with no bound of its own, at most `capacity`, as every output is.
+    @noheap unsafe fn void mixIntoKey(int64 from, int64 id) {
+        Optional<EngineNode> held = this.nodes.at(id: id);
+        match (held) {
+            case Some(value: n): {
+                UnsafePtr<float64> key = keyOf(state: n.state, capacity: this.capacity, rate: this.rate);
+                UnsafePtr<float32> into = keyBlockOf(key: key);
+                int32 inputs = this.outputs[from].channels;
+                int32 had = cast<int32>(key[0]);
+                int32 count = inputs > had ? inputs : had;
+                if (had > 0 && count > had) { this.mixUp(block: into, from: had, count: count); }
+                this.mix(read: addr(of: this.blocks[this.sampleAt(slot: from, channel: 0)]), inputs: inputs, into: into,
+                         count: count, first: had == 0);
+                key[0] = cast<float64>(count);
+            }
+            case None: { }
+        };
     }
 
     // How much of input channel `channel` of `inputs` goes to output channel `target` of `outputs`, by Web Audio's
@@ -1937,7 +1976,7 @@ type resource Engine {
     // inputs', at most its `most` when it has one, and at most `capacity`. A sum that takes more channels than it held is
     // first mixed up to them, which is the same as mixing each input up to them before summing, since every rule is
     // linear.
-    @noheap fn void mixInto(int64 from, int64 to) {
+    @noheap unsafe fn void mixInto(int64 from, int64 to) {
         int32 inputs = this.outputs[from].channels;
         bool first = this.outputs[to].silent;
         int32 had = first ? 0 : this.outputs[to].channels;
@@ -1946,43 +1985,53 @@ type resource Engine {
         int32 count = fixed > 0 ? fixed : (inputs > had ? inputs : had);
         if (most > 0 && count > most) { count = most; }
         if (count > this.capacity) { count = this.capacity; }
-        if (!first && count > had) { this.mixUp(slot: to, from: had, count: count); }
+        UnsafePtr<float32> into = addr(of: this.blocks[this.sampleAt(slot: to, channel: 0)]);
+        if (!first && count > had) { this.mixUp(block: into, from: had, count: count); }
+        this.mix(read: addr(of: this.blocks[this.sampleAt(slot: from, channel: 0)]), inputs: inputs, into: into, count: count,
+                 first: first);
+        this.outputs[to].channels = count;
+        this.outputs[to].silent = false;
+    }
+
+    // Mixes the `inputs` channels at `read` into the `count` at `into`, each QUANTUM frames after the one before, by the
+    // rules `weight` gives: written there as the `first` of a sum, over what its block held before, else added.
+    @noheap unsafe const fn void mix(UnsafePtr<float32> read, int32 inputs, UnsafePtr<float32> into, int32 count, bool first) {
+        isize frames = cast<isize>(QUANTUM);
         int32 target = 0;
         while (target < count) {
-            int64 into = this.sampleAt(slot: to, channel: cast<int64>(target));
+            UnsafePtr<float32> out = addr(of: into[cast<isize>(target) * frames]);
             int32 channel = 0;
             bool wrote = false;
             while (channel < inputs) {
                 float32 w = this.weight(inputs: inputs, outputs: count, channel: channel, target: target);
                 if (w != 0) {
-                    int64 read = this.sampleAt(slot: from, channel: cast<int64>(channel));
-                    int64 i = 0;
+                    UnsafePtr<float32> x = addr(of: read[cast<isize>(channel) * frames]);
+                    isize i = 0;
                     if (first && !wrote) {
-                        while (i < QUANTUM) { this.blocks[into + i] = w * this.blocks[read + i]; i = i + 1; }
+                        while (i < frames) { out[i] = w * x[i]; i = i + 1; }
                     } else {
-                        while (i < QUANTUM) { this.blocks[into + i] = this.blocks[into + i] + w * this.blocks[read + i]; i = i + 1; }
+                        while (i < frames) { out[i] = out[i] + w * x[i]; i = i + 1; }
                     }
                     wrote = true;
                 }
                 channel = channel + 1;
             }
             if (first && !wrote) {
-                int64 i = 0;
-                while (i < QUANTUM) { this.blocks[into + i] = 0; i = i + 1; }
+                isize i = 0;
+                while (i < frames) { out[i] = 0; i = i + 1; }
             }
             target = target + 1;
         }
-        this.outputs[to].channels = count;
-        this.outputs[to].silent = false;
     }
 
-    // Mixes `slot`'s sum, `from` channels, up to `count` in place, by the rules `weight` gives. Every up-mix takes each
+    // Mixes a sum of `from` channels at `block` up to `count` in place, by the rules `weight` gives. Every up-mix takes each
     // output channel from at most one input channel, at or below it, so the highest is written first and each is read
     // before it is written; a channel nothing goes to is silence, never a multiple of what its block held before.
-    @noheap fn void mixUp(int64 slot, int32 from, int32 count) {
+    @noheap unsafe const fn void mixUp(UnsafePtr<float32> block, int32 from, int32 count) {
+        isize frames = cast<isize>(QUANTUM);
         int32 target = count - 1;
         while (target >= 0) {
-            int64 into = this.sampleAt(slot: slot, channel: cast<int64>(target));
+            UnsafePtr<float32> into = addr(of: block[cast<isize>(target) * frames]);
             float32 w = 0;
             int32 source = 0;
             int32 channel = 0;
@@ -1991,12 +2040,12 @@ type resource Engine {
                 source = channel;
                 channel = channel + 1;
             }
-            int64 read = this.sampleAt(slot: slot, channel: cast<int64>(source));
-            int64 i = 0;
+            UnsafePtr<float32> read = addr(of: block[cast<isize>(source) * frames]);
+            isize i = 0;
             if (w == 0) {
-                while (i < QUANTUM) { this.blocks[into + i] = 0; i = i + 1; }
+                while (i < frames) { into[i] = 0; i = i + 1; }
             } else {
-                while (i < QUANTUM) { this.blocks[into + i] = w * this.blocks[read + i]; i = i + 1; }
+                while (i < frames) { into[i] = w * read[i]; i = i + 1; }
             }
             target = target - 1;
         }
@@ -2035,21 +2084,25 @@ type resource Engine {
                     this.refusedCount = this.refusedCount + 1;
                 }
             }
-            case Connect(from: f, to: t): {
+            case Connect(from: f, to: t, input: i): {
                 Optional<EngineNode> source = this.nodes.at(id: f);
                 Optional<EngineNode> sink = this.nodes.at(id: t);
-                if (!source.isSome() || !sink.isSome() || this.edges.has(from: f, to: t) || !this.edges.add(from: f, to: t)) {
+                // An input past the first is memory of its node's, so one it does not have is refused, as no call sends
+                // it; the first is every slot's block.
+                bool fits = match (sink) { case Some(value: n): i == 0 || (i > 0 && i < n.kind.inputs()); case None: false; };
+                if (!source.isSome() || !fits || this.edges.has(from: f, to: t, input: i)
+                    || !this.edges.add(from: f, to: t, input: i)) {
                     this.refusedCount = this.refusedCount + 1;
                 } else if (!this.changed) {
                     this.keep(from: slotOf(id: f), to: slotOf(id: t));
                 }
             }
-            case Disconnect(from: f, to: t): {
+            case Disconnect(from: f, to: t, input: i): {
                 // The node cut from is one the program held at the call, and its release, if any, comes after this, so
                 // it can sound now and keeps what it feeds: only the order can change, so the walk is not due.
                 Optional<EngineNode> source = this.nodes.at(id: f);
                 // A cut breaks no order, but it may open a cycle, so while one is muted it searches (decision 117).
-                if (!source.isSome() || !this.edges.remove(from: f, to: t)) {
+                if (!source.isSome() || !this.edges.remove(from: f, to: t, input: i)) {
                     this.refusedCount = this.refusedCount + 1;
                 } else if (this.mutedCount > 0) {
                     this.changed = true;

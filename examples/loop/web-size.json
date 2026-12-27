@@ -603,6 +603,18 @@
           },
           "code": 177513,
           "why": "AUD-30's second part, step 6a (decision 133), a bus's sends and the lower tier's taps, which the loop does not make: AudioError's messages for OutOfMemory, TooManyCommands, InvalidAccess, InvalidState, IndexSize and Range name the sends and the taps, 304 B more of data before compression, and its code is 90 B less, no function added. 166 B more after brotli than 677f23e's page build, the wasm 182 B and the JS 16 B less."
+        },
+        {
+          "date": "2026-12-27",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 105636,
+            "loop.js": 13798,
+            "loop-worklet.js": 60658
+          },
+          "code": 180092,
+          "why": "AUD-30's second part, step 6b's first half (decision 133): the render's mix of what feeds an input works through plain pointers, one mix for a node's input and for a compressor's key, so clang vectorizes it, two functions of 1,591 and 2,177 bytes, about 200 SIMD operations between them, where one of 1,112 held a scalar loop. It is what took about 23 % of the instructions a second of audio off this scene's render, counted natively in kama-dev's Linux container (aarch64). The rest is a connection's input: named in the graph's calls, on every node, and read by the render. 2,579 B more after brotli than ade738c's page build, the wasm 1,249 B and its worklet's instance, the same engine shipped again, 1,336 B, the JS 6 B less. The loop makes no compressor."
         }
       ]
     },
@@ -1158,6 +1170,17 @@
           },
           "code": 118081,
           "why": "AUD-30's second part, step 6a (decision 133), a bus's sends and the lower tier's taps, which the loop does not make: AudioError's messages for OutOfMemory, TooManyCommands, InvalidAccess, InvalidState, IndexSize and Range name the sends and the taps, 304 B more of data before compression, and its code is 90 B less, no function added. 102 B more after brotli than 677f23e's isolated build, the wasm 101 B and the JS 1 B."
+        },
+        {
+          "date": "2026-12-27",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 105589,
+            "loop.js": 13670
+          },
+          "code": 119259,
+          "why": "AUD-30's second part, step 6b's first half (decision 133): the render's mix of what feeds an input works through plain pointers, one mix for a node's input and for a compressor's key, so clang vectorizes it, two functions of 1,591 and 2,177 bytes, about 200 SIMD operations between them, where one of 1,112 held a scalar loop. It is what took about 23 % of the instructions a second of audio off this scene's render, counted natively in kama-dev's Linux container (aarch64). The rest is a connection's input: named in the graph's calls, on every node, and read by the render. 1,178 B more after brotli than ade738c's, seven functions and 4,901 B more of code before compression, 16 B more of data."
         }
       ]
     },
@@ -1751,6 +1774,18 @@
           },
           "code": 175768,
           "why": "AUD-30's second part, step 6a (decision 133), a bus's sends and the lower tier's taps, which the loop does not make: AudioError's messages for OutOfMemory, TooManyCommands, InvalidAccess, InvalidState, IndexSize and Range name the sends and the taps, 304 B more of data before compression, and its code is 90 B less, no function added. 55 B less after brotli than 677f23e's page-no-wav build, the wasm 47 B less and the JS 8 B."
+        },
+        {
+          "date": "2026-12-27",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 104217,
+            "loop.js": 13800,
+            "loop-worklet.js": 60658
+          },
+          "code": 178675,
+          "why": "AUD-30's second part, step 6b's first half (decision 133): the render's mix of what feeds an input works through plain pointers, one mix for a node's input and for a compressor's key, so clang vectorizes it, two functions of 1,591 and 2,177 bytes, about 200 SIMD operations between them, where one of 1,112 held a scalar loop. It is what took about 23 % of the instructions a second of audio off this scene's render, counted natively in kama-dev's Linux container (aarch64). The rest is a connection's input: named in the graph's calls, on every node, and read by the render. 2,907 B more after brotli than ade738c's, as the page build with the WAV decoder's code out."
         }
       ]
     }

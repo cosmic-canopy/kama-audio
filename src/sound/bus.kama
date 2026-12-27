@@ -1,5 +1,5 @@
 // audio::sound::Bus, a level a game's sounds are mixed through, the effects its mix passes on the way, and the sends of
-// that mix into other buses (AUD-30's first part and its second's steps 5c, 5e and 6a; AGENTS.audio.md decisions 103,
+// that mix into other buses (AUD-30's first part and its second's steps 5c, 5e, 6a and 6b; AGENTS.audio.md decisions 103,
 // 104, 109, 129, 132 and 133).
 //
 // - **A `Bus` is made from a mixer, under a parent,** `make(mixer:, parent:, options:)`: two `GainNode`s of the mixer's
@@ -39,6 +39,10 @@
 //   and a bus's own level moves its post-fader sends with it. `removeSend(send:)` cuts its feed and lets the bus's hold
 //   of it go, `sendCount()` counts them. A send holds its return, and its node stays wired into the return while a copy
 //   of the send is held, so a copy the program kept can be read, and a bus's drop lets each of its sends go.
+// - **It keys another bus's compressor** (decision 133): `addKey(effect:, on:, options:)` makes a send into the second
+//   input of `effect`, a compressor made with `DynamicsCompressorOptions.key` among the effects of `on`, so a voice's
+//   bus lowers the music's. It is one of its sends in all else. An effect a key feeds stays in its bus's chain:
+//   `removeEffect` of it is `InvalidState` until its last key is removed or the bus that sent it dropped.
 // - **Its drop cuts its effects** (decision 129): its chain's drop cuts every connection from its input to its level at
 //   once, with the room in the backlog the chain held back for that cut, one command a connection (N + 1 for N
 //   effects, and one a tapped send), so each effect is free for another chain. A tail still ringing is cut there, as a
@@ -50,21 +54,23 @@
 // - **A voice is heard through its buses** when a mixer steals (decision 103, as amended on 2026-12-26): its level times
 //   its bus's weight, the sum of every path from the bus to the destination, its level times its parent's weight plus
 //   each send's level times its return's weight, and times its level for a send after it, as last set, worked once for
-//   each change of its mixer's mix.
+//   each change of its mixer's mix. A key is never heard, so it is no path; but a bus weighs no less than what its keys
+//   lower (as amended on 2026-12-27), so a voice heard nowhere that keys the music is made real and lowers it.
 // - **A refusal changes nothing:** a gain or a smoothing time below 0 or not finite, a meter's time below 0 or not
-//   finite, or a smoothing time the graph cannot count in frames, `Range`; a parent of another mixer, `InvalidAccess`; every bus the mixer declared held,
-//   `TooManyBuses`; no room in the mixer's memory, `OutOfMemory`, drawn before its nodes are made so the graph is left
-//   as it was; and no room in the context for its nodes, their connections or its set, as the graph answers, the nodes
-//   made for it dropped. Of an effect: the destination or a node of another context, `InvalidAccess`; a source, which
-//   has no input, or an index below 0, `IndexSize`; a node a chain holds already, `InvalidState`; a removal of a node its
-//   chain does not hold, `InvalidAccess`; then the backlog's room for its commands and what its chain holds back, as
-//   `TooManyCommands`, the connections', `TooManyConnections`, and the context's memory for its place, `OutOfMemory`.
-//   Of a send: a level or a smoothing time below 0 or not finite, `Range`; a return of another mixer, or one whose mix
-//   already reaches this bus, through its parents or its own sends, so the send would close a loop, `InvalidAccess`;
-//   an `after` that is not one of its effects, `InvalidAccess`; no room in the mixer's memory for its
-//   state, `OutOfMemory`; and the context's room for its node, its connections and its commands, as the graph answers,
-//   the node made for it dropped. Of a removal, a send it does not hold, `InvalidAccess`, then, for one after its level,
-//   `TooManyCommands` with the backlog full.
+//   finite, or a smoothing time the graph cannot count in frames, `Range`; a parent of another mixer, `InvalidAccess`;
+//   every bus the mixer declared held, `TooManyBuses`; no room in the mixer's memory, `OutOfMemory`, drawn before its
+//   nodes are made so the graph is left as it was; and no room in the context for its nodes, their connections or its
+//   set, as the graph answers, the nodes made for it dropped. Of an effect: the destination or a node of another
+//   context, `InvalidAccess`; a source, which has no input, or an index below 0, `IndexSize`; a node a chain holds
+//   already, `InvalidState`; a removal of a node its chain does not hold, `InvalidAccess`, or of one a key feeds,
+//   `InvalidState`; then the backlog's room for its commands and what its chain holds back, as `TooManyCommands`, the
+//   connections', `TooManyConnections`, and the context's memory for its place, `OutOfMemory`. Of a send: a level or a
+//   smoothing time below 0 or not finite, `Range`; a return of another mixer, or one whose mix already reaches this bus,
+//   through its parents, its sends or its keys, so the send would close a loop, `InvalidAccess`; an `after` that is not
+//   one of its effects, or a key's `effect` that is not one of the named bus's, `InvalidAccess`, and a key's `effect` of
+//   one input `IndexSize`; no room in the mixer's memory for its state, `OutOfMemory`; and the context's room for its
+//   node, its connections and its commands, as the graph answers, the node made for it dropped. Of a removal, a send it
+//   does not hold, `InvalidAccess`, then, for one after its level, `TooManyCommands` with the backlog full.
 
 import { audio::AudioError, audio::AudioMemory, audio::GainNode, audio::AudioParam, audio::AudioNode, audio::BaseAudioContext,
          audio::EffectChain, audio::MeterNode, audio::MeterOptions, audio::mix::MixerState, audio::mix::MixerKey,
@@ -152,8 +158,9 @@ type resource BusState {
     // How loud a voice on it is heard through it (decision 103, as amended on 2026-12-26), the sum of every path from it
     // to the destination: its own level times its parent's weight, the master's its level alone, multiplied from the
     // master down; then each send's, its level times its return's weight, and times this level for one after it, in
-    // the order it lists them. Each as last set, worked once for each change of its mixer's mix, so a voice read again
-    // reads it, and a walk through a bus that many paths reach works it once.
+    // the order it lists them; and no less than what its keys lower is heard at, the loudest of them, since a key is
+    // heard only by what it does (as amended on 2026-12-27). Each as last set, worked once for each change of its
+    // mixer's mix, so a voice read again reads it, and a walk through a bus that many paths reach works it once.
     public fn float32 heard() {
         int64 now = this.mixer.mixAt();
         if (this.weighedAt == now) { return this.weight; }
@@ -163,7 +170,11 @@ type resource BusState {
             case None: {}
         };
         match (this.sends) {
-            case Some(value: x): { h = h + x.heardFrom(key: MixerKey.mint(), level: this.set); }
+            case Some(value: x): {
+                h = h + x.heardFrom(key: MixerKey.mint(), level: this.set);
+                float32 lowered = x.lowersFrom(key: MixerKey.mint(), level: this.set);
+                if (lowered > h) { h = lowered; }
+            }
             case None: {}
         };
         this.weight = h;
@@ -276,6 +287,14 @@ type resource BusState {
         return match (this.chain) { case Some(value: c): c.insertTap(node: node, after: after); case None: Result::Err(error: AudioError::InvalidState); };
     }
 
+    // `by` more keys feed the effect of its chain's `id` names, which stays in it while one does (decision 133).
+    public fn void keyedBy(int64 id, isize by) {
+        match (this.chain) {
+            case Some(value: c): c.keyedBy(key: MixerKey.mint(), id: id, by: by);
+            case None: {}
+        };
+    }
+
     // Whether `after` is one of its effects, or its input, a place its chain may feed a send after.
     public fn bool hasPlace(AudioNode after) {
         return match (this.chain) { case Some(value: c): c.hasPlace(node: after); case None: false; };
@@ -303,9 +322,10 @@ type resource BusState {
         return match (this.level) { case Some(value: g): g.disconnectFrom(destination: n); case None: Result::Err(error: AudioError::InvalidState); };
     }
 
-    // `send`, one of its sends, taken out of them.
-    public unsafe fn void unlist(const ref Send send) {
+    // `send`, one of its sends, taken out of them, and the effect it keys let go.
+    public unsafe fn void unlist(ref Send send) {
         this.mixer.mixChanged();
+        send.letKeyFor(key: MixerKey.mint());
         bool atHead = match (this.sends) { case Some(value: x): x.sameAs(key: MixerKey.mint(), other: send); case None: false; };
         if (atHead) {
             Optional<Send> none = Optional::None;
@@ -333,8 +353,13 @@ type resource BusState {
 
     // Its place given back, and each of the mixer's voice nodes still wired into it marked so (decision 119): no one can
     // play into it again, so the mixer cuts them from it once they are at rest. Its chain's drop cuts its effects
-    // (decision 129).
+    // (decision 129), and the effects its keys feed are let go, a key the program still holds feeding none from then on
+    // (decision 133).
     ~BusState() {
+        match (this.sends) {
+            case Some(value: x): x.letKeysFrom(key: MixerKey.mint());
+            case None: {}
+        };
         if (this.counted) { this.mixer.giveBus(); }
         this.mixer.busGone(serial: this.serial);
     }
@@ -533,7 +558,8 @@ type resource Bus implements Copyable<This>(bare: give) {
 
     // Takes `node` out of its effects (decision 129): the effect before it, or its input, connected to the one after it,
     // or its level, the node left wired to neither, and the bus's handle to it dropped. `InvalidAccess` for a node its
-    // chain does not hold; `TooManyCommands` or `TooManyConnections`; and then nothing changes.
+    // chain does not hold; `InvalidState` for a compressor a key feeds (`addKey`), until its last key is removed or the
+    // bus it was added on dropped; `TooManyCommands` or `TooManyConnections`; and then nothing changes.
     public fn Result<Unit, AudioError> removeEffect(AudioNode node) { return this.state.remove(node: node); }
 
     // How many effects its chain holds.
@@ -555,11 +581,41 @@ type resource Bus implements Copyable<This>(bare: give) {
         Send s = match (give made) { case Ok(value: x): give x; case Err(error: e): { return Result::Err(error: e); } };
         Optional<GainNode> held = s.nodeFor(key: MixerKey.mint());
         GainNode n = match (give held) { case Some(value: x): give x; case None: { return Result::Err(error: AudioError::InvalidState); } };
-        Result<Unit, AudioError> fed = options.preFader ? this.state.tap(node: n) : this.state.feedAfterLevel(node: n);
-        match (fed) {
-            case Ok(value: u): {}
-            case Err(error: e): { return Result::Err(error: e); }
+        Optional<AudioError> why = refused(r: to.feed(key: MixerKey.mint(), from: n));
+        if (why.isNone()) { why = refused(r: options.preFader ? this.state.tap(node: n) : this.state.feedAfterLevel(node: n)); }
+        match (why) {
+            case Some(value: e): { return Result::Err(error: e); }
+            case None: {}
         };
+        this.state.keep(send: copy s);
+        return Result::Ok(value: give s);
+    }
+
+    // A key: a send of its mix into the second input of `effect`, a compressor made with `DynamicsCompressorOptions.key`
+    // among the effects of `on`, which then lowers `on`'s mix as this bus's sounds (decision 133), a voice's bus the
+    // music's. At `options`' level, after this bus's level, so a quieter voice lowers it less, unless `options.preFader`
+    // takes it before; several keys into one compressor are summed. It is one of this bus's sends, counted by `sendCount`,
+    // taken out by `removeSend` and answering `on` as its return, and `effect` stays among `on`'s effects while it feeds
+    // it. It is never heard; a voice on this bus is weighed at no less than what it lowers (decision 103, as amended on
+    // 2026-12-27). `addSend`'s refusals, `on` in its return's place, and before anything is made `InvalidAccess` for an
+    // `effect` that is not one of `on`'s, and `IndexSize` for one of one input, a compressor made without a key.
+    public unsafe fn Result<Send, AudioError> addKey(AudioNode effect, ref Bus on, SendOptions options) {
+        if (!inRange(value: options.level) || !inRange(value: options.smoothingTime)) { return Result::Err(error: AudioError::Range); }
+        if (!on.holdsPlace(key: MixerKey.mint(), node: effect)) { return Result::Err(error: AudioError::InvalidAccess); }
+        if (effect.numberOfInputs() < 2) { return Result::Err(error: AudioError::IndexSize); }
+        Result<NodeHold, AudioError> placed = NodeHold.of(node: effect);
+        int64 id = match (give placed) { case Ok(value: h): h.id(); case Err(error: e): { return Result::Err(error: e); } };
+        Result<Send, AudioError> made = this.sendTo(to: on, options: options, chained: options.preFader);
+        Send s = match (give made) { case Ok(value: x): give x; case Err(error: e): { return Result::Err(error: e); } };
+        Optional<GainNode> held = s.nodeFor(key: MixerKey.mint());
+        GainNode n = match (give held) { case Some(value: x): give x; case None: { return Result::Err(error: AudioError::InvalidState); } };
+        Optional<AudioError> why = refused(r: n.connectAt(destination: effect, output: 0, input: 1));
+        if (why.isNone()) { why = refused(r: options.preFader ? this.state.tap(node: n) : this.state.feedAfterLevel(node: n)); }
+        match (why) {
+            case Some(value: e): { return Result::Err(error: e); }
+            case None: {}
+        };
+        s.keysFor(key: MixerKey.mint(), id: id);
         this.state.keep(send: copy s);
         return Result::Ok(value: give s);
     }
@@ -575,10 +631,11 @@ type resource Bus implements Copyable<This>(bare: give) {
         Send s = match (give made) { case Ok(value: x): give x; case Err(error: e): { return Result::Err(error: e); } };
         Optional<GainNode> held = s.nodeFor(key: MixerKey.mint());
         GainNode n = match (give held) { case Some(value: x): give x; case None: { return Result::Err(error: AudioError::InvalidState); } };
-        Result<Unit, AudioError> fed = this.state.tapAfter(node: n, after: after);
-        match (fed) {
-            case Ok(value: u): {}
-            case Err(error: e): { return Result::Err(error: e); }
+        Optional<AudioError> why = refused(r: to.feed(key: MixerKey.mint(), from: n));
+        if (why.isNone()) { why = refused(r: this.state.tapAfter(node: n, after: after)); }
+        match (why) {
+            case Some(value: e): { return Result::Err(error: e); }
+            case None: {}
         };
         this.state.keep(send: copy s);
         return Result::Ok(value: give s);
@@ -600,8 +657,8 @@ type resource Bus implements Copyable<This>(bare: give) {
     // How many sends it feeds.
     public const fn isize sendCount() { return this.state.sendCount(); }
 
-    // A send into `to` at `options`' level, its state drawn and its node made and wired into `to`'s input, not yet fed,
-    // its bus's chain to feed it with `chained`: `addSend`'s refusals but the feed's.
+    // A send into `to` at `options`' level, its state drawn and its node made at that level, wired to nothing yet, its bus's
+    // chain to feed it with `chained`: `addSend`'s refusals but its connections'.
     unsafe fn Result<Send, AudioError> sendTo(ref Bus to, SendOptions options, bool chained) {
         if (!inRange(value: options.level) || !inRange(value: options.smoothingTime)) { return Result::Err(error: AudioError::Range); }
         if (!to.madeBy(key: MixerKey.mint(), mixer: this.state.mixerAt())) { return Result::Err(error: AudioError::InvalidAccess); }
@@ -616,7 +673,6 @@ type resource Bus implements Copyable<This>(bare: give) {
         AudioParam p = g.gain();
         Optional<AudioError> why = refused(r: p.setValue(value: options.level));
         if (why.isNone()) { why = refused(r: p.setSmoothingTime(smoothingTime: cast<float64>(options.smoothingTime))); }
-        if (why.isNone()) { why = refused(r: to.feed(key: MixerKey.mint(), from: g)); }
         match (why) {
             case Some(value: e): { return Result::Err(error: e); }
             case None: {}
@@ -629,6 +685,12 @@ type resource Bus implements Copyable<This>(bare: give) {
     // its parent's or a send's return's mix reaches it, each bus walked once a `stamp`. What a send's return is checked
     // by, so no send makes a cycle (decision 133).
     public fn bool reaches(MixerKey key, int64 target, int64 stamp) { return this.state.reaches(target: target, stamp: stamp); }
+
+    // Whether `node` is one of its effects, or its input; and `by` more keys feed its effect of `id` (decision 133), each
+    // reached with a key only the package mints.
+    public unsafe fn bool holdsPlace(MixerKey key, AudioNode node) { return this.state.hasPlace(after: node); }
+
+    public fn void keyedBy(MixerKey key, int64 effect, isize by) { this.state.keyedBy(id: effect, by: by); }
 
     // Whether the mixer whose state is at `mixer` made it, reached with a key only the package mints.
     public unsafe const fn bool madeBy(MixerKey key, UnsafeConstPtr<MixerState> mixer) { return this.state.madeBy(mixer: mixer); }

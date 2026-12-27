@@ -1,10 +1,11 @@
-// audio::sound::Send, a copy of a bus's mix at its own level into another bus, its return (AUD-30's second part, step 6a;
-// AGENTS.audio.md decision 133). `Bus.addSend(to:, options:)` and `Bus.insertSend(to:, after:, options:)` make one, and
-// `Bus.removeSend(send:)` takes it out.
+// audio::sound::Send, a copy of a bus's mix at its own level into another bus, its return (AUD-30's second part, steps 6a
+// and 6b; AGENTS.audio.md decision 133). `Bus.addSend(to:, options:)` and `Bus.insertSend(to:, after:, options:)` make
+// one, `Bus.addKey(effect:, on:, options:)` one into the key of a compressor of `on`'s, and `Bus.removeSend(send:)` takes
+// it out.
 //
-// - **A send is a `GainNode` at its level** of its bus's context, fed from its bus and into its return's input: after the
-//   bus's level unless `SendOptions.preFader` takes it after every effect and before the level, or after one of the
-//   bus's effects by `insertSend`.
+// - **A send is a `GainNode` at its level** of its bus's context, fed from its bus and into its return's input: after
+//   the bus's level unless `SendOptions.preFader` takes it after every effect and before the level, or after one of the
+//   bus's effects by `insertSend`. A key's goes into its compressor's second input instead, and is never heard.
 // - **Its level is a linear gain**, 1 by default, and a change of it glides over its smoothing time, 10 ms by default, a
 //   straight line from where it had reached when the change lands, as a bus's level does (decision 109). The level at
 //   its make is its level from its first frame, with no glide.
@@ -13,8 +14,9 @@
 //   its mixer's memory.
 // - **It weighs a voice on its bus** when a mixer steals (decision 103, as amended on 2026-12-26): its level times its
 //   return's weight, and times its bus's level after the fader, added to the bus's dry path, so a voice heard only
-//   through a send is weighed by it. A change of its level is a change of its mixer's mix, which each bus's weight is
-//   worked again after.
+//   through a send is weighed by it. A key adds nothing to that sum: its bus weighs at least what the key lowers, its
+//   level, and its bus's after the fader, up to 1, times its return's weight (as amended on 2026-12-27). A change of its
+//   level is a change of its mixer's mix, which each bus's weight is worked again after.
 
 import { audio::AudioError, audio::AudioMemory, audio::GainNode, audio::AudioParam, audio::mix::MixerKey, audio::mix::inRange,
          Bus, std::memory::Shared, std::memory::replace };
@@ -44,10 +46,12 @@ fn Result<Unit, AudioError> glideIn(ref GainNode node, float32 smoothingTime) {
 }
 
 // What every copy of a send shares, drawn from its mixer's memory: its return, its node once made, whether its bus's
-// chain feeds it, its level and smoothing time as set, and the next send of its bus, a bus's sends a list through them.
+// chain feeds it, the effect of its return's it keys, its level and smoothing time as set, and the next send of its bus, a
+// bus's sends a list through them.
 type resource SendState {
     Bus into;
-    Optional<GainNode> node;   // its level, fed from its bus, into its return's input; none until it is made
+    Optional<GainNode> node;   // its level, fed from its bus, into its return's input or a key; none until it is made
+    int64 effect = 0;          // the effect of its return's whose key it feeds (decision 133), by id, 0 for its input
     bool chained = false;      // fed by its bus's chain, a tap (decision 133), rather than by its bus's level
     float32 set = 1;
     float32 glide = 0;
@@ -68,6 +72,28 @@ type resource SendState {
     }
 
     public const fn bool tapped() { return this.chained; }
+
+    // It feeds the key of its return's effect of `id`, which stays in its return's chain until it is let go.
+    public fn void keys(int64 id) {
+        this.effect = id;
+        this.into.keyedBy(key: MixerKey.mint(), effect: id, by: 1);
+    }
+
+    // The effect it keys let go, as it leaves its bus's sends; once let go, or for a send that keys none, nothing.
+    public fn void letKey() {
+        if (this.effect == 0) { return; }
+        this.into.keyedBy(key: MixerKey.mint(), effect: this.effect, by: -1);
+        this.effect = 0;
+    }
+
+    // The same for it and every send after it: its bus is dropped.
+    public fn void letKeys() {
+        this.letKey();
+        match (this.next) {
+            case Some(value: n): n.letKeysFrom(key: MixerKey.mint());
+            case None: {}
+        };
+    }
 
     // Where this state is: what tells one send from another.
     public unsafe const fn UnsafeConstPtr<SendState> where() { return addr(of: this); }
@@ -122,11 +148,26 @@ type resource SendState {
 
     // How loud a voice on its bus is heard through it and the sends after it (decision 103, as amended on 2026-12-26):
     // its level times its return's weight, and times `level`, its bus's, when its bus's level feeds it, after the fader;
-    // summed in the order its bus lists them.
+    // summed in the order its bus lists them. A key is never heard, so it adds nothing (as amended on 2026-12-27).
     public fn float32 heardThrough(float32 level) {
-        float32 h = this.set * this.into.heard(key: MixerKey.mint());
-        if (!this.chained) { h = h * level; }
+        float32 h = 0;
+        if (this.effect == 0) {
+            h = this.set * this.into.heard(key: MixerKey.mint());
+            if (!this.chained) { h = h * level; }
+        }
         return h + match (this.next) { case Some(value: n): n.heardFrom(key: MixerKey.mint(), level: level); case None: 0; };
+    }
+
+    // How loud what the keys of it and the sends after it lower is heard, the loudest of them (decision 103, as amended on
+    // 2026-12-27): each key's return's weight, times its level and `level`, its bus's, when its bus's level feeds it. Those
+    // two are how hard it drives its compressor, not how loud it is, so they count up to 1.
+    public fn float32 lowersThrough(float32 level) {
+        float32 most = match (this.next) { case Some(value: n): n.lowersFrom(key: MixerKey.mint(), level: level); case None: 0; };
+        if (this.effect == 0) { return most; }
+        float32 drive = this.chained ? this.set : this.set * level;
+        if (drive > 1) { drive = 1; }
+        float32 h = drive * this.into.heard(key: MixerKey.mint());
+        return h > most ? h : most;
     }
 
     // The sends after it become `rest`.
@@ -200,7 +241,7 @@ type resource Send implements Copyable<This>(bare: give) {
         return this.state.setGlide(smoothingTime: smoothingTime);
     }
 
-    // Its return, the bus it plays into.
+    // Its return, the bus it plays into; a key's, the bus whose compressor it keys.
     public fn Bus returnBus() { return this.state.returnCopy(); }
 
     // ---- what its bus reaches it by, with a key only the package mints ------------------------------------------------
@@ -219,6 +260,17 @@ type resource Send implements Copyable<This>(bare: give) {
 
     // How loud a voice on its bus is heard through it and the sends after it, its bus's level `level` (`Bus.heard`).
     public fn float32 heardFrom(MixerKey key, float32 level) { return this.state.heardThrough(level: level); }
+
+    // It feeds the key of its return's effect of `id` (`Bus.addKey`); that effect let go, by it alone as it leaves its
+    // bus's sends, and by it and every send after it at its bus's drop.
+    public fn void keysFor(MixerKey key, int64 id) { this.state.keys(id: id); }
+
+    public fn void letKeyFor(MixerKey key) { this.state.letKey(); }
+
+    public fn void letKeysFrom(MixerKey key) { this.state.letKeys(); }
+
+    // How loud what the keys of it and the sends after it lower is heard, its bus's level `level` (`Bus.heard`).
+    public fn float32 lowersFrom(MixerKey key, float32 level) { return this.state.lowersThrough(level: level); }
 
     // The sends after it in its bus's list become `rest`; they are handed out; and they are counted, it among them.
     public fn void followedBy(MixerKey key, Optional<Send> rest) { this.state.follows(rest: give rest); }

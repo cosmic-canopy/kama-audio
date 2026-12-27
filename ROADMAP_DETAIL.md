@@ -321,14 +321,16 @@ kyoten's fps example (KYR-65).
        uses one, 6f.*
      - **6b. the graph's input index, and the compressor's key:** Web Audio's `connect` `input` on the lower tier, each
        of a node's inputs mixed into its own block, which the order, the far side and the rest oracle know; then
-       `DynamicsCompressorNode`'s second input, its key, which its detector reads in place of its input, its gain on
-       its input in the same quantum, past Web Audio's one input (decision 3, as amended); and a bus's compressor keyed
-       by another bus's mix. The unkeyed kernel stays held to Chrome 157's samples. FEATURES: Ducking, its sidechain.
-       *Its first half built 2026-12-27 (SPEC.md §§ `connectAt`, `audio::DynamicsCompressorNode`): `connectAt` and
+       `DynamicsCompressorNode`'s second input, its key, which its detector reads in place of its input, its gain on its
+       input in the same quantum, past Web Audio's one input (decision 3, as amended); and a bus's compressor keyed by
+       another bus's mix. The unkeyed kernel stays held to Chrome 157's samples. FEATURES: Ducking, its sidechain. *Its
+       first half built 2026-12-27 (SPEC.md §§ `connectAt`, `audio::DynamicsCompressorNode`): `connectAt` and
        `disconnectAt` on every node, and `DynamicsCompressorOptions.key`; the mix, one for an input and a key, reads
        plain pointers, about 23 % off the render's instructions, and AUD-55 is the gain's, a buffer's and the panners'
        loops the same way (the gain's 1.59 of the loop's 8.4 million a second of audio, counted on aarch64). Its second
-       half is `Bus.addKey`.*
+       half built the same day (SPEC.md § Keys): `Bus.addKey`, a compressor a key feeds staying in its chain, and a
+       voice weighed at no less than what its bus's keys lower, decision 103 amended. FEATURES' Ducking row stays
+       planned until sfx uses one, 6f.*
      - **6c. snapshots, and the duck on an event:** `audio::sound::Snapshot`, level changes in dB on buses and sends
        with a fade in and a fade out, started and stopped by the program or by a bus's voices while any sounds,
        several at once adding in dB, each change sent by the lower tier's ramps from where it lands (decision 108).

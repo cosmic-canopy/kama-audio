@@ -1604,12 +1604,20 @@ natively. What it built is SPEC.md; how, session by session, follows.
          - *the gate green on the Mac* in four parts at once, 27 minutes: every step and every one of the 1,458 lines of
            step 5e's, 48 new; no memory record moved; the times over their records at a load of 23 to 25, the gate's
            own, so owed still.
+       - **Step 6b's second half built, test-first: a bus keys another's compressor** (SPEC.md § Keys): `Bus.addKey`.
+         - *held by* eleven `bus key` cases, each seen red against a stub, each render to the bit to the same nodes
+           wired by hand.
+         - *45 mutations, all caught* (SPEC.md § Proved by mutation), a forty-sixth equivalent.
+         - *the gate green on the Mac* in four parts at once, 33 minutes: every line of step 5e's, 58 new, 1,019 cases
+           natively and 998 on wasm. CI on the first half's `af5daf2`: Windows green, macOS "not acquired by Runner",
+           GitHub's capacity again.
+         - *two choices of its building wait for the owner:* a voice weighed by what its keys lower, and a keyed effect
+           kept in its chain (decisions 103 and 133).
        - **Next:**
-         1. **AUD-30's second part, step 6, built in its parts** (ROADMAP_DETAIL.md § AUD-30, decision 133): 6b's second
-            half, `Bus.addKey`; 6c, snapshots and the duck on an event; 6d, game parameters,
-            their curves and kinds laid out first; 6e, built-in parameters, how an emitter gets a velocity asked first;
-            6f, sfx's uses, asked, which turn FEATURES' Sends and returns, Ducking, Game parameters, Built-in parameters
-            and Meters rows built. The times are owed.
+         1. **AUD-30's second part, step 6, built in its parts** (ROADMAP_DETAIL.md § AUD-30, decision 133): 6c,
+            snapshots and the duck on an event; 6d, game parameters, their curves and kinds laid out first; 6e, built-in
+            parameters, how an emitter gets a velocity asked first; 6f, sfx's uses, asked, which turn FEATURES' Sends
+            and returns, Ducking, Game parameters, Built-in parameters and Meters rows built. The times are owed.
 
        **At the session of 2026-12-23** (the owner: "lets start the next session", and a summary of what remains for
        audio in kyoten, with an estimate of sessions; asked step 4's three questions, the owner took the recommended
@@ -7057,6 +7065,16 @@ Those questions stay in kyoten's `audio.md`.
        weighs two equal paths up to 3 dB high, erring toward keeping a voice real. Turned down: the loudest path, which
        weighs two paths heard at once up to 6 dB low; and the dry path alone, which never renders a voice heard only
        through a send.
+     - **Amended on 2026-12-27, at AUD-30 step 6b, for the owner to confirm or turn: a voice is weighed at no less than
+       what its bus's keys lower.** A key (decision 133) is never heard, so it adds nothing to the sum above. But a
+       voice heard nowhere, on a bus at 0 keying the music before its level, then weighs nothing, is under the −57 dB a
+       voice is made real from, is never rendered, and the music is never lowered: the trigger a sidechain is set up
+       with when the trigger itself is not wanted. So a bus's weight is the larger of what it is heard at and the
+       loudest of its keys, each the weight of the bus it lowers times the key's level, and times the bus's level for a
+       key after it; those two count up to 1, since they are how hard a compressor is driven, not how loud anything is.
+       A bus heard as loud as what it lowers weighs what it did. Turned down: a key adding nothing at all, which breaks
+       the case above; and a key summed as a send is, which would rank a voice's bus at 1 keying music at 1 6 dB over an
+       equal sound.
 104. **Decided on 2026-12-16: a `Mixer` owns its context and runs the upper tier in its one `update()`, an emitter is a
      counted resource, a voice stopped or stolen fades over 10 ms, and levels are linear gains with dB beside them**
      (AUD-30's first part; decisions 2, 4, 6, 10 and 103; RESEARCH.md § 23).
@@ -8486,6 +8504,11 @@ Those questions stay in kyoten's `audio.md`.
          overloading; a key's quantum is in its compressor's own state, drawn at its make, so no other node grows; and a
          keyed compressor starts settled, its detector and gain at 1, where WebKit's start, its detector at 0, lowers a
          node's first quarter second by up to 14 dB, which with a silent key would lower what nothing keys.
+       - *what building `addKey` settled* (2026-12-27), for the owner to confirm or turn: an effect a key feeds stays in
+         its chain, `removeEffect` of it `InvalidState` until its last key goes, since taken out it could be wired
+         where its key closes a loop no check would see, a cycle the render mutes, both buses silent with no error; and
+         a voice is weighed at no less than what its bus's keys lower (decision 103, as amended the same day).
+         Turned down: a removal taking the keys with it, which ends sends another part of the program holds, unasked.
 
 ## Where the truth is
 

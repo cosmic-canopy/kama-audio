@@ -5,6 +5,24 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- A bus's compressor keyed by another bus (AUD-30's second part, step 6b's second half, decision 133, 2026-12-27):
+  `Bus.addKey`, new.
+  - `Bus.addKey(effect:, on:, options:)` sends a bus's mix into the key of `effect`, a compressor made with
+    `DynamicsCompressorOptions.key` among the effects of the bus `on`, so a voice's bus lowers the music's. It answers a
+    `Send`, at its own level, after the bus's level by default or before it with `SendOptions.preFader`, and is one of
+    its bus's sends: counted by `sendCount`, taken out by `removeSend`. Several buses may key one compressor.
+  - An `effect` that is not one of `on`'s is `InvalidAccess`, one of one input `IndexSize`, and a key that would close a
+    loop `InvalidAccess`, as is a send that would close one through a key.
+  - Changed: `removeEffect` of a compressor a key feeds is `InvalidState` until its last key is removed or the bus that
+    sent it dropped.
+  - Changed: a voice is weighed at no less than what its bus's keys lower (decision 103, as amended on 2026-12-27), so a
+    voice on a bus at 0 keying the music before its level is made real and lowers it. A key adds nothing to what is
+    heard.
+  - Held by eleven `bus key` cases, each render held to the bit to the same nodes wired by hand, each refusal in order.
+  - Its costs: a key's are a send's, a row and two connections. Each effect's place in a bus's chain is 8 bytes more, 24
+    of sfx's mixer. sfx, which keys nothing yet, is 678 bytes more of web code on the page build after brotli and 918
+    isolated, and the loop 166 and 216, the errors' messages alone.
+
 - A node's input past its first, and a compressor's key (AUD-30's second part, step 6b's first half, decision 133,
   2026-12-27): `AudioNode.connectAt` and `disconnectAt`, new; `DynamicsCompressorOptions.key`, new.
   - `connectAt(destination:, output:, input:)` and `disconnectAt(destination:, output:, input:)` are Web Audio's

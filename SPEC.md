@@ -2840,19 +2840,19 @@ buses.
 - **Each effect's and each tap's place is drawn from the context's memory** (decision 36), one block, at its add and
   given back at its removal: the chain counts nothing of its own, each a node the context's declared rows count
   (decision 6).
-- **Its refusals change nothing,** in this order. Of an effect: the destination, a node of another context or one of
-  its own ends, `InvalidAccess`; a source, which has no input, or an index below 0, `IndexSize`; a node a chain holds
+- **Its refusals change nothing,** in this order. Of an effect: the destination, a node of another context or one of its
+  own ends, `InvalidAccess`; a source, which has no input, or an index below 0, `IndexSize`; a node a chain holds
   already, `InvalidState`; then `TooManyCommands` with too little room in the backlog for its commands and the one more
-  it holds back, `TooManyConnections` with too few connections free for the one more it holds at once, and
-  `OutOfMemory` with no room in the context's memory for its place. Of a removal: a node of another context or one it
-  does not hold, `InvalidAccess`; then `TooManyCommands` with too little room for its three commands, less the one it
-  lets go. Of a tap: the destination, a node of another context or one of its own ends, or an `after` that is not its
-  `from` or one of its effects, `InvalidAccess`; a source, `IndexSize`; a node a chain holds already, as an effect or
-  a tap, `InvalidState`; then `TooManyCommands` with too little room for its connect and the one it holds back,
-  `TooManyConnections` with every connection held, and `OutOfMemory` with no room for its place. Of a tap's removal: a
-  node it does not tap, `InvalidAccess`. Of its make: ends of two contexts, `InvalidAccess`; a `to` with no input,
-  `IndexSize`; then `TooManyCommands` with too little room for its connect and the one it holds back, and
-  `TooManyConnections` with every connection held, its ends not connected.
+  it holds back, `TooManyConnections` with too few connections free for the one more it holds at once, and `OutOfMemory`
+  with no room in the context's memory for its place. Of a removal: a node of another context or one it does not hold,
+  `InvalidAccess`; an effect a bus's key feeds, `InvalidState` (§ Keys); then `TooManyCommands` with too little room for
+  its three commands, less the one it lets go. Of a tap: the destination, a node of another context or one of its own
+  ends, or an `after` that is not its `from` or one of its effects, `InvalidAccess`; a source, `IndexSize`; a node a
+  chain holds already, as an effect or a tap, `InvalidState`; then `TooManyCommands` with too little room for its
+  connect and the one it holds back, `TooManyConnections` with every connection held, and `OutOfMemory` with no room for
+  its place. Of a tap's removal: a node it does not tap, `InvalidAccess`. Of its make: ends of two contexts,
+  `InvalidAccess`; a `to` with no input, `IndexSize`; then `TooManyCommands` with too little room for its connect and
+  the one it holds back, and `TooManyConnections` with every connection held, its ends not connected.
 
 ### Tested
 
@@ -3413,17 +3413,17 @@ public API alone (decision 2), so a program could build it itself.
 
 **A play with no room steals** (decision 103), as FMOD's Core API steals and Unity virtualizes: never a higher priority
 for a lower, then the quietest (RESEARCH.md § 23.3). Each detail was settled in AUD-30's first part:
-- **A voice's importance:** its sound's priority first, a lower priority (a higher number) less important; then how
-  loud it is heard, the quieter less important; then its play's order, the older less important. How loud it is heard
-  is its level, its sound's gain at the volume its play drew, times its bus's weight, the sum of every path from its
-  bus to the destination through its parents and its sends, as last set (§ Buses, § Sends), as FMOD's audibility counts
-  its channel groups' and its sends'; and a placed voice's times the gain
+- **A voice's importance:** its sound's priority first, a lower priority (a higher number) less important; then how loud
+  it is heard, the quieter less important; then its play's order, the older less important. How loud it is heard is its
+  level, its sound's gain at the volume its play drew, times its bus's weight, the sum of every path from its bus to the
+  destination through its parents and its sends, as last set (§ Buses, § Sends), and no less than what its bus's keys
+  lower (§ Keys), as FMOD's audibility counts its channel groups' and its sends'; and a placed voice's times the gain
   its sound's distance settings give at its distance from the listener (`distanceGain`), from where its emitter or its
   fixed place and the listener were last set (decision 110), as FMOD's Quietest takes "distance attenuation into
   consideration"; an unplaced voice is heard at the listener, at its level. It is read at each steal, so a level, an
   emitter or the listener changed since a play counts, and a master at 0 hears every voice at 0, so the oldest goes. A
-  paused voice is heard at 0, from its pause's call until its resume's, started or not (decision 113). A play is
-  weighed the same, through its sound's bus and, placed, where it is played.
+  paused voice is heard at 0, from its pause's call until its resume's, started or not (decision 113). A play is weighed
+  the same, through its sound's bus and, placed, where it is played.
 - **A sound at its own limit,** `voiceLimit` above 0 with that many of its own voices playing, takes one of its own by
   its `StealRule`, whatever room the mixer has:
   - `Quietest`, the default: its least important voice, by the mixer's own rule within its one priority, when that is
@@ -3635,8 +3635,8 @@ Godot's and Unity's mixer groups mix theirs (RESEARCH.md § 23.6):
   the sound shares it; later plays take it, and the voices playing keep theirs.
 - **A voice is heard through its buses when a mixer steals** (decision 103; § Limits and stealing): its level times its
   bus's weight. A bus's weight is its level times its parent's weight, the master's its level alone, multiplied from the
-  master down in float32, plus each of its sends' paths (§ Sends); with no send it is its level times each parent's up
-  to the master's. Each level as last set, read at each steal.
+  master down in float32, plus each of its sends' paths (§ Sends), and no less than what its keys lower (§ Keys); with
+  no send it is its level times each parent's up to the master's. Each level as last set, read at each steal.
 - **Its state is drawn from the mixer's memory** (decision 36), one block, before its nodes are made, so a refusal for
   memory leaves the graph as it was; the master's is drawn at the mixer's make, with the mixer's own. The mixer holds
   at most `busCapacity` buses under the master at once; the master holds no place.
@@ -3703,6 +3703,38 @@ every bus sends into, rather than one a bus.
     `TooManyConnections`), and a smoothing time of more frames than it counts, `Range`, the node made for it dropped.
   - Of `removeSend`: a send that is not the bus's, another bus's or one removed already, `InvalidAccess`; then, for a
     send after the level, whose cut nothing holds room back for, `TooManyCommands` with the backlog full.
+
+### Keys
+
+**A bus's mix lowers another's: a voice's bus the music's, the shots' the steps'** (decision 133), as FMOD Studio's
+sidechain, Unity's Duck Volume with its Send, Godot's compressor `sidechain` and Unreal's key source do (RESEARCH.md §
+24.10).
+- **The program makes the compressor,** a `DynamicsCompressorNode` with `DynamicsCompressorOptions.key`, on the mixer's
+  context, and adds it to the bus to lower, `music.addEffect(node: duck)`, anywhere among its effects.
+- **`Bus.addKey(effect:, on:, options:)`** then sends this bus's mix into its key: `voice.addKey(effect: duck, on:
+  music, options: SendOptions.make())` returns `Result<Send, AudioError>`. `options` are a send's: its level, its
+  smoothing time, and its place, after this bus's level by default, so a voice turned down lowers the music less, or
+  before it with `preFader`, so a voice's bus at 0 lowers it all the same.
+- **A key is one of its bus's sends** (§ Sends): `sendCount()` counts it, `removeSend(send:)` takes it out, `level()`
+  and `setLevel(gain:)` set how hard it drives the compressor, and `returnBus()` answers the bus it lowers, which it
+  holds. It takes a row and two connections, and one before the level holds a command back.
+- **Several buses may key one compressor,** and one bus several: what feeds a key is summed.
+- **An effect a key feeds stays in its chain.** `removeEffect` of it is `InvalidState`, changing nothing, until its last
+  key is removed or the bus that sent it dropped; so what a key reaches is always what its return reaches, and the walk
+  that refuses a loop is right. A compressor whose keys are gone plays on, lowering nothing.
+- **A key is never heard, so it adds nothing to what its bus is heard at; but a bus is weighed at no less than what its
+  keys lower** (decision 103, as amended on 2026-12-27): its weight is the larger of the sum of its paths (§ Sends) and
+  the loudest of its keys, each the weight of the bus it lowers times its level, and times this bus's level for a key
+  after it, those two up to 1, since a key's level is how hard it drives a compressor and not how loud it is. A voice
+  heard nowhere, on a bus at 0 keying the music before its level, would else weigh nothing, never be made real, and
+  never lower the music.
+- **Its refusals change nothing,** in this order:
+  - a level or a smoothing time below 0, infinite or NaN, `Range`;
+  - an `effect` that is not one of `on`'s, `InvalidAccess`;
+  - an `effect` of one input, a compressor made without a key among them, `IndexSize`;
+  - then a send's into `on` (§ Sends): another mixer's bus, or one whose mix reaches this bus, through its parents,
+    their sends and their keys, `InvalidAccess`, and so a send that would close a loop through a key; `OutOfMemory`; and
+    the graph's.
 
 ### Emitters and the listener
 
@@ -4010,6 +4042,24 @@ mutation with them (§ Proved by mutation, Buses' weight in a steal):
 `tests/src/sends_tests.kama`'s thirteen `sends` cases of a bus's sends (decision 133). The first ten were seen red
 against a stub whose send calls answered `NotSupported`, then the pre-fader one red against the weighing by
 the dry path alone, which is what the last three were written red against (decision 103, as amended on 2026-12-26).
+
+`tests/src/bus_keys_tests.kama`, the `bus key` cases, eleven of them, each seen red against a stub whose `addKey`
+answered `NotSupported`. Each render is held to the bit to the same nodes wired by hand on the lower tier: the voice's
+bus into the destination, and the music through a lowpass, a keyed compressor and a level:
+- a key after its bus's level, the voice's at 0.5; and with the lowpass before the compressor removed, its key kept;
+- a key before the level of a bus at 0, which lowers the music all the same: its voice is made real for it;
+- a key's level set, gliding over 10 ms;
+- two buses' keys into one compressor;
+- a key removed, before the level and after it, heard as none; and one whose handle, with the compressor's and the
+  music's bus's, the program dropped, heard as kept;
+- its room, its answers, its count and its removals, a send's;
+- a compressor two keys feed staying in its chain until both are removed, another beside it leaving meanwhile, a key
+  refused holding nothing, and a bus's drop letting go the compressor its two keys fed, one still held by the program;
+- each refusal, in order, changing nothing, a loop refused through a bus's child, its send and its key, a send's through
+  a key too;
+- a context with no connection free, then one: the key's node dropped, no send counted, the compressor free;
+- a voice heard nowhere weighed at what its key lowers, up to the bus it lowers, and at nothing once the key is removed;
+- and a key beside what is heard, or beside another key: the louder weighs, never their sum.
 Each render is held to the bit to the same nodes wired by hand: the wave on a bus at 0.5 holding a lowpass, sent at 0.6
 into a return at 0.8 holding a highpass, both under the master of a mixer of one channel:
 - a send is after its bus's level by default, heard as the lowpass into a gain at 0.5, and that gain into a gain at
@@ -8749,3 +8799,22 @@ quantum, which is never above 0 dB; the branch they changed was taken out, so ev
 - **The node, its options and its clear** (4): a copy or a make without its key; two inputs without one; and one put
   back blind to it.
 - **Every node's `connectAt` and `disconnectAt`** (20): each forwarded with its output and its input crossed.
+
+### A bus's keys (AUD-30's second part, step 6b's second half, decision 133, 2026-12-27)
+
+All eleven `bus key` cases (`tests/src/bus_keys_tests.kama`) were red against a stub whose `addKey` answered
+`NotSupported`.
+
+**45 mutations of the bus, its sends and its chain: 45 caught** (`.scratch/aud30-6b/mutate2.py`, as the first half's).
+A forty-sixth was left out as equivalent: a send counted among its bus's keys too, which weighs no more than the sum of
+paths it is in already, since a key's drive counts up to 1.
+- **The chain** (8): a key counted on another effect, never, or for one alone; a count read of the first effect or of
+  none; and a keyed effect removed, or kept by two keys alone.
+- **The send** (14): a key's effect not kept, not counted, or not let go, by it or by the first or the rest at a drop; a
+  key heard as a send; weighed before its bus's level always, or after it always, without end, or without its own level;
+  what it lowers not weighed; and of several, the newest or the oldest alone, or their sum.
+- **The bus** (23): its keys never weighed, added to what is heard, or in its place; a removal or a drop keeping its
+  holds; a refusal out of its order; an effect of any chain, of this bus's, or of one input; a key into the
+  compressor's input, or wired or fed by nothing, or fed at the other place, or marked as fed there; one not holding its
+  effect, not kept, answering its own bus as its return, or counted before it is wired; a send wired to no return; and
+  a mix not told of a change.

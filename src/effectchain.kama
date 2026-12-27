@@ -24,20 +24,22 @@
 //   refused, so the chain holds back from the context's declared commands one for each connection it made, N + 1 for N
 //   effects and one a tap, and its cut is sent behind every command before it. A tail still ringing is cut there, as a
 //   removal cuts one.
+// - **An effect a bus's key feeds stays** (`audio::sound::Bus.addKey`, decision 133): its removal is `InvalidState`
+//   until its last key is let go, so what a key reaches is what its return reaches. A chain no bus made has none.
 // - **Each effect's and each tap's place is drawn from the context's memory** at its add and given back at its
 //   removal: the chain counts nothing of its own, each effect or tap a node the context's declared rows count
 //   (decision 6).
 // - **A refusal changes nothing:** of an effect, the destination, a node of another context or one of its own ends,
 //   `InvalidAccess`; a source, which has no input, or an index below 0, `IndexSize`; a node a chain holds already,
-//   `InvalidState`; a removal of a node it does not hold, `InvalidAccess`; then `TooManyCommands` with too little room in
-//   the backlog for its commands and the one more it holds back for its cut, `TooManyConnections` with too few
-//   connections free, and `OutOfMemory` with no room in the context's memory for its place. A tap's are an effect's,
-//   an `after` that is not `from` or an effect `InvalidAccess`, and of its removal a node it does not tap,
-//   `InvalidAccess`. Of its make: ends of two
-//   contexts, `InvalidAccess`; a `to` with no input, `IndexSize`; and the backlog's and the connections' room for its
-//   connect and the command it holds back.
+//   `InvalidState`; a removal of a node it does not hold, `InvalidAccess`, or of an effect a bus's key feeds,
+//   `InvalidState`; then `TooManyCommands` with too little room in the backlog for its commands and the one more it
+//   holds back for its cut, `TooManyConnections` with too few connections free, and `OutOfMemory` with no room in the
+//   context's memory for its place. A tap's are an effect's, an `after` that is not `from` or an effect `InvalidAccess`,
+//   and of its removal a node it does not tap, `InvalidAccess`. Of its make: ends of two contexts, `InvalidAccess`; a
+//   `to` with no input, `IndexSize`; and the backlog's and the connections' room for its connect and the command it
+//   holds back.
 
-import { audio::graph::NodeHold, AudioNode, AudioError, AudioMemory, std::memory::replace };
+import { audio::graph::NodeHold, audio::mix::MixerKey, AudioNode, AudioError, AudioMemory, std::memory::replace };
 
 export { EffectChain };
 
@@ -45,6 +47,7 @@ export { EffectChain };
 // removal: the effect's node, held, and the place after it.
 type resource EffectPlace {
     NodeHold node;
+    isize keys = 0;   // the bus's keys into it, which its removal waits for (decision 133)
     Optional<Owned<EffectPlace, AudioMemory>> next;
 
     public ctor make(NodeHold node) {
@@ -62,6 +65,23 @@ type resource EffectPlace {
     public const fn Optional<isize> indexOf(int64 id, isize from) {
         if (this.node.id() == id) { return Optional::Some(value: from); }
         return match (this.next) { case Some(value: p): p.indexOf(id: id, from: from + 1); case None: Optional::None; };
+    }
+
+    // The keys into the effect `id` names, this one's or a later's, become `by` more; and how many it has.
+    public fn void keyedBy(int64 id, isize by) {
+        if (this.node.id() == id) {
+            this.keys = this.keys + by;
+            return;
+        }
+        match (this.next) {
+            case Some(value: p): p.keyedBy(id: id, by: by);
+            case None: {}
+        };
+    }
+
+    public const fn isize keysOf(int64 id) {
+        if (this.node.id() == id) { return this.keys; }
+        return match (this.next) { case Some(value: p): p.keysOf(id: id); case None: 0; };
     }
 
     // Its node put between `from` and `to` (`ContextState.insertBetween`), one more of the backlog's room held back.
@@ -318,8 +338,8 @@ type resource EffectChain {
 
     // Takes `node` out of its effects: the effect before it, or `from`, connected to the one after it, or `to`, the node
     // left wired to neither, the command held back for its cut let go, its place given back and the chain's handle to it
-    // dropped. `InvalidAccess` for a node it does not hold; `TooManyCommands` or `TooManyConnections` with too little
-    // room; and then nothing changes.
+    // dropped. `InvalidAccess` for a node it does not hold; `InvalidState` for one a bus's key feeds (decision 133);
+    // `TooManyCommands` or `TooManyConnections` with too little room; and then nothing changes.
     public unsafe fn Result<Unit, AudioError> remove(AudioNode node) {
         Result<NodeHold, AudioError> held = NodeHold.of(node: node);
         NodeHold e = match (give held) { case Ok(value: x): give x; case Err(error: x): { return Result::Err(error: x); } };
@@ -327,6 +347,8 @@ type resource EffectChain {
         int64 id = e.id();
         Optional<isize> found = match (this.first) { case Some(value: p): p.indexOf(id: id, from: 0); case None: Optional::None; };
         isize at = match (found) { case Some(value: i): i; case None: { return Result::Err(error: AudioError::InvalidAccess); } };
+        isize keys = match (this.first) { case Some(value: p): p.keysOf(id: id); case None: 0; };
+        if (keys > 0) { return Result::Err(error: AudioError::InvalidState); }
         int64 from = at == 0 ? this.head.id() : this.effectAt(at: at - 1);
         int64 to = at == this.effects - 1 ? this.tail.id() : this.effectAt(at: at + 1);
         // The taps it feeds are fed by the place before it from then on (decision 133).
@@ -426,6 +448,15 @@ type resource EffectChain {
         return match (give held) {
             case Ok(value: a): a.within(other: this.head) && (a.id() == this.head.id() || this.indexOf(id: a.id()).isSome());
             case Err(error: x): false;
+        };
+    }
+
+    // `by` more of a bus's keys feed the effect `id` names (decision 133), which stays while one does, so what a key
+    // reaches is what the bus it was made for reaches: what a bus counts as it makes a key and lets one go.
+    public fn void keyedBy(MixerKey key, int64 id, isize by) {
+        match (this.first) {
+            case Some(value: p): p.keyedBy(id: id, by: by);
+            case None: {}
         };
     }
 

@@ -1,0 +1,675 @@
+// bus key: a bus's compressor keyed by another bus's mix, audio::sound::Bus's `addKey` and the audio::sound::Send it
+// answers (AUD-30's second part, step 6b; AGENTS.audio.md decisions 103 and 133).
+// - A key is a send whose far end is the second input of a compressor made with `key`, among the effects of the bus `on`,
+//   in place of a bus's input: at its own level, gliding as a send's, after the sending bus's level or before it with
+//   `preFader`. What it feeds is heard to the bit as the same nodes wired by hand; two buses' keys into one compressor
+//   are summed; and a key removed is heard as none.
+// - It is one of its bus's sends: a row and two connections, one command held back more before the level, counted by
+//   `sendCount` and taken out by `removeSend`, and it holds the bus `on`.
+// - An effect a key feeds stays in its chain: its removal is InvalidState until the last key into it is removed, or the
+//   bus that sent it dropped.
+// - A refusal changes nothing: a level or a smoothing time out of range, Range; `on` of another mixer, or an effect not in
+//   `on`'s chain, InvalidAccess; an effect of one input, a compressor made without a key among them, IndexSize; and `on`
+//   whose mix reaches the sending bus, InvalidAccess, as a send into it would be, a send that would close a loop through
+//   a key too.
+// - It is never heard, so it adds nothing to what a voice on its bus is weighed at when a mixer steals; but what it lowers
+//   is, so the voice is weighed at no less than that: its level, and its bus's after the fader, up to 1, times the weight
+//   of `on`.
+
+import { Tally, named, takes, refuses, rendered, rowsHeldIn, linksHeldIn, backlogRoomIn, flushIn, readyIn, roomyOf, mixerOf,
+         byHandOf, atLevel, waveBuffer, waveSoundOf, gainOf, sourceOf, noted, mixerUpdates, startedAtZero, busInputOf,
+         sameBits, playedFrom, letGoBus, LENGTH, filterIn, sendAt, sentFrom, sendKept, sendRefused, busFrom, drawnFrom,
+         weighedMixer, steadyAt,
+         audio::OfflineAudioContext, audio::AudioError, audio::AudioBuffer, audio::RenderRequest, audio::AudioMemory,
+         audio::AudioParam, audio::GainNode, audio::BiquadFilterNode, audio::AudioBufferSourceNode, audio::AudioDestinationNode,
+         audio::DynamicsCompressorNode, audio::DynamicsCompressorOptions, audio::MakeupGainOptions, audio::sound::Mixer,
+         audio::sound::Sound, audio::sound::Bus, audio::sound::Send, audio::sound::SendOptions, audio::sound::Voice,
+         std::collections::DynamicArray };
+
+export { busKeysTests };
+
+// ---- helpers ----------------------------------------------------------------------------------------------------------
+
+// A compressor at a duck's settings in `context`, a threshold of -40 dB, a knee of 6, a ratio of 10, an attack of 2 ms, a
+// release of 100 ms and no makeup gain, keyed with `key`; or none.
+fn Optional<DynamicsCompressorNode> duckIn(ref OfflineAudioContext context, bool key) {
+    DynamicsCompressorOptions o = DynamicsCompressorOptions.make();
+    o.threshold = -40;
+    o.knee = 6;
+    o.ratio = 10;
+    o.attack = 0.002;
+    o.release = 0.1;
+    o.makeupGain = MakeupGainOptions::Value(decibels: 0);
+    o.key = key;
+    Result<DynamicsCompressorNode, AudioError> made = DynamicsCompressorNode.make(context: context, options: o);
+    return match (give made) { case Ok(value: n): Optional::Some(value: give n); case Err(error: e): Optional::None; };
+}
+
+// What a case does to the scene of `duckedOf`, in order: the voice's bus V sends into the compressor's key at a level,
+// after V's level or before it, and a second bus W, at 0 and fed V's mix by a send before V's level, before its own; the
+// key's level set; the key removed; the music's lowpass, before the compressor, removed; and the program's handles to the key, the compressor
+// and the two buses dropped.
+type enum Step { Post(float32 level), Pre(float32 level), Second(float32 level), Glide(float32 level), Unkey, Plain, Forget; }
+
+// The render of a mixer of one channel once `steps` have changed it: the wave on V, at `level`, and on the music's bus, at
+// 0.8 holding a lowpass at 800 Hz and then a keyed compressor, each from frame 0, V, W and the music under the master. Or
+// none, `why` saying why.
+unsafe fn Optional<AudioBuffer> duckedOf(float32 level, ref DynamicArray<Step> steps, ref string why) {
+    Optional<Mixer<OfflineAudioContext>> rm = mixerOf(channels: 1, nodes: 32, connections: 64, backlog: 256, memory: AudioMemory.global());
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { why = "the mixer was refused"; return Optional::None; } };
+    Bus master = m.master();
+    Optional<Bus> rv = busFrom(r: Bus.make(mixer: m, parent: master, options: atLevel(gain: level)), why: why, what: "V");
+    Optional<Bus> rw = busFrom(r: Bus.make(mixer: m, parent: master, options: atLevel(gain: 0)), why: why, what: "W");
+    Optional<Bus> held = busFrom(r: Bus.make(mixer: m, parent: master, options: atLevel(gain: 0.8)), why: why, what: "the music's bus");
+    Bus v = match (give rv) { case Some(value: x): give x; case None: { return Optional::None; } };
+    Bus w = match (give rw) { case Some(value: x): give x; case None: { return Optional::None; } };
+    Optional<BiquadFilterNode> rl = filterIn(context: m.context(), which: 0);
+    BiquadFilterNode low = match (give rl) { case Some(value: x): give x; case None: { why = "the lowpass was refused"; return Optional::None; } };
+    Optional<DynamicsCompressorNode> duck = duckIn(context: m.context(), key: true);
+    if (duck.isNone()) { why = "the compressor was refused"; return Optional::None; }
+    match (held) {
+        case Some(value: music): {
+            noted(why: why, r: music.addEffect(node: low), what: "the lowpass's add");
+            match (duck) { case Some(value: k): noted(why: why, r: music.addEffect(node: k), what: "the compressor's add"); case None: {} };
+        }
+        case None: {}
+    };
+    Optional<AudioBuffer> rb = waveBuffer();
+    AudioBuffer wave = match (give rb) { case Some(value: x): give x; case None: { why = "the wave was refused"; return Optional::None; } };
+    Result<Sound, AudioError> rsv = waveSoundOf(mixer: m, buffer: wave);
+    Sound onV = match (give rsv) { case Ok(value: x): give x; case Err(error: e): { why = "the voice's sound was refused"; return Optional::None; } };
+    Result<Sound, AudioError> rsm = waveSoundOf(mixer: m, buffer: wave);
+    Sound onMusic = match (give rsm) { case Ok(value: x): give x; case Err(error: e): { why = "the music's sound was refused"; return Optional::None; } };
+    noted(why: why, r: onV.setBus(bus: v), what: "the voice's bus");
+    match (held) { case Some(value: music): noted(why: why, r: onMusic.setBus(bus: music), what: "the music's bus"); case None: {} };
+    if (!why.isEmpty()) { return Optional::None; }
+    Optional<Send> key = Optional::None;
+    isize i = 0;
+    while (i < steps.length()) {
+        Step s = steps[i];
+        match (s) {
+            case Post(level: l): {
+                match (held) { case Some(value: music): { match (duck) { case Some(value: k): { key = sentFrom(r: v.addKey(effect: k, on: music, options: sendAt(level: l, pre: false)), why: why, what: "step ${i}"); } case None: {} }; } case None: {} };
+            }
+            case Pre(level: l): {
+                match (held) { case Some(value: music): { match (duck) { case Some(value: k): { key = sentFrom(r: v.addKey(effect: k, on: music, options: sendAt(level: l, pre: true)), why: why, what: "step ${i}"); } case None: {} }; } case None: {} };
+            }
+            case Second(level: l): {
+                Optional<Send> into = sentFrom(r: v.addSend(to: w, options: sendAt(level: 1, pre: true)), why: why, what: "V's send into W");
+                match (held) { case Some(value: music): { match (duck) { case Some(value: k): { Optional<Send> other = sentFrom(r: w.addKey(effect: k, on: music, options: sendAt(level: l, pre: true)), why: why, what: "step ${i}"); } case None: {} }; } case None: {} };
+            }
+            case Glide(level: l): {
+                match (key) { case Some(value: x): noted(why: why, r: x.setLevel(gain: l), what: "step ${i}"); case None: { why = "step ${i} set no key"; } };
+            }
+            case Unkey: {
+                match (key) { case Some(value: x): noted(why: why, r: v.removeSend(send: x), what: "step ${i}"); case None: { why = "step ${i} removed no key"; } };
+            }
+            case Plain: {
+                match (held) { case Some(value: music): noted(why: why, r: music.removeEffect(node: low), what: "step ${i}"); case None: {} };
+            }
+            case Forget: {
+                Optional<Send> noKey = Optional::None;
+                key = give noKey;
+                Optional<DynamicsCompressorNode> noDuck = Optional::None;
+                duck = give noDuck;
+                Optional<Bus> noBus = Optional::None;
+                held = give noBus;
+            }
+        };
+        i = i + 1;
+    }
+    if (!why.isEmpty()) { return Optional::None; }
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { why = "the render was refused"; return Optional::None; } };
+    Voice a = playedFrom(r: m.play(sound: onV), why: why);
+    Voice b = playedFrom(r: m.play(sound: onMusic), why: why);
+    if (!why.isEmpty()) { return Optional::None; }
+    mixerUpdates(mixer: m, count: LENGTH / 128);
+    why = startedAtZero(mixer: m, voice: a);
+    if (why.isEmpty()) { why = startedAtZero(mixer: m, voice: b); }
+    if (!why.isEmpty()) { return Optional::None; }
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    if (ready.isNone()) { why = "the render was not ready"; }
+    return ready;
+}
+
+// How the scene is wired by hand: `level` V's, `key` the key's, gliding to `glide` when that is not `key`, from V's level
+// with `post` and its input otherwise, below 0 for none; `second` W's key, from its input, below 0 for none; and with
+// `plain`, no lowpass before the compressor.
+type value Wired {
+    public float32 level = 0;
+    public float32 key = -1;
+    public float32 glide = -1;
+    public bool post = false;
+    public float32 second = -1;
+    public bool plain = false;
+
+    public ctor make(float32 level, float32 key, bool post) {
+        this.level = level;
+        this.key = key;
+        this.glide = key;
+        this.post = post;
+    }
+}
+
+// The scene by hand: `x`, a bus's input, into a gain at V's level into the destination, and through a lowpass, a keyed
+// compressor and a gain at 0.8 into the destination, the key fed as `h` says, each through a gain at its level.
+unsafe fn Optional<AudioBuffer> duckedByHand(ref AudioBuffer x, Wired h, ref string why) {
+    Optional<OfflineAudioContext> rc = byHandOf(channels: 1);
+    OfflineAudioContext c = match (give rc) { case Some(value: v): give v; case None: { why = "the context by hand was refused"; return Optional::None; } };
+    Optional<AudioBufferSourceNode> rs = sourceOf(context: c, buffer: x);
+    AudioBufferSourceNode src = match (give rs) { case Some(value: v): give v; case None: { why = "the source by hand was refused"; return Optional::None; } };
+    Optional<GainNode> rl = gainOf(context: c, value: h.level);
+    GainNode lv = match (give rl) { case Some(value: v): give v; case None: { why = "V's level by hand was refused"; return Optional::None; } };
+    Optional<GainNode> rk = gainOf(context: c, value: h.key < 0 ? 0 : h.key);
+    GainNode kg = match (give rk) { case Some(value: v): give v; case None: { why = "the key's level by hand was refused"; return Optional::None; } };
+    Optional<GainNode> rk2 = gainOf(context: c, value: h.second < 0 ? 0 : h.second);
+    GainNode kg2 = match (give rk2) { case Some(value: v): give v; case None: { why = "W's key's level by hand was refused"; return Optional::None; } };
+    Optional<BiquadFilterNode> rf = filterIn(context: c, which: 0);
+    BiquadFilterNode low = match (give rf) { case Some(value: v): give v; case None: { why = "the lowpass by hand was refused"; return Optional::None; } };
+    Optional<DynamicsCompressorNode> rd = duckIn(context: c, key: true);
+    DynamicsCompressorNode duck = match (give rd) { case Some(value: v): give v; case None: { why = "the compressor by hand was refused"; return Optional::None; } };
+    Optional<GainNode> rm = gainOf(context: c, value: 0.8);
+    GainNode mv = match (give rm) { case Some(value: v): give v; case None: { why = "the music's level by hand was refused"; return Optional::None; } };
+    if (h.glide != h.key) {
+        AudioParam p = kg.gain();
+        noted(why: why, r: p.setSmoothingTime(smoothingTime: 0.01), what: "the key's smoothing time by hand");
+        noted(why: why, r: p.setValue(value: h.glide), what: "the key's glide by hand");
+    }
+    AudioDestinationNode dest = c.destination();
+    noted(why: why, r: src.connect(destination: lv), what: "the source into V's level by hand");
+    noted(why: why, r: lv.connect(destination: dest), what: "V's level into the destination by hand");
+    if (h.plain) {
+        noted(why: why, r: src.connect(destination: duck), what: "the source into the compressor by hand");
+    } else {
+        noted(why: why, r: src.connect(destination: low), what: "the source into the lowpass by hand");
+        noted(why: why, r: low.connect(destination: duck), what: "the lowpass into the compressor by hand");
+    }
+    noted(why: why, r: duck.connect(destination: mv), what: "the compressor into the music's level by hand");
+    noted(why: why, r: mv.connect(destination: dest), what: "the music's level into the destination by hand");
+    if (h.key >= 0) {
+        noted(why: why, r: h.post ? lv.connect(destination: kg) : src.connect(destination: kg), what: "the key's feed by hand");
+        noted(why: why, r: kg.connectAt(destination: duck, output: 0, input: 1), what: "the key by hand");
+    }
+    if (h.second >= 0) {
+        noted(why: why, r: src.connect(destination: kg2), what: "W's key's feed by hand");
+        noted(why: why, r: kg2.connectAt(destination: duck, output: 0, input: 1), what: "W's key by hand");
+    }
+    if (!why.isEmpty()) { return Optional::None; }
+    Optional<AudioBuffer> r = rendered(context: c);
+    if (r.isNone()) { why = "the render by hand was not ready"; }
+    return r;
+}
+
+// "" when the scene `steps` change is heard to the bit as `h` wires it by hand, or why not.
+unsafe fn string duckHeard(ref DynamicArray<Step> steps, Wired h, const ref string what) {
+    string why = "";
+    Optional<AudioBuffer> rx = busInputOf(channels: 1, why: why);
+    AudioBuffer x = match (give rx) { case Some(value: v): give v; case None: { return "${what}: ${why}"; } };
+    Optional<AudioBuffer> rg = duckedOf(level: h.level, steps: steps, why: why);
+    AudioBuffer got = match (give rg) { case Some(value: v): give v; case None: { return "${what}: ${why}"; } };
+    Optional<AudioBuffer> rh = duckedByHand(x: x, h: h, why: why);
+    AudioBuffer want = match (give rh) { case Some(value: v): give v; case None: { return "${what}: ${why}"; } };
+    return sameBits(want: want, got: got, channels: 1, what: what);
+}
+
+// ---- what a key does ---------------------------------------------------------------------------------------------------
+
+// A key is after its bus's level by default (decision 133): the wave on V at 0.5, keying the music's compressor at 0.6, is
+// heard as V's level into a gain at 0.6 into the compressor's second input. The compressor's place in the chain is its
+// own: the lowpass before it, removed, leaves it keyed.
+unsafe fn string postFaderKey() {
+    DynamicArray<Step> s = DynamicArray::<Step>.empty();
+    s.add(item: Step::Post(level: 0.6));
+    string why = duckHeard(steps: s, h: Wired.make(level: 0.5, key: 0.6, post: true), what: "a key after its bus's level");
+    if (!why.isEmpty()) { return why; }
+    s.add(item: Step::Plain);
+    Wired h = Wired.make(level: 0.5, key: 0.6, post: true);
+    h.plain = true;
+    return duckHeard(steps: s, h: h, what: "a key whose compressor's neighbour is removed");
+}
+
+// A key before its bus's level is heard whatever that level is (decision 133): V at 0 lowers the music all the same.
+unsafe fn string preFaderKey() {
+    DynamicArray<Step> s = DynamicArray::<Step>.empty();
+    s.add(item: Step::Pre(level: 0.6));
+    return duckHeard(steps: s, h: Wired.make(level: 0, key: 0.6, post: false), what: "a key before its bus's level");
+}
+
+// A key's level glides as a send's does: set from 0.6 to 0.05 before the first update, over 10 ms from frame 0.
+unsafe fn string keyGlides() {
+    DynamicArray<Step> s = DynamicArray::<Step>.empty();
+    s.add(item: Step::Pre(level: 0.6));
+    s.add(item: Step::Glide(level: 0.05));
+    Wired h = Wired.make(level: 0.5, key: 0.6, post: false);
+    h.glide = 0.05;
+    return duckHeard(steps: s, h: h, what: "a key's level set to 0.05");
+}
+
+// Two buses' keys into one compressor are summed: V's at 0.2 and W's at 0.3.
+unsafe fn string twoKeys() {
+    DynamicArray<Step> s = DynamicArray::<Step>.empty();
+    s.add(item: Step::Pre(level: 0.2));
+    s.add(item: Step::Second(level: 0.3));
+    Wired h = Wired.make(level: 0, key: 0.2, post: false);
+    h.second = 0.3;
+    return duckHeard(steps: s, h: h, what: "two buses' keys");
+}
+
+// A key removed is heard as none, the compressor lowering nothing; and one whose handle the program dropped, with the
+// compressor's and the music's bus's, is heard as one it kept.
+unsafe fn string removedAndHeld() {
+    DynamicArray<Step> s = DynamicArray::<Step>.empty();
+    s.add(item: Step::Pre(level: 0.6));
+    s.add(item: Step::Unkey);
+    string why = duckHeard(steps: s, h: Wired.make(level: 0.5, key: -1, post: false), what: "a key before the level removed");
+    if (!why.isEmpty()) { return why; }
+    DynamicArray<Step> p = DynamicArray::<Step>.empty();
+    p.add(item: Step::Post(level: 0.6));
+    p.add(item: Step::Unkey);
+    why = duckHeard(steps: p, h: Wired.make(level: 0.5, key: -1, post: false), what: "a key after the level removed");
+    if (!why.isEmpty()) { return why; }
+    DynamicArray<Step> f = DynamicArray::<Step>.empty();
+    f.add(item: Step::Post(level: 0.6));
+    f.add(item: Step::Forget);
+    return duckHeard(steps: f, h: Wired.make(level: 0.5, key: 0.6, post: true), what: "a key, its handles dropped");
+}
+
+// ---- its place among its bus's sends ------------------------------------------------------------------------------------
+
+
+// The music's bus under `m`'s master at 1, holding `duck`; or none.
+fn Optional<Bus> musicIn(ref Mixer<OfflineAudioContext> m, ref DynamicsCompressorNode duck, float32 gain, ref string why) {
+    Bus master = m.master();
+    Optional<Bus> r = busFrom(r: Bus.make(mixer: m, parent: master, options: atLevel(gain: gain)), why: why, what: "the music's bus");
+    match (r) { case Some(value: b): noted(why: why, r: b.addEffect(node: duck), what: "the compressor's add"); case None: {} };
+    return r;
+}
+
+// A bus under `parent` in `m`, or none, `why` saying why.
+fn Optional<Bus> busIn(ref Mixer<OfflineAudioContext> m, ref Bus parent, float32 gain, ref string why, const ref string what) {
+    return busFrom(r: Bus.make(mixer: m, parent: parent, options: atLevel(gain: gain)), why: why, what: what);
+}
+
+// A key's counts (decision 133), a send's: one after its bus's level takes a row and two connections and holds no command
+// back, one before the level the same and one held back; `sendCount` counts both; each answers its level, its smoothing
+// time and, as its return, the bus its compressor is on; and each removal leaves one fewer, a removal again InvalidAccess.
+unsafe fn string keyCounts() {
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = roomyOf(channels: 1);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Bus master = m.master();
+    Optional<DynamicsCompressorNode> rd = duckIn(context: m.context(), key: true);
+    DynamicsCompressorNode duck = match (give rd) { case Some(value: x): give x; case None: { return "the compressor was refused"; } };
+    Optional<Bus> rmu = musicIn(m: m, duck: duck, gain: 0.8, why: why);
+    Optional<Bus> rv = busIn(m: m, parent: master, gain: 0.5, why: why, what: "V");
+    if (!why.isEmpty()) { return why; }
+    Bus music = match (give rmu) { case Some(value: x): give x; case None: { return "the music's bus was none"; } };
+    Bus v = match (give rv) { case Some(value: x): give x; case None: { return "V was none"; } };
+    isize sent = flushIn(context: m.context());
+    isize rows = rowsHeldIn(context: m.context());
+    isize links = linksHeldIn(context: m.context());
+    isize room = backlogRoomIn(context: m.context());
+    SendOptions po = sendAt(level: 0.6, pre: false);
+    po.smoothingTime = 0.02;
+    Optional<Send> rp = sentFrom(r: v.addKey(effect: duck, on: music, options: po), why: why, what: "the key after the level");
+    Send post = match (give rp) { case Some(value: x): give x; case None: { return why; } };
+    sent = flushIn(context: m.context());
+    isize r1 = rowsHeldIn(context: m.context()) - rows;
+    isize l1 = linksHeldIn(context: m.context()) - links;
+    isize h1 = room - backlogRoomIn(context: m.context());
+    if (r1 != 1 || l1 != 2 || h1 != 0) { return "a key after the level took ${r1} rows and ${l1} connections and held ${h1} commands back, where 1, 2 and none were due"; }
+    float32 lv = post.level();
+    float32 st = post.smoothingTime();
+    Bus back = post.returnBus();
+    float32 bg = back.gain();
+    if (lv != 0.6 || st != 0.02 || bg != 0.8) { return "the key answered a level of ${lv}, a smoothing time of ${st} and a return at ${bg}, where 0.6, 0.02 and the music's 0.8 were due"; }
+    Optional<Send> rq = sentFrom(r: v.addKey(effect: duck, on: music, options: sendAt(level: 0.6, pre: true)), why: why, what: "the key before the level");
+    Send pre = match (give rq) { case Some(value: x): give x; case None: { return why; } };
+    sent = flushIn(context: m.context());
+    isize r2 = rowsHeldIn(context: m.context()) - rows;
+    isize l2 = linksHeldIn(context: m.context()) - links;
+    isize h2 = room - backlogRoomIn(context: m.context());
+    isize count = v.sendCount();
+    isize theirs = music.sendCount();
+    if (r2 != 2 || l2 != 4 || h2 != 1 || count != 2 || theirs != 0) { return "two keys took ${r2} rows and ${l2} connections, held ${h2} commands back and were counted ${count}, the music's ${theirs}, where 2, 4, 1, 2 and none were due"; }
+    why = refuses(r: music.removeSend(send: post), want: "InvalidAccess", what: "the music's removal of V's key");
+    if (why.isEmpty()) { why = takes(r: v.removeSend(send: post), what: "the key after the level's removal"); }
+    count = v.sendCount();
+    if (why.isEmpty() && count != 1) { why = "a key removed left ${count}, where 1 was due"; }
+    if (why.isEmpty()) { why = takes(r: v.removeSend(send: pre), what: "the key before the level's removal"); }
+    count = v.sendCount();
+    if (why.isEmpty() && count != 0) { why = "both keys removed left ${count}, where none was due"; }
+    if (why.isEmpty()) { why = refuses(r: v.removeSend(send: pre), want: "InvalidAccess", what: "a key's removal again"); }
+    return why;
+}
+
+// "" when the music's removal of `duck` is InvalidState, changing none of its effects nor the context's connections and
+// room, or why not.
+fn string staysIn(ref Mixer<OfflineAudioContext> m, ref Bus music, ref DynamicsCompressorNode duck, const ref string what) {
+    isize links = linksHeldIn(context: m.context());
+    isize room = backlogRoomIn(context: m.context());
+    isize effects = music.effectCount();
+    string why = refuses(r: music.removeEffect(node: duck), want: "InvalidState", what: what);
+    isize l1 = linksHeldIn(context: m.context());
+    isize h1 = backlogRoomIn(context: m.context());
+    isize e1 = music.effectCount();
+    if (why.isEmpty() && (l1 != links || h1 != room || e1 != effects)) {
+        why = "${what} moved the connections, the room and the effects from ${links}, ${room} and ${effects} to ${l1}, ${h1} and ${e1}";
+    }
+    return why;
+}
+
+// An effect a key feeds stays in its chain (decision 133): with two keys into the first of the music's two compressors, its
+// removal is InvalidState until both are removed, the second compressor's, which none feeds, taken meanwhile, and one put
+// back too; a bus's drop lets its key's go, though the program holds the key still; and one refused leaves no hold.
+unsafe fn string keyedEffectStays() {
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = roomyOf(channels: 1);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Bus master = m.master();
+    Optional<DynamicsCompressorNode> rd = duckIn(context: m.context(), key: true);
+    DynamicsCompressorNode duck = match (give rd) { case Some(value: x): give x; case None: { return "the compressor was refused"; } };
+    Optional<DynamicsCompressorNode> rd2 = duckIn(context: m.context(), key: true);
+    DynamicsCompressorNode other = match (give rd2) { case Some(value: x): give x; case None: { return "the second compressor was refused"; } };
+    Optional<Bus> rmu = musicIn(m: m, duck: duck, gain: 0.8, why: why);
+    Optional<Bus> rv = busIn(m: m, parent: master, gain: 0.5, why: why, what: "V");
+    if (!why.isEmpty()) { return why; }
+    Bus music = match (give rmu) { case Some(value: x): give x; case None: { return "the music's bus was none"; } };
+    Bus v = match (give rv) { case Some(value: x): give x; case None: { return "V was none"; } };
+    why = takes(r: music.addEffect(node: other), what: "the second compressor's add");
+    // A refused key holds nothing: the compressor leaves, and is put back before the second.
+    if (why.isEmpty()) { why = sendRefused(r: v.addKey(effect: duck, on: music, options: sendAt(level: -1, pre: false)), want: "Range", what: "a key at -1"); }
+    if (why.isEmpty()) { why = takes(r: music.removeEffect(node: duck), what: "the compressor's removal, no key into it"); }
+    if (why.isEmpty()) { why = takes(r: music.insertEffect(node: duck, at: 0), what: "the compressor put back"); }
+    Optional<Send> r1 = sentFrom(r: v.addKey(effect: duck, on: music, options: sendAt(level: 1, pre: false)), why: why, what: "the first key");
+    Optional<Send> r2 = sentFrom(r: v.addKey(effect: duck, on: music, options: sendAt(level: 1, pre: true)), why: why, what: "the second key");
+    Send k1 = match (give r1) { case Some(value: x): give x; case None: { return why; } };
+    Send k2 = match (give r2) { case Some(value: x): give x; case None: { return why; } };
+    isize sent = flushIn(context: m.context());
+    if (why.isEmpty()) { why = staysIn(m: m, music: music, duck: duck, what: "the removal of a compressor two keys feed"); }
+    if (why.isEmpty()) { why = takes(r: music.removeEffect(node: other), what: "the removal of the compressor no key feeds"); }
+    if (why.isEmpty()) { why = takes(r: v.removeSend(send: k1), what: "the first key's removal"); }
+    if (why.isEmpty()) { why = staysIn(m: m, music: music, duck: duck, what: "the removal of a compressor a key feeds"); }
+    if (why.isEmpty()) { why = takes(r: v.removeSend(send: k2), what: "the second key's removal"); }
+    if (why.isEmpty()) { why = takes(r: music.removeEffect(node: duck), what: "the removal of the compressor, its keys removed"); }
+    if (why.isEmpty()) { why = takes(r: music.addEffect(node: other), what: "the second compressor put back"); }
+    if (why.isEmpty()) { why = takes(r: music.addEffect(node: duck), what: "the compressor put back after it"); }
+    // The keys of a bus that is dropped, one held by the program: the compressor is the second effect now, and free.
+    Optional<Send> kept = Optional::None;
+    {
+        Optional<Bus> rw = busIn(m: m, parent: master, gain: 0.5, why: why, what: "W");
+        Bus w = match (give rw) { case Some(value: x): give x; case None: { return why; } };
+        kept = sentFrom(r: w.addKey(effect: duck, on: music, options: sendAt(level: 1, pre: false)), why: why, what: "W's key");
+        Optional<Send> second = sentFrom(r: w.addKey(effect: duck, on: music, options: sendAt(level: 1, pre: true)), why: why, what: "W's second key");
+        Optional<Send> plain = sentFrom(r: w.addSend(to: master, options: sendAt(level: 1, pre: false)), why: why, what: "W's send");
+        if (why.isEmpty()) { why = staysIn(m: m, music: music, duck: duck, what: "the removal of a compressor W's keys feed"); }
+        letGoBus(bus: give w);
+    }
+    if (why.isEmpty()) { why = takes(r: music.removeEffect(node: duck), what: "the removal of the compressor, the bus keying it dropped"); }
+    if (why.isEmpty() && kept.isNone()) { why = "W's key was none"; }
+    return why;
+}
+
+// A key's refusals, in order, each changing nothing (decision 133): a level of -1 or NaN and a smoothing time of -1,
+// Range, before anything else; `on` another mixer's bus, InvalidAccess; an effect not in `on`'s chain, V's own, one in no
+// chain and one of the other mixer's of its id, InvalidAccess; a lowpass and a compressor made without a key in `on`'s
+// chain, IndexSize; and `on` V itself, a bus under V, one that sends into V and one that keys V's compressor,
+// InvalidAccess, each mix reaching V, as a send into it is.
+unsafe fn string keyRefusals() {
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = drawnFrom(memory: AudioMemory.global(), buses: 6);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Optional<Mixer<OfflineAudioContext>> ro = drawnFrom(memory: AudioMemory.global(), buses: 6);
+    Mixer<OfflineAudioContext> om = match (give ro) { case Some(value: x): give x; case None: { return "the other mixer was refused"; } };
+    Bus master = m.master();
+    // The same nodes in the same order in each mixer's context, so the other's compressor has this one's id.
+    Optional<DynamicsCompressorNode> rd = duckIn(context: m.context(), key: true);
+    DynamicsCompressorNode duck = match (give rd) { case Some(value: x): give x; case None: { return "the compressor was refused"; } };
+    Optional<DynamicsCompressorNode> rod = duckIn(context: om.context(), key: true);
+    DynamicsCompressorNode twin = match (give rod) { case Some(value: x): give x; case None: { return "the other mixer's compressor was refused"; } };
+    Optional<DynamicsCompressorNode> rp = duckIn(context: m.context(), key: false);
+    DynamicsCompressorNode plain = match (give rp) { case Some(value: x): give x; case None: { return "the plain compressor was refused"; } };
+    Optional<DynamicsCompressorNode> rown = duckIn(context: m.context(), key: true);
+    DynamicsCompressorNode own = match (give rown) { case Some(value: x): give x; case None: { return "V's compressor was refused"; } };
+    Optional<DynamicsCompressorNode> rloose = duckIn(context: m.context(), key: true);
+    DynamicsCompressorNode loose = match (give rloose) { case Some(value: x): give x; case None: { return "the loose compressor was refused"; } };
+    Optional<DynamicsCompressorNode> rc = duckIn(context: m.context(), key: true);
+    DynamicsCompressorNode childs = match (give rc) { case Some(value: x): give x; case None: { return "C's compressor was refused"; } };
+    Optional<BiquadFilterNode> rl = filterIn(context: m.context(), which: 0);
+    BiquadFilterNode low = match (give rl) { case Some(value: x): give x; case None: { return "the lowpass was refused"; } };
+    Optional<Bus> rmu = musicIn(m: m, duck: duck, gain: 1, why: why);
+    Optional<Bus> romu = musicIn(m: om, duck: twin, gain: 1, why: why);
+    Optional<Bus> rv = busIn(m: m, parent: master, gain: 1, why: why, what: "V");
+    if (!why.isEmpty()) { return why; }
+    Bus music = match (give rmu) { case Some(value: x): give x; case None: { return "the music's bus was none"; } };
+    Bus foreign = match (give romu) { case Some(value: x): give x; case None: { return "the other mixer's bus was none"; } };
+    Bus v = match (give rv) { case Some(value: x): give x; case None: { return "V was none"; } };
+    Optional<Bus> rch = busIn(m: m, parent: v, gain: 1, why: why, what: "C");
+    Bus child = match (give rch) { case Some(value: x): give x; case None: { return why; } };
+    noted(why: why, r: music.addEffect(node: low), what: "the music's lowpass");
+    noted(why: why, r: music.addEffect(node: plain), what: "the music's plain compressor");
+    noted(why: why, r: v.addEffect(node: own), what: "V's compressor");
+    noted(why: why, r: child.addEffect(node: childs), what: "C's compressor");
+    if (!why.isEmpty()) { return why; }
+    isize sent = flushIn(context: m.context());
+    isize rows = rowsHeldIn(context: m.context());
+    isize links = linksHeldIn(context: m.context());
+    isize room = backlogRoomIn(context: m.context());
+    float32 zero = 0;
+    float32 nan = zero / zero;
+    SendOptions slow = sendAt(level: 1, pre: false);
+    slow.smoothingTime = -1;
+    SendOptions one = sendAt(level: 1, pre: false);
+    SendOptions pre = sendAt(level: 1, pre: true);
+    why = sendKept(r: v.addKey(effect: loose, on: foreign, options: sendAt(level: -1, pre: false)), want: "Range", m: m, bus: v, rows: rows,
+                   links: links, room: room, sends: 0, what: "a key at -1 into another mixer's bus, its level checked first");
+    if (why.isEmpty()) { why = sendKept(r: v.addKey(effect: duck, on: music, options: sendAt(level: nan, pre: false)), want: "Range", m: m, bus: v, rows: rows, links: links, room: room, sends: 0, what: "a key at NaN"); }
+    if (why.isEmpty()) { why = sendKept(r: v.addKey(effect: duck, on: music, options: slow), want: "Range", m: m, bus: v, rows: rows, links: links, room: room, sends: 0, what: "a key of a smoothing time of -1"); }
+    if (why.isEmpty()) { why = sendKept(r: v.addKey(effect: twin, on: foreign, options: one), want: "InvalidAccess", m: m, bus: v, rows: rows, links: links, room: room, sends: 0, what: "a key into another mixer's bus"); }
+    if (why.isEmpty()) { why = sendKept(r: v.addKey(effect: own, on: music, options: one), want: "InvalidAccess", m: m, bus: v, rows: rows, links: links, room: room, sends: 0, what: "a key into V's own compressor on the music's bus"); }
+    if (why.isEmpty()) { why = sendKept(r: v.addKey(effect: loose, on: music, options: one), want: "InvalidAccess", m: m, bus: v, rows: rows, links: links, room: room, sends: 0, what: "a key into a compressor in no chain"); }
+    if (why.isEmpty()) { why = sendKept(r: v.addKey(effect: twin, on: music, options: one), want: "InvalidAccess", m: m, bus: v, rows: rows, links: links, room: room, sends: 0, what: "a key into another mixer's compressor of this one's id"); }
+    if (why.isEmpty()) { why = sendKept(r: v.addKey(effect: low, on: music, options: one), want: "IndexSize", m: m, bus: v, rows: rows, links: links, room: room, sends: 0, what: "a key into a lowpass"); }
+    if (why.isEmpty()) { why = sendKept(r: v.addKey(effect: plain, on: music, options: one), want: "IndexSize", m: m, bus: v, rows: rows, links: links, room: room, sends: 0, what: "a key into a compressor made without one"); }
+    Bus same = copy v;
+    if (why.isEmpty()) { why = sendKept(r: v.addKey(effect: own, on: same, options: pre), want: "InvalidAccess", m: m, bus: v, rows: rows, links: links, room: room, sends: 0, what: "V's key into its own compressor"); }
+    if (why.isEmpty()) { why = sendKept(r: v.addKey(effect: childs, on: child, options: one), want: "InvalidAccess", m: m, bus: v, rows: rows, links: links, room: room, sends: 0, what: "V's key into a bus under it"); }
+    if (!why.isEmpty()) { return why; }
+    // The music sends into V, then keys V's compressor: V's key into the music's is a loop either way, and so is V's send.
+    Optional<Send> rs = sentFrom(r: music.addSend(to: v, options: one), why: why, what: "the music's send into V");
+    Send into = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+    why = sendRefused(r: v.addKey(effect: duck, on: music, options: one), want: "InvalidAccess", what: "V's key into a bus sending into it");
+    if (why.isEmpty()) { why = takes(r: music.removeSend(send: into), what: "the music's send's removal"); }
+    Optional<Send> rk = sentFrom(r: music.addKey(effect: own, on: v, options: one), why: why, what: "the music's key into V's compressor");
+    Send keyed = match (give rk) { case Some(value: x): give x; case None: { return why; } };
+    if (why.isEmpty()) { why = sendRefused(r: v.addKey(effect: duck, on: music, options: one), want: "InvalidAccess", what: "V's key into a bus keying it"); }
+    if (why.isEmpty()) { why = sendRefused(r: v.addSend(to: music, options: one), want: "InvalidAccess", what: "V's send into a bus keying it"); }
+    if (why.isEmpty()) { why = takes(r: music.removeSend(send: keyed), what: "the music's key's removal"); }
+    Optional<Send> last = sentFrom(r: v.addKey(effect: duck, on: music, options: one), why: why, what: "V's key, no loop left");
+    return why;
+}
+
+// A key the context has no room for leaves nothing (decision 133): with one connection free, the key's node is made, its
+// connection into the compressor or the one that feeds it refused TooManyConnections, and the node dropped, its row back
+// once updated, no send counted, and the compressor free to leave its chain.
+unsafe fn string keyRoom() {
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = mixerOf(channels: 1, nodes: 32, connections: 12, backlog: 256, memory: AudioMemory.global());
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Bus master = m.master();
+    Optional<DynamicsCompressorNode> rd = duckIn(context: m.context(), key: true);
+    DynamicsCompressorNode duck = match (give rd) { case Some(value: x): give x; case None: { return "the compressor was refused"; } };
+    Optional<Bus> rmu = musicIn(m: m, duck: duck, gain: 0.8, why: why);
+    Optional<Bus> rv = busIn(m: m, parent: master, gain: 0.5, why: why, what: "V");
+    if (!why.isEmpty()) { return why; }
+    Bus music = match (give rmu) { case Some(value: x): give x; case None: { return "the music's bus was none"; } };
+    Bus v = match (give rv) { case Some(value: x): give x; case None: { return "V was none"; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest request = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    // Gains into the destination until one is refused, every connection held.
+    DynamicArray<GainNode> takers = DynamicArray::<GainNode>.empty();
+    AudioDestinationNode dest = m.context().destination();
+    bool full = false;
+    while (!full) {
+        if (takers.length() >= 24) { return "24 gains into the destination never held every connection"; }
+        Optional<GainNode> rt = gainOf(context: m.context(), value: 1);
+        GainNode t = match (give rt) { case Some(value: x): give x; case None: { return "a gain holding a connection was refused"; } };
+        Result<Unit, AudioError> linked = t.connect(destination: dest);
+        string n = match (linked) { case Ok(value: u): ""; case Err(error: e): named(e: e); };
+        takers.add(item: give t);
+        if (n == "TooManyConnections") { full = true; }
+        else if (!n.isEmpty()) { return "a gain filling the connections was ${n}, not TooManyConnections"; }
+    }
+    if (takers.length() < 3) { return "the mixer held every connection before two gains'"; }
+    isize free = 0;
+    while (free < 2) {
+        mixerUpdates(mixer: m, count: 2);
+        isize rows = rowsHeldIn(context: m.context());
+        isize links = linksHeldIn(context: m.context());
+        why = sendRefused(r: v.addKey(effect: duck, on: music, options: sendAt(level: 1, pre: false)), want: "TooManyConnections", what: "a key with ${free} connections free");
+        if (!why.isEmpty()) { return why; }
+        mixerUpdates(mixer: m, count: 2);
+        isize r1 = rowsHeldIn(context: m.context());
+        isize l1 = linksHeldIn(context: m.context());
+        isize sends = v.sendCount();
+        if (r1 != rows || l1 != links || sends != 0) { return "a key refused with ${free} connections free left ${r1} rows, ${l1} connections and ${sends} sends once updated, where ${rows}, ${links} and none were due"; }
+        why = takes(r: takers[free].disconnect(), what: "a taker's cut");
+        if (!why.isEmpty()) { return why; }
+        free = free + 1;
+    }
+    why = takes(r: music.removeEffect(node: duck), what: "the compressor's removal after two keys refused");
+    if (why.isEmpty()) { why = takes(r: music.addEffect(node: duck), what: "the compressor put back"); }
+    Optional<Send> taken = sentFrom(r: v.addKey(effect: duck, on: music, options: sendAt(level: 1, pre: false)), why: why, what: "a key with two connections free");
+    return why;
+}
+
+// ---- how a key weighs a voice ---------------------------------------------------------------------------------------------
+
+// A scene a weighing case builds: V at `level`, keying a compressor on R, at `on` under the master, at `key`, before V's
+// level with `pre`; a second key at `second` into a compressor on S at 0.6, or none below 0; a send at `sent` before V's
+// level into S, or none below 0; and the key into R removed, with `removed`, once both voices are weighed. A voice on V,
+// then one on the master at `other`, then a play at 1 on the master in a full mixer of two voices, which steals the one
+// weighed less.
+type value Ghost {
+    public float32 level = 0;
+    public float32 key = 1;
+    public bool pre = true;
+    public float32 on = 1;
+    public float32 second = -1;
+    public float32 sent = -1;
+    public bool removed = false;
+
+    public ctor make(float32 level, float32 key, bool pre, float32 on) {
+        this.level = level;
+        this.key = key;
+        this.pre = pre;
+        this.on = on;
+    }
+}
+
+// "" when the scene `g`, the voice on the master at `other`, has the third play steal V's voice with `keyed`, the master's
+// otherwise, or why not.
+unsafe fn string ghostSteals(Ghost g, float32 other, bool keyed, const ref string what) {
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = weighedMixer();
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "${what}: the mixer was refused"; } };
+    Bus master = m.master();
+    Optional<DynamicsCompressorNode> rd = duckIn(context: m.context(), key: true);
+    DynamicsCompressorNode duck = match (give rd) { case Some(value: x): give x; case None: { return "${what}: the compressor was refused"; } };
+    Optional<DynamicsCompressorNode> rd2 = duckIn(context: m.context(), key: true);
+    DynamicsCompressorNode duck2 = match (give rd2) { case Some(value: x): give x; case None: { return "${what}: S's compressor was refused"; } };
+    Optional<Bus> rr = musicIn(m: m, duck: duck, gain: g.on, why: why);
+    Optional<Bus> rs = musicIn(m: m, duck: duck2, gain: 0.6, why: why);
+    Optional<Bus> rv = busIn(m: m, parent: master, gain: g.level, why: why, what: "V");
+    if (!why.isEmpty()) { return "${what}: ${why}"; }
+    Bus on = match (give rr) { case Some(value: x): give x; case None: { return "${what}: R was none"; } };
+    Bus s = match (give rs) { case Some(value: x): give x; case None: { return "${what}: S was none"; } };
+    Bus v = match (give rv) { case Some(value: x): give x; case None: { return "${what}: V was none"; } };
+    Optional<Send> kept = sentFrom(r: v.addKey(effect: duck, on: on, options: sendAt(level: g.key, pre: g.pre)), why: why, what: "V's key");
+    if (g.second >= 0) { Optional<Send> k2 = sentFrom(r: v.addKey(effect: duck2, on: s, options: sendAt(level: g.second, pre: true)), why: why, what: "V's second key"); }
+    if (g.sent >= 0) { Optional<Send> x = sentFrom(r: v.addSend(to: s, options: sendAt(level: g.sent, pre: true)), why: why, what: "V's send"); }
+    Result<Sound, AudioError> rsa = steadyAt(mixer: m, gain: 1);
+    Sound onV = match (give rsa) { case Ok(value: x): give x; case Err(error: e): { return "${what}: the sound on V was refused"; } };
+    Result<Sound, AudioError> rsb = steadyAt(mixer: m, gain: other);
+    Sound onMaster = match (give rsb) { case Ok(value: x): give x; case Err(error: e): { return "${what}: the sound on the master was refused"; } };
+    Result<Sound, AudioError> rsc = steadyAt(mixer: m, gain: 2);
+    Sound third = match (give rsc) { case Ok(value: x): give x; case Err(error: e): { return "${what}: the third sound was refused"; } };
+    noted(why: why, r: onV.setBus(bus: v), what: "the first sound's bus");
+    if (!why.isEmpty()) { return "${what}: ${why}"; }
+    Voice va = playedFrom(r: m.play(sound: onV), why: why);
+    m.update();
+    Voice vb = playedFrom(r: m.play(sound: onMaster), why: why);
+    m.update();
+    if (g.removed) { match (kept) { case Some(value: k): noted(why: why, r: v.removeSend(send: k), what: "the key's removal"); case None: {} }; }
+    Voice vc = playedFrom(r: m.play(sound: third), why: why);
+    if (!why.isEmpty()) { return "${what}: ${why}"; }
+    bool aOn = m.playing(voice: va);
+    bool bOn = m.playing(voice: vb);
+    if (!m.playing(voice: vc)) { return "${what}: the third play was not playing"; }
+    if (aOn == bOn) { return aOn ? "${what}: neither voice was stolen" : "${what}: both voices were stolen"; }
+    if (aOn == keyed) { return keyed ? "${what}: the voice on the master was stolen, where V's was due" : "${what}: V's voice was stolen, where the one on the master was due"; }
+    return "";
+}
+
+// A voice heard nowhere is weighed at what its bus's key lowers (decision 103, as amended on 2026-12-27): on V at 0 keying
+// at 1 before its level a compressor on R at 1 it outweighs one on the master at 0.75, R at 0.5 one at 0.4 but not one at
+// 0.6; a key after V's level follows it down to nothing; a key at 0.5 weighs half of R; a key at 4, its drive and not its
+// loudness, no more than R; and once the key is removed, nothing.
+unsafe fn string ghostWeighed() {
+    string why = ghostSteals(g: Ghost.make(level: 0, key: 1, pre: true, on: 1), other: 0.75, keyed: false, what: "a key at 1 onto a bus at 1, against 0.75");
+    if (why.isEmpty()) { why = ghostSteals(g: Ghost.make(level: 0, key: 1, pre: true, on: 0.5), other: 0.4, keyed: false, what: "a key at 1 onto a bus at 0.5, against 0.4"); }
+    if (why.isEmpty()) { why = ghostSteals(g: Ghost.make(level: 0, key: 1, pre: true, on: 0.5), other: 0.6, keyed: true, what: "a key at 1 onto a bus at 0.5, against 0.6"); }
+    if (why.isEmpty()) { why = ghostSteals(g: Ghost.make(level: 0, key: 1, pre: false, on: 1), other: 0.1, keyed: true, what: "a key after the level of a bus at 0"); }
+    if (why.isEmpty()) { why = ghostSteals(g: Ghost.make(level: 0, key: 0.5, pre: true, on: 1), other: 0.4, keyed: false, what: "a key at 0.5, against 0.4"); }
+    if (why.isEmpty()) { why = ghostSteals(g: Ghost.make(level: 0, key: 0.5, pre: true, on: 1), other: 0.6, keyed: true, what: "a key at 0.5, against 0.6"); }
+    if (why.isEmpty()) { why = ghostSteals(g: Ghost.make(level: 0, key: 4, pre: true, on: 0.5), other: 0.6, keyed: true, what: "a key at 4 onto a bus at 0.5, against 0.6"); }
+    Ghost gone = Ghost.make(level: 0, key: 1, pre: true, on: 1);
+    gone.removed = true;
+    if (why.isEmpty()) { why = ghostSteals(g: gone, other: 0.1, keyed: true, what: "a key removed once both were weighed"); }
+    return why;
+}
+
+// A key adds nothing to what is heard (decision 103, as amended on 2026-12-27): V at 0.5 keying a bus at 1 is weighed at
+// that bus's 1, not 1.5; V at 1 keying one at 0.5 at its own 1, not 1.5; of two keys, onto a bus at 0.5 and one at 0.6, the
+// louder's 0.6, not 1.1; and beside a send at 0.5 onto a bus at 0.6, heard at 0.3, a key onto a bus at 0.5 is 0.5, not 0.8,
+// and one onto a bus at 0.2 leaves the send's 0.3.
+unsafe fn string keyAddsNothing() {
+    string why = ghostSteals(g: Ghost.make(level: 0.5, key: 1, pre: true, on: 1), other: 1.2, keyed: true, what: "a bus at 0.5 keying one at 1, against 1.2");
+    if (why.isEmpty()) { why = ghostSteals(g: Ghost.make(level: 0.5, key: 1, pre: true, on: 1), other: 0.8, keyed: false, what: "a bus at 0.5 keying one at 1, against 0.8"); }
+    if (why.isEmpty()) { why = ghostSteals(g: Ghost.make(level: 1, key: 1, pre: false, on: 0.5), other: 1.2, keyed: true, what: "a bus at 1 keying one at 0.5, against 1.2"); }
+    if (why.isEmpty()) { why = ghostSteals(g: Ghost.make(level: 1, key: 1, pre: false, on: 0.5), other: 0.8, keyed: false, what: "a bus at 1 keying one at 0.5, against 0.8"); }
+    Ghost two = Ghost.make(level: 0, key: 1, pre: true, on: 0.5);
+    two.second = 1;
+    if (why.isEmpty()) { why = ghostSteals(g: two, other: 0.8, keyed: true, what: "two keys, against 0.8"); }
+    if (why.isEmpty()) { why = ghostSteals(g: two, other: 0.55, keyed: false, what: "two keys, against 0.55"); }
+    Ghost older = Ghost.make(level: 0, key: 1, pre: true, on: 0.9);
+    older.second = 1;
+    if (why.isEmpty()) { why = ghostSteals(g: older, other: 0.75, keyed: false, what: "two keys, the first made the louder, against 0.75"); }
+    Ghost beside = Ghost.make(level: 0, key: 1, pre: true, on: 0.5);
+    beside.sent = 0.5;
+    if (why.isEmpty()) { why = ghostSteals(g: beside, other: 0.65, keyed: true, what: "a key beside a send, against 0.65"); }
+    if (why.isEmpty()) { why = ghostSteals(g: beside, other: 0.4, keyed: false, what: "a key beside a send, against 0.4"); }
+    Ghost under = Ghost.make(level: 0, key: 1, pre: true, on: 0.2);
+    under.sent = 0.5;
+    if (why.isEmpty()) { why = ghostSteals(g: under, other: 0.25, keyed: false, what: "a key quieter than a send, against 0.25"); }
+    if (why.isEmpty()) { why = ghostSteals(g: under, other: 0.35, keyed: true, what: "a key quieter than a send, against 0.35"); }
+    return why;
+}
+
+// ---- the cases --------------------------------------------------------------------------------------------------------
+
+unsafe fn void busKeysTests(ref Tally t) {
+    t.verdict(name: "bus key: a key after its bus's level is heard to the bit as the nodes wired by hand", why: postFaderKey());
+    t.verdict(name: "bus key: a key before its bus's level is heard whatever that level is, to the bit", why: preFaderKey());
+    t.verdict(name: "bus key: a key's level glides as a send's does, to the bit", why: keyGlides());
+    t.verdict(name: "bus key: two buses' keys into one compressor are summed, to the bit", why: twoKeys());
+    t.verdict(name: "bus key: a key removed is heard as none, and one whose handles the program dropped as kept, to the bit", why: removedAndHeld());
+    t.verdict(name: "bus key: a key is one of its bus's sends, its room, its answers and its removal a send's", why: keyCounts());
+    t.verdict(name: "bus key: an effect a key feeds stays in its chain, InvalidState, until its last key is removed or their bus dropped", why: keyedEffectStays());
+    t.verdict(name: "bus key: out of range, onto another mixer's bus, into an effect not its or of one input, or closing a loop, a key is refused, changing nothing",
+              why: keyRefusals());
+    t.verdict(name: "bus key: a key the context has no connection for leaves its node dropped and its compressor free", why: keyRoom());
+    t.verdict(name: "bus key: a voice heard nowhere is weighed at what its bus's key lowers, up to its bus", why: ghostWeighed());
+    t.verdict(name: "bus key: a key adds nothing to what its bus is heard at, the louder of them the weight", why: keyAddsNothing());
+}

@@ -483,6 +483,18 @@
           },
           "code": 222856,
           "why": "AUD-30's second part, step 6b's first half (decision 133): the render's mix of what feeds an input works through plain pointers, one mix for a node's input and for a compressor's key, so clang vectorizes it, two functions of 1,591 and 2,177 bytes, about 200 SIMD operations between them, where one of 1,112 held a scalar loop. It is what took about 23 % of the instructions a second of audio off this scene's render, counted natively in kama-dev's Linux container (aarch64). The rest is a connection's input: named in the graph's calls, on every node, and read by the render. 2,831 B more after brotli than ade738c's page build, the wasm 1,455 B and its worklet's instance, the same engine shipped again, 1,397 B, the JS 21 B less. sfx keys no compressor until step 6f."
+        },
+        {
+          "date": "2026-12-27",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 148923,
+            "sfx.js": 13918,
+            "sfx-worklet.js": 60693
+          },
+          "code": 223534,
+          "why": "AUD-30's second part, step 6b's second half (decision 133): sfx keys nothing yet, so this is what a bus carries for a key: its effects' counts, a removal waiting for them, the sends letting theirs go at a drop, and a voice weighed by what its bus's keys lower (decision 103, as amended on 2026-12-27); and AudioError's messages for a key's three refusals."
         }
       ]
     },
@@ -928,6 +940,17 @@
           },
           "code": 162309,
           "why": "AUD-30's second part, step 6b's first half (decision 133): the render's mix of what feeds an input works through plain pointers, one mix for a node's input and for a compressor's key, so clang vectorizes it, two functions of 1,591 and 2,177 bytes, about 200 SIMD operations between them, where one of 1,112 held a scalar loop. It is what took about 23 % of the instructions a second of audio off this scene's render, counted natively in kama-dev's Linux container (aarch64). The rest is a connection's input: named in the graph's calls, on every node, and read by the render. 1,382 B more after brotli than ade738c's, seven functions and 4,967 B more of code before compression, 76 B more of data."
+        },
+        {
+          "date": "2026-12-27",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 149484,
+            "sfx.js": 13743
+          },
+          "code": 163227,
+          "why": "AUD-30's second part, step 6b's second half (decision 133): sfx keys nothing yet, so this is what a bus carries for a key: its effects' counts, a removal waiting for them, the sends letting theirs go at a drop, and a voice weighed by what its bus's keys lower (decision 103, as amended on 2026-12-27); and AudioError's messages for a key's three refusals."
         }
       ]
     }

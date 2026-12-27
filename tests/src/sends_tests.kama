@@ -35,7 +35,8 @@ import { Tally, named, takes, refuses, rendered, rowsHeldIn, linksHeldIn, backlo
          audio::sound::Voice, filledOf, playedFrom,
          std::collections::DynamicArray };
 
-export { sendsTests };
+// Its helpers are the keys' too (`bus_keys_tests.kama`), whose sends are made and refused as these.
+export { sendsTests, filterIn, sendAt, sentFrom, sendKept, sendRefused, busFrom, drawnFrom, weighedMixer, steadyAt };
 
 // ---- helpers ----------------------------------------------------------------------------------------------------------
 

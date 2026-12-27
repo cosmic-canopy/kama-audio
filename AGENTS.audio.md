@@ -7084,8 +7084,8 @@ Those questions stay in kyoten's `audio.md`.
        weighs two equal paths up to 3 dB high, erring toward keeping a voice real. Turned down: the loudest path, which
        weighs two paths heard at once up to 6 dB low; and the dry path alone, which never renders a voice heard only
        through a send.
-     - **Amended on 2026-12-27, at AUD-30 step 6b, for the owner to confirm or turn: a voice is weighed at no less than
-       what its bus's keys lower.** A key (decision 133) is never heard, so it adds nothing to the sum above. But a
+     - **Amended on 2026-12-27 by the owner, at AUD-30 step 6b: a voice is weighed at no less than what its bus's keys
+       lower** ("Keep it (Recommended)", asked once built). A key (decision 133) is never heard, so it adds nothing to the sum above. But a
        voice heard nowhere, on a bus at 0 keying the music before its level, then weighs nothing, is under the −57 dB a
        voice is made real from, is never rendered, and the music is never lowered: the trigger a sidechain is set up
        with when the trigger itself is not wanted. So a bus's weight is the larger of what it is heard at and the
@@ -8523,11 +8523,39 @@ Those questions stay in kyoten's `audio.md`.
          overloading; a key's quantum is in its compressor's own state, drawn at its make, so no other node grows; and a
          keyed compressor starts settled, its detector and gain at 1, where WebKit's start, its detector at 0, lowers a
          node's first quarter second by up to 14 dB, which with a silent key would lower what nothing keys.
-       - *what building `addKey` settled* (2026-12-27), for the owner to confirm or turn: an effect a key feeds stays in
-         its chain, `removeEffect` of it `InvalidState` until its last key goes, since taken out it could be wired
+       - *what building `addKey` settled* (2026-12-27), each confirmed by the owner the same day ("Refuse until unfed
+         (Recommended)", "Keep it (Recommended)"): an effect a key feeds stays in its chain, `removeEffect` of it `InvalidState` until its last key goes, since taken out it could be wired
          where its key closes a loop no check would see, a cycle the render mutes, both buses silent with no error; and
          a voice is weighed at no less than what its bus's keys lower (decision 103, as amended the same day).
          Turned down: a removal taking the keys with it, which ends sends another part of the program holds, unasked.
+     - **A snapshot's starts are counted, asked at 6c's start** (the owner, 2026-12-27: "I would imagine option 1...
+       especially if FMOD does this... it MAY be good to include a force as well to clean up if needed."):
+       `Snapshot.start()` may be called by several parts of a game, two enemies each starting the combat mix, and it stays
+       on until `stop()` has been called as often, so the first to end never takes the other's mix away. FMOD's starts
+       are instances, the mix going back "when all instances of a snapshot end", and Unreal's a push and a pop.
+       `stopAll()` is the force, every start ended at once and the snapshot faded out, FMOD Studio's stop-event command,
+       which "causes all instances of the target event or snapshot to enter the stopping event state". Turned down: one
+       switch, Unity's nearest, where a second start does nothing and the first stop ends it for both.
+     - **What 6c's layout settles** (2026-12-27), each inside those answers:
+       - *a fade is a straight line in dB,* since changes add in dB: however many overlap, the sum is straight between
+         any two of their ends, an exponential ramp of the gain exactly, which the audio side runs whole from where it
+         lands. A peer's fades run on its update, FMOD Studio's each 20 ms, so a game frame that stalls holds them;
+       - *a fade takes its whole time from where it has reached,* decision 108's rule, FMOD's release the same;
+       - *a bus's or a send's change is a second gain of its own node,* the program's level the first. One gain would have
+         two writers: a level set during a fade would cut it, and a bus at 0 could never fade, an exponential from 0
+         holding there. A node each, or one wired in when first named, was turned down: a row and a connection a bus and a
+         send for what most never use, or the path rewired while it plays;
+       - *`Bus.gain()` and `Send.level()` stay what the program set,* and a voice is weighed by both, the change as far as
+         it has faded by the last update, not where it is going: a bus on its way down over 5 s would else have its
+         voices cut at the fade's start;
+       - *a trigger is a bus, and hears the voices the mixer renders:* one real, started and not paused on it or on a bus
+         under it. A voice too far or too quiet to be real turns nothing on, Unreal's volume threshold's use, "to prevent
+         a far-away sound that has attenuated to an inaudibly quiet volume from triggering a Sound Mix Modifier"; a hold
+         keeps it on through the gaps between lines;
+       - *a snapshot names its buses and sends and keeps none:* a game's one combat mix outlives each level's buses, and
+         would else hold every one of them, and its place among the mixer's, for good;
+       - *its last handle dropped, it fades out,* as nothing could ever stop it again, and the mixer lets it go once it
+         has.
 
 ## Where the truth is
 

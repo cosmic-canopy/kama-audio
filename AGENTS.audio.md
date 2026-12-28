@@ -8835,6 +8835,24 @@ Those questions stay in kyoten's `audio.md`.
          the listener, `Speed` 0 and `SpeedAbsolute` the listener's: wind in the ears of whoever runs. An emitter
          dropped leaves its voice the velocity last set, as it does its place;
        - *Doppler, step 7's,* reads the same velocities, so a program sets them once.
+     - **sfx's uses** (2026-12-28, the owner: "yes, build all five into the sound-effects example"), asked with a
+       prototype played live and measured:
+       - *a key,* the shots' bus into a compressor on the steps', so each shot lowers the steps 8 to 10 dB by itself and
+         its release lets them back, where the script set their level by hand, 8.5 dB, and set it back at a quantum no
+         game knows;
+       - *a send,* some of the shots into a bus that squeezes them hard, mixed back under them so a shot is bigger. Most
+         games' sends carry a reverb, which is step 10's and may take this one's place then;
+       - *a snapshot,* the fight, from the first shot to the step after the last: the steps 4 dB down and the squeezed
+         shots 6 dB up;
+       - *two game parameters the program sets:* the shots' loudness, their bus's meter read at each cue, which closes
+         the steps' lowpass from 3 kHz towards 900 Hz, as ears are after gunfire (decision 132's use of a meter); and
+         the surface underfoot, the walker's own, by its label in the step's record, concrete then gravel;
+       - *a built-in one,* the walker's own speed, the step louder as it runs;
+       - *each is changed in a cue with a play,* as the scene's changes are (decision 111), so a live run replays to the
+         bit. A meter's reading is the audio side's, taken whenever the update came, so the run keeps what each cue read
+         and its replay reads that;
+       - *each is held by what it does:* the scene rendered without one use must first differ from the scene at the cue
+         that use is first heard at, on the side it is for, so a golden recorded again is not all that says it works.
 
 ## Where the truth is
 

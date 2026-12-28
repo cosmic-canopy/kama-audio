@@ -1761,10 +1761,29 @@ natively. What it built is SPEC.md; how, session by session, follows.
          - *its costs:* 12 B an emitter and 12 a mixer, 32 of sfx's in all; sfx's web code 198 B more on its page build
            and 81 isolated, the loop's none; and 2,973 instructions a second of sfx's audio on aarch64, 0.01 %, where
            6d5 added none.
+       - **CI on `0c804f5`** (run 52241324018): Windows green; Linux red on sfx's instructions alone, 20,404 a second
+         over their record, 0.08 %, which 6d4, 6e1 and the azimuth's fix are, and the record now; and macOS never ran,
+         GitHub having no runner to give it for 15 minutes.
+       - **6d5's and 6e2's gate on this Mac** (`0683c33`), in four parts at once, 28 min: every step and every one of
+         the 1,458 lines of step 5e's, 197 new; two warnings, sfx's times, its render 6.97 ms natively at a load of 13
+         to 20 and 1.25 run alone after, under its record.
        - **Next:**
          1. **AUD-30's second part, step 6, built in its parts** (ROADMAP_DETAIL.md § AUD-30, decision 133): 6f, sfx's
             uses, asked, which turn FEATURES' Sends and returns, Ducking, Game parameters, Built-in parameters and
-            Meters rows built.
+            Meters rows built. **6f's proposal, prototyped and put to the owner 2026-12-28** (`.scratch/6f/`, `proto.py`
+            over `0683c33`), each change made in a cue with a play, so a live run still replays to the bit (decision
+            111):
+            - *a key:* the shots' bus lowers the steps' through a compressor on it, 8 to 10 dB while they sound, where
+              the script sets the steps' level by hand now, 8.5 dB, and sets it back;
+            - *a send:* some of the shots into a bus that squeezes them hard, mixed under them, since the reverb most
+              sends carry is step 10's;
+            - *a snapshot:* the fight, from the first shot to the step after them, the steps 4 dB down, the send 6 up;
+            - *a game parameter a bus's meter drives:* how loud the shots last were, read at each cue, closes the steps'
+              lowpass from 3 kHz towards 900 Hz; and one of names, the walker's own surface, concrete then gravel, in
+              the step's record;
+            - *a built-in one:* the walker's own speed, the step louder as it runs, in the step's record too;
+            - *measured:* played live natively, and hitched by 50 and by 200 ms, each run replayed to the bit, once it
+            keeps what each cue read of the meter. sfx's web code 15,252 B more on its page build and 15,516 isolated.
 
        **At the session of 2026-12-23** (the owner: "lets start the next session", and a summary of what remains for
        audio in kyoten, with an estimate of sessions; asked step 4's three questions, the owner took the recommended

@@ -993,6 +993,20 @@
           25046078
         ],
         "why": "CI's Linux job on 0c804f5 (run 52241324018), AUD-30's steps 6d4 (53b80af) and 6e1 (526010d) and the panner's azimuth above a tilted listener (4146d20): 20,404 more, 0.08 %. An update takes the listener's place once and asks each voice's sound whether it reads one of a voice's own parameters, 16,900 in a container (aarch64), and the azimuth asks once more whether a source is above, 783 there. The scene reads none until step 6f."
+      },
+      {
+        "date": "2026-12-28",
+        "kama": "0.9.1136+g856223c0",
+        "arch": "x86_64",
+        "cc": "clang 21.1.8",
+        "libc": "glibc 2.43",
+        "valgrind": "valgrind-3.26.0",
+        "runs": [
+          25047254,
+          25047254,
+          25047254
+        ],
+        "why": "6e2's speeds: an emitter's and the listener's velocities, looked at as a play is made and an update runs (AUD-30's step 6e2, decision 133), 1,176 a second, CI's count on 3a3e0b8"
       }
     ]
   }

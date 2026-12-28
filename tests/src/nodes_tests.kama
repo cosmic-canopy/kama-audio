@@ -14,6 +14,9 @@ import { Tally, heapAllocations, heapBytesOut, indexBytes, audio::AudioMemory, a
 
 export { nodesTests, rowsHeldIn, linksHeldIn, backlogRoomIn, releaseDueIn, named, letGo, countedIn, drawnFor };
 
+extern "kama_mem.h";   // memset: a write a byte had the case that budgets a mixer a byte at a time take minutes
+extern fn UnsafePtr memset(UnsafePtr p, int32 value, usize n);
+
 // The package's seam into a context (`friend` grants in `src/context.kama`): its rows held, and its next release due.
 fn isize rowsHeldIn(ref OfflineAudioContext context) { return context.rowsHeld(); }
 
@@ -36,12 +39,7 @@ unsafe fn Optional<UnsafePtr> countedAllocate(UnsafePtr user, usize bytes, usize
     Optional<UnsafePtr> got = GlobalAllocator.make().allocate(bytes: bytes, align: align);
     match (got) {
         case Some(value: p): {
-            UnsafePtr<uint8> b = cast<UnsafePtr<uint8>>(p);
-            usize i = 0;
-            while (i < bytes) {
-                b[cast<isize>(i)] = 255;
-                i = i + 1;
-            }
+            memset(p: p, value: 255, n: bytes);
             c[0] = c[0] + 1;
             c[1] = c[1] + cast<int64>(bytes);
             c[2] = c[2] + 1;

@@ -14,7 +14,7 @@
 //   from it draws its own state from its mixer's memory, as `make` does.
 
 import { audio::AudioBuffer, audio::AudioError, audio::DistanceModelType, SoundOptions, StealRule, PickRule,
-         VirtualReturn, Bus, GameParameter, GameParameterOptions, std::collections::DynamicArray };
+         VirtualReturn, Bus, GameParameter, GameParameterOptions, ParameterType, std::collections::DynamicArray };
 
 export { SoundRecord, VariationRecord, GameParameterRecord, CurveRecord, CurvePointRecord, SoundAssets };
 
@@ -40,6 +40,7 @@ type resource GameParameterRecord {
     @field(default) float32 fallSpeed = 0;
     @field(default) bool discrete = false;
     @field(name: "labels", default) DynamicArray<string> listed = DynamicArray.withCapacity(capacity: 0);
+    @field(default) ParameterType type = ParameterType::GameControlled;
 
     // A record of `GameParameterOptions`' defaults, with no labels.
     public ctor make() {}
@@ -52,6 +53,7 @@ type resource GameParameterRecord {
         this.riseSpeed = options.riseSpeed;
         this.fallSpeed = options.fallSpeed;
         this.discrete = options.discrete;
+        this.type = options.type;
     }
 
     // Its next value's name is `label`.
@@ -76,6 +78,7 @@ type resource GameParameterRecord {
         o.riseSpeed = this.riseSpeed;
         o.fallSpeed = this.fallSpeed;
         o.discrete = this.discrete;
+        o.type = this.type;
         isize n = this.listed.length();
         isize start = -1;
         isize i = 0;

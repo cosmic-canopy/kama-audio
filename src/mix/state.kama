@@ -170,6 +170,7 @@ type resource EmitterPlace {
     float32 py = 0;
     float32 pz = 0;
     float32 glide = 0;
+    int64 moves = 0;       // how often it was set elsewhere than it was
     OwnValues own;         // its own values of its mixer's game parameters (decision 133)
 
     public ctor make(float32 x, float32 y, float32 z, float32 smoothingTime, AudioMemory memory) {
@@ -191,8 +192,12 @@ type resource EmitterPlace {
     // Its own values of its mixer's game parameters, which what plays at it reads in place of the mixer's.
     public fn ref OwnValues values() { return this.own; }
 
+    // How often it moved, by which a voice knows to read again the curves that read where it is.
+    public const fn int64 moved() { return this.moves; }
+
     // It was set to `x`, `y` and `z`.
     public fn void moveTo(float32 x, float32 y, float32 z) {
+        if (x != this.px || y != this.py || z != this.pz) { this.moves = this.moves + 1; }
         this.px = x;
         this.py = y;
         this.pz = z;

@@ -235,6 +235,14 @@
           "mixer": 409840,
           "buffers": 381560,
           "why": "AUD-30's second part, step 6d3 (decision 133): the context's count of the rows given back, 8 bytes, and the mixer's list of the nodes' parameters its curves set, empty, with what it last read of that count."
+        },
+        {
+          "date": "2026-12-28",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2930124,
+          "mixer": 409904,
+          "buffers": 381560,
+          "why": "AUD-30's second part, step 6e1 (decision 133): an emitter counts how often it moved, 8 B each of the scene's two, and a sound how many of its level's and its pitch's curves read a parameter the mixer works out itself, 16 B each of its three."
         }
       ]
     },
@@ -472,6 +480,14 @@
           "mixer": 302720,
           "buffers": 381028,
           "why": "AUD-30's second part, step 6d3 (decision 133): the context's count of the rows given back, 8 bytes, and the mixer's list of the nodes' parameters its curves set, empty, with what it last read of that count."
+        },
+        {
+          "date": "2026-12-28",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2859616,
+          "mixer": 302784,
+          "buffers": 381028,
+          "why": "AUD-30's second part, step 6e1 (decision 133): an emitter counts how often it moved, 8 B each of the scene's two, and a sound how many of its level's and its pitch's curves read a parameter the mixer works out itself, 16 B each of its three."
         }
       ]
     }

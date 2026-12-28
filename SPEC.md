@@ -22,7 +22,7 @@ Decision 31 sets the first cut:
 |---|---|
 | `audio` | the lower tier, Web Audio's graph under Web Audio's names, Web Audio the model and never the limit (decision 3): `AudioMemory`, with the callbacks a program's allocator is handed over as (`AllocateFn`, `ReallocateFn`, `DeallocateFn`), `BaseAudioContext`, `OfflineAudioContext`, `OfflineAudioContextOptions`, `AudioError`, `AudioNode`, `AudioDestinationNode`, `AudioParam`, `GainNode`, `ConstantSourceNode`, `ConstantSourceOptions`, `AudioBufferSourceNode`, `AudioBufferSourceOptions`, `PannerNode`, `PannerOptions`, `PanningModelType`, `DistanceModelType`, `distanceGain`, `AudioListener`, `StereoPannerNode`, `StereoPannerOptions`, `AudioBuffer`, `AudioBufferOptions`, its write window (`SamplesWritable`, `ChannelsMut`), `RenderRequest`, `RenderStatus`; the decode, `decodeAudioData`, `DecodeRequest`, `DecodeStatus` and `DecodeOptions`; the real-time context, `AudioContext`, `AudioContextOptions`, `AudioContextState`, `AudioTimestamp` and `AudioPlaybackStats`; and the device it is handed (decisions 53 and 56), `AudioDevice`, `boxDevice`, `DeviceRender`, `DeviceRequest`, `LatencyHint`, `DeviceFormat`, `DeviceError`, `DeviceState`, `DeviceTimestamp`, `DeviceUnderruns`, `DeviceEvent`, `DeviceEventKind`, `ManualDevice`, `ManualDeviceOptions`, the page route's port (`PagePort`, `PageSegment`, `PagePostFn`, `PageReceiveFn`), natively `MiniaudioDevice` and `MiniaudioDeviceOptions`, and on the web `WebAudioDevice` and `WebAudioDeviceOptions` |
 | `audio::sound` | the upper tier (decisions 103 and 104), on the lower tier's public API alone (decision 2): `Mixer`, `MixerOptions`, `Refusal`, `Voice`, `SoundMixer`, `Sound`, `SoundOptions`, `StealRule`, `PickRule`, `VirtualReturn`, `Variation`, `SoundRecord`, `VariationRecord`, `SoundAssets`, `Bus`, `BusOptions`, `Send`, `SendOptions`, `Snapshot`, `SnapshotOptions`, `GameParameter`, `GameParameterOptions`, `CurvePoint`, `GameParameterRecord`, `CurveRecord`, `CurvePointRecord`, `Emitter`, `EmitterOptions`, `gainOf` and `decibelsOf` |
-| `audio::mix` | **internal**: what a mixer and the sounds, buses, emitters and snapshots made from it share, `MixerState`; where an emitter is, `EmitterPlace`, which its voices share past it; a mixer's snapshots, `SnapshotState` and `Snapshots`, and a bus's or a send's level as they reach it, `MixLevel` (§ Snapshots); its game parameters, `ParameterState` and `Parameters`, a labelled one's `Labels`, the `Curve`s that read them, and `DrivenParam`, a node's parameter they set (§ Game parameters); `MixerKey`, which `SoundMixer`'s members ask for, so only the package reaches that state; and the upper tier's range checks, `inRange` and `MOST_FLOAT`, `finite` and `countable` |
+| `audio::mix` | **internal**: what a mixer and the sounds, buses, emitters and snapshots made from it share, `MixerState`; where an emitter is, `EmitterPlace`, which its voices share past it; a mixer's snapshots, `SnapshotState` and `Snapshots`, and a bus's or a send's level as they reach it, `MixLevel` (§ Snapshots); its game parameters, `ParameterState` and `Parameters`, a labelled one's `Labels`, the `Curve`s that read them, and `DrivenParam`, a node's parameter they set, and the `Vantage` a voice's place is read from (§ Game parameters); `MixerKey`, which `SoundMixer`'s members ask for, so only the package reaches that state; and the upper tier's range checks, `inRange` and `MOST_FLOAT`, `finite` and `countable` |
 | `audio::rt` | the real-time primitives that the engine and a program's own DSP share: `Ring`, `Backlog`, `SlotTable`, `SlotArray`, `TripleBuffer`, `OutputClock`, `CapacityError`, `slotOf`, `generationOf` |
 | `audio::dsp` | the DSP that the engine and a program's own share, public for `audio::rt`'s reasons (the tests program, and the DAW and speech packages, reach only public modules): `RateConverter` and `RateError` |
 | `audio::store` | **internal**: `Slots`, the storage under every declared capacity, taken once from the allocator a part is handed and never grown. std's collections cannot serve, since each traps when its allocator has no room (KAMA_GAPS.md KAUD-7). Its indexer masks a ring's counter at the array, and an index already in the array, as every part kept by slot uses, skips the division |
@@ -3868,8 +3868,8 @@ effect's.
   surface is `asphalt`, `mud` or `snow` in a sound's record, wherever each stands among them (§ Sound records).
   - The record crosses by any std backend, every field optional, and is made in code by `make()` or `of(options:)`,
     `addLabel(label:)` and `startAt(label:)`; `options()` answers its options, and `labels()` and `labelAt(index:)` its
-    labels. It writes `minimum`, `maximum`, `initial`, `initialLabel`, `riseSpeed`, `fallSpeed`, `discrete` and
-    `labels`, in that order. Its name is the program's to keep, as a buffer's is.
+    labels. It writes `minimum`, `maximum`, `initial`, `initialLabel`, `riseSpeed`, `fallSpeed`, `discrete`, `labels`
+    and `type`, by its name, in that order. Its name is the program's to keep, as a buffer's is.
 - **`Bus.setGainCurve(parameter:, points:)` and `Send.setLevelCurve(parameter:, points:)`** have its level changed by a
   curve of it, in dB, in place of the curve by that parameter before, no points taking it out. A key's too, how hard it
   drives its compressor.
@@ -3894,6 +3894,29 @@ effect's.
   one out, so the next one out is read from the next update on; and `parameterValue` answers it as set, or none. The
   first set of one is there at once, there being nothing of its own to move from, and one set after moves there at the
   parameter's speeds. So an emitter given to another enemy is cleared, then set.
+- **The mixer works three out itself,** FMOD's automatic parameters, by `GameParameterOptions.type`, a `ParameterType`,
+  `GameControlled` by default, the program's to set. A sound's curves read one as they read any other, and it is each
+  voice's own, from where the voice's place and the listener were last set:
+  - *`Distance`* is how far the voice is from the listener, in the program's own units, from 0. A curve by it is a
+    sound's own falloff in place of a distance model's, or its engine deeper far away.
+  - *`Direction`* is its angle around the listener, −180° to 180° on the plane of the listener's forward and its right,
+    0 ahead, 90 on the right and −180 behind: the panner's own azimuth (§ Space: the panner and the listener), so a
+    sound's curve and its pan never differ. A curve by it comes to one value at both ends, or steps as a voice passes
+    behind, over its 10 ms.
+  - *`Elevation`* is its angle from that plane, −90° to 90°, 90 straight above.
+  - Each is 0 where it is undefined: at the listener, and a direction straight above or below it or with the
+    listener's forward along its up. One past what a float32 holds is the most it does.
+  - A voice at an emitter follows it, and holds where it was last set once the emitter is dropped; one played at a
+    position stays there; and one played at neither is at the listener. A sound that is not placed reads its place all
+    the same, FMOD's event with such a parameter and no spatializer: music that fades as the player walks away and is
+    never panned.
+  - A voice has it from its first frame and is weighed by it, at its play and at every update, and its curves are read
+    again only where it, by its emitter, or the listener moved or turned. `Mixer.parameterValue(voice:, parameter:)`
+    answers it, FMOD's `finalvalue`; the parameter's own `value()` and `reached()` stay 0.
+  - It has the range above and no other, starts nowhere and moves at once, so its options and its record say its type
+    and nothing else: a range, an `initial`, a speed, whole numbers or labels are `NotSupported`. A curve holds what its
+    ends come to past them, so no range is missed. A set of one, the mixer's, an emitter's or a voice's, is
+    `InvalidState`, and so is its curve on a bus, a send or an effect's parameter, which no one voice feeds.
 - **A curve goes through its points,** each `CurvePoint.of(at:, to:)`: with the parameter at `at` it comes to `to`.
   Between two it is a straight line, and past the first and the last it is what they come to. Of two at one value it is
   the first's below it and the second's from it on, a step.
@@ -3912,7 +3935,7 @@ effect's.
   it, so it comes back where it would have been.
 - **An update visits a parameter while one is on its way or was set,** and reads the curves of those that moved alone;
   with none, it visits none. A voice's are read where the update weighs it, when one of its sound's was set or a value
-  one of them reads moved.
+  one of them reads moved, its distance and its angles where it or the listener did.
 - **A parameter is a counted resource** (decision 104): its copies share it, and a curve holds it, so one whose handle
   the program dropped goes on to the value last set and stays there. A curve is held by the bus or the send it drives
   and goes with it.
@@ -4467,6 +4490,34 @@ alone (§ Proved by mutation):
   and again with another put before them;
 - and a curve of an unknown parameter or label, of points out of order by number or by label, of another mixer's
   parameter and with no room at any budget short of what it draws each refusing the sound, with nothing left drawn.
+
+`tests/src/builtin_params_tests.kama`, the `builtin-params` cases, thirteen of them, a scene and a golden: a voice's
+distance, direction and elevation. Twelve and the two were red against a stub that took a type and worked nothing out;
+the thirteenth, written for two mutations the others missed, is proved by them (§ Proved by mutation):
+- a voice's three values at eleven places around a listener, straight above and below one facing between two axes, where
+  a dot product rounds past 1, and one tilted, with a listener facing along its up, and as far off as a float32 goes;
+- six hundred places at random around listeners turned by vectors of any length and never square, against the
+  listener's axes and an arc tangent worked in the test;
+- forty voices at random of a sound that is not placed, its level by its distance, its direction and a parameter the
+  game sets and its pitch by its elevation, the emitter, the listener and that parameter moved at random over 32
+  updates: to the bit a voice given each change by hand;
+- a placed sound's three voices, at an emitter that moves, at a position and played later, to the bit those of a twin
+  given the same distances as their own values;
+- a sound that is not placed heard from its emitter, from its position and, played at neither, from the listener
+  wherever it goes, and held where it was once its emitter is dropped;
+- a voice its curve takes below −57 dB virtual in that update and back in the one that finds it back, by its emitter's
+  move and by the listener's move and turn; a play its curve has at −20 dB refused where a voice is louder, and taken
+  nearer; and a virtual voice's clock moving at the pitch its place gives it;
+- an update reading a voice's curves once where its emitter or the listener moved or turned, not where either was set to
+  where it was, nor for a sound with no such curve, nor once its last such curve is taken out, others set or not; and
+  drawing no memory;
+- a range, an initial value, a speed or whole numbers refused `NotSupported` and drawing nothing, and the range each
+  has; a set by any of the three ways, and a curve on a bus, a send or a node's parameter, `InvalidState`, each changing
+  nothing;
+- a record by its type alone, one that says more, has labels or names an unknown type refused, and a sound's record
+  whose curves name one to the bit the sound given them in code;
+- and a car's engine that passes a listener who turns after it, its level by its distance and its direction and its
+  pitch by its elevation, held to the voice by hand and to the golden `builtin-params`.
 
 `tests/src/emitter_tests.kama`, the `emitters` cases, 12 of them, each placed voice held, every frame of both channels,
 to a source into a panner made by hand in a context of its own given the same calls at the same updates, the spatial
@@ -9373,3 +9424,40 @@ What they changed:
   curve's, read for every one's; and a level's curves its pitch's.
 - **A sound from its record** (5): its pitch's curves not set, set as its level's, or its level's as its pitch's; and a
   refusal or an unknown parameter passed over.
+
+### A voice's distance, direction and elevation (AUD-30's second part, step 6e1, decision 133, 2026-12-28)
+
+Twelve of the thirteen `builtin-params` cases (`tests/src/builtin_params_tests.kama`), its scene and its golden were red
+against a stub that took a parameter's type and worked nothing out; the thirteenth by mutation alone.
+
+**107 mutations: 107 caught** (`.scratch/6e1/mutate.py`, as step 6c's). Five were missed at first, and sharpened the
+cases: neither clamp before the elevation's arc cosine had a dot product past 1 to meet, which a listener facing (3, 3,
+0) gives a source straight above it; the count of a sound's curves that read a built-in one, never lowered or lowered by
+any curve taken out, now held by a case that sets and takes out both kinds; and the listener's up changed alone,
+unmoved. A sixth missed one, that a play at an emitter is somewhere, changed nothing, its emitter saying so already, and
+its line is gone. And the turn found for the clamps showed a source straight above a tilted listener panned to whichever
+side rounding left it, fixed apart (§ The panner's render).
+
+What they changed:
+- **The geometry** (9): any vector of the elevation's not made of length one; the up as it was set, not square to the
+  forward; the angle from straight above, or below as above; either clamp gone; and the distance from the origin.
+- **Where a voice is from the listener** (19): each kind not one the mixer works out, or the game's taken for one; a
+  value of the listener's place, forward or up, or of the voice's place, lost; a voice played nowhere at the origin; its
+  moves lost; a distance past a float32's most; and the direction the elevation, the elevation the direction, or
+  mirrored.
+- **The curves** (9): the parameter's kind lost at its make; the count of a sound's curves that read one never raised,
+  raised or lowered by every curve, never lowered, or two asked; and a value read as the mixer's, by the first curve's
+  parameter, or sensed of every one.
+- **An emitter's moves** (5): every set one, none ever, or a change of one value not one.
+- **The parameter as the program has it** (31): each option but its type taken, or refused of the game's own; an end of
+  its range another; two kinds crossed, on the way in or out; a set, a jump or an emitter's or a voice's own value
+  taken; a clear refused; and its curve taken by a bus, a send or a node's parameter, or refused by a sound's level or
+  pitch, in code or in a record.
+- **A sound's curves** (3): its level's or its pitch's alone asked, or every sound taken to have one.
+- **A voice's own reading** (16): its position not kept, kept only of a placed one, or thought given where it was not;
+  the listener's or its emitter's moves unheard; read at every update; a read uncounted; its level or its pitch from the
+  listener's own place, at an emitter or not; and from where it was played, not where its emitter is.
+- **The mixer** (12): the listener's moves lost, every set one, or a change of one value or of its up not one; its place
+  as last sent, not as last set; its up kept as its forward; a play that reads nothing; a read uncounted; and a voice's
+  value answered as the parameter's, or from the listener's own place.
+- **Its record** (3): its type not read, not kept, or not written last.

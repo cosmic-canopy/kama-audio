@@ -567,6 +567,18 @@
           },
           "code": 239493,
           "why": "AUD-30's second part, step 6d4, a sound's curves in its record (decision 133): sfx reads its three sounds from data, so std's JSON reader takes two record types more, a curve and a point, about 2.0 KB of the isolated build, and a sound read may be given curves, whose making sfx had never linked, about 2.2 KB. sfx's records name none until step 6f."
+        },
+        {
+          "date": "2026-12-28",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 164574,
+            "sfx.js": 13903,
+            "sfx-worklet.js": 62178
+          },
+          "code": 240655,
+          "why": "AUD-30's second part, step 6e1, a voice's distance, direction and elevation (decision 133): a mixer's update takes the listener's place once and each voice's sound says whether a curve of it reads one, whether or not a program has one, about 950 B. sfx has none until step 6f. The panner's azimuth straight above a tilted listener, 0 where rounding had panned it anywhere (4146d20), 202 B more."
         }
       ]
     },
@@ -1089,6 +1101,17 @@
           },
           "code": 178468,
           "why": "AUD-30's second part, step 6d4, a sound's curves in its record (decision 133): sfx reads its three sounds from data, so std's JSON reader takes two record types more, a curve and a point, about 2.0 KB of the isolated build, and a sound read may be given curves, whose making sfx had never linked, about 2.2 KB. sfx's records name none until step 6f."
+        },
+        {
+          "date": "2026-12-28",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 165385,
+            "sfx.js": 13747
+          },
+          "code": 179132,
+          "why": "AUD-30's second part, step 6e1, a voice's distance, direction and elevation (decision 133): a mixer's update takes the listener's place once and each voice's sound says whether a curve of it reads one, whether or not a program has one, about 950 B. sfx has none until step 6f. The panner's azimuth straight above a tilted listener, 0 where rounding had panned it anywhere (4146d20), 274 B fewer."
         }
       ]
     }

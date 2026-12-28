@@ -18,7 +18,8 @@ import { Tally, named, noted, playedFrom, readyIn, sampleAt, countedIn, drawnFro
          audio::sound::GameParameter, audio::sound::GameParameterOptions, audio::sound::CurvePoint,
          std::collections::DynamicArray, std::math::pow, std::math::sin, std::random::Rng };
 
-export { voiceParamsTests, toneBuffer, loopedSound, paramIn, Held, onLine };
+export { voiceParamsTests, toneBuffer, loopedSound, paramIn, Held, onLine, Hand, handOf, between2, levelBy, pitchBy, driven,
+         emitterIn, steadyIn, HALF };
 
 // ---- a scene's parts ----------------------------------------------------------------------------------------------------
 

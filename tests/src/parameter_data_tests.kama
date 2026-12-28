@@ -298,11 +298,11 @@ unsafe fn string manySteps() {
 // ---- a parameter's record ---------------------------------------------------------------------------------------------------
 
 fn string everyParamField() {
-    return "{\"minimum\":-2,\"maximum\":6,\"initial\":4,\"initialLabel\":\"\",\"riseSpeed\":0.5,\"fallSpeed\":2,\"discrete\":true,\"labels\":[]}";
+    return "{\"minimum\":-2,\"maximum\":6,\"initial\":4,\"initialLabel\":\"\",\"riseSpeed\":0.5,\"fallSpeed\":2,\"discrete\":true,\"labels\":[],\"type\":\"GameControlled\"}";
 }
 
 fn string labelledFields() {
-    return "{\"minimum\":0,\"maximum\":1,\"initial\":0,\"initialLabel\":\"mud\",\"riseSpeed\":0,\"fallSpeed\":3,\"discrete\":false,\"labels\":[\"asphalt\",\"mud\",\"snow\"]}";
+    return "{\"minimum\":0,\"maximum\":1,\"initial\":0,\"initialLabel\":\"mud\",\"riseSpeed\":0,\"fallSpeed\":3,\"discrete\":false,\"labels\":[\"asphalt\",\"mud\",\"snow\"],\"type\":\"GameControlled\"}";
 }
 
 // "" when `record`'s options are `minimum`, `maximum`, `initial`, `up`, `down` and `discrete`.
@@ -322,7 +322,7 @@ fn string paramRecords() {
     string why = "";
     Optional<GameParameterRecord> r0 = paramRecord(src: "{}", why: why);
     GameParameterRecord none = match (give r0) { case Some(value: x): give x; case None: { return "{}: ${why}"; } };
-    string defaults = "{\"minimum\":0,\"maximum\":1,\"initial\":0,\"initialLabel\":\"\",\"riseSpeed\":0,\"fallSpeed\":0,\"discrete\":false,\"labels\":[]}";
+    string defaults = "{\"minimum\":0,\"maximum\":1,\"initial\":0,\"initialLabel\":\"\",\"riseSpeed\":0,\"fallSpeed\":0,\"discrete\":false,\"labels\":[],\"type\":\"GameControlled\"}";
     string wrote = paramJson(record: none);
     if (wrote != defaults) { return "{} wrote ${wrote}"; }
     wrote = paramJson(record: GameParameterRecord.make());

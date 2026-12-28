@@ -5,6 +5,19 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- A voice's distance, direction and elevation as game parameters (AUD-30's second part, step 6e's first part, decision
+  133, 2026-12-28): `GameParameterOptions.type` and `GameParameterRecord.type`, a `ParameterType`, and
+  `GameParameter.type()`, new.
+  - One of type `Distance`, `Direction` or `Elevation` is worked out by the mixer for each voice, from where it and the
+    listener are, and a sound's curves read it as any other: a roar that deepens with distance, or a jet quieter from
+    behind. A sound that is not placed reads it too, so music fades as the player walks away and is never panned.
+  - `Mixer.parameterValue(voice:, parameter:)` answers a voice's. A program sets none, gives it no range, and puts it on
+    no bus, send or effect.
+  - Held by thirteen `builtin-params` cases, forty voices at random to the bit as wired by hand among them, and the
+    golden `builtin-params`.
+  - Its costs: 8 B an emitter and 16 a sound; after brotli 960 B of web code on sfx's page build and 938 isolated,
+    though it uses none yet, and the loop's 96 and 180.
+
 - Fixed: a source straight above or below a tilted listener was panned to whichever side rounding left it, up to nearly
   hard left or right, and is now in the middle, as one above a level listener was (2026-12-27).
 

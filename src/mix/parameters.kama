@@ -3,7 +3,8 @@
 //
 // - **`ParameterState`** is what every handle to a parameter shares, and each curve that reads it: its range, its value
 //   as last set, and where an update found it, on a straight line there at its seek speed; a discrete one's read at the
-//   whole number nearest, `whole`. **`Labels`** is a labelled one's names for its values.
+//   whole number nearest, `whole`. **`Labels`** is a labelled one's names for its values. One its mixer works out
+//   itself has a `Sense`, which each curve that reads it asks of its voice's `Vantage`, and stays at 0 here.
 // - **`OwnValues`** is the values an emitter or a voice holds of its own, each in place of the mixer's for what plays
 //   there.
 // - **`Curve`** is a parameter and the points a curve goes through, each the parameter's value and what the curve comes
@@ -13,7 +14,7 @@
 //   and reads the curves of those that moved, before the voices are weighed; the snapshots then send each level whose
 //   curves moved its way (`Snapshots.turn`). With none set or on its way, an update visits none.
 
-import { audio::AudioError, audio::AudioMemory, audio::graph::NodeHold, MixerState, MixLevel, DrivenParam, roomForOne, std::memory::Shared, std::memory::Weak,
+import { audio::AudioError, audio::AudioMemory, audio::graph::NodeHold, MixerState, MixLevel, DrivenParam, Sense, senses, Vantage, roomForOne, std::memory::Shared, std::memory::Weak,
          std::collections::DynamicArray, std::collections::FixedArray, std::math::floor };
 
 export { ParameterState, Labels, Line, OwnValue, OwnValues, Curve, Curves, Sum, Parameters, whole };
@@ -117,13 +118,14 @@ type resource ParameterState {
     float32 fall = 0;
     float32 asked = 0;        // its value as last set
     bool steps = false;       // whether it is discrete, whole numbers alone
+    Sense sense = Sense::None;   // what it reads of each voice's place, `None` for one the game sets
     Line line;                // its way there
     float64 reached = 0;      // where the last update found it
     int64 moves = 0;          // how often an update found it moved
     Labels labels;            // a labelled one's labels
 
     public ctor make(Shared<MixerState, AudioMemory> mixer, float32 minimum, float32 maximum, float32 initial, float32 rise,
-                     float32 fall, bool discrete, Labels labels) {
+                     float32 fall, bool discrete, Sense sense, Labels labels) {
         this.named = mixer.nextSerial();
         this.mixer = give mixer;
         this.least = minimum;
@@ -132,6 +134,7 @@ type resource ParameterState {
         this.fall = fall;
         this.asked = initial;
         this.steps = discrete;
+        this.sense = sense;
         this.line = Line.still(value: initial);
         this.reached = cast<float64>(initial);
         this.labels = give labels;
@@ -153,6 +156,11 @@ type resource ParameterState {
     public const fn float32 fallSpeed() { return this.fall; }
 
     public const fn bool discrete() { return this.steps; }
+
+    public const fn Sense sensed() { return this.sense; }
+
+    // Whether its mixer works it out itself.
+    public const fn bool builtIn() { return senses(sense: this.sense); }
 
     // The value `label` names, or -1.
     public const fn isize valueNamed(const ref string label) { return this.labels.placeOf(label: label); }
@@ -312,6 +320,11 @@ type resource Curve {
     // Where its parameter is for the mixer.
     public const fn float64 now() { return this.by.now(); }
 
+    // Whether its parameter is one its mixer works out itself, and what that is from `vantage`.
+    public const fn bool builtIn() { return this.by.builtIn(); }
+
+    public const fn float64 sensedFrom(const ref Vantage vantage) { return vantage.read(sense: this.by.sensed()); }
+
     public const fn bool isEmpty() { return this.points.length() == 0; }
 
     // What it comes to with the parameter at `v`: a straight line between the two points it is between, and the first's
@@ -342,6 +355,7 @@ type resource Curve {
 type resource Curves {
     DynamicArray<Curve, AudioMemory> list;
     int64 changes = 0;      // how often one was set or taken out
+    isize sensing = 0;      // how many are by a parameter its mixer works out itself
 
     // Drawn from `memory` at the first set.
     public ctor make(AudioMemory memory) { this.list = DynamicArray::<Curve, AudioMemory>.withAllocator(allocator: memory); }
@@ -367,6 +381,7 @@ type resource Curves {
         while (i < this.list.length()) {
             if (this.list[i].parameter() == curve.parameter()) {
                 Curve old = this.list.remove(index: i);
+                if (old.builtIn()) { this.sensing = this.sensing - 1; }
             } else {
                 i = i + 1;
             }
@@ -374,9 +389,13 @@ type resource Curves {
         if (curve.isEmpty()) {
             Curve none = give curve;
         } else {
+            if (curve.builtIn()) { this.sensing = this.sensing + 1; }
             this.list.add(item: give curve);
         }
     }
+
+    // Whether one is by a parameter its mixer works out itself, so a voice's place and the listener's move them.
+    public const fn bool sense() { return this.sensing > 0; }
 
     public const fn int64 changed() { return this.changes; }
 
@@ -393,15 +412,16 @@ type resource Curves {
     }
 
     // What they come to together for a voice at `frame` of a clock of `rate` Hz, each at the voice's own value of its
-    // parameter in `own`, else at its emitter's in `there`, else at the mixer's.
-    public const fn Sum sumFor(const ref OwnValues own, const ref OwnValues there, int64 frame, float64 rate) {
+    // parameter in `own`, else at its emitter's in `there`, else at the mixer's; or, by one its mixer works out itself,
+    // at what it is from `vantage`.
+    public const fn Sum sumFor(const ref OwnValues own, const ref OwnValues there, const ref Vantage vantage, int64 frame, float64 rate) {
         Sum all = Sum.make();
         isize i = 0;
         while (i < this.list.length()) {
             int64 id = this.list[i].parameter();
             Optional<OwnValue> found = own.valueOf(parameter: id);
             if (found.isNone()) { found = there.valueOf(parameter: id); }
-            float64 v = this.list[i].now();
+            float64 v = this.list[i].builtIn() ? this.list[i].sensedFrom(vantage: vantage) : this.list[i].now();
             match (found) {
                 case Some(value: o): {
                     v = o.at(frame: frame, rate: rate);

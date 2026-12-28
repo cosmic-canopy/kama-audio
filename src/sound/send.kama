@@ -298,7 +298,7 @@ type resource Send implements Copyable<This>(bare: give) {
     // Has `parameter` change its level by a curve in dB through `points`, as `Bus.setGainCurve` does a bus's: a key's
     // too, how hard it drives its compressor. `Bus.setGainCurve`'s refusals.
     public unsafe fn Result<Unit, AudioError> setLevelCurve(ref GameParameter parameter, ConstView<CurvePoint> points) {
-        Result<Curve, AudioError> made = parameter.curveFor(key: MixerKey.mint(), mixer: this.state.mixerAt(), points: points);
+        Result<Curve, AudioError> made = parameter.curveFor(key: MixerKey.mint(), mixer: this.state.mixerAt(), points: points, voices: false);
         Curve curve = match (give made) {
             case Ok(value: x): give x;
             case Err(error: e): { return Result::Err(error: e); }

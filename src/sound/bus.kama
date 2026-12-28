@@ -616,7 +616,7 @@ type resource Bus implements Copyable<This>(bare: give) {
     // `Range` for a point not finite, or one whose `at` is below the one's before it; `InvalidAccess` for a parameter
     // of another mixer; `OutOfMemory` with no room in the mixer's memory; and then nothing changes.
     public unsafe fn Result<Unit, AudioError> setGainCurve(ref GameParameter parameter, ConstView<CurvePoint> points) {
-        Result<Curve, AudioError> made = parameter.curveFor(key: MixerKey.mint(), mixer: this.state.mixerAt(), points: points);
+        Result<Curve, AudioError> made = parameter.curveFor(key: MixerKey.mint(), mixer: this.state.mixerAt(), points: points, voices: false);
         Curve curve = match (give made) {
             case Ok(value: x): give x;
             case Err(error: e): { return Result::Err(error: e); }

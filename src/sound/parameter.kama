@@ -20,11 +20,16 @@
 //   many as its memory has room for.
 
 import { audio::AudioError, audio::AudioMemory, audio::mix::MixerState, audio::mix::MixerKey, audio::mix::ParameterState,
-         audio::mix::Curve, audio::mix::Labels, audio::mix::inRange, audio::mix::finite, audio::mix::whole, SoundMixer,
+         audio::mix::Curve, audio::mix::Labels, audio::mix::Sense, audio::mix::senses, audio::mix::inRange, audio::mix::MOST_FLOAT, audio::mix::finite, audio::mix::whole, SoundMixer,
          GameParameterRecord, CurveRecord, std::memory::Shared,
          std::memory::AllocError, std::collections::ConstView, std::collections::FixedArray };
 
-export { GameParameter, GameParameterOptions, CurvePoint };
+export { GameParameter, GameParameterOptions, ParameterType, CurvePoint };
+
+// What sets a game parameter (decision 133), FMOD's parameter types: the game, or the mixer, which works each voice's
+// own from where it and the listener are. A parameter's record carries it by its name.
+@generate(Serializable, Deserializable)
+type enum ParameterType { GameControlled, Distance, Direction, Elevation; }
 
 // How a game parameter is made (decision 133).
 type value GameParameterOptions {
@@ -34,6 +39,7 @@ type value GameParameterOptions {
     public float32 riseSpeed = 0;   // the units a second it moves up at to a value set, 0 for at once
     public float32 fallSpeed = 0;   // and down
     public bool discrete = false;   // whether it holds whole numbers alone, its range's ends and `initial` whole too
+    public ParameterType type = ParameterType::GameControlled;   // what sets it: one the mixer works takes none of the rest
 
     public ctor make() {}
 }
@@ -47,6 +53,31 @@ type value CurvePoint {
         this.at = at;
         this.to = to;
     }
+}
+
+// What a parameter of `type` reads of each voice's place.
+fn Sense senseOf(ParameterType type) {
+    return match (type) {
+        case GameControlled: Sense::None;
+        case Distance: Sense::Distance;
+        case Direction: Sense::Direction;
+        case Elevation: Sense::Elevation;
+    };
+}
+
+// Whether `options` say nothing but a type: `GameParameterOptions`' defaults in the rest.
+fn bool isPlain(GameParameterOptions options) {
+    return options.minimum == 0 && options.maximum == 1 && options.initial == 0 && options.riseSpeed == 0 && options.fallSpeed == 0
+        && !options.discrete;
+}
+
+// The range of a parameter of `options`, its type's own for one the mixer works.
+fn float32 leastOf(GameParameterOptions options) {
+    return match (options.type) { case GameControlled: options.minimum; case Distance: 0; case Direction: -180; case Elevation: -90; };
+}
+
+fn float32 mostOf(GameParameterOptions options) {
+    return match (options.type) { case GameControlled: options.maximum; case Distance: MOST_FLOAT; case Direction: 180; case Elevation: 90; };
 }
 
 // Whether `value`, a finite one, is a whole number.
@@ -87,6 +118,8 @@ type resource GameParameter implements Copyable<This>(bare: give) {
     // The parameter of `options` and of `record`'s labels, `options` checked as `make` says.
     private unsafe ctor Result<GameParameter, AudioError> assembled(SoundMixer mixer, GameParameterOptions options,
                                                                     const ref GameParameterRecord record) {
+        Sense sense = senseOf(type: options.type);
+        if (senses(sense: sense) && !isPlain(options: options)) { return Result::Err(error: AudioError::NotSupported); }
         if (!finite(value: options.minimum) || !finite(value: options.maximum) || !inRange(value: options.riseSpeed)
             || !inRange(value: options.fallSpeed) || !(options.initial >= options.minimum && options.initial <= options.maximum)) {
             return Result::Err(error: AudioError::Range);
@@ -114,9 +147,9 @@ type resource GameParameter implements Copyable<This>(bare: give) {
             i = i + 1;
         }
         Optional<Shared<ParameterState, AudioMemory>> boxed =
-            try new(allocator: memory) ParameterState.make(mixer: copy shared, minimum: options.minimum, maximum: options.maximum,
+            try new(allocator: memory) ParameterState.make(mixer: copy shared, minimum: leastOf(options: options), maximum: mostOf(options: options),
                                                            initial: options.initial, rise: options.riseSpeed, fall: options.fallSpeed,
-                                                           discrete: options.discrete, labels: give labels);
+                                                           discrete: options.discrete, sense: sense, labels: give labels);
         Shared<ParameterState, AudioMemory> state = match (give boxed) {
             case Some(value: b): give b;
             case None: { return Result::Err(error: AudioError::OutOfMemory); }
@@ -140,6 +173,16 @@ type resource GameParameter implements Copyable<This>(bare: give) {
 
     public const fn float32 maximum() { return this.state.maximum(); }
 
+    // What sets it.
+    public const fn ParameterType type() {
+        return match (this.state.sensed()) {
+            case None: ParameterType::GameControlled;
+            case Distance: ParameterType::Distance;
+            case Direction: ParameterType::Direction;
+            case Elevation: ParameterType::Elevation;
+        };
+    }
+
     // Whether it holds whole numbers alone.
     public const fn bool discrete() { return this.state.discrete(); }
 
@@ -153,6 +196,7 @@ type resource GameParameter implements Copyable<This>(bare: give) {
     // speed. `Range` for one not finite, and then nothing changes.
     public fn Result<Unit, AudioError> setValue(float32 value) {
         if (!finite(value: value)) { return Result::Err(error: AudioError::Range); }
+        if (this.state.builtIn()) { return Result::Err(error: AudioError::InvalidState); }
         this.state.set(value: value, jumps: false);
         return Result::Ok(value: Unit::Unit);
     }
@@ -160,25 +204,28 @@ type resource GameParameter implements Copyable<This>(bare: give) {
     // Sets its value, where the mixer's next update finds it whatever its seek speed. `setValue`'s refusal.
     public fn Result<Unit, AudioError> jumpTo(float32 value) {
         if (!finite(value: value)) { return Result::Err(error: AudioError::Range); }
+        if (this.state.builtIn()) { return Result::Err(error: AudioError::InvalidState); }
         this.state.set(value: value, jumps: true);
         return Result::Ok(value: Unit::Unit);
     }
 
     // Its state, shared, for a value an emitter or a voice of the mixer whose state is at `mixer` holds of its own,
     // reached with a key only the package mints: `Range` for a `value` not finite, `InvalidAccess` for a mixer that did
-    // not make it.
+    // not make it, and, `sets` it to be set, `InvalidState` for one the mixer works out.
     public unsafe fn Result<Shared<ParameterState, AudioMemory>, AudioError> stateFor(MixerKey key, UnsafeConstPtr<MixerState> mixer,
-                                                                                     float32 value) {
+                                                                                     float32 value, bool sets) {
         if (!finite(value: value)) { return Result::Err(error: AudioError::Range); }
         if (!this.state.madeBy(mixer: mixer)) { return Result::Err(error: AudioError::InvalidAccess); }
+        if (sets && this.state.builtIn()) { return Result::Err(error: AudioError::InvalidState); }
         return Result::Ok(value: copy this.state);
     }
 
     // The curve through `points` by it, for what the mixer whose state is at `mixer` holds, reached with a key only the
     // package mints: no curve for no points. `Range` for a value not finite, or an `at` below the one before it;
-    // `InvalidAccess` for a mixer that did not make it; `OutOfMemory` with no room in the mixer's memory for the
-    // points.
-    public unsafe fn Result<Curve, AudioError> curveFor(MixerKey key, UnsafeConstPtr<MixerState> mixer, ConstView<CurvePoint> points) {
+    // `InvalidAccess` for a mixer that did not make it; `InvalidState` for one the mixer works out, each voice's own,
+    // on what is not each voice's (`voices` false); `OutOfMemory` with no room in the mixer's memory for the points.
+    public unsafe fn Result<Curve, AudioError> curveFor(MixerKey key, UnsafeConstPtr<MixerState> mixer, ConstView<CurvePoint> points,
+                                                        bool voices) {
         isize n = points.length();
         float32 last = 0;
         isize i = 0;
@@ -188,7 +235,7 @@ type resource GameParameter implements Copyable<This>(bare: give) {
             last = p.at;
             i = i + 1;
         }
-        Result<FixedArray<float32, AudioMemory>, AudioError> drawn = this.roomIn(mixer: mixer, points: n);
+        Result<FixedArray<float32, AudioMemory>, AudioError> drawn = this.roomIn(mixer: mixer, points: n, voices: voices);
         FixedArray<float32, AudioMemory> held = match (give drawn) { case Ok(value: a): give a; case Err(error: e): { return Result::Err(error: e); } };
         i = 0;
         while (i < n) {
@@ -213,7 +260,7 @@ type resource GameParameter implements Copyable<This>(bare: give) {
             last = at;
             i = i + 1;
         }
-        Result<FixedArray<float32, AudioMemory>, AudioError> drawn = this.roomIn(mixer: mixer, points: n);
+        Result<FixedArray<float32, AudioMemory>, AudioError> drawn = this.roomIn(mixer: mixer, points: n, voices: true);
         FixedArray<float32, AudioMemory> held = match (give drawn) { case Ok(value: a): give a; case Err(error: e): { return Result::Err(error: e); } };
         i = 0;
         while (i < n) {
@@ -234,9 +281,10 @@ type resource GameParameter implements Copyable<This>(bare: give) {
     }
 
     // Room for a curve of `points` in the memory of the mixer whose state is at `mixer`: `InvalidAccess` for one that
-    // did not make it, then `OutOfMemory`.
-    unsafe fn Result<FixedArray<float32, AudioMemory>, AudioError> roomIn(UnsafeConstPtr<MixerState> mixer, isize points) {
+    // did not make it, `InvalidState` for one it works out on what is not each voice's, then `OutOfMemory`.
+    unsafe fn Result<FixedArray<float32, AudioMemory>, AudioError> roomIn(UnsafeConstPtr<MixerState> mixer, isize points, bool voices) {
         if (!this.state.madeBy(mixer: mixer)) { return Result::Err(error: AudioError::InvalidAccess); }
+        if (!voices && this.state.builtIn()) { return Result::Err(error: AudioError::InvalidState); }
         Result<FixedArray<float32, AudioMemory>, AllocError> drawn =
             FixedArray::<float32, AudioMemory>.tryWithAllocator(allocator: this.state.memory(), size: points * 2);
         return match (give drawn) {

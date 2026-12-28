@@ -1,7 +1,7 @@
 // audio::graph's space (AUD-30's first part; Web Audio's § Spatialization/Panning, read at its editor's draft
 // `afa7542e`): where a panner's source is around the listener, and what the "equalpower" model and the three distance
 // models make of it, and a stereo panner's pan by the same law. The engine's `renderPanner` and `renderStereoPanner`
-// apply them.
+// apply them, and a mixer's built-in game parameters read how far, the azimuth and the elevation (`audio::mix`).
 //
 // - **The geometry is float64,** from the parameters' float32 values: Chromium's azimuth is double and Gecko's whole
 //   computation is, so a source a few metres off a long way from the origin still pans where it is.
@@ -18,7 +18,7 @@
 
 import { std::math::sqrt, std::math::acos, std::math::cos, std::math::sin, std::math::pow };
 
-export { Vec3, Pan, panOf, stereoPanOf, distanceGain };
+export { Vec3, Pan, panOf, stereoPanOf, distanceGain, distanceTo, azimuthOf, elevationOf };
 
 comptime float64 PI = 3.141592653589793;
 
@@ -57,6 +57,9 @@ type value Vec3 {
     return m == 0 ? a : scaled(a: a, k: 1.0 / m);
 }
 
+// How far `source` is from the listener at `listener`.
+@noheap fn float64 distanceTo(Vec3 source, Vec3 listener) { return magnitude(a: minus(a: source, b: listener)); }
+
 // The source at `source`'s azimuth around the listener at `listener` facing `forward` with `up`, in degrees from -180
 // to 180, 0 ahead and 90 on the right (Web Audio's § Azimuth and Elevation); 0 where it is undefined (the file's head).
 @noheap fn float64 azimuthOf(Vec3 source, Vec3 listener, Vec3 forward, Vec3 up) {
@@ -78,6 +81,17 @@ type value Vec3 {
     if (dot(a: projected, b: forwardNorm) < 0) { azimuth = 360 - azimuth; }
     if (azimuth >= 0 && azimuth <= 270) { return 90 - azimuth; }
     return 450 - azimuth;
+}
+
+// Its elevation there, in degrees from -90 to 90, 0 on the plane of the listener's forward and its right and 90
+// straight above it (Web Audio's § Azimuth and Elevation); 0 where it is undefined, each dot product with a zero vector
+// being 0.
+@noheap fn float64 elevationOf(Vec3 source, Vec3 listener, Vec3 forward, Vec3 up) {
+    Vec3 toSource = unit(a: minus(a: source, b: listener));
+    Vec3 upNorm = cross(a: unit(a: cross(a: forward, b: up)), b: unit(a: forward));
+    float64 along = dot(a: toSource, b: upNorm);
+    if (along < -1) { along = -1; } else if (along > 1) { along = 1; }
+    return 90 - 180 * acos(x: along) / PI;
 }
 
 // The distance model's gain at `distance` (Web Audio's § Distance Effects): `model` 0 "linear", 1 "inverse" and 2
@@ -149,7 +163,7 @@ type value Pan {
         x = azimuth / 90;
     }
     Pan pan = Pan.at(x: x, leftSide: azimuth <= 0);
-    pan.gain = distanceGain(model: model, distance: magnitude(a: minus(a: source, b: listener)), near: near, most: most,
+    pan.gain = distanceGain(model: model, distance: distanceTo(source: source, listener: listener), near: near, most: most,
                             rolloff: rolloff);
     return pan;
 }

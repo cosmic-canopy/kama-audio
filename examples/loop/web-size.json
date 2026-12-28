@@ -663,6 +663,18 @@
           },
           "code": 183568,
           "why": "AUD-30's second part, step 6d3 (decision 133): the context counts the rows its way back gives back, by which a mixer learns that a node its curves set is gone, one addition at each poll that frees any; the loop has no mixer."
+        },
+        {
+          "date": "2026-12-28",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 107606,
+            "loop.js": 13818,
+            "loop-worklet.js": 62290
+          },
+          "code": 183714,
+          "why": "The panner's azimuth straight above a tilted listener, 0 where rounding had panned it anywhere (4146d20), which the render's panner reads though the loop has none, 50 B; and AUD-30's step 6e1 says in two of AudioError's messages what a built-in game parameter refuses (decision 133), 96 B."
         }
       ]
     },
@@ -1273,6 +1285,17 @@
           },
           "code": 121131,
           "why": "AUD-30's second part, step 6d3 (decision 133): the context counts the rows its way back gives back, by which a mixer learns that a node its curves set is gone, one addition at each poll that frees any; the loop has no mixer."
+        },
+        {
+          "date": "2026-12-28",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 107731,
+            "loop.js": 13671
+          },
+          "code": 121402,
+          "why": "The panner's azimuth straight above a tilted listener, 0 where rounding had panned it anywhere (4146d20), which the render's panner reads though the loop has none, 91 B; and AUD-30's step 6e1 says in two of AudioError's messages what a built-in game parameter refuses (decision 133), 180 B."
         }
       ]
     },
@@ -1926,6 +1949,18 @@
           },
           "code": 181948,
           "why": "AUD-30's second part, step 6d3 (decision 133): the context counts the rows its way back gives back, by which a mixer learns that a node its curves set is gone, one addition at each poll that frees any; the loop has no mixer."
+        },
+        {
+          "date": "2026-12-28",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 105956,
+            "loop.js": 13801,
+            "loop-worklet.js": 62290
+          },
+          "code": 182047,
+          "why": "The panner's azimuth straight above a tilted listener, 0 where rounding had panned it anywhere (4146d20), which the render's panner reads though the loop has none, 77 B; and AUD-30's step 6e1 says in two of AudioError's messages what a built-in game parameter refuses (decision 133), 22 B."
         }
       ]
     }

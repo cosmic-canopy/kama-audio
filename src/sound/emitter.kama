@@ -151,7 +151,7 @@ type resource Emitter implements Copyable<This>(bare: give) {
     // then nothing changes.
     public unsafe fn Result<Unit, AudioError> setParameter(ref GameParameter parameter, float32 value) {
         Result<Shared<ParameterState, AudioMemory>, AudioError> r =
-            parameter.stateFor(key: MixerKey.mint(), mixer: this.state.mixerAt(), value: value);
+            parameter.stateFor(key: MixerKey.mint(), mixer: this.state.mixerAt(), value: value, sets: true);
         Shared<ParameterState, AudioMemory> read = match (give r) {
             case Ok(value: x): give x;
             case Err(error: e): { return Result::Err(error: e); }
@@ -163,7 +163,7 @@ type resource Emitter implements Copyable<This>(bare: give) {
     // for a parameter of another mixer, and nothing for one it holds no value of.
     public unsafe fn Result<Unit, AudioError> clearParameter(ref GameParameter parameter) {
         Result<Shared<ParameterState, AudioMemory>, AudioError> r =
-            parameter.stateFor(key: MixerKey.mint(), mixer: this.state.mixerAt(), value: 0);
+            parameter.stateFor(key: MixerKey.mint(), mixer: this.state.mixerAt(), value: 0, sets: false);
         return match (r) {
             case Ok(value: x): { this.state.valueCleared(parameter: x.id()); return Result::Ok(value: Unit::Unit); }
             case Err(error: e): Result::Err(error: e);
@@ -173,7 +173,7 @@ type resource Emitter implements Copyable<This>(bare: give) {
     // Its own value of `parameter` as last set, or none.
     public unsafe fn Optional<float32> parameterValue(ref GameParameter parameter) {
         Result<Shared<ParameterState, AudioMemory>, AudioError> r =
-            parameter.stateFor(key: MixerKey.mint(), mixer: this.state.mixerAt(), value: 0);
+            parameter.stateFor(key: MixerKey.mint(), mixer: this.state.mixerAt(), value: 0, sets: false);
         return match (r) { case Ok(value: x): this.state.valueOf(parameter: x.id()); case Err(error: e): Optional::None; };
     }
 

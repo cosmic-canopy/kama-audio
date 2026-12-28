@@ -368,7 +368,8 @@ kyoten's fps example (KYR-65).
        FMOD's definitions in Web Audio's frame and read by a sound's curves. FEATURES: Built-in parameters. *Laid out
        2026-12-27* (decision 133, *What 6e's layout settles*), in two parts, each test-first:
        - **6e1. distance, direction and elevation:** `GameParameterOptions.type` and the record's, a voice's own worked
-         from where it and the listener were last set, and what refuses to set one.
+         from where it and the listener were last set, and what refuses to set one. *Built 2026-12-28 (SPEC.md § Game
+         parameters).*
        - **6e2. speed:** how an emitter and the listener get a velocity asked first, FMOD's set by the game against
          Godot's, Unity's and Unreal's worked from their moves.
      - **6f. sfx's uses, asked:** a send, the steps lowered by the shots through a key, a snapshot, a game parameter a

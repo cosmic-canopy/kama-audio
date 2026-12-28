@@ -1,0 +1,51 @@
+// audio::mix, internal: where a voice is from the listener, as the game parameters a mixer works out itself read it
+// (AUD-30's second part, step 6e1; AGENTS.audio.md decision 133), `audio::sound::ParameterType`'s but the game's.
+//
+// - **`Sense`** is which of them one is, `None` for one the game sets.
+// - **`Vantage`** is the listener as its mixer was last told it, and a voice's place, the listener's own until it is given
+//   one, so a voice played nowhere is at it. The angles are the panner's own (`azimuthOf`), so a sound's curve by one and
+//   its pan never differ.
+
+import { audio::graph::Vec3, audio::graph::distanceTo, audio::graph::azimuthOf, audio::graph::elevationOf, MOST_FLOAT };
+
+export { Sense, senses, Vantage };
+
+type enum Sense { None, Distance, Direction, Elevation; }
+
+// Whether `sense` is one its mixer works out itself.
+fn bool senses(Sense sense) {
+    return match (sense) { case None: false; case Distance: true; case Direction: true; case Elevation: true; };
+}
+
+type value Vantage {
+    Vec3 voice;
+    Vec3 ear;
+    Vec3 forward;
+    Vec3 up;
+    public int64 moves = 0;      // how often the listener had moved or turned
+
+    // From the listener whose place, forward and up `listener` holds, moved or turned `moves` times.
+    public ctor of(const ref InlineArray<float32>#(9) listener, int64 moves) {
+        this.ear = Vec3.of(x: cast<float64>(listener[0]), y: cast<float64>(listener[1]), z: cast<float64>(listener[2]));
+        this.forward = Vec3.of(x: cast<float64>(listener[3]), y: cast<float64>(listener[4]), z: cast<float64>(listener[5]));
+        this.up = Vec3.of(x: cast<float64>(listener[6]), y: cast<float64>(listener[7]), z: cast<float64>(listener[8]));
+        this.voice = this.ear;
+        this.moves = moves;
+    }
+
+    // The voice is at `x`, `y`, `z`.
+    public fn void place(float32 x, float32 y, float32 z) { this.voice = Vec3.of(x: cast<float64>(x), y: cast<float64>(y), z: cast<float64>(z)); }
+
+    // What `sense` reads from here, a distance past what a float32 holds the most it does.
+    public const fn float64 read(Sense sense) {
+        return match (sense) {
+            case None: 0;
+            case Distance: {
+                float64 d = distanceTo(source: this.voice, listener: this.ear);
+                return d > cast<float64>(MOST_FLOAT) ? cast<float64>(MOST_FLOAT) : d;
+            }
+            case Direction: azimuthOf(source: this.voice, listener: this.ear, forward: this.forward, up: this.up);
+            case Elevation: elevationOf(source: this.voice, listener: this.ear, forward: this.forward, up: this.up);
+        };
+    }
+}

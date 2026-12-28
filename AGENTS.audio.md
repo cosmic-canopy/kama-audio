@@ -1727,9 +1727,23 @@ natively. What it built is SPEC.md; how, session by session, follows.
          each of its 375 updates asks the mixer whether a game parameter moved, each voice whether its sound has a curve
          and each voice node whether a glide is over, about 260 instructions in all. Meant, so it is the record now, and
          6d4 counts 5 fewer.
+       - **Step 6e1 built 2026-12-28, test-first: a voice's distance, direction and elevation** (SPEC.md § Game
+         parameters): `GameParameterOptions.type`, each of them worked by the mixer for each voice and read by a sound's
+         curves.
+         - *held by* thirteen `builtin-params` cases, a scene and the `builtin-params` golden, all but one red against a
+           stub, forty voices at random to the bit as by hand among them. 107 mutations, all caught, five missed at
+           first.
+         - *found on the way,* by the mutation of a clamp: a source straight above or below a tilted listener was panned
+           to whichever side rounding left it, up to 76.7°, since the panner was built. Fixed apart (`4146d20`), red
+           first.
+         - *its costs:* 8 B an emitter and 16 a sound, 64 of sfx's mixer; sfx's web code 960 B more on its page build
+           and 938 isolated, the loop's 96 and 180, two messages' words; and 17,000 instructions a second of sfx's audio
+           on aarch64, 0.07 %, each update taking the listener's place once and asking each voice's sound whether it
+           reads one. The fix's apart: sfx's web code 202 B more and 274 fewer, the loop's 50 and 91 more, and 783
+           instructions.
        - **Next:**
-         1. **AUD-30's second part, step 6, built in its parts** (ROADMAP_DETAIL.md § AUD-30, decision 133): 6e,
-            built-in parameters, how an emitter gets a velocity asked first; 6f, sfx's uses, asked, which turn FEATURES'
+         1. **AUD-30's second part, step 6, built in its parts** (ROADMAP_DETAIL.md § AUD-30, decision 133): 6e2, a
+            voice's speed, once how an emitter gets a velocity is answered; 6f, sfx's uses, asked, which turn FEATURES'
             Sends and returns, Ducking, Game parameters, Built-in parameters and Meters rows built.
 
        **At the session of 2026-12-23** (the owner: "lets start the next session", and a summary of what remains for

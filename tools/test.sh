@@ -1164,32 +1164,36 @@ else
     # of FAKE_START plus FAKE_PER a second, on its exit status FAKE_EXIT; so a run of the leg is held without Valgrind,
     # and the count's start falls out of the two lengths or the case fails. Handed sfx, it prints `sfx count <times>`'s
     # line, its frames FAKE_RATE a time, the scene's 144,000 by default, and FAKE_PER is then a time's, 3 s of audio.
+    # Its settings are in a file beside it, since a count hands Valgrind no variable of the shell's; one named PAD that
+    # reaches it adds its length to each second, as a longer environment moves the stack a real count's buffers are on.
     mkdir -p "$dir/bin" "$dir/loop" "$dir/sfx"
     : > "$dir/loop/loop"
     : > "$dir/sfx/sfx"
     cat > "$dir/bin/valgrind" <<'FAKE'
 #!/usr/bin/env bash
 [ "$1" = --version ] && { echo valgrind-3.25.1; exit 0; }
+. "$(dirname "$0")/fake.env"
 s="${@: -1}"
 example="$(basename "${@: -3:1}")"
 each=48000
 [ "$example" = sfx ] && each=144000
 echo "$example: count, rendered $((s * ${FAKE_RATE:-$each})) frames at 48000 Hz offline, once"
-n=$((${FAKE_START:-123457} + s * ${FAKE_PER:-1000}))
+pad="${PAD:-}"
+n=$((${FAKE_START:-123457} + s * (${FAKE_PER:-1000} + ${#pad})))
 n="$(echo "$n" | awk '{ s = ""; while (length($0) > 3) { s = "," substr($0, length($0) - 2) s; $0 = substr($0, 1, length($0) - 3) } print $0 s }')"
 [ -n "${FAKE_SILENT:-}" ] || echo "==4242== I refs:        $n" >&2
 exit "${FAKE_EXIT:-0}"
 FAKE
     chmod +x "$dir/bin/valgrind"
     printf '%s' "$oneIns" > "$dir/counts.json"
-    # Its lines by their first word and its verdict, run in this shell so its `failed` holds.
+    # Its lines by their first word and its verdict, run in a shell of its own so the gate's `failed` holds.
     countSaid() {   # [sfx] <KAMA_AUDIO_INSTRUCTIONS> <valgrind> <cc> [<env>=<value>...]: the loop's, or sfx's
         local example=loop
         if [ "$1" = sfx ]; then example=sfx; shift; fi
         local need="$1" vg="$2" cc="$3"
         shift 3
-        failed=0
-        (export "$@"; KAMA_AUDIO_INSTRUCTIONS="$need" instructionsCounted "$dir/$example/$example" "$dir/counts.json" "$vg" x86_64 "$cc" \
+        printf '%s\n' "$@" | grep '^FAKE_' > "$dir/bin/fake.env" || true
+        (failed=0; export "$@"; KAMA_AUDIO_INSTRUCTIONS="$need" instructionsCounted "$dir/$example/$example" "$dir/counts.json" "$vg" x86_64 "$cc" \
             'glibc 2.42' "$example" > "$dir/said"; echo "$failed" > "$dir/failed")
         echo "$(cut -d' ' -f1 "$dir/said" | tr '\n' ' ')failed $(cat "$dir/failed")"
     }
@@ -1198,6 +1202,8 @@ FAKE
         "$(countSaid 1 "$fake" 'clang 20.1.8' FAKE_PER=1000)"
     gateCase "instructionsCounted: an instruction more a second fails" "FAIL failed 1" \
         "$(countSaid 1 "$fake" 'clang 20.1.8' FAKE_PER=1001)"
+    gateCase "instructionsCounted: a count is the same whatever the shell's environment" "ok failed 0" \
+        "$(countSaid 1 "$fake" 'clang 20.1.8' FAKE_PER=1000 PAD=xxxxxxxx)"
     gateCase "instructionsCounted: a toolchain the record lacks fails where required" "FAIL failed 1" \
         "$(countSaid 1 "$fake" 'clang 21.1.0' FAKE_PER=1000)"
     gateCase "instructionsCounted: a toolchain the record lacks warns, and passes, where not" "warn failed 0" \
@@ -1221,6 +1227,9 @@ FAKE
     gateCase "instructionsCounted: sfx's run that rendered a second a time, not the scene, fails" "sfx: ==4242== FAIL failed 1" \
         "$(countSaid sfx 1 "$fake" 'clang 20.1.8' FAKE_PER=3000 FAKE_RATE=48000)"
     countSaid sfx 0 "$fake" 'clang 21.1.0' FAKE_PER=3000 > /dev/null
+    # A crafted count's verdict is its own: one that set the gate's back to 0 had every failure before it forgotten.
+    gateCase "instructionsCounted: a crafted count leaves the gate's own verdict" "1" \
+        "$(failed=1; countSaid sfx 0 "$fake" 'clang 21.1.0' FAKE_PER=3000 > /dev/null; echo "$failed")"
     gateCase "instructionsCounted: sfx's count on a toolchain its record lacks names sfx's way to write it" \
         "warn examples/sfx's instructions: sfx's render, 1000 instructions a second of audio on x86_64, clang 21.1.0, glibc 2.42 and valgrind-3.25.1: the record has no count on that toolchain, its last on x86_64, clang 20.1.8, glibc 2.42 and valgrind-3.25.1: write one with tools/update-loop-cost.sh --example sfx instructions \"<why>\"" \
         "$(head -n 1 "$dir/said")"

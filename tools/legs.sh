@@ -179,14 +179,17 @@ costMemory() {
 # prints nothing.
 countInstructions() { sed -n 's/^==[0-9]*== I *refs: *\([0-9,]*\)$/\1/p' "$1" | tr -d ,; }
 # `countRuns <program> <valgrind> [<example>]`, the loop's by default: runs=<n>,<n>,<n>, each run's instructions a second
-# of audio, as tools/loop-cost.mjs takes them; or the failing run's last lines, then what went wrong, and a failure.
+# of audio, as tools/loop-cost.mjs takes them; or the failing run's last lines, then what went wrong, and a failure. Each
+# has the same environment, whatever the shell's: a program's is laid out above its stack, so its length moves the
+# buffers there, and on x86-64 glibc's memset of one takes a turn more at one alignment than at another, 7 instructions.
+# The same code counted 7 a quantum apart on two of CI's runs (2026-12-27).
 countRuns() {
     local program="$1" valgrind="$2" example="${3:-loop}" run n log frames counted at2 at4 runs=() each=48000 what=s
     if [ "$example" = sfx ]; then each=144000; what=times; fi
     for run in 1 2 3; do
         for n in 2 4; do
             log="$OUT/count-$example-$n-$run.log"
-            if ! (cd "$(dirname "$program")" && "$valgrind" --tool=cachegrind --cache-sim=no --cachegrind-out-file=/dev/null \
+            if ! (cd "$(dirname "$program")" && env -i PATH=/usr/bin:/bin "$valgrind" --tool=cachegrind --cache-sim=no --cachegrind-out-file=/dev/null \
                     "./$(basename "$program")" count "$n") > "$log" 2>&1; then
                 tail -n 20 "$log"
                 echo "its run $run of $n $what failed"

@@ -1406,7 +1406,13 @@ for host in native wasm; do
         runSfxLeg "$host" "$mode" offline "$OUT/run-sfx-offline-$host-$mode.log" || failed=1
         sfxHeld "$OUT/run-sfx-offline-$host-$mode.log" "offline, $host, $mode" "$mode" \
             '^ok   sfx, offline: the steal rule takes the oldest of three shots stolen at the limit of 3 ' \
-            '^ok   sfx, offline: 13 cues over ' '^ok   golden sfx$' '^ok   sfx, offline: a scene whose last play landed 40 quanta late ' \
+            '^ok   sfx, offline: 13 cues over ' '^ok   golden sfx$' \
+            "^ok   sfx, offline: the shots' key ducks the steps: " "^ok   sfx, offline: the shots' send, squeezed under them, makes them bigger: " \
+            "^ok   sfx, offline: the fight's snapshot turns the squeezed shots up: " \
+            "^ok   sfx, offline: the shots' loudness, their bus's meter's, dulls the steps: " \
+            '^ok   sfx, offline: the surface, gravel, raises the steps: ' \
+            "^ok   sfx, offline: the walker's own speed raises the steps as it runs: " \
+            '^ok   sfx, offline: a scene whose last play landed 40 quanta late ' \
             '^ok   sfx, offline: cues 4 to 8 made before one update, ' \
             '^ok   sfx, offline: cues 0 to 3 made before one update, the bed played far off ' \
             '^ok   sfx, offline: cues 3 to 10 made before one update, the bed sent off and brought back ' \

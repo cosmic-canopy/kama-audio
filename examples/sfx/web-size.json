@@ -603,6 +603,18 @@
           },
           "code": 240764,
           "why": "AUD-30's second part, step 6e2, a voice's speed (decision 133): the listener's velocity and an emitter's, 0 until a program sets them, are read with their places, and two kinds of parameter more are named. sfx sets neither until step 6f."
+        },
+        {
+          "date": "2026-12-28",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 180649,
+            "sfx.js": 13937,
+            "sfx-worklet.js": 62178
+          },
+          "code": 256764,
+          "why": "AUD-30's second part, step 6f, its uses of the mix (decision 133): the shots' key into a compressor on the steps', a send into a bus squeezed by another, a snapshot, a meter on the shots, three game parameters, one of them by labels and one the walker's speed, and the curves that read them. The library's code for each, until now in no example, is most of it."
         }
       ]
     },
@@ -1158,6 +1170,17 @@
           },
           "code": 179403,
           "why": "AUD-30's second part, step 6e2, a voice's speed (decision 133): the listener's velocity and an emitter's, 0 until a program sets them, are read with their places, and two kinds of parameter more are named. sfx sets neither until step 6f."
+        },
+        {
+          "date": "2026-12-28",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 182956,
+            "sfx.js": 13774
+          },
+          "code": 196730,
+          "why": "AUD-30's second part, step 6f, its uses of the mix (decision 133): the shots' key into a compressor on the steps', a send into a bus squeezed by another, a snapshot, a meter on the shots, three game parameters, one of them by labels and one the walker's speed, and the curves that read them. The library's code for each, until now in no example, is most of it."
         }
       ]
     }

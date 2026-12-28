@@ -6308,18 +6308,19 @@ path, with `reproducible-float` and `AUDIO_WAV` on.
     linearly into the 2,400 its noise runs on past its end, so its loop has no seam;
   - the gate holds each file to its script's bytes, and the check to 3 crafted copies of the folder: a sample changed,
     a short file and a file missing, each refused by name.
-- **Its three sounds are defined in `assets/sounds.json`** (AUD-30's step 4b, decision 127), beside the WAVs: a
-  record of each, `footstep`, `gunshot` and `bed`, its options, its bus by name and its variations by their files'
-  names (§ Sound records). The scene reads it through `std::asset` and std's JSON reader, strictly, so an unknown field
-  is refused, once with the WAVs (`soundsDecoded`), and makes each sound by `Sound.fromRecord` through its shelf
-  (`SceneShelf`): the seven buffers by their files' names, and its buses, `steps` and `shots`. The records hold what
-  the scene made its sounds with in code before them, and the golden is unchanged.
+- **Its three sounds and its three game parameters are defined in `assets/sounds.json`** (AUD-30's steps 4b and 6f,
+  decisions 127 and 133), beside the WAVs: a record of each sound, `footstep`, `gunshot` and `bed`, its options, its bus
+  by name, its curves by their parameters' and its variations by their files' (§ Sound records), and one of each
+  parameter, `surface`, `pace` and `gunfire`. The scene reads it through `std::asset` and std's JSON reader, strictly,
+  so an unknown field is refused, once with the WAVs (`soundsDecoded`), and makes each sound by `Sound.fromRecord`
+  through its shelf (`SceneShelf`): the seven buffers by their files' names, its buses, `steps` and `shots`, and the two
+  parameters the step's curves read.
 - **Its scene** (`src/scene.kama`) is 13 cues over 144,000 frames, 1,125 quanta (3 s). A cue is a quantum and a play,
   with the changes made before it:
   - a mixer of 64 voices, and 16 voice nodes more for voices fading out, as its defaults are, its picks drawn from the
     seed 2026, and two buses under its master, the steps' at 0.8 and the shots' at 0.5. The steps' bus carries a
-    lowpass at 3 kHz and a stereo panner at -0.25 (decision 129), and the master a compressor at Web Audio's defaults
-    (decision 131), so the whole mix is heard through it;
+    lowpass at 3 kHz, a stereo panner at -0.25 (decision 129) and the compressor the shots key, and the master a
+    compressor at Web Audio's defaults (decision 131), so the whole mix is heard through it;
   - **a step:** the four footsteps as variations, `RandomNoRepeat`, each play's pitch drawn within 50 cents and its
     level within 2 dB either way, placed, played at the walker. The walker is an emitter moved first to the step's place
     on a circle of 2 m around where the listener starts, an eighth of a turn a step. There are 8 steps, every 150 quanta
@@ -6334,10 +6335,23 @@ path, with `reproducible-float` and `AUDIO_WAV` on.
     where its clock says, through its loop; and the bed is stopped in the last step's. It is played twice in the first
     step's cue, as a game's two triggers of one ambience in one frame, and its cooldown of 1 s (AUD-30's step 4a,
     decision 127) refuses the second, `TooSoon`, which changes nothing, so the golden is the bed's single play's;
-  - the steps' bus is ducked to 0.3 in the first shot's cue and restored to 0.8 in the step's at quantum 758, and the
-    listener moves to 1, 0, 0 in the step's at quantum 908;
+  - the listener moves to 1, 0, 0 in the step's cue at quantum 908;
   - each change is made in a cue with a play, so it lands in the quantum the play starts in, which the play's report
     names (decision 111).
+- **Its uses of the mix** (AUD-30's step 6f, decision 133), six of them, one of each thing step 6 built:
+  - *a key* (`duckOf`): the shots' bus into a compressor on the steps', at −40 dB, a ratio of 2, no knee and no makeup
+    gain, 5 ms in and 0.2 s out, so each shot lowers the steps by itself and they come back as it ends;
+  - *a send* (`punchOf`): a quarter of the shots into a bus of its own under the master, squeezed there 20 to 1 above
+    −40 dB and mixed back under them, so a shot is bigger;
+  - *a snapshot* (`fightOf`): the fight, started in the first shot's cue and stopped in the step's at quantum 758, the
+    steps 4 dB down and the squeezed shots 6 dB up, 0.05 s in and 0.3 out;
+  - *a parameter of an effect by a game parameter* (`dulledBy`): `gunfire`, how loud the shots are, −80 to 0 dB, set at
+    each cue to the loudest peak their bus's meter last read, closes the steps' lowpass from 3 kHz at −60 dB to 900 Hz
+    at −10, bent by −0.3, as ears are dulled after gunfire;
+  - *an emitter's own value of a labelled one*: `surface`, `concrete` or `gravel`, the walker's, gravel from the first
+    step after the shots; its step is 3 dB louder and 400 cents higher on it;
+  - *one the mixer works out*: `pace`, a `SpeedAbsolute`, from the velocity the scene gives the walker along its circle,
+    1.5 m/s and 4 at the two steps after the first shot; its step is as made at 1.5 and 5 dB louder at 6, bent by 0.3.
 - **Each shot is held to the steal rule as it is made** (`stealHeld`, decision 124): with the 3 shots its limit holds
   among those the mixer held just before the play, the play must steal the oldest and leave the rest; with fewer it
   must steal none. So a steal is held to what the mixer had read when it chose, wherever its updates fell, not to one
@@ -6365,7 +6379,9 @@ path, with `reproducible-float` and `AUDIO_WAV` on.
     and 4 by cues 7 and 8 and no other play (`stealsScripted`);
   - a landing that is not a quantum's first frame, at or after the cue before's, within the scene, is refused by name.
 - **`replayScene`** renders a live run again update for update (decision 124), from what its updates did (`LiveRun`,
-  `Scene.run()`): the playhead each update settled, and each cue's update, start and steal.
+  `Scene.run()`): the playhead each update settled, and each cue's update, start, steal and the shots' level it read.
+  That level is the audio side's as the live update found it, which a replay's own meter does not say, so each cue of a
+  replay reads its run's (`Scene.hearAs`), and a run short of one is refused.
   - For each of the run's updates, the cues it made before it are made again in its order, their calls held to the
     frame their plays started on (`holdUntil(time:)`), then an update renders to the playhead the live one settled
     (`suspend(suspendTime:)`) and reads the way back there. An update whose playhead did not move renders nothing, the
@@ -6385,9 +6401,14 @@ path, with `reproducible-float` and `AUDIO_WAV` on.
   - first, the steal rule on its crafted plays;
   - each play reported started on its cue's frame;
   - each shot held to the steal rule, and the first two shots stolen by the fourth and the fifth, and no other play;
-  - the render heard, its loudest sample above 0.05 and at most 1 (0.3844665), so a silent or clipped render cannot be
+  - the render heard, its loudest sample above 0.05 and at most 1 (0.58443344), so a silent or clipped render cannot be
     written as its golden;
-  - the render to its golden, `47209a56…ec85`, on all four legs;
+  - the render to its golden, `288460cf…5d8a`, on all four legs;
+  - each of its six uses heard (`usesHeard`): the scene is rendered without it, and the two are the same to the bit up
+    to the landing of the first cue it changes and apart before the next one lands, and the scene is louder for it, or
+    quieter, by 0.1 dB or more over the cue where it is heard clearest. The key's 2.09 dB quieter over cue 6, a step
+    with three shots sounding; the send's 0.84 louder and the fight's 0.45 over cue 3, the first shot; and over cue 9,
+    the first step after the shots, the gunfire's 0.53 quieter, the surface's 1.07 louder and the pace's 2.73;
   - then five crafted landings: the last cue 40 quanta late renders 149,120 frames, 40 quanta past the scripted scene,
     its last step heard past frame 144,000 and its last quantum silent; cues 4 to 8 made before one update, at the
     eighth's 62,464, so the fifth shot steals the second before either starts, each play reported started at 62,464, the
@@ -6403,7 +6424,9 @@ path, with `reproducible-float` and `AUDIO_WAV` on.
     playheads 0, 29,440, 58,880, 88,320, 117,632, 146,816, 176,640 and 205,952, its cues made before its third to its
     seventh updates and starting at the playheads they settled. Its mixer still held the first three shots when the
     fourth and the fifth were made, so the replay steals cues 3 and 4 by 7 and 8, as the run did, where a render from
-    its landings alone, reading ends every quantum, steals none. The same run recorded with no steal is refused for cue
+    its landings alone, reading ends every quantum, steals none. Recorded with its last six cues reading the shots at
+    −14 dB, it renders another cue 9, whose step is dulled; recorded with no level for its last cue, it is refused for
+    it. The same run recorded with no steal is refused for cue
     3's steal, and recorded with cue 12 started on frame 176,700, which a play held there starts on the quantum after,
     for cue 12's start.
 - **`sfx live`, natively** (decisions 89, 111 and 124):
@@ -6526,7 +6549,8 @@ path, with `reproducible-float` and `AUDIO_WAV` on.
   - its memory is drawn from a counted `AudioMemory` (decision 36) in three parts, each held to the record a pointer
     width as the loop's is: the offline context's at the scene's options, which is everything out at the render's end
     that is no other part's, so what its graph still holds for the plays and what a render kept show as its growth; its
-    mixer's, with the scene's buses, sounds and emitters, the walker and the bed's; and its seven sounds' buffers'. The
+    mixer's, with the scene's buses, sends, snapshot, game parameters, sounds and emitters, the walker and the bed's;
+    and its seven sounds' buffers'. The
     render's own output is apart. The run also says what was drawn while the scene played and held at its end, and the
     most out at once;
   - `Scene.update` reads the start of each play not yet read and passes over the rest, so an update's own cost stays the
@@ -9580,3 +9604,22 @@ What they changed:
   read before the game parameters moved.
 - **What reaches the update** (3): a curve set, or what the list has to do, not passed on; and its visits uncounted.
 - **The list** (3): one whose node is gone kept; a second curve beside the first; and its place not asked for.
+
+### `examples/sfx`'s uses of the mix (AUD-30's second part, step 6f, decision 133, 2026-12-28)
+
+Each of the six lines `sfx offline` says of a use was red on the scene as it was before them, which none changed.
+
+**70 mutations of the scene, its records and its harness: 70 caught** (`.scratch/6f/mutate.py`, the example built
+natively in debug, then `offline`, `live` and `live --hitch 200`), none missed. 39 are caught by a line of the harness,
+and 31, each a number of a setting or a curve another, by the golden alone.
+
+What they changed:
+- **The scene's settings and its script:** the key, the send, the fight and the gunfire's curve, each setting of theirs
+  another, unset, or on another bus or parameter; the fight never started, or stopped where it starts; the gravel and
+  each run, at another cue or none; and the walker's velocity none, half, or the listener's.
+- **What a cue reads of the meter:** silence read as loud, or as another level than the parameter's least; and the shots
+  not metered.
+- **The records:** a curve, a label or a parameter lost or another; and the scene's shelf answering one for the other.
+- **What a live run keeps:** the shots' level not kept, dropped, or each cue's another's; a run short of one taken; and
+  a replay reading its own meter.
+- **The harness's own:** each use not left out, or another in its place.

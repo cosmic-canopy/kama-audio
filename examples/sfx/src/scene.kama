@@ -4,26 +4,37 @@
 // - Its sounds are seven WAVs in assets/, mono, 16-bit, 48 kHz, written once by tools/make-wavs.mjs: four footsteps, two
 //   shots and the bed, decoded by decodeAudioData, which the program turns on with AUDIO_WAV (decision 83).
 // - Its three sounds are defined in assets/sounds.json (AUD-30's step 4b, decision 127), a SoundRecord each, read
-//   strictly by std's JSON reader and made by Sound.fromRecord through the scene's shelf: the WAVs by their files' names
-//   and its two buses, "steps" and "shots".
+//   strictly by std's JSON reader and made by Sound.fromRecord through the scene's shelf: the WAVs by their files'
+//   names, its two buses, "steps" and "shots", and the two game parameters the step's curves read. Its three game
+//   parameters are there too, a GameParameterRecord each.
 // - Its mixer: 64 voices, its picks drawn from a fixed seed, so one script picks, pitches and levels the same on every
-//   leg; two buses under its master, the steps' at 0.8 and the shots' at 0.5. The steps' bus carries two effects
-//   (AUD-30's step 5c, decision 129), a lowpass at 3 kHz and a stereo panner at -0.25, a little to the left, so every
-//   step is heard through Web Audio's filter and its panner before the bus's level and its duck; the scene drops its
-//   handles to them once they are added, and the bus holds them. Its master carries a compressor at Web Audio's
-//   defaults (AUD-30's step 5d, decision 131), WebKit's kernel as Chromium has it, so the whole mix is heard through it
-//   before the destination, where a game puts its master compressor.
+//   leg; two buses under its master, the steps' at 0.8 and the shots' at 0.5. The steps' bus carries three effects
+//   (AUD-30's step 5c, decision 129), a lowpass at 3 kHz, a stereo panner at -0.25, a little to the left, and the
+//   compressor the shots key, so every step is heard through them before the bus's level; the scene drops its handles
+//   to them once they are added, and the bus holds them. Its master carries a compressor at Web Audio's defaults
+//   (AUD-30's step 5d, decision 131), WebKit's kernel as Chromium has it, so the whole mix is heard through it before
+//   the destination, where a game puts its master compressor.
 // - A step: the four footsteps as variations, never the last twice running, each play's pitch drawn within 50 cents
 //   and its level within 2 dB either way, placed, played at the walker, an emitter moved first to the step's place on
 //   a circle of 2 m around where the listener starts, a step every 0.4 s.
 // - A shot: the two shots as variations, placed, played at a fixed place, at most 3 at once, the oldest stolen past
 //   that: five shots 22 quanta apart, so the fourth and the fifth take the first and the second, each still playing.
-// - The steps' bus ducks to 0.3 at the first shot and is restored at the step after the shots ended, and the listener
-//   moves once, near the end. Each change is made in a cue with a play, so it lands in the quantum the play starts in,
-//   which the mixer reports (decision 111).
+// - Its uses of the mix (AUD-30's step 6f, decision 133), each heard by the harness against the scene without it
+//   (src/harness.kama's `usesHeard`):
+//   - a key: the shots' bus into the compressor on the steps', so each shot lowers the steps by itself, and they come
+//     back as it ends;
+//   - a send: a quarter of the shots into a bus that squeezes them hard, mixed back under them, so a shot is bigger;
+//   - a snapshot, the fight, from the first shot to the step after the shots ended: the steps 4 dB down, the squeezed
+//     shots 6 dB up;
+//   - two game parameters the program sets: how loud the shots are, their bus's meter read at each cue, which closes
+//     the steps' lowpass, as ears are after gunfire; and the surface underfoot, the walker's own, concrete and then
+//     gravel, which the step's sound follows;
+//   - one the mixer works out: the walker's own speed, its step louder as it runs.
+// - The listener moves once, near the end. Each change is made in a cue with a play, so it lands in the quantum the
+//   play starts in, which the mixer reports (decision 111).
 // - A bed (AUD-30's step 3b, decisions 116 and 126): a loop of 0.5 s on the master, its own sound, played at an emitter
 //   4 m behind the listener with the first step, its emitter moved 2 km off with the first shot, so it is heard below
-//   -60 dB and goes virtual, and back with the step that restores the steps' bus, so it comes back where its clock
+//   -60 dB and goes virtual, and back with the step that ends the fight, so it comes back where its clock
 //   says, through its loop, and stopped with the last step. Each move is made in a cue with a play, as the changes are,
 //   so its fade out and its return land in the quantum that play starts in. It is played twice with the first step, as
 //   a game's two triggers of one ambience in one frame, and its cooldown of 1 s (AUD-30's step 4a, decision 127) refuses
@@ -40,17 +51,19 @@ import {
     audio::AudioError, audio::BaseAudioContext, audio::OfflineAudioContext, audio::OfflineAudioContextOptions,
     audio::RenderRequest, audio::RenderStatus, audio::BiquadFilterNode, audio::BiquadFilterOptions,
     audio::StereoPannerNode, audio::StereoPannerOptions, audio::DynamicsCompressorNode, audio::DynamicsCompressorOptions,
+    audio::MakeupGainOptions, audio::AudioParam, audio::MeterOptions, audio::sound::decibelsOf,
     audio::sound::Mixer, audio::sound::MixerOptions, audio::sound::Refusal, audio::sound::Sound,
     audio::sound::Voice, audio::sound::Emitter, audio::sound::EmitterOptions, audio::sound::Bus, audio::sound::BusOptions,
-    audio::sound::SoundRecord, audio::sound::SoundAssets, audio::sound::SoundMixer, audio::sound::GameParameter, std::memory::Owned,
+    audio::sound::SoundRecord, audio::sound::SoundAssets, audio::sound::SoundMixer, audio::sound::GameParameter,
+    audio::sound::GameParameterRecord, audio::sound::CurvePoint, audio::sound::Send, audio::sound::SendOptions,
+    audio::sound::Snapshot, audio::sound::SnapshotOptions, std::memory::Owned,
     std::serialization::text::json::deserializeJsonBuffer,
 };
 
 export {
-    QUANTUM, SCENE_QUANTA, SCENE_FRAMES, CUES, SOUND_FILES, Scene, SceneFiles, SceneSounds, mixerOptions, fileName, soundsDefined,
-    soundsDecoded, scriptedLandings,
-    framesFor, BED_AWAY, BED_BACK, BED_STOP,
-    hitchHeld, hitchCrafted, stealsCrafted, recordHeld, renderScene, replayScene, LiveRun, framesAt,
+    QUANTUM, SCENE_QUANTA, SCENE_FRAMES, CUES, SOUND_FILES, Scene, SceneUse, SceneFiles, SceneSounds, mixerOptions, fileName,
+    soundsDefined, soundsDecoded, scriptedLandings, framesFor, BED_AWAY, BED_BACK, BED_STOP,
+    hitchHeld, hitchCrafted, stealsCrafted, recordHeld, renderScene, renderWithout, replayScene, LiveRun, framesAt,
 };
 
 comptime int64 QUANTUM = 128;
@@ -62,10 +75,14 @@ comptime isize LAST_SHOT = 8;           // the cue of its fifth, which steals it
 comptime isize SHOT_LIMIT = 3;          // the shots held at once, past which a shot steals the oldest: sounds.json's
 comptime uint64 SEED = 2026;            // what its mixer's picks draw from
 comptime float32 STEPS_GAIN = 0.8;
-comptime float32 STEPS_DUCKED = 0.3;
 comptime float32 SHOTS_GAIN = 0.5;
 comptime float32 STEPS_LOWPASS = 3000;  // the steps' bus's lowpass, in Hz, at Web Audio's default Q of 1
+comptime float32 STEPS_DULLED = 900;    // where the loudest shots close it to
 comptime float32 STEPS_PAN = -0.25;     // and its stereo panner, a little to the left
+comptime float32 PUNCH = 0.25;          // the shots' send into the bus that squeezes them
+comptime float32 WALK = 1.5;            // the walker's two paces, in m/s
+comptime float32 RUN = 4;
+comptime float32 CIRCLE = 2;            // the circle it walks, 2 m out, around where the listener starts
 comptime float32 LISTENER_X = 1;        // where the listener moves, 1 m to the right
 comptime float32 DIAGONAL = 1.4142135;  // the circle's 45 degrees, 2 m out: 2 / √2
 comptime isize SOUND_FILES = 7;         // the four steps', the two shots' and the bed's
@@ -73,16 +90,20 @@ comptime float32 BED_NEAR = 4;          // the bed's emitter, 4 m behind the lis
 comptime float32 BED_FAR = 2000;        // and 2 km off, where it is heard 66 dB below its level, at 0, 0, BED_FAR
 comptime int64 BED_LOOP = 24000;        // the bed's frames, its loop
 comptime isize BED_AWAY = 3;            // the cue that moves the bed off, the first shot's
-comptime isize BED_BACK = 10;           // the cue that brings it back, the step that restores the steps' bus
+comptime isize BED_BACK = 10;           // the cue that brings it back, the step that ends the fight
 comptime isize BED_STOP = 12;           // the cue that stops it, the last step's
 
-// The scene's three sounds as data (AUD-30's second part, step 4b; decision 127): assets/sounds.json, a record of each,
-// its options, its bus by name and its variations by their files' names. Each is given, or the read is refused.
+// The scene's three sounds and its three game parameters as data (AUD-30's second part, steps 4b and 6f; decisions 127
+// and 133): assets/sounds.json, a record of each, a sound's options, its bus by name, its curves by their parameters'
+// and its variations by their files' names. Each is given, or the read is refused.
 @generate(Serializable, Deserializable)
 type resource SceneSounds {
     @field SoundRecord footstep = SoundRecord.make();
     @field SoundRecord gunshot = SoundRecord.make();
     @field SoundRecord bed = SoundRecord.make();
+    @field GameParameterRecord surface = GameParameterRecord.make();    // what the walker steps on, by its labels
+    @field GameParameterRecord pace = GameParameterRecord.make();       // how fast it goes, the mixer's to work out
+    @field GameParameterRecord gunfire = GameParameterRecord.make();    // how loud the shots last were, in dB
 
     public ctor make() {}
 
@@ -100,9 +121,24 @@ type resource SceneSounds {
     public unsafe fn Result<Sound, AudioError> bedIn(SoundMixer mixer, SoundAssets assets) {
         return Sound.fromRecord(mixer: mixer, record: this.bed, assets: assets);
     }
+
+    // The surface underfoot in `mixer`, as its record defines it.
+    public unsafe fn Result<GameParameter, AudioError> surfaceIn(SoundMixer mixer) {
+        return GameParameter.fromRecord(mixer: mixer, record: this.surface);
+    }
+
+    // The walker's pace in `mixer`, as its record defines it.
+    public unsafe fn Result<GameParameter, AudioError> paceIn(SoundMixer mixer) {
+        return GameParameter.fromRecord(mixer: mixer, record: this.pace);
+    }
+
+    // The shots' loudness in `mixer`, as its record defines it.
+    public unsafe fn Result<GameParameter, AudioError> gunfireIn(SoundMixer mixer) {
+        return GameParameter.fromRecord(mixer: mixer, record: this.gunfire);
+    }
 }
 
-// The scene's files: its seven sounds decoded, in fileName's order, and their records, read from assets/sounds.json.
+// The scene's files: its seven sounds decoded, in fileName's order, and the records of assets/sounds.json.
 // One is read once, and each scene made from it takes copies of its buffers.
 type resource SceneFiles {
     DynamicArray<AudioBuffer> buffers;
@@ -130,16 +166,27 @@ type resource SceneFiles {
     public unsafe fn Result<Sound, AudioError> bedIn(SoundMixer mixer, SoundAssets assets) {
         return this.defined.bedIn(mixer: mixer, assets: assets);
     }
+
+    // The surface underfoot in `mixer`, as its record defines it.
+    public unsafe fn Result<GameParameter, AudioError> surfaceIn(SoundMixer mixer) { return this.defined.surfaceIn(mixer: mixer); }
+
+    // The walker's pace in `mixer`, as its record defines it.
+    public unsafe fn Result<GameParameter, AudioError> paceIn(SoundMixer mixer) { return this.defined.paceIn(mixer: mixer); }
+
+    // The shots' loudness in `mixer`, as its record defines it.
+    public unsafe fn Result<GameParameter, AudioError> gunfireIn(SoundMixer mixer) { return this.defined.gunfireIn(mixer: mixer); }
 }
 
-// What a scene hands `Sound.fromRecord` (decision 127): its files' buffers by their names and its two buses, "steps"
-// and "shots".
+// What a scene hands `Sound.fromRecord` (decision 127): its files' buffers by their names, its two buses, "steps" and
+// "shots", and the two game parameters the step's curves read, "surface" and "pace".
 type resource SceneShelf implements SoundAssets {
     DynamicArray<AudioBuffer> buffers;
     Bus steps;
     Bus shots;
+    GameParameter surface;
+    GameParameter pace;
 
-    public unsafe ctor of(const ref SceneFiles files, Bus steps, Bus shots) {
+    public unsafe ctor of(const ref SceneFiles files, Bus steps, Bus shots, GameParameter surface, GameParameter pace) {
         this.buffers = DynamicArray::<AudioBuffer>.withCapacity(capacity: SOUND_FILES);
         isize i = 0;
         while (i < SOUND_FILES) {
@@ -148,6 +195,8 @@ type resource SceneShelf implements SoundAssets {
         }
         this.steps = give steps;
         this.shots = give shots;
+        this.surface = give surface;
+        this.pace = give pace;
     }
 
     public fn Optional<AudioBuffer> bufferNamed(const ref string name) {
@@ -166,14 +215,27 @@ type resource SceneShelf implements SoundAssets {
         return Optional::None;
     }
 
-    public fn Optional<GameParameter> parameterNamed(const ref string name) { return Optional::None; }
+    public fn Optional<GameParameter> parameterNamed(const ref string name) {
+        if (name == "surface") { return Optional::Some(value: copy this.surface); }
+        if (name == "pace") { return Optional::Some(value: copy this.pace); }
+        return Optional::None;
+    }
 }
 
 // Whether `e` is a cooldown's refusal (decision 127).
 fn bool tooSoon(AudioError e) { return match (e) { case TooSoon: true; case _: false; }; }
 
+// One of the scene's uses of the mix (AUD-30's step 6f, decision 133), each of which the harness renders the scene
+// without, to hear what it does (`Scene.leaveOut`): the shots' key that ducks the steps, the shots squeezed under
+// themselves by a send, the fight's snapshot, and the steps' tone by the shots' loudness, their sound by the surface
+// and their level by the walker's pace.
+type enum SceneUse { Duck, Punch, Fight, Gunfire, Surface, Pace }
+
 // What a cue does to the bed, before its play: nothing, plays it, moves it off or back, or stops it.
 type enum BedMove { Still, Played, Away, Back, Stopped }
+
+// What a cue does to the fight's snapshot, before its play: nothing, starts it or stops it.
+type enum FightMove { Still, Started, Stopped }
 
 // A cue of the script: the quantum it is scripted at, and what is made there, a play and the changes made before it.
 type value Cue {
@@ -181,7 +243,9 @@ type value Cue {
     public bool shot = false;        // a shot at x, 0, z; else a step at the walker, moved to x, 0, z first
     public float32 x = 0;
     public float32 z = 0;
-    public float32 steps = -1;       // the steps' bus set to this level first, or -1 for none
+    public float32 pace = WALK;      // how fast the walker goes, at a step
+    public bool gravel = false;      // whether a step is on gravel, else on concrete
+    public FightMove fight = FightMove::Still;   // what is done to the fight first
     public bool listener = false;    // the listener moved first, to LISTENER_X, 0, 0
     public BedMove bed = BedMove::Still;   // what is done to the bed first
 
@@ -203,7 +267,8 @@ fn Cue shotAt(int64 quantum, float32 x, float32 z) {
 }
 
 // The script, in the order its cues are made: a step every 150 quanta from quantum 8, round the circle an eighth of a
-// turn a step, and five shots from quantum 400, 22 quanta apart, ahead of the listener.
+// turn a step, and five shots from quantum 400, 22 quanta apart, ahead of the listener. The walker runs at the two
+// steps after the first shot and walks again once clear, and from the first step after the shots it is on gravel.
 fn DynamicArray<Cue> script() {
     DynamicArray<Cue> s = DynamicArray::<Cue>.empty();
     Cue first = stepAt(quantum: 8, x: 2, z: 0);
@@ -211,24 +276,32 @@ fn DynamicArray<Cue> script() {
     s.add(item: first);
     s.add(item: stepAt(quantum: 158, x: DIAGONAL, z: -DIAGONAL));
     s.add(item: stepAt(quantum: 308, x: 0, z: -2));
-    Cue duck = shotAt(quantum: 400, x: 3, z: -2);
-    duck.steps = STEPS_DUCKED;
-    duck.bed = BedMove::Away;
-    s.add(item: duck);
+    Cue fight = shotAt(quantum: 400, x: 3, z: -2);
+    fight.fight = FightMove::Started;
+    fight.bed = BedMove::Away;
+    s.add(item: fight);
     s.add(item: shotAt(quantum: 422, x: -2, z: -3));
     s.add(item: shotAt(quantum: 444, x: 1, z: -4));
-    s.add(item: stepAt(quantum: 458, x: -DIAGONAL, z: -DIAGONAL));
+    Cue runs = stepAt(quantum: 458, x: -DIAGONAL, z: -DIAGONAL);
+    runs.pace = RUN;
+    s.add(item: runs);
     s.add(item: shotAt(quantum: 466, x: -3, z: -1));
     s.add(item: shotAt(quantum: 488, x: 2, z: -2));
-    s.add(item: stepAt(quantum: 608, x: -2, z: 0));
-    Cue restore = stepAt(quantum: 758, x: -DIAGONAL, z: DIAGONAL);
-    restore.steps = STEPS_GAIN;
-    restore.bed = BedMove::Back;
-    s.add(item: restore);
+    Cue off = stepAt(quantum: 608, x: -2, z: 0);
+    off.pace = RUN;
+    off.gravel = true;
+    s.add(item: off);
+    Cue clear = stepAt(quantum: 758, x: -DIAGONAL, z: DIAGONAL);
+    clear.gravel = true;
+    clear.fight = FightMove::Stopped;
+    clear.bed = BedMove::Back;
+    s.add(item: clear);
     Cue moves = stepAt(quantum: 908, x: 0, z: 2);
+    moves.gravel = true;
     moves.listener = true;
     s.add(item: moves);
     Cue last = stepAt(quantum: 1058, x: DIAGONAL, z: DIAGONAL);
+    last.gravel = true;
     last.bed = BedMove::Stopped;
     s.add(item: last);
     return s;
@@ -482,21 +555,35 @@ fn DynamicArray<int64> copyOf(const ref DynamicArray<int64> from) {
     return to;
 }
 
+// A copy of `from`, the shots' levels.
+fn DynamicArray<float32> levelsOf(const ref DynamicArray<float32> from) {
+    DynamicArray<float32> to = DynamicArray::<float32>.empty();
+    isize i = 0;
+    while (i < from.length()) {
+        to.add(item: from[i]);
+        i = i + 1;
+    }
+    return to;
+}
+
 // What a live run's updates did (decision 124), for `replayScene` to make again: the playhead each update settled, in
-// order, and for each cue the update it was made before, counted from 0, the frame its play started on, and the cue
-// whose play stole it, or -1.
+// order, and for each cue the update it was made before, counted from 0, the frame its play started on, the cue whose
+// play stole it, or -1, and the shots' level it read, in dB, which is the audio side's as that update found it and not
+// the replay's to work out (AUD-30's step 6f).
 type resource LiveRun {
     DynamicArray<int64> heads;
     DynamicArray<int64> madeIn;
     DynamicArray<int64> starts;
     DynamicArray<int64> stolenBy;
+    DynamicArray<float32> heard;
 
     public ctor of(DynamicArray<int64> heads, DynamicArray<int64> madeIn, DynamicArray<int64> starts,
-                   DynamicArray<int64> stolenBy) {
+                   DynamicArray<int64> stolenBy, DynamicArray<float32> heard) {
         this.heads = give heads;
         this.madeIn = give madeIn;
         this.starts = give starts;
         this.stolenBy = give stolenBy;
+        this.heard = give heard;
     }
 
     // A run with no update and no cue, as one is before it is played.
@@ -505,6 +592,7 @@ type resource LiveRun {
         this.madeIn = DynamicArray::<int64>.empty();
         this.starts = DynamicArray::<int64>.empty();
         this.stolenBy = DynamicArray::<int64>.empty();
+        this.heard = DynamicArray::<float32>.empty();
     }
 
     public const fn isize updates() { return this.heads.length(); }
@@ -512,10 +600,11 @@ type resource LiveRun {
     // The playhead update `update` settled.
     public const fn int64 playheadOf(isize update) { return this.heads[update]; }
 
-    // The cues it made, each with its update, its start and its steal; -1 when its lists disagree on how many.
+    // The cues it made, each with its update, its start, its steal and what it read; -1 when its lists disagree on how
+    // many.
     public const fn isize cues() {
         isize n = this.starts.length();
-        return this.madeIn.length() == n && this.stolenBy.length() == n ? n : -1;
+        return this.madeIn.length() == n && this.stolenBy.length() == n && this.heard.length() == n ? n : -1;
     }
 
     public const fn int64 madeBefore(isize cue) { return this.madeIn[cue]; }
@@ -524,15 +613,82 @@ type resource LiveRun {
 
     public const fn int64 stolenOf(isize cue) { return this.stolenBy[cue]; }
 
+    // The shots' level each cue read, in the script's order.
+    public const fn DynamicArray<float32> levels() { return levelsOf(from: this.heard); }
+
     // The frame each cue's play started on, in the script's order.
     public const fn DynamicArray<int64> landings() { return copyOf(from: this.starts); }
+}
+
+// The shots' key: a compressor on `steps` that reads `shots` in place of the steps, so each shot lowers them by itself,
+// 8 to 10 dB while it sounds, and they come back 0.2 s after it (decision 133). Its hold on them is the key's level.
+unsafe fn Result<Send, AudioError> duckOf(BaseAudioContext context, ref Bus steps, ref Bus shots) {
+    DynamicsCompressorOptions o = DynamicsCompressorOptions.make();
+    o.key = true;
+    o.threshold = -40;
+    o.knee = 0;
+    o.ratio = 2;
+    o.attack = 0.005;
+    o.release = 0.2;
+    o.makeupGain = MakeupGainOptions::Value(decibels: 0);
+    Result<DynamicsCompressorNode, AudioError> made = DynamicsCompressorNode.make(context: context, options: o);
+    DynamicsCompressorNode duck = match (give made) { case Ok(value: n): give n; case Err(error: e): { return Result::Err(error: e); } };
+    Result<Unit, AudioError> added = steps.addEffect(node: duck);
+    match (added) { case Ok(value: u): {} case Err(error: e): { return Result::Err(error: e); } };
+    return shots.addKey(effect: duck, on: steps, options: SendOptions.make());
+}
+
+// The shots' send: some of them into a bus of its own under `master`, squeezed hard there and mixed back under them, so
+// a shot is bigger and no louder at its peak (decision 133). A bus with a reverb would take its place; the package has
+// none yet (AUD-30's step 10).
+unsafe fn Result<Send, AudioError> punchOf(SoundMixer mixer, BaseAudioContext context, ref Bus master, ref Bus shots) {
+    Result<Bus, AudioError> madeBus = Bus.make(mixer: mixer, parent: master, options: BusOptions.make());
+    Bus squeezed = match (give madeBus) { case Ok(value: b): give b; case Err(error: e): { return Result::Err(error: e); } };
+    DynamicsCompressorOptions o = DynamicsCompressorOptions.make();
+    o.threshold = -40;
+    o.ratio = 20;
+    Result<DynamicsCompressorNode, AudioError> made = DynamicsCompressorNode.make(context: context, options: o);
+    DynamicsCompressorNode squeeze = match (give made) { case Ok(value: n): give n; case Err(error: e): { return Result::Err(error: e); } };
+    Result<Unit, AudioError> added = squeezed.addEffect(node: squeeze);
+    match (added) { case Ok(value: u): {} case Err(error: e): { return Result::Err(error: e); } };
+    SendOptions some = SendOptions.make();
+    some.level = PUNCH;
+    return shots.addSend(to: squeezed, options: some);
+}
+
+// The fight, a snapshot from the first shot until the walker is clear (decision 133): the steps 4 dB down and the
+// squeezed shots 6 dB up, on in 0.05 s and off in 0.3.
+unsafe fn Result<Snapshot, AudioError> fightOf(SoundMixer mixer, ref Bus steps, ref Send punch) {
+    SnapshotOptions o = SnapshotOptions.make();
+    o.fadeIn = 0.05;
+    o.fadeOut = 0.3;
+    Result<Snapshot, AudioError> made = Snapshot.make(mixer: mixer, options: o);
+    Snapshot fight = match (give made) { case Ok(value: s): give s; case Err(error: e): { return Result::Err(error: e); } };
+    Result<Unit, AudioError> lowers = fight.setBus(bus: steps, decibels: -4);
+    match (lowers) { case Ok(value: u): {} case Err(error: e): { return Result::Err(error: e); } };
+    Result<Unit, AudioError> raises = fight.setSend(send: punch, decibels: 6);
+    match (raises) { case Ok(value: u): {} case Err(error: e): { return Result::Err(error: e); } };
+    return Result::Ok(value: give fight);
+}
+
+// Ears after gunfire: where the steps' lowpass closes to as the shots last heard were louder, from STEPS_LOWPASS at -60
+// dB and under to STEPS_DULLED at -10 and over, late rather than early (decision 133).
+fn DynamicArray<CurvePoint> dulledBy() {
+    DynamicArray<CurvePoint> points = DynamicArray::<CurvePoint>.empty();
+    points.add(item: CurvePoint.bent(at: -60, to: STEPS_LOWPASS, bend: -0.3));
+    points.add(item: CurvePoint.of(at: -10, to: STEPS_DULLED));
+    return points;
 }
 
 // The scene over a mixer of either context, made by its script a cue at a time, and where each play started.
 type resource Scene<C: BaseAudioContext> {
     Mixer<C> mixer;
-    Bus steps;
-    Bus shots;
+    Bus shots;                       // metered, for how loud the shots last were
+    Send duck;                       // the shots' key into the steps' compressor
+    Send punch;                      // the shots' send into the bus that squeezes them
+    Snapshot fight;
+    GameParameter surface;
+    GameParameter gunfire;
     Sound footstep;
     Sound gunshot;
     Emitter walker;
@@ -545,6 +701,8 @@ type resource Scene<C: BaseAudioContext> {
     DynamicArray<int64> heads;       // the playhead that update settled, or -1 before it
     DynamicArray<int64> madeAt;      // the playhead each was made at, as the update before it settled it
     DynamicArray<int64> stolenBy;    // the cue whose play stole each's, or -1
+    DynamicArray<float32> heard;     // the shots' level each cue read, in dB
+    DynamicArray<float32> told;      // the levels a replay's cues read in place of their own, its run's, or none
     DynamicArray<int64> shotsHeld;   // the shots' cues the mixer held after the latest shot's play, in the order made
     DynamicArray<int64> playheads;   // the playhead each update settled, in order
     isize settled;                   // the cues before it have their playhead and their start read
@@ -557,11 +715,15 @@ type resource Scene<C: BaseAudioContext> {
     string bedOff;                   // how its clock first read other than its frames since its start, or ""
     string bedAgain;                 // how the bed's second play with the first step answered, where TooSoon was due, or ""
 
-    private ctor of(Mixer<C> mixer, Bus steps, Bus shots, Sound footstep, Sound gunshot, Emitter walker, Sound bedSound,
-                    Emitter bedAt) {
+    private ctor of(Mixer<C> mixer, Bus shots, Send duck, Send punch, Snapshot fight, GameParameter surface, GameParameter gunfire,
+                    Sound footstep, Sound gunshot, Emitter walker, Sound bedSound, Emitter bedAt) {
         this.mixer = give mixer;
-        this.steps = give steps;
         this.shots = give shots;
+        this.duck = give duck;
+        this.punch = give punch;
+        this.fight = give fight;
+        this.surface = give surface;
+        this.gunfire = give gunfire;
         this.footstep = give footstep;
         this.gunshot = give gunshot;
         this.walker = give walker;
@@ -574,6 +736,8 @@ type resource Scene<C: BaseAudioContext> {
         this.heads = DynamicArray::<int64>.empty();
         this.madeAt = DynamicArray::<int64>.empty();
         this.stolenBy = DynamicArray::<int64>.empty();
+        this.heard = DynamicArray::<float32>.empty();
+        this.told = DynamicArray::<float32>.empty();
         this.shotsHeld = DynamicArray::<int64>.empty();
         this.playheads = DynamicArray::<int64>.empty();
         this.settled = 0;
@@ -587,8 +751,8 @@ type resource Scene<C: BaseAudioContext> {
         this.bedAgain = "";
     }
 
-    // The scene's buses, sounds and walker made over `mixer`, from `sounds` as soundsDecoded gives them; or the first
-    // refusal.
+    // The scene's buses, its uses of the mix, its sounds and its walker made over `mixer`, from `sounds` as
+    // soundsDecoded gives them; or the first refusal.
     public unsafe ctor Result<Scene<C>, AudioError> make(Mixer<C> mixer, ref SceneFiles sounds) {
         Mixer<C> m = give mixer;
         Bus master = m.master();
@@ -605,6 +769,7 @@ type resource Scene<C: BaseAudioContext> {
         panOptions.pan = STEPS_PAN;
         Result<StereoPannerNode, AudioError> madePan = StereoPannerNode.make(context: m.context(), options: panOptions);
         StereoPannerNode pan = match (give madePan) { case Ok(value: n): give n; case Err(error: e): { return Result::Err(error: e); } };
+        AudioParam cutoff = low.frequency();
         Result<Unit, AudioError> addedLow = steps.addEffect(node: low);
         match (addedLow) { case Ok(value: u): {} case Err(error: e): { return Result::Err(error: e); } };
         Result<Unit, AudioError> addedPan = steps.addEffect(node: pan);
@@ -617,9 +782,25 @@ type resource Scene<C: BaseAudioContext> {
         match (addedCompressor) { case Ok(value: u): {} case Err(error: e): { return Result::Err(error: e); } };
         BusOptions shotsLevel = BusOptions.make();
         shotsLevel.gain = SHOTS_GAIN;
+        shotsLevel.meter = Optional::Some(value: MeterOptions.make());
         Result<Bus, AudioError> madeShots = Bus.make(mixer: m, parent: master, options: shotsLevel);
         Bus shots = match (give madeShots) { case Ok(value: b): give b; case Err(error: e): { return Result::Err(error: e); } };
-        SceneShelf shelf = SceneShelf.of(files: sounds, steps: copy steps, shots: copy shots);
+        Result<Send, AudioError> madeDuck = duckOf(context: m.context(), steps: steps, shots: shots);
+        Send duck = match (give madeDuck) { case Ok(value: s): give s; case Err(error: e): { return Result::Err(error: e); } };
+        Result<Send, AudioError> madePunch = punchOf(mixer: m, context: m.context(), master: master, shots: shots);
+        Send punch = match (give madePunch) { case Ok(value: s): give s; case Err(error: e): { return Result::Err(error: e); } };
+        Result<Snapshot, AudioError> madeFight = fightOf(mixer: m, steps: steps, punch: punch);
+        Snapshot fight = match (give madeFight) { case Ok(value: s): give s; case Err(error: e): { return Result::Err(error: e); } };
+        Result<GameParameter, AudioError> madeSurface = sounds.surfaceIn(mixer: m);
+        GameParameter surface = match (give madeSurface) { case Ok(value: p): give p; case Err(error: e): { return Result::Err(error: e); } };
+        Result<GameParameter, AudioError> madePace = sounds.paceIn(mixer: m);
+        GameParameter pace = match (give madePace) { case Ok(value: p): give p; case Err(error: e): { return Result::Err(error: e); } };
+        Result<GameParameter, AudioError> madeGunfire = sounds.gunfireIn(mixer: m);
+        GameParameter gunfire = match (give madeGunfire) { case Ok(value: p): give p; case Err(error: e): { return Result::Err(error: e); } };
+        DynamicArray<CurvePoint> dulled = dulledBy();
+        Result<Unit, AudioError> dulls = m.setParamCurve(param: cutoff, parameter: gunfire, points: dulled.view());
+        match (dulls) { case Ok(value: u): {} case Err(error: e): { return Result::Err(error: e); } };
+        SceneShelf shelf = SceneShelf.of(files: sounds, steps: give steps, shots: copy shots, surface: copy surface, pace: give pace);
         Result<Sound, AudioError> madeStep = sounds.footstepIn(mixer: m, assets: shelf);
         Sound footstep = match (give madeStep) { case Ok(value: s): give s; case Err(error: e): { return Result::Err(error: e); } };
         Result<Sound, AudioError> madeShot = sounds.gunshotIn(mixer: m, assets: shelf);
@@ -630,7 +811,8 @@ type resource Scene<C: BaseAudioContext> {
         Sound bed = match (give madeBed) { case Ok(value: s): give s; case Err(error: e): { return Result::Err(error: e); } };
         Result<Emitter, AudioError> madeBedAt = Emitter.make(mixer: m, options: EmitterOptions.make());
         Emitter bedAt = match (give madeBedAt) { case Ok(value: w): give w; case Err(error: e): { return Result::Err(error: e); } };
-        return Result::Ok(value: Scene.of(mixer: give m, steps: give steps, shots: give shots, footstep: give footstep,
+        return Result::Ok(value: Scene.of(mixer: give m, shots: give shots, duck: give duck, punch: give punch, fight: give fight,
+                                          surface: give surface, gunfire: give gunfire, footstep: give footstep,
                                           gunshot: give gunshot, walker: give walker, bedSound: give bed, bedAt: give bedAt));
     }
 
@@ -650,6 +832,34 @@ type resource Scene<C: BaseAudioContext> {
             t = t + 1;
         }
     }
+
+    // The scene played without `use`, asked before any cue is made: "", or why it could not be. The key's or the send's
+    // level is 0; or the script's cues change nothing of it, the shots read as silent.
+    public fn string leaveOut(SceneUse use) {
+        Result<Unit, AudioError> left = match (use) {
+            case Duck: this.duck.setLevel(gain: 0);
+            case Punch: this.punch.setLevel(gain: 0);
+            case _: Result::Ok(value: Unit::Unit);
+        };
+        isize i = 0;
+        while (i < this.cues.length()) {
+            Cue c = this.cues[i];
+            match (use) {
+                case Fight: { c.fight = FightMove::Still; }
+                case Surface: { c.gravel = false; }
+                case Pace: { c.pace = WALK; }
+                case Gunfire: { this.told.add(item: this.gunfire.minimum()); }
+                case _: {}
+            };
+            this.cues[i] = c;
+            i = i + 1;
+        }
+        return match (left) { case Ok(value: u): ""; case Err(error: e): e.message(); };
+    }
+
+    // The scene made a replay's, before any cue is made: each cue reads the shots as loud as `run`'s cue read them, in
+    // place of the meter (`shotsHeard`).
+    public fn void hearAs(const ref LiveRun run) { this.told = run.levels(); }
 
     // The context its mixer owns.
     public fn ref C context() { return this.mixer.context(); }
@@ -705,10 +915,15 @@ type resource Scene<C: BaseAudioContext> {
 
     // The cue's changes, then its play: the voice, or the first refusal.
     private unsafe fn Result<Voice, AudioError> perform(Cue cue) {
-        if (cue.steps >= 0) {
-            Result<Unit, AudioError> set = this.steps.setGain(gain: cue.steps);
-            match (set) { case Ok(value: u): {} case Err(error: e): { return Result::Err(error: e); } };
-        }
+        match (cue.fight) {
+            case Still: {}
+            case Started: this.fight.start();
+            case Stopped: this.fight.stop();
+        };
+        float32 level = this.shotsHeard();
+        this.heard.add(item: level);
+        Result<Unit, AudioError> dulls = this.gunfire.setValue(value: level);
+        match (dulls) { case Ok(value: u): {} case Err(error: e): { return Result::Err(error: e); } };
         if (cue.listener) {
             Result<Unit, AudioError> moved = this.mixer.setListenerPosition(x: LISTENER_X, y: 0, z: 0);
             match (moved) { case Ok(value: u): {} case Err(error: e): { return Result::Err(error: e); } };
@@ -718,7 +933,29 @@ type resource Scene<C: BaseAudioContext> {
         if (cue.shot) { return this.mixer.playAtPosition(sound: this.gunshot, x: cue.x, y: 0, z: cue.z); }
         Result<Unit, AudioError> walked = this.walker.setPosition(x: cue.x, y: 0, z: cue.z);
         match (walked) { case Ok(value: u): {} case Err(error: e): { return Result::Err(error: e); } };
+        Result<Unit, AudioError> stepped = this.stepsOn(cue: cue);
+        match (stepped) { case Ok(value: u): {} case Err(error: e): { return Result::Err(error: e); } };
         return this.mixer.playAt(sound: this.footstep, emitter: this.walker);
+    }
+
+    // What the walker's step is on and how fast it goes, along the circle: its own surface, by its label, and its
+    // velocity, which its sound's curves read; or the first refusal.
+    private unsafe fn Result<Unit, AudioError> stepsOn(Cue cue) {
+        string label = cue.gravel ? "gravel" : "concrete";
+        Optional<float32> named = this.surface.valueNamed(label: label);
+        float32 on = match (named) { case Some(value: x): x; case None: { return Result::Err(error: AudioError::NotFound); } };
+        Result<Unit, AudioError> set = this.walker.setParameter(parameter: this.surface, value: on);
+        match (set) { case Ok(value: u): {} case Err(error: e): { return Result::Err(error: e); } };
+        return this.walker.setVelocity(x: cue.pace * cue.z / CIRCLE, y: 0, z: -cue.pace * cue.x / CIRCLE);
+    }
+
+    // How loud the shots are, in dB, for the cue being made: their bus's meter's loudest peak as the last update read
+    // it, the gunfire's least where it is silent; or, in a replay, what its run's cue read (`hearAs`).
+    private fn float32 shotsHeard() {
+        isize cue = this.heard.length();
+        if (cue < this.told.length()) { return this.told[cue]; }
+        float32 peak = match (this.shots.meter()) { case Some(value: m): m.loudestPeak(); case None: 0; };
+        return peak > 0 ? decibelsOf(gain: peak) : this.gunfire.minimum();
     }
 
     // What a cue does to the bed (`BedMove`): it played at its emitter set BED_NEAR behind the listener, its emitter moved
@@ -1003,7 +1240,8 @@ type resource Scene<C: BaseAudioContext> {
     // What its updates did, for the scene to be replayed (decision 124).
     public const fn LiveRun run() {
         return LiveRun.of(heads: copyOf(from: this.playheads), madeIn: copyOf(from: this.madeIn),
-                          starts: copyOf(from: this.started), stolenBy: copyOf(from: this.stolenBy));
+                          starts: copyOf(from: this.started), stolenBy: copyOf(from: this.stolenBy),
+                          heard: levelsOf(from: this.heard));
     }
 
     // "" when each play made the choices `run`'s made, every cue's steal first and then its start, so a choice made from
@@ -1062,7 +1300,8 @@ type resource Scene<C: BaseAudioContext> {
     }
 }
 
-// The name of the file of the scene's three sounds' records, in assets/ beside the WAVs (decision 127).
+// The name of the file of the scene's records, its three sounds' and its three game parameters', in assets/ beside the
+// WAVs (decision 127).
 fn string soundsFile() { return "sounds.json"; }
 
 // The name of sound `index`'s file: the steps', the shots', then the bed's.
@@ -1076,8 +1315,8 @@ fn string fileName(isize index) {
     return "shot-${n}.wav";
 }
 
-// The scene's three sounds' records, assets/sounds.json read through std::asset, strictly, so a field it does not know
-// is refused; or None with why.
+// The scene's three sounds' and three game parameters' records, assets/sounds.json read through std::asset, strictly,
+// so a field it does not know is refused; or None with why.
 unsafe fn Optional<SceneSounds> soundsDefined(ref string why) {
     string name = soundsFile();
     Result<string, IoError> file = readText(name: name);
@@ -1098,8 +1337,8 @@ unsafe fn Optional<SceneSounds> soundsDefined(ref string why) {
     };
 }
 
-// The scene's files: its three sounds' records, then its seven sounds, each read through std::asset and decoded, the
-// four steps', the two shots', then the bed's; or None with why.
+// The scene's files: its sounds' and parameters' records, then its seven sounds, each read through std::asset and
+// decoded, the four steps', the two shots', then the bed's; or None with why.
 unsafe fn Optional<SceneFiles> soundsDecoded(ref string why) {
     Optional<SceneSounds> defined = soundsDefined(why: why);
     SceneSounds records = match (give defined) { case Some(value: d): give d; case None: { return Optional::None; } };
@@ -1212,8 +1451,8 @@ fn Optional<AudioBuffer> renderOf(ref RenderRequest request, ref string why) {
 // an update whose render stops at the playhead that update settled (`suspend`); then the rest rendered in one update.
 // So each play is chosen from what the live mixer had read when it chose, wherever its updates fell, and lands where it
 // landed. An update whose playhead did not move renders nothing, the first renders from where one moved, and those at
-// or past the render's end are passed over. Each play's choices are held to the run's before its bits are (`choicesAs`):
-// the render, or None with why.
+// or past the render's end are passed over. Each cue reads the shots' level the run's read. Each play's choices are
+// held to the run's before its bits are (`choicesAs`): the render, or None with why.
 unsafe fn Optional<AudioBuffer> replayScene(const ref LiveRun run, ref SceneFiles sounds, ref string why) {
     isize cues = run.cues();
     if (cues != CUES) {
@@ -1224,6 +1463,7 @@ unsafe fn Optional<AudioBuffer> replayScene(const ref LiveRun run, ref SceneFile
     int64 frames = framesFor(landings: landings);
     Optional<Scene<OfflineAudioContext>> made = offlineScene(frames: frames, perUpdate: frames, sounds: sounds, why: why);
     Scene<OfflineAudioContext> scene = match (give made) { case Some(value: s): give s; case None: { return Optional::None; } };
+    scene.hearAs(run: run);
     Optional<RenderRequest> request = Optional::None;
     int64 rendered = 0;
     isize u = 0;
@@ -1310,7 +1550,8 @@ unsafe fn Optional<AudioBuffer> replayScene(const ref LiveRun run, ref SceneFile
 
 // The record a scene keeps of its updates (decision 124), held on an offline scene whose updates render 1,024 frames
 // each, three of them, cue 0 made after the first: "" when it holds the playhead each settled, 1,024, 2,048 and 3,072,
-// and cue 0 made before the second, started on 1,024 and stolen by none; or what it holds instead.
+// and cue 0 made before the second, started on 1,024, stolen by none and reading the shots silent; or what it holds
+// instead.
 unsafe fn string recordHeld(ref SceneFiles sounds) {
     string why = "";
     Optional<Scene<OfflineAudioContext>> made = offlineScene(frames: SCENE_FRAMES, perUpdate: 1024, sounds: sounds, why: why);
@@ -1342,6 +1583,9 @@ unsafe fn string recordHeld(ref SceneFiles sounds) {
     if (before != 1 || start != 1024 || by != -1) {
         return "it kept cue 0 made before update ${before}, started on ${start} and stolen by ${by}, where 1, 1024 and -1 were due";
     }
+    DynamicArray<float32> levels = run.levels();
+    float32 level = levels[0];
+    if (level != -80) { return "it kept cue 0 reading the shots at ${level} dB, where the silent meter's -80 was due"; }
     return "";
 }
 
@@ -1368,6 +1612,12 @@ fn string renders(ref Scene<OfflineAudioContext> scene, ref Optional<RenderReque
 // stolen as the scripted frames have them (`stealsScripted`): the golden's path, and its late and stalled scenes'.
 unsafe fn Optional<AudioBuffer> renderScene(const ref DynamicArray<int64> landings, ref SceneFiles sounds,
                                             ref string why) {
+    return renderWithout(landings: landings, sounds: sounds, without: Optional::None, why: why);
+}
+
+// `renderScene`, `without` one of the scene's uses of the mix where it names one.
+unsafe fn Optional<AudioBuffer> renderWithout(const ref DynamicArray<int64> landings, ref SceneFiles sounds,
+                                              Optional<SceneUse> without, ref string why) {
     if (landings.length() != CUES) {
         isize n = landings.length();
         why = "${n} landings were given for the script's ${CUES} cues";
@@ -1376,6 +1626,11 @@ unsafe fn Optional<AudioBuffer> renderScene(const ref DynamicArray<int64> landin
     int64 frames = framesFor(landings: landings);
     Optional<Scene<OfflineAudioContext>> made = offlineScene(frames: frames, perUpdate: QUANTUM, sounds: sounds, why: why);
     Scene<OfflineAudioContext> scene = match (give made) { case Some(value: s): give s; case None: { return Optional::None; } };
+    string left = match (without) { case Some(value: use): scene.leaveOut(use: use); case None: ""; };
+    if (!left.isEmpty()) {
+        why = "the scene could not be made without one of its uses of the mix: " + left;
+        return Optional::None;
+    }
     Result<RenderRequest, AudioError> began = scene.context().startRendering();
     RenderRequest request = match (give began) {
         case Ok(value: q): give q;

@@ -44,30 +44,42 @@ This repository's documents, each to one purpose:
   reasoning;
 - [SPEC.md](SPEC.md) is what is built.
 
-**AUD-30's first part, the sounds an fps needs, is built** (2026-12-16 to 19; ROADMAP.md § NOW; decision 62): sounds and their variations,
-voices with limits and stealing, priority, buses, and an emitter and a listener with equal-power panning and distance
-attenuation, which kyoten's audio module binds. Its questions were answered and it was laid out on 2026-12-16 (decisions
-103 and 104; ROADMAP_DETAIL.md § AUD-30): a `Mixer` owns its context and runs it in one `update()`; a voice is a value
-id safe when stale, an emitter, a bus and a sound counted resources; a limit steals the lowest priority then the
-quietest, a context holds 64 voices, a voice cut short fades over 10 ms, a sound never plays the same variation twice
-running, and levels are linear gains; a node's parameters past two come from a declared pool (decision 105), and its
-attributes are parameters from that pool, set at once and never automated (decision 106). It was built test-first: the pool, the lower tier's `PannerNode`, its parameters and attributes, `AudioListener`, and the panner's
-render, `"equalpower"` and the three distance models, were built on 2026-12-16 (SPEC.md § Space: the panner and the
-listener), and a start at 0, Web Audio's "now", never counted late; then `audio::sound`: its `Mixer`, `Sound`,
-plays, stops with a fade, limits and stealing (steps 1 to 3, 2026-12-16), and the picks drawn from the mixer's seed,
-a play's random pitch and volume, and `Oldest` (step 4, 2026-12-18), and buses under the master, each level gliding
-over 10 ms, a voice weighed through them when the mixer steals (step 5, decision 109, 2026-12-18), emitters and placed
-plays, the listener moved by the mixer, and a steal weighing distance (step 6, decision 110, 2026-12-18), and each
-source's start reported, and `examples/sfx`'s first form, offline to its golden on every leg and live natively and on
-both web routes, held bit for bit to its scene rebuilt from where each play started, its player, its player's web code
-held to its record, its costs measured, the scene's instructions counted on CI's Linux job, and the first part's
-FEATURES rows measured by it (step 7, decision 111, 2026-12-18 and 19), with CI's macOS job's fix: a voice freed
-keeps its start until its slot is freed again, an ended source is silent, and a scene played late is held whole, and
-the hitched run held to what a hitch makes, on the wall clock and the context's own (decision 112, 2026-12-19); and
-AUD-47's first three parts, a hold, a ramp and
-a target from now, each begun where its command lands, the program side placing it there once the snapshot says, and each
-parameter's smoothing time, which makes its `setValue` a ramp from now (decision 108, 2026-12-18). **The second part** was laid out voices first on 2026-12-19 (decisions 114 to 116; ROADMAP_DETAIL.md § AUD-30), and its step 1 is built: a buffer source that starts again once its end is read, its buffer set whenever it is not playing (AUD-50's step 1, decision 115, 2026-12-19); and step 2, the voice pool, was laid out, measured and decided on 2026-12-20 (decisions 117 to 121): the engine keeps its order between quanta, a voice's placement is a 2D-to-3D level inside it, a real voice is one node past Web Audio's, the mixer making one for each at its make, the work of a quantum and of an update follows what changed, and voices fading out play on spare nodes, declared. A start, an end and the mixer's update cost what they change at any capacity declared (AUD-53, 2026-12-21): a start finds its buffer through an index of its samples' address (decision 123), the lifetime walk runs only for a released node and over the released nodes, and an update visits only the voices and voice nodes with work. AUD-43 to AUD-45 shipped on 2026-12-16. The move to kyoten's pin, 0.9.1165, waits for kama's fix of KAMA_GAPS.md
-KAUD-22, as the owner chose on 2026-12-16, its KR-531 port made (`7550801`).
+**AUD-30's first part, the sounds an fps needs, is built** (2026-12-16 to 19; ROADMAP.md § NOW; decision 62): sounds and
+their variations, voices with limits and stealing, priority, buses, and an emitter and a listener with equal-power
+panning and distance attenuation, which kyoten's audio module binds. Its questions were answered and it was laid out on
+2026-12-16 (decisions 103 and 104; ROADMAP_DETAIL.md § AUD-30): a `Mixer` owns its context and runs it in one
+`update()`; a voice is a value id safe when stale, an emitter, a bus and a sound counted resources; a limit steals the
+lowest priority then the quietest, a context holds 64 voices, a voice cut short fades over 10 ms, a sound never plays
+the same variation twice running, and levels are linear gains; a node's parameters past two come from a declared pool
+(decision 105), and its attributes are parameters from that pool, set at once and never automated (decision 106). It was
+built test-first: the pool, the lower tier's `PannerNode`, its parameters and attributes, `AudioListener`, and the
+panner's render, `"equalpower"` and the three distance models, were built on 2026-12-16 (SPEC.md § Space: the panner and
+the listener), and a start at 0, Web Audio's "now", never counted late; then `audio::sound`: its `Mixer`, `Sound`,
+plays, stops with a fade, limits and stealing (steps 1 to 3, 2026-12-16), and the picks drawn from the mixer's seed, a
+play's random pitch and volume, and `Oldest` (step 4, 2026-12-18), and buses under the master, each level gliding over
+10 ms, a voice weighed through them when the mixer steals (step 5, decision 109, 2026-12-18), emitters and placed plays,
+the listener moved by the mixer, and a steal weighing distance (step 6, decision 110, 2026-12-18), and each source's
+start reported, and `examples/sfx`'s first form, offline to its golden on every leg and live natively and on both web
+routes, held bit for bit to its scene rebuilt from where each play started, its player, its player's web code held to
+its record, its costs measured, the scene's instructions counted on CI's Linux job, and the first part's FEATURES rows
+measured by it (step 7, decision 111, 2026-12-18 and 19), with CI's macOS job's fix: a voice freed keeps its start until
+its slot is freed again, an ended source is silent, and a scene played late is held whole, and the hitched run held to
+what a hitch makes, on the wall clock and the context's own (decision 112, 2026-12-19); and AUD-47's first three parts,
+a hold, a ramp and a target from now, each begun where its command lands, the program side placing it there once the
+snapshot says, and each parameter's smoothing time, which makes its `setValue` a ramp from now (decision 108,
+2026-12-18). **The second part** was laid out voices first on 2026-12-19 (decisions 114 to 116; ROADMAP_DETAIL.md §
+AUD-30), and its step 1 is built: a buffer source that starts again once its end is read, its buffer set whenever it is
+not playing (AUD-50's step 1, decision 115, 2026-12-19); and step 2, the voice pool, was laid out, measured and decided
+on 2026-12-20 (decisions 117 to 121): the engine keeps its order between quanta, a voice's placement is a 2D-to-3D level
+inside it, a real voice is one node past Web Audio's, the mixer making one for each at its make, the work of a quantum
+and of an update follows what changed, and voices fading out play on spare nodes, declared. A start, an end and the
+mixer's update cost what they change at any capacity declared (AUD-53, 2026-12-21): a start finds its buffer through an
+index of its samples' address (decision 123), the lifetime walk runs only for a released node and over the released
+nodes, and an update visits only the voices and voice nodes with work. Its steps 3 to 6 are built since: virtual voices,
+a cooldown and sounds as data, the lower tier's effects, and the mix, its sends, keys, snapshots and game parameters
+(decisions 126 to 133, 2026-12-22 to 28), which sfx's scene uses. AUD-43 to AUD-45 shipped on 2026-12-16. The move to
+kyoten's pin, 0.9.1165, waits for kama's fix of KAMA_GAPS.md KAUD-22, as the owner chose on 2026-12-16, its KR-531 port
+made (`7550801`).
 
 **AUD-29, a sample-exact loop, the first slice, shipped on 2026-12-15,** built test-first, depth-first, on the web and
 natively. What it built is SPEC.md; how, session by session, follows.
@@ -1776,23 +1788,38 @@ natively. What it built is SPEC.md; how, session by session, follows.
          over, ran out of memory on wasm. The list is the `Mixer`'s own now, as its snapshots are. Two `mixer drop`
          cases hold a mixer to giving back all it drew, wired eleven ways, whichever goes first. 15 mutations, all
          caught.
+       - **Step 6f built, and step 6 with it: sfx's uses of the mix** (2026-12-28, the owner: "yes, build all five into
+         the sound-effects example"; SPEC.md § `examples/sfx`, decision 133's **sfx's uses**): the shots' bus keys a
+         compressor on the steps', in place of the level the script set by hand; a quarter of the shots into a bus that
+         squeezes them; the fight's snapshot; the shots' meter, read at each cue, closing the steps' lowpass; the
+         walker's own surface, by its labels; and its own speed.
+         - *held by* the harness's `usesHeard`: the scene rendered without each of the six is the scene to the bit up to
+           the first cue that use changes, and quieter or louder after, as it is for, all six red on the scene without
+           them. A live run keeps the shots' level each cue read, and its replay reads that. The golden recorded again,
+           `288460cf…5d8a`, one hash on all four legs, its loudest sample 0.584. 70 mutations, all caught, 31 of them
+           by the golden alone.
+         - *its costs:* sfx's web code 16,000 B more on its page build, 256,764, and 17,327 isolated, 196,730; its
+           mixer 11,774 B more natively and 9,718 on wasm32; and 60,796,052 instructions a second of its audio on
+           aarch64 where 6e2 took 24,788,046, by function about 30 million of it the two compressors' and their libm
+           calls, as the master's took at 5d. The loop's are unchanged.
+         - FEATURES' Meters, Sends and returns, Ducking, Game parameters and Built-in parameters rows are built.
+       - **6f's gate on this Mac,** the leak's fix in it, in four parts at once, 26 min: every step of step 5e's and
+         none failed, two of its 1,458 lines not said, one reworded by 6f and one the loop's times, which warned at a
+         load of 12; 206 new.
+       - **The times owed, taken** at this Mac's floor, a load of about 1.8: sfx's render 2.79 ms of one core a second
+         of audio natively, 3.22 on wasm and 6.49 at -Oz, where it was 1.25, 1.52 and 3.67 before step 6f; the loop's
+         0.063, 0.149 and 0.315, unmoved.
+       - **CI on `9d1fd69`** (run 52336723223): Linux and Windows green, sfx's record holding; macOS never ran, GitHub
+         having no runner for it.
        - **Next:**
-         1. **AUD-30's second part, step 6, built in its parts** (ROADMAP_DETAIL.md § AUD-30, decision 133): 6f, sfx's
-            uses, asked, which turn FEATURES' Sends and returns, Ducking, Game parameters, Built-in parameters and
-            Meters rows built. **6f's proposal, prototyped and put to the owner 2026-12-28** (`.scratch/6f/`, `proto.py`
-            over `0683c33`), each change made in a cue with a play, so a live run still replays to the bit (decision
-            111):
-            - *a key:* the shots' bus lowers the steps' through a compressor on it, 8 to 10 dB while they sound, where
-              the script sets the steps' level by hand now, 8.5 dB, and sets it back;
-            - *a send:* some of the shots into a bus that squeezes them hard, mixed under them, since the reverb most
-              sends carry is step 10's;
-            - *a snapshot:* the fight, from the first shot to the step after them, the steps 4 dB down, the send 6 up;
-            - *a game parameter a bus's meter drives:* how loud the shots last were, read at each cue, closes the steps'
-              lowpass from 3 kHz towards 900 Hz; and one of names, the walker's own surface, concrete then gravel, in
-              the step's record;
-            - *a built-in one:* the walker's own speed, the step louder as it runs, in the step's record too;
-            - *measured:* played live natively, and hitched by 50 and by 200 ms, each run replayed to the bit, once it
-            keeps what each cue read of the meter. sfx's web code 15,252 B more on its page build and 15,516 isolated.
+         1. **CI's count of sfx's instructions on 6f's commit:** Linux is due red on that record alone, at about 2.45
+            times its last. Record it from the job's annotation with that reason. Anything else red is fixed first.
+         2. **AUD-30's second part, step 7, the rest of spatial sound** (ROADMAP_DETAIL.md § AUD-30): cones; air
+            absorption, a lowpass by distance on step 5's biquad; Doppler, `playbackRate` and `detune` a-rate, reading
+            the velocities 6e2 set; head-relative sounds; occlusion and transmission as filters the program sets; the
+            inverse and exponential models held at `maxDistance`, and a distance curve; and several listeners. It is
+            laid out first, from the peers at source as step 6 was (RESEARCH.md § 24.10), and what is the owner's to
+            choose is asked as each part comes.
 
        **At the session of 2026-12-23** (the owner: "lets start the next session", and a summary of what remains for
        audio in kyoten, with an estimate of sessions; asked step 4's three questions, the owner took the recommended

@@ -4,7 +4,14 @@
         "randomVolume": 2,
         "placed": true,
         "bus": "steps",
-        "variations": [{ "name": "step-1.wav" }, { "name": "step-2.wav" }, { "name": "step-3.wav" }, { "name": "step-4.wav" }]
+        "variations": [{ "name": "step-1.wav" }, { "name": "step-2.wav" }, { "name": "step-3.wav" }, { "name": "step-4.wav" }],
+        "gainCurves": [
+            { "parameter": "surface", "points": [{ "label": "concrete", "to": 0 }, { "label": "gravel", "to": 3 }] },
+            { "parameter": "pace", "points": [{ "at": 1.5, "to": 0, "bend": 0.3 }, { "at": 6, "to": 5 }] }
+        ],
+        "pitchCurves": [
+            { "parameter": "surface", "points": [{ "label": "concrete", "to": 0 }, { "label": "gravel", "to": 400 }] }
+        ]
     },
     "gunshot": {
         "voiceLimit": 3,
@@ -20,5 +27,8 @@
         "loop": true,
         "cooldown": 1,
         "variations": [{ "name": "bed.wav" }]
-    }
+    },
+    "surface": { "labels": ["concrete", "gravel"] },
+    "pace": { "type": "SpeedAbsolute" },
+    "gunfire": { "minimum": -80, "maximum": 0, "initial": -80 }
 }

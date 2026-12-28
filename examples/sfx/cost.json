@@ -251,6 +251,14 @@
           "mixer": 409936,
           "buffers": 381560,
           "why": "AUD-30's second part, step 6e2, a voice's speed (decision 133): a velocity of 12 B for each emitter, sfx's two, and for the listener, 32 B in all as their blocks are aligned."
+        },
+        {
+          "date": "2026-12-28",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2930316,
+          "mixer": 421710,
+          "buffers": 381560,
+          "why": "AUD-30's second part, step 6f, its uses of the mix (decision 133): two compressors' state, a bus and two sends, a meter, a snapshot's two changes, three game parameters and their curves. The context's 192 B are the walker's own surface, a list drawn from the mixer's memory at its first set, as the scene plays, which the run counts here."
         }
       ]
     },
@@ -504,6 +512,14 @@
           "mixer": 302816,
           "buffers": 381028,
           "why": "AUD-30's second part, step 6e2, a voice's speed (decision 133): a velocity of 12 B for each emitter, sfx's two, and for the listener, 32 B in all as their blocks are aligned."
+        },
+        {
+          "date": "2026-12-28",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2859808,
+          "mixer": 312534,
+          "buffers": 381028,
+          "why": "AUD-30's second part, step 6f, its uses of the mix (decision 133): two compressors' state, a bus and two sends, a meter, a snapshot's two changes, three game parameters and their curves. The context's 192 B are the walker's own surface, a list drawn from the mixer's memory at its first set, as the scene plays, which the run counts here."
         }
       ]
     }
@@ -679,6 +695,62 @@
             }
           },
           "why": "The times owed since AUD-55 (cc3aa2f), at a load of about 3.4, one compiler of kama's running beside them, 5 runs a leg. Natively up from 1.027 ms to 1.247, traced by timing each commit's build in turn, 7 rounds, on the same afternoon: the last record's commit (ed039e9) reads 1.159 today, so 0.13 of the 0.22 is this Mac's own; an input every bus is made with, for its effects, brings it to 1.341 (step 5c), a compressor on the scene's master to 2.233 (3ce89eb, step 5d), the mix of a node's inputs on plain pointers back to 1.769 (af5daf2, step 6b), AUD-55's vectorized loops to 1.246 (cc3aa2f), and snapshots leave it there (1.248, 54b8359). On wasm 1.440 before and 1.520 now, and at -Oz 5.218 and 3.673, the same two, more work and quicker loops."
+        },
+        {
+          "date": "2026-12-28",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "legs": {
+            "native": {
+              "render": [
+                2.807,
+                2.794,
+                2.797,
+                2.791,
+                2.789
+              ],
+              "decode": [
+                0.002,
+                0.002,
+                0.002,
+                0.002,
+                0.002
+              ]
+            },
+            "wasm": {
+              "render": [
+                3.217,
+                3.196,
+                3.227,
+                3.201,
+                3.237
+              ],
+              "decode": [
+                0.012,
+                0.011,
+                0.011,
+                0.011,
+                0.012
+              ]
+            },
+            "wasm-oz": {
+              "render": [
+                6.518,
+                6.449,
+                6.45,
+                6.486,
+                6.509
+              ],
+              "decode": [
+                0.017,
+                0.015,
+                0.015,
+                0.016,
+                0.016
+              ]
+            }
+          },
+          "why": "AUD-30's second part, step 6 (decision 133), whose uses sfx's scene has since 6f, two compressors, two sends, a meter, a snapshot and three game parameters beside the one compressor it had: 2.45 times the instructions a second of its audio, counted in a container, most of the rise the two compressors' kernels and their libm calls. Taken at this Mac's floor, a load of about 1.8, nothing else of the package's running, 5 runs a leg."
         }
       ]
     }

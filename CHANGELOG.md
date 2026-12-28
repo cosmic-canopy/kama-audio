@@ -5,6 +5,16 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- `examples/sfx`'s scene uses the mix (AUD-30's second part, step 6f, decision 133, 2026-12-28): the shots' bus keys a
+  compressor that lowers the steps, a send squeezes some of the shots under them, a snapshot is on for the fight, the
+  shots' meter dulls the steps through a game parameter, and the step's sound follows the surface and the walker's
+  speed.
+  - `sfx offline` renders the scene without each and holds what it does; its golden is recorded again, and a live run
+    keeps the level each cue read of the meter, so its replay is still the run to the bit.
+  - Its costs: 16,000 B more of web code after brotli on its page build and 17,327 isolated, 11,774 B more of its
+    mixer's memory natively and 9,718 on wasm32; and 2.45 times the instructions a second of its audio, most of them the
+    two compressors' (counted in a Linux container). The loop's are unchanged.
+
 - Fixed: a mixer with a parameter set by `Mixer.setParamCurve` was never freed, nor was its context, however both were
   dropped, so a program that made such a mixer again and again ran out of memory (2026-12-28). Held by two `mixer drop`
   cases, over all that a mixer can be wired with.

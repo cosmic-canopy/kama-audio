@@ -305,7 +305,7 @@ kyoten's fps example (KYR-65).
        it is built. *Built 2026-12-25: its readings held bit for bit at every quantum to the decision's formulas and to
        IEC's fall and the VU's rise, its golden on every leg, a bus's and the master's read as a meter wired by hand
        (SPEC.md § `audio::MeterNode`, § Buses). A parameter the render sets is compared with the value it holds, which
-       a make had left stale. FEATURES' Meters row stays planned until sfx uses one, which is asked.*
+       a make had left stale. sfx uses one in 6f.*
   6. **The mix:** sends and returns, before the fader and after it; ducking, a snapshot on an event and a sidechain
      compressor on a bus; game parameters and built-in parameters (distance, direction, elevation, speed). FEATURES:
      Sends and returns, Ducking, Game parameters, Built-in parameters.
@@ -317,8 +317,7 @@ kyoten's fps example (KYR-65).
        it beside its children; a send into its own bus, or into one whose mix reaches it, is refused, since the graph
        would mute the cycle. A sound's own send, by distance, is step 10's. FEATURES: Sends and returns. *Built
        2026-12-26 (SPEC.md § Sends, § `audio::EffectChain`): each render held to the bit to the same nodes wired by
-       hand, and a voice weighed through its bus's sends, decision 103 amended. FEATURES' row stays planned until sfx
-       uses one, 6f.*
+       hand, and a voice weighed through its bus's sends, decision 103 amended. sfx uses one in 6f.*
      - **6b. the graph's input index, and the compressor's key:** Web Audio's `connect` `input` on the lower tier, each
        of a node's inputs mixed into its own block, which the order, the far side and the rest oracle know; then
        `DynamicsCompressorNode`'s second input, its key, which its detector reads in place of its input, its gain on its
@@ -329,8 +328,7 @@ kyoten's fps example (KYR-65).
        plain pointers, about 23 % off the render's instructions, as the gain's, a buffer's and the panners'
        loops do since the same day, 85 % off what was left of the loop's and 33 % off sfx's. Its second
        half built the same day (SPEC.md § Keys): `Bus.addKey`, a compressor a key feeds staying in its chain, and a
-       voice weighed at no less than what its bus's keys lower, decision 103 amended. FEATURES' Ducking row stays
-       planned until sfx uses one, 6f.*
+       voice weighed at no less than what its bus's keys lower, decision 103 amended. sfx uses one in 6f.*
      - **6c. snapshots, and the duck on an event:** `audio::sound::Snapshot`, level changes in dB on buses and sends
        with a fade in and a fade out, started and stopped by the program or by a bus's voices while any sounds,
        several at once adding in dB, each change sent by the lower tier's ramps from where it lands (decision 108).
@@ -338,8 +336,7 @@ kyoten's fps example (KYR-65).
        *Built 2026-12-27 (SPEC.md § Snapshots, § A change from now): a change is a gain's second parameter, after the
        level the program sets, and a fade is sent whole, a ramp from now and others after it, each corner where a
        fade ends, so the audio side runs it though the program stalls. A snapshot's starts are counted, `stopAll`
-       ending them all, and a voice is weighed by it as far as it has faded. FEATURES' Ducking row stays planned until
-       sfx uses one, 6f.*
+       ending them all, and a voice is weighed by it as far as it has faded. sfx uses one in 6f.*
      - **6d. game parameters:** a named value, the mixer's, an emitter's or a voice's, a voice's over its emitter's
        over the mixer's; curves mapping it to a bus's level, a send's level, a sound's level and pitch and an effect's
        parameter, worked at each update before the voices are weighed, with a seek speed; continuous, discrete and
@@ -377,8 +374,10 @@ kyoten's fps example (KYR-65).
          of 2026-12-28, and `ParameterType`'s `Speed` and `SpeedAbsolute` (decision 133, *What 6e2's layout settles*).
          *Built 2026-12-28 (SPEC.md §§ Game parameters, Emitters and the listener).*
      - **6f. sfx's uses, asked:** a send, the steps lowered by the shots through a key, a snapshot, a game parameter a
-       bus's meter drives (decision 132) and a built-in one; its golden recorded again and its records raised, each
-       with its reason. FEATURES: those four rows and Meters built, with sfx's budget.
+       bus's meter drives (decision 132) and a built-in one; its golden recorded again and its records raised, each with
+       its reason. FEATURES: those four rows and Meters built, with sfx's budget. *Built 2026-12-28, and step 6 with it
+       (SPEC.md § `examples/sfx`): five of the owner's choosing, six by the harness's count, which renders the scene
+       without each and holds what it does.*
   7. **The rest of spatial sound:** cones; air absorption, a low-pass by distance on step 5's biquad; Doppler, with
      `playbackRate` and `detune` a-rate; head-relative sounds (the 2D-to-3D blend is step 2's, decision 118);
      occlusion and transmission as filters the program sets; the inverse and exponential models held at

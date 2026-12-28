@@ -1,11 +1,13 @@
 // sfx: a scripted scene of a game's sounds on @kama/audio's upper tier, `audio::sound` (AUD-30's first part, its step 7;
-// AGENTS.audio.md decisions 103 to 111 and 124): footsteps with variations around a listener and shots past their limit stolen,
-// on two buses under the master (src/scene.kama).
+// AGENTS.audio.md decisions 103 to 111, 124 and 133): footsteps with variations around a listener and shots past their
+// limit stolen, on two buses under the master, the steps ducked by the shots, a send, a snapshot and game parameters
+// (src/scene.kama).
 //
 // - `sfx offline`: the scene rendered offline, each cue made at its scripted frame, held to where each play started, to
-//   the steals its scripted frames make, and to its golden, goldens/sfx.hash, the same on every leg (src/harness.kama);
-//   the steal rule held first on crafted plays, and a live run's recorded updates replayed. A render that is not its golden prints
-//   `golden-hash sfx <hash>` for tools/update-goldens.sh.
+//   the steals its scripted frames make, to its golden, goldens/sfx.hash, the same on every leg, and to what each of
+//   its uses of the mix does, the scene rendered without it (src/harness.kama); the steal rule held first on crafted
+//   plays, and a live run's recorded updates replayed. A render that is not its golden prints `golden-hash sfx <hash>`
+//   for tools/update-goldens.sh.
 // - `sfx live`: the scene played by a real-time context, its cues made as a game makes its plays, each play's lead
 //   printed, each shot's steal held to the rule on what its mixer held, and what it played held to the scene replayed
 //   offline update for update, each play's choices first (decision 124). Natively on

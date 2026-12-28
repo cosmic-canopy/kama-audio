@@ -5,8 +5,11 @@
 //   held, and the first two shots stolen by the fourth and the fifth, as its scripted frames make it (src/scene.kama's
 //   `renderScene`);
 // - heard, its loudest sample above 0.05 and at most 1, so a silent or a clipped render cannot be written as its golden;
-// - to its golden, goldens/sfx.hash, the same on every leg (decision 27, src/golden.kama).
-// Then five scenes as a game's late frames leave them, which its live runs meet only when a frame is late enough:
+// - to its golden, goldens/sfx.hash, the same on every leg (decision 27, src/golden.kama);
+// - and to what each of its uses of the mix does (AUD-30's step 6f, decision 133): rendered without one, the scene is
+//   the same to the bit up to the cue that use is first heard at, and louder or quieter for it as the use is meant
+//   (`usesHeard`). Then five scenes as a game's late frames leave them, which its live runs meet only when a frame is
+//   late enough:
 // - its last play landed 40 quanta late: rendered 40 quanta past the scripted scene, its last step heard past it and
 //   its last quantum silent;
 // - cues 4 to 8 made before one update, as a frame late by 66 quanta makes them: the shot of cue 4 is stolen before the
@@ -15,15 +18,16 @@
 //   own rule (src/scene.kama's `bedHeld`): cues 0 to 3, the bed played far off, virtual from its first frame and first
 //   started where it comes back; cues 3 to 10, sent off and brought back before an update weighs it, never virtual;
 //   and cues 10 to 12, brought back and stopped before an update weighs it, never back.
-// And a scene's record of its updates, for its replay, and a live run's updates replayed (decision 124): those of `sfx live --hitch 610`, its mixer still holding the first
-// three shots when the fourth and the fifth were made, steal cues 3 and 4 as it did, and a record of no steal is refused.
+// And a scene's record of its updates, for its replay, and a live run's updates replayed (decision 124): those of
+// `sfx live --hitch 610`, its mixer still holding the first three shots when the fourth and the fifth were made, steal
+// cues 3 and 4 as it did, each cue reads the shots as loud as the record says, and a record of no steal is refused.
 
 file @compileFor(!SFX_PLAYER);
 
 import {
-    core::println, std::collections::DynamicArray, std::collections::FixedArray, audio::AudioBuffer, audio::AudioError,
-    QUANTUM, SCENE_FRAMES, CUES, SceneFiles, soundsDecoded, scriptedLandings, renderScene, goldenHeld, stealsCrafted, replayScene,
-    LiveRun, recordHeld, BED_AWAY, BED_BACK, BED_STOP,
+    core::println, std::collections::DynamicArray, std::collections::FixedArray, std::math::sqrt, audio::AudioBuffer,
+    audio::AudioError, audio::sound::decibelsOf, QUANTUM, SCENE_FRAMES, CUES, SceneFiles, SceneUse, soundsDecoded, scriptedLandings,
+    renderScene, renderWithout, goldenHeld, stealsCrafted, replayScene, LiveRun, recordHeld, BED_AWAY, BED_BACK, BED_STOP,
 };
 
 export { offline };
@@ -67,6 +71,95 @@ fn string soundIn(ref AudioBuffer render, int64 from, int64 to, bool heard) {
     return heard ? "frames ${from} to ${to} are silent, where sound was due" : "";
 }
 
+// The first frame at which `a` and `b`, of one length and two channels, are not the same to the bit, or -1.
+fn int64 firstApart(ref AudioBuffer a, ref AudioBuffer b) {
+    int64 first = -1;
+    FixedArray<float32> mine = FixedArray.make(size: cast<isize>(a.length()));
+    FixedArray<float32> theirs = FixedArray.make(size: cast<isize>(a.length()));
+    int32 c = 0;
+    while (c < 2) {
+        borrow mine.viewMut() as v { Result<Unit, AudioError> r = a.copyFromChannel(destination: v, channelNumber: c, bufferOffset: 0); }
+        borrow theirs.viewMut() as v { Result<Unit, AudioError> r = b.copyFromChannel(destination: v, channelNumber: c, bufferOffset: 0); }
+        isize i = 0;
+        while (i < mine.length() && (first < 0 || cast<int64>(i) < first)) {
+            if (bitcast<uint32>(mine[i]) != bitcast<uint32>(theirs[i])) { first = cast<int64>(i); }
+            i = i + 1;
+        }
+        c = c + 1;
+    }
+    return first;
+}
+
+// The sum of the squares of `render`'s two channels over frames [from, to).
+fn float64 energyIn(ref AudioBuffer render, int64 from, int64 to) {
+    FixedArray<float32> out = FixedArray.make(size: cast<isize>(to - from));
+    float64 sum = 0;
+    int32 c = 0;
+    while (c < 2) {
+        borrow out.viewMut() as v { Result<Unit, AudioError> r = render.copyFromChannel(destination: v, channelNumber: c, bufferOffset: from); }
+        isize i = 0;
+        while (i < out.length()) {
+            float64 s = cast<float64>(out[i]);
+            sum = sum + s * s;
+            i = i + 1;
+        }
+        c = c + 1;
+    }
+    return sum;
+}
+
+// What one of the scene's uses of the mix does, heard (AUD-30's step 6f, decision 133): `whole`, the scripted scene's
+// render, against the scene rendered without `use`. "" when the two are the same to the bit up to the landing of cue
+// `cue`, the first whose play it changes, and part before the cue after lands; and from cue `clearest`'s landing to the
+// one after, where it is heard clearest, the scene is louder for it by a tenth of a dB or more where `louder` says so,
+// and quieter where it does not; or what is not so. `said` is what was heard.
+unsafe fn string useHeard(ref SceneFiles sounds, ref AudioBuffer whole, SceneUse use, isize cue, isize clearest, bool louder,
+                          ref string said) {
+    DynamicArray<int64> landings = scriptedLandings();
+    string why = "";
+    Optional<AudioBuffer> rendered = renderWithout(landings: landings, sounds: sounds, without: Optional::Some(value: use), why: why);
+    AudioBuffer without = match (give rendered) { case Some(value: b): give b; case None: { return why; } };
+    int64 from = landings[cue];
+    int64 to = landings[cue + 1];
+    int64 at = firstApart(a: whole, b: without);
+    if (at < 0) { return "the scene without it is the scene, sample for sample"; }
+    int64 near = landings[clearest];
+    int64 far = landings[clearest + 1];
+    float64 with = energyIn(render: whole, from: near, to: far);
+    float64 less = energyIn(render: without, from: near, to: far);
+    float32 by = decibelsOf(gain: cast<float32>(sqrt(x: with / less)));
+    float32 size = by < 0 ? -by : by;
+    string way = by < 0 ? "quieter" : "louder";
+    said = "first heard at frame ${at}, cue ${cue}'s from ${from}, the scene ${size} dB ${way} for it over cue ${clearest}'s";
+    if (at < from || at >= to) { return "it is first heard at frame ${at}, where cue ${cue}'s, ${from} to ${to}, were due"; }
+    if (louder ? by >= 0.1 : by <= -0.1) { return ""; }
+    return "the scene is ${by} dB louder for it over cue ${clearest}'s frames, ${near} to ${far}, where " + (louder ? "0.1 or more was due" : "-0.1 or less was due");
+}
+
+// Each of the scene's six uses of the mix heard (`useHeard`), a line each: how many were not.
+unsafe fn int32 usesHeard(ref SceneFiles sounds, ref AudioBuffer whole) {
+    int32 failed = 0;
+    failed = failed + useSaid(sounds: sounds, whole: whole, use: SceneUse::Duck, cue: 6, clearest: 6, louder: false, what: "the shots' key ducks the steps");
+    failed = failed + useSaid(sounds: sounds, whole: whole, use: SceneUse::Punch, cue: 3, clearest: 3, louder: true, what: "the shots' send, squeezed under them, makes them bigger");
+    failed = failed + useSaid(sounds: sounds, whole: whole, use: SceneUse::Fight, cue: 3, clearest: 3, louder: true, what: "the fight's snapshot turns the squeezed shots up");
+    failed = failed + useSaid(sounds: sounds, whole: whole, use: SceneUse::Gunfire, cue: 6, clearest: 9, louder: false, what: "the shots' loudness, their bus's meter's, dulls the steps");
+    failed = failed + useSaid(sounds: sounds, whole: whole, use: SceneUse::Surface, cue: 9, clearest: 9, louder: true, what: "the surface, gravel, raises the steps");
+    failed = failed + useSaid(sounds: sounds, whole: whole, use: SceneUse::Pace, cue: 6, clearest: 9, louder: true, what: "the walker's own speed raises the steps as it runs");
+    return failed;
+}
+
+// One use heard, its line said: 0, or 1 when it was not.
+unsafe fn int32 useSaid(ref SceneFiles sounds, ref AudioBuffer whole, SceneUse use, isize cue, isize clearest, bool louder, const ref string what) {
+    string said = "";
+    string off = useHeard(sounds: sounds, whole: whole, use: use, cue: cue, clearest: clearest, louder: louder, said: said);
+    if (off.isEmpty()) {
+        println(s: "ok   sfx, offline: " + what + ": " + said);
+        return 0;
+    }
+    println(s: "FAIL sfx, offline: " + what + ": " + off);
+    return 1;
+}
+
 // The scene whose last play landed 40 quanta late: "" when it renders 40 quanta past the scripted scene, with sound past
 // the scene's frame SCENE_FRAMES and none in its last quantum, or what is not so.
 unsafe fn string lateRendered(ref SceneFiles sounds) {
@@ -105,8 +198,9 @@ unsafe fn string madeTogether(ref SceneFiles sounds, isize first, isize last) {
 // 9 before its fifth at 117,632, cues 10 and 11 before its sixth at 146,816, and cue 12 before its seventh at 176,640,
 // each play starting at the playhead its update settled. Its mixer still held the first three shots when the fourth and
 // the fifth were made, so they stole cues 3 and 4, as `steals` records; without it, the run records no steal. Cue 12's
-// start is `lastStart`, 176,640 as it was.
-fn LiveRun hitchedRun(bool steals, int64 lastStart) {
+// start is `lastStart`, 176,640 as it was. Its cues before its fifth update read the shots silent, and those after at
+// `level`, in dB, the first `levels` cues' recorded, CUES for all.
+fn LiveRun hitchedRun(bool steals, int64 lastStart, float32 level, isize levels) {
     DynamicArray<int64> heads = DynamicArray::<int64>.empty();
     heads.add(item: 0);
     heads.add(item: 29440);
@@ -119,29 +213,46 @@ fn LiveRun hitchedRun(bool steals, int64 lastStart) {
     DynamicArray<int64> madeIn = DynamicArray::<int64>.empty();
     DynamicArray<int64> starts = DynamicArray::<int64>.empty();
     DynamicArray<int64> stolenBy = DynamicArray::<int64>.empty();
+    DynamicArray<float32> heard = DynamicArray::<float32>.empty();
     isize i = 0;
     while (i < CUES) {
         int64 update = i < 2 ? 2 : i < 7 ? 3 : i < 10 ? 4 : i < 12 ? 5 : 6;
         madeIn.add(item: update);
         starts.add(item: i == 12 ? lastStart : heads[cast<isize>(update)]);
         stolenBy.add(item: steals && i == 3 ? 7 : steals && i == 4 ? 8 : -1);
+        if (i < levels) { heard.add(item: i < 7 ? -80 : level); }
         i = i + 1;
     }
-    return LiveRun.of(heads: give heads, madeIn: give madeIn, starts: give starts, stolenBy: give stolenBy);
+    return LiveRun.of(heads: give heads, madeIn: give madeIn, starts: give starts, stolenBy: give stolenBy,
+                      heard: give heard);
 }
 
 // The 610 ms hitch's run replayed (decision 124): "" when its replay steals cues 3 and 4 by 7 and 8, as the live run
-// did, every play where it started live; and the run recorded with no steal is refused for cue 3's, and with cue 12
-// started on frame 176,700, which a play held there starts on the quantum after, for cue 12's start; or why not.
+// did, every play where it started live; the run recorded with its last six cues reading the shots at -14 dB renders
+// other steps than with them silent, so a replay reads what its run did (AUD-30's step 6f), and with its last cue's
+// level missing is refused; and the run recorded with no steal is refused for cue 3's, and with cue 12 started on frame
+// 176,700, which a play held there starts on the quantum after, for cue 12's start; or why not.
 unsafe fn string hitchReplayed(ref SceneFiles sounds) {
-    LiveRun run = hitchedRun(steals: true, lastStart: 176640);
+    LiveRun run = hitchedRun(steals: true, lastStart: 176640, level: -80, levels: CUES);
     string why = "";
     Optional<AudioBuffer> replayed = replayScene(run: run, sounds: sounds, why: why);
-    match (give replayed) {
-        case Some(value: b): {}
-        case None: { return "its replay: " + why; }
-    };
-    LiveRun other = hitchedRun(steals: false, lastStart: 176640);
+    AudioBuffer quiet = match (give replayed) { case Some(value: b): give b; case None: { return "its replay: " + why; } };
+    LiveRun loud = hitchedRun(steals: true, lastStart: 176640, level: -14, levels: CUES);
+    Optional<AudioBuffer> heard = replayScene(run: loud, sounds: sounds, why: why);
+    AudioBuffer dulled = match (give heard) { case Some(value: b): give b; case None: { return "its replay, the shots loud: " + why; } };
+    int64 apart = firstApart(a: quiet, b: dulled);
+    int64 due = loud.startOf(cue: 9);
+    if (apart < due || apart >= due + 45 * QUANTUM) {
+        return "the same run recorded with its cues from 7 reading the shots at -14 dB first differs at frame ${apart}, where cue 9's step, from ${due}, was due dulled";
+    }
+    LiveRun deaf = hitchedRun(steals: true, lastStart: 176640, level: -80, levels: CUES - 1);
+    Optional<AudioBuffer> unread = replayScene(run: deaf, sounds: sounds, why: why);
+    bool played = match (give unread) { case Some(value: b): true; case None: false; };
+    if (played) { return "the same run recorded with no level for its last cue was replayed"; }
+    if (!why.contains(substring: "the run recorded -1 cues, where the script has 13")) {
+        return "the same run recorded with no level for its last cue was not refused for it: '${why}'";
+    }
+    LiveRun other = hitchedRun(steals: false, lastStart: 176640, level: -80, levels: CUES);
     why = "";
     Optional<AudioBuffer> refused = replayScene(run: other, sounds: sounds, why: why);
     bool made = match (give refused) { case Some(value: b): true; case None: false; };
@@ -149,7 +260,7 @@ unsafe fn string hitchReplayed(ref SceneFiles sounds) {
     if (!why.contains(substring: "cue 3's play was stolen by cue 7 in the replay, where it was not stolen live")) {
         return "the same run recorded with no steal was not refused for cue 3's: '${why}'";
     }
-    LiveRun off = hitchedRun(steals: true, lastStart: 176700);
+    LiveRun off = hitchedRun(steals: true, lastStart: 176700, level: -80, levels: CUES);
     why = "";
     Optional<AudioBuffer> moved = replayScene(run: off, sounds: sounds, why: why);
     bool replayedOff = match (give moved) { case Some(value: b): true; case None: false; };
@@ -196,6 +307,7 @@ unsafe fn uint8 offline() {
         failed = failed + 1;
     }
     if (!goldenHeld(test: "sfx", render: render)) { failed = failed + 1; }
+    failed = failed + usesHeard(sounds: sounds, whole: render);
     string late = lateRendered(sounds: sounds);
     if (late.isEmpty()) {
         println(s: "ok   sfx, offline: a scene whose last play landed 40 quanta late renders 40 quanta past the scripted scene, its last step heard past it");
@@ -240,7 +352,7 @@ unsafe fn uint8 offline() {
     }
     string replayed = hitchReplayed(sounds: sounds);
     if (replayed.isEmpty()) {
-        println(s: "ok   sfx, offline: a live run hitched by 610 ms, replayed update for update, steals cues 3 and 4 by 7 and 8 as it did live, and a record of no steal or of a start off its quantum is refused");
+        println(s: "ok   sfx, offline: a live run hitched by 610 ms, replayed update for update, steals cues 3 and 4 by 7 and 8 as it did live and hears the shots as loud as it did, and a record of no steal, of a start off its quantum or short of a level is refused");
     } else {
         println(s: "FAIL sfx, offline: a live run hitched by 610 ms: " + replayed);
         failed = failed + 1;

@@ -596,6 +596,62 @@
             }
           },
           "why": "The times owed since AUD-55 (cc3aa2f), at a load of about 3.4, one compiler of kama's running beside them, 5 runs a leg. Natively 0.411 ms before and 0.063 now, on wasm 0.617 and 0.150, on wasm at -Oz 2.390 and 0.320: AUD-55's, a buffer's frames played in runs and the gain's and the panners' loops on plain pointers, which clang and binaryen vectorize, as the 87 % fewer instructions on CI's Linux job say too. Also since: a gain held at exactly 1 leaving its block as it is (90e9b1d), and what AUD-30's steps 5c to 6c added to a graph that uses none of them, 21,750 instructions a second at 6c."
+        },
+        {
+          "date": "2026-12-28",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "legs": {
+            "native": {
+              "render": [
+                0.092,
+                0.073,
+                0.063,
+                0.058,
+                0.059
+              ],
+              "decode": [
+                0.034,
+                0.028,
+                0.024,
+                0.022,
+                0.022
+              ]
+            },
+            "wasm": {
+              "render": [
+                0.145,
+                0.153,
+                0.149,
+                0.153,
+                0.14
+              ],
+              "decode": [
+                0.028,
+                0.028,
+                0.028,
+                0.03,
+                0.028
+              ]
+            },
+            "wasm-oz": {
+              "render": [
+                0.314,
+                0.316,
+                0.317,
+                0.313,
+                0.315
+              ],
+              "decode": [
+                0.032,
+                0.033,
+                0.032,
+                0.032,
+                0.029
+              ]
+            }
+          },
+          "why": "The times again at this Mac's floor, a load of about 1.8, 5 runs a leg, where the last ran at 3.4 beside a compiler of kama's: AUD-30's step 6 since (decision 133), which the loop uses none of, its instructions a second held to their record of 2026-12-27 by CI since."
         }
       ]
     }

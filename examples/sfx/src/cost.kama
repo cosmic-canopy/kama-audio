@@ -102,8 +102,8 @@ type value Measured {
     public ctor make() { }
 }
 
-// The scene's files: its three sounds' records, then its seven sounds read and decoded into `memory`, each poll timed
-// into `m`; or None with why.
+// The scene's files: its sounds' and parameters' records, then its seven sounds read and decoded into `memory`, each
+// poll timed into `m`; or None with why.
 unsafe fn Optional<SceneFiles> timedSounds(AudioMemory memory, ref Measured m, ref string why) {
     Optional<SceneSounds> defined = soundsDefined(why: why);
     SceneSounds records = match (give defined) { case Some(value: d): give d; case None: { return Optional::None; } };
